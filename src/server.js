@@ -788,7 +788,7 @@ import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMo
 import { startSanctionsScreen, sanctionsScreenStarted, sanctionsScreenStatus, sanctionsScreenOperatorView, screenAddresses, sanctionsListRefreshMs } from "./sanctions-screen.js";
 import { createX402PayerScreen, x402PayerScreenView } from "./x402-payer-screen.js";
 import { settleComplianceView } from "./settle-compliance.js";
-import { isPaymentScheme, sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
+import { isPaymentScheme, sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance, warnGeoCountryLists } from "./sanctioned-regions.js";
 import { applyActualCharge } from "./actual-charge.js";
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
 import { unsettledWalletRefusal } from "./tools/room-types-multi.js";
@@ -3589,6 +3589,10 @@ app.use(upstreamKeyBound());
 // CDN: on with no way to prove that, it never fires, so say so at boot (the
 // sanctionsReport word reads attention too, sanctionsReportWord).
 warnGeoBlockProvenance();
+// A country list entry that does not read as written is dropped: say which
+// position at boot, so a country the operator meant to refuse is not served
+// unnoticed (the block's verdicts are unchanged).
+warnGeoCountryLists();
 // Comprehensively sanctioned regions (src/sanctioned-regions.js): answered 451
 // here, before every payment gate, the idempotency cache and the async-job
 // replay, so a payment from one is never verified or settled. The location is

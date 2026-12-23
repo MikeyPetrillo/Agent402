@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1375 variables in 133 groups.
+1376 variables in 133 groups.
 
 ## Contents
 
@@ -1372,7 +1372,8 @@ holds it.
 | `SANCTIONS_EVENTS_FILE` | Sanctions events file path when the server runs without a state database. |  | `src/sanctions-events.js` |
 | `SANCTIONS_EVENTS_RETENTION_YEARS` | Years a sanctions event is kept (10 at least). |  | `src/sanctions-events.js` |
 | `SANCTIONS_GEO_BLOCK` | The 451 answer for requests from sanctioned regions; off turns it off. |  | `src/changelog.js`, `src/sanctioned-regions.js` |
-| `SANCTIONS_GEO_COUNTRIES` | Comma list of ISO country codes the geo block refuses, replacing the default set (CU, IR, KP): to refuse one more country, name the defaults too, as in CU,IR,KP,SY. An added country is refused as the operator's own choice, counted and never recorded as a sanctions report. |  | `src/sanctioned-regions.js` |
+| `SANCTIONS_GEO_CHOICE_COUNTRIES` | Comma list of ISO country codes, among those the geo block refuses, that the operator refuses by its own choice: a refusal is counted and never recorded as a sanctions report (unset = none beyond Syria; Cuba, Iran and North Korea are always recorded). |  | `src/sanctioned-regions.js` |
+| `SANCTIONS_GEO_COUNTRIES` | Comma list of ISO country codes the geo block refuses, replacing the default set (CU, IR, KP): to refuse one more country, name the defaults too, as in CU,IR,KP,SY. An entry that is not a two-letter code is dropped and the boot log names its position. A refusal from an added country is recorded unless SANCTIONS_GEO_CHOICE_COUNTRIES names it. |  | `src/sanctioned-regions.js` |
 | `SANCTIONS_LIST_REFRESH_MS` | Sanctions list refresh, in milliseconds. | `21600000` | `src/sanctions-screen.js` |
 | `SANCTIONS_LIST_RETRY_MS` | Sanctions list retry, in milliseconds. | `300000` | `src/sanctions-screen.js`, `src/tools/sanctions-kit.js` |
 | `SANCTIONS_LIST_TIMEOUT_MS` | Sanctions list timeout, in milliseconds. | `600000` | `src/ofac-sdn.js` |

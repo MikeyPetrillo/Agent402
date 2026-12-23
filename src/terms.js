@@ -33,7 +33,7 @@ import { LEGAL_ENTITY_NAME, LEGAL_ENTITY_SENTENCE, FORMER_LEGAL_NAME } from "./l
 import { companyPostalLine } from "./email.js";
 import { lowBalanceWords, signInLifeWords } from "./credits-figures.js";
 import { decideConfig } from "./decide/config.js";
-import { sanctionedCountries, SANCTIONED_UA_REGION_CODES, PROGRAM_COUNTRIES, sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
+import { sanctionedCountries, SANCTIONED_UA_REGION_CODES, refusedCountryKind, sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 // Where a fraud-warning refund goes (src/credits.js fraudWarning and
 // approveFraudRefund): to the warned payment's own card when it can take the
 // whole balance back, automatically only while CREDITS_EFW_AUTO_REFUND is on
@@ -45,19 +45,22 @@ const FRAUD_WARNING_REFUND = "to that payment's card when that payment can take 
 // Ukraine by their ISO 3166-2 codes.
 const UA_REGION_NAMES = Object.freeze({ "43": "Crimea", "40": "Sevastopol", "14": "Donetsk", "09": "Luhansk" });
 /** The sentence naming where the service is not offered: the countries under
- *  comprehensive US sanctions programs (PROGRAM_COUNTRIES), then any country
- *  the operator added by choice (SANCTIONS_GEO_COUNTRIES), named separately,
- *  and the occupied regions of Ukraine where the request carries region data. */
+ *  comprehensive US sanctions programs (PROGRAM_COUNTRIES) with the occupied
+ *  regions of Ukraine where the request carries region data; then, each named
+ *  apart and never as sanctioned, any other country the operator added
+ *  (SANCTIONS_GEO_COUNTRIES, no reason given) and any country blocked by
+ *  choice (choiceCountries, src/sanctioned-regions.js). */
 export function refusedRegionsText(env = process.env) {
   const codes = [...sanctionedCountries(env)];
   const name = (c) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
   const list = (a) => (a.length <= 1 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
-  const program = codes.filter((c) => PROGRAM_COUNTRIES.has(c)).map(name).sort();
-  const own = codes.filter((c) => !PROGRAM_COUNTRIES.has(c)).map(name).sort();
+  const of = (kind) => codes.filter((c) => refusedCountryKind(c, env) === kind).map(name).sort();
+  const program = of("program"), own = of("choice"), other = of("other");
   const ua = SANCTIONED_UA_REGION_CODES.map((c) => UA_REGION_NAMES[c] || `UA-${c}`);
   const sanctioned = `${program.length ? `${list(program)} or from ` : ""}the ${list(ua)} regions of Ukraine (where the request carries region data)`;
+  const otherText = other.length ? ` We also do not serve requests from ${list(other)}.` : "";
   const ownText = own.length ? ` As a business choice we also do not serve requests from ${list(own)}.` : "";
-  return `We do not serve requests from ${sanctioned}, which are under comprehensive U.S. sanctions.${ownText} Such a request is refused before its payment is verified or settled, and a transfer that a payment credential says was already sent is not claimed for it.`;
+  return `We do not serve requests from ${sanctioned}, which are under comprehensive U.S. sanctions.${otherText}${ownText} Such a request is refused before its payment is verified or settled, and a transfer that a payment credential says was already sent is not claimed for it.`;
 }
 // The decide execution credit's share of the fee (src/decide/config.js).
 const decideCreditShare = () => { const p = Number(decideConfig()?.credit?.percentOfFee); return p === 100 ? "its fee" : `${Number.isFinite(p) ? p : 0}% of its fee`; };
