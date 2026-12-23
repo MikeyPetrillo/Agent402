@@ -1171,7 +1171,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   register is asked only for an order whose country the store sells to now and only with `SELLER_AD_VAT_REGISTER=on`
   (unset = off; `asksRegister`): an unpaid draft an earlier build took for a country no longer sold, and every order
   while the switch is off, is sent nowhere and waits for a person, and /privacy and the order form name the register
-  only while it is asked (`vatRegisterAsked`). The register's terms were read on `EU_VAT_TERMS_READ`; whether our use
+  only while it is asked (`vatRegisterAsked`). With the switch off, an order of a country sold now is told to us once
+  its site is proven, so its page keeps its button until a press has read the site (`vatAfterSite`) and holds it for
+  the person's check only after. The register's terms were read on `EU_VAT_TERMS_READ`; whether our use
   fits them is the owner's decision, made before the switch is turned on. The change that adds a VAT-area country
   moves the /privacy date and records `SELLER_AD_VAT_REGISTER` with the legal switches (`src/legal-switch-days.js`). A checked VAT
   number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the

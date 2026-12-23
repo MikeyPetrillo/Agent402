@@ -295,6 +295,12 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   const vatWaits = (a) => a.status === "draft" && Boolean(a.vatId) && !a.vatVerifiedAt && (!asksRegister(a) || ["name", "outside"].includes(a.vatCheck?.outcome));
   // We are told of one only for a country sold now, once its site is proven (the register is asked no earlier).
   const vatTellDue = (a) => vatWaits(a) && countries.includes(a.country) && (asksRegister(a) || proven(a) === 1);
+  // With the register off, an order of a country sold now reaches a person only
+  // once its site is proven, and the page's button is what reads the site. So
+  // the page holds the button for a person's check (`vatWaits` there) only from
+  // then on: held any earlier, no press could prove the site and nobody would
+  // ever be told. An order of a country not sold now is held as it was.
+  const vatAfterSite = (a) => vatWaits(a) && countries.includes(a.country) && !asksRegister(a) && proven(a) === 0;
   /** Email us, once, that an order's VAT number waits for a person; one that could not be sent is tried again in an hour (tick). */
   async function tellVatWaits(id) {
     const t = now(), due = (a) => a && vatTellDue(a) && !a.vatTold?.sent && !(t - ms(a.vatTold?.at) < 60 * MIN_MS);
@@ -633,7 +639,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const t = now(), n = await counts.read(id);
     return {
       id, status: ad.status, host: ad.host, name: ad.name, text: ad.text, url: ad.url, method: ad.method,
-      ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record } }, board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(ad.vatId ? { vatChecked: Boolean(ad.vatVerifiedAt), vatWaits: vatWaits(ad) } : {}) } : {}),
+      ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record } }, board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(ad.vatId ? { vatChecked: Boolean(ad.vatVerifiedAt), vatWaits: vatWaits(ad) && !vatAfterSite(ad), ...(vatAfterSite(ad) ? { vatAfterSite: true } : {}) } : {}) } : {}),
       ...(ad.startsAt ? { startsAt: ad.startsAt, endsAt: ad.status === "paused" ? null : ad.status === "ended" ? ad.endedAt : ad.endsAt, shown: n.shown, opened: n.opened, countsComplete: n.shared, days: n.days } : {}),
       ...(ad.status === "active" ? { showing: ad.check?.ok === true, ...(ad.check?.listed === true ? { inReview: true } : {}) } : {}),
       ...(ad.reason ? { reason: ad.reason } : {}),
