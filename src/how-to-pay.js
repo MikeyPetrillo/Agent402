@@ -197,6 +197,10 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   const creditsLede = creditsOn
     ? p(`Prepaid credits are on sale at ${link("/credits", "/credits")}: a card checkout issues one ${code("a402_")} key, spent across the paid tools at list price, for an agent that will not hold a wallet.`)
     : p(`New credits are not on sale. A key already issued (${code("a402_...")}) keeps working exactly as described here; a new buyer pays per call with a wallet over x402 or MPP, or uses the free tier below.`);
+  // The wallet top-up's line, empty unless that route sells. Built here, outside
+  // the page template, so the template's own sentences read as they did.
+  const purchaseSentence = creditsPurchaseAgentSentence(baseUrl);
+  const creditsPurchaseLine = purchaseSentence && `\n  ${p(esc(purchaseSentence))}`;
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
@@ -293,7 +297,7 @@ ${lnSection()}
 ${section("credits", `
   ${eyebrow(`${num()} / PREPAID CREDITS`)}
   ${h2("Prepaid credits: a key instead of a wallet.")}
-  ${creditsLede}${creditsPurchaseAgentSentence(baseUrl) ? `\n  ${p(esc(creditsPurchaseAgentSentence(baseUrl)))}` : ""}
+  ${creditsLede}${creditsPurchaseLine}
   ${h3("How a key pays")}
   ${pre("one header on any paid tool", `curl -X POST ${baseUrl}/api/extract \\
   -H "Authorization: Bearer a402_YOUR_KEY" \\

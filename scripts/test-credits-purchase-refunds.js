@@ -19,6 +19,7 @@ import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purc
 import { mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { maxOf } from "./lib/spread-safe.js";
 
 delete process.env.CREDITS_MPP_PURCHASE;
 const { createCredits, hashKey, CREDIT_PACKS } = await import("../src/credits.js");
@@ -329,7 +330,7 @@ for (const [label, o] of [
 {
   const R = await import("./refund-run.js");
   const cls = R.CLASS_CAPS.find((c) => c.name === R.CREDITS_TOPUP_CLASS);
-  const largest = Math.max(...Object.values(CREDIT_PACKS).map((p) => p.cents)) / 100;
+  const largest = maxOf(Object.values(CREDIT_PACKS).map((p) => p.cents)) / 100;
   ok(cls && cls.maxEachUsd === largest && cls.onePerPayerPerRun === true, `the class is capped at the largest pack ($${largest}) and one row a payer a run`);
   const row = (o = {}) => ({ id: 1, status: "owed", evidence: TX(41), wire: "mpp-tempo-credits", network: "tempo", payer: WALLET_A, priceUsd: 10, slug: "credits:credits-10", httpStatus: 200, ...o });
   ok(cls.matches(row()) && cls.matches(row({ network: "eip155:4217" })) && !cls.matches(row({ wire: "mpp-tempo" })) && !cls.matches(row({ network: "eip155:8453" })), "it matches the wire on Tempo, under either name of the network, and nothing else");

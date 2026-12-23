@@ -9,6 +9,7 @@
 // sells. Every network call is a stub: nothing reaches a chain or production.
 import "./lib/offline-stores.js";
 import { readFileSync } from "node:fs";
+import { minOf } from "./lib/spread-safe.js";
 import { Challenge } from "mppx";
 import {
   runCreditsTopupLeg, canaryCreditsKey, topupChallengesOf, topupChallengeRefusal,
@@ -65,7 +66,7 @@ ok(topupChallengesOf(null).length === 0 && topupChallengesOf("garbage").length =
 ok(TOPUP_LEG_PACK === "credits-2" && TOPUP_LEG_USD === 2, "the leg buys the smallest pack");
 {
   const { CREDIT_PACKS } = await import("../src/credits.js");
-  ok(CREDIT_PACKS[TOPUP_LEG_PACK]?.cents === TOPUP_LEG_USD * 100 && Math.min(...Object.values(CREDIT_PACKS).map((p) => p.cents)) === TOPUP_LEG_USD * 100, "that pack exists at that price and is the smallest on the table");
+  ok(CREDIT_PACKS[TOPUP_LEG_PACK]?.cents === TOPUP_LEG_USD * 100 && minOf(Object.values(CREDIT_PACKS).map((p) => p.cents)) === TOPUP_LEG_USD * 100, "that pack exists at that price and is the smallest on the table");
 }
 
 // --- skips: nothing signed, nothing recorded ---
