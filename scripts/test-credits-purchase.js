@@ -326,7 +326,7 @@ function harness(o = {}) {
   app.get("/api/credits/purchases/:id", handlers.get);
   app.post("/api/credits/purchases", express.json(), handlers.post);
   app.use((req, res) => res.status(404).json({ error: "Not found", fellThrough: true }));
-  const server = app.listen(0);
+  const server = await new Promise((resolve) => { const sv = app.listen(0, "127.0.0.1", () => resolve(sv)); });
   const B = `http://127.0.0.1:${server.address().port}`;
   const post = (headers = {}, b = { pack: "credits-10", terms: TERMS }, path = "/api/credits/purchases") => fetch(`${B}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(b) });
   const K = { "X-Api-Key": KEY, "Idempotency-Key": "http-1" };
