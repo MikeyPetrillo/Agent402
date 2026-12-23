@@ -806,6 +806,20 @@ const REFUSAL_ROUTE = "/__operator/credits/refusal-refund";
   ok(STATUSES.every((status) => { const s = said({ status, refunded: false, held: true, error: "E." }); return !/refund/i.test(s) && /\. The top-up was not added\.$/.test(s); }), "whatever the status, a held payment's line names no refund");
   const heldThanks = thanks({ ...t });
   ok(/No key was issued\.$/.test(heldThanks.replace(/ Back to credits$/, "")) && !/refund/i.test(heldThanks), `the thanks page promises no refund for a held payment (${heldThanks.slice(0, 160)})`);
+  // The same under the other refusals: a purchase refused over the limit, the
+  // cap or the retired VAT rule waits for approval, and its wallet is listed
+  // by the time it is approved, so the row is held and the page promises nothing.
+  ok(["over_balance_cap", "over_limit", "tax_id_required"].every((status) => { const s = thanks({ status, refunded: false, held: true, capUsd: 100, limitUsd: 100 }); return !/refund/i.test(s) && /(No key was issued|This purchase was not issued a key)\. /.test(s); }), "the thanks page promises no refund for a held payment under the limit, cap and VAT statuses either");
+  for (const [id, prefix, why, status] of [["cs_bp4", "refused", "over_limit", "over_limit"], ["cs_bp5", "refused-cap", "balance_cap", "over_balance_cap"], ["cs_bp6", "refused-taxid", "tax_id_required", "tax_id_required"]]) {
+    session(id, { charge: usdc(wallet(87)) });
+    const first = await cr._internals.refuseAndRefund(id, `pi_${id}`, prefix, why);
+    const before = thanks({ ...first, capUsd: first.capUsd ?? 100, limitUsd: first.limitUsd ?? 100 });
+    charges[`pi_${id}`].payment_method_details = usdc(LISTED);
+    const ap = await cr.approveRefusalRefund(id);
+    const c = await cr.claim(id);
+    const page = thanks({ ...c, capUsd: c.capUsd ?? 100, limitUsd: c.limitUsd ?? 100 });
+    ok(first.status === status && first.awaitingApproval === true && /refunded in USDC to the wallet that paid, once we approve the refund\./.test(before) && ap.status === "blocked" && c.status === status && c.refunded === false && c.held === true && sentTo(`pi_${id}`).length === 0 && !/refund/i.test(page), `${status}: refused, then its wallet is listed before the approval: the claim reads held and the thanks page promises no refund (${page.slice(0, 150)})`);
+  }
   ok(refusedPaymentSentence(t) === "" && refusedPaymentSentence({ refunded: true }) === " Your payment was refunded in full." && refusedPaymentSentence({ refunded: false }) === " Your payment will be refunded in full." && refusedPaymentSentence({ refunded: false, awaitingApproval: true }) === ` Your payment ${REFUSED_USDC_REFUND_PHRASE}.`, "the connector's sign-in page says nothing of a refund for a held payment, and words the others as before");
   // A refused USDC purchase whose refund waits for approval.
   session("cs_bp2", { charge: usdc(wallet(86)) });
