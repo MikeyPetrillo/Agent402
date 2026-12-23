@@ -61,7 +61,7 @@ function rig(over = {}) {
     recordSale: (s) => { w.sales.push(s); },
     recordOwed: async (r) => { w.owed.push(r); return "minted"; },
     termsDate: () => "2027-01-02",
-    mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (w.mailDown) return false; if (m) (kind === "started" || kind === "match" || kind === "waiting" ? w.notes : w.mails).push({ kind, ...m }); return true; },
+    mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (w.mailDown) return false; if (m) (kind === "started" || kind === "match" || kind === "waiting" || kind === "warned" ? w.notes : w.mails).push({ kind, ...m }); return true; },
     ...over,
   });
   w.ads = w.make();
@@ -627,44 +627,174 @@ const HOUR = 60 * MIN;
   w.answer = () => answer402(); w.t += HOUR; await w.ads.tick();
   ok(ask(w) !== null, "and shows once it passes");
 }
+// ---- A screen matches a waiting ad: nothing moves without a person ----
 {
-  const w = readRig({ SELLER_ADS_MAX: "1" }), a = await w.run(1), paid = w.t;
+  const w = readRig({ SELLER_ADS_MAX: "1" }), a = await w.run(1), paid = w.t, pi = (await w.get(a.id)).pi;
+  ok(w.ads.reviewWord() === "pending", "the review word reads pending while an ad waits to be read");
   w.names = [{ name: order(1).legalName.toUpperCase() }]; w.t += 25 * HOUR; await w.ads.tick(); await w.ads.tick();
   const ev = w.events.filter((x) => x.kind === "seller-ad-match" && x.via === "seller-ad-daily"), note = w.notes.filter((x) => x.kind === "match");
   ok(ev.length === 1 && /paid and not started/.test(ev[0].detail) && note.length === 1 && /waits to be read matched one of our screens/.test(note[0].text) && /while the match stands its price goes back only if you decline it/.test(note[0].text) && note[0].text.includes(`/__operator/seller-ads/decline with {"id": "${a.id}", "reason": "other"}`) && !note[0].text.includes(a.token), "a sanctions match while it waits: one sanctions event, and one note to us that names the decline");
+  ok(note[0].text.includes(`If the match is true, hold its payment: POST https://agent402.test/__operator/seller-ads/end with {"id": "${a.id}", "breach": true}. Nothing is refunded, a blocked-payment event is recorded, and the seller is told to write to us.`) && note[0].text.includes("It keeps its place until 2027-01-07 12:00 UTC. After that it leaves the board and still waits for your decision.") && w.ads.reviewWord() === "due", "the note names the route that holds a true match's payment and when the ad leaves the board, and the review word reads due");
   ok(/screens matched/.test((await thrown(() => w.ads.approve(a.id)))?.message) && (await w.get(a.id)).status === "waiting", "an ad a list matched is never started");
-  w.t = paid + 4 * DAY; await w.ads.tick();
-  let st = await w.ads.status(a.id, a.token);
-  ok((await w.get(a.id)).status === "waiting" && w.refunds.length === 0 && st.inReview === true && st.waiting.readBy === null && w.ads.board().taken === 1, "nothing is returned on a match without a person: past 3 days it still waits, and its page names no refund time");
+  // The card network's warning returns nothing on a match.
+  const mailsBefore = w.mails.length;
+  await w.ads.fraudWarning(pi); await w.ads.fraudWarning(pi); await w.ads.tick();
+  let got = await w.get(a.id);
+  ok(got.status === "waiting" && got.refunds.length === 0 && w.refunds.length === 0 && w.mails.length === mailsBefore && Boolean(got.warnedAt), "a fraud warning on a matched waiting ad returns nothing without a person, and sends its seller nothing");
+  const warned = w.notes.filter((x) => x.kind === "warned");
+  ok(warned.length === 1 && warned[0].subject === `Seller ad payment warning: ${a.id}` && warned[0].text.includes("One of our screens also matched this ad, so nothing is refunded until you decide.") && !/refunded to the card automatically/.test(warned[0].text), "we are told of the warning once, and that nothing is refunded until we decide");
+  // At the end of its wait it leaves the board and still waits for a person.
+  w.t = paid + 3 * DAY - 1; await w.ads.tick();
+  ok(w.ads.board().taken === 1 && !(await w.get(a.id)).heldAt, "to the last moment of its wait a matched ad keeps its place");
+  w.t = paid + 4 * DAY; await w.ads.tick(); await w.ads.tick(); await w.make().tick();
+  got = await w.get(a.id);
+  const st = await w.ads.status(a.id, a.token);
+  ok(got.status === "waiting" && got.refunds.length === 0 && w.refunds.length === 0 && st.inReview === true && st.waiting.readBy === null, "nothing is returned on a match without a person: past 3 days it still waits, and its page names no refund time");
+  const late = await thrown(() => w.ads.approve(a.id));
+  ok(late?.statusCode === 409 && /screens matched/.test(late.message) && !/being refunded/.test(late.message), "approving it past its wait names the match, and says nothing of a refund on its way");
+  const other = await w.ads.create(order(2)); w.prove(other);
+  ok(Boolean(got.heldAt) && w.ads.board().taken === 0 && w.ads.board().full === false && Boolean((await w.ads.checkout(other.id, other.token)).url), "at its wait's end it leaves the board: another seller's checkout opens on the one place");
+  const chk = w.mails.filter((x) => x.kind === "checking");
+  ok(chk.length === 1 && chk[0].to === "pay@seller1.test" && chk[0].subject === "Your Agent402 ad has not started" && chk[0].text.includes("Your ad has not started. We are still checking it, so the refund time in your receipt does not apply. We will write to you when the check is done.") && !/sanction|refunded to your card/i.test(chk[0].text), "its seller is told once that the check goes on and the receipt's refund time does not apply");
+  const n0 = w.notes.filter((x) => x.kind === "match").length;
+  for (let i = 0; i < 3; i++) { w.t += DAY; await w.ads.tick(); await w.ads.tick(); }
+  const more = w.notes.filter((x) => x.kind === "match");
+  ok(more.length === n0 + 3 && more.at(-1).subject === `Seller ad still needs a review: ${a.id}` && more.at(-1).text.includes("Its wait has ended: it has left the board, and it still waits for your decision. This note is sent again each day until you decide."), "we are reminded once a day while a matched ad waits for a person");
+  w.t = paid + 61 * DAY; await w.ads.tick();
+  got = await w.get(a.id);
+  ok(got.status === "waiting" && got.refunds.length === 0 && w.refunds.length === 0 && w.ads.reviewWord() === "due", "61 days on it still waits for a person with nothing returned, and the review word still reads due");
   w.names = [{ name: "SOMEONE ELSE" }]; w.t += 25 * HOUR; await w.ads.tick();
   ok((await thrown(() => w.ads.approve(a.id)))?.statusCode === 409 && w.refunds.length === 0, "the match stays on the ad after the list changes, until a person decides");
+  await w.ads.paymentReversed(pi, "charge.dispute.created", { disputeId: "dp_m" }); await w.ads.disputeClosed(pi, { won: true, disputeId: "dp_m" }); await w.ads.tick(); await w.ads.tick();
+  got = await w.get(a.id);
+  ok(got.status === "waiting" && got.refunds.length === 0 && w.refunds.length === 0 && w.ads.board().taken === 0, "a dispute on a matched waiting ad that the bank decides for us returns nothing without a person");
   await w.ads.decline(a.id, { why: "other" });
-  ok(w.refunds.length === 1 && w.refunds[0].amount === PRICE && (await w.get(a.id)).reason === "declined", "a person who finds the match false declines it, and the whole price goes back");
-  const b = await w.run(2), mails = w.mails.length, r = await w.ads.end(b.id, { breach: true }), gone = await w.get(b.id);
-  ok(r.refund === null && gone.status === "refused" && gone.reason === "breach" && !("startsAt" in gone) && w.refunds.length === 1 && w.mails.length === mails + 1 && /not refunded/.test(w.mails.at(-1).text) && w.ads.board().taken === 0, "a waiting ad that broke the terms is turned away with nothing refunded, and its seller is told");
+  ok(w.refunds.length === 1 && w.refunds[0].amount === PRICE && (await w.get(a.id)).reason === "declined" && w.ads.reviewWord() === "clear", "a person who finds the match false declines it, and the whole price goes back");
 }
-// ---- A waiting ad's payment disputed, returned or warned about ----
+// ---- Holding a true match's payment; no other waiting ad's price is ever kept ----
+{
+  const w = readRig(), a = await w.run(1), b = await w.run(2), mails = w.mails.length;
+  const e = await thrown(() => w.ads.end(a.id, { breach: true }));
+  await w.ads.tick();
+  const still = await w.get(a.id);
+  ok(e?.statusCode === 409 && /no screen matched it; decline it/.test(e.message) && still.status === "waiting" && still.refunds.length === 0 && w.refunds.length === 0 && w.mails.length === mails && w.events.length === 0, "a waiting ad no screen matched is never turned away with its price kept: the breach end is refused, and nothing changes");
+  await w.ads.decline(a.id, { why: "kind" });
+  ok(w.refunds.length === 1 && w.refunds[0].amount === PRICE, "it is declined instead, and its whole price goes back");
+  w.names = [{ name: order(2).legalName.toUpperCase() }]; w.t += 25 * HOUR; await w.ads.tick(); await w.ads.tick();
+  const before = w.mails.length, r = await w.ads.end(b.id, { breach: true }), gone = await w.get(b.id), ev = w.events.filter((x) => x.kind === "blocked-payment");
+  ok(r.refund === null && r.held?.eventRecorded === true && gone.status === "refused" && gone.reason === "blocked" && !("startsAt" in gone) && gone.refunds.length === 0 && w.refunds.length === 1 && w.ads.board().taken === 0, "a person confirms a match on a waiting ad: it is turned away and its payment is held, not refunded");
+  ok(ev.length === 1 && ev[0].via === "seller-ad-operator" && ev[0].amountUsd === PRICE / 100 && ev[0].paymentRef === gone.pi && /held as blocked property, not refunded, no ad ran/.test(ev[0].detail), "one blocked-payment event records it, with the amount and the payment");
+  const m = w.mails.at(-1);
+  ok(w.mails.length === before + 1 && m.kind === "refused" && m.subject === "Your Agent402 ad did not start" && m.text.startsWith("Your ad did not start. Write to us about the payment.") && !/refund|broke the advertising terms/i.test(m.text), "its seller is told to write to us about the payment, and is promised no refund");
+  await w.ads.tick(); w.t += 4 * DAY; await w.ads.tick();
+  ok(w.refunds.length === 1 && w.mails.length === before + 1 && (await w.ads.status(b.id, b.token)).reason === "blocked" && (await thrown(() => w.ads.decline(b.id, { why: "other" })))?.statusCode === 409, "nothing is sent after, by the clock or by a later decline");
+  const x = readRig({}, { recordSanctions: async () => { throw new Error("store away"); } }), c = await x.run(1); x.names = [{ name: order(1).legalName.toUpperCase() }]; x.t += 25 * HOUR; await x.ads.tick();
+  const lost = await x.ads.end(c.id, { breach: true });
+  ok(lost.held?.eventRecorded === false && (await x.get(c.id)).reason === "blocked" && x.refunds.length === 0, "when the sanctions event cannot be recorded the operator's answer says so, and the payment is held all the same");
+}
+// ---- A waiting ad's payment disputed, returned or warned about: the event alone sends nothing ----
 {
   const w = readRig({ SELLER_ADS_MAX: "1" }), a = await w.run(1), pi = (await w.get(a.id)).pi;
+  w.t += DAY; const filed = w.t;
   for (let i = 0; i < 2; i++) await w.ads.paymentReversed(pi, "charge.dispute.created", { disputeId: "dp_1" });
-  w.t += 4 * DAY; await w.ads.tick();
-  let got = await w.get(a.id);
-  ok(got.status === "refused" && got.reason === "disputed" && w.refunds.length === 0 && w.ads.board().taken === 0 && (await thrown(() => w.ads.approve(a.id)))?.statusCode === 409, "a waiting ad whose payment is disputed does not start, and nothing is sent beside the dispute, past 3 days too");
+  let got = await w.get(a.id), st = await w.ads.status(a.id, a.token);
+  ok(got.status === "waiting" && got.disputedAt === new Date(filed).toISOString() && got.waitLeftMs === 2 * DAY && got.refunds.length === 0 && !("refundIfWon" in got) && w.ads.board().taken === 0 && st.waiting.disputed === true && st.waiting.readBy === null, "a waiting ad whose payment is disputed is held: not started, off the board, its wait stopped");
+  ok(/disputed/.test((await thrown(() => w.ads.approve(a.id)))?.message) && /nothing is sent beside a dispute/.test((await thrown(() => w.ads.decline(a.id, { why: "other" })))?.message) && w.refunds.length === 0, "while the dispute is open it is neither started nor declined: nothing is sent beside a dispute");
+  const second = await w.ads.create(order(1)); w.prove(second);
+  ok((await thrown(() => w.ads.checkout(second.id, second.token)))?.message.includes("one ad runs per seller"), "its seller orders no second ad while the dispute is open");
+  w.t += 30 * DAY; await w.ads.tick(); await w.ads.tick();
+  got = await w.get(a.id);
+  ok(got.status === "waiting" && got.refunds.length === 0 && w.refunds.length === 0 && w.ads.reviewWord() === "clear", "the clock does not judge it: 30 days on nothing was sent, and it waits on the bank, not on us");
+  const notes = w.notes.length, mails = w.mails.length, won = w.t;
   for (let i = 0; i < 2; i++) await w.ads.disputeClosed(pi, { won: true, disputeId: "dp_1" });
-  ok(w.refunds.length === 1 && w.refunds[0].amount === PRICE && w.mails.at(-1).text.includes("Your payment was disputed before the ad started. It did not run, and your whole payment is being refunded to your card."), "the dispute won, its whole price goes back once, and its seller is told");
-  const b = await w.run(2), pb = (await w.get(b.id)).pi; await w.ads.paymentReversed(pb, "charge.dispute.created", { disputeId: "dp_2" }); await w.ads.disputeClosed(pb, { won: false, disputeId: "dp_2" });
-  ok((await w.get(b.id)).status === "refused" && w.refunds.length === 1, "lost, nothing more is sent: the bank returned the money");
-  const c = await w.run(3), pc = (await w.get(c.id)).pi; await w.ads.disputeClosed(pc, { won: false, disputeId: "dp_3" }); await w.ads.paymentReversed(pc, "charge.dispute.created", { disputeId: "dp_3" });
-  got = await w.get(c.id);
-  ok(got.status === "refused" && got.reason === "dispute_lost" && !("refundIfWon" in got) && w.refunds.length === 1 && w.ads.board().taken === 0, "a dispute lost before its start arrived: the ad does not start, and nothing is sent");
-  const d = await w.run(4), pd = (await w.get(d.id)).pi; await w.ads.paymentReversed(pd, "charge.refunded", { fullyRefunded: false });
-  ok((await w.get(d.id)).status === "waiting", "a part refund of a waiting ad's payment changes nothing");
-  await w.ads.paymentReversed(pd, "charge.refunded", { fullyRefunded: true });
-  got = await w.get(d.id);
-  ok(got.status === "refused" && got.reason === "refunded_in_full" && w.refunds.length === 1 && (await thrown(() => w.ads.approve(d.id)))?.statusCode === 409, "a payment returned in full outside this module: the ad does not start, and we send nothing beside it");
-  const e = await w.run(5), pe = (await w.get(e.id)).pi; await w.ads.fraudWarning(pe); await w.ads.fraudWarning(pe);
-  got = await w.get(e.id);
-  ok(got.status === "refused" && got.reason === "payment_check" && w.refunds.length === 2 && w.refunds.at(-1).amount === PRICE && w.refunds.at(-1).payment_intent === pe && w.mails.at(-1).text.includes("We could not accept this payment. It did not run, and your whole payment is being refunded to your card."), "a fraud warning on a waiting ad's payment: the whole price goes back once, and it never starts");
+  await w.ads.tick(); await w.ads.tick();
+  got = await w.get(a.id);
+  ok(got.status === "waiting" && !("disputedAt" in got) && Date.parse(got.reviewBy) === won + 2 * DAY && got.refunds.length === 0 && w.refunds.length === 0 && w.mails.length === mails && w.ads.board().taken === 1, "the bank decides for us: the decision sends nothing, and the ad waits to be read again with the 2 days it had left");
+  const back = w.notes.at(-1);
+  ok(w.notes.length === notes + 1 && back.kind === "waiting" && back.text.includes("Its payment was disputed, and the bank decided for us. It waits to be read again, with the time it had left.") && back.text.includes(`Not read by ${new Date(won + 2 * DAY).toISOString().slice(0, 10)} 12:00 UTC, its whole price is refunded to the card automatically.`), "and we are told it waits again, with its new time");
+  await w.ads.approve(a.id);
+  ok((await w.get(a.id)).status === "active" && ask(w) !== null && w.refunds.length === 0, "a person then starts it, as any waiting ad");
+
+  const l = readRig(), b = await l.run(1), pb = (await l.get(b.id)).pi; await l.ads.paymentReversed(pb, "charge.dispute.created", { disputeId: "dp_2" }); await l.ads.disputeClosed(pb, { won: false, disputeId: "dp_2" }); await l.ads.tick();
+  got = await l.get(b.id);
+  ok(got.status === "refused" && got.reason === "dispute_lost" && got.refunds.length === 0 && l.refunds.length === 0 && l.ads.board().taken === 0, "lost, the ad does not start and nothing is sent: the bank returned the money");
+  const c = await l.run(3), pc = (await l.get(c.id)).pi; await l.ads.disputeClosed(pc, { won: false, disputeId: "dp_3" }); await l.ads.paymentReversed(pc, "charge.dispute.created", { disputeId: "dp_3" });
+  got = await l.get(c.id);
+  ok(got.status === "refused" && got.reason === "dispute_lost" && !("disputedAt" in got) && l.refunds.length === 0 && l.ads.board().taken === 0, "a dispute lost before its start arrived: the ad does not start, and nothing is sent");
+  const d = await l.run(4), pd = (await l.get(d.id)).pi; await l.ads.paymentReversed(pd, "charge.refunded", { fullyRefunded: false });
+  ok((await l.get(d.id)).status === "waiting", "a part refund of a waiting ad's payment changes nothing");
+  await l.ads.paymentReversed(pd, "charge.refunded", { fullyRefunded: true }); await l.ads.tick(); await l.ads.tick(); l.t += 4 * DAY; await l.ads.tick();
+  got = await l.get(d.id);
+  ok(got.status === "refused" && got.reason === "refunded_in_full" && got.refunds.length === 0 && l.refunds.length === 0 && (await thrown(() => l.ads.approve(d.id)))?.statusCode === 409, "a payment returned in full outside this module: the ad does not start, it holds no refund of ours, and the minute job sends none");
+
+  // Decided for us, then still unread: the 3-day rule applies to the time it had left.
+  const u = readRig(), e = await u.run(1), pu = (await u.get(e.id)).pi; u.t += 2 * DAY; await u.ads.paymentReversed(pu, "charge.dispute.created", { disputeId: "dp_4" }); u.t += 10 * DAY; await u.ads.disputeClosed(pu, { won: true, disputeId: "dp_4" });
+  const wonAt = u.t; u.t = wonAt + DAY - 1; await u.ads.tick();
+  ok((await u.get(e.id)).status === "waiting" && u.refunds.length === 0, "after a dispute decided for us, the ad waits out the day it had left");
+  u.t = wonAt + DAY; await u.ads.tick(); await u.ads.tick();
+  got = await u.get(e.id);
+  ok(got.reason === "not_read" && got.refunds.length === 1 && u.refunds.length === 1 && u.refunds[0].amount === PRICE, "still unread at the end of that time, its whole price goes back by the 3-day rule, once");
+
+  // The card network's warning: the ad is never started, and the warning itself sends nothing.
+  const f = readRig(), g = await f.run(1), pg = (await f.get(g.id)).pi, fp = f.t; f.t += HOUR;
+  await f.ads.fraudWarning(pg); await f.ads.fraudWarning(pg); await f.ads.tick(); await f.ads.tick();
+  got = await f.get(g.id);
+  ok(got.status === "waiting" && Date.parse(got.warnedAt) === fp + HOUR && got.refunds.length === 0 && f.refunds.length === 0 && f.mails.length === 1 && f.ads.board().taken === 1, "a fraud warning on a waiting ad's payment sends nothing by itself: the ad waits on, marked");
+  const wn = f.notes.filter((x) => x.kind === "warned"), wt = f.notes.find((x) => x.kind === "waiting");
+  ok(wn.length === 1 && wn[0].to !== g.email && wn[0].text.includes("The ad cannot be started. The warning itself refunded nothing.") && wn[0].text.includes(`To return its whole price now: POST https://agent402.test/__operator/seller-ads/decline with {"id": "${g.id}", "reason": "other"}.`) && wn[0].text.includes("Left as it is, its whole price is refunded to the card automatically at 2027-01-07 12:00 UTC.") && !wn[0].text.includes(g.token) && f.ads.reviewWord() === "due", "we are told at once, once, how to return it now and when the clock returns it");
+  ok(wt.text.includes("The card network warned that its payment may be fraudulent, so it cannot be started.") && !/seller-ads\/approve/.test(wt.text), "the note that it waits names no route that would start it");
+  ok(/warned that this ad's payment may be fraudulent/.test((await thrown(() => f.ads.approve(g.id)))?.message) && (await f.get(g.id)).status === "waiting", "a warned ad is never started");
+  f.t = fp + 3 * DAY; await f.ads.tick(); await f.ads.tick();
+  got = await f.get(g.id);
+  ok(got.reason === "not_read" && f.refunds.length === 1 && f.refunds[0].amount === PRICE && f.refunds[0].payment_intent === pg, "left unread, its whole price goes back at the moment its receipt named, once");
+  const h = readRig(), i = await h.run(1); await h.ads.fraudWarning((await h.get(i.id)).pi); await h.ads.decline(i.id, { why: "other" });
+  ok(h.refunds.length === 1 && h.refunds[0].amount === PRICE && (await h.get(i.id)).reason === "declined", "or a person declines it at once, and the whole price goes back");
+}
+// ---- A mail its seller is owed is tried again until it is taken ----
+{
+  const of = (w, kind) => w.mails.filter((m) => m.kind === kind);
+  const w = readRig(), a = await w.run(1);
+  w.mailDown = true; await w.ads.approve(a.id);
+  ok(of(w, "running").length === 0 && (await w.get(a.id)).owedMail?.kind === "running", "the mail away at the approval: the mail that the ad runs is kept as owed");
+  w.mailDown = false; await w.ads.tick();
+  ok(of(w, "running").length === 0, "it is not tried a second time inside the same minute");
+  w.t += MIN; await w.ads.tick(); await w.ads.tick(); await w.make().tick();
+  ok(of(w, "running").length === 1 && of(w, "running")[0].text.includes("Started: 2027-01-04 12:00 UTC") && !("owedMail" in (await w.get(a.id))), "a minute later it is sent, once, whichever server runs the pass");
+  for (let i = 0; i < 5; i++) { w.t += MIN; await w.ads.tick(); }
+  ok(of(w, "running").length === 1, "and never a second time");
+
+  const d = readRig(), b = await d.run(1); d.mailDown = true; await d.ads.decline(b.id, { why: "words" }); d.t += MIN; await d.ads.tick(); d.mailDown = false;
+  d.t += MIN; await d.ads.tick();
+  ok(of(d, "refused").length === 0 && d.refunds.length === 1, "a declined ad's mail that failed twice waits longer before its third try; its refund went out at once");
+  d.t += 3 * MIN; await d.ads.tick(); await d.ads.tick();
+  ok(of(d, "refused").length === 1 && of(d, "refused")[0].text.includes("We read your ad, and it will not run. Its words do not meet our advertising terms.") && d.refunds.length === 1, "then its seller is told why, once, and nothing more is refunded");
+
+  const n = readRig(), c = await n.run(1); n.mailDown = true; n.t += 3 * DAY; await n.ads.tick(); n.mailDown = false;
+  ok(of(n, "refused").length === 0 && n.refunds.length === 1 && (await n.get(c.id)).owedMail?.extra?.why === "not_read", "an unread ad refunded while the mail is away: the refund goes out, and the mail is kept as owed");
+  n.t += MIN; await n.ads.tick(); await n.ads.tick();
+  ok(of(n, "refused").length === 1 && of(n, "refused")[0].text.includes("We did not read your ad within 3 days of your payment.") && n.refunds.length === 1, "its seller is told on the next pass, once");
+
+  const x = readRig(), e = await x.run(1); x.mailDown = true; await x.ads.approve(e.id); x.t += 7 * DAY + MIN; await x.ads.tick(); x.mailDown = false; x.t += DAY; await x.ads.tick();
+  ok(of(x, "running").length === 0 && !("owedMail" in (await x.get(e.id))), "a mail nobody took for 7 days is no longer tried");
+}
+// ---- What approve answers, and the one word on what waits for us ----
+{
+  const { startAnswer } = await import("../src/seller-ads.js");
+  const w = readRig(), a = await w.run(1), good = startAnswer(await w.ads.approve(a.id));
+  ok(good.status === "active" && good.showing === true && !("note" in good) && Date.parse(good.endsAt) - Date.parse(good.startsAt) === 7 * DAY, "approve answers the dates and that the ad is shown");
+  const b = await w.run(2); w.answer = () => new Response("{}", { status: 500 }); w.t += DAY; await w.ads.tick();
+  const bad = startAnswer(await w.ads.approve(b.id));
+  ok(bad.status === "active" && bad.showing === false && /not shown until a check passes, and its days run meanwhile/.test(bad.note), "approving an ad whose address failed its last check says it is not shown and that its days run");
+  const r = readRig();
+  ok(r.ads.reviewWord() === "unknown", "the review word reads unknown before the store was read");
+  await r.ads.refresh(); ok(r.ads.reviewWord() === "clear", "clear while no ad waits");
+  const c = await r.run(1); ok(r.ads.reviewWord() === "pending" && (await r.ads.report()).review === "pending", "pending while one waits to be read, on the operator's list too");
+  r.t += 2 * DAY + 1; ok(r.ads.reviewWord() === "due", "due once its wait ends within a day");
+  await r.ads.approve(c.id); ok(r.ads.reviewWord() === "clear", "clear again once it is read");
+  const s = readRig({ SELLER_ADS_REVIEW: "off" }); await s.run(1); ok(s.ads.reviewWord() === "clear", "an ad that started at its payment waits for nobody");
+  const again = readRig(), k = await again.run(1); await again.ads.tick(); again.t += DAY; await again.ads.tick(); await again.ads.tick(); again.t += DAY; await again.ads.tick();
+  const wn = again.notes.filter((x) => x.kind === "waiting");
+  ok(wn.length === 3 && wn[0].subject === "Seller ad waits to be read: api.seller1.test" && wn[1].subject === "Seller ad still waits to be read: api.seller1.test" && /still waits to be read\. It is not shown/.test(wn[2].text) && wn[2].text.includes("This note is sent again each day while it waits.") && !wn[2].text.includes(k.token), "we are reminded once a day while a paid ad waits to be read");
 }
 // ---- The switches ----
 {
@@ -688,10 +818,11 @@ const HOUR = 60 * MIN;
   ok(xs.status === "active" && Date.parse(xg.endsAt) - Date.parse(xg.startsAt) === 7 * DAY && xg.startsAt === xg.paidAt && !("reviewBy" in xg) && ask(x) !== null, "and that payment starts the ad at once, as before");
   await x.ads.tick(); await x.ads.tick();
   ok(x.notes.length === 1 && x.notes[0].kind === "started" && x.mails[0].subject === "Receipt: your Agent402 ad is running" && /Starts: /.test(x.mails[0].text) && !/have read it/.test(x.mails[0].text) && (await x.ads.report()).waiting === 0, "its receipt and the note to us are the ones of an ad that started at once");
-  // A checkout opened by an earlier release kept no word: the switch at its payment decides.
+  // A checkout opened by an earlier release kept no word. Its card page said the ad runs from payment, so it does.
   const y = readRig(), old = await y.ads.create(order(1)); y.prove(old); await y.ads.checkout(old.id, old.token);
   await y.doc.update((cur) => { delete cur.ads[old.id].readFirst; return cur; }, { fallback: { ads: {} } }); y.pay("cs_test_1");
-  ok((await y.ads.claim("cs_test_1")).status === "waiting", "a checkout with no word kept is read first while the switch says so");
+  const ys = await y.ads.claim("cs_test_1"), yg = await y.get(old.id);
+  ok(ys.status === "active" && yg.startsAt === yg.paidAt && !("reviewBy" in yg) && y.mails[0].subject === "Receipt: your Agent402 ad is running", "a checkout an earlier release opened starts at its payment, as its card page said");
 }
 // ---- What the pages and the terms say ----
 {
@@ -705,6 +836,7 @@ const HOUR = 60 * MIN;
   ok(manage(SALE).includes("After you pay, we read the ad before it starts, normally within one business day.") && !/we read the ad/.test(manage(START_AT_ONCE)), "and so does the private page, before the payment");
   const js = readFileSync(new URL("../assets/js/seller-ads.js", import.meta.url), "utf8");
   ok(js.includes("It starts once we have read it, normally within one business day") && js.includes("your whole payment is refunded to your card automatically") && /j\.status === "waiting" \? waiting\(j\)/.test(js), "the private page's script reads a waiting ad in the same words");
+  ok(on.includes("If your payment is disputed before the ad starts, the ad waits and that time stops until the dispute is decided; if the bank returns your payment, the ad does not run.") && !/disputed before the ad starts/.test(off) && js.includes("its payment is disputed, and it waits until the bank decides") && js.includes("The refund time in your receipt does not apply during this check. We will write to you when it is done.") && !/payment_check|disputed:/.test(js), "the terms and the private page say what a dispute or a longer check does to a waiting ad, and name no reason the code no longer gives");
   ok(Object.keys(C.SELLER_AD_DECLINE_REASONS).join() === "kind,words,service,other" && Object.entries(C.SELLER_AD_DECLINE_REASONS).every(([k, v]) => js.includes(`${k}: ${JSON.stringify(v)}`)), "and names each decline reason in the sentence its email carries");
   const w = readRig(), a = await w.run(1); await w.ads.tick(); await w.ads.approve(a.id); const b = await w.run(2); await w.ads.decline(b.id, { why: "kind" });
   const texts = [on, page(SALE), manage(SALE), w.calls[0][1].custom_text.submit.message, ...w.mails.map((m) => m.subject + m.text + m.html), ...w.notes.map((m) => m.subject + m.text)];

@@ -5801,6 +5801,12 @@ app.get("/api/gateway-status", async (req, res) => {
     // public answer, so nobody outside learns that such an event exists. The
     // status Worker and the heartbeat read it with their tokens.
     ...(full || probeRead ? { childSafetyReport: { status: (() => { try { return childSafetyReportStatus(); } catch { return "unknown"; } })() } } : {}),
+    // Paid seller ads that wait for us (src/seller-ads.js reviewWord): clear while
+    // none waits, pending while one waits to be read, due while one needs a
+    // person now (a screen matched it, the card network warned about its
+    // payment, or its wait ends within a day). OPERATOR-ONLY, and only with the
+    // operator token: nobody outside learns that an ad waits or was matched.
+    ...(full ? { sellerAdReview: { status: (() => { try { return sellerAds.reviewWord(); } catch { return "unknown"; } })() } } : {}),
     // An operator credential used as it was not before, in the last 24 hours
     // (src/operator-sign-in-watch.js), and a burst of wrong ones from one
     // address inside the hour (src/server/operator-auth.js). OPERATOR-ONLY,

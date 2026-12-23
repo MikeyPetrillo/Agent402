@@ -25,7 +25,15 @@
 // (sellerAdsReadFirst; SELLER_ADS_REVIEW=off starts it at its payment): it is
 // shown nowhere, holds its place, and its days begin when `approve` starts it.
 // `decline`, or SELLER_AD_REVIEW_MAX_DAYS with no reading, turns it away with
-// its whole price. A card billed in a country under a blocking program is held
+// its whole price: those two are the only ways a waiting ad's price goes back.
+// A card network's warning, a dispute and a screen's match send nothing by
+// themselves. A warned ad is not started. A disputed one is held off the board,
+// its wait stopped, until the bank decides: won, it waits to be read again;
+// lost, it is turned away. One a screen matched is never started and never
+// refunded by the clock: at its wait's end it leaves the board and still waits
+// for a person, who declines it (the whole price) or holds its payment
+// (`end` with breach: a blocked-payment event, nothing refunded).
+// A card billed in a country under a blocking program is held
 // and recorded, as a credits purchase is (src/credits.js). An ad we end for a
 // reason that is not the seller's breach has its unused days refunded, the
 // day in progress counted as unused. A refund is written down before it is
@@ -88,12 +96,20 @@ export function unusedRefund(ad, now) {
 }
 const heldNow = (ad, now) => ad.status === "draft" && ms(ad.heldUntil) > now;
 const disputed = (ad) => ad.status === "paused" && ad.pausedBy === "dispute";
+/** A waiting ad a screen matched: never started, and never refunded without a person. */
+const matched = (ad) => ad.check?.listed === true;
+/** A waiting ad off the board: its payment is disputed, or a screen matched it and its wait has ended. */
+const parked = (ad) => ad.status === "waiting" && Boolean(ad.disputedAt || ad.heldAt);
 // An ad whose payment is disputed is shown to nobody and may never return: it takes no place.
 // A paid ad that waits to be read keeps its place, so the board is never sold past its size.
-const onBoard = (ad, now) => ad.status === "active" ? ms(ad.endsAt) > now : ad.status === "waiting" || (ad.status === "paused" && !disputed(ad)) || heldNow(ad, now);
+const onBoard = (ad, now) => ad.status === "active" ? ms(ad.endsAt) > now : (ad.status === "waiting" && !parked(ad)) || (ad.status === "paused" && !disputed(ad)) || heldNow(ad, now);
 /** When a waiting ad's wait ends (ms): the moment its receipt named, else SELLER_AD_REVIEW_MAX_DAYS after its payment. */
 const waitEnds = (ad) => { const by = ms(ad.reviewBy); return Number.isFinite(by) ? by : ms(ad.waitingSince ?? ad.paidAt) + SELLER_AD_REVIEW_MAX_DAYS * DAY_MS; };
-const sellerBusy = (ad, now) => onBoard(ad, now) || disputed(ad);
+const sellerBusy = (ad, now) => onBoard(ad, now) || disputed(ad) || ad.status === "waiting";
+/** A seller mail that was not taken is tried again after 1, 4, 9 ... minutes (a day at most), for this many days. */
+export const OWED_MAIL_DAYS = 7;
+/** What the operator's approve answers: the ad's dates, and whether it is shown now. */
+export const startAnswer = (ad) => ({ status: ad.status, startsAt: ad.startsAt, endsAt: ad.endsAt, showing: ad.check?.ok === true, ...(ad.check?.ok === true ? {} : { note: "its address failed our last daily check: the ad is not shown until a check passes, and its days run meanwhile" }) });
 /** Places one client address may hold with unpaid checkouts at once. */
 export const HOLDS_PER_CLIENT = 2;
 /**
@@ -166,9 +182,10 @@ export function createAdCounts({ redis = sharedRedis } = {}) {
 export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null, counts = createAdCounts(), probe, readMarker, dnsPublishes, sanctionNames, addressListed, walletBlocked = () => null, removed = () => false, selfCheck = () => null, countries = SELLER_AD_COUNTRIES, regionTreatment = () => null, recordSanctions = async () => null, recordSale = () => {}, recordOwed = async () => null, mail = async () => false, termsDate = () => null, env = process.env, now = () => Date.now(), log = console.log }) {
   const d = doc || createJsonDocument({ name: DOC_NAME, file: process.env.SELLER_ADS_FILE || null, log: () => {} });
   let cache = bodyOf(null);
+  let read = false; // the store was read at least once: the review word has something to say
   let shown = { from: null, rows: [] }; // the running ads' built rows for `cache`
   let rotation = 0;
-  const take = (b) => { cache = bodyOf(JSON.parse(JSON.stringify(b ?? null))); noteSellerAdRecords(Object.keys(cache.ads).length > 0); return cache; };
+  const take = (b) => { cache = bodyOf(JSON.parse(JSON.stringify(b ?? null))); read = true; noteSellerAdRecords(Object.keys(cache.ads).length > 0); return cache; };
   const refresh = async () => take(await d.load({ ads: {} }));
   async function update(mutate) {
     let out = null, thrown = null;
@@ -326,8 +343,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           : billed !== a.country ? "country"
           : Object.values(others).some((x) => x.seller === a.seller && sellerBusy(x, t)) ? "seller_running"
           : !heldNow(a, t) && boardOf(others, t, sellerAdsMax(env)).full ? "no_place" : null;
-        // Read first or started at once: what its checkout said, else the switch now (a checkout opened by an earlier release).
-        const waits = !why && (typeof a.readFirst === "boolean" ? a.readFirst : sellerAdsReadFirst(env));
+        // Read first or started at once: what its checkout said. One that kept no word was opened by an
+        // earlier release, whose card page said the ad runs from payment: it starts at its payment.
+        const waits = !why && a.readFirst === true;
         a.sessions[sessionId] = { pi, cents, at: iso(t), outcome: why || (waits ? "waiting" : "started") };
         if (why) {
           if (why !== "blocked" && cents > 0) a.refunds.push({ key: `s${Object.keys(a.sessions).length}`, pi, cents, why, state: "due", at: iso(t), attempts: 0 });
@@ -424,21 +442,35 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   const drop = (a, t, reason, { refund = false } = {}) => {
     if (refund && a.paidCents > 0) a.refunds.push({ key: `e${a.refunds.length + 1}`, pi: a.pi, cents: a.paidCents, why: reason, state: "due", at: iso(t), attempts: 0 });
     a.status = "refused"; a.endedAt = iso(t); a.reason = reason;
+    for (const k of ["disputedAt", "waitLeftMs", "heldAt"]) delete a[k];
     return a;
   };
+  // A mail its seller is owed (the ad runs, it was turned away, its check goes on): written with the
+  // change it reports, sent at once, and tried again by the minute job until the mail is taken.
+  // `sending`: the caller sends it now (a try already counted); otherwise the minute job's pass does, at once.
+  const owe = (a, t, kind, extra = null, { sending = true } = {}) => { a.owedMail = { kind, ...(extra ? { extra } : {}), at: iso(t), ...(sending ? { tried: iso(t), tries: 1 } : { tries: 0 }) }; return a; };
+  async function deliver(ad) {
+    const m = ad?.owedMail;
+    if (!m) return false;
+    const sent = await mail(m.kind, ad, m.extra || {}).catch(() => false);
+    if (sent) await update((ads) => { const x = at(ads, ad.id); if (!x?.owedMail || x.owedMail.at !== m.at || x.owedMail.kind !== m.kind) return SKIP_UPDATE; delete x.owedMail; return x; }).catch(() => {});
+    return Boolean(sent);
+  }
   /** We have read a waiting ad and it may run: it starts now, and its days count from now. */
   async function approve(id) {
     const ad = await update((ads) => {
       const a = need(ads, id), t = now();
       if (a.status !== "waiting") throw err(409, "that ad does not wait to be read");
+      if (a.disputedAt) throw err(409, "that ad's payment is disputed; it waits until the bank decides, and nothing is sent beside a dispute");
+      // A match stays on the ad until a person turns it away: it is never started over one, and never refunded by the clock.
+      if (matched(a)) throw err(409, "one of our screens matched this ad; read its record and the sanctions events, then decline it (its whole price goes back) or hold its payment (/__operator/seller-ads/end with breach)");
+      if (a.warnedAt) throw err(409, "the card network warned that this ad's payment may be fraudulent, so it cannot start; decline it, or its whole price is refunded when its wait ends");
       if (!(t < waitEnds(a))) throw err(409, "that ad's wait has ended; its whole price is being refunded");
       if (sellerAdsMode(env) === "off") throw err(409, "ads are switched off on this server, so this ad cannot start; decline it, or its whole price is refunded when its wait ends");
-      // A match stays on the ad until a person turns it away: it is never started over one.
-      if (a.check?.listed === true) throw err(409, "one of our screens matched this ad; read its record and the sanctions events, then decline it");
       a.status = "active"; a.readAt = iso(t); a.startsAt = iso(t); a.endsAt = iso(t + SELLER_AD_DAYS * DAY_MS);
-      return a;
+      return owe(a, t, "running");
     });
-    await mail("running", ad).catch(() => false);
+    await deliver(ad);
     return ad;
   }
   /** Turn a waiting ad away with its whole price, by the existing refund path, and tell its seller why. */
@@ -446,11 +478,12 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const ad = await update((ads) => {
       const a = need(ads, id), t = now();
       if (a.status !== "waiting") throw err(409, "that ad does not wait to be read");
+      if (a.disputedAt) throw err(409, "that ad's payment is disputed; nothing is sent beside a dispute, so it can be declined only once the bank has decided");
       mark(a);
-      return drop(a, t, reason, { refund: true });
+      return owe(drop(a, t, reason, { refund: true }), t, "refused", { why: reason });
     });
     await sendRefunds(id);
-    await mail("refused", ad, { why: reason }).catch(() => false);
+    await deliver(ad);
     return { ad: at(cache.ads, id) || ad, refund: { cents: ad.paidCents } };
   }
   /** We have read a waiting ad and it will not run. `why`: a reason the copy names; `note`: a plain sentence of the operator's for the seller. */
@@ -466,18 +499,29 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   });
   /** End an ad. `breach`: the seller broke the terms, nothing is refunded; `full`: the whole price goes back; otherwise the unused days do. */
   async function end(id, { breach = false, full = false } = {}) {
-    let refund = null, waits = false;
+    let refund = null, waits = false, held = false;
     const ad = await update((ads) => {
-      waits = false;
+      waits = false; held = false;
       const a = need(ads, id), t = now();
-      // A waiting ad that broke the terms is turned away with nothing refunded; any other end of one is `decline`.
-      if (a.status === "waiting" && breach) { refund = null; return drop(a, t, "breach"); }
+      // A waiting ad never ran, so no end of one keeps its price, but this: a person read the record of an ad a
+      // screen matched and found the match true. Its payment is held, as a card billed under a blocking program is.
+      if (a.status === "waiting" && breach) {
+        if (!matched(a)) throw err(409, "that ad has not started and no screen matched it; decline it, and its whole price goes back");
+        refund = null; held = true;
+        return owe(drop(a, t, "blocked"), t, "refused", { why: "blocked" });
+      }
       if (a.status !== "active" && a.status !== "paused") throw err(409, a.status === "waiting" ? "that ad has not started; approve or decline it" : "that ad is not running");
       // Nothing is sent beside a dispute: an ad ended for no breach keeps what it is owed, sent only if the dispute is won.
       if (disputed(a)) { const owed = breach ? null : full ? { cents: a.paidCents, days: SELLER_AD_DAYS } : unusedRefund(a, t); close(a, t, { reason: breach ? "breach" : "ended_by_us" }); if (owed?.cents > 0) { a.refundIfWon = owed; waits = true; } return a; }
       refund = breach ? null : full ? { cents: a.paidCents, days: SELLER_AD_DAYS } : unusedRefund(a, t);
       return close(a, t, { reason: breach ? "breach" : "ended_by_us", refund });
     });
+    if (held) {
+      const row = await Promise.resolve().then(() => recordSanctions({ kind: "blocked-payment", rail: "stripe", country: ad.billing?.country || ad.country, amount: (ad.paidCents / 100).toFixed(2), amountUsd: ad.paidCents / 100, route: "seller ad", via: "seller-ad-operator", paymentRef: ad.pi || id, detail: `seller ad ${id}: a screen matched it while it waited and a person confirmed the match; held as blocked property, not refunded, no ad ran` })).catch(() => null);
+      log(`[seller-ads] ${id}: a matched ad that never started was turned away; its payment is held, not refunded${row ? "" : "; its sanctions event was NOT recorded, record it by hand"}`);
+      await deliver(ad);
+      return { ad: at(cache.ads, id) || ad, refund, held: { eventRecorded: Boolean(row) } };
+    }
     await sendRefunds(id);
     if (!waits) await mail("ended", ad, { refund, breach }).catch(() => false); // told with the amount once the dispute is decided
     return { ad: at(cache.ads, id) || ad, refund };
@@ -496,14 +540,17 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (a.status !== "active" && a.status !== "paused" && a.status !== "waiting") return SKIP_UPDATE;
       // Stripe can send a dispute's close before its start: one already decided pauses nothing.
       if (dispute && reversal?.disputeId && (a.closedDisputes || []).includes(reversal.disputeId)) return SKIP_UPDATE;
-      // A waiting ad whose payment is disputed or returned does not start. Nothing is sent beside a dispute: its price goes back only if the dispute is won.
-      if (a.status === "waiting") { drop(a, t, dispute ? "disputed" : "refunded_in_full"); if (dispute && a.paidCents > 0) a.refundIfWon = { cents: a.paidCents }; return a; }
+      // A waiting ad whose payment came back in full outside this module does not start, and we send nothing beside it.
+      if (a.status === "waiting" && !dispute) return drop(a, t, "refunded_in_full");
+      // One whose payment is disputed is held: off the board, not started, its wait stopped, and nothing is sent
+      // beside the dispute. The bank's decision moves it (disputeClosed), never the clock.
+      if (a.status === "waiting") { if (a.disputedAt) return SKIP_UPDATE; a.disputedAt = iso(t); a.waitLeftMs = Math.max(0, waitEnds(a) - t) || 0; return a; }
       // A pause of ours (the operator's, the switch's) stands under the dispute's and comes back if it is won.
       if (dispute && a.status === "paused") { if (a.pausedBy !== "dispute") { a.pausedBefore = a.pausedBy; a.pausedBy = "dispute"; } return a; }
       return dispute ? pauseOn(a, t, "dispute") : close(a, t, { reason: "refunded_in_full" });
     });
     const waited = ad.status === "waiting";
-    log(`[seller-ads] ${ad.id}: its payment was ${dispute ? `disputed; the ad ${waited ? "does not start" : "is paused"}` : `refunded in full; the ad ${waited ? "does not start" : "is ended"}`}`);
+    log(`[seller-ads] ${ad.id}: its payment was ${dispute ? `disputed; the ad ${waited ? "is held, not started" : "is paused"}` : `refunded in full; the ad ${waited ? "does not start" : "is ended"}`}`);
     return true;
   }
   /** A dispute closed: won, the ad runs on; lost, it ends (the bank returned the money). */
@@ -521,6 +568,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (refund) a.refunds.push({ key: `e${a.refunds.length + 1}`, pi: a.pi, ...refund, why: a.reason, state: "due", at: iso(t), attempts: 0 });
         return a;
       }
+      // A waiting ad held under the dispute. Lost: the bank returned the money, and it does not start. Won: it
+      // waits to be read again with the time it had left, and we are told again; nothing is sent by the decision.
+      if (a.status === "waiting" && a.disputedAt) {
+        if (!won) return drop(a, t, "dispute_lost");
+        a.reviewBy = iso(t + (Number(a.waitLeftMs) || 0)); a.disputeWonAt = iso(t);
+        for (const k of ["disputedAt", "waitLeftMs", "toldWaiting"]) delete a[k];
+        return a;
+      }
       // Its start has not arrived (or never will): a lost one still ends a running ad.
       if (!disputed(a)) return !early ? SKIP_UPDATE : !won && (a.status === "active" || a.status === "paused") ? close(a, t, { reason: "dispute_lost" }) : !won && a.status === "waiting" ? drop(a, t, "dispute_lost") : a;
       if (!won) return close(a, t, { reason: "dispute_lost" });
@@ -528,16 +583,20 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       a.pausedBy = a.pausedBefore; a.pausedAt = iso(t); delete a.pausedBefore;
       return a;
     });
-    // An ad that never started is told so, with its whole price; one that ran, the amount for its unused days.
-    if (refund) { await sendRefunds(ad.id); await (after.startsAt ? mail("ended", after, { refund, breach: false }) : mail("refused", after, { why: after.reason })).catch(() => false); }
+    // An ad we ended under the dispute is told so, with the amount for its unused days.
+    if (refund) { await sendRefunds(ad.id); await mail("ended", after, { refund, breach: false }).catch(() => false); }
     return true;
   }
 
-  /** The card network warned that the payment may be fraudulent: the ad ends and the whole price goes back. */
+  /**
+   * The card network warned that the payment may be fraudulent. A running ad ends and the whole price goes back.
+   * A waiting ad is marked and never started, and the warning itself sends nothing: we are told at once, and its
+   * price goes back when a person declines it or when its wait ends unread.
+   */
   async function fraudWarning(pi) {
     const ad = await byPayment(pi);
     if (!ad) return false;
-    if (ad.status === "waiting") await turnAway(ad.id, "payment_check");
+    if (ad.status === "waiting") await update((ads) => { const a = need(ads, ad.id); if (a.status !== "waiting" || a.warnedAt) return SKIP_UPDATE; a.warnedAt = iso(now()); return a; });
     else if (ad.status === "active" || (ad.status === "paused" && ad.pausedBy !== "dispute")) await end(ad.id, { full: true });
     return true;
   }
@@ -554,8 +613,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         else if (a.status === "paused" && a.pausedBy === "switch" && !off) resumeOn(a, t);
         else if (a.status === "paused" && a.pausedBy !== "dispute" && t - ms(a.pausedAt) >= SELLER_AD_PAUSE_MAX_DAYS * DAY_MS) { const refund = unusedRefund(a, t); close(a, t, { reason: "ended_by_us", refund }); out.push(["ended", a, { refund, breach: false }]); }
         // Not read inside the time its receipt named: it does not start, and its whole price goes back.
-        // One a list matched waits for a person instead: nothing is returned on a match without one.
-        else if (a.status === "waiting" && a.check?.listed !== true && !(t < waitEnds(a))) { drop(a, t, "not_read", { refund: true }); out.push(["refused", a, { why: "not_read" }]); }
+        // One a list matched waits for a person instead: nothing is returned on a match without one. It
+        // leaves the board, so its place is sold again, and its seller is told the check goes on.
+        // One whose payment is disputed is not judged by the clock at all.
+        else if (a.status === "waiting" && !a.disputedAt && !(t < waitEnds(a))) {
+          if (!matched(a)) owe(drop(a, t, "not_read", { refund: true }), t, "refused", { why: "not_read" }, { sending: false });
+          else if (!a.heldAt) { a.heldAt = iso(t); owe(a, t, "checking", null, { sending: false }); }
+        }
         if (a.status === "draft" && a.checkoutUntil && !(ms(a.checkoutUntil) > t)) endCheckout(a);
         const open = a.refunds?.some((r) => r.state !== "done" && r.state !== "owed");
         const ended = ms(a.endedAt);
@@ -572,10 +636,31 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (JSON.stringify(trial) !== before) await update((ads) => { mails.length = 0; plan(ads, mails); return true; });
     for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => ["due", "pending", "failed"].includes(r.state))) await sendRefunds(a.id);
     for (const [kind, a, extra] of mails) await mail(kind, a, extra).catch(() => false);
-    // To us: each paid ad that waits to be read, each that started unread (SELLER_ADS_REVIEW=off), and each a list matched after its payment. Tried every pass until the mail is taken.
-    for (const a of Object.values(cache.ads)) for (const [kind, due, told] of [["waiting", a.status === "waiting" && !a.toldWaiting, "toldWaiting"], ["started", Boolean(a.paidAt) && !a.waitingSince && !a.toldStarted, "toldStarted"], ["match", a.check?.listed === true && Boolean(a.paidAt) && !a.toldMatch, "toldMatch"]]) {
-      if (!due || !(await mail(kind, a).catch(() => false))) continue;
-      await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; x[told] = iso(t); return x; });
+    // To its seller: a mail owed and not taken yet. One server takes each try; the others read it as tried.
+    for (const a of Object.values(cache.ads)) {
+      const m = a.owedMail;
+      if (!m) continue;
+      const tries = Math.max(0, Number(m.tries) || 0);
+      if (!a.email || t - ms(m.at) > OWED_MAIL_DAYS * DAY_MS) { log(`[seller-ads] ${a.id}: its ${m.kind} mail was not taken; no longer tried`); await update((ads) => { const x = at(ads, a.id); if (!x?.owedMail || x.owedMail.at !== m.at) return SKIP_UPDATE; delete x.owedMail; return x; }).catch(() => {}); continue; }
+      if (tries && t - ms(m.tried) < Math.min(DAY_MS, tries ** 2 * MIN_MS)) continue; // tried again after 1, 4, 9 ... minutes
+      const mine = await update((ads) => { const x = at(ads, a.id); if (!x?.owedMail || x.owedMail.at !== m.at || (x.owedMail.tries || 0) !== tries) return SKIP_UPDATE; x.owedMail.tried = iso(t); x.owedMail.tries = tries + 1; return true; });
+      if (mine) await deliver(at(cache.ads, a.id));
+    }
+    // To us: each paid ad that waits to be read (again each day while it waits), each that started unread
+    // (SELLER_ADS_REVIEW=off), each a list matched after its payment (again each day while it waits for a
+    // person), and each waiting ad the card network warned about. Tried every pass until the mail is taken.
+    const again = (told) => t - ms(told) >= DAY_MS;
+    for (const a of Object.values(cache.ads)) {
+      const waits = a.status === "waiting";
+      for (const [kind, due, told] of [
+        ["waiting", waits && !a.disputedAt && !matched(a) && (!a.toldWaiting || again(a.toldWaiting)), "toldWaiting"],
+        ["started", Boolean(a.paidAt) && !a.waitingSince && !a.toldStarted, "toldStarted"],
+        ["match", matched(a) && Boolean(a.paidAt) && (!a.toldMatch || (waits && !a.disputedAt && again(a.toldMatch))), "toldMatch"],
+        ["warned", waits && Boolean(a.warnedAt) && !a.toldWarned, "toldWarned"],
+      ]) {
+        if (!due || !(await mail(kind, a, { again: Boolean(a[told]) }).catch(() => false))) continue;
+        await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; x[told] = iso(t); return x; });
+      }
     }
     // The daily screens: of a running ad, and of a paid one that waits to be read.
     if (!off) for (const a of Object.values(cache.ads)) {
@@ -654,7 +739,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       ...(ad.startsAt ? { startsAt: ad.startsAt, endsAt: ad.status === "paused" ? null : ad.status === "ended" ? ad.endedAt : ad.endsAt, shown: n.shown, opened: n.opened, countsComplete: n.shared, days: n.days } : {}),
       ...(ad.status === "active" ? { showing: ad.check?.ok === true, ...(ad.check?.listed === true ? { inReview: true } : {}) } : {}),
       // Paid and not started: it starts once we have read it, or its whole price goes back at `readBy`.
-      ...(ad.status === "waiting" ? { waiting: { since: ad.waitingSince ?? ad.paidAt, readBy: ad.check?.listed !== true && Number.isFinite(waitEnds(ad)) ? iso(waitEnds(ad)) : null, days: SELLER_AD_DAYS }, ...(ad.check?.listed === true ? { inReview: true } : {}) } : {}),
+      ...(ad.status === "waiting" ? { waiting: { since: ad.waitingSince ?? ad.paidAt, readBy: !matched(ad) && !ad.disputedAt && Number.isFinite(waitEnds(ad)) ? iso(waitEnds(ad)) : null, days: SELLER_AD_DAYS, ...(ad.disputedAt ? { disputed: true } : {}) }, ...(matched(ad) ? { inReview: true } : {}) } : {}),
       ...(ad.reason ? { reason: ad.reason } : {}),
       ...(ad.declined ? { declined: ad.declined } : {}),
       ...(ad.refunds?.length ? { refunds: refundsOf(ad) } : {}),
@@ -667,10 +752,22 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const rows = Object.values(cache.ads).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const ads = [];
     for (const { token: _t, checkoutUrl: _u, client: _c, ...a } of rows) ads.push({ ...a, ...(a.startsAt ? { counts: await counts.read(a.id) } : {}), ...(a.status === "active" || a.status === "paused" ? { refundIfEndedNow: unusedRefund(a, t) } : {}) });
-    return { mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, readFirst: sellerAdsReadFirst(env), ads };
+    return { mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, review: reviewWord(), readFirst: sellerAdsReadFirst(env), ads };
+  }
+  /**
+   * One word on the ads that wait for us, from the store as last read, never a count: clear (none waits),
+   * pending (one waits to be read), due (one needs a person now: a screen matched it, the card network warned
+   * about its payment, or its wait ends within a day), unknown (the store was not read yet). An ad held under
+   * a dispute waits on the bank, not on us.
+   */
+  function reviewWord() {
+    if (!read) return "unknown";
+    const t = now(), ours = Object.values(cache.ads).filter((a) => a.status === "waiting" && !a.disputedAt);
+    if (!ours.length) return "clear";
+    return ours.some((a) => matched(a) || a.warnedAt || waitEnds(a) - t < DAY_MS) ? "due" : "pending";
   }
   const board = () => boardOf(cache.ads, now(), sellerAdsMax(env));
-  return { create, checkout, claim, status, approve, decline, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board };
+  return { create, checkout, claim, status, approve, decline, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board, reviewWord };
 }
 
 /** The disclosure sentence of a seller ad; the connector's adds one for the agent. */

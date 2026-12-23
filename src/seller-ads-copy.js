@@ -72,7 +72,7 @@ ${both ? `<h2 id="outside-services">Ads for your own service</h2>
   <li><b>Your claims are yours.</b> You answer for your service, your name, your words and every claim in them. They must be true, and yours to use. We check only what item 3 says and our screens; passing them is not our approval of your service.</li>
   <li><b>No endorsement.</b> Every ad is labeled Ad and names your site as the one that paid. You may not present it anywhere as our recommendation, ranking, review or partnership.</li>
   <li><b>Payment and tax.</b> You pay ${SELLER_AD_PRICE} once, by card, before the ad starts. Nothing renews. You are asked to pay only after every check has passed and a place is free. Any sales tax we must collect is included in the price. You are responsible for any other tax on your purchase.</li>
-${readFirst ? `  <li><b>When your ad starts.</b> We read your ad before it starts, ${READ_FIRST} of your payment. Until then it is not shown, it keeps its place, and its ${SELLER_AD_DAYS} days have not begun: they count from the moment it starts, and we write to you then. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment, it does not run and the whole payment is refunded to the card.</li>
+${readFirst ? `  <li><b>When your ad starts.</b> We read your ad before it starts, ${READ_FIRST} of your payment. Until then it is not shown, it keeps its place, and its ${SELLER_AD_DAYS} days have not begun: they count from the moment it starts, and we write to you then. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment, it does not run and the whole payment is refunded to the card. If your payment is disputed before the ad starts, the ad waits and that time stops until the dispute is decided; if the bank returns your payment, the ad does not run.</li>
 ` : ""}  <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and the whole payment is refunded to the card. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
   <li><b>If we pause or end an ad.</b> While we pause an ad its time stops. A pause lasts at most ${SELLER_AD_PAUSE_MAX_DAYS} days: after that the ad ends. A pause for a disputed payment lasts until the dispute is decided; if the bank returns your payment, the ad ends. If we end your ad for a reason that is not your breach of these terms, we refund the unused days to the card, in proportion to the ${SELLER_AD_DAYS} days, with the day in progress counted as unused. We send that refund within 5 business days; your bank may take longer to show it.</li>
   <li><b>When nothing is refunded.</b> If we end your ad because you broke these terms, or you ask us to end it early, the price is not refunded. We check your address again each day. While it fails that check the ad is not shown and its time still runs.</li>
@@ -173,25 +173,35 @@ const REFUSED_WHY = {
   no_order: "The order it paid for had already expired.",
   amount: "The amount paid was not the price of the ad.",
   not_read: `We did not read your ad within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment.`,
-  payment_check: "We could not accept this payment.",
-  disputed: "Your payment was disputed before the ad started.",
 };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
-export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null } = {}) {
-  // To us: a paid ad that waits to be read, one that started unread, and one a sanctions list matched after its payment. Never its private link.
-  if (kind === "started" || kind === "match" || kind === "waiting") {
+export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false } = {}) {
+  // To us: a paid ad that waits to be read (`again`: the daily reminder), one that started unread, one a sanctions list
+  // matched after its payment, and a waiting one the card network warned about. Never its private link.
+  if (kind === "started" || kind === "match" || kind === "waiting" || kind === "warned") {
     const waits = ad.status === "waiting", decline = `POST ${baseUrl}/__operator/seller-ads/decline with {"id": "${ad.id}", "reason": "other"}`;
     const lines = kind === "waiting"
-      ? [`A paid seller ad waits to be read. It is not shown, and its ${SELLER_AD_DAYS} days have not begun. Read it: is it one of the kinds the advertising terms refuse?`, `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`,
-        `To start it: POST ${baseUrl}/__operator/seller-ads/approve with {"id": "${ad.id}"}. Its ${SELLER_AD_DAYS} days count from then.`,
+      ? [`A paid seller ad ${again ? "still waits" : "waits"} to be read. It is not shown, and its ${SELLER_AD_DAYS} days have not begun. Read it: is it one of the kinds the advertising terms refuse?`,
+        ...(ad.disputeWonAt ? ["Its payment was disputed, and the bank decided for us. It waits to be read again, with the time it had left."] : []),
+        `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`,
+        ad.warnedAt ? "The card network warned that its payment may be fraudulent, so it cannot be started." : `To start it: POST ${baseUrl}/__operator/seller-ads/approve with {"id": "${ad.id}"}. Its ${SELLER_AD_DAYS} days count from then.`,
         `To decline it with a full refund: ${decline}. The reason is one of ${Object.keys(SELLER_AD_DECLINE_REASONS).join(", ")}, and the seller is told it in plain words; "note" adds a sentence of yours.`,
-        `Not read by ${day(ad.reviewBy)}, its whole price is refunded to the card automatically.`]
+        `Not read by ${day(ad.reviewBy)}, its whole price is refunded to the card automatically. This note is sent again each day while it waits.`]
+      : kind === "warned"
+      ? ["The card network warned that the payment for a seller ad that waits to be read may be fraudulent. The ad cannot be started. The warning itself refunded nothing.",
+        `To return its whole price now: ${decline}.`,
+        ad.check?.listed === true ? "One of our screens also matched this ad, so nothing is refunded until you decide." : `Left as it is, its whole price is refunded to the card automatically at ${day(ad.reviewBy)}.`,
+        `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`]
       : kind === "match" && waits
-      ? ["A paid seller ad that waits to be read matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It cannot be started, and while the match stands its price goes back only if you decline it. Read its record and the sanctions events.", `If the match is false, decline it with a full refund: ${decline}.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`]
+      ? ["A paid seller ad that waits to be read matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It cannot be started, and while the match stands its price goes back only if you decline it. Read its record and the sanctions events.",
+        `If the match is false, decline it with a full refund: ${decline}.`,
+        `If the match is true, hold its payment: POST ${baseUrl}/__operator/seller-ads/end with {"id": "${ad.id}", "breach": true}. Nothing is refunded, a blocked-payment event is recorded, and the seller is told to write to us.`,
+        `${ad.heldAt ? "Its wait has ended: it has left the board, and it still waits for your decision." : `It keeps its place until ${day(ad.reviewBy)}. After that it leaves the board and still waits for your decision.`} This note is sent again each day until you decide.`,
+        `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`]
       : kind === "started"
       ? ["A seller ad started. Look it over: is it one of the kinds the advertising terms refuse?", `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`, `To pause it: POST ${baseUrl}/__operator/seller-ads/pause with {"id": "${ad.id}", "paused": true}. To end it with a refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}"}.`]
       : ["A running seller ad matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It is no longer shown. Read its record and the sanctions events.", `If the match is false, end it with a full refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}", "full": true}.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
-    return { to: HELP, subject: kind === "waiting" ? `Seller ad waits to be read: ${ad.host}` : kind === "started" ? `Seller ad started: ${ad.host}` : `Seller ad needs a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
+    return { to: HELP, subject: kind === "waiting" ? `Seller ad ${again ? "still waits" : "waits"} to be read: ${ad.host}` : kind === "started" ? `Seller ad started: ${ad.host}` : kind === "warned" ? `Seller ad payment warning: ${ad.id}` : `Seller ad ${again ? "still needs" : "needs"} a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
   }
   if (!ad?.email) return null;
   const link = `${baseUrl}${SELLER_AD_MANAGE_PATH}#${ad.id}.${ad.token}`, terms = `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`;
@@ -214,6 +224,10 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
   } else if (kind === "running") {
     subject = "Your Agent402 ad is running";
     lines = [`We have read your ad for ${ad.url}, and it is running.`, `Started: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`, `Order: ${ad.id}.`, `Your private page, with the counts of times shown and link opened: ${link}`, `Terms: ${terms}`];
+  } else if (kind === "checking") {
+    // A screen matched a waiting ad and its wait has ended: the refund its receipt named is not sent while a person decides.
+    subject = "Your Agent402 ad has not started";
+    lines = ["Your ad has not started. We are still checking it, so the refund time in your receipt does not apply. We will write to you when the check is done.", `Order: ${ad.id}.`, `Terms: ${terms}`];
   } else if (kind === "refused") {
     const held = why === "blocked";
     // Read and declined: the reason the operator named, and its own sentence when it wrote one.

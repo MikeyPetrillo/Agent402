@@ -11,7 +11,7 @@ import { adShell } from "./sponsored-listing-copy.js";
 import { sponsoredAddressKey } from "./sponsored-listing.js";
 import { sellerAdsOrderPage, sellerAdManagePage, SELLER_AD_DECLINE_REASONS } from "./seller-ads-copy.js";
 import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsMax } from "./sponsored-switch.js";
-import { AD_ID_RE } from "./seller-ads.js";
+import { AD_ID_RE, startAnswer } from "./seller-ads.js";
 
 const COUNTRIES = SELLER_AD_COUNTRIES;
 /** The longest sentence of its own the operator adds to a decline. */
@@ -87,9 +87,9 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
     try { res.json({ ok: true, id, ...(await run(id, req.body)) }); } catch (e) { refuse(res, e); }
   };
   const body = express.json({ limit: "2kb" });
-  const ended = ({ ad, refund }) => ({ status: ad.status, refundUsd: (refund?.cents || 0) / 100, refunds: ad.refunds.map(({ key, cents, state }) => ({ key, usd: cents / 100, state })) });
-  // {"id"}: a paid ad that waits was read and may run: it starts now, and its days count from now.
-  app.post("/__operator/seller-ads/approve", body, act(async (id) => { const a = await ads.approve(id); return { status: a.status, startsAt: a.startsAt, endsAt: a.endsAt }; }));
+  const ended = ({ ad, refund, held = null }) => ({ status: ad.status, refundUsd: (refund?.cents || 0) / 100, refunds: ad.refunds.map(({ key, cents, state }) => ({ key, usd: cents / 100, state })), ...(held ? { held: true, sanctionsEvent: held.eventRecorded ? "recorded" : "not recorded: record it by hand" } : {}) });
+  // {"id"}: a paid ad that waits was read and may run: it starts now, and its days count from now. `showing` false: its address failed our last check, and it is not shown until one passes.
+  app.post("/__operator/seller-ads/approve", body, act(async (id) => startAnswer(await ads.approve(id))));
   // {"id", "reason", "note"?}: a paid ad that waits was read and will not run: the whole price goes back, and the seller is told the reason's sentence.
   app.post("/__operator/seller-ads/decline", body, act(async (id, b) => {
     const reasons = Object.keys(SELLER_AD_DECLINE_REASONS), bad = (m) => Object.assign(new Error(m), { statusCode: 400 });
@@ -103,7 +103,8 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   app.post("/__operator/seller-ads/pause", body, act(async (id, b) => { if (typeof b.paused !== "boolean") throw Object.assign(new Error('pass {"id", "paused": true|false}'), { statusCode: 400 }); return { status: (await ads.setPaused(id, b.paused)).status }; }));
   // {"id", "full": true|false}: end the ad and refund its unused days, or the whole price.
   app.post("/__operator/seller-ads/refund", body, act(async (id, b) => ended(await ads.end(id, { full: b.full === true }))));
-  // {"id", "breach": true}: the seller broke the terms: ended (or, waiting, never started), nothing refunded. Any other end refunds.
+  // {"id", "breach": true}: the seller broke the terms: ended, nothing refunded. Any other end refunds. A waiting ad never ran, so this
+  // keeps its price only when a screen matched it: its payment is held with a blocked-payment event; any other waiting ad is declined.
   app.post("/__operator/seller-ads/end", body, act(async (id, b) => { if (b.breach !== true) throw Object.assign(new Error('pass {"id", "breach": true} to end an ad with no refund; any other end is /__operator/seller-ads/refund'), { statusCode: 400 }); return ended(await ads.end(id, { breach: true })); }));
   // {"id"}: the order's VAT number was read as valid in its authority's register.
   app.post("/__operator/seller-ads/vat-verified", body, act(async (id) => ({ vatVerifiedAt: (await ads.verifyVat(id)).vatVerifiedAt })));

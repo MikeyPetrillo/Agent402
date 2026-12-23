@@ -52,6 +52,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   sanctionsScreen: { status: ["fresh", "stale", "missing", "unknown"] },
   sanctionsReport: { status: ["clear", "due", "attention", "unknown"] },
   childSafetyReport: { status: ["clear", "pending", "due", "unknown"] },
+  sellerAdReview: { status: ["clear", "pending", "due", "unknown"] },
   privacyRepresentatives: { status: ["ok", "attention"] },
   operatorLegacyToken: { status: ["off", "in-use", "attention", "unknown"] },
   formInboxSweep: { status: ["ok", "stale", "unknown"] },
@@ -224,6 +225,10 @@ export const STATUS_WORD_LEGEND = Object.freeze({
 export const FIELD_WORD_LEGEND = Object.freeze({
   capDropped: Object.freeze({
     none: "Every route's 402 carries every payment option the route offers.",
+  }),
+  sellerAdReview: Object.freeze({
+    pending: "A paid seller ad waits for us to read it before it starts.",
+    due: "A paid seller ad that waits needs a person's decision now: a screen matched it, its payment drew a warning, or its wait is about to end.",
   }),
   sellerEye: Object.freeze({
     attention: "A seller's listing here differs from the documents that seller published, on two checks of it in a row; we review it.",
