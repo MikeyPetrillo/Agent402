@@ -490,7 +490,10 @@ export function createCreditsPurchase({
    * ledger holds no row for it, in any state; no sale was paid by it; the
    * chain shows it paid this server under this challenge's memo. The amount
    * and the sender are the chain's, never the request's. One record per
-   * transaction, so a second presentation books nothing.
+   * transaction, so a second presentation books nothing. Every one of those
+   * reads is made while this request holds the purchase's own claim, so the
+   * paid request of the same purchase cannot write its record, broadcast and
+   * credit between them.
    */
   async function refusedPush(credential, ch) {
     let hash = null;
@@ -503,21 +506,35 @@ export function createCreditsPurchase({
     if (await store.get(sideId)) return "known";
     const m = challengeMetaOf(ch) || {};
     const purchase = isPurchaseId(m.a402_id) ? m.a402_id : null;
-    const lock = `credits-purchase-push:${hash}`;
-    if ((await replayGuard.begin(lock, undefined, { requireShared: true })) !== "ok") return "busy";
+    // THE PURCHASE'S OWN CLAIM, the one its paid request holds from before its
+    // record is written until it has answered (pay, `credits-purchase:<id>`):
+    // a transaction presented both ways at once, signed and as its own hash,
+    // is read here either before anything of it was sent or after the
+    // purchase record names it, never in between. Held by another request,
+    // nothing is read and nothing is booked; the same transfer presented
+    // again later is judged then. (A challenge that names no purchase is
+    // claimed by its own id, the Tempo gate's key.)
+    const purchaseLock = purchase ? `credits-purchase:${purchase}` : `tempo:${ch.id}`;
+    if ((await replayGuard.begin(purchaseLock, undefined, { requireShared: true })) !== "ok") return "busy";
     try {
-      const own = purchase ? await store.get(purchase) : null;
-      if (own && (own.tx === hash || (Array.isArray(own.txIds) && own.txIds.includes(hash)))) return "own";
-      if (await knows(hash)) return "ledger";
-      if (await saleOf(hash)) return "sold";
-      const t = await pushTransfer(credential);
-      if (!t || !/^0x[0-9a-f]{40}$/.test(String(t.from || "")) || !/^[1-9][0-9]*$/.test(String(t.value || ""))) return "unread";
-      const token = String(t.currency || ch.request?.currency || "").toLowerCase();
-      const row = { kind: "push", state: "watching", purchase, keyId: typeof m.a402_key === "string" ? m.a402_key : null, pack: typeof m.a402_pack === "string" ? m.a402_pack : null, tx: hash, payer: t.from, payers: [t.from], landedAtomic: String(t.value), decimals: decimals(), token, tokenLabel: labelOf(token), challengeId: ch.id, createdAt: now() };
-      if (!(await store.insert(sideId, row))) return "known";
-      const after = await settleSide({ ...row, id: sideId });
-      return after ? after.state : "watching";
-    } finally { await replayGuard.release(lock).catch(() => {}); }
+      const lock = `credits-purchase-push:${hash}`;
+      if ((await replayGuard.begin(lock, undefined, { requireShared: true })) !== "ok") return "busy";
+      try {
+        // Read under both claims: the purchase's own transaction, the two ledgers, then the chain.
+        const own = purchase ? await store.get(purchase) : null;
+        if (own && (own.tx === hash || (Array.isArray(own.txIds) && own.txIds.includes(hash)))) return "own";
+        if (await store.get(sideId)) return "known";
+        if (await knows(hash)) return "ledger";
+        if (await saleOf(hash)) return "sold";
+        const t = await pushTransfer(credential);
+        if (!t || !/^0x[0-9a-f]{40}$/.test(String(t.from || "")) || !/^[1-9][0-9]*$/.test(String(t.value || ""))) return "unread";
+        const token = String(t.currency || ch.request?.currency || "").toLowerCase();
+        const row = { kind: "push", state: "watching", purchase, keyId: typeof m.a402_key === "string" ? m.a402_key : null, pack: typeof m.a402_pack === "string" ? m.a402_pack : null, tx: hash, payer: t.from, payers: [t.from], landedAtomic: String(t.value), decimals: decimals(), token, tokenLabel: labelOf(token), challengeId: ch.id, createdAt: now() };
+        if (!(await store.insert(sideId, row))) return "known";
+        const after = await settleSide({ ...row, id: sideId });
+        return after ? after.state : "watching";
+      } finally { await replayGuard.release(lock).catch(() => {}); }
+    } finally { await replayGuard.release(purchaseLock).catch(() => {}); }
   }
 
   /** Every row not at an end is read again: a process that stopped mid-purchase, a credit write that failed, an owed row not yet on the books. */

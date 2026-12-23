@@ -104,9 +104,9 @@ service = W.createCreditsPurchaseService({
   io: {
     validate: async () => ({ ok: true, validation: {} }),
     prove: async () => ({ status: "proven", address: io.payer, addresses: [io.payer] }),
-    broadcast: async () => { io.broadcasts++; return io.relay || { ok: true, receipt: { method: "tempo", status: "success", timestamp: new Date().toISOString(), reference: `0x${"ab".repeat(32)}` } }; },
+    broadcast: async () => { io.broadcasts++; if (io.onBroadcast) await io.onBroadcast(); return io.relay || { ok: true, receipt: { method: "tempo", status: "success", timestamp: new Date().toISOString(), reference: `0x${"ab".repeat(32)}` } }; },
     pullOutcome: async () => io.chain(),
-    pushTransfer: async () => io.push,
+    pushTransfer: async () => (typeof io.push === "function" ? io.push() : io.push),
   },
 });
 ok(service && typeof service.engine.pay === "function" && typeof service.windDownOwed === "function" && typeof service.settleOwedByHand === "function" && typeof service.rescreenIfListsMoved === "function", "the service builds with the real mint, readers and ledger");
@@ -333,6 +333,75 @@ const K = await buy("cs_1", "credits-20", "pi_1", "a@x.com");
   const rows = sl.creditsSalesByState().map((x) => ({ ...x }));
   const ca = rows.find((x) => x.state === "CA");
   ok(rows.length === 1 && ca && ca.packs === 2 && ca.packsUsd === 30 && ca.calls === 1 && ca.callsUsd === 0.01, `the by-state figures count a pack however it was paid, and only US billing (${JSON.stringify(rows)})`);
+}
+
+// ---- 9. one transaction presented both ways at once: signed, and as its own hash ---------
+// The transfer-already-sent reader holds the purchase's own claim, so the paid
+// request of that purchase cannot write its record, broadcast and credit
+// between that reader's checks and its chain read.
+{
+  const { candidateTxIds } = await import("../src/tempo-confirm.js");
+  const Kr = await buy("cs_9", "credits-20", "pi_9", "r@x.com");
+  const packKey = "credits-10", cents = CREDIT_PACKS[packKey].cents;
+  const offerOf = (idem) => {
+    const id = service.engine.idOf(Kr.keyId, idem);
+    const offer = service.engine.quote({ keyId: Kr.keyId, packKey, cents, id, keyInAuthorization: false });
+    const [ch] = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": offer.header }));
+    const pull = mintTempoTestCredential(new Response(null, { status: 402, headers: { "WWW-Authenticate": Challenge.serialize(ch) } }), { validBefore: Math.floor(Date.now() / 1000) + 25 });
+    const hash = candidateTxIds(Credential.deserialize(pull).payload.signature)[0];
+    return { id, ch, pull, hash, push: Credential.serialize({ challenge: ch, payload: { type: "hash", hash } }) };
+  };
+  const usd = () => recOf(Kr.key).balanceMicro / 1e6;
+  io.payer = WALLET_A;
+  io.relay = null;
+  // (a) The hash first: its chain read is in the air when the signed request arrives.
+  {
+    const a = offerOf("idem-both-a");
+    let landed = false;
+    io.onBroadcast = () => { landed = true; };
+    io.chain = () => (landed ? { state: "final", txId: a.hash, amountAtomic: String(cents * 10_000), currency: USDC_E, bound: true, exact: true } : { state: "absent", headTimeMs: Date.now() });
+    let releaseRead, readStarted;
+    const gate = new Promise((r) => { releaseRead = r; }), started = new Promise((r) => { readStarted = r; });
+    io.push = async () => { readStarted(); await gate; return landed ? { from: WALLET_A, value: String(cents * 10_000), currency: USDC_E } : null; };
+    const sentBefore = io.broadcasts, before = usd();
+    const pushReq = service.engine.pay({ keyId: Kr.keyId, id: a.id, packKey, cents, credential: a.push, who: null });
+    await started;
+    const pullOut = await service.engine.pay({ keyId: Kr.keyId, id: a.id, packKey, cents, credential: a.pull, who: null });
+    releaseRead();
+    const pushOut = await pushReq;
+    ok(pullOut.http === 409 && pullOut.body?.code === "idempotent_request_in_flight" && io.broadcasts === sentBefore && !store._rows.get(a.id) && usd() === before, `while the transfer-already-sent request reads the chain, the signed request of the same purchase waits: nothing is sent or credited (${pullOut.http} ${pullOut.body?.code || pullOut.body?.status})`);
+    ok(pushOut.http === 402 && pushOut.problem?.details?.reason === "push-not-accepted" && !(await RL.refundByEvidenceFresh(a.hash)) && !store._rows.get(P.sideIdOf(a.hash)), "and that request books nothing: the chain shows no transfer");
+    // The signed request again, as its 409 asks: credited once, and its hash is then the purchase's own.
+    io.push = async () => ({ from: WALLET_A, value: String(cents * 10_000), currency: USDC_E });
+    const again = await service.engine.pay({ keyId: Kr.keyId, id: a.id, packKey, cents, credential: a.pull, who: null });
+    const v = await service.engine.refusedPush(a.push, a.ch);
+    ok(again.http === 200 && again.body.status === "credited" && usd() === before + cents / 100 && v === "own" && !(await RL.refundByEvidenceFresh(a.hash)) && !store._rows.get(P.sideIdOf(a.hash)), `sent again the signed request is credited, and its hash presented afterwards is the purchase's own: credited, never also owed (${again.http} ${v})`);
+  }
+  // (b) The signed request first: the hash arrives while the transaction is being broadcast.
+  {
+    const b = offerOf("idem-both-b");
+    let landed = false, during = null;
+    io.push = async () => (landed ? { from: WALLET_A, value: String(cents * 10_000), currency: USDC_E } : null);
+    io.onBroadcast = async () => { landed = true; during = await service.engine.refusedPush(b.push, b.ch); };
+    io.chain = () => (landed ? { state: "final", txId: b.hash, amountAtomic: String(cents * 10_000), currency: USDC_E, bound: true, exact: true } : { state: "absent", headTimeMs: Date.now() });
+    const before = usd();
+    const out = await service.engine.pay({ keyId: Kr.keyId, id: b.id, packKey, cents, credential: b.pull, who: null });
+    io.onBroadcast = null;
+    const after = await service.engine.refusedPush(b.push, b.ch);
+    ok(out.http === 200 && usd() === before + cents / 100 && during === "busy" && after === "own" && !(await RL.refundByEvidenceFresh(b.hash)) && !store._rows.get(P.sideIdOf(b.hash)), `a hash presented while its purchase is being paid reads nothing, and afterwards is the purchase's own (${out.http}, during ${during}, after ${after})`);
+  }
+  // (c) A transfer the buyer sent themselves against the same purchase's challenge is still put on record, once.
+  {
+    const c = offerOf("idem-both-c");
+    const hash = `0x${"c9".repeat(32)}`;
+    const pushed = Credential.serialize({ challenge: c.ch, payload: { type: "hash", hash } });
+    io.push = { from: WALLET_C, value: String(cents * 10_000), currency: USDC_E };
+    const v = await service.engine.refusedPush(pushed, c.ch);
+    const row = await RL.refundByEvidenceFresh(hash);
+    ok(v === "refund_owed" && row && row.status === "owed" && Number(row.priceUsd) === cents / 100 && String(row.payer).toLowerCase() === WALLET_C && !store._rows.get(c.id), `a transfer sent by its holder against a purchase challenge is still owed to its sender, with both claims released (${v})`);
+    ok(![...held.entries()].some(([k, st]) => st === "held" && (k === `credits-purchase:${c.id}` || k === `credits-purchase-push:${hash}`)), "neither claim is left held");
+  }
+  io.push = null;
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
