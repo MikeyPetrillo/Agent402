@@ -54,15 +54,21 @@ const { _credits, operatorAuthed, operatorNotFound, operatorActorOf = () => null
     no_payment: "the session names no payment: nothing to send",
     not_stablecoin: "that payment was not made in stablecoins: refund it in Stripe, then mark it on POST /__operator/credits/refusal-refunded",
     in_progress: "an approval of that session is already running",
-    failed: "Stripe did not take the refund: nothing sent, it stays owed",
+    failed: "Stripe did not take the refund this request asked for, and this request sent nothing: the session stays owed unless another approval of it sent the refund (refusalsToRefund on GET /__operator/credits.json lists it while it is owed)",
   });
+  // The HTTP status of an approval's answer, live or not.
+  const refusalRefundCode = (status) => (status === "refunded" || status === "blocked" || status === "listed" ? 200 : status === "not_listed" ? 404 : status === "invalid" ? 400 : 409);
   // Approve the refund of a refused purchase that was paid in stablecoins
   // (listed as refusalsAwaitingApproval, or owed after a send that could not
   // be made): the server never sends one by itself. The paying wallet is
   // screened again, then Stripe returns the payment to it. Body
   // { session: "cs_...", live: true }; without live it answers what waits
-  // and sends nothing. A card payment's owed refund is still made in Stripe
-  // and marked above.
+  // and sends nothing, from the lookup the live call makes
+  // (refusalRefundPreview): a session the live call would refuse (a card
+  // payment, one that cannot be read or screened) is refused the same way,
+  // with the same status and note. A card payment's owed refund is still made
+  // in Stripe and marked above. A refund Stripe took and has not finished
+  // answers `refundStatus` (pending or requires_action) beside refunded.
   app.post("/__operator/credits/refusal-refund", express.json({ limit: "4kb" }), async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     res.set("Cache-Control", "no-store");
@@ -70,9 +76,14 @@ const { _credits, operatorAuthed, operatorNotFound, operatorActorOf = () => null
     if (!/^cs_[A-Za-z0-9_]+$/.test(s)) return res.status(400).json({ error: "session must be a Checkout session id (cs_...)" });
     try {
       if (!(await _credits.refusalsToRefund()).includes(s)) return res.status(404).json({ error: "that session is not awaiting a refund" });
-      if (req.body?.live !== true) return res.json({ ok: true, live: false, session: s, awaitingApproval: (await _credits.refusalsAwaitingApproval()).includes(s), note: 'nothing was sent: pass {"live": true} to approve and send this refund' });
+      if (req.body?.live !== true) {
+        const p = await _credits.refusalRefundPreview(s);
+        if (p.status === "not_listed") return res.status(404).json({ error: "that session is not awaiting a refund" });
+        if (p.status !== "listed") return res.status(refusalRefundCode(p.status)).json({ ok: false, live: false, ...p, ...(REFUSAL_REFUND_NOTES[p.status] ? { note: REFUSAL_REFUND_NOTES[p.status] } : {}) });
+        return res.json({ ok: true, live: false, session: s, awaitingApproval: p.awaitingApproval, note: p.screen === "listed" ? 'nothing was sent: the paying wallet is on a sanctions list, so {"live": true} holds this payment as blocked property and sends nothing' : 'nothing was sent: pass {"live": true} to approve and send this refund' });
+      }
       const r = await _credits.approveRefusalRefund(s);
-      res.status(r.status === "refunded" || r.status === "blocked" ? 200 : r.status === "not_listed" ? 404 : r.status === "invalid" ? 400 : 409).json({ ok: r.status === "refunded", live: true, ...r, ...(REFUSAL_REFUND_NOTES[r.status] ? { note: REFUSAL_REFUND_NOTES[r.status] } : {}) });
+      res.status(refusalRefundCode(r.status)).json({ ok: r.status === "refunded", live: true, ...r, ...(REFUSAL_REFUND_NOTES[r.status] ? { note: REFUSAL_REFUND_NOTES[r.status] } : r.refundStatus ? { note: `Stripe took the refund and reads it ${r.refundStatus}, not succeeded: the session is recorded refunded and nothing here follows it, so read the refund in Stripe until it has succeeded` } : {}) });
     } catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
   });
   // Approve a requested refund that waits for approval because a payment it

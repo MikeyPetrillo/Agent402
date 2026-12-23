@@ -338,13 +338,16 @@
   }
   // What the page says of a top-up that added nothing. The claim's
   // `refunded` is true only once the refund was sent; false or null means it
-  // is still to come (a payment made in USDC waits for our approval, and a
-  // refund that failed is made by hand), so the page never says "was
-  // refunded" of money that has not gone back.
+  // is still to come (a refund that failed is made by hand), so the page
+  // never says "was refunded" of money that has not gone back. Two answers
+  // say more: `awaitingApproval` (a payment made in USDC goes back in USDC
+  // once we approve the refund) and `held` (the payment is held and no
+  // refund is on its way, so the page promises none).
   function topupNotAdded(c) {
     var why = c.status === "over_balance_cap" ? "The top-up did not fit under the cap" : c.status === "topup_refused" ? "This balance could not take the top-up" : c.status === "over_limit" ? "The daily purchase limit was reached" : c.status === "not_completed" ? String(c.error || "This purchase can't be completed right now.").replace(/\.\s*$/, "") : "";
     if (!why) return "The top-up has not been confirmed yet. Reload in a moment.";
-    return why + ". " + (c.refunded === true ? "The top-up was not added and was refunded in full." : "The top-up was not added and will be refunded in full to the payment method that paid.");
+    if (c.held === true) return why + ". The top-up was not added.";
+    return why + ". " + (c.refunded === true ? "The top-up was not added and was refunded in full." : c.awaitingApproval === true ? "The top-up was not added and will be refunded in full in USDC to the wallet that paid, once we approve the refund." : "The top-up was not added and will be refunded in full to the payment method that paid.");
   }
   function render(s) {
     root.textContent = "";

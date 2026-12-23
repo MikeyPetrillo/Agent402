@@ -58,7 +58,7 @@ import { shared, createMemoryLimits } from "./shared-limits.js";
 import { envPositive } from "./env-num.js";
 import { noteSignInEvent } from "./sign-in-record.js";
 import { escapeHtml, headerText } from "./email-text.js";
-import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH, sanctionedCountry } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH, sanctionedCountry, refusedPaymentSentence } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { cryptoWithheldForRequest } from "./credits-crypto-region.js";
 import { starterOffered, STARTER_READY_TEXT, STARTER_CENTS, STARTER_USD, STARTER_NO_CASH_SENTENCE, starterMailboxKey } from "./credits-starter.js";
@@ -947,7 +947,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         } else if (owner) {
           message = "That purchase was made with another email. Sign in with it to use the balance.";
         } else {
-          message = c?.status === "unpaid" || c?.status === "error" ? "The purchase is not confirmed yet. Reload this page in a moment." : c?.reason === "personal_us_only" || c?.reason === "personal_region" ? `${c.error} ${c.refunded ? "Your payment was refunded in full." : "Your payment will be refunded in full."}` : "The purchase did not load a balance. Check your email for the receipt or refund.";
+          message = c?.status === "unpaid" || c?.status === "error" ? "The purchase is not confirmed yet. Reload this page in a moment." : c?.reason === "personal_us_only" || c?.reason === "personal_region" ? `${c.error}${refusedPaymentSentence(c)}` : "The purchase did not load a balance. Check your email for the receipt or refund.";
         }
       }
       try { p = await pending(req, rid); } catch { return errPage(res, 503, "Sign-in is unavailable", "Try again in a moment."); }

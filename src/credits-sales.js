@@ -97,6 +97,12 @@ export const refundAwaitingApprovalSentence = (r) => {
  *  refund waits for our approval (src/credits.js refuseAndRefund): the same
  *  rule as USDC_REFUND_SENTENCE below, as the rest of "your payment ...". */
 export const REFUSED_USDC_REFUND_PHRASE = "will be refunded in full in USDC to the wallet that paid, once we approve the refund";
+/** What a page says of the payment of a refused purchase, from its claim
+ *  answer (src/credits.js refusedAnswer): refunded, still to come, in USDC
+ *  once we approve it (`awaitingApproval`), or nothing for a payment that is
+ *  held (`held`: no refund is on its way, so none is promised). Leads with a
+ *  space, or is empty. */
+export const refusedPaymentSentence = (c) => (c?.refunded ? " Your payment was refunded in full." : c?.held === true ? "" : c?.awaitingApproval === true ? ` Your payment ${REFUSED_USDC_REFUND_PHRASE}.` : " Your payment will be refunded in full.");
 /** The /terms sentence for the same rule (the refund terms, "By card."). It
  *  is printed with the refund terms a balance carries, whatever CREDITS_CRYPTO
  *  reads now: a balance bought in USDC keeps this rule after the switch moves. */

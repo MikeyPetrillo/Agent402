@@ -17,6 +17,12 @@
 //      balances, two servers approving one refused purchase, the approval
 //      route's answer without `live`, a balance with a card share that
 //      failed, and the fraud review's approval of a USDC share.
+//   5. What a third read found, each with its control: the top-up mark with
+//      the switch off, a refund Stripe answers without making it, the refusal
+//      route's answer without `live` for a session the live call refuses, the
+//      pages' words for a payment that is held, a refused top-up billed in
+//      New York, a ZIP code and a state typed with periods, and the switch's
+//      line in the configuration reference.
 // Offline: file backend, stubbed Stripe, the sanctions list from the fixture.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { costsOrStandIn } from "./lib/stand-in-costs.js";
@@ -32,8 +38,8 @@ Object.assign(process.env, { CREDITS_SALES: "on", SALES_LEDGER_DB: join(TMP, "sa
 for (const k of ["CREDITS_PROMO_CODES", "CREDITS_CRYPTO", "CREDITS_PERSONAL_US", "CREDITS_EFW_AUTO_REFUND", "RESEND_API_KEY", "ZEPTOMAIL_TOKEN"]) delete process.env[k];
 costsOrStandIn("test-credits-usdc-refunds");
 
-const { createCredits, CREDIT_PACKS, hashKey, chargeIsStablecoin, partAwaitsApproval } = await import("../src/credits.js");
-const { keyRefundAnswer, refundAwaitingApprovalSentence, USDC_REFUND_SENTENCE, REFUSED_USDC_REFUND_PHRASE } = await import("../src/credits-sales.js");
+const { createCredits, CREDIT_PACKS, hashKey, chargeIsStablecoin, partAwaitsApproval, reducedCreditRecord } = await import("../src/credits.js");
+const { keyRefundAnswer, refundAwaitingApprovalSentence, USDC_REFUND_SENTENCE, REFUSED_USDC_REFUND_PHRASE, refusedPaymentSentence } = await import("../src/credits-sales.js");
 const { CRYPTO_WITHHELD_REGIONS, cryptoWithheldRegion, cryptoWithheldFor, cryptoWithheldForRequest, cryptoWithheldRegionOfBilling, cryptoWithheldForBalance } = await import("../src/credits-crypto-region.js");
 
 let pass = 0, fail = 0;
@@ -48,6 +54,11 @@ let refundFails = false;
 // { pi } never reaches Stripe: it waits for `until`, then throws.
 // `piReadFailsFor`: reads of that payment fail.
 let failPi = null, hang = null, piReadFailsFor = null;
+// `answerStatus`: the status Stripe answers the next refunds with (succeeded
+// when null). A refund answered failed or canceled moved nothing: it is kept
+// in `unmade`, never in `refunds`, and the charge is unchanged.
+let answerStatus = null;
+const unmade = [];
 const refundsInFlight = new Set(), refundsByKey = new Map();
 const usdc = (addr) => ({ type: "crypto", crypto: { buyer_address: addr, network: "base", token_currency: "usdc" } });
 const card = (id) => ({ type: "card", card: { fingerprint: `fp_${id}`, country: "US" } });
@@ -76,8 +87,10 @@ const stripe = {
         const c = charges[a.payment_intent];
         if (a.amount == null && c.amount - c.amount_refunded <= 0) throw new Error("charge_already_refunded");
         const amount = a.amount ?? (c.amount - c.amount_refunded);
-        refunds.push({ ...a, amount, idempotencyKey: key }); c.amount_refunded += amount;
-        const r = { id: `re_${refunds.length}`, status: "succeeded", amount };
+        const status = answerStatus || "succeeded";
+        const moved = status !== "failed" && status !== "canceled";
+        if (moved) { refunds.push({ ...a, amount, idempotencyKey: key }); c.amount_refunded += amount; } else unmade.push({ ...a, amount, idempotencyKey: key, status });
+        const r = { id: moved ? `re_${refunds.length}` : `re_x${unmade.length}`, status, amount };
         if (key) refundsByKey.set(key, r);
         return r;
       } finally { if (key) refundsInFlight.delete(key); }
@@ -497,7 +510,7 @@ const operatorApp = async () => {
   const t = await topUpOf("cs_pg1t", k.keyId, "pg1@x.com", { charge: usdc(wallet(51)) });
   ok(t.status === "topup_refused" && t.refunded === false && sentTo("pi_cs_pg1t").length === 0 && (await cr.refusalsAwaitingApproval()).includes("cs_pg1t"), `a refused USDC top-up answers refunded: false, with nothing sent (${JSON.stringify(t)})`);
   const line = said(t);
-  ok(/^This balance could not take the top-up\. The top-up was not added and will be refunded in full to the payment method that paid\.$/.test(line) && !/was refunded/.test(line), `the page says of it that the refund is still to come (${line})`);
+  ok(t.awaitingApproval === true && /^This balance could not take the top-up\. The top-up was not added and will be refunded in full in USDC to the wallet that paid, once we approve the refund\.$/.test(line) && !/was refunded/.test(line), `the page says of it that the refund is still to come, in USDC once we approve it (${line})`);
   const STATUSES = ["over_balance_cap", "topup_refused", "over_limit", "not_completed"];
   ok(STATUSES.every((status) => [false, null, undefined].every((refunded) => { const s = said({ status, refunded, error: "This purchase can't be completed right now. Try again later." }); return /will be refunded in full to the payment method that paid\.$/.test(s) && !/was refunded/.test(s) && !/\.\./.test(s); })), "every refused status whose refund has not been sent (false, or still in progress) says it will be refunded, never that it was");
   ok(STATUSES.every((status) => { const s = said({ status, refunded: true }); return /The top-up was not added and was refunded in full\.$/.test(s) && !/will be/.test(s); }), "control: once the refund was sent, every status says it was refunded in full");
@@ -582,7 +595,7 @@ delete process.env.CREDITS_CRYPTO;
   release();
   const lost = await late;
   piReadFailsFor = null; hang = null;
-  ok(first.status === "refunded" && lost.status === "failed" && sentTo("pi_cs_tw2").length === 1, `one send landed; the other failed and could not read the charge (${first.status}, ${lost.status})`);
+  ok(first.status === "refunded" && lost.status === "refunded" && lost.alreadyRefunded === true && sentTo("pi_cs_tw2").length === 1, `one send landed; the other failed, could not read the charge, and answers from the row the first recorded: refunded, not "nothing sent" (${first.status}, ${JSON.stringify(lost)})`);
   ok(/:refunded$/.test(rowOf("cs_tw2")) && !(await cr.refusalsToRefund()).includes("cs_tw2") && !(await cr2.refusalsToRefund()).includes("cs_tw2") && (await cr.claim("cs_tw2")).refunded === true, `the failed send did not write the refunded session back to owed (${rowOf("cs_tw2")})`);
   // The same order with the charge readable: the late server sees the refund and says so.
   session("cs_tw3", { charge: usdc(wallet(63)) });
@@ -679,6 +692,175 @@ ok((await cr.refundsOwedWord(0)) === "ok", "with every approval above made, noth
 // The refusal email's words for a refund that waits for approval (sent by src/credits.js refusalRefundWords;
 // the mail itself is read in scripts/test-credits-personal.js).
 ok(REFUSED_USDC_REFUND_PHRASE === "will be refunded in full in USDC to the wallet that paid, once we approve the refund" && !/\u2014/.test(REFUSED_USDC_REFUND_PHRASE) && USDC_REFUND_SENTENCE.includes("in USDC to the wallet that paid, once we approve the refund"), "a refused USDC purchase's email says the refund is made in USDC to the paying wallet once approved, in the terms' own words");
+
+// ---- (5) what a third read of the change found ----------------------------------------------
+const NY = { state: "NY", postal_code: "10001" };
+const REFUSAL_ROUTE = "/__operator/credits/refusal-refund";
+
+// (5a) The top-up mark is written whatever CREDITS_CRYPTO reads. No answer
+// carries it, and the record a key is reduced to drops it.
+{
+  delete process.env.CREDITS_CRYPTO;
+  const k = await buy("cs_sw1", { email: "sw1@x.com" });
+  const t = await topUpOf("cs_sw1t", k.keyId, "sw1@x.com", { billing: NY });
+  const rec = await recOf(k.keyId);
+  ok(t.status === "topped_up" && rec.cryptoWithheld === "US-NY", `with CREDITS_CRYPTO unset, a top-up billed in New York still leaves the region's code on the balance (${t.status}, ${rec.cryptoWithheld})`);
+  await cr.createTopupCheckout(k.keyId, "sw1@x.com", SMALL, { ip: "203.0.113.9" });
+  ok(creates.pop().excluded_payment_method_types.includes("crypto"), "control: with the switch unset no checkout offers the method at all");
+  const list = await cr.balancesForEmail("sw1@x.com");
+  const answers = [list, await cr.balance(k.key), await cr.balanceById(k.keyId), await cr.historyFor(k.keyId, "sw1@x.com"), [...(await cr.billingByKeyId([k.keyId])).entries()], await cr.claim("cs_sw1t"), t, await cr.status()];
+  ok(Array.isArray(list) && list.length === 1 && list[0].keyId === k.keyId && answers.every((v) => !/cryptoWithheld|US-NY/.test(JSON.stringify(v ?? null))), "no answer about the balance carries the mark: the balance list, the balance, its history, its billing read, the claim or the status");
+  const reduced = reducedCreditRecord(rec, Date.now(), Date.now());
+  ok(reduced.keyId === k.keyId && !("cryptoWithheld" in reduced) && !/US-NY/.test(JSON.stringify(reduced)), "the record a key is reduced to at the end of its retention drops the mark");
+  process.env.CREDITS_CRYPTO = "on";
+  ok(!(await topupOffered(k.keyId, "sw1@x.com")) && !(await packOffered("sw1@x.com")) && await packOffered("sw1-other@x.com"), "once the switch is on, the mark left while it was off withholds the method for that account, and for no other");
+}
+
+// (5b) What Stripe answers of an approved refund. Failed or canceled: nothing
+// moved, so the session is not recorded refunded. Pending or requires_action:
+// recorded refunded, and the answer carries the status.
+{
+  const op = await operatorApp();
+  for (const [n, st] of [[81, "failed"], [82, "canceled"]]) {
+    const id = `cs_st_${st}`, pi = `pi_${id}`;
+    session(id, { charge: usdc(wallet(n)) });
+    await refuse(id);
+    answerStatus = st;
+    const r = await op.call(REFUSAL_ROUTE, { session: id, live: true });
+    answerStatus = null;
+    ok(r.status === 409 && r.json.ok === false && r.json.status === "failed" && /^refused-review:failed@\d{13}$/.test(rowOf(id)) && (await cr.refusalsToRefund()).includes(id) && charges[pi].amount_refunded === 0 && sentTo(pi).length === 0 && (await cr.claim(id)).refunded === false, `a refund Stripe answers ${st} moved nothing: the session is not recorded refunded and stays owed (${r.text.slice(0, 90)}, ${rowOf(id)})`);
+    ok(/this request sent nothing/.test(r.json.note) && /unless another approval of it sent the refund/.test(r.json.note) && !/nothing sent, it stays owed/.test(r.json.note), "the note says what this request did, and that another approval may have sent it");
+    const stamp = rowOf(id).split("@")[1];
+    const again = await op.call(REFUSAL_ROUTE, { session: id, live: true });
+    ok(again.status === 200 && again.json.status === "refunded" && !("refundStatus" in again.json) && !("note" in again.json) && sentTo(pi).length === 1 && sentTo(pi)[0].idempotencyKey === `credits-refusal-refund-${id}-${stamp}` && unmade.filter((x) => x.payment_intent === pi).length === 1 && rowOf(id) === "refused-review:refunded", `approved again, it is a new send under a new idempotency key, once (${sentTo(pi)[0]?.idempotencyKey})`);
+  }
+  for (const [n, st] of [[83, "pending"], [84, "requires_action"]]) {
+    const id = `cs_st_${st}`, pi = `pi_${id}`;
+    session(id, { charge: usdc(wallet(n)) });
+    await refuse(id);
+    answerStatus = st;
+    const r = await op.call(REFUSAL_ROUTE, { session: id, live: true });
+    answerStatus = null;
+    ok(r.status === 200 && r.json.status === "refunded" && r.json.refundStatus === st && new RegExp(`reads it ${st}, not succeeded`).test(r.json.note) && /read the refund in Stripe/.test(r.json.note) && rowOf(id) === "refused-review:refunded" && sentTo(pi).length === 1, `a refund Stripe took and reads ${st} is recorded refunded, and the answer says Stripe has not finished it (${r.text.slice(0, 110)})`);
+    ok((await op.call(REFUSAL_ROUTE, { session: id, live: true })).status === 404 && sentTo(pi).length === 1, "it is not sent a second time");
+  }
+  ok(logs.some((l) => /cs_st_pending: the operator approved the refund .*Stripe reads it pending/.test(l)) && logs.some((l) => /cs_st_failed: the approved refund FAILED \(Stripe answered the refund with the status failed\)/.test(l)), "the log names the status Stripe answered");
+  await op.close();
+}
+
+// (5c) refusal-refund without live answers from the lookup the live call
+// makes: a session the live call refuses is refused the same way.
+{
+  const op = await operatorApp();
+  const both = async (id) => [await op.call(REFUSAL_ROUTE, { session: id }), await op.call(REFUSAL_ROUTE, { session: id, live: true })];
+  // A card payment whose refund failed: owed, and not one this route sends.
+  session("cs_dr1");
+  refundFails = true; await refuse("cs_dr1"); refundFails = false;
+  const [dryCard, liveCard] = await both("cs_dr1");
+  ok(rowOf("cs_dr1") === "refused-review:failed" && dryCard.status === 409 && liveCard.status === 409 && dryCard.json.status === "not_stablecoin" && liveCard.json.status === "not_stablecoin" && dryCard.json.ok === false && dryCard.json.live === false && dryCard.json.note === liveCard.json.note && !/pass \{"live": true\}/.test(dryCard.text) && sentTo("pi_cs_dr1").length === 0, `for a card payment the call without live answers 409 not_stablecoin, as the live call does, and offers no approval (${dryCard.status} ${dryCard.text.slice(0, 80)})`);
+  await cr.markRefusalRefunded("cs_dr1");
+  // A payment that cannot be read, then one whose wallet cannot be screened.
+  session("cs_dr2", { charge: usdc(wallet(85)) });
+  await refuse("cs_dr2");
+  piReadFailsFor = "pi_cs_dr2";
+  const [dryUnread, liveUnread] = await both("cs_dr2");
+  piReadFailsFor = null;
+  ok(dryUnread.status === 409 && liveUnread.status === 409 && dryUnread.json.status === "unread" && liveUnread.json.status === "unread" && dryUnread.json.note === liveUnread.json.note, `a payment that cannot be read answers 409 unread either way (${dryUnread.status}, ${liveUnread.status})`);
+  dropSdnList();
+  const [dryNoList, liveNoList] = await both("cs_dr2");
+  ok(await loadSdnList(), "the sanctions list loads again (the setup)");
+  ok(dryNoList.status === 409 && liveNoList.status === 409 && dryNoList.json.status === "unscreened" && liveNoList.json.status === "unscreened" && dryNoList.json.note === liveNoList.json.note, `a wallet that cannot be screened answers 409 unscreened either way (${dryNoList.status}, ${liveNoList.status})`);
+  // A wallet on the list: the call without live says an approval would hold it, and writes nothing.
+  const events = sanctionsEvents.length;
+  charges.pi_cs_dr2.payment_method_details = usdc(LISTED);
+  const dryListed = await op.call(REFUSAL_ROUTE, { session: "cs_dr2" });
+  charges.pi_cs_dr2.payment_method_details = usdc(wallet(85));
+  ok(dryListed.status === 200 && dryListed.json.live === false && /blocked property/.test(dryListed.json.note) && !/to approve and send/.test(dryListed.json.note) && rowOf("cs_dr2") === "refused-review:approval" && sanctionsEvents.length === events, `for a listed wallet the call without live says the approval would hold it, and records nothing (${dryListed.text.slice(0, 120)})`);
+  // Control: a clear stablecoin payment is offered the approval, and nothing moved in any call above.
+  const dry = await op.call(REFUSAL_ROUTE, { session: "cs_dr2" });
+  ok(dry.status === 200 && dry.json.ok === true && dry.json.live === false && dry.json.awaitingApproval === true && /pass \{"live": true\} to approve and send this refund/.test(dry.json.note) && sentTo("pi_cs_dr2").length === 0 && rowOf("cs_dr2") === "refused-review:approval", `control: a clear USDC payment is still offered the approval, with nothing sent or written (${dry.text.slice(0, 100)})`);
+  const live = await op.call(REFUSAL_ROUTE, { session: "cs_dr2", live: true });
+  ok(live.status === 200 && live.json.status === "refunded" && sentTo("pi_cs_dr2").length === 1 && (await op.call(REFUSAL_ROUTE, { session: "cs_dr2" })).status === 404, "and the live call then sends it, once");
+  same(await cr.refusalRefundPreview("nope"), { status: "invalid" }, "control: the lookup answers invalid for a malformed id");
+  same(await cr.refusalRefundPreview("cs_absent"), { status: "not_listed" }, "control: and not_listed for a session that is not owed");
+  await op.close();
+}
+
+// (5d) A payment held as blocked property is never promised a refund; a USDC
+// refund still to come says "in USDC, once we approve".
+{
+  const acctJs = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
+  const said = Function(`${/\n  function topupNotAdded\(c\) \{[\s\S]*?\n  \}\n/.exec(acctJs)[0]}\nreturn topupNotAdded;`)();
+  const thanksJs = readFileSync(new URL("../assets/js/credits-thanks.js", import.meta.url), "utf8");
+  const from = thanksJs.indexOf("    var back = "), to = thanksJs.indexOf('    if (s.status === "unpaid")');
+  const thanks = (s) => { const app = {}; Function("s", "esc", "app", thanksJs.slice(from, to))(s, (x) => String(x), app); return String(app.innerHTML || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(); };
+  ok(from > 0 && to > from && /Purchase not completed/.test(thanks({ status: "not_completed", refunded: true })), "the thanks page's refusal sentences are read from the page's own script (the setup)");
+  // A top-up paid from a wallet on the sanctions list: held, never owed.
+  const k = await buy("cs_bp1", { email: "bp1@x.com" });
+  const t = await topUpOf("cs_bp1t", k.keyId, "bp1@x.com", { charge: usdc(LISTED) });
+  ok(t.status === "not_completed" && t.refunded === false && t.held === true && !("awaitingApproval" in t) && !(await cr.refusalsToRefund()).includes("cs_bp1t") && sentTo("pi_cs_bp1t").length === 0, `a top-up from a listed wallet is held, and its claim says so (${JSON.stringify(t).slice(0, 160)})`);
+  const line = said(t);
+  ok(line === "This purchase can't be completed right now. Try again later or contact help@agent402.tools. The top-up was not added." && !/refund/i.test(line), `the balance page promises no refund for it (${line})`);
+  same(await cr.claim("cs_bp1t"), t, "a second read of the claim answers the same, held");
+  const STATUSES = ["over_balance_cap", "topup_refused", "over_limit", "not_completed"];
+  ok(STATUSES.every((status) => { const s = said({ status, refunded: false, held: true, error: "E." }); return !/refund/i.test(s) && /\. The top-up was not added\.$/.test(s); }), "whatever the status, a held payment's line names no refund");
+  const heldThanks = thanks({ ...t });
+  ok(/No key was issued\.$/.test(heldThanks.replace(/ Back to credits$/, "")) && !/refund/i.test(heldThanks), `the thanks page promises no refund for a held payment (${heldThanks.slice(0, 160)})`);
+  ok(refusedPaymentSentence(t) === "" && refusedPaymentSentence({ refunded: true }) === " Your payment was refunded in full." && refusedPaymentSentence({ refunded: false }) === " Your payment will be refunded in full." && refusedPaymentSentence({ refunded: false, awaitingApproval: true }) === ` Your payment ${REFUSED_USDC_REFUND_PHRASE}.`, "the connector's sign-in page says nothing of a refund for a held payment, and words the others as before");
+  // A refused USDC purchase whose refund waits for approval.
+  session("cs_bp2", { charge: usdc(wallet(86)) });
+  const w = await refuse("cs_bp2");
+  ok(w.refunded === false && w.awaitingApproval === true && !("held" in w), `a refused USDC purchase's claim says its refund waits for approval (${JSON.stringify(w).slice(0, 140)})`);
+  const waitThanks = thanks(w);
+  ok(/No key was issued and your payment will be refunded in full in USDC to the wallet that paid, once we approve the refund\./.test(waitThanks) && STATUSES.every((status) => /will be refunded in full in USDC to the wallet that paid, once we approve the refund\.$/.test(said({ status, refunded: false, awaitingApproval: true, error: "E." }))) && ["over_balance_cap", "over_limit", "tax_id_required"].every((status) => /will be refunded in USDC to the wallet that paid, once we approve the refund\./.test(thanks({ status, refunded: false, awaitingApproval: true, capUsd: 100, limitUsd: 100 }))), `both pages say it goes back in USDC once we approve it (${waitThanks.slice(0, 170)})`);
+  ok((await cr.approveRefusalRefund("cs_bp2")).status === "refunded" && (await cr.claim("cs_bp2")).refunded === true && !("awaitingApproval" in (await cr.claim("cs_bp2"))) && /Your payment was refunded in full and no key was issued\./.test(thanks(await cr.claim("cs_bp2"))), "once approved and sent, the claim and the page read refunded");
+  // Control: a card refusal whose refund failed carries neither word, and the pages read as before.
+  session("cs_bp3");
+  refundFails = true; const c3 = await refuse("cs_bp3"); refundFails = false;
+  ok(c3.refunded === false && !("held" in c3) && !("awaitingApproval" in c3) && /No key was issued and your payment will be refunded in full\.$/.test(thanks(c3).replace(/ Back to credits$/, "")) && /will be refunded in full to the payment method that paid\.$/.test(said(c3)) && ["over_balance_cap", "over_limit", "tax_id_required"].every((status) => /will be refunded to the payment method that paid\./.test(thanks({ status, refunded: false, capUsd: 100, limitUsd: 100 }))), "control: a card refund still to come is worded as before on both pages");
+  await cr.markRefusalRefunded("cs_bp3");
+}
+
+// (5e) A top-up billed in New York that is refused and refunded leaves the mark too.
+{
+  const big = Object.keys(CREDIT_PACKS).sort((x, y) => CREDIT_PACKS[y].cents - CREDIT_PACKS[x].cents)[0];
+  const k = await buy("cs_nr1", { pack: big, email: "nr1@x.com" });
+  ok(await packOffered("nr1@x.com"), "control: an account billed in North Carolina is offered the method on a new balance");
+  const t = await topUpOf("cs_nr1t", k.keyId, "nr1@x.com", { billing: NY });
+  ok(t.status === "over_balance_cap" && t.refunded === true && sentTo("pi_cs_nr1t").length === 1 && (await recOf(k.keyId)).cryptoWithheld === "US-NY", `a top-up billed in New York that is refused (no room under the cap) is refunded as before and leaves the region's code on the balance (${t.status}, ${(await recOf(k.keyId)).cryptoWithheld})`);
+  ok(!(await packOffered("nr1@x.com")), "a new balance for that account then withholds the method");
+  const k2 = await buy("cs_nr2", { pack: big, email: "nr2@x.com" });
+  const t2 = await topUpOf("cs_nr2t", k2.keyId, "nr2@x.com");
+  ok(t2.status === "over_balance_cap" && !("cryptoWithheld" in (await recOf(k2.keyId))) && await packOffered("nr2@x.com"), "control: a refused top-up billed in North Carolina leaves no mark");
+  // Only on a balance the signed-in buyer holds: another account's session never marks it.
+  const k3 = await buy("cs_nr3", { email: "nr3@x.com" });
+  const t3 = await cr.claim(session("cs_nr3t", { pack: SMALL, email: "stranger@x.com", meta: { credits_topup: k3.keyId, credits_account: "stranger@x.com" }, billing: NY }));
+  ok(t3.status === "topup_refused" && !("cryptoWithheld" in (await recOf(k3.keyId))) && await packOffered("nr3@x.com"), `a top-up session of another account is refused and leaves no mark on the balance (${t3.status})`);
+  // A refused USDC top-up billed there: the mark, and its refund still waits for approval.
+  const k4 = await buy("cs_nr4", { pack: big, email: "nr4@x.com" });
+  const t4 = await topUpOf("cs_nr4t", k4.keyId, "nr4@x.com", { billing: NY, charge: usdc(wallet(87)) });
+  ok(t4.status === "over_balance_cap" && t4.refunded === false && t4.awaitingApproval === true && sentTo("pi_cs_nr4t").length === 0 && (await recOf(k4.keyId)).cryptoWithheld === "US-NY" && (await cr.refusalsAwaitingApproval()).includes("cs_nr4t"), "a refused USDC top-up billed there leaves the mark, and its refund still waits for approval");
+  ok((await cr.approveRefusalRefund("cs_nr4t")).status === "refunded", "and is sent when approved");
+}
+
+// (5f) A ZIP code in New York inside another state's range, and a state code typed with periods.
+{
+  const at = (state, postal, country = "US") => cryptoWithheldRegionOfBilling({ country, state, postal });
+  ok(at(null, "06390") === "US-NY" && at(null, "06390-1234") === "US-NY" && at(null, " 06390 ") === "US-NY" && at("CT", "06390") === "US-NY" && cryptoWithheldRegionOfBilling({ country: "US", state: null, postal_code: "06390" }) === "US-NY", "ZIP code 06390 (Fishers Island, New York) reads as New York, with or without a state");
+  ok(at(null, "06389") === null && at(null, "06391") === null && at("CT", "06101") === null && at(null, "06390", "CA") === null && at(null, "0639") === null, "control: the ZIP codes beside it, and the same digits in another country, read as before");
+  ok(["N.Y.", "n.y.", "N. Y.", "N Y", "NY."].every((st) => at(st, null) === "US-NY"), "a state code typed with periods or a space reads as New York");
+  ok(["N.J.", "NYC", "N.Y.C.", "New York City", "NYS", "Y.N."].every((st) => at(st, null) === null) && at("N.Y.", null, "CA") === null, "control: another state's code, a city, and the same letters in another country withhold nothing");
+}
+
+// (5g) The switch's line in the configuration reference says which checkout
+// is read (the one the CDN places there), and that the mark is kept either way.
+{
+  const line = (/"CREDITS_CRYPTO": "([^"]*)"/.exec(readFileSync(new URL("../docs/configuration.json", import.meta.url), "utf8")) || [])[1] || "";
+  const md = readFileSync(new URL("../docs/configuration.md", import.meta.url), "utf8");
+  ok(/withheld on a checkout the CDN places in New York/.test(line) && !/started from New York/.test(line) && !/started from New York/.test(md) && md.includes("withheld on a checkout the CDN places in New York"), "the configuration reference says the method is withheld on a checkout the CDN places in New York, not on every one started there");
+  ok(/leaves that state's code on its balance's record either way/.test(line) && /whatever this switch reads/.test(line) && !/\u2014/.test(line), "and that the top-up mark and the approval rule do not follow the switch");
+}
+ok((await cr.refundsOwedWord(0)) === "ok", "with every approval above made or marked, nothing is owed");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
