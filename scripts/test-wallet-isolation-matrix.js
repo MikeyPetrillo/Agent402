@@ -68,6 +68,7 @@ export const STORES = [
   { store: "coin alerts", sources: ["src/coin-alerts.js", "src/tools/coin-alert-kit.js"], route: "POST /api/coin-alert/cancel", by: "routes", check: "A's real alert id with B's secret answers byte for byte as an unknown id, and A's own secret removes it; a guessed id or secret equals an unknown id (the registrant and store engine are price-webhooks', driven above; a registration reads a price, scripts/test-coin-alerts.js)" },
   { store: "policy alerts", sources: ["src/policy-alerts.js", "src/tools/policy-alert-kit.js"], route: "POST /api/policy-alert/cancel", by: "routes", check: "a guessed id or secret equals an unknown id (registration reads the site, scripts/test-policy-alerts.js)" },
   { store: "credits keys", sources: ["src/credits.js", "src/credits-spend.js", "src/credits-account.js"], route: "GET /api/credits/balance, /api/credits/spend, POST /api/credits/revoke, GET /api/credits/claim", by: "routes", check: "a substituted key answers as an unknown key; key B reads only B; a second claim never shows the key again" },
+  { store: "credits top-up purchases", sources: ["src/credits-purchase-route.js"], route: "GET /api/credits/purchases/:id", by: "scripts/test-credits-purchase-chain.js", check: "another key's read of a purchase id answers byte for byte as an id nothing was paid under; with the route closed it answers as an unknown path (scripts/test-credits-purchase.js); the route is not served unless CREDITS_MPP_PURCHASE is on, which this boot leaves off" },
   { store: "credits-paid registrations", sources: ["src/tools/price-webhook-kit.js"], route: "POST /api/price-webhook (credits)", by: "routes", check: "key B registering key A's URL gets its own id" },
   { store: "credits on identity routes", sources: ["src/server.js"], route: "POST /api/memory (credits)", by: "routes", check: "a credits key names no namespace: refused, nothing of A's" },
   { store: "form inbox", sources: ["src/form-inbox.js", "src/form-inbox-routes.js", "src/tools/form-inbox-kit.js"], route: "GET /api/form-inbox/:id, /:id/submissions, POST /:id/delete, /:id/submissions/:sid/delete", by: "routes", check: "key B's read key on A's inbox id equals an unknown id" },
@@ -118,7 +119,7 @@ export const PUBLIC_PARAM_ROUTES = new Set([
   "/sponsored/go/:id", "/forms/:id", "/r/:sessionId", "/m/:reportId", "/reports/public/:publicId", "/aws/:slug",
 ]);
 const TABLE_ROUTES = [
-  "/answers/:id", "${CREDITS_JOB_PATH}/:id", "${CREDITS_JOB_PATH}/:id/file", "${RECEIPT_FETCH_PATH}/:key", "/api/r/:sessionId/public", "/api/r/:sessionId",
+  "/answers/:id", "${CREDITS_JOB_PATH}/:id", "${CREDITS_JOB_PATH}/:id/file", "${CREDITS_PURCHASE_PATH}/:id", "${RECEIPT_FETCH_PATH}/:key", "/api/r/:sessionId/public", "/api/r/:sessionId",
   "/api/m/:reportId", "/api/mpp/monitors/:subId", "/api/mpp/monitors/:subId/cancel", "/api/jobs/:id", "/api/form-inbox/:id", "/api/form-inbox/:id/submissions",
   "/api/form-inbox/:id/submissions/:sid/delete", "/api/form-inbox/:id/delete", "/api/reports/public/:publicId", "/api/mpp/session/:channelId",
   "${FREE_TOOLS_PATH}/:page", "${PLAYGROUND_TOOL_PATH}/:slug",

@@ -425,6 +425,7 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   });
   const app = express();
   app.post("/api/credits/purchases", express.json({ limit: "100kb" }), handlers.post);
+  app.get("/api/credits/purchases/:id", handlers.get);
   const server = await new Promise((resolve) => { const sv = app.listen(0, "127.0.0.1", () => resolve(sv)); });
   const B = `http://127.0.0.1:${server.address().port}`;
   const post = (headers = {}, b = { pack: "credits-10", terms: TERMS }) => fetch(`${B}/api/credits/purchases`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(b) });
@@ -459,6 +460,14 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   limiterCalls.length = 0; limited = true;
   r = await post({ ...K, Authorization: myCred });
   ok(r.status === 200 && r.headers.get("x-idempotent-replay") === "true" && limiterCalls.length === 0, "a purchase already on record is answered from its row, uncounted");
+  // ISOLATION: another key reading this key's purchase gets what an id nothing was paid under gets, and nothing of the purchase.
+  {
+    const paid = (await r.json()).id;
+    const read = async (id, key) => { const x = await fetch(`${B}/api/credits/purchases/${id}`, { headers: { "X-Api-Key": key } }); return { status: x.status, text: (await x.text()).split(id).join("<id>") }; };
+    const own = await read(paid, KEY), theirs = await read(paid, KEY2), unknownId = await read(`cp_${"0".repeat(24)}`, KEY2);
+    ok(own.status === 200 && /"credited"/.test(own.text), "the key that paid reads its purchase");
+    ok(theirs.status === 200 && theirs.status === unknownId.status && theirs.text === unknownId.text && /awaiting_payment/.test(theirs.text) && !/credited|balance|"tx"|0x[0-9a-f]{40}/i.test(theirs.text), `another key's read of that id answers byte for byte as an id nothing was paid under (${theirs.status} ${theirs.text.slice(0, 80)})`);
+  }
   // The body is a pack and a terms version.
   limited = false;
   r = await post({ ...K, "Idempotency-Key": "big" }, { pack: "credits-10", terms: TERMS, filler: "x".repeat(PURCHASE_BODY_MAX_BYTES) });

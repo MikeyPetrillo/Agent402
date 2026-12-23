@@ -1856,7 +1856,7 @@ export function creditsSalesByState() {
               SUM(rail IN ('card-prepaid', '${WALLET_PACK_RAIL}')) AS packs, ROUND(SUM(CASE WHEN rail IN ('card-prepaid', '${WALLET_PACK_RAIL}') THEN price_usd ELSE 0 END), 2) AS packsUsd,
               SUM(rail = 'credits') AS calls, ROUND(SUM(CASE WHEN rail = 'credits' THEN price_usd ELSE 0 END), 4) AS callsUsd
          FROM sales
-        WHERE internal = 0 AND rail IN ('card-prepaid', '${WALLET_PACK_RAIL}', 'credits') AND ${ONCE_SQL} AND buyer_region LIKE 'US-%'
+        WHERE internal = 0 AND rail IN ('card-prepaid', 'credits', '${WALLET_PACK_RAIL}') AND ${ONCE_SQL} AND buyer_region LIKE 'US-%'
         GROUP BY year, state ORDER BY year DESC, state`
     ).all();
   } catch { return []; }
