@@ -107,7 +107,7 @@ jobs:
           #   - a rail never observed (a row whose switch just turned on, a leg
           #     that skips);
           #   - a switched row (MPP on Base and on Celo, the Base payment channel,
-          #     Lightning, MPP sessions) that is behind its peers or has no recent
+          #     Lightning, MPP sessions, the credits top-up) that is behind its peers or has no recent
           #     observation: its leg skipped, and a buy does not fix a skip;
           #   - while a purchase settled within 18h, a failing rail that
           #     purchase already measured (its reading is not clearly older
@@ -116,7 +116,7 @@ jobs:
           #     attempt. A rail whose reading is older than the last purchase
           #     still buys.
           # The settlement reading comes from the same snapshot.
-          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '((.components[]? | select(.key == "settlement") | .current) // {}) as $s | (if $s.state == "operational" and ($s.ageMs | type) == "number" and $s.ageMs < 64800000 then $s.ageMs else null end) as $fresh | [.railComponents[]? | select(.current.state != "operational" and .current.reason != "never observed") | select(((.key | IN("rail_mpp", "rail_mpp-celo", "rail_base-batch", "rail_lightning", "rail_mpp-session")) and .current.state == "unknown" and (.current.reason == "behind its peers" or .current.reason == "no recent observation")) | not) | select($fresh == null or ((.current.ageMs // 1e15) > $fresh + 3600000)) | .key] | join(",")' 2>/dev/null || echo none)
+          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '((.components[]? | select(.key == "settlement") | .current) // {}) as $s | (if $s.state == "operational" and ($s.ageMs | type) == "number" and $s.ageMs < 64800000 then $s.ageMs else null end) as $fresh | [.railComponents[]? | select(.current.state != "operational" and .current.reason != "never observed") | select(((.key | IN("rail_mpp", "rail_mpp-celo", "rail_base-batch", "rail_lightning", "rail_mpp-session", "rail_credits-topup")) and .current.state == "unknown" and (.current.reason == "behind its peers" or .current.reason == "no recent observation")) | not) | select($fresh == null or ((.current.ageMs // 1e15) > $fresh + 3600000)) | .key] | join(",")' 2>/dev/null || echo none)
           if [ -n "$STALE_RAILS" ] && [ "$STALE_RAILS" != "none" ]; then
             echo "rails not operational: $STALE_RAILS - this attempt will buy"
             # Each row's leg runs on this attempt: Celo's two (rail_celo and the
@@ -316,6 +316,9 @@ jobs:
           # The MPP session leg's own Tempo key (scripts/canary-session-leg.js);
           # unset skips the leg. Never printed.
           TEMPO_SESSION_CANARY_KEY: ${{ secrets.TEMPO_SESSION_CANARY_KEY }}
+          # The credits top-up leg's key, one of our own credits keys
+          # (scripts/canary-credits-topup-leg.js); unset skips the leg. Never printed.
+          CANARY_CREDITS_KEY: ${{ secrets.CANARY_CREDITS_KEY }}
           STELLAR_BURNER_SECRET: ${{ secrets.STELLAR_BURNER_SECRET }}
           ALGORAND_BURNER_MNEMONIC: ${{ secrets.ALGORAND_BURNER_MNEMONIC }}
           POW_SECRET: ${{ secrets.POW_SECRET }}
@@ -346,6 +349,7 @@ jobs:
           # silently skipped when the SOLANA_BURNER_KEY secret is unset.
           [ -n "$SOLANA_BURNER_KEY" ] && echo "::add-mask::$SOLANA_BURNER_KEY"
           [ -n "$TEMPO_SESSION_CANARY_KEY" ] && echo "::add-mask::$TEMPO_SESSION_CANARY_KEY"
+          [ -n "$CANARY_CREDITS_KEY" ] && echo "::add-mask::$CANARY_CREDITS_KEY"
           if node scripts/paid-canary.js; then echo "result=ok" >> "$GITHUB_OUTPUT"
           else
             CODE=$?

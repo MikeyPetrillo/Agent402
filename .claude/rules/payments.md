@@ -176,6 +176,32 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `CREDITS_CRYPTO=on` (default off; read only while credits are on sale, `creditsCryptoOn`) is what offers that method: off, the pack
   and top-up checkouts send `excluded_payment_method_types: ["crypto"]`; every surface that says how credits are bought reads
   `creditsPayPhrase()` ("card", or "card or crypto (USDC)" while on), never a typed method (`scripts/test-credits-promo.js`).
+- **Credits top-up from a wallet:** `CREDITS_MPP_PURCHASE=on` (default off; `creditsApiPurchaseOn` also needs credits on sale,
+  `MPP_SECRET_KEY`, the state database, the shared store and the Tempo method) serves `POST /api/credits/purchases`,
+  `GET .../{id}` and `GET .../setup` (`src/credits-purchase-route.js`): one fixed pack added to an existing key bought for
+  business use, paid with a signed Tempo transaction (a pull; a transfer already sent is never credited). Off, the routes answer
+  404 and no page, document or answer names them. The key travels in `X-Api-Key` (or `Authorization: Bearer`, and then the
+  challenge names `Payment-Authorization` for the credential). One purchase is one row in `credit_purchases`
+  (`src/credits-purchase.js`): `settling` before anything is sent, then `credited`, `failed`, `refund_owed` or `blocked`; the row
+  is written and the balance reserved before the broadcast, and the same `Idempotency-Key` returns the same purchase.
+  A row ends `failed` only on what the chain says (`tempoPullOutcome`, `src/tempo-confirm.js`: `reverted`, or `absent` with the
+  head block past the transaction's `validBefore`, read twice); an unread chain leaves it `settling` for the sweep. A transaction
+  with no `validBefore`, or one later than the challenge's expiry plus a minute, is refused before it is sent. A payment that
+  lands and cannot be credited is booked owed in the refund ledger at the amount the chain shows, wire `mpp-tempo-credits`,
+  and repaid by hand (`scripts/refund-run.js` class `credits-wallet-top-up`, one a payer a run). A transfer already sent against
+  a purchase challenge is owed only when the chain shows it reached us and neither ledger already holds it. The paying wallet
+  and every signer are screened on both lists before the broadcast and before credit (`src/credits-purchase-screen.js`: a list
+  missing or older than a day means no sale), and the wallets of keys that still hold wallet-bought credit are screened again
+  when a list is refreshed (`blocked-credit` event, the key frozen `wallet-listed`). Wallet-bought credit is final: a refund
+  request leaves it on the key, and a card refund or dispute never takes it. Under the wind-down the unspent share of each
+  wallet payment is booked owed under `<tx>:credits-refund` and its part closes once the ledger row is paid. The route refuses a
+  personal-use key, a key with no billing place, a key billed in New York (by code, name or ZIP) and a key whose holder has not
+  accepted a terms version dated on or after the day the switch went on. It never answers a buyer 429 for paying: the paid
+  retry of a purchase challenge passes the limiter. Counts, the 12-month totals by billing place, the cover view and the alarms
+  are on `/__operator/credits-purchases.json`; `/api/gateway-status` carries `creditsPurchases` only while the switch is on; the
+  paid canary's `credits-topup` leg buys the $2 pack onto `CANARY_CREDITS_KEY` (`scripts/canary-credits-topup-leg.js`)
+  and the status Worker pages on `attention` or `missing`
+  (`scripts/test-credits-purchase.js`, `-key.js`, `-chain.js`, `-refunds.js`, `-wiring.js`, `-surfaces.js`, `-pg.js`).
 - **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
   `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US

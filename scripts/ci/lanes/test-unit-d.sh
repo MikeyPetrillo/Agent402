@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (315 scripts, one process each)
+# @step 1: Offline suites (317 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -149,6 +149,10 @@ t node scripts/test-credits-purchase-chain.js
 t node scripts/test-credits-purchase-refunds.js
 # The real wiring against the real refund ledger with only the Tempo calls stubbed: a readable Payment-Receipt, an unread chain answered 202, a sent transfer owed once, the wind-down's owed rows closed when paid, the operator view, the re-screen on a list refresh, the retention pass (offline)
 t node scripts/test-credits-purchase-wiring.js
+# What each public surface says of it, switched off and selling: the /terms sentences it changes, the refund terms, the conformance cell, the OpenAPI document, the agent documents, the top-up fields, the /status row, the status word; two boots of the real server, off and on with nothing it needs (spends nothing)
+t node scripts/test-credits-purchase-surfaces.js
+# The paid canary's credits top-up leg: skipped when switched off, with no key or no room; pages before signing on a challenge that asks wrongly; one signed transaction, one Idempotency-Key; its /status row shows only while the route sells (offline)
+t node scripts/test-canary-credits-topup-leg.js
 # Claim-once on the file store: racing claims (two buyers, a refusal, a top-up, two processes sharing the directory) keep every index entry; one session mints one key.
 t node scripts/test-credits-claim-race.js
 # Purchase checks: card authentication and neutral tags on every checkout, checkout and purchase counts, failed payments, a flagged charge, the freeze and refund on a fraud warning, spending limits, revoke by key, the key format (offline)
