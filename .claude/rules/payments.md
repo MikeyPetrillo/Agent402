@@ -1194,11 +1194,17 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   it had left; lost, it is turned away. One a list matched is never started and never refunded by the clock: at its
   wait's end it leaves the board (`heldAt`), its seller is mailed that the check goes on, and it waits for a person, who
   declines it (the whole price) or holds its payment (`/end` with breach: `blocked`, a `blocked-payment` sanctions event,
-  nothing refunded; refused for a waiting ad no screen matched). We are mailed again each day while an ad waits to be
+  nothing refunded; refused for a waiting ad no screen matched, and while its payment is disputed: the bank decides
+  first, and a payment it returns is not held). The refund time's one exception, an ad a screen matched
+  (`SELLER_AD_SCREEN_WAIT`), is said wherever that time is promised: the terms, the order page, the card page, the
+  receipt and `/api/seller-ads`. We are mailed again each day while an ad waits to be
   read or a matched one waits for a person, and `sellerAdReview` on the operator view of `/api/gateway-status` reads
   clear, pending or due. A mail its seller is owed for one of these changes (`owedMail`) is tried again by the minute
-  job, at growing intervals, for `OWED_MAIL_DAYS`. A checkout an earlier release opened starts at its payment, as its
-  card page said. Before rolling back to a release without `waiting`, approve or decline every waiting ad: that release
+  job, at growing intervals, for `OWED_MAIL_DAYS`, one server per try, and only while it still says what is true of
+  its ad (`mailFits`): one whose ad has since ended or been turned away is dropped unsent, and the mail that an ad
+  runs waits while the ad is paused. A checkout an earlier release opened starts at its payment, as its
+  card page said. An order is paid under the terms served when its checkout opens: `termsDate` is read again there,
+  and the date of the terms the order was made under stays in `orderTermsDate` when the two differ. Before rolling back to a release without `waiting`, approve or decline every waiting ad: that release
   neither shows nor refunds one. `end` refunds the unused days (the day in progress counts as
   unused) unless the reason is a breach. A refund is written before it is sent, found again by its
   `seller_ad_refund` metadata, retried `REFUND_ATTEMPTS` times, then booked owed in the refund ledger (network `card`,

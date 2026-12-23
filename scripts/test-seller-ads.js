@@ -862,5 +862,110 @@ const HOUR = 60 * MIN;
   const x = readRig({ SELLER_ADS_REVIEW: "off" }), b = await x.run(1);
   ok(!/screens/.test(x.calls.find((c) => c[0] === "create")[1].custom_text.submit.message + x.mails[0].text) && (await x.get(b.id)).status === "active", "an ad that starts at its payment is told nothing of it");
 }
+// ---- A matched ad's payment is not held while its dispute is open ----
+{
+  const match = async (w, n = 1) => { w.names = [{ name: order(n).legalName.toUpperCase() }]; w.t += 25 * HOUR; await w.ads.tick(); await w.ads.tick(); };
+  const blocked = (w) => w.events.filter((x) => x.kind === "blocked-payment");
+  const w = readRig(), a = await w.run(1), pi = (await w.get(a.id)).pi; await match(w);
+  await w.ads.paymentReversed(pi, "charge.dispute.created", { disputeId: "dp_h" });
+  const mails = w.mails.length, e = await thrown(() => w.ads.end(a.id, { breach: true }));
+  let got = await w.get(a.id);
+  ok(e?.statusCode === 409 && /payment is disputed; it can be held only once the bank has decided/.test(e.message) && got.status === "waiting" && Boolean(got.disputedAt) && !("owedMail" in got) && blocked(w).length === 0 && w.mails.length === mails && w.refunds.length === 0, "while its payment is disputed a matched ad's payment is not held: the breach end is refused, and nothing is recorded or mailed");
+  await w.ads.disputeClosed(pi, { won: false, disputeId: "dp_h" }); await w.ads.tick(); await w.ads.tick();
+  got = await w.get(a.id);
+  ok(got.status === "refused" && got.reason === "dispute_lost" && blocked(w).length === 0 && w.refunds.length === 0 && (await thrown(() => w.ads.end(a.id, { breach: true })))?.statusCode === 409, "the bank returns the money: the ad is turned away as a lost dispute, and no record says the payment is held");
+  const v = readRig(), b = await v.run(1), pb = (await v.get(b.id)).pi; await match(v);
+  await v.ads.paymentReversed(pb, "charge.dispute.created", { disputeId: "dp_w" });
+  ok((await thrown(() => v.ads.end(b.id, { breach: true })))?.statusCode === 409 && blocked(v).length === 0, "control: refused the same way before the bank decides for us");
+  await v.ads.disputeClosed(pb, { won: true, disputeId: "dp_w" });
+  const r = await v.ads.end(b.id, { breach: true }).catch(() => null);
+  ok(r?.held?.eventRecorded === true && (await v.get(b.id)).reason === "blocked" && blocked(v).length === 1 && v.refunds.length === 0, "once the bank has decided for us, a person can hold the payment: one blocked-payment event, nothing refunded");
+  const u = readRig(), c = await u.run(1), pc = (await u.get(c.id)).pi; await u.ads.paymentReversed(pc, "charge.dispute.created", { disputeId: "dp_u" });
+  ok(/no screen matched it; decline it/.test((await thrown(() => u.ads.end(c.id, { breach: true })))?.message), "a disputed waiting ad no screen matched is still told it has no match to hold");
+}
+// ---- An owed mail is sent only while it still says what is true of its ad ----
+{
+  const of = (w, kind) => w.mails.filter((m) => m.kind === kind);
+  const minutes = async (w, n) => { for (let i = 0; i < n; i++) { w.t += MIN; await w.ads.tick(); } };
+  const w = readRig(), a = await w.run(1);
+  w.mailDown = true; await w.ads.approve(a.id); w.t += 10 * MIN; await w.ads.end(a.id, { full: true }); w.mailDown = false;
+  ok((await w.get(a.id)).owedMail?.kind === "running" && (await w.get(a.id)).status === "ended", "the mail away at the approval, the ad ended ten minutes later: the mail that it runs is still on the record");
+  await minutes(w, 30);
+  ok(of(w, "running").length === 0 && !("owedMail" in (await w.get(a.id))) && w.refunds.length === 1 && w.refunds[0].amount === PRICE, "an ended ad's seller is never told it is running: the owed mail is dropped, and the refund stands");
+
+  const c = readRig(), b = await c.run(1), pb = (await c.get(b.id)).pi; c.names = [{ name: order(1).legalName.toUpperCase() }]; c.t += 25 * HOUR; await c.ads.tick(); await c.ads.tick();
+  c.mailDown = true; c.t += 3 * DAY; await c.ads.tick();
+  ok((await c.get(b.id)).owedMail?.kind === "checking", "a matched ad's wait ends while the mail is away: the mail that the check goes on is owed");
+  await c.ads.paymentReversed(pb, "charge.refunded", { fullyRefunded: true }); c.mailDown = false; await minutes(c, 30);
+  ok(of(c, "checking").length === 0 && (await c.get(b.id)).reason === "refunded_in_full" && !("owedMail" in (await c.get(b.id))), "its payment came back in full meanwhile: a turned-away ad's seller is never told we are still checking it");
+
+  // Paused, the mail that it runs waits; let run on, it is sent with the dates the ad has then.
+  const p = readRig(), d = await p.run(1); p.mailDown = true; await p.ads.approve(d.id); await p.ads.setPaused(d.id, true); p.mailDown = false;
+  await minutes(p, 5);
+  ok(of(p, "running").length === 0 && (await p.get(d.id)).owedMail?.kind === "running", "an ad paused before its mail was taken: its seller is not told it is running, and the mail is kept");
+  p.t += HOUR; await p.ads.setPaused(d.id, false); const ends = (await p.get(d.id)).endsAt; await minutes(p, 2); await p.make().tick();
+  ok(of(p, "running").length === 1 && of(p, "running")[0].text.includes(`Ends: ${ends.slice(0, 10)} ${ends.slice(11, 16)} UTC`) && !("owedMail" in (await p.get(d.id))), "let run on, it is told once, with the end the pause moved");
+  const k = readRig(), f = await k.run(1); k.mailDown = true; await k.ads.approve(f.id); k.mailDown = false; await minutes(k, 2);
+  ok(of(k, "running").length === 1, "control: the mail of an ad that still runs is sent as before");
+}
+// ---- An order is paid under the terms served when its checkout opens ----
+{
+  let dated = "2027-01-02";
+  const w = readRig({}, { termsDate: () => dated }), ad = await w.ads.create(order(1)); w.prove(ad);
+  ok((await w.get(ad.id)).termsDate === "2027-01-02", "an order carries the date of the terms it was made under");
+  w.env.SELLER_ADS_REVIEW = "off"; dated = "2027-01-03"; await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1"); await w.ads.claim("cs_test_1");
+  let got = await w.get(ad.id);
+  ok(got.status === "active" && got.termsDate === "2027-01-03" && got.orderTermsDate === "2027-01-02", "SELLER_ADS_REVIEW moved before its checkout: the ad starts at its payment under the terms dated that day, and the order's own date is kept beside it");
+  const r = readRig({ SELLER_ADS_REVIEW: "off" }, { termsDate: () => dated }); dated = "2027-01-02"; const o = await r.ads.create(order(1)); r.prove(o);
+  delete r.env.SELLER_ADS_REVIEW; dated = "2027-01-05"; await r.ads.checkout(o.id, o.token); r.pay("cs_test_1"); await r.ads.claim("cs_test_1");
+  got = await r.get(o.id);
+  ok(got.status === "waiting" && got.termsDate === "2027-01-05" && got.orderTermsDate === "2027-01-02", "the other way round: the ad waits to be read, under the terms dated the day the switch moved");
+  const s = readRig({}, { termsDate: () => "2027-01-02" }), same = await s.run(1);
+  ok((await s.get(same.id)).termsDate === "2027-01-02" && !("orderTermsDate" in (await s.get(same.id))), "control: with the terms unchanged an order keeps its one date");
+  dated = "2027-01-02"; const n = readRig({}, { termsDate: () => dated }), none = await n.ads.create(order(1)); n.prove(none);
+  dated = null; await n.ads.checkout(none.id, none.token); n.pay("cs_test_1"); await n.ads.claim("cs_test_1");
+  got = await n.get(none.id);
+  ok(got.status === "waiting" && got.termsDate === "2027-01-02" && !("orderTermsDate" in got), "a server that prints no date at the checkout writes none over the order's");
+}
+/** A store whose reads can be held (`gate(n)`: the next n loads return together, once each has read the record), so servers act on one reading of it. */
+const gatedDoc = () => {
+  const inner = createJsonDocument({ name: `seller-ads-test-${Math.random().toString(36).slice(2, 8)}`, file: null, log: () => {} });
+  let n = 0, held = [];
+  const release = () => { const all = held; held = []; n = 0; for (const go of all) go(); };
+  return { doc: { load: async (...x) => { const v = await inner.load(...x); if (n) await new Promise((go) => { held.push(go); if (held.length >= n) release(); }); return v; }, update: (...x) => inner.update(...x) }, gate: (k) => { n = k; }, waiting: () => held.length, release };
+};
+// ---- One server takes each try of an owed mail ----
+{
+  const g = gatedDoc(), tries = [];
+  const w = readRig({}, { doc: g.doc, mail: async (kind) => { if (kind === "running") tries.push(kind); return false; } }), a = await w.run(1);
+  await w.ads.approve(a.id);
+  ok(tries.length === 1 && (await w.get(a.id)).owedMail?.tries === 1, "the mail away at the approval: one try, counted on the record");
+  const others = [w.make(), w.make()];
+  w.t += MIN; g.gate(3); await Promise.all([w.ads.tick(), ...others.map((s) => s.tick())]);
+  ok(g.waiting() === 0 && tries.length === 2 && (await w.get(a.id)).owedMail?.tries === 2, `three servers that read the record together on one minute's pass make one try between them (${tries.length - 1})`);
+  w.t += 4 * MIN; g.gate(3); await Promise.all([w.ads.tick(), ...others.map((s) => s.tick())]);
+  ok(tries.length === 3 && (await w.get(a.id)).owedMail?.tries === 3, "and one again on the next try that is due");
+}
+// ---- A server that read the record before the ad ended sends nothing after ----
+{
+  const g = gatedDoc(), w = readRig({}, { doc: g.doc }), a = await w.run(1), late = w.make();
+  w.mailDown = true; await w.ads.approve(a.id); w.mailDown = false; w.t += MIN;
+  // One server reads the record while the ad runs (its mail due), and is held there; another ends the ad; the first goes on.
+  g.gate(2); const pass = late.tick();
+  for (let i = 0; i < 50 && g.waiting() < 1; i++) await new Promise((r) => setImmediate(r));
+  const read = g.waiting(); await w.ads.end(a.id, { full: true });
+  g.release(); await pass;
+  ok(read === 1 && w.mails.filter((m) => m.kind === "running").length === 0 && (await w.get(a.id)).status === "ended" && w.refunds.length === 1, "an ad ended between a server's reading of it and its try: the mail that it runs is not sent");
+  await w.ads.tick();
+  ok(!("owedMail" in (await w.get(a.id))) && w.mails.filter((m) => m.kind === "running").length === 0, "and the next pass takes it off the record");
+  // The same with an ad paused in between: nothing is sent, and the mail is kept for when it runs on.
+  const h = gatedDoc(), p = readRig({}, { doc: h.doc }), b = await p.run(1), slow = p.make();
+  p.mailDown = true; await p.ads.approve(b.id); p.mailDown = false; p.t += MIN;
+  h.gate(2); const second = slow.tick();
+  for (let i = 0; i < 50 && h.waiting() < 1; i++) await new Promise((r) => setImmediate(r));
+  const held = h.waiting(); await p.ads.setPaused(b.id, true);
+  h.release(); await second;
+  ok(held === 1 && p.mails.filter((m) => m.kind === "running").length === 0 && (await p.get(b.id)).owedMail?.kind === "running", "an ad paused between a server's reading of it and its try: its seller is not told it is running, and the mail is kept");
+}
 console.log(`\ntest-seller-ads: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

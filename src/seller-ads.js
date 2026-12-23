@@ -32,7 +32,8 @@
 // lost, it is turned away. One a screen matched is never started and never
 // refunded by the clock: at its wait's end it leaves the board and still waits
 // for a person, who declines it (the whole price) or holds its payment
-// (`end` with breach: a blocked-payment event, nothing refunded).
+// (`end` with breach: a blocked-payment event, nothing refunded; refused while
+// its payment is disputed).
 // A card billed in a country under a blocking program is held
 // and recorded, as a credits purchase is (src/credits.js). An ad we end for a
 // reason that is not the seller's breach has its unused days refunded, the
@@ -177,7 +178,7 @@ export function createAdCounts({ redis = sharedRedis } = {}) {
  *   sanctionNames()        the sanctions names (throws while not loaded)
  *   addressListed, walletBlocked, removed, selfCheck   the address and seller rules
  *   regionTreatment(cc)    null, or "rejected", "refused" or "blocked" for a sanctioned billing country
- *   termsDate()            the date the advertising terms print now, kept with the order
+ *   termsDate()            the date the advertising terms print now, kept with the order and read again when its checkout opens
  *   recordSanctions, recordSale, recordOwed, mail(kind, ad, extra)
  */
 export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null, counts = createAdCounts(), probe, readMarker, dnsPublishes, sanctionNames, addressListed, walletBlocked = () => null, removed = () => false, selfCheck = () => null, countries = SELLER_AD_COUNTRIES, regionTreatment = () => null, recordSanctions = async () => null, recordSale = () => {}, recordOwed = async () => null, mail = async () => false, termsDate = () => null, env = process.env, now = () => Date.now(), log = console.log }) {
@@ -277,6 +278,10 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       endCheckout(a);
       a.check = check; a.checkoutUntil = iso(t + HOLD_MS);
       a.readFirst = sellerAdsReadFirst(env); // what this checkout tells the seller is what its payment gets
+      // So is the terms' date: an order made before SELLER_ADS_REVIEW moved is paid under the terms served now,
+      // and keeps the date of the ones its seller ticked at the order beside it (`orderTermsDate`).
+      const dated = termsDate();
+      if (dated && dated !== a.termsDate) { if (a.termsDate && !a.orderTermsDate) a.orderTermsDate = a.termsDate; a.termsDate = dated; }
       a.holds = [...(a.holds || []).filter((h) => t - ms(h) < DAY_MS), ...(hold ? [iso(t)] : [])];
       if (hold) { a.heldUntil = a.checkoutUntil; if (client) a.client = client; }
       return a;
@@ -450,9 +455,16 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   // change it reports, sent at once, and tried again by the minute job until the mail is taken.
   // `sending`: the caller sends it now (a try already counted); otherwise the minute job's pass does, at once.
   const owe = (a, t, kind, extra = null, { sending = true } = {}) => { a.owedMail = { kind, ...(extra ? { extra } : {}), at: iso(t), ...(sending ? { tried: iso(t), tries: 1 } : { tries: 0 }) }; return a; };
+  // Does an owed mail still say what is true of its ad? "running": the ad runs; "checking": it still waits under a
+  // match, past its wait; "refused": it was turned away for the reason the mail gives. One that no longer does (an
+  // ad ended, or whose payment came back, since the mail was written) is never sent: `deliver` reads the ad as it
+  // is when the mail would go, and the minute job takes the mail off the record.
+  const mailFits = (a, m) => (m.kind === "running" ? a.status === "active" : m.kind === "checking" ? a.status === "waiting" && matched(a) && Boolean(a.heldAt) : m.kind === "refused" ? a.status === "refused" && a.reason === (m.extra?.why ?? null) : false);
+  /** The mail that an ad runs is kept while the ad is paused, and sent with its dates once it runs on. */
+  const mailWaits = (a, m) => m.kind === "running" && a.status === "paused";
   async function deliver(ad) {
     const m = ad?.owedMail;
-    if (!m) return false;
+    if (!m || !mailFits(ad, m)) return false;
     const sent = await mail(m.kind, ad, m.extra || {}).catch(() => false);
     if (sent) await update((ads) => { const x = at(ads, ad.id); if (!x?.owedMail || x.owedMail.at !== m.at || x.owedMail.kind !== m.kind) return SKIP_UPDATE; delete x.owedMail; return x; }).catch(() => {});
     return Boolean(sent);
@@ -508,6 +520,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       // screen matched and found the match true. Its payment is held, as a card billed under a blocking program is.
       if (a.status === "waiting" && breach) {
         if (!matched(a)) throw err(409, "that ad has not started and no screen matched it; decline it, and its whole price goes back");
+        // Nothing is decided beside a dispute, as approve and decline hold: the bank may return this payment, and
+        // one it returned is not held. Won, the ad waits for a person again, who can hold it then.
+        if (a.disputedAt) throw err(409, "that ad's payment is disputed; it can be held only once the bank has decided, and a payment the bank returns is not held");
         refund = null; held = true;
         return owe(drop(a, t, "blocked"), t, "refused", { why: "blocked" });
       }
@@ -642,9 +657,11 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       const m = a.owedMail;
       if (!m) continue;
       const tries = Math.max(0, Number(m.tries) || 0);
-      if (!a.email || t - ms(m.at) > OWED_MAIL_DAYS * DAY_MS) { log(`[seller-ads] ${a.id}: its ${m.kind} mail was not taken; no longer tried`); await update((ads) => { const x = at(ads, a.id); if (!x?.owedMail || x.owedMail.at !== m.at) return SKIP_UPDATE; delete x.owedMail; return x; }).catch(() => {}); continue; }
+      const stale = !mailFits(a, m) && !mailWaits(a, m);
+      if (stale || !a.email || t - ms(m.at) > OWED_MAIL_DAYS * DAY_MS) { log(`[seller-ads] ${a.id}: its ${m.kind} mail ${stale ? "no longer says what is true of the ad; not sent" : "was not taken; no longer tried"}`); await update((ads) => { const x = at(ads, a.id); if (!x?.owedMail || x.owedMail.at !== m.at || x.owedMail.kind !== m.kind) return SKIP_UPDATE; delete x.owedMail; return x; }).catch(() => {}); continue; }
+      if (mailWaits(a, m)) continue;
       if (tries && t - ms(m.tried) < Math.min(DAY_MS, tries ** 2 * MIN_MS)) continue; // tried again after 1, 4, 9 ... minutes
-      const mine = await update((ads) => { const x = at(ads, a.id); if (!x?.owedMail || x.owedMail.at !== m.at || (x.owedMail.tries || 0) !== tries) return SKIP_UPDATE; x.owedMail.tried = iso(t); x.owedMail.tries = tries + 1; return true; });
+      const mine = await update((ads) => { const x = at(ads, a.id); if (!x?.owedMail || x.owedMail.at !== m.at || x.owedMail.kind !== m.kind || (x.owedMail.tries || 0) !== tries) return SKIP_UPDATE; x.owedMail.tried = iso(t); x.owedMail.tries = tries + 1; return true; });
       if (mine) await deliver(at(cache.ads, a.id));
     }
     // To us: each paid ad that waits to be read (again each day while it waits), each that started unread
