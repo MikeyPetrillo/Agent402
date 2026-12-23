@@ -202,8 +202,33 @@ export function creditsPurchaseHandlers({ engine, credits, selling, served = sel
     }
   }
 
+  /**
+   * THE ROUTE CLOSED: only the state of a purchase that exists is still
+   * answered, to the key that owns it, so a buyer whose payment was on its
+   * way when the route closed can read what became of it. Everything else
+   * (no key, another key, an id nothing was paid under, a store that does
+   * not answer) passes on unread, exactly as an unknown path does: nothing
+   * is counted against the caller and nothing says the route exists.
+   */
+  async function getKept(req, res, next) {
+    const pass = () => (next ? next() : notFound(res));
+    try {
+      const id = String(req.params?.id || "");
+      if (!isPurchaseId(id) || keyInUrl(req)) return pass();
+      const { key } = purchaseKeyOf(req);
+      if (!key || !KEY_SHAPE.test(key)) return pass();
+      if (!(await engine.rowOf(id))) return pass();
+      const k = await credits.walletTopup.keyOf(key);
+      if (k.status !== "ok") return pass();
+      const body = await engine.status(id, k.keyId);
+      if (!body) return pass();
+      res.set("Cache-Control", "no-store");
+      return res.json(body);
+    } catch { return pass(); }
+  }
+
   async function get(req, res, next) {
-    if (!served()) return next ? next() : notFound(res);
+    if (!served()) return getKept(req, res, next);
     // Anything that is not a purchase id (the how-to's own path while it is
     // not served, a typo) is no path of this route: it passes on, unread.
     const id = String(req.params?.id || "");

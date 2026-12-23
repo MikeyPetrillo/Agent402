@@ -213,35 +213,40 @@ const K = await buy("cs_1", "credits-20", "pi_1", "a@x.com");
   // The standalone booking refuses what the purchase record does not back.
   const book = W.createWalletCreditWindDown({ store, screen, recordOwed: async () => "minted" });
   ok(await book({ keyId: K2.keyId, purchase: a.id, tx: `0x${"ee".repeat(32)}`, cents: 1000 }) === "no_record" && await book({ keyId: K.keyId, purchase: a.id, tx: txA, cents: 1000 }) === "no_record" && await book({ keyId: K2.keyId, purchase: a.id, tx: txA, cents: 1001 }) === "no_record" && await book({ keyId: K2.keyId, purchase: "cp_nope", tx: txA, cents: 1000 }) === "no_record", "a share is booked only for the key, the transaction and at most the amount the purchase record holds");
-  // WALLET_B is listed by the time the service stops; the lists are unreadable at the first pass.
+  // The screen-only read books nothing; a share is booked once; a payment the ledger already holds is never booked beside it.
+  const minted = [];
+  const known = new Set();
+  const book2 = W.createWalletCreditWindDown({ store, screen, recordOwed: async (r) => { minted.push(r); return "minted"; }, ledgerKnows: async (e) => known.has(e) });
+  ok(await book2({ keyId: K2.keyId, purchase: a.id, tx: txA, cents: 1000, screenOnly: true }) === "clear" && minted.length === 0, "the screen-only read answers clear and books nothing");
+  known.add(W.windDownOwedEvidence(txA));
+  ok(await book2({ keyId: K2.keyId, purchase: a.id, tx: txA, cents: 1000 }) === "exists" && minted.length === 0, "a share already on the books under <tx>:credits-refund is not booked twice");
+  known.clear(); known.add(txA);
+  ok(await book2({ keyId: K2.keyId, purchase: a.id, tx: txA, cents: 1000 }) === "already_owed" && minted.length === 0, "a payment the refund ledger already holds under its own hash is not booked beside it, and is not called booked");
+  known.clear();
+  // The lists are unreadable at the first pass: nothing leaves the key.
   lists.unavailable = true;
-  await cr.windDownRefund(K2.keyId);
-  ok(!(await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txA))) && recOf(K2.key).refundRequest.parts.filter((p) => p.wallet).every((p) => p.booked !== true && p.state === "by-hand"), "with the lists unreadable nothing is booked and the shares stay open");
+  const waited = await cr.windDownRefund(K2.keyId);
+  ok(waited.status === "waiting" && !(await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txA))) && !recOf(K2.key).refundRequest && charges.pi_2.amount_refunded === 0 && recOf(K2.key).balanceMicro === 35_000_000, `with the lists unreadable nothing is booked, nothing goes to the card and the balance stays (${waited.status})`);
   lists.unavailable = false;
-  lists.listed.add(WALLET_B);
-  const eventsBefore = events.length;
   await cr.windDownRefund(K2.keyId);
-  const owedA = await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txA));
+  const owedA = await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txA)), owedB = await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txB));
   ok(owedA && owedA.status === "owed" && Number(owedA.priceUsd) === 10 && String(owedA.payer).toLowerCase() === WALLET_A && owedA.wire === "mpp-tempo-credits" && owedA.evidence === `${txA}:credits-refund`, `the unspent share of the first wallet payment is owed to the wallet that paid, under <tx>:credits-refund (${owedA ? `$${owedA.priceUsd}` : "no row"})`);
-  ok(!(await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txB))), "nothing is owed to the listed wallet");
-  const held = events.slice(eventsBefore).filter((e) => e.kind === "blocked-credit");
-  ok(held.length === 1 && held[0].address === WALLET_B && held[0].amountUsd === 5 && held[0].paymentRef === txB && held[0].via === "credits-purchase-winddown", `its share is recorded as held, once, for a person (${JSON.stringify(held.map((e) => e.amountUsd))})`);
+  ok(owedB && owedB.status === "owed" && Number(owedB.priceUsd) === 5 && String(owedB.payer).toLowerCase() === WALLET_B, "and the second wallet's share to the second wallet");
   const parts = recOf(K2.key).refundRequest.parts;
-  ok(parts.find((p) => p.session === a.id).booked === true && parts.find((p) => p.session === b.id).state === "done" && parts.find((p) => p.session === b.id).blockedProperty === true, "the key shows one share booked and the other held");
+  ok(parts.find((p) => p.session === a.id).booked === true && parts.find((p) => p.session === b.id).booked === true, "the key shows both shares booked");
   ok(charges.pi_2.amount_refunded === 2000 && recOf(K2.key).balanceMicro === 0, "the card's share went back to the card and the balance left the key");
   // A second pass books nothing new.
   await cr.windDownRefund(K2.keyId);
-  ok(events.slice(eventsBefore).filter((e) => e.kind === "blocked-credit").length === 1 && Number((await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txA))).priceUsd) === 10, "a second pass books and records nothing more");
+  ok(Number((await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txA))).priceUsd) === 10 && (await cr.walletTopup.owedParts()).length === 2, "a second pass books nothing more");
   // Not paid yet: the share stays open.
-  ok((await service.settleOwedByHand()).closed === 0 && (await cr.walletTopup.owedParts()).length === 1, "while the ledger row is owed the share stays open");
+  ok((await service.settleOwedByHand()).closed === 0 && (await cr.walletTopup.owedParts()).length === 2, "while the ledger rows are owed the shares stay open");
   // A person repays it (the refund job's own marks): the share closes with the sending transaction.
   const paidTx = `0x${"d1".repeat(32)}`;
   ok(await RL.claimRefundForSend(owedA.id, "test") === true && await RL.markRefundPaid(owedA.id, paidTx, "sent") === true, "the ledger row is claimed and marked paid, as the refund job does");
   const closed = await service.settleOwedByHand();
   const part = recOf(K2.key).refundRequest.parts.find((p) => p.session === a.id);
-  ok(closed.closed === 1 && part.state === "done" && part.paidByHand === true && part.paidTx === paidTx && (await cr.walletTopup.owedParts()).length === 0, `the share closes once the ledger shows it paid (${JSON.stringify(closed)})`);
+  ok(closed.closed === 1 && part.state === "done" && part.paidByHand === true && part.paidTx === paidTx && (await cr.walletTopup.owedParts()).length === 1, `the share closes once the ledger shows it paid (${JSON.stringify(closed)})`);
   ok((await service.settleOwedByHand()).closed === 0, "and closes once");
-  lists.listed.clear();
 }
 
 // ---- 5. the operator view and the status word ----------------------------------------
@@ -402,6 +407,60 @@ const K = await buy("cs_1", "credits-20", "pi_1", "a@x.com");
     ok(![...held.entries()].some(([k, st]) => st === "held" && (k === `credits-purchase:${c.id}` || k === `credits-purchase-push:${hash}`)), "neither claim is left held");
   }
   io.push = null;
+}
+
+// ---- 10. the wind-down finds a paying wallet listed: nothing of the key is sent -----------
+{
+  const K4 = await buy("cs_10", "credits-20", "pi_10", "d@x.com");
+  const a = await purchase(K4, "credits-10", { payer: WALLET_A });
+  const b = await purchase(K4, "credits-5", { payer: WALLET_B, token: "0x20c0000000000000000000000000000000000000" });
+  ok(a.out.http === 200 && b.out.http === 200 && recOf(K4.key).balanceMicro === 35_000_000, "a key with $20 by card, $10 from one wallet and $5 from another");
+  const txA = a.row().tx, txB = b.row().tx;
+  lists.listed.add(WALLET_B);
+  const before = events.length;
+  const out = await cr.windDownRefund(K4.keyId);
+  const rec = recOf(K4.key);
+  ok(out.status === "blocked" && rec.disabled === true && rec.disabledReason === "wallet-listed", `the key is frozen for the listed wallet (${JSON.stringify(out)})`);
+  ok(charges.pi_10.amount_refunded === 0 && rec.balanceMicro === 35_000_000 && !rec.refundRequest, "nothing goes to the card, no request is made and the balance stays on the key");
+  ok(!(await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txA))) && !(await RL.refundByEvidenceFresh(W.windDownOwedEvidence(txB))), "nothing is owed to either wallet, the one that is not listed included");
+  const heldEv = events.slice(before).filter((e) => e.kind === "blocked-credit");
+  ok(heldEv.length === 1 && heldEv[0].address === WALLET_B && heldEv[0].amountUsd === 5 && heldEv[0].paymentRef === txB && heldEv[0].via === "credits-purchase-winddown", `the listed wallet's share is recorded as held, once, for a person (${JSON.stringify(heldEv.map((e) => e.amountUsd))})`);
+  ok(b.row().listedAt > 0 && !a.row().listedAt, "the purchase it paid carries the mark the re-screen reads");
+  // Another pass, and the re-screen after it, send and record nothing more.
+  const again = await cr.windDownRefund(K4.keyId);
+  lists.mark = "m10";
+  const re = await service.rescreenIfListsMoved();
+  ok(again.status === "blocked" && re.ran === true && events.slice(before).filter((e) => e.kind === "blocked-credit").length === 1 && charges.pi_10.amount_refunded === 0, "a later pass and the re-screen send nothing and record nothing twice");
+  ok((await cr.windDownPlan()).find((k) => k.keyId === K4.keyId)?.cls === "skipped", "the wind-down plan reads the key as skipped");
+  lists.listed.clear();
+}
+
+// ---- 11. the route closed with records behind it --------------------------------------------
+{
+  // Nothing on record: nothing is built, and the store is read once.
+  let reads = 0, built = 0;
+  const none = await W.keptCreditsPurchase({ records: async () => { reads++; return {}; }, build: () => { built++; return {}; } });
+  ok(none.service === null && none.records === 0 && reads === 1 && built === 0, "a server with no purchase record builds nothing for a closed route");
+  const some = await W.keptCreditsPurchase({ records: () => store.countByState(), build: () => { built++; return service; } });
+  ok(some.service === service && some.records > 0 && built === 1, `with records on file the service is built to finish and watch them (${some.records} records)`);
+  let threw = null;
+  try { await W.keptCreditsPurchase({ records: async () => { throw new Error("store down"); }, build: () => ({}) }); } catch (e) { threw = e; }
+  ok(threw && /store down/.test(threw.message), "a store that does not answer is the caller's to ask again, never read as no records");
+
+  // A purchase left settling when the route closed: the word is not "off" while it needs a person.
+  ok(S.creditsApiPurchaseOn() === false && await service.statusWord() === "off", "the route does not sell and nothing stands: the word reads off");
+  const Kc = await buy("cs_11", "credits-20", "pi_11", "k@x.com");
+  const p = await purchase(Kc, "credits-5", { chain: () => ({ state: "unknown" }) });
+  ok(p.out.http === 202 && p.row().state === "settling", "a purchase is settling when the route closes");
+  ok(await service.statusWord() === "off", "while it is inside its window the word still reads off");
+  store._rows.get(p.id).landBy = Date.now() - 16 * 60_000;
+  store._rows.get(p.id).validUntil = Date.now() - 18 * 60_000;
+  const view = await service.operatorView();
+  ok(view.selling === false && view.alarms.includes("settling-past-validity") && await service.statusWord() === "attention", `past its window with the chain unread, the word reads attention though nothing is sold (${JSON.stringify(view.alarms)})`);
+  // The kept sweep gives it its outcome: the payment landed, so it is credited, and the word reads off again.
+  io.chain = () => ({ state: "final", txId: p.row().tx, amountAtomic: "5000000", currency: p.row().token, bound: true, exact: true });
+  await some.service.sweep();
+  ok(p.row().state === "credited" && recOf(Kc.key).balanceMicro === 25_000_000 && await service.statusWord() === "off", "the sweep of the closed route credits the payment that landed, and the word reads off again");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

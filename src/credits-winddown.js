@@ -207,7 +207,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   }
   async function runPass({ limit = 20 } = {}) {
     const startMs = await startedAt();
-    const out = { credits: { refunded: 0, pending: 0, skipped: 0, inFlight: 0, needsOtherMethod: 0, bookedOwed: 0, errors: 0, usd: 0 }, cardMonitors: { done: 0, skipped: 0, needsOtherMethod: 0, errors: 0 }, walletMonitors: { booked: 0, needsOtherMethod: 0, errors: 0 } };
+    const out = { credits: { refunded: 0, pending: 0, skipped: 0, inFlight: 0, waiting: 0, needsOtherMethod: 0, bookedOwed: 0, errors: 0, usd: 0 }, cardMonitors: { done: 0, skipped: 0, needsOtherMethod: 0, errors: 0 }, walletMonitors: { booked: 0, needsOtherMethod: 0, errors: 0 } };
     let n = 0;
     const keys = credits ? (await credits.windDownPlan()).filter((k) => k.cls === "refund" || k.cls === "pending") : [];
     const sent = new Set();
@@ -218,8 +218,12 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       try { r = await credits.windDownRefund(k.keyId); } catch { out.credits.errors++; continue; }
       const st = r?.status;
       if (st === "refunded") { out.credits.refunded++; out.credits.usd = Number((out.credits.usd + (Number(r.refundedUsd) || 0)).toFixed(2)); }
-      else if (st === "skipped" || st === "disputed") out.credits.skipped++;
+      // `blocked`: a wallet that paid into the key is on a sanctions list (the
+      // key is frozen and held for a person): skipped, as the plan then reads it.
+      else if (st === "skipped" || st === "disputed" || st === "blocked") out.credits.skipped++;
+      // `waiting`: a paying wallet could not be screened, so nothing was sent; the next pass asks again.
       else if (st === "in_flight") out.credits.inFlight++;
+      else if (st === "waiting") out.credits.waiting++;
       else if (st === "pending") sent.add(k.keyId);
       else if (st !== "nothing_to_refund") out.credits.errors++;
     }

@@ -140,7 +140,12 @@ ok(S.creditsApiPurchaseOn() === false && selling(() => S.creditsApiPurchaseOn())
   const legend = FIELD_WORD_LEGEND.creditsPurchases || {};
   ok(typeof legend.attention === "string" && typeof legend.missing === "string" && !BANNED.test(`${legend.attention} ${legend.missing}`), "attention and missing each have a sentence");
   const server = serverSource();
-  ok(/creditsApiPurchaseSwitch\(\) \? \{ creditsPurchases: \{ status: await creditsPurchasesWord\(\) \} \} : \{\}/.test(server), "the word is on the gateway status only while the switch is on");
+  const at = server.indexOf("async function creditsPurchasesField()");
+  const field = at < 0 ? "" : server.slice(at, at + 420);
+  ok(/if \(creditsApiPurchaseSwitch\(\)\) return \{ creditsPurchases: \{ status: await creditsPurchasesWord\(\) \} \};/.test(field) && /if \(!_creditsPurchaseKept\) return \{\};/.test(field) && /return word === "attention" \? \{ creditsPurchases: \{ status: word \} \} : \{\};/.test(field) && /\.\.\.\(await creditsPurchasesField\(\)\),/.test(server), "the word is on the gateway status while the switch is on, and with it off only as attention for a purchase already made");
+  // The route closed with records behind it: built only when the route is not, from the store's own counts, and only its GET is served.
+  ok(/if \(!_creditsPurchase && _credits && stateDbEnabled\(\)\) \{/.test(server) && /keptCreditsPurchase\(\{ records: \(\) => createPurchaseStore\(\)\.countByState\(\), build: buildCreditsPurchase \}\)/.test(server) && /startPurchaseLoops\(_creditsPurchaseKept/.test(server), "with the route closed the server reads the purchase records once and, when any stand, runs the same sweeps on them");
+  ok(/const service = _creditsPurchase \|\| \(name === "get" \? _creditsPurchaseKept : null\);/.test(server), "and of the three routes only the state of a purchase is served from it");
   ok(/app\.get\("\/__operator\/credits-purchases\.json"/.test(server), "the operator's view is a route of the app itself");
 }
 

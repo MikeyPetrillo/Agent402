@@ -2631,8 +2631,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           const outCents = requestedOutCents(r, paymentIntent, before, Math.round(cents));
           const moneyCents = Math.max(0, Math.round(cents) - before - outCents);
           const creditDelta = pay ? creditMicroForMoney(pay, moneyCents) : moneyCents * 10_000;
-          const off = Math.min(Math.max(0, r.balanceMicro), creditDelta);
-          r.balanceMicro = Math.max(0, r.balanceMicro - creditDelta);
+          // Nor is the share of the balance a wallet paid for (walletFinalMicro),
+          // whatever the card's money was spent on: a card refund takes credit
+          // only above it. A key no wallet paid into has no such share.
+          const stay = walletFinalMicro(r);
+          const off = Math.min(Math.max(0, r.balanceMicro - stay), creditDelta);
+          r.balanceMicro = stay > 0 ? r.balanceMicro - off : Math.max(0, r.balanceMicro - creditDelta);
           r.refundedMicro = (r.refundedMicro || 0) + delta;
           if (pay) { pay.refundedCents = Math.round(cents); r.payments = pays; }
           if (off > 0) note(r, { k: "refund", m: off });
@@ -2715,14 +2719,17 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pays = paymentsOf(r);
     const pay = pays.find((p) => p.pi === paymentIntent);
     if (!pay) return;
+    // The share of the balance a wallet paid for, as the record stood: a lost
+    // card dispute takes credit only above it (walletFinalMicro).
+    const stay = walletFinalMicro(r);
     const left = Math.max(0, shareLeft(pay));
     const asked = Number(amountCents);
     const lost = Number.isFinite(asked) && asked > 0 ? Math.min(left, Math.round(asked)) : left;
     pay.lostCents = (Number(pay.lostCents) || 0) + lost;
     r.payments = pays;
     const lostCredit = creditMicroForMoney(pay, lost);
-    const off = Math.min(Math.max(0, Number(r.balanceMicro) || 0), lostCredit);
-    r.balanceMicro = Math.max(0, (Number(r.balanceMicro) || 0) - lostCredit);
+    const off = Math.min(Math.max(0, (Number(r.balanceMicro) || 0) - stay), lostCredit);
+    r.balanceMicro = stay > 0 ? (Number(r.balanceMicro) || 0) - off : Math.max(0, (Number(r.balanceMicro) || 0) - lostCredit);
     if (off > 0) note(r, { k: "dispute-lost", m: off });
     noteCampaignDisputeShare(r, lostCredit - off);
   }
@@ -2952,6 +2959,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   /** A request's parts a wallet payment stands behind: owed by hand, never sent from here. */
   const byHandOpen = (parts) => parts.filter((p) => p.wallet === true && p.state === "by-hand");
+  // WALLET-BOUGHT CREDIT IS FINAL: the share of the unspent balance counted
+  // against the payments wallets made, in micro, counted as refundPlan counts
+  // it (the newest payment's money is the last spent). A card refund made in
+  // the dashboard and a lost card dispute take credit off the balance only
+  // above this share, so neither ever takes credit a wallet paid for, also
+  // once the card's own money is spent. Zero for a key no wallet paid into.
+  function walletFinalMicro(rec) {
+    if (!Array.isArray(rec?.payments) || !rec.payments.some(isWalletPay)) return 0;
+    return Math.min(Math.max(0, Number(rec.balanceMicro) || 0), (Number(refundPlan(rec).stayCents) || 0) * 10_000);
+  }
   // An unfinished request's parts, each clamped to what its payment has left
   // now: a share a lost dispute returned to the card (lostCents) since the
   // request was made is never refunded again. A part already at Stripe
@@ -3100,18 +3117,24 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
       return true;
     });
+    // The shares wallets paid for come FIRST (the wind-down only), each
+    // screened by its booking: one whose wallet is listed, or cannot be
+    // screened now, holds every card send of this pass (`walletHold`), so
+    // nothing leaves a key a listed wallet paid into.
+    let walletHold = null;
     for (let i = 0; i < rr.parts.length; i++) {
       const part = rr.parts[i];
       if (part.state === "done") continue;
       const pi = part.pi;
-      // A wallet payment's share (the wind-down only): booked as owed to the
+      // A wallet payment's share: booked as owed to the
       // wallet that paid, once; nothing is sent from here, and the part stays
       // open until the refund ledger shows it paid (walletOwedParts,
       // closeWalletOwed). A wallet found listed is held, with nothing owed.
       if (part.wallet === true) {
         if (part.state !== "by-hand" || part.booked === true) continue;
-        let v = "failed";
-        try { v = typeof walletRefundOwed === "function" ? await walletRefundOwed({ keyId, purchase: part.session, tx: part.tx, cents: part.cents, token: part.token || null }) : "failed"; } catch { v = "failed"; }
+        // With no hook wired the wallet cannot be screened: read as an unread list, never as clear.
+        let v = "unavailable";
+        try { v = typeof walletRefundOwed === "function" ? await walletRefundOwed({ keyId, purchase: part.session, tx: part.tx, cents: part.cents, token: part.token || null }) : "unavailable"; } catch { v = "failed"; }
         await step((rec) => {
           const parts = partsOf(rec);
           const mine = parts.find((x) => x.pi === pi);
@@ -3120,13 +3143,25 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           if (v === "minted" || v === "exists") Object.assign(mine, { booked: true, bookedAt: at });
           else if (v === "blocked") Object.assign(mine, { state: "done", blockedProperty: true, doneAt: at });
           else if (v === "no_record") Object.assign(mine, { state: "failed", why: "no_payment_record" });
+          // The refund ledger already holds the payment itself: a person looks before anything more is owed on it.
+          else if (v === "already_owed") Object.assign(mine, { state: "failed", why: "payment_already_owed" });
           else return null; // not written, or the lists could not be read: the next pass books it
           rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
           return true;
         });
+        if (v === "blocked") walletHold = "blocked";
+        else if (v === "unavailable" && !walletHold) walletHold = "unavailable";
         if (v !== "minted" && v !== "exists" && v !== "blocked") log(`[credits] key ${keyId}: the unspent share a wallet paid for was not booked as owed (${v}); the next wind-down pass tries again`);
-        continue;
       }
+    }
+    // A paying wallet found listed here (the lists moved since this pass
+    // screened them): the key is frozen as the re-screen freezes it, and the
+    // card sends below are held.
+    if (walletHold === "blocked") { try { await freezeForListedWallet(keyId); } catch { /* the sends are held either way; the re-screen freezes it */ } }
+    for (let i = 0; i < rr.parts.length; i++) {
+      const part = rr.parts[i];
+      if (part.state === "done" || part.wallet === true) continue;
+      const pi = part.pi;
       if (!pi) { await failPart(pi, "no_payment"); log(`[credits] key ${keyId}: refund requested but the key names no payment - refund it by hand (creditsRefunds on /api/gateway-status)`); continue; }
       // A refund we sent and Stripe holds as pending: read where it stands now.
       if (part.state === "pending" && part.refundId) {
@@ -3169,6 +3204,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // whose wallet cannot be screened because the list is not loaded or
       // its paying address cannot be read (chargeRefundScreen).
       if (!charge) continue;
+      // Held by a wallet share above: nothing is sent to the card on this pass.
+      if (walletHold) continue;
       const verdict = charge.screen;
       if (verdict === "listed") {
         await holdPartAsBlocked(keyId, pi, part, charge);
@@ -3248,7 +3285,44 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function windDownRefund(keyId) {
     const hits = await keysByKeyId(String(keyId || ""));
     if (!hits.length) return { status: "unknown" };
+    const held = await windDownWalletScreen(hits[0].hash);
+    if (held) return held;
     return requestRefundOf(hits[0].hash, { cause: "winddown" });
+  }
+  // BEFORE ANYTHING OF A KEY LEAVES IT UNDER THE WIND-DOWN, every wallet whose
+  // payment still funds a share of its balance is screened (the hook's
+  // `screenOnly` read: it books nothing). One found listed freezes the whole
+  // key `wallet-listed`, exactly as the re-screen does when it finds it
+  // first: no request is made, nothing goes to the card, nothing is owed to
+  // any wallet, the balance stays where it is and a person takes it. While
+  // the lists cannot be read nothing is sent either (the card's share
+  // included), and the next pass asks again. Null when the refund may go on.
+  async function windDownWalletScreen(hash) {
+    if (typeof walletRefundOwed !== "function") return null;
+    const rec = await readRec(hash);
+    if (!rec?.keyId || (rec.disabled && rec.disabledReason === "wallet-listed")) return null;
+    const cls = windDownClass(rec).cls;
+    if (cls !== "refund" && cls !== "pending") return null;
+    const rr = rec.refundRequest;
+    const open = rr && rr.state !== "returned" && !partialDone(rr);
+    const shares = open ? byHandOpen(partsOf(rec)).filter((p) => p.booked !== true) : refundPlan(rec, { windDown: true }).parts.filter((p) => p.wallet === true);
+    let listed = false, unread = false;
+    for (const p of shares) {
+      let v = "unavailable";
+      try { v = await walletRefundOwed({ keyId: rec.keyId, purchase: p.session, tx: p.tx, cents: p.cents, token: p.token || null, screenOnly: true }); } catch { v = "unavailable"; }
+      if (v === "blocked") listed = true;
+      else if (v === "unavailable") unread = true;
+    }
+    if (listed) {
+      if (!(await freezeForListedWallet(rec.keyId))) return { status: "waiting", keyId: rec.keyId, reason: "screen_unavailable" };
+      log(`[credits] key ${rec.keyId}: a wallet that paid into it is on a sanctions list (found at the wind-down pass); the key is frozen and nothing of it is sent`);
+      return { status: "blocked", keyId: rec.keyId };
+    }
+    if (unread) {
+      log(`[credits] key ${rec.keyId}: the wind-down refund WAITS: a wallet that paid into it could not be screened, so nothing was sent; the next pass asks again`);
+      return { status: "waiting", keyId: rec.keyId, reason: "screen_unavailable" };
+    }
+    return null;
   }
   /** A wind-down refund the card refused, settled by another method the
    *  holder agreed (the operator's record): the request is closed as done
@@ -3274,11 +3348,29 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // Back to the key's balance (the key stays disabled): unclaimed, it then
       // follows the unclaimed-property path like any other unspent balance
       // (src/refund-dormancy.js creditListedForReport, remitDormant).
-      for (const p of parts) if (p.state === "failed") Object.assign(p, { state: "returned", returnedAt: at });
-      rec.refundRequest = { ...rr, parts, state: "returned", returned: { note: text, cents: owed, at } };
-      rec.balanceMicro = (Number(rec.balanceMicro) || 0) + owed * 10_000;
-      note(rec, { k: "returned", m: owed * 10_000 });
-      return { rec, result: { status: "returned", keyId, owedUsd: owed / 100 } };
+      // A share a wallet paid for, on a key that also holds one: a share
+      // already booked as owed in the refund ledger is repaid from there, so
+      // it is off this key for good, and its payment shows it (a later
+      // request then counts the balance handed back against the payments
+      // that funded it, never against that wallet payment again). A share
+      // not yet booked is owed by nobody, so it goes back to the balance
+      // with the rest.
+      let back = owed;
+      for (const p of parts) {
+        if (p.state === "failed") Object.assign(p, { state: "returned", returnedAt: at });
+        else if (p.wallet === true && p.state === "by-hand" && p.booked === true) {
+          Object.assign(p, { state: "done", onLedger: true, doneAt: at });
+          if (Array.isArray(rec.payments)) rec.payments = rec.payments.map((x) => (isWalletPay(x) && x.session === p.session ? { ...x, refundedCents: Math.max(Number(x.refundedCents) || 0, Number(p.targetCents) || 0) } : x));
+        } else if (p.wallet === true && p.state === "by-hand") {
+          Object.assign(p, { state: "returned", returnedAt: at });
+          back += Number(p.cents) || 0;
+        }
+      }
+      if (Array.isArray(rec.payments) && parts.some((p) => p.onLedger === true)) rec.refundedMicro = rec.payments.reduce((a, x) => a + (Number(x.refundedCents) || 0) * 10_000, 0);
+      rec.refundRequest = { ...rr, parts, state: "returned", returned: { note: text, cents: back, at } };
+      rec.balanceMicro = (Number(rec.balanceMicro) || 0) + back * 10_000;
+      note(rec, { k: "returned", m: back * 10_000 });
+      return { rec, result: { status: "returned", keyId, owedUsd: back / 100 } };
     });
   }
 
@@ -3963,7 +4055,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // by a purchase that stopped moving.
   const REVOKE_WAIT_MS = 10 * 60_000;
   const topupSettling = (rec) => Object.values(pendingLoadsOf(rec)).some((r) => now() - (Number(r?.at) || 0) < REVOKE_WAIT_MS);
-  const REVOKE_WAITS = { status: "in_flight", message: "A top-up of this key is being confirmed. Nothing changed; send the request again in a minute." };
+  // A revoke that had to wait holds NEW top-ups off the key for this long
+  // (purchaseTargetRefusal reads `noTopupUntil`; the top-up already settling
+  // goes on). So the wait is bounded by the one reservation that stood when
+  // the revoke was asked: whoever holds a leaked key cannot put a revoke off
+  // by starting one top-up after another. Longer than REVOKE_WAIT_MS, so the
+  // request sent again finds no reservation young enough to hold it.
+  const REVOKE_HOLD_MS = 15 * 60_000;
+  const holdTopupsForRevoke = (rec) => { rec.noTopupUntil = now() + REVOKE_HOLD_MS; return rec; };
+  const topupsHeldOff = (rec) => Number(rec?.noTopupUntil) > now();
+  const REVOKE_WAITS = { status: "in_flight", message: "A top-up of this key is being confirmed. The key is not disabled yet, and no new top-up of it starts meanwhile; send the request again in a minute." };
   // A revoked key ends what was made from it (the connector's grants, through
   // onRevoked), on every revocation of it, so a hook that failed once is run
   // again by the next. A hook's failure never changes the answer.
@@ -3977,7 +4078,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       await mutate(hashKey(keyString), (r) => {
         revokedId = r && r.keyId ? r.keyId : null;
         if (!r) return { result: null };
-        if (topupSettling(r)) { waiting = true; revokedId = null; return { result: null }; }
+        if (topupSettling(r)) { waiting = true; revokedId = null; return { rec: holdTopupsForRevoke(r), result: null }; }
         // Revocation is its own mark: a freeze with another cause (a refund,
         // a fraud warning) may name the key's state, never undo this.
         const first = !r.revokedAt;
@@ -4000,7 +4101,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     let waiting = false;
     await mutate(hit.hash, (r) => {
       if (!r || !recHasEmail(r, emailKeyOf(email))) return { result: null };
-      if (topupSettling(r)) { waiting = true; return { result: null }; }
+      if (topupSettling(r)) { waiting = true; return { rec: holdTopupsForRevoke(r), result: null }; }
       const first = !r.revokedAt;
       if (first) r.revokedAt = isoNow();
       if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return first ? { rec: r, result: true } : { result: null };
@@ -4282,6 +4383,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (rec.refundRequest && !partialDone(rec.refundRequest)) return closed("refund_requested");
     if (disputeHolds(rec) || (rec.disabled && rec.disabledReason === "disputed")) return closed("disputed");
     if (rec.disabled) return closed(FROZEN.has(rec.disabledReason) ? "frozen" : "disabled");
+    // A revoke of this key is waiting on a top-up already settling: no new one starts (REVOKE_HOLD_MS).
+    if (topupsHeldOff(rec)) return closed("revoke_requested");
     if (buyerUseOf(rec) === "personal") return purchaseRefusal(403, "personal_use_key", "This balance was bought for personal use. A top-up paid from a wallet is for balances bought for business use; top it up by card from its balance page.", { cardTopup });
     const billing = rec.billing && typeof rec.billing === "object" ? rec.billing : null;
     const country = String(billing?.country || "").toUpperCase();

@@ -108,43 +108,99 @@ for (const [label, o] of [
   ok(r2.balanceMicro === 0 && r2.disabled === true && w2.charges.pi_1.amount_refunded === 2000, "control: a card-only key refunded on request is empty and disabled, as before");
 }
 
-// ---- the wind-down: the wallet share is booked as owed by hand --------------------
+// ---- B1, the other ordering: the card's money already spent ----------------------
+// A card refund or a lost card dispute takes credit off the balance only above
+// the share a wallet paid for, also once the card's own money is gone.
+for (const mode of ["dashboard-refund", "dispute-lost"]) {
+  const w = world();
+  const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
+  await w.cr.charge(hashKey(K.key), 20, "whois");                  // the $20 the card bought is spent on calls
+  await w.topup(K, "cp_a", 10000, TX(11));                         // then $100 from a wallet
+  ok(w.usd(K) === 100, `${mode}: the card's $20 is spent and the balance is the wallet's $100`);
+  if (mode === "dashboard-refund") { w.charges.pi_1.amount_refunded = 2000; await w.cr.disableByPaymentIntent("pi_1", "refunded", { amountRefundedCents: 2000, fullyRefunded: true }); }
+  else { await w.cr.disableByPaymentIntent("pi_1", "disputed", { disputeId: "dp_1" }); await w.cr.disputeLostByPaymentIntent("pi_1", { amountCents: 2000 }); }
+  const rec = w.recOf(K.key);
+  ok(rec.balanceMicro === 100_000_000, `  the wallet-bought $100 stays on the key ($${rec.balanceMicro / 1e6})`);
+  const card = rec.payments.find((p) => p.pi === "pi_1");
+  ok(mode === "dashboard-refund" ? card.refundedCents === 2000 : card.lostCents === 2000, "  and the card payment still shows what went back to the card");
+}
+{
+  // Part of the card's money spent: only the card's unspent share comes off.
+  const w = world();
+  const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
+  await w.cr.charge(hashKey(K.key), 15, "whois");
+  await w.topup(K, "cp_a", 1000, TX(11));
+  w.charges.pi_1.amount_refunded = 2000;
+  await w.cr.disableByPaymentIntent("pi_1", "refunded", { amountRefundedCents: 2000, fullyRefunded: true });
+  ok(w.usd(K) === 10, `with $5 of the card's $20 unspent, a full card refund takes that $5 and leaves the wallet's $10 ($${w.usd(K)})`);
+  // Nothing spent: the card's own unspent money still comes off in full.
+  const w3 = world();
+  const K3 = await w3.buy("cs_1", "credits-20", "pi_1", "c@x.com");
+  await w3.topup(K3, "cp_a", 1000, TX(11));
+  await w3.cr.disableByPaymentIntent("pi_1", "disputed", { disputeId: "dp_1" });
+  await w3.cr.disputeLostByPaymentIntent("pi_1", { amountCents: 2000 });
+  ok(w3.usd(K3) === 10, `a lost dispute on an unspent card payment takes its $20 and leaves the wallet's $10 ($${w3.usd(K3)})`);
+  // Controls: a key no wallet paid into is reduced exactly as before.
+  const w2 = world();
+  const K2 = await w2.buy("cs_1", "credits-20", "pi_1", "b@x.com");
+  await w2.cr.charge(hashKey(K2.key), 5, "whois");
+  w2.charges.pi_1.amount_refunded = 1000;
+  await w2.cr.disableByPaymentIntent("pi_1", "refunded", { amountRefundedCents: 1000, fullyRefunded: false });
+  ok(w2.usd(K2) === 5, `control: a card-only key loses what a partial card refund returned ($${w2.usd(K2)})`);
+  await w2.cr.disableByPaymentIntent("pi_1", "disputed", { disputeId: "dp_2" });
+  await w2.cr.disputeLostByPaymentIntent("pi_1", { amountCents: 1000 });
+  ok(w2.usd(K2) === 0, `control: and a lost dispute takes the rest ($${w2.usd(K2)})`);
+}
+
+// ---- the wind-down: every paying wallet is screened before anything leaves the key --
+// The hook is asked twice: first to screen only (`screenOnly`, nothing booked),
+// then to book each share. `screened` is what the first answers, `verdict` the second.
 {
   const calls = [];
-  let verdict = "minted";
+  let screened = "clear", verdict = "minted";
   let t = Date.parse("2026-12-23T12:00:00Z");
-  const w = world({ walletRefundOwed: async (p) => { calls.push(p); return verdict; }, clock: () => t });
+  const w = world({ walletRefundOwed: async (p) => { calls.push(p); return p.screenOnly ? screened : verdict; }, clock: () => t });
   const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
   await w.topup(K, "cp_a", 1000, TX(11));
   await w.topup(K, "cp_b", 500, TX(12), WALLET_B, "pathUSD");
   let plan = await w.cr.windDownPlan();
   ok(plan.length === 1 && plan[0].cls === "refund" && plan[0].cents === 3500, `before the pass the plan counts the whole balance, the wallet shares included (${JSON.stringify(plan)})`);
-  // The lists cannot be read at the first pass: nothing is booked, and the share is not lost.
-  verdict = "unavailable";
-  await w.cr.windDownRefund(K.keyId);
+  // The lists cannot be read at the first pass: nothing leaves the key, the card's share included.
+  screened = "unavailable";
+  let out = await w.cr.windDownRefund(K.keyId);
   let rec = w.recOf(K.key);
-  let parts = rec.refundRequest.parts;
-  ok(w.charges.pi_1.amount_refunded === 2000, "the card's share goes back to the card");
-  ok(rec.balanceMicro === 0, `the whole balance leaves the key ($${rec.balanceMicro / 1e6})`);
-  const walletParts = () => w.recOf(K.key).refundRequest.parts.filter((p) => p.wallet === true);
-  ok(walletParts().length === 2 && walletParts().every((p) => p.state === "by-hand" && p.booked !== true), "each wallet payment is its own part, open and not yet booked while the screen is unavailable");
-  ok(calls.length === 2 && calls.some((c) => c.purchase === "cp_a" && c.tx === TX(11) && c.cents === 1000 && c.token === "USDC.e") && calls.some((c) => c.purchase === "cp_b" && c.tx === TX(12) && c.cents === 500 && c.token === "pathUSD") && calls.every((c) => c.keyId === K.keyId && !("payer" in c) && !("wallet" in c)), `the booking names the key, the purchase, its transaction, the cents and the token, and never an address (${JSON.stringify(calls)})`);
+  ok(out.status === "waiting" && out.reason === "screen_unavailable", `while a paying wallet cannot be screened the pass waits (${JSON.stringify(out)})`);
+  ok(w.charges.pi_1.amount_refunded === 0 && rec.balanceMicro === 35_000_000 && !rec.refundRequest && rec.disabled !== true, "nothing is sent to the card, no request is made and the balance stays on the key");
+  ok(calls.length === 2 && calls.every((c) => c.screenOnly === true) && calls.some((c) => c.purchase === "cp_a" && c.tx === TX(11) && c.cents === 1000 && c.token === "USDC.e") && calls.some((c) => c.purchase === "cp_b" && c.tx === TX(12) && c.cents === 500 && c.token === "pathUSD") && calls.every((c) => c.keyId === K.keyId && !("payer" in c) && !("wallet" in c)), `the screen names the key, the purchase, its transaction, the cents and the token, and never an address (${JSON.stringify(calls)})`);
   plan = await w.cr.windDownPlan();
-  ok(plan[0].cls === "pending" && plan[0].cents === 1500, `the plan reads the unbooked shares as pending (${JSON.stringify(plan)})`);
+  ok(plan[0].cls === "refund" && plan[0].cents === 3500, "the plan still reads the key as one to refund");
+  // The lists are read, then go unreadable before the shares are booked: the request stands, the card send is held.
+  screened = "clear"; verdict = "unavailable"; calls.length = 0;
+  out = await w.cr.windDownRefund(K.keyId);
+  rec = w.recOf(K.key);
+  let parts = rec.refundRequest.parts;
+  const walletParts = () => w.recOf(K.key).refundRequest.parts.filter((p) => p.wallet === true);
+  ok(out.status === "pending" && rec.balanceMicro === 0, `once every wallet is screened the request is made and the balance leaves the key (${out.status}, $${rec.balanceMicro / 1e6})`);
+  ok(walletParts().length === 2 && walletParts().every((p) => p.state === "by-hand" && p.booked !== true), "each wallet payment is its own part, open and not yet booked while the booking cannot screen it");
+  ok(w.charges.pi_1.amount_refunded === 0 && parts.find((p) => p.pi === "pi_1").state === "pending" && !parts.find((p) => p.pi === "pi_1").refundId, "and no card refund is sent while a wallet share is unscreened");
+  ok(calls.filter((c) => c.screenOnly === true).length === 2 && calls.filter((c) => !c.screenOnly).length === 2, "the pass screens each share, then asks to book each");
+  plan = await w.cr.windDownPlan();
+  ok(plan[0].cls === "pending" && plan[0].cents === 3500, `the plan reads the open shares as pending (${JSON.stringify(plan)})`);
   ok(!(await w.cr.refundRequestsOwed()).includes(K.keyId), "a share just asked for is not yet late");
   t += 10 * 60_000;
   ok((await w.cr.refundRequestsOwed()).includes(K.keyId), "a share still unbooked ten minutes on is among the refunds owed (a person sees it)");
-  // The next pass books both.
+  // The next pass books both, and only then the card's share goes back to the card.
   verdict = "minted";
   calls.length = 0;
   await w.cr.windDownRefund(K.keyId);
-  ok(calls.length === 2 && walletParts().every((p) => p.state === "by-hand" && p.booked === true && typeof p.bookedAt === "string"), "the next pass books each share as owed");
+  ok(calls.filter((c) => !c.screenOnly).length === 2 && walletParts().every((p) => p.state === "by-hand" && p.booked === true && typeof p.bookedAt === "string"), "the next pass books each share as owed");
+  ok(w.charges.pi_1.amount_refunded === 2000, "and the card's share goes back to the card");
   plan = await w.cr.windDownPlan();
   ok(plan[0].cls === "owed-by-hand" && plan[0].cents === 1500, `the plan then reads owed by hand, with the amount (${JSON.stringify(plan)})`);
   calls.length = 0;
   await w.cr.windDownRefund(K.keyId);
   await w.cr.windDownRefund(K.keyId);
-  ok(calls.length === 0, "a booked share is never booked again");
+  ok(calls.length === 0, "a booked share is never screened or booked again");
   t += 30 * 86_400_000;
   ok(!(await w.cr.refundRequestsOwed()).includes(K.keyId), "a booked share is the refund ledger's to carry, however long it waits, not the key's owed list");
   let owed = await w.cr.walletTopup.owedParts();
@@ -169,31 +225,77 @@ for (const [label, o] of [
   ok(p.credits.owedByHand.count === 1 && p.credits.owedByHand.usd === 15 && p.remaining === 0, `the wind-down plan shows shares owed by hand apart, and they are not work left for the pass (${JSON.stringify(p.credits.owedByHand)}, remaining ${p.remaining})`);
   const { planLines } = await import("./credits-winddown-refund.js");
   ok(planLines(p).length === 5 && /owed by hand to the wallet that paid 1 \(\$15\.00\)/.test(planLines(p)[0]), "the operator's script prints the class");
+  // The run counts a key held for a listed wallet as skipped and one that waits on the screen apart, never as an error.
+  const answers = { ["c".repeat(12)]: { status: "blocked" }, ["d".repeat(12)]: { status: "waiting", reason: "screen_unavailable" } };
+  const run2 = createWindDownRun({ credits: { windDownPlan: async () => Object.keys(answers).map((keyId) => ({ keyId, cls: "refund", cents: 1000 })), windDownRefund: async (keyId) => answers[keyId] }, subs: null, mppSubs: null, stripe: null, recordOwed: async () => "minted", book: memoryWindDownBook(), log: () => {} });
+  const pass = await run2.run({ limit: 10 });
+  ok(pass.credits.skipped === 1 && pass.credits.waiting === 1 && pass.credits.errors === 0, `a held key is skipped and a waiting one counted apart (${JSON.stringify(pass.credits)})`);
 }
 {
-  // A listed wallet: nothing is owed, the share is held with its mark; a purchase with no record fails for a person.
-  const verdicts = { cp_a: "blocked", cp_b: "no_record" };
-  const w = world({ walletRefundOwed: async (p) => verdicts[p.purchase] });
+  // A LISTED WALLET FOUND AT THE PASS: the key is frozen as the re-screen would have frozen it. Nothing goes
+  // to the card, nothing is owed to any wallet (the unlisted one included), the balance stays on the key.
+  const calls = [];
+  const screens = { cp_a: "blocked", cp_b: "clear" };
+  const w = world({ walletRefundOwed: async (p) => { calls.push(p); return p.screenOnly ? screens[p.purchase] : "minted"; } });
   const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
   await w.topup(K, "cp_a", 1000, TX(11));
   await w.topup(K, "cp_b", 500, TX(12), WALLET_B);
-  await w.cr.windDownRefund(K.keyId);
-  const parts = w.recOf(K.key).refundRequest.parts;
-  const a = parts.find((p) => p.session === "cp_a"), b = parts.find((p) => p.session === "cp_b");
-  ok(a.state === "done" && a.blockedProperty === true && a.booked !== true && a.paidByHand !== true, "a share whose wallet is listed is closed as held, never owed and never marked paid");
-  ok(b.state === "failed" && b.why === "no_payment_record", "a share with no purchase record is failed with its reason, for a person");
-  const plan = await w.cr.windDownPlan();
-  ok(plan[0].cls === "needs-other-method" && plan[0].cents === 500, `and the plan lists it as needing another method (${JSON.stringify(plan)})`);
-  ok((await w.cr.walletTopup.owedParts()).length === 0, "neither is left for the closing pass");
+  const out = await w.cr.windDownRefund(K.keyId);
+  const rec = w.recOf(K.key);
+  ok(out.status === "blocked" && rec.disabled === true && rec.disabledReason === "wallet-listed", `a wallet found listed at the pass freezes the key (${JSON.stringify(out)})`);
+  ok(w.charges.pi_1.amount_refunded === 0 && rec.balanceMicro === 35_000_000 && !rec.refundRequest, "the card is refunded nothing, no request is made and the whole balance stays on the key");
+  ok(calls.length === 2 && calls.every((c) => c.screenOnly === true), `every paying wallet was screened and none was booked as owed (${calls.length} reads)`);
+  let plan = await w.cr.windDownPlan();
+  ok(plan[0].cls === "skipped" && plan[0].cents === 3500, `the plan reads the key as skipped, for a person (${JSON.stringify(plan)})`);
+  // The same key frozen FIRST by the re-screen ends in the same place: the two paths agree.
+  const w2 = world({ walletRefundOwed: async () => "blocked" });
+  const K2 = await w2.buy("cs_1", "credits-20", "pi_1", "b@x.com");
+  await w2.topup(K2, "cp_a", 1000, TX(11));
+  await w2.topup(K2, "cp_b", 500, TX(12), WALLET_B);
+  await w2.cr.walletTopup.freezeListed(K2.keyId);
+  const out2 = await w2.cr.windDownRefund(K2.keyId);
+  const rec2 = w2.recOf(K2.key);
+  ok(out2.status === out.status && rec2.disabledReason === rec.disabledReason && rec2.balanceMicro === rec.balanceMicro && w2.charges.pi_1.amount_refunded === 0 && !rec2.refundRequest && (await w2.cr.windDownPlan())[0].cls === "skipped", "a key the re-screen froze first reads the same: blocked, nothing sent, the balance on the key");
+  ok((await w.cr.requestRefund(K.key)).status === "blocked" && w.charges.pi_1.amount_refunded === 0, "and a holder's request on it is held too");
 }
 {
-  // No hook wired: the share is never dropped, it stays open for the next pass.
+  // The lists move between the screen and the booking (a wallet listed in between): the share is held with
+  // its mark, the key is frozen, and the card send of that pass is held. A share with no purchase record,
+  // or whose payment the ledger already holds, fails for a person.
+  const books = { cp_a: "blocked", cp_b: "no_record", cp_c: "already_owed" };
+  const w = world({ walletRefundOwed: async (p) => (p.screenOnly ? "clear" : books[p.purchase]) });
+  const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
+  await w.topup(K, "cp_a", 1000, TX(11));
+  await w.topup(K, "cp_b", 500, TX(12), WALLET_B);
+  await w.topup(K, "cp_c", 200, TX(13), WALLET_B);
+  const out = await w.cr.windDownRefund(K.keyId);
+  const rec = w.recOf(K.key);
+  const parts = rec.refundRequest.parts;
+  const a = parts.find((p) => p.session === "cp_a"), b = parts.find((p) => p.session === "cp_b"), c = parts.find((p) => p.session === "cp_c");
+  ok(a.state === "done" && a.blockedProperty === true && a.booked !== true && a.paidByHand !== true, "a share whose wallet is listed is closed as held, never owed and never marked paid");
+  ok(b.state === "failed" && b.why === "no_payment_record", "a share with no purchase record is failed with its reason, for a person");
+  ok(c.state === "failed" && c.why === "payment_already_owed" && c.booked !== true, "a share whose payment the refund ledger already holds is failed for a person, never marked booked");
+  ok(out.status === "blocked" && rec.disabled === true && rec.disabledReason === "wallet-listed" && w.charges.pi_1.amount_refunded === 0 && parts.find((p) => p.pi === "pi_1").state === "pending", `the key is frozen and its card share is not sent (${JSON.stringify(out)})`);
+  const again = await w.cr.windDownRefund(K.keyId);
+  ok(again.status === "blocked" && w.charges.pi_1.amount_refunded === 0 && (await w.cr.windDownPlan())[0].cls === "skipped", "a later pass sends nothing either");
+  ok((await w.cr.walletTopup.owedParts()).length === 0, "none is left for the closing pass");
+  // With no listed wallet, a share that fails for a person does not hold the card's share.
+  const w2 = world({ walletRefundOwed: async (p) => (p.screenOnly ? "clear" : "no_record") });
+  const K2 = await w2.buy("cs_1", "credits-20", "pi_1", "b@x.com");
+  await w2.topup(K2, "cp_b", 500, TX(12), WALLET_B);
+  await w2.cr.windDownRefund(K2.keyId);
+  const plan = await w2.cr.windDownPlan();
+  ok(w2.charges.pi_1.amount_refunded === 2000 && plan[0].cls === "needs-other-method" && plan[0].cents === 500, `control: the card's share goes back and the plan lists the failed share as needing another method (${JSON.stringify(plan)})`);
+}
+{
+  // No hook wired: the wallet cannot be screened, so the share stays open for the next pass and nothing is sent to the card.
   const w = world();
   const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
   await w.topup(K, "cp_a", 1000, TX(11));
   await w.cr.windDownRefund(K.keyId);
   const part = w.recOf(K.key).refundRequest.parts.find((p) => p.wallet === true);
   ok(part && part.state === "by-hand" && part.booked !== true && part.cents === 1000, "with no ledger to book in, the share stays open and unbooked");
+  ok(w.charges.pi_1.amount_refunded === 0, "and with no screen to ask, nothing is sent to the card");
   // A holder's own request (no wind-down) leaves wallet-bought credit on the key: there is no such part.
   const w2 = world();
   const K2 = await w2.buy("cs_1", "credits-20", "pi_1", "b@x.com");
@@ -201,6 +303,47 @@ for (const [label, o] of [
   await w2.cr.requestRefund(K2.key);
   const rec2 = w2.recOf(K2.key);
   ok(!(rec2.refundRequest?.parts || []).some((p) => p.wallet === true) && rec2.balanceMicro === 10_000_000, "a holder's request makes no wallet part: that credit is final and stays on the key");
+  // A card-only key under the wind-down is refunded as before, with no screen asked.
+  const asked = [];
+  const w3 = world({ walletRefundOwed: async (p) => { asked.push(p); return "unavailable"; } });
+  const K3 = await w3.buy("cs_1", "credits-20", "pi_1", "c@x.com");
+  const out3 = await w3.cr.windDownRefund(K3.keyId);
+  ok(out3.status === "refunded" && w3.charges.pi_1.amount_refunded === 2000 && asked.length === 0, `control: a card-only key is refunded under the wind-down as before (${out3.status})`);
+}
+
+// ---- the wind-down: a request handed back to the balance on a key a wallet also paid into --
+{
+  const calls = [];
+  const w = world({ refundStatus: "failed", walletRefundOwed: async (p) => { if (!p.screenOnly) calls.push(p); return p.screenOnly ? "clear" : "minted"; } });
+  const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
+  await w.topup(K, "cp_a", 1000, TX(11));
+  await w.cr.windDownRefund(K.keyId);
+  let rec = w.recOf(K.key);
+  ok(calls.length === 1 && calls[0].cents === 1000 && rec.refundRequest.parts.find((p) => p.wallet).booked === true && rec.refundRequest.parts.find((p) => p.pi === "pi_1").state === "failed" && rec.balanceMicro === 0, "the wallet's $10 is booked as owed and the card refuses its $20");
+  const s = await w.cr.windDownSettle(K.keyId, { action: "return-to-balance", note: "card closed, no other method" });
+  rec = w.recOf(K.key);
+  ok(s.status === "returned" && s.owedUsd === 20 && rec.balanceMicro === 20_000_000 && rec.refundRequest.state === "returned", `handing the request back returns the card's $20 only (${JSON.stringify(s)})`);
+  const wp = rec.refundRequest.parts.find((p) => p.wallet === true);
+  ok(wp.state === "done" && wp.onLedger === true && rec.payments.find((p) => p.session === "cp_a").refundedCents === 1000, "the share already on the refund ledger is closed on the key, and its payment shows it is no longer on the key");
+  const plan = w.cr._internals.refundPlan(rec);
+  ok(plan.cents === 2000 && (plan.stayCents || 0) === 0 && plan.parts.length === 1 && plan.parts[0].pi === "pi_1", `a later request counts the $20 handed back as the card's, none of it as final wallet credit (${JSON.stringify({ cents: plan.cents, stay: plan.stayCents })})`);
+  const funded = (await w.cr.walletTopup.fundedKeys()).find((k) => k.keyId === K.keyId);
+  ok(funded.unspentCents === 0 && (await w.cr.walletTopup.owedParts()).length === 0, "the cover view counts no wallet-bought credit on the key, and nothing is left for the closing pass (the ledger row is the record)");
+  // A share NOT yet booked when the request is handed back is owed by nobody: it goes back with the rest.
+  const w2 = world({ refundStatus: "failed", walletRefundOwed: async (p) => (p.screenOnly ? "clear" : "failed") });
+  const K2 = await w2.buy("cs_1", "credits-20", "pi_1", "b@x.com");
+  await w2.topup(K2, "cp_a", 1000, TX(11));
+  await w2.cr.windDownRefund(K2.keyId);
+  const s2 = await w2.cr.windDownSettle(K2.keyId, { action: "return-to-balance", note: "card closed" });
+  const rec2 = w2.recOf(K2.key);
+  const plan2 = w2.cr._internals.refundPlan(rec2);
+  ok(s2.owedUsd === 30 && rec2.balanceMicro === 30_000_000 && !(rec2.payments.find((p) => p.session === "cp_a").refundedCents > 0) && plan2.cents === 2000 && plan2.stayCents === 1000, `an unbooked wallet share returns to the balance as wallet credit, beside the card's (${JSON.stringify(s2)})`);
+  // Control: a card-only key handed back reads as before.
+  const w3 = world({ refundStatus: "failed" });
+  const K3 = await w3.buy("cs_1", "credits-20", "pi_1", "c@x.com");
+  await w3.cr.windDownRefund(K3.keyId);
+  const s3 = await w3.cr.windDownSettle(K3.keyId, { action: "return-to-balance", note: "card closed" });
+  ok(s3.status === "returned" && s3.owedUsd === 20 && w3.usd(K3) === 20 && w3.recOf(K3.key).refundRequest.returned.cents === 2000, "control: a card-only key handed back is unchanged");
 }
 
 // ---- New York: by code, by name, by ZIP -------------------------------------------
@@ -260,7 +403,7 @@ for (const [label, o] of [
   const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
   await w.cr.walletTopup.reserve(K.keyId, { id: "cp_a", cents: 1000, wallet: WALLET_A });
   const out = await w.cr.revokeByKey(K.key);
-  ok(out.status === "in_flight" && /being confirmed/.test(out.message) && w.recOf(K.key).revoked !== true, `a revoke while a top-up is being confirmed changes nothing and says so (${JSON.stringify(out).slice(0, 120)})`);
+  ok(out.status === "in_flight" && /being confirmed/.test(out.message) && /no new top-up/.test(out.message) && w.recOf(K.key).disabled !== true && !w.recOf(K.key).revokedAt, `a revoke while a top-up is being confirmed does not disable the key yet and says so (${JSON.stringify(out).slice(0, 160)})`);
   ok((await w.cr.revokeFor(K.keyId, "a@x.com"))?.status === "in_flight", "the signed-in revoke answers the same");
   // The top-up settles: the credit lands on a live key, and the revoke then goes through.
   await w.cr.walletTopup.paid(K.keyId, { id: "cp_a", cents: 1000, pack: "credits-10", tx: TX(11), token: "USDC.e", wallet: WALLET_A, terms: TERMS });
@@ -278,6 +421,48 @@ for (const [label, o] of [
   ok((await w2.cr.revokeByKey(K2.key)).status !== "in_flight", "past ten minutes the revoke is not held by a reservation");
   const res = await w2.cr.walletTopup.reservations();
   ok(Array.isArray(res) && res.some((r) => r.keyId === K2.keyId && r.id === "cp_old" && r.micro === 10_000_000 && r.at > 0), "the reservation is still listed for the pass that releases it");
+}
+
+// ---- a revoke that waits is not put off by one top-up after another -----------------
+{
+  let t = Date.parse("2026-12-23T12:00:00Z");
+  const w = world({ clock: () => t });
+  const K = await w.buy("cs_1", "credits-20", "pi_1", "a@x.com");
+  const cp = (i) => `cp_${String(i).padStart(24, "0")}`;
+  ok((await w.cr.walletTopup.reserve(K.keyId, { id: cp(0), cents: 200, wallet: WALLET_A })).ok === true, "a top-up is being confirmed on the key");
+  ok((await w.cr.revokeByKey(K.key)).status === "in_flight", "the revoke waits on it");
+  // Whoever holds the key starts another top-up: refused, so the wait cannot be renewed.
+  const e = await w.cr.walletTopup.eligibility(K.keyId, { cents: 200, id: cp(1), wallet: WALLET_A });
+  const r = await w.cr.walletTopup.reserve(K.keyId, { id: cp(1), cents: 200, wallet: WALLET_A });
+  ok(e.ok === false && e.http === 409 && e.code === "topup_target" && e.reason === "revoke_requested" && r.ok === false && r.reason === "revoke_requested" && !Object.keys(w.recOf(K.key).pendingLoads).includes(cp(1)), `no new top-up starts on a key whose revoke is waiting (${e.code} ${e.reason})`);
+  ok((await w.cr.walletTopup.reserve(K.keyId, { id: cp(0), cents: 200, wallet: WALLET_A })).ok === true, "the top-up already being confirmed goes on");
+  // One attempt every nine minutes, as before: the second revoke goes through.
+  const answers = [];
+  for (let i = 1; i <= 4; i++) {
+    await w.cr.walletTopup.release(K.keyId, cp(i - 1));
+    t += 9 * 60_000;
+    const res = await w.cr.walletTopup.reserve(K.keyId, { id: cp(i), cents: 200, wallet: WALLET_A });
+    const out = await w.cr.revokeByKey(K.key);
+    answers.push(`${res.ok ? "reserved" : res.reason}/${out.status}`);
+    if (w.recOf(K.key).disabled === true) break;
+  }
+  ok(answers.length === 1 && answers[0] === "revoke_requested/received" && w.recOf(K.key).disabled === true && w.recOf(K.key).disabledReason === "revoked", `the revoke sent again is not held by a new reservation: the key is disabled (${answers.join(" ")})`);
+  // The signed-in revoke marks the key the same way.
+  const w2 = world({ clock: () => t });
+  const K2 = await w2.buy("cs_1", "credits-20", "pi_1", "b@x.com");
+  await w2.cr.walletTopup.reserve(K2.keyId, { id: cp(0), cents: 200, wallet: WALLET_A });
+  ok((await w2.cr.revokeFor(K2.keyId, "b@x.com")).status === "in_flight" && (await w2.cr.walletTopup.reserve(K2.keyId, { id: cp(1), cents: 200, wallet: WALLET_A })).reason === "revoke_requested", "the signed-in revoke holds new top-ups off the key too");
+  // The hold ends by itself: a revoke never sent again leaves the key able to take top-ups later.
+  await w2.cr.walletTopup.release(K2.keyId, cp(0));
+  t += 14 * 60_000;
+  ok((await w2.cr.walletTopup.eligibility(K2.keyId, { cents: 200, id: cp(2), wallet: WALLET_A })).reason === "revoke_requested", "fourteen minutes on the hold still stands");
+  t += 2 * 60_000;
+  ok((await w2.cr.walletTopup.eligibility(K2.keyId, { cents: 200, id: cp(2), wallet: WALLET_A })).ok === true && w2.recOf(K2.key).disabled !== true, "past fifteen minutes a key never revoked takes top-ups again");
+  // Control: a key nobody asked to revoke takes one top-up after another.
+  const w3 = world({ clock: () => t });
+  const K3 = await w3.buy("cs_1", "credits-20", "pi_1", "c@x.com");
+  await w3.cr.walletTopup.reserve(K3.keyId, { id: cp(0), cents: 200, wallet: WALLET_A });
+  ok((await w3.cr.walletTopup.reserve(K3.keyId, { id: cp(1), cents: 200, wallet: WALLET_A })).ok === true, "control: with no revoke asked, a second top-up is reserved beside the first");
 }
 
 // ---- purchase counts: the card door and the wallet door ----------------------------

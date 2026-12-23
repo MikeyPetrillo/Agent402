@@ -392,6 +392,25 @@ function harness(o = {}) {
   ok(r.status === 401, "and asks for the key");
   r = await fetch(`${B}/api/credits/purchases/not-an-id`, { headers: { "X-Api-Key": KEY } });
   ok(r.status === 404 && (await r.json()).fellThrough === true, "a path that is not a purchase id is no path of the route");
+  // THE ROUTE CLOSED: the state of a purchase that exists is still answered to its key, and nothing else is.
+  {
+    on = false;
+    const noted = h.badNoted;
+    const paidId = j.id;
+    r = await fetch(`${B}/api/credits/purchases/${paidId}`, { headers: { "X-Api-Key": KEY } });
+    const kept = await r.json();
+    ok(r.status === 200 && kept.status === "credited" && kept.id === paidId && r.headers.get("cache-control") === "no-store", `closed, a purchase that exists is still read by the key that owns it (${r.status} ${kept.status})`);
+    r = await fetch(`${B}/api/credits/purchases/${paidId}`, { headers: { Authorization: `Bearer ${KEY}` } });
+    ok(r.status === 200 && (await r.json()).status === "credited", "with the key as a Bearer token too");
+    const fell = async (path, init) => { const x = await fetch(`${B}${path}`, init); let b = null; try { b = await x.json(); } catch { b = null; } return x.status === 404 && b?.fellThrough === true; };
+    ok(await fell(`/api/credits/purchases/${paidId}`), "closed, the same id with no key is an unknown path (never a 401)");
+    ok(await fell(`/api/credits/purchases/${paidId}`, { headers: { "X-Api-Key": `a402_${"z".repeat(40)}` } }), "and so it is for a key that does not own it");
+    ok(await fell(`/api/credits/purchases/cp_${"0".repeat(24)}`, { headers: { "X-Api-Key": KEY } }), "and for an id nothing was paid under, whatever the key");
+    ok(await fell(`/api/credits/purchases/${paidId}?key=${KEY}`, { headers: { "X-Api-Key": KEY } }), "and for a key in the URL");
+    ok(await fell("/api/credits/purchases/setup") && (await post(K)).status === 404, "the how-to and the POST stay unknown paths");
+    ok(h.badNoted === noted, "none of it is counted against the caller as a bad key");
+    on = true;
+  }
   // The key in Authorization: Bearer, the credential in Payment-Authorization.
   const KB = { Authorization: `Bearer ${KEY}`, "Idempotency-Key": "http-3" };
   r = await post(KB);
