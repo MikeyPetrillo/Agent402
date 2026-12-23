@@ -212,9 +212,10 @@ function releasePayerShared(pre) {
 // unbounded behaviour - the fee-bid lesson).
 //
 // PAID BACK. The ceiling is for money the service can lose, so a spend leaves
-// it once the buyer's own payment for that call has settled on a chain for at
-// least as much and the answer was written in full (spendPaidBack, called
-// through src/spend-paid-back.js, which holds the rule for a call's outcome).
+// it once the buyer's own payment for that call has settled on a chain, the
+// part of it the service keeps is at least as much and the answer was written
+// in full (spendPaidBack, called through src/spend-paid-back.js, which holds
+// the rule for a call's outcome and the amount that covers).
 // A charge booked as owed back to its buyer is not a payment kept: its spends
 // stay counted, and one cleared earlier counts again (spendOwedBack). So do a
 // credits debit, a card charged for the one call and a call of our own.

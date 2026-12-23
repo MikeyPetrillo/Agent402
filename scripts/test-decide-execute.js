@@ -18,6 +18,7 @@ import { buildDecideTools as buildDecideToolsForWrap } from "../src/tools/decide
 import { makeExecuteHandler, executeQuoteUsd, executeBudgetUsd, makeDecideHandler, makeFeedbackHandler } from "../src/tools/decide-kit.js";
 import { sketchPlan, referencedSteps } from "../src/decide/sketch-plan.js";
 import { serverSource } from "./lib/server-source.js";
+const { keptChargeUsdOf = () => undefined } = await import("../src/actual-charge.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -129,6 +130,10 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   ok(out.charges.firstPartyUsd === 0.01 && out.charges.passThroughUsd === 0.018 && out.charges.routingFeesUsd === 0.0009 && out.charges.uncertainUsd === 0, `charges on separate lines: our tool, pass-through to the seller, routing fee (${JSON.stringify(out.charges)})`);
   ok(out.leftoverCredit === null && out.unspent?.amountUsd === 0.0021 && out.unspent.handling === "refund-owed" && out.chargedUsd === 0.0089, `no part of the payment is held as a credit: spend draws on the execution credit first, and the unspent rest is owed back (${JSON.stringify(out.unspent)}, charged ${out.chargedUsd})`);
   ok(!JSON.stringify(out).includes("dc_") && Object.keys(out).every((k) => k !== "__actualChargeUsd"), "the answer carries no credit token and no internal charge figure");
+  // What the run keeps of an exact payment is the charge, not the settled
+  // budget: the rule that lets a covered outside purchase leave the spending
+  // wallet's daily ceiling reads it from the request (src/spend-paid-back.js).
+  ok(keptChargeUsdOf(req) === out.chargedUsd && out.chargedUsd === 0.0089 && out.paidUsd === 0.011 && !Object.keys(req).includes("__keptChargeUsd"), `the run notes on its request what it keeps of the payment, the charge and not the settled budget (${keptChargeUsdOf(req)} of ${out.paidUsd})`);
   ok(booked.length === 0, "nothing is booked before the payment settles");
   settle(req, 402);
   ok(booked.length === 0, "a payment that did not settle books nothing (the buyer paid nothing)");
@@ -676,6 +681,7 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   booked.length = 0;
   const out = await exec({ decisionId: "dU", maxBudgetUsd: 0.05 }, ureq);
   ok(out.unspent?.handling === "not-charged" && out.chargedUsd === 0.01 && out.unspent.amountUsd === 0.04, `an upto payment is told the unspent amount is not charged (${JSON.stringify(out.unspent)}, charged ${out.chargedUsd})`);
+  ok(keptChargeUsdOf(ureq) === 0.01, `an upto run notes the same: what it keeps is what it charges (${keptChargeUsdOf(ureq)})`);
   const set = [];
   const hdrs = {};
   const res = { headersSent: false, setHeader: (k, v) => { hdrs[k.toLowerCase()] = v; }, getHeader: (k) => hdrs[String(k).toLowerCase()] };

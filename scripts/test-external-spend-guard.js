@@ -570,12 +570,16 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   const receipt = Buffer.from(JSON.stringify({ success: true, network: "eip155:8453", transaction: "0xabc", payer: "0xbuyer" })).toString("base64");
   const OURS = "0xours";
   // One call: a $2 purchase on Base, the buyer's $2.50 payment settled by x402.
-  const run = ({ via = "finish", status = 200, free = false, cut = false, synthetic = false, payer = "0xbuyer", headers = {}, reqMore = {}, paid = 2.5, forgiven = false, allowance = false, noOutcome = false } = {}) => {
+  // `kept`: what the call's run said it keeps of the payment (a decide-execute
+  // run, noted as its handler notes it); `spends`: the purchases, in order.
+  const { noteKeptCharge = () => {}, keptChargeUsdOf = () => undefined } = await import("../src/actual-charge.js");
+  const run = ({ via = "finish", status = 200, free = false, cut = false, synthetic = false, payer = "0xbuyer", headers = {}, reqMore = {}, paid = 2.5, forgiven = false, allowance = false, noOutcome = false, kept: keptUsd, spends = [2] } = {}) => {
     g.__reset();
-    const handle = g.reserveSpend(null, 2, { chain: "base" }).handle;
+    const handles = spends.map((usd) => g.reserveSpend(null, usd, { chain: "base" }).handle), handle = handles[0];
     const all = { "payment-response": receipt, ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])) };
     const res = { statusCode: status, getHeader: (k) => all[String(k).toLowerCase()] };
-    const req = { __externalSpends: [handle], ...reqMore };
+    const req = { __externalSpends: handles, ...reqMore };
+    if (keptUsd !== undefined) noteKeptCharge(req, keptUsd);
     const deps = {
       req, res, outcome: noOutcome ? undefined : { via, forgiven, allowance }, FREE_MODE: free, settleReceipt: all["payment-response"], def: { slug: "route-execute", price: "$2.50" },
       callSpendsPaidBack: rule.callSpendsPaidBack, callIsOurs: () => synthetic, isOwnWallet: (p) => p === OURS, payerFromPaymentResponse: () => payer, loopbackCallCut: () => cut,
@@ -612,6 +616,32 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   {
     const r = run({ reqMore: { tempoSettled: true }, headers: { "payment-response": undefined } });
     ok(r.counted === 0 && r.paidOut === 2, "control: a settled Tempo payment clears it too");
+  }
+  // A decide-execute run on an exact payment settles its whole budget and
+  // books the unspent rest as owed back on the same 200, a debt the hang-up
+  // recorder never sees. The run names what it keeps, and only that part
+  // covers a purchase: budget on its way back to the buyer covers none.
+  {
+    const route = { headers: {} }; // the handler notes it on a route call's request
+    const full = run({ paid: 5, kept: 2.5, reqMore: route });
+    ok(full.counted === 0 && full.paidOut === 2, `control: a run that keeps $2.50 of a settled $5 clears its $2 purchase (counted ${full.counted})`);
+    const short = run({ paid: 5, kept: 1.99, reqMore: route });
+    ok(short.counted === 2 && short.paidOut === 2 && short.handle.paidBack === undefined, `a run that keeps $1.99 of a settled $5 and owes the rest back leaves its $2 purchase counted (counted ${short.counted})`);
+    stays(run({ paid: 5, kept: 0.001, reqMore: route }), "a run its credit covered keeps the settlement floor alone: the purchase stays counted");
+    stays(run({ paid: 5, kept: 0, reqMore: route }), "a run that keeps nothing covers nothing");
+    const two = run({ paid: 5, kept: 1.5, spends: [1, 1.2], reqMore: route });
+    const near = (x, y) => Math.abs(x - y) < 1e-9;
+    ok(near(two.counted, 1.2) && near(two.paidOut, 2.2), `the kept part clears the purchases it covers in full and no more: $1.50 kept clears the $1 purchase, the $1.20 one stays (counted ${two.counted})`);
+    stays(run({ paid: 1.5, kept: 9, reqMore: route }), "a kept figure above what settled covers no more than what settled");
+    const unnamed = run({ paid: 5, reqMore: route });
+    ok(unnamed.counted === 0 && keptChargeUsdOf(unnamed.req) === null, "control: a call whose run names nothing keeps all that settled, as before");
+    // Only the paid route call's own run names it: a request without headers
+    // (a step of another answer is handed none) takes no note.
+    const step = { __externalSpends: [] }; noteKeptCharge(step, 1); noteKeptCharge(null, 1);
+    const bad = { headers: {} }; noteKeptCharge(bad, NaN); noteKeptCharge(bad, -1); noteKeptCharge(bad, "x");
+    ok(keptChargeUsdOf(step) === null && keptChargeUsdOf(bad) === null && keptChargeUsdOf(null) === null && keptChargeUsdOf({ __keptChargeUsd: "5" }) === null, "a request that is no route call, and a figure that is no amount, names nothing");
+    const named = { headers: {} }; noteKeptCharge(named, 0.0089);
+    ok(keptChargeUsdOf(named) === 0.0089 && !Object.keys(named).includes("__keptChargeUsd") && !JSON.stringify(named).includes("0.0089"), "the note rides the request out of sight: no copy of the request carries it");
   }
   // The connector stopped waiting AFTER the answer was written: the charge is
   // booked as owed then, and the purchase cleared a moment ago counts again.

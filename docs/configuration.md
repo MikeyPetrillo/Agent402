@@ -1567,7 +1567,7 @@ holds it.
 | `SOR_TEMPO_MIN_SETTLED_TX` | Router tempo minimum settled transaction. | `20` | `src/tempo-buyer.js` |
 | `SOR_WALLET_DAILY_GROSS_USD` | With SOR_WALLET_DAILY_PAID_BACK on: the most one chain's spending wallet pays outside sellers in any 24 hours, in USD, whether a buyer's payment covered the purchase or not. Unset = 10 times that chain's daily maximum; 0 or off disables it. |  | `src/external-spend-guard.js` |
 | `SOR_WALLET_DAILY_MAX_USD` | Router wallet daily maximum, in USD. |  | `src/external-spend-guard.js` |
-| `SOR_WALLET_DAILY_PAID_BACK` | on = a router purchase leaves its chain wallet's daily maximum once the buyer's payment settled on a chain covers it in full, the answer was written in full and nothing of the charge is owed back; SOR_WALLET_DAILY_GROSS_USD then bounds everything paid out. Unset = every purchase stays counted. |  | `src/external-spend-guard.js` |
+| `SOR_WALLET_DAILY_PAID_BACK` | on = a router purchase leaves its chain wallet's daily maximum once the buyer's payment settled on a chain, the part of it the service keeps covers the purchase in full, the answer was written in full and the charge is not booked as owed back; unspent budget of a decide-execute run, which is owed back, covers nothing. SOR_WALLET_DAILY_GROSS_USD then bounds everything paid out. Unset = every purchase stays counted. |  | `src/external-spend-guard.js` |
 
 ## SPONSORED
 

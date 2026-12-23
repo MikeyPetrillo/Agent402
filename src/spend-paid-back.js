@@ -18,12 +18,19 @@
 //     call, a proof-of-work or trial call and a first-call allowance;
 //   - the payer is not this service: a call of our own (a signed probe, one of
 //     our wallets) moves money between our own accounts.
+// THE AMOUNT THAT COVERS is the part of the payment the service keeps, never
+// more than what settled. A decide-execute run settles its whole budget on an
+// `exact` payment and books the unspent rest as owed back on the same 200, a
+// debt the hang-up recorder never sees: the run names what it keeps
+// (keptChargeUsdOf, src/actual-charge.js) and only that part covers a
+// purchase. A call whose run names nothing keeps all that settled.
 // A charge booked as owed AFTER this ran (the connector stopped waiting for an
 // answer already written) puts the spend back: owedBackSpends below, called
 // where the debt is booked.
 
 import { paidAndSettled } from "./paid-quote-trust.js";
 import { paidBackOn, spendPaidBack, spendOwedBack } from "./external-spend-guard.js";
+import { keptChargeUsdOf } from "./actual-charge.js";
 
 const header = (res, name) => { try { return String(res?.getHeader?.(name) ?? ""); } catch { return ""; } };
 
@@ -39,7 +46,8 @@ const header = (res, name) => { try { return String(res?.getHeader?.(name) ?? ""
  * @param {string|null} o.settleReceipt  the x402 settle receipt header, when there is one
  * @param {boolean} o.ours           the caller is this service (probe or own wallet)
  * @param {boolean} o.cut            the connector's replay of this call stopped waiting
- * @param {() => number} o.paidUsd   what the buyer's payment settled for, read only when everything else holds
+ * @param {() => number} o.paidUsd   what the buyer's payment settled for, read only when everything else holds;
+ *                                   a run that named what it keeps of it (keptChargeUsdOf) covers with that part
  */
 export function callSpendsPaidBack(req, res, outcome, { freeMode = false, settleReceipt = null, ours = false, cut = false, paidUsd } = {}) {
   const handles = req?.__externalSpends;
@@ -51,8 +59,11 @@ export function callSpendsPaidBack(req, res, outcome, { freeMode = false, settle
   if (req.creditsSettled === true || req.creditsStarter === true || req.stripeSettled === true) return false;
   if (header(res, "X-Pow-Accepted") === "true" || header(res, "X-Trial-Accepted") === "true") return false;
   if (!paidAndSettled(req, res, { settleReceipt })) return false;
-  const usd = typeof paidUsd === "function" ? Number(paidUsd()) : NaN;
-  if (!Number.isFinite(usd) || usd <= 0) return false;
+  const settled = typeof paidUsd === "function" ? Number(paidUsd()) : NaN;
+  if (!Number.isFinite(settled) || settled <= 0) return false;
+  const kept = keptChargeUsdOf(req);
+  const usd = kept === null ? settled : Math.min(settled, kept);
+  if (!(usd > 0)) return false;
   spendPaidBack(handles, usd);
   return true;
 }
