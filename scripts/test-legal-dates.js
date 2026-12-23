@@ -279,12 +279,15 @@ const DPA_PIN = { date: "2026-12-17", sha: "6e561285598ba951", subs: "6577577177
   ok(x({}, "2027-01-12") === "2027-01-10" && f({}, "2027-01-12") === "2027-01-10", "the first boot with both off moves no date");
   await D.recordLegalSwitches({ X_REPLY_WATCH: true, FORM_INBOX: false }, { now: at("2027-01-15") });
   ok(x({ X_REPLY_WATCH: "on" }, "2027-01-15") === "2027-01-15" && f({}, "2027-01-15") === "2027-01-10", "X_REPLY_WATCH turned on: /privacy is dated that day, the other switch's pages are not");
+  ok(D.legalSwitchMoment("X_REPLY_WATCH") === at("2027-01-15") && D.legalSwitchMoment("FORM_INBOX") === null, "the moment a switch went on is kept beside its day, and a switch that is off has none");
   D.__resetLegalSwitchDaysForTest(); // a restart
   await D.recordLegalSwitches({ X_REPLY_WATCH: true, FORM_INBOX: true }, { now: at("2027-01-20") });
+  ok(D.legalSwitchMoment("X_REPLY_WATCH") === at("2027-01-15") && D.legalSwitchMoment("FORM_INBOX") === at("2027-01-20"), "a later boot keeps the first moment, and records the switch that moved then");
   ok(x({ X_REPLY_WATCH: "on" }, "2027-01-20") === "2027-01-15" && f({ FORM_INBOX: "on", ...KEY }, "2027-01-20") === "2027-01-20", "a later boot keeps the first day, and dates the switch that moved then");
   ok(x({ X_REPLY_WATCH: "on" }, "2027-01-14") === "2027-01-10", "never a date after today");
   await D.recordLegalSwitches({ X_REPLY_WATCH: false, FORM_INBOX: true }, { now: at("2027-02-01") });
   ok(x({}, "2027-02-01") === "2027-02-01", "turned off, the text is gone and the date says when");
+  ok(D.legalSwitchMoment("X_REPLY_WATCH") === null, "and its moment is gone with it");
   // The three rendered pages, and the version a checkout records, on the day FORM_INBOX goes on.
   const { termsPage } = await import("../src/terms.js");
   const { dpaPage } = await import("../src/dpa.js");

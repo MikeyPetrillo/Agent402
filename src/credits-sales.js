@@ -1,5 +1,5 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
-import { legalSwitchDate, legalSwitchDay } from "./legal-switch-days.js";
+import { legalSwitchDate, legalSwitchDay, legalSwitchMoment } from "./legal-switch-days.js";
 import { formInboxDataServed, FORM_INBOX_TERMS_DATE } from "./form-inbox-switch.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { windDownOn } from "./wind-down.js";
@@ -270,6 +270,22 @@ export function creditsPurchaseTermsFloor(env = process.env) {
   const day = legalSwitchDay("CREDITS_MPP_PURCHASE");
   if (day) return day > CREDITS_PURCHASE_TERMS_DATE ? day : CREDITS_PURCHASE_TERMS_DATE;
   return creditsApiPurchaseOn(env) ? null : CREDITS_PURCHASE_TERMS_DATE;
+}
+/**
+ * The floor is a day, and the route goes on at a moment inside one. A version
+ * dated the very day the switch went on was on /terms both before that moment
+ * (without the route's text) and after it, so its date alone does not say
+ * which text the holder accepted. Such an acceptance covers a wallet top-up
+ * only when it was made at or after the moment the switch went on
+ * (`consent.termsAt`, the start of the checkout that took it). One with no
+ * moment on record, on the key or for the switch, is not taken as covering.
+ * Any other version is judged by the floor alone.
+ */
+export function creditsPurchaseTermsCoveredAt(consent) {
+  const day = legalSwitchDay("CREDITS_MPP_PURCHASE");
+  if (!day || consent?.terms !== day) return true;
+  const at = legalSwitchMoment("CREDITS_MPP_PURCHASE");
+  return at != null && Number(consent?.termsAt) >= at;
 }
 /** How long the record of a top-up paid from a wallet is kept (src/credits-purchase.js). */
 export const CREDITS_PURCHASE_RETENTION_YEARS = 10;

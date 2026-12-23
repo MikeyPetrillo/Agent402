@@ -51,7 +51,7 @@ import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { sendEmail } from "./email.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_PURCHASE_TERMS_DATE, creditsPurchaseTermsFloor, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
+import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_PURCHASE_TERMS_DATE, creditsPurchaseTermsFloor, creditsPurchaseTermsCoveredAt, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
 import { REPORT_TAX_CODE } from "./checkout-tax.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
@@ -577,7 +577,7 @@ function servedWithoutRun(req, res) {
     || streamCapCutTakesNothing(req);
 }
 
-export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onRevoked = null, onSpendLimit = null, onTaxVerified = null, startLinks = () => [], tagSecret = null, recordSanctions = recordSanctionsEvent, walletRefundOwed = null, purchaseTermsFloor = creditsPurchaseTermsFloor, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
+export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onRevoked = null, onSpendLimit = null, onTaxVerified = null, startLinks = () => [], tagSecret = null, recordSanctions = recordSanctionsEvent, walletRefundOwed = null, purchaseTermsFloor = creditsPurchaseTermsFloor, purchaseTermsCoveredAt = creditsPurchaseTermsCoveredAt, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
@@ -1310,6 +1310,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return ids.some((t) => t?.verification?.status === "verified") ? "verified" : "unverified";
   }
   /** The tax Stripe Tax computed inside a checkout's price, in cents (0 when it computed none). */
+  // When a checkout's terms were accepted, in ms: the moment the session was
+  // made (Stripe's `created`, in seconds), else now.
+  const termsAcceptedAt = (session) => { const c = Number(session?.created); return Number.isFinite(c) && c > 0 ? Math.round(c * 1000) : now(); };
   const saleTaxCentsOf = (session) => (session?.automatic_tax?.enabled === true ? Math.max(0, Math.round(Number(session?.total_details?.amount_tax) || 0)) : 0);
   /** A credits sale's tax status from its key: "collected" when every payment
    *  that loaded it had its tax computed and collected at sale (so no report
@@ -1763,6 +1766,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // The buyer's answers to the required checkout fields (business or personal use, terms).
     const fields = Object.fromEntries((Array.isArray(session.custom_fields) ? session.custom_fields : []).map((f) => [String(f?.key || ""), String(f?.dropdown?.value || "")]));
     const consent = { use: fields.use || null, terms: fields.terms === "agreed" ? session.metadata?.terms || null : null };
+    // When the terms were accepted: the start of this checkout (the earliest
+    // the holder can have read them), which the wallet top-up's terms check
+    // compares with the moment its route went on (creditsPurchaseTermsCoveredAt).
+    if (consent.terms) consent.termsAt = termsAcceptedAt(session);
     if (buyerUseOf({ consent }) === "personal" && !wholeRefunded) {
       const us = usBuyer(session, buyer);
       if (us === "unread") throw cardUnread();
@@ -1924,7 +1931,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if ((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) + pendingMicroOf(rec) + p.cents * 10_000 > creditsBalanceMaxCents() * 10_000) return { result: { why: "balance_cap" } };
       // The terms version this checkout's holder agreed to, when it is later
       // than the one on record (a date string compares in order).
-      if (agreedTerms && !(typeof rec.consent?.terms === "string" && rec.consent.terms >= agreedTerms)) rec.consent = { ...(rec.consent || {}), terms: agreedTerms };
+      // The same version accepted again is recorded at its later moment.
+      if (agreedTerms && !(typeof rec.consent?.terms === "string" && rec.consent.terms > agreedTerms)) {
+        const same = rec.consent?.terms === agreedTerms ? Number(rec.consent.termsAt) || 0 : 0;
+        rec.consent = { ...(rec.consent || {}), terms: agreedTerms, termsAt: Math.max(same, termsAcceptedAt(session)) };
+      }
       const pays = Array.isArray(rec.payments) && rec.payments.length ? rec.payments : (() => {
         const first = Array.isArray(rec.paymentIntents) ? rec.paymentIntents[0] || null : null;
         return [{ pi: first, cents: Math.round((Number(rec.loadedMicro) || 0) / 10_000), refundedCents: Math.round((Number(rec.refundedMicro) || 0) / 10_000), at: Date.parse(rec.createdAt) || 0, kind: "purchase", session: Array.isArray(rec.sessions) ? rec.sessions[0] || null : null }];
@@ -4397,8 +4408,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // The version must be one the holder accepted once the route's text was
     // on /terms (creditsPurchaseTermsFloor): the day the route was turned on,
     // never only the day the text was written.
+    // A version dated the very day it went on counts only when accepted at
+    // or after that moment (creditsPurchaseTermsCoveredAt).
     const floor = purchaseTermsFloor();
-    if (!floor || !(typeof rec.consent?.terms === "string" && rec.consent.terms >= floor)) return purchaseRefusal(403, "terms_not_accepted", `The holder of this balance has not yet accepted the terms version that covers a top-up by the software holding its key (${floor || CREDITS_PURCHASE_TERMS_DATE} or later). Accept the current terms with a card top-up from the balance page first.`, { cardTopup, termsUrl: `${baseUrl}/terms` });
+    if (!floor || !(typeof rec.consent?.terms === "string" && rec.consent.terms >= floor) || !purchaseTermsCoveredAt(rec.consent)) return purchaseRefusal(403, "terms_not_accepted", `The holder of this balance has not yet accepted the terms version that covers a top-up by the software holding its key (${floor || CREDITS_PURCHASE_TERMS_DATE} or later). Accept the current terms with a card top-up from the balance page first.`, { cardTopup, termsUrl: `${baseUrl}/terms` });
     const others = Object.entries(pendingLoadsOf(rec)).reduce((a, [id, r]) => a + (id === ownId ? 0 : Number(r?.micro) || 0), 0);
     const capCents = creditsBalanceMaxCents();
     const usedMicro = (Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) + others;

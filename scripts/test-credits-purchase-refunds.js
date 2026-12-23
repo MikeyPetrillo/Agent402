@@ -58,8 +58,8 @@ function world({ refundStatus = "succeeded", webhookInsideCreate = false, wallet
   };
   w.cr = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: () => {}, onLoad: () => {}, ...(walletRefundOwed ? { walletRefundOwed } : {}), ...(purchaseTermsFloor ? { purchaseTermsFloor } : {}), ...(clock ? { now: clock } : {}) });
   w.recOf = (key) => JSON.parse(readFileSync(join(DIR, `k_${hashKey(key)}.json`), "utf8"));
-  w.buy = async (id, pack, pi, email, { state = "CA", postal = "94105", country = "US", use = "business", terms = TERMS } = {}) => {
-    sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: pi, customer_details: { email, address: country ? { country, state, postal_code: postal } : null }, metadata: { credits_pack: pack, terms }, custom_fields: [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }] };
+  w.buy = async (id, pack, pi, email, { state = "CA", postal = "94105", country = "US", use = "business", terms = TERMS, created = null, topupOf = null } = {}) => {
+    sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: pi, ...(created ? { created } : {}), customer_details: { email, address: country ? { country, state, postal_code: postal } : null }, metadata: { credits_pack: pack, terms, ...(topupOf ? { credits_topup: topupOf, credits_account: email } : {}) }, custom_fields: [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }] };
     charges[pi] = { amount: CREDIT_PACKS[pack].cents, amount_refunded: 0 };
     return w.cr.claim(id);
   };
@@ -379,13 +379,31 @@ for (const mode of ["dashboard-refund", "dispute-lost"]) {
   ok(S.creditsPurchaseTermsFloor({}) === TERMS, "and never earlier than the day the text was written");
   __setLegalSwitchDaysForTest({ CREDITS_MPP_PURCHASE: { on: false, day: "2027-01-05" } });
   ok(S.creditsPurchaseTermsFloor({}) === TERMS, "a day recorded for a switch now off is not a floor");
-  __setLegalSwitchDaysForTest({ CREDITS_MPP_PURCHASE: { on: true, day: "2027-01-05" } });
   const w = world();
+  // The day the switch went on, and the moment inside it: one key's holder accepted that day's version before the moment, one after.
+  const before = await w.buy("cs_b", "credits-20", "pi_b", "b@x.com", { terms: "2027-01-05" });
+  const WENT_ON = Date.now() + 5;
+  await new Promise((r) => setTimeout(r, 15));
+  __setLegalSwitchDaysForTest({ CREDITS_MPP_PURCHASE: { on: true, day: "2027-01-05", at: WENT_ON } });
   const early = await w.buy("cs_e", "credits-20", "pi_e", "e@x.com", { terms: "2026-12-23" });
   const late = await w.buy("cs_l", "credits-20", "pi_l", "l@x.com", { terms: "2027-01-05" });
   const e1 = await w.cr.walletTopup.eligibility(early.keyId, { cents: 1000, id: "cp_e" });
   ok(e1.ok === false && e1.code === "terms_not_accepted" && e1.http === 403 && /2027-01-05/.test(e1.message), `a key whose holder accepted a version dated before the switch went on is refused, with the version it needs (${e1.code})`);
-  ok((await w.cr.walletTopup.eligibility(late.keyId, { cents: 1000, id: "cp_l" })).ok === true, "a key whose holder accepted the version of that day is served");
+  ok(w.recOf(late.key).consent.termsAt >= WENT_ON && (await w.cr.walletTopup.eligibility(late.keyId, { cents: 1000, id: "cp_l" })).ok === true, "a key whose holder accepted the version of that day, after the switch went on, is served");
+  const eb = await w.cr.walletTopup.eligibility(before.keyId, { cents: 1000, id: "cp_b" });
+  ok(w.recOf(before.key).consent.terms === "2027-01-05" && w.recOf(before.key).consent.termsAt < WENT_ON && eb.ok === false && eb.code === "terms_not_accepted", `a key whose holder accepted that day's version BEFORE the switch went on is refused: the text was not on the page yet (${eb.code || "eligible"})`);
+  // The holder accepts the same version again with a card top-up made after the moment: covered from then on.
+  const again = await w.buy("cs_b2", "credits-10", "pi_b2", "b@x.com", { terms: "2027-01-05", topupOf: before.keyId });
+  ok(again?.status === "topped_up" && w.recOf(before.key).consent.termsAt >= WENT_ON && (await w.cr.walletTopup.eligibility(before.keyId, { cents: 1000, id: "cp_b" })).ok === true, "once its holder accepts the same version again by a card top-up, the key is served");
+  // A checkout started before the moment and paid after it is dated by its start.
+  const stale = await w.buy("cs_s", "credits-20", "pi_s", "s@x.com", { terms: "2027-01-05", created: Math.floor((WENT_ON - 60_000) / 1000) });
+  ok((await w.cr.walletTopup.eligibility(stale.keyId, { cents: 1000, id: "cp_s" })).ok === false, "a checkout started before the switch went on does not cover it, even when paid after");
+  // A day with no moment on record (a state kept by an older build): that day's version is not taken as covering.
+  __setLegalSwitchDaysForTest({ CREDITS_MPP_PURCHASE: { on: true, day: "2027-01-05" } });
+  ok((await w.cr.walletTopup.eligibility(late.keyId, { cents: 1000, id: "cp_l" })).ok === false, "with no moment on record for the switch, a version dated its day is not taken as covering");
+  // A later version is judged by its date alone.
+  const later = await w.buy("cs_v", "credits-20", "pi_v", "v@x.com", { terms: "2027-01-06" });
+  ok((await w.cr.walletTopup.eligibility(later.keyId, { cents: 1000, id: "cp_v" })).ok === true, "control: a version dated after that day covers it");
   __resetLegalSwitchDaysForTest();
   ok((await w.cr.walletTopup.eligibility(early.keyId, { cents: 1000, id: "cp_e" })).ok === true, "control: with no later day on record the same key passes on the text's own date");
   // No floor at all (selling, the day not yet read): nothing is covered.
