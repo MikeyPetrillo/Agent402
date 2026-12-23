@@ -1181,8 +1181,14 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   (`evaluate`: the site proof by TXT record or `adProof` in `/.well-known/agent402-owner`, the endpoint's unpaid 402, the
   listing screen, the router's never-buy rules, sanctions names and payees), holds a place, then opens a Stripe session
   that expires before the hold. `claim` decides a session once in one store update, from any webhook delivery or the
-  private page: started, or refunded in full (no place, another billing country, a second payment, sales off), or held
-  with a sanctions event for a blocking-program country. `end` refunds the unused days (the day in progress counts as
+  private page: kept, or refunded in full (no place, another billing country, a second payment, sales off), or held
+  with a sanctions event for a blocking-program country. A kept ad is read before it starts (`sellerAdsReadFirst`: the
+  default; `SELLER_ADS_REVIEW=off` starts it at its payment, and a checkout keeps what it told its seller): it is
+  `waiting`, shown nowhere, on its place, screened each day, its days not begun, and the operator is mailed the two routes.
+  `approve` starts it (`startsAt` and `endsAt` count from then); `decline` (a reason of `SELLER_AD_DECLINE_REASONS`, an
+  optional plain note) or `SELLER_AD_REVIEW_MAX_DAYS` (3) unread turns it away with its whole price by the same refund
+  path. One a list matched is never started and is not refunded by the clock: a person declines it, or ends it as a
+  breach. A dispute on a waiting ad turns it away, its price sent only if the dispute is won. `end` refunds the unused days (the day in progress counts as
   unused) unless the reason is a breach. A refund is written before it is sent, found again by its
   `seller_ad_refund` metadata, retried `REFUND_ATTEMPTS` times, then booked owed in the refund ledger (network `card`,
   evidence `seller-ad:<id>:<key>`). An unpaid checkout holds a
@@ -1193,7 +1199,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`).
   A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the
   organic ranking never read the store. An advertiser's words are served only in `sellerProvided`. Operator:
-  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/pause`, `/refund`, `/end` (breach only), `/vat-verified`.
+  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/approve`, `/decline`, `/pause`, `/refund`, `/end` (breach only), `/vat-verified`.
   Suites: `scripts/test-seller-ads.js`, `scripts/test-seller-ads-serve.js`.
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
