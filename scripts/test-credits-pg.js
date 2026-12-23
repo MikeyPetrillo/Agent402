@@ -32,6 +32,12 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const DIR = mkdtempSync(join(tmpdir(), "credits-pg-"));
 const quiet = () => {};
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// With LEDGER_JOURNAL_REDIS on (this suite's CI step), the ledger journal
+// unrefs the shared Redis client at its first command (src/ledger-journal-redis.js
+// letExit), and the pool's idle database connections never hold a process. A
+// claim that then waits on that client alone (the buyer lock) would end the
+// suite mid-await, so this timer holds the process until the suite is done.
+const keepAlive = setInterval(() => {}, 1000);
 const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await wait(25); } return fn(); };
 
 // The directory a previous build left on the volume: one key with $1.00 and
@@ -880,6 +886,7 @@ try {
   await sdb.__dropStateSchema().catch(() => {});
   await sdb.closeStateDb();
   rmSync(DIR, { recursive: true, force: true });
+  clearInterval(keepAlive);
 }
 console.log(`\ntest-credits-pg: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
