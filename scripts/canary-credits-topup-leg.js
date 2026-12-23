@@ -136,7 +136,8 @@ export async function runCreditsTopupLeg({ target, fetchImpl = fetch, keyOf = ()
   if (paid && paid.status === 402) return { kind: "warn", detail: `the signed transaction was refused before it was sent (${String(paidBody.reason || paidBody.code || paidBody.type || "402").slice(0, 60)})` };
   // 202, a 5xx or no answer: the purchase's own record says what happened.
   let statusUrl = typeof paidBody.statusUrl === "string" && paidBody.statusUrl.startsWith(`${TOPUP_LEG_PATH}/`) ? paidBody.statusUrl : null;
-  for (let i = 0; i < polls; i++) {
+  // The wait is on the clock (polls x pollMs of wall time), never on a count of pauses a loaded runner stretches.
+  for (const until = Date.now() + polls * pollMs; Date.now() < until;) {
     await sleep(pollMs);
     let res;
     try {

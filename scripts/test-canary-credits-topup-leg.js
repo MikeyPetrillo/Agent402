@@ -50,7 +50,7 @@ function site({ noTerms = () => json(400, { code: "terms_version", termsVersion:
   };
   return { fetchImpl, calls };
 }
-const run = (s, o = {}) => runCreditsTopupLeg({ target: T, fetchImpl: s.fetchImpl, keyOf: () => KEY, credentialOf: async () => "Payment abc", currencies: [PATH_USD, USDC_E], env: {}, log: () => {}, sleep: async () => {}, retryPauseMs: 0, idempotencyKey: "canary-test", ...o });
+const run = (s, o = {}) => runCreditsTopupLeg({ target: T, fetchImpl: s.fetchImpl, keyOf: () => KEY, credentialOf: async () => "Payment abc", currencies: [PATH_USD, USDC_E], env: {}, log: () => {}, sleep: async () => {}, retryPauseMs: 0, pollMs: 2, idempotencyKey: "canary-test", ...o });
 
 // --- the pure parts ---
 ok(canaryCreditsKey({}) === null && canaryCreditsKey({ CANARY_CREDITS_KEY: "nope" }) === null && canaryCreditsKey({ CANARY_CREDITS_KEY: ` ${KEY} ` }) === KEY, "the key is read from CANARY_CREDITS_KEY, and a malformed one is no key");
@@ -163,6 +163,13 @@ ok(TOPUP_LEG_PACK === "credits-2" && TOPUP_LEG_USD === 2, "the leg buys the smal
   ok(notPaid.kind === "warn" && /not charged \(not_landed\)/.test(notPaid.detail), "a purchase that ended not charged warns");
   const stuck = await run(site({ paid: () => json(202, { statusUrl: `${TOPUP_LEG_PATH}/cp_1` }), status: () => json(200, { status: "processing" }) }), { polls: 4 });
   ok(stuck.kind === "page" && /unconfirmed/.test(stuck.detail), "a purchase still unconfirmed past the leg's wait pages");
+  // The wait is on the clock: when every pause takes far longer than asked (a loaded runner), the leg still stops at
+  // polls x pollMs of wall time, having read the purchase a few times, never once per count.
+  const slow = site({ paid: () => json(202, { statusUrl: `${TOPUP_LEG_PATH}/cp_1` }), status: () => json(200, { status: "processing" }) });
+  const t0 = Date.now();
+  const late = await run(slow, { polls: 40, pollMs: 3, sleep: () => new Promise((r) => setTimeout(r, 40)) });
+  const reads = slow.calls.filter((c) => c.u.startsWith(`${T}${TOPUP_LEG_PATH}/`)).length;
+  ok(late.kind === "page" && reads >= 1 && reads <= 8 && Date.now() - t0 < 1200, `with stretched pauses the wait ends at its deadline (${reads} reads in ${Date.now() - t0} ms, not 40)`);
 }
 {
   // No answer to the paid request: the same request (same Idempotency-Key, same signature) reads the purchase.
