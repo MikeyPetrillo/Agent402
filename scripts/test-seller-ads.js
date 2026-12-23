@@ -776,6 +776,11 @@ const HOUR = 60 * MIN;
 
   const x = readRig(), e = await x.run(1); x.mailDown = true; await x.ads.approve(e.id); x.t += 7 * DAY + MIN; await x.ads.tick(); x.mailDown = false; x.t += DAY; await x.ads.tick();
   ok(of(x, "running").length === 0 && !("owedMail" in (await x.get(e.id))), "a mail nobody took for 7 days is no longer tried");
+  // The same limit on a mail whose ad stays as the mail says for good: a declined ad, where only the 7 days end the tries.
+  const y = readRig(), g = await y.run(1); y.mailDown = true; await y.ads.decline(g.id, { why: "kind" }); y.t += 7 * DAY - MIN; await y.ads.tick();
+  ok((await y.get(g.id)).owedMail?.kind === "refused" && (await y.get(g.id)).status === "refused", "a declined ad's mail is still owed, and still true of it, a minute before 7 days");
+  y.t += 2 * MIN; await y.ads.tick(); y.mailDown = false; y.t += DAY; await y.ads.tick(); await y.ads.tick();
+  ok(of(y, "refused").length === 0 && !("owedMail" in (await y.get(g.id))) && y.refunds.length === 1, "past 7 days it is no longer tried, whatever the ad's state; its refund went out on the first day");
 }
 // ---- What approve answers, and the one word on what waits for us ----
 {
