@@ -73,7 +73,9 @@ export function candidateTxIds(signedTx) {
   return out;
 }
 
-async function rpcCall(fetchImpl, rpcUrl, method, params, timeoutMs = 0) {
+// `fetchImpl` is a suite's own fetch; a reader that injects none (confirmTempoSettlement,
+// tempoPullOutcome) passes undefined and this one default applies, read when the call runs.
+async function rpcCall(fetchImpl = fetch, rpcUrl, method, params, timeoutMs = 0) {
   const res = await fetchImpl(rpcUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -94,7 +96,7 @@ async function rpcCall(fetchImpl, rpcUrl, method, params, timeoutMs = 0) {
  *  the relay answers). Never throws. */
 export async function confirmTempoSettlement(authorizationHeader, {
   rpcUrl = process.env.TEMPO_RPC_URL || "https://rpc.tempo.xyz",
-  fetchImpl = fetch,
+  fetchImpl,
   attempts = 4,
   delayMs = 2000,
   // The early watcher (createTempoGate's earlyConfirm) waits before its first
@@ -200,7 +202,7 @@ const hexInt = (v) => { const n = Number.parseInt(String(v || ""), 16); return N
  */
 export async function tempoPullOutcome(authorizationHeader, {
   rpcUrl = process.env.TEMPO_RPC_URL || "https://rpc.tempo.xyz",
-  fetchImpl = fetch,
+  fetchImpl,
   rpcTimeoutMs = 4000,
   currencies = null,
 } = {}) {
