@@ -10,7 +10,7 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { REPO_URL } from "./repo-link.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { starterTermsText } from "./credits-starter.js";
-import { STARTER_NO_CASH_SENTENCE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
+import { STARTER_NO_CASH_SENTENCE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, USDC_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
 import { answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
 import { publicIndexTermsText, withPublicIndexDate } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
@@ -367,6 +367,7 @@ unspent balance, rounded up to the cent, is refunded to the payment method that 
 ${PROMO_REFUND_SENTENCE} ${STARTER_NO_CASH_SENTENCE}
 The same request can be made from the balance page without the key. A balance topped up by more than one
 payment is refunded to the payment methods that paid, newest payment first, never more than a payment has left.
+${USDC_REFUND_SENTENCE}
 A request made while a call on the key is still running moves nothing; send it again when the call ends. A
 key we switched off keeps its unspent balance refundable the same way; while a dispute of the payment that
 bought the key is open, the dispute settles what goes back to the card instead. A refund that cannot be sent
