@@ -92,6 +92,9 @@ const memoLog = (challengeId, value, { token = TOKEN, to = PAYTO, from = BUYER }
 }
 
 // ---- a harness: the engine over stubs ------------------------------------------------
+// A credential's transaction id is its own signed transaction's (TXID for the default one), as on the chain:
+// a second signed transaction is a second id.
+const txOf = (c) => { try { return candidateTxIds(Credential.deserialize(c).payload.signature)[0] || TXID; } catch { return TXID; } };
 function harness(o = {}) {
   const h = { now: Date.now(), sent: [], owed: [], events: [], reserved: new Map(), credited: new Map(), balanceMicro: 5_000_000, chain: o.chain ?? { state: "final" }, screenVerdict: "clear", listed: new Set([LISTED]), keyClosed: false, broadcastResult: { ok: true, receipt: "rcpt" }, payer: ADDR, validBefore: 60_000, ledger: new Set(), sold: new Set(), pushCalls: 0, pushTransfer: null, billing: { country: "US", state: "CA" } };
   h.store = o.store || P.createMemoryPurchaseStore();
@@ -115,14 +118,14 @@ function harness(o = {}) {
     confirm: async (c) => {
       h.reads = (h.reads || 0) + 1;
       const s = h.chain;
-      if (s.state === "final") return { state: "final", txId: TXID, amountAtomic: s.amountAtomic ?? BigInt(Credential.deserialize(c).challenge.request.amount), currency: s.currency || TOKEN, bound: s.bound !== false, exact: s.exact };
+      if (s.state === "final") return { state: "final", txId: txOf(c), amountAtomic: s.amountAtomic ?? BigInt(Credential.deserialize(c).challenge.request.amount), currency: s.currency || TOKEN, bound: s.bound !== false, exact: s.exact };
       if (s.state === "absent") return { state: "absent", headTimeMs: s.headTimeMs ?? h.now };
       if (s.state === "throws") throw new Error("rpc down");
       return { ...s };
     },
-    txHashOf: () => TXID, txIdsOf: () => [TXID], validBeforeMs: () => (h.validBefore == null ? null : h.now + h.validBefore), highS: () => false,
-    replayGuard: h.guard, recordOwed: async (row) => { if (h.owedFails) return "failed"; h.owed.push(row); return "minted"; },
-    ledgerHolds: async () => false, ledgerKnows: async (tx) => h.ledger.has(tx), saleOf: async (tx) => h.sold.has(tx),
+    txHashOf: (c) => txOf(c), txIdsOf: (c) => [txOf(c)], validBeforeMs: () => (h.validBefore == null ? null : h.now + h.validBefore), highS: () => false,
+    replayGuard: h.guard, recordOwed: async (row) => { if (h.owedFails) return "failed"; if (h.ledgerDedupes && h.owed.some((x) => x.tx === row.tx)) return "exists"; h.owed.push(row); return "minted"; },
+    ledgerHolds: async (tx) => { if (h.holdsThrows) throw new Error("ledger read failed"); return Boolean(h.ledgerDedupes && h.owed.some((x) => x.tx === tx)); }, ledgerKnows: async (tx) => h.ledger.has(tx), saleOf: async (tx) => h.sold.has(tx),
     pushTransfer: async () => { h.pushCalls++; return h.pushTransfer; },
     recordSanctions: async (ev) => { h.events.push(ev); }, isEuUk: (c) => ["DE", "FR", "GB"].includes(c),
     confirmBoundMs: 30, now: () => h.now, log: () => {},
@@ -212,8 +215,10 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   // The same Idempotency-Key pays again with a fresh challenge and is credited.
   h.broadcastResult = { ok: true, receipt: "rcpt" }; h.chain = { state: "final" };
   const txBefore = (await h.store.get(o.id)).tx;
-  const again = await h.pay(h.offer());
-  ok(again.http === 200 && h.credited.get(o.id) === 1000 && txBefore === TXID, "the purchase is then paid with the fresh challenge");
+  // A fresh challenge is paid by a transaction of its own (its memo binds the challenge), so by another id.
+  const fresh = h.offer();
+  const again = await h.pay(fresh, h.cred(fresh, { signature: `0x76${"ac".repeat(40)}`, type: "transaction" }));
+  ok(again.http === 200 && h.credited.get(o.id) === 1000 && txBefore === TXID && (await h.store.get(o.id)).tx !== TXID, "the purchase is then paid with the fresh challenge");
   // The first transaction lands after all (its holder sent it): owed back, never credited twice.
   await h.engine.sweep();
   watch = await h.store.get(watchId);
@@ -294,6 +299,95 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   h2.pushTransfer = { from: ADDR, value: "10000000", currency: TOKEN };
   await h2.engine.refusedPush(Credential.serialize({ challenge: own.challenge, payload: { hash: TXID, type: "hash" } }), own.challenge);
   ok(h2.owed.length === 0 && h2.pushCalls === 0 && !(await h2.store.get(P.sideIdOf(TXID))), "the purchase's own transaction is never booked a second time as a transfer already sent");
+}
+
+// ---- one transfer, one outcome: presented as a transfer already sent AND as the purchase's own ----
+// The buyer sent the signed transaction itself, presented its hash, then presented the same transaction
+// as the pull. The two records meet in the purchase store, not only in the refund ledger.
+{
+  const world = (o) => { const h = harness(o); h.ledgerDedupes = true; h.pushTransfer = { from: ADDR, value: "10000000", currency: TOKEN }; const of = h.offer(); return { h, of, push: Credential.serialize({ challenge: of.challenge, payload: { hash: TXID, type: "hash" } }) }; };
+  const sideOf = (h) => h.store.get(P.sideIdOf(TXID));
+  const owedFor = (h) => h.owed.filter((x) => x.tx === TXID);
+  // The lists cannot be read at the push: its record waits, unbooked.
+  let w = world();
+  w.h.screenVerdict = "unavailable";
+  await w.h.pay(w.of, w.push);
+  ok((await sideOf(w.h)).state === "watching" && w.h.owed.length === 0, "the case: a transfer already sent, recorded while the lists cannot be read, is not booked yet");
+  w.h.screenVerdict = "clear";
+  let r = await w.h.pay(w.of);
+  ok(r.http === 409 && r.body.status === "refund_owed" && (await w.h.store.get(w.of.id)).reason === "already_owed" && w.h.credited.size === 0, `the same transaction presented as the pull is not credited while its side record waits (${r.http} ${r.body?.status})`);
+  await w.h.engine.sweep();
+  ok(w.h.credited.size === 0 && owedFor(w.h).length === 1 && owedFor(w.h)[0].priceUsd === 10 && (await sideOf(w.h)).owedBooked === true, `after the sweep the transfer has one outcome: owed back once, never credited (${owedFor(w.h).length} owed row)`);
+  // The owed write failed once at the push: the side record is owed, not yet on the books.
+  w = world();
+  w.h.owedFails = true;
+  await w.h.pay(w.of, w.push);
+  ok((await sideOf(w.h)).state === "refund_owed" && (await sideOf(w.h)).owedBooked !== true && w.h.owed.length === 0, "the case: a side record owed, its ledger write failed");
+  w.h.owedFails = false;
+  r = await w.h.pay(w.of);
+  await w.h.engine.sweep();
+  ok(r.http === 409 && w.h.credited.size === 0 && owedFor(w.h).length === 1 && (await sideOf(w.h)).owedBooked === true, `the pull of that transaction is not credited either, and it is owed once (${r.http}, ${owedFor(w.h).length} owed row)`);
+  // The push is on the books; the refund ledger cannot be read at the credit step.
+  w = world();
+  await w.h.pay(w.of, w.push);
+  w.h.holdsThrows = true;
+  r = await w.h.pay(w.of);
+  ok(r.http === 409 && w.h.credited.size === 0 && owedFor(w.h).length === 1, `with the ledger unreadable, the side record alone keeps the pull from being credited (${r.http})`);
+  // No side record at all, and the ledger read fails: nothing is credited on a failed read; the sweep credits once it answers.
+  w = world();
+  w.h.holdsThrows = true;
+  r = await w.h.pay(w.of);
+  ok(r.http === 202 && (await w.h.store.get(w.of.id)).state === "settled" && w.h.credited.size === 0 && w.h.owed.length === 0, `a refund ledger that cannot be read credits nothing and owes nothing: the purchase waits (${r.http})`);
+  w.h.holdsThrows = false;
+  await w.h.engine.sweep();
+  ok((await w.h.store.get(w.of.id)).state === "credited" && w.h.credited.size === 1 && w.h.owed.length === 0, "and the sweep credits it once the ledger answers");
+  // A purchase record that cannot be read at that step credits nothing either.
+  w = world();
+  const get = w.h.store.get;
+  let failSide = true;
+  w.h.store.get = async (id) => { if (failSide && id === P.sideIdOf(TXID)) throw new Error("store read failed"); return get(id); };
+  r = await w.h.pay(w.of).catch((e) => ({ threw: String(e?.message || e) }));
+  ok(!r.threw && w.h.credited.size === 0 && (await get(w.of.id)).state === "settled", `a side record that cannot be read credits nothing (${JSON.stringify(r.threw || r.http)})`);
+  failSide = false;
+  await w.h.engine.sweep();
+  ok(w.h.credited.size === 1, "and is credited by the sweep once it can");
+
+  // The other order: the purchase was credited from the transaction, and a side record of it is still unbooked.
+  const side = (h, id, state) => h.store.insert(P.sideIdOf(TXID), { kind: "push", state, purchase: id, keyId: "key_1", pack: "credits-10", tx: TXID, payer: ADDR, payers: [ADDR], landedAtomic: "10000000", decimals: 6, token: TOKEN, tokenLabel: "pathUSD", createdAt: h.now, ...(state === "refund_owed" ? { owedAt: h.now } : {}) });
+  for (const state of ["watching", "refund_owed"]) {
+    w = world();
+    await w.h.pay(w.of);
+    await side(w.h, w.of.id, state);
+    await w.h.engine.sweep(); await w.h.engine.sweep();
+    const after = await sideOf(w.h);
+    ok(w.h.credited.size === 1 && w.h.owed.length === 0 && after.state === "gone" && after.reason === "credited_by_purchase" && !(await w.h.store.listOpen()).some((x) => x.id === after.id), `a ${state} side record of a transaction its purchase was credited from is closed, nothing owed (${after.state}, ${w.h.owed.length} owed)`);
+  }
+  // The purchase names the transaction and is not at an end: the side record waits for it.
+  w = world({ chain: { state: "unknown" } });
+  await w.h.pay(w.of);
+  await side(w.h, w.of.id, "watching");
+  await w.h.engine.sweep();
+  ok((await w.h.store.get(w.of.id)).state === "settling" && (await sideOf(w.h)).state === "watching" && w.h.owed.length === 0, "while the purchase that names the transaction is still settling, its side record books nothing");
+  w.h.chain = { state: "final" };
+  await w.h.engine.sweep(); await w.h.engine.sweep();
+  ok(w.h.credited.size === 0 && owedFor(w.h).length === 1 && (await w.h.store.get(w.of.id)).state === "refund_owed" && (await sideOf(w.h)).owedBooked === true, `once the chain is read, that transfer ends owed once and uncredited (${owedFor(w.h).length} owed, ${w.h.credited.size} credited)`);
+  // A sale paid by the transaction since the record was written: nothing owed.
+  w = world();
+  await side(w.h, "cp_000000000000000000000000", "watching");
+  w.h.sold.add(TXID);
+  await w.h.engine.sweep();
+  ok(w.h.owed.length === 0 && (await sideOf(w.h)).state === "gone", "a side record of a transaction a sale was paid by is closed, nothing owed");
+  // A read that fails books nothing.
+  w = world();
+  await side(w.h, "cp_000000000000000000000000", "refund_owed");
+  const realGet = w.h.store.get;
+  w.h.store.get = async (id) => { if (id === "cp_000000000000000000000000") throw new Error("store read failed"); return realGet(id); };
+  await w.h.engine.sweep();
+  ok(w.h.owed.length === 0 && (await sideOf(w.h)).state === "refund_owed", "a purchase record that cannot be read books nothing on its side record");
+  w.h.store.get = realGet;
+  // Control: a side record whose purchase is another transaction's, or has no record, is booked as before.
+  await w.h.engine.sweep();
+  ok(owedFor(w.h).length === 1 && (await sideOf(w.h)).owedBooked === true, "control: with nothing credited from it and no sale, the sweep books the side record as before");
 }
 
 // ---- owed at what arrived ---------------------------------------------------------------------

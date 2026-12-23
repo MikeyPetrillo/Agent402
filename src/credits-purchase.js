@@ -392,6 +392,15 @@ export function createCreditsPurchase({
     if (exact) return {};
     return { reason: o.bound === false ? "memo_mismatch" : token !== row.token ? "token_mismatch" : "amount_mismatch", landedAtomic: String(o.amountAtomic), ...(token !== row.token ? { landedToken: token, landedTokenLabel: labelOf(token) } : {}) };
   };
+  /** The side record of a purchase row's transaction (any of its candidate ids), or null. Throws what the store throws. */
+  async function sideOf(row) {
+    for (const tx of new Set([row.tx, ...(Array.isArray(row.txIds) ? row.txIds : [])])) {
+      const sideId = sideIdOf(tx);
+      const side = sideId ? await store.get(sideId) : null;
+      if (side) return side;
+    }
+    return null;
+  }
   async function resolve(id, { bounded = false } = {}) {
     let row = await store.get(id);
     if (!row) return null;
@@ -423,7 +432,17 @@ export function createCreditsPurchase({
         }
         return held || store.get(id);
       }
-      const owedAlready = await ledgerHolds(row.tx).catch(() => false);
+      // ONE TRANSFER, ONE OUTCOME. The same transaction may also stand in a
+      // side record: presented as a transfer already sent (refusedPush), which
+      // is owed back whether or not its owed row is on the books yet. Read
+      // here from the purchase records themselves, so the answer does not
+      // rest on the refund ledger having caught up. A record or a ledger that
+      // cannot be read credits nothing: the row waits for the sweep.
+      let owedAlready = false;
+      try {
+        const side = await sideOf(row);
+        owedAlready = Boolean(side && (side.state === "watching" || side.state === "refund_owed")) || Boolean(await ledgerHolds(row.tx));
+      } catch (e) { log(`[credits-purchase] ${id}: whether its transfer is already owed could not be read (${String(e?.message || e).slice(0, 80)}); nothing credited, the sweep asks again`); return row; }
       let paid = null;
       if (!row.reason && !owedAlready) {
         try { paid = await credits.paid(row.keyId, { id, cents: row.cents, pack: row.pack, tx: row.tx, token: row.tokenLabel || row.token, wallet: row.payer, terms: row.terms, termsHash: row.termsHash || null }); }
@@ -456,7 +475,31 @@ export function createCreditsPurchase({
   // ---- a transfer beside a purchase: never credited, one outcome ----------------
   // Screened before anything is booked as owed: a listed sender's transfer is
   // held as blocked with a record for a person, and no amount is made owed.
+  // Read again before any booking, whoever asks (the request, the resolver or
+  // the sweep): the purchase's own record and the sales ledger. "own": the
+  // purchase was credited from this transaction, or a sale was paid by it, so
+  // nothing is owed. "wait": the purchase names it and is not at an end yet
+  // (the resolver gives it its outcome first), or a read failed. "book" otherwise.
+  async function sideClaim(row) {
+    const tx = String(row.tx || "").toLowerCase();
+    try {
+      const own = row.purchase ? await store.get(row.purchase) : null;
+      const names = Boolean(own && !own.kind && tx && (own.tx === tx || (Array.isArray(own.txIds) && own.txIds.includes(tx))));
+      if (names && (own.state === "settling" || own.state === "settled")) return "wait";
+      if (names && own.state === "credited") return "own";
+      if (tx && await saleOf(tx)) return "own";
+      return "book";
+    } catch { return "wait"; }
+  }
+  const closeSideAsOwn = async (row, from) => {
+    const closed = await store.move(row.id, from, { state: "gone", goneAt: now(), reason: "credited_by_purchase", credential: null });
+    if (closed) log(`[credits-purchase] ${row.id}: a transfer recorded beside purchase ${row.purchase || "?"} is the one that purchase was credited from; nothing is owed on it`);
+    return closed;
+  };
   async function settleSide(row, patch = {}) {
+    const claim = await sideClaim({ ...row, ...patch });
+    if (claim === "wait") return null;
+    if (claim === "own") return closeSideAsOwn(row, ["watching"]);
     const v = screen(row.payers || [row.payer]);
     if (v.verdict === "unavailable") return null;
     if (v.verdict === "listed") {
@@ -542,7 +585,13 @@ export function createCreditsPurchase({
     let moved = 0;
     const open = typeof store.listOpen === "function" ? await store.listOpen() : [...await store.list(["settling", "settled", "watching"]), ...(await store.list(["refund_owed"])).filter((r) => r.owedBooked !== true), ...(await store.list(["failed"])).filter((r) => r.released === false)];
     for (const row of open) {
-      if (row.state === "refund_owed") { await bookOwed(row); moved++; continue; }
+      if (row.state === "refund_owed") {
+        // A transfer beside a purchase, not yet on the books: asked again first (sideClaim).
+        const claim = row.kind ? await sideClaim(row) : "book";
+        if (claim === "wait") continue;
+        if (claim === "own") { if (await closeSideAsOwn(row, ["refund_owed"])) moved++; continue; }
+        await bookOwed(row); moved++; continue;
+      }
       if (row.state === "failed") { if (await releaseOf(row)) { await store.move(row.id, ["failed"], { released: true }); moved++; } continue; }
       const after = await resolve(row.id, { bounded: true }).catch(() => null);
       if (after && after.state !== row.state) moved++;
