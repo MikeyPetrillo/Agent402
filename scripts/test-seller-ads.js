@@ -967,5 +967,45 @@ const gatedDoc = () => {
   h.release(); await second;
   ok(held === 1 && p.mails.filter((m) => m.kind === "running").length === 0 && (await p.get(b.id)).owedMail?.kind === "running", "an ad paused between a server's reading of it and its try: its seller is not told it is running, and the mail is kept");
 }
+// ---- A dispute decided for us: we are told at once that the ad waits again ----
+{
+  const w = readRig(), a = await w.run(1), pi = (await w.get(a.id)).pi; await w.ads.tick();
+  ok(w.notes.filter((x) => x.kind === "waiting").length === 1, "a paid ad tells us that it waits");
+  w.t += HOUR; await w.ads.paymentReversed(pi, "charge.dispute.created", { disputeId: "dp_n" }); await w.ads.tick();
+  w.t += HOUR; await w.ads.disputeClosed(pi, { won: true, disputeId: "dp_n" }); await w.ads.tick(); await w.ads.tick();
+  const wn = w.notes.filter((x) => x.kind === "waiting");
+  ok(wn.length === 2 && wn[1].subject === "Seller ad waits to be read: api.seller1.test" && wn[1].text.includes("Its payment was disputed, and the bank decided for us. It waits to be read again, with the time it had left."), "a dispute opened and decided for us inside a day of that note: we are told again at once, not a day later");
+}
+// ---- The operator's route says a held payment's sanctions event was recorded, or was not ----
+{
+  const express = (await import("express")).default, { mountSellerAds } = await import("../src/seller-ads-routes.js");
+  const serve = async (w) => {
+    const app = express();
+    mountSellerAds(app, { ads: w.ads, baseUrl: "https://agent402.test", clientIp: () => "203.0.113.9", htmlCache: (res) => res, operatorAuthed: (req) => req.get("x-operator-token") === "op", operatorNotFound: (_req, res) => res.status(404).json({ error: "not found" }), ownTraffic: () => false });
+    const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    const post = async (path, b, headers = { "x-operator-token": "op" }) => { const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(b) }); return { status: res.status, body: await res.json().catch(() => null) }; };
+    return { post, stop: () => new Promise((r) => server.close(r)) };
+  };
+  const match = async (w) => { w.names = [{ name: order(1).legalName.toUpperCase() }]; w.t += 25 * HOUR; await w.ads.tick(); await w.ads.tick(); };
+  const w = readRig(), a = await w.run(1), pi = (await w.get(a.id)).pi; await match(w);
+  const s = await serve(w);
+  try {
+    ok((await s.post("/__operator/seller-ads/end", { id: a.id, breach: true }, {})).status === 404 && (await w.get(a.id)).status === "waiting", "the route is not found without the operator's token, and holds nothing");
+    await w.ads.paymentReversed(pi, "charge.dispute.created", { disputeId: "dp_r" });
+    const no = await s.post("/__operator/seller-ads/end", { id: a.id, breach: true });
+    ok(no.status === 409 && /payment is disputed; it can be held only once the bank has decided/.test(no.body.error) && w.events.filter((x) => x.kind === "blocked-payment").length === 0, "the route refuses to hold a disputed payment, and says why");
+    await w.ads.disputeClosed(pi, { won: true, disputeId: "dp_r" });
+    const yes = await s.post("/__operator/seller-ads/end", { id: a.id, breach: true });
+    ok(yes.status === 200 && yes.body.ok === true && yes.body.status === "refused" && yes.body.refundUsd === 0 && yes.body.refunds.length === 0 && yes.body.held === true && yes.body.sanctionsEvent === "recorded", "holding a true match's payment answers held, nothing refunded, and that its sanctions event was recorded");
+    const d = await s.post("/__operator/seller-ads/decline", { id: (await w.run(2)).id, reason: "kind" });
+    ok(d.status === 200 && d.body.refundUsd === PRICE / 100 && !("held" in d.body) && !("sanctionsEvent" in d.body), "control: a decline answers its refund and no held word");
+  } finally { await s.stop(); }
+  const x = readRig({}, { recordSanctions: async () => { throw new Error("store away"); } }), c = await x.run(1); await match(x);
+  const sx = await serve(x);
+  try {
+    const lost = await sx.post("/__operator/seller-ads/end", { id: c.id, breach: true });
+    ok(lost.status === 200 && lost.body.held === true && lost.body.sanctionsEvent === "not recorded: record it by hand" && (await x.get(c.id)).reason === "blocked", "when the event could not be recorded, the route's answer is the operator's notice to record it by hand");
+  } finally { await sx.stop(); }
+}
 console.log(`\ntest-seller-ads: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
