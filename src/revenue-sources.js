@@ -38,6 +38,8 @@ import { awsMarketplaceOffered } from "./aws-marketplace-gate.js";
 
 /** The rail a prepaid-credits pack purchase is booked on (never counted). */
 export const PACK_RAIL = "card-prepaid";
+/** The rail a pack bought from a wallet is booked on (src/credits-purchase.js): shown with the packs sold, never counted. */
+export const WALLET_PACK_RAIL = "wallet-prepaid";
 /** The wires a payment over MPP is booked under (src/server.js, src/mpp-*.js). */
 export const MPP_WIRES = Object.freeze(["mpp", "mpp-tempo", "mpp-stripe", "mpp-lightning", "mpp-tempo-subscription", "mpp-session"]);
 /** The card wire of a paid subscription invoice (src/stripe-subscriptions.js). */
@@ -123,7 +125,7 @@ export function nonDollarAssetOf(asset) {
  */
 export function saleSourceOf({ rail, network, wire, asset } = {}) {
   const r = String(rail || "");
-  if (r === PACK_RAIL) return { source: "credits", part: "packs" };
+  if (r === PACK_RAIL || r === WALLET_PACK_RAIL) return { source: "credits", part: "packs" };
   if (!isCountedRail(r)) return null;
   if (r === "aws") return { source: "aws" };
   if (r === "referral" || r === "marketplace") return { source: "marketplace" };

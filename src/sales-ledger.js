@@ -66,7 +66,7 @@ import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
 import { x402SalesSql } from "./payer-origin.js";
-import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES, saleSourceOf } from "./revenue-sources.js";
+import { buildSourceBreakdown, PACK_RAIL, WALLET_PACK_RAIL, MPP_WIRES, saleSourceOf } from "./revenue-sources.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isOwnCreditsKey, isOwnCardEmail, ownCreditsKeyIds } from "./own-sales.js";
 import { partialFields } from "./partial-answer.js";
@@ -692,7 +692,7 @@ export function txFromPaymentResponse(headerValue) {
 // Our own card-side purchases (src/own-sales.js): a credits call or pack load
 // on one of our credits keys, or a card checkout whose buyer email is ours.
 // `buyerEmail` is only compared here (by digest), never stored.
-const OWN_KEY_RAILS = new Set(["credits", "card-prepaid"]);
+const OWN_KEY_RAILS = new Set(["credits", "card-prepaid", WALLET_PACK_RAIL]);
 function isOwnCardSideSale({ rail, creditsKey, buyerEmail }) {
   if (OWN_KEY_RAILS.has(rail)) return isOwnCreditsKey(creditsKey);
   if (rail === "card") return isOwnCardEmail(buyerEmail);
@@ -993,11 +993,11 @@ export const OWN_SALE_MAX_ROWS = 200;
 export const OWN_SALE_MAX_PAYMENT_IDS = 50;
 const ownSaleSelectSql = (nKeys, nIds) => {
   const parts = [];
-  if (nKeys) { const h = Array(nKeys).fill("?").join(","); parts.push(`(rail IN ('credits', 'card-prepaid') AND credits_key IN (${h}))`); }
+  if (nKeys) { const h = Array(nKeys).fill("?").join(","); parts.push(`(rail IN ('credits', 'card-prepaid', '${WALLET_PACK_RAIL}') AND credits_key IN (${h}))`); }
   if (nIds) parts.push(`(rail = 'card' AND tx IN (${Array(nIds).fill("?").join(",")}))`);
   return `SELECT id, ts, slug, price_usd, rail, tx, credits_key FROM sales /* private-rail */ WHERE internal = 0 AND (${parts.join(" OR ")}) ORDER BY ts LIMIT ${OWN_SALE_MAX_ROWS + 1}`;
 };
-const markOwnInternal = db.prepare("UPDATE sales /* private-rail */ SET internal = 1 WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', 'card') AND id = ?");
+const markOwnInternal = db.prepare(`UPDATE sales /* private-rail */ SET internal = 1 WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', '${WALLET_PACK_RAIL}', 'card') AND id = ?`);
 /**
  * Mark our own credits and card sales internal. Returns { confirm, keys,
  * paymentIds, matched: [{ ts, slug, rail, priceUsd, idTail }], changed, limit,
@@ -1023,7 +1023,7 @@ export async function markOwnSalesInternal({ paymentIds = [], confirm = false, k
   const rowIds = rows.map((r) => Number(r.id));
   if (USE_PG) {
     const changed = await pgWrite("mark-own-internal", async () => {
-      const r = await stateQuery(`UPDATE ${T("sales")} SET internal = 1, updated_at = ${PG_NOW_MS} WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', 'card') AND id = ANY($1::bigint[]) RETURNING *`, [rowIds]);
+      const r = await stateQuery(`UPDATE ${T("sales")} SET internal = 1, updated_at = ${PG_NOW_MS} WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', '${WALLET_PACK_RAIL}', 'card') AND id = ANY($1::bigint[]) RETURNING *`, [rowIds]);
       for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
       return r.rows.length;
     }, 0);
@@ -1450,7 +1450,7 @@ const NANO_PER_USD = 1e9;
 // alike (the /revenue card payments line, cardSales, counts it as money).
 const qTotalsPage = db.prepare(`
   SELECT internal, rail, COUNT(*) AS n, SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
-  ${WINDOW_PAGE} AND (${PUBLIC_RAIL_SQL} OR rail IN ${COUNTED_RAILS_SQL}) AND rail <> 'card-prepaid' GROUP BY internal, rail`);
+  ${WINDOW_PAGE} AND (${PUBLIC_RAIL_SQL} OR rail IN ${COUNTED_RAILS_SQL}) AND rail <> 'card-prepaid' AND rail <> '${WALLET_PACK_RAIL}' GROUP BY internal, rail`);
 // Exact nano-dollars to dollars at 4 decimals, half up, in integers (no float
 // rounding of the total itself). Exact while |nano| < 2^53 ($9M).
 function nanoToUsd4(nano) {
@@ -2592,7 +2592,7 @@ function* salesSummarySteps({ days = 30, detailed = false } = {}) {
 const qSourcePage = db.prepare(`
   SELECT rail, network, wire, asset, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
          SUM(CAST(ROUND((CASE WHEN rail = '${PACK_RAIL}' THEN ${CARD_KEPT_USD_SQL} ELSE ${SALE_AMOUNT_SQL} END) * ${NANO_PER_USD}) AS INTEGER)) AS nano
-  ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR (rail = '${PACK_RAIL}' AND ${CARD_KEPT_SQL}))
+  ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR (rail = '${PACK_RAIL}' AND ${CARD_KEPT_SQL}) OR rail = '${WALLET_PACK_RAIL}')
   GROUP BY rail, network, wire, asset, recent`);
 // The token amounts of the external sales paid in a non-dollar token
 // (CASHCAT), summed in BigInt: an 18-decimal amount does not fit a SQL sum.
