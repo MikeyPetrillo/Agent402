@@ -4,9 +4,11 @@
 //   - SELLER_ADS off: with a running ad in the store, every search surface, page
 //     and document is the bytes of a server that has none, and every route is
 //     the ordinary not-found;
-//   - on: order, proof, checkout, a signed webhook delivered twice, one labeled
-//     ad after unchanged results on every surface, the counted link, the private
-//     page, the operator's list, pause and refund, all through the real routes.
+//   - on: order, proof, checkout, a signed webhook delivered twice, the paid ad
+//     waiting to be read (shown on no surface) until the operator approves it,
+//     then one labeled ad after unchanged results on every surface, the counted
+//     link, the private page, the operator's list, pause and refund, and a
+//     second paid ad declined with its whole price back, all through the real routes.
 //
 //   node scripts/test-seller-ads-serve.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -124,8 +126,23 @@ try {
   const hook = (id, type, object) => { const payload = JSON.stringify({ id, object: "event", type, data: { object } }); return s.post("/api/stripe/webhook", payload, { "stripe-signature": Stripe.webhooks.generateTestHeaderString({ payload, secret: WH }) }); };
   const hooks = await Promise.all([hook("evt_1", "checkout.session.completed", stripe.sessions.get("cs_test_1")), hook("evt_2", "checkout.session.completed", stripe.sessions.get("cs_test_1"))]);
   let rep = JSON.parse((await s.get("/__operator/seller-ads.json", op)).body);
-  ok(hooks.every((h) => h.status === 200) && rep.ads.length === 1 && rep.ads[0].status === "active" && rep.paid === 1 && stripe.refunds.length === 0, "two deliveries of the payment start one ad and refund nothing");
-  ok(!JSON.stringify(rep).includes(o.key.split(".")[1]) && (await s.get("/__operator/seller-ads.json")).status === 404 && (await s.post("/__operator/seller-ads/refund", { id: o.id })).status === 404, "the operator's list hides the private token, and its routes are not found without the operator's");
+  ok(hooks.every((h) => h.status === 200) && rep.ads.length === 1 && rep.ads[0].status === "waiting" && rep.waiting === 1 && rep.paid === 1 && !rep.ads[0].startsAt && stripe.refunds.length === 0, "two deliveries of the payment make one paid ad that waits to be read, and refund nothing");
+  ok(!JSON.stringify(rep).includes(o.key.split(".")[1]) && (await s.get("/__operator/seller-ads.json")).status === 404 && (await s.post("/__operator/seller-ads/refund", { id: o.id })).status === 404 && (await s.post("/__operator/seller-ads/approve", { id: o.id })).status === 404 && (await s.post("/__operator/seller-ads/decline", { id: o.id, reason: "other" })).status === 404, "the operator's list hides the private token, and its routes are not found without the operator's");
+
+  // Paid and not read yet: shown on no surface, its link leads nowhere, and its private page says what happens next.
+  {
+    const w = await s.all(), ws = JSON.parse((await s.post("/api/seller-ads/status", { key: o.key })).body);
+    ok(w.find === plain.find && w.findPost === plain.findPost && w.search === plain.search && w.markdown === plain.markdown && w.mcpFind === plain.mcpFind && w.mcpSearch === plain.mcpSearch && !/parcel-quotes/.test(w.page), "waiting to be read: every search surface is the bytes of a server with no ad");
+    ok((await s.get(`/sponsored/go/${o.id}`)).status === 404 && ws.status === "waiting" && Date.parse(ws.waiting.readBy) - Date.parse(ws.waiting.since) === 3 * 86_400_000 && !("startsAt" in ws) && !("shown" in ws), "waiting: its link is not found, and the private page names the moment an unread ad is refunded");
+    const offer = JSON.parse((await s.get("/api/seller-ads")).body), orderPage = (await s.get("/sell/ads")).body, script = (await s.get("/js/seller-ads.js")).body;
+    ok(offer.starts?.refundedInFullIfNotReadWithinDays === 3 && /once we have read the ad/.test(offer.starts.when) && offer.board.taken === 1 && /When it starts\./.test(orderPage) && /normally within one business day/.test(orderPage) && /It starts once we have read it/.test(script) && /When your ad starts\./.test((await s.get("/advertising-terms")).body), "the offer, the order page, the private page's script and the advertising terms say an ad is read before it starts; the waiting ad holds its place");
+    ok((await s.post("/__operator/seller-ads/pause", { id: o.id, paused: true }, op)).status === 409 && (await s.post("/__operator/seller-ads/refund", { id: o.id }, op)).status === 409 && (await s.post("/__operator/seller-ads/approve", { id: "ad_nope" }, op)).status === 400 && (await s.post("/__operator/seller-ads/approve", { id: "ad_ffffffffffff" }, op)).status === 404 && stripe.refunds.length === 0, "a waiting ad is not paused or part refunded; approve asks for a real id");
+    const ap = await s.post("/__operator/seller-ads/approve", { id: o.id }, op), a = JSON.parse(ap.body);
+    ok(ap.status === 200 && a.ok === true && a.status === "active" && Date.parse(a.endsAt) - Date.parse(a.startsAt) === 7 * 86_400_000 && Date.parse(a.startsAt) >= Date.parse(ws.waiting.since) && /no-store/.test(ap.headers.get("cache-control")), "the operator approves it: it starts then, for 7 days from the approval");
+    ok((await s.post("/__operator/seller-ads/approve", { id: o.id }, op)).status === 409 && (await s.post("/__operator/seller-ads/decline", { id: o.id, reason: "other" }, op)).status === 409 && stripe.refunds.length === 0, "a running ad is not approved again, and not declined");
+    rep = JSON.parse((await s.get("/__operator/seller-ads.json", op)).body);
+    ok(rep.ads[0].status === "active" && rep.waiting === 0 && rep.readFirst === true, "the operator's list reads it running");
+  }
 
   const on = await s.all(), find = JSON.parse(on.find), row = find.sponsored?.[0];
   ok(find.sponsored?.length === 1 && row.label === "Ad" && row.sponsor.domain === "api.parcel-quotes.test" && Object.keys(find).indexOf("sponsored") > Object.keys(find).indexOf("results"), "/api/find: one labeled ad after the results");
@@ -154,6 +171,23 @@ try {
   const r = await s.post("/__operator/seller-ads/refund", { id: o.id }, op);
   ok(r.status === 200 && JSON.parse(r.body).refundUsd === PRICE / 100 && stripe.refunds.length === 1 && stripe.refunds[0].payment_intent === "pi_stub_1" && (await s.find()).body === plain.find, "refund: the ad ends, its unused days go back to the card");
   ok((await hook("evt_3", "checkout.session.completed", stripe.sessions.get("cs_test_1"))).status === 200 && stripe.refunds.length === 1, "the payment delivered again after the end changes nothing");
+
+  // A second paid ad, read and declined: it never shows, and its whole price goes back.
+  {
+    const made2 = await s.post("/api/seller-ads", order), o2 = JSON.parse(made2.body);
+    writeFileSync(SITE, JSON.stringify({ txt: { "api.parcel-quotes.test": [o2.proof.record] } }));
+    const c2 = await s.post("/api/seller-ads/checkout", { key: o2.key });
+    Object.assign(stripe.sessions.get("cs_test_2") || {}, { payment_status: "paid", amount_total: PRICE, payment_intent: "pi_stub_2", customer_details: { address: { country: "US", postal_code: "27601" } } });
+    const paid2 = await hook("evt_4", "checkout.session.completed", stripe.sessions.get("cs_test_2"));
+    ok(made2.status === 201 && c2.status === 200 && paid2.status === 200 && JSON.parse((await s.post("/api/seller-ads/status", { key: o2.key })).body).status === "waiting" && (await s.find()).body === plain.find, `a second order is paid and waits (${made2.status} ${c2.status} ${c2.body.slice(0, 120)})`);
+    const bad = async (b) => (await s.post("/__operator/seller-ads/decline", { id: o2.id, ...b }, op)).status;
+    ok((await bad({})) === 400 && (await bad({ reason: "because" })) === 400 && (await bad({ reason: "toString" })) === 400 && (await bad({ reason: "words", note: 7 })) === 400 && (await bad({ reason: "words", note: "See https://other.test for more." })) === 400 && (await bad({ reason: "words", note: "<b>No</b>" })) === 400 && (await bad({ reason: "words", note: "x".repeat(241) })) === 400 && stripe.refunds.length === 1, "decline asks for a reason it knows, and a note that is one plain sentence; nothing is refunded on a refused call");
+    const d = await s.post("/__operator/seller-ads/decline", { id: o2.id, reason: "words", note: "The text names a service the address does not offer." }, op), dj = JSON.parse(d.body);
+    ok(d.status === 200 && dj.status === "refused" && dj.refundUsd === PRICE / 100 && dj.refunds.length === 1 && dj.refunds[0].state === "done" && stripe.refunds.length === 2 && stripe.refunds[1].payment_intent === "pi_stub_2" && stripe.refunds[1].amount === PRICE, "the operator declines it: the whole price goes back to its card");
+    const st2 = JSON.parse((await s.post("/api/seller-ads/status", { key: o2.key })).body);
+    ok(st2.status === "refused" && st2.reason === "declined" && st2.declined.why === "words" && st2.declined.note === "The text names a service the address does not offer." && st2.refunds[0].usd === PRICE / 100 && !("startsAt" in st2) && (await s.find()).body === plain.find && (await s.get(`/sponsored/go/${o2.id}`)).status === 404, "its private page says why, and it was never shown");
+    ok((await s.post("/__operator/seller-ads/decline", { id: o2.id, reason: "words" }, op)).status === 409 && (await s.post("/__operator/seller-ads/approve", { id: o2.id }, op)).status === 409 && stripe.refunds.length === 2, "declined once: no second refund, and no start after");
+  }
 } finally { await srv.stop(); stub.close(); rmSync(TMP, { recursive: true, force: true }); }
 
 console.log(`\ntest-seller-ads-serve: ${pass} passed, ${fail} failed`);

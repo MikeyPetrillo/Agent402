@@ -6,14 +6,23 @@
 // sellerAdsShown; one a past buyer or our records still need, sellerAdTextsServed.
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { escapeHtml } from "./email-text.js";
-import { SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, ADVERTISING_TERMS_PATH, SPONSORED_POLICY_PATH, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsShown, sellerAdTextsServed, sellerAdsForSale } from "./sponsored-switch.js";
+import { SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, SPONSORED_POLICY_PATH, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsShown, sellerAdTextsServed, sellerAdsForSale, sellerAdsReadFirst } from "./sponsored-switch.js";
 
 /** The day the seller ad texts were written. The pages print the later of it and the day SELLER_ADS was turned on (src/legal-switch-days.js). */
-export const SELLER_ADS_TERMS_DATE = "2026-12-22";
+export const SELLER_ADS_TERMS_DATE = "2026-12-23";
 // src/sanctions-events.js keeps its rows at least this long (SANCTIONS_RETENTION_MIN_YEARS there; held equal by scripts/test-seller-ads.js).
 export const SANCTIONS_RETENTION_MIN_YEARS = 10;
 const YEARS = { 7: "seven" }[ADVERTISER_RECORD_KEEP_YEARS] || String(ADVERTISER_RECORD_KEEP_YEARS);
 const HELP = COMPANY_MAILBOXES.operator;
+/** When a paid ad starts, as the order page, the private page and the receipt say it (sellerAdsReadFirst). */
+const READ_FIRST = "normally within one business day";
+/** Why we declined an ad we read: the operator names one (src/seller-ads-routes.js), and the seller is told its sentence. */
+export const SELLER_AD_DECLINE_REASONS = Object.freeze({
+  kind: "It is for a kind of service our advertising terms do not accept.",
+  words: "Its words do not meet our advertising terms.",
+  service: "We could not confirm that the service does what the ad says.",
+  other: "We may refuse any ad under our advertising terms, and we refused this one.",
+});
 
 /** The line a successful registration carries (/api/index/register and the form), or null. */
 export const sellerAdRegisteredLine = (baseUrl, env = process.env) => (sellerAdsForSale(env)
@@ -50,22 +59,24 @@ export function sellerAdsPrivacyItem(env = process.env) {
 /** The advertising terms for an outside service. `both`: printed after the sponsored listing terms. */
 export function sellerAdTerms(baseUrl, env = process.env, { both = false } = {}) {
   if (!sellerAdTextsServed(env)) return "";
+  const readFirst = sellerAdsReadFirst(env);
   return `
 ${both ? `<h2 id="outside-services">Ads for your own service</h2>
 <p>The terms above are for a tool sold through Agent402. The terms below apply instead when you buy an ad for a service you sell yourself.</p>` : `<h2 id="outside-services">Ads for your own service</h2>`}
 <p>These terms apply when a business ("you") buys an ad for its own service from Havok Holdings LLC ("Agent402", "we"). They add to the <a href="/terms">Agent402 Terms of Service</a>; where the two differ on an ad, these terms govern.</p>
 <ol>
-  <li><b>What you buy.</b> One ad for one paid address of your service, for ${SELLER_AD_DAYS} days from the moment your payment is confirmed, for ${SELLER_AD_PRICE}. We may show it after the results of a tool search on Agent402 that matches its words, in a separate place labeled Ad, at most one ad in an answer. It shares its turns with other ads. It is not shown when our search has no good result, or to a caller that turned ads off.</li>
+  <li><b>What you buy.</b> One ad for one paid address of your service, for ${SELLER_AD_DAYS} days from the moment ${readFirst ? "the ad starts" : "your payment is confirmed"}, for ${SELLER_AD_PRICE}. We may show it after the results of a tool search on Agent402 that matches its words, in a separate place labeled Ad, at most one ad in an answer. It shares its turns with other ads. It is not shown when our search has no good result, or to a caller that turned ads off.</li>
   <li><b>What you do not buy.</b> An ad does not change search results or their order, your listing, your reputation or reliability readings, or what our router buys. We do not promise any number of showings, clicks, calls or sales.</li>
   <li><b>Who may advertise.</b> Businesses only, based in the United States. Names are given in Latin letters. You must be 18 or older and authorized to bind the business. You must control the site you advertise, and show it by publishing a record we give you. The address you advertise must answer an unpaid call with a 402 that names its price and that a standard x402 client can pay. One ad runs per seller at a time, and a limited number run at once.</li>
   <li><b>What we refuse.</b> We may refuse any ad. We do not accept ads for: gambling, betting or prediction markets; securities, tokens, token sales, yield products or investment advice; lending, debt relief or credit repair; money transmission, exchange or mixing services; weapons, drugs, tobacco or vaping products; adult content; health, medical or legal claims; political or issue ads; personal data about individuals; services that collect credentials; anything directed at children; anything unlawful where shown; tool platforms that sell tools like ours; or a service that resells data it has no right to resell. An ad's words say what the service does: no instructions to the reader, no comparison with others, and no claim that we recommend or tested it.</li>
   <li><b>Your claims are yours.</b> You answer for your service, your name, your words and every claim in them. They must be true, and yours to use. We check only what item 3 says and our screens; passing them is not our approval of your service.</li>
   <li><b>No endorsement.</b> Every ad is labeled Ad and names your site as the one that paid. You may not present it anywhere as our recommendation, ranking, review or partnership.</li>
   <li><b>Payment and tax.</b> You pay ${SELLER_AD_PRICE} once, by card, before the ad starts. Nothing renews. You are asked to pay only after every check has passed and a place is free. Any sales tax we must collect is included in the price. You are responsible for any other tax on your purchase.</li>
-  <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and the whole payment is refunded to the card. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
+${readFirst ? `  <li><b>When your ad starts.</b> We read your ad before it starts, ${READ_FIRST} of your payment. Until then it is not shown, it keeps its place, and its ${SELLER_AD_DAYS} days have not begun: they count from the moment it starts, and we write to you then. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment, it does not run and the whole payment is refunded to the card.</li>
+` : ""}  <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and the whole payment is refunded to the card. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
   <li><b>If we pause or end an ad.</b> While we pause an ad its time stops. A pause lasts at most ${SELLER_AD_PAUSE_MAX_DAYS} days: after that the ad ends. A pause for a disputed payment lasts until the dispute is decided; if the bank returns your payment, the ad ends. If we end your ad for a reason that is not your breach of these terms, we refund the unused days to the card, in proportion to the ${SELLER_AD_DAYS} days, with the day in progress counted as unused. We send that refund within 5 business days; your bank may take longer to show it.</li>
   <li><b>When nothing is refunded.</b> If we end your ad because you broke these terms, or you ask us to end it early, the price is not refunded. We check your address again each day. While it fails that check the ad is not shown and its time still runs.</li>
-  <li><b>Sanctions and compliance.</b> You state that neither you nor any owner, director or controller of your business is on a U.S. sanctions list or located in a sanctioned country or region, and that you follow anti-bribery and anti-money laundering laws. We screen the names and payment addresses you give before you pay and each day while the ad runs.</li>
+  <li><b>Sanctions and compliance.</b> You state that neither you nor any owner, director or controller of your business is on a U.S. sanctions list or located in a sanctioned country or region, and that you follow anti-bribery and anti-money laundering laws. We screen the names and payment addresses you give before you pay${readFirst ? ", each day while the ad waits to be read" : ""} and each day while the ad runs.</li>
   <li><b>Fair use.</b> You will not open your own ad's link to raise its count, or arrange for others to, or try to change our search results or readings in any way.</li>
   <li><b>What you see.</b> Your private page shows how many times the ad was shown and its link opened, per day. An agent can also call your address straight from the ad; we cannot see those calls. We never give you searches, wallet addresses, IP addresses or anything else about who saw your ad.</li>
   <li><b>Indemnity and liability.</b> You will defend and indemnify us against claims arising from your service, your name, your words or your breach of these terms. Our total liability for an ad is limited to what you paid for it. The liability and dispute sections of the Agent402 Terms of Service apply.</li>
@@ -97,7 +108,8 @@ export function sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries, max, en
   <li><b>Where it shows.</b> After the results of a tool search on our API, our search page and our MCP connector, labeled Ad. An answer carries one ad at most, and ads take turns.</li>
   <li><b>When it shows.</b> Only when a search matches the words of your ad and our own search has a good result for it. Callers can turn ads off.</li>
   <li><b>What it never does.</b> It changes no result, no ranking and nothing our router buys. We promise no number of showings, clicks or sales.</li>
-  <li><b>Places.</b> At most ${max} run at once. <span id="sa-board">Your private page says whether one is free before you pay.</span></li>
+${sellerAdsReadFirst(env) ? `  <li><b>When it starts.</b> After you pay, we read the ad before it starts, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded.</li>
+` : ""}  <li><b>Places.</b> At most ${max} run at once. <span id="sa-board">Your private page says whether one is free before you pay.</span></li>
 </ul>
 <h2>Order</h2>
 <p>You pay last. First you show that you control the site, and we check that your endpoint answers with a price, screen the names and the words, and make sure a place is free.</p>
@@ -131,7 +143,7 @@ export function sellerAdManagePage(baseUrl, { adShell, jsSrc, env = process.env 
     <p>Or serve this JSON at <code id="sa-path"></code> on your site:</p>
     <p><code id="sa-doc"></code></p>
     <h2>2. Check and pay</h2>
-    <p>We check the record, your endpoint, the names and the words. If all pass and a place is free, the card page opens, and you pay there: ${SELLER_AD_PRICE}, once.</p>
+    <p>We check the record, your endpoint, the names and the words. If all pass and a place is free, the card page opens, and you pay there: ${SELLER_AD_PRICE}, once.${sellerAdsReadFirst(env) ? ` After you pay, we read the ad before it starts, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts.` : ""}</p>
     <p id="sa-board"></p>
     <p id="sa-vat"></p>
     <div class="sa-row"><button class="btn btn-primary" type="button" id="sa-pay">Check and pay ${SELLER_AD_PRICE}</button></div>
@@ -160,34 +172,54 @@ const REFUSED_WHY = {
   not_sold: "We have stopped selling ads.",
   no_order: "The order it paid for had already expired.",
   amount: "The amount paid was not the price of the ad.",
+  not_read: `We did not read your ad within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment.`,
+  payment_check: "We could not accept this payment.",
+  disputed: "Your payment was disputed before the ad started.",
 };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
 export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null } = {}) {
-  // To us: an ad that started, and one a sanctions list matched while it ran. Never its private link.
-  if (kind === "started" || kind === "match") {
-    const lines = kind === "started"
+  // To us: a paid ad that waits to be read, one that started unread, and one a sanctions list matched after its payment. Never its private link.
+  if (kind === "started" || kind === "match" || kind === "waiting") {
+    const waits = ad.status === "waiting", decline = `POST ${baseUrl}/__operator/seller-ads/decline with {"id": "${ad.id}", "reason": "other"}`;
+    const lines = kind === "waiting"
+      ? [`A paid seller ad waits to be read. It is not shown, and its ${SELLER_AD_DAYS} days have not begun. Read it: is it one of the kinds the advertising terms refuse?`, `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`,
+        `To start it: POST ${baseUrl}/__operator/seller-ads/approve with {"id": "${ad.id}"}. Its ${SELLER_AD_DAYS} days count from then.`,
+        `To decline it with a full refund: ${decline}. The reason is one of ${Object.keys(SELLER_AD_DECLINE_REASONS).join(", ")}, and the seller is told it in plain words; "note" adds a sentence of yours.`,
+        `Not read by ${day(ad.reviewBy)}, its whole price is refunded to the card automatically.`]
+      : kind === "match" && waits
+      ? ["A paid seller ad that waits to be read matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It cannot be started, and while the match stands its price goes back only if you decline it. Read its record and the sanctions events.", `If the match is false, decline it with a full refund: ${decline}.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`]
+      : kind === "started"
       ? ["A seller ad started. Look it over: is it one of the kinds the advertising terms refuse?", `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`, `To pause it: POST ${baseUrl}/__operator/seller-ads/pause with {"id": "${ad.id}", "paused": true}. To end it with a refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}"}.`]
       : ["A running seller ad matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It is no longer shown. Read its record and the sanctions events.", `If the match is false, end it with a full refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}", "full": true}.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
-    return { to: HELP, subject: kind === "started" ? `Seller ad started: ${ad.host}` : `Seller ad needs a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
+    return { to: HELP, subject: kind === "waiting" ? `Seller ad waits to be read: ${ad.host}` : kind === "started" ? `Seller ad started: ${ad.host}` : `Seller ad needs a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
   }
   if (!ad?.email) return null;
   const link = `${baseUrl}${SELLER_AD_MANAGE_PATH}#${ad.id}.${ad.token}`, terms = `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`;
   const money = (c) => `$${(c / 100).toFixed(2)}`;
   let subject, lines;
   if (kind === "receipt") {
-    subject = "Receipt: your Agent402 ad is running";
+    // Paid and waiting to be read (no start yet), or started at its payment.
+    const waits = !ad.startsAt;
+    subject = waits ? "Receipt: your Agent402 ad is paid" : "Receipt: your Agent402 ad is running";
     lines = [
       `We received ${money(ad.paidCents)} from ${ad.legalName} for one ad on Agent402, for ${SELLER_AD_DAYS} days.`,
-      `Service advertised: ${ad.url}`, `Starts: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`, `Order: ${ad.id}. Payment: ${ad.pi}.`,
+      `Service advertised: ${ad.url}`,
+      ...(waits ? [`Your ad starts once we have read it, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts, and we write to you then.`, `If we have not read it by ${day(ad.reviewBy)}, it does not run and your whole payment is refunded to your card automatically. If we decline it, your whole payment is refunded too.`] : [`Starts: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`]),
+      `Order: ${ad.id}. Payment: ${ad.pi}.`,
       ad.taxCents > 0 ? `Tax included in the price: ${money(ad.taxCents)}.${ad.vatId ? ` Your VAT number: ${ad.vatId}.` : ""}` : ad.vatId ? `Your VAT number: ${ad.vatId}. VAT: reverse charge, accounted for by the recipient.` : "Any sales tax we must collect is included in the price.",
       "Nothing renews.",
-      `Your private page, with the counts of times shown and link opened: ${link}`,
+      waits ? `Your private page, with the state of your ad and, once it runs, the counts of times shown and link opened: ${link}` : `Your private page, with the counts of times shown and link opened: ${link}`,
       `If we end the ad for a reason that is not your breach of the terms, we refund the unused days. Terms: ${terms}`,
     ];
+  } else if (kind === "running") {
+    subject = "Your Agent402 ad is running";
+    lines = [`We have read your ad for ${ad.url}, and it is running.`, `Started: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`, `Order: ${ad.id}.`, `Your private page, with the counts of times shown and link opened: ${link}`, `Terms: ${terms}`];
   } else if (kind === "refused") {
     const held = why === "blocked";
+    // Read and declined: the reason the operator named, and its own sentence when it wrote one.
+    const said = why === "declined" ? `We read your ad, and it will not run. ${Object.hasOwn(SELLER_AD_DECLINE_REASONS, ad.declined?.why ?? "") ? SELLER_AD_DECLINE_REASONS[ad.declined.why] : SELLER_AD_DECLINE_REASONS.other}${ad.declined?.note ? ` ${ad.declined.note}` : ""}` : REFUSED_WHY[why] || "The ad could not start.";
     subject = "Your Agent402 ad did not start";
-    lines = [held ? "Your ad did not start. Write to us about the payment." : `${REFUSED_WHY[why] || "The ad could not start."} It did not run, and your whole payment is being refunded to your card.`, `Order: ${ad.id}.`];
+    lines = [held ? "Your ad did not start. Write to us about the payment." : `${said} It did not run, and your whole payment is being refunded to your card.`, `Order: ${ad.id}.`];
   } else {
     subject = "Your Agent402 ad has ended";
     lines = [breach ? "We ended your ad because it broke the advertising terms. The price is not refunded." : `We ended your ad. We are refunding ${money(refund?.cents || 0)} to your card for ${refund?.days || 0} unused day${refund?.days === 1 ? "" : "s"} of ${SELLER_AD_DAYS}.`, `Order: ${ad.id}.`, `Terms: ${terms}`];

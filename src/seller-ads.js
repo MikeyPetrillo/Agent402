@@ -19,9 +19,13 @@
 // MONEY. `checkout` runs every check again (evaluate), holds a place on the
 // board (SELLER_ADS_MAX; mayHold: free hosts and one address hold few) and only then opens a card checkout that expires with
 // the hold. `claim` decides a paid session once, in one store update: the ad
-// starts, or the payment is refunded in full (no place left after the hold
+// is kept, or the payment is refunded in full (no place left after the hold
 // ended, a second payment for one ad, a card billed in another country, ads no
-// longer sold). A card billed in a country under a blocking program is held
+// longer sold). A kept ad waits (status "waiting") until we have read it
+// (sellerAdsReadFirst; SELLER_ADS_REVIEW=off starts it at its payment): it is
+// shown nowhere, holds its place, and its days begin when `approve` starts it.
+// `decline`, or SELLER_AD_REVIEW_MAX_DAYS with no reading, turns it away with
+// its whole price. A card billed in a country under a blocking program is held
 // and recorded, as a credits purchase is (src/credits.js). An ad we end for a
 // reason that is not the seller's breach has its unused days refunded, the
 // day in progress counted as unused. A refund is written down before it is
@@ -45,7 +49,7 @@ import { NOT_CHARGED } from "./not-charged.js";
 import { usdFigure } from "./price-usd.js";
 import { createWithConsent } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields } from "./checkout-tax.js";
-import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsShown, sellerAdsForSale, sellerAdsMax, noteSellerAdRecords } from "./sponsored-switch.js";
+import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsReadFirst, sellerAdsShown, sellerAdsForSale, sellerAdsMax, noteSellerAdRecords } from "./sponsored-switch.js";
 import { adEnvelope, adWordsOf, adMatches, parseAdOrder, newProofRecord, ownsSite, checkEndpoint, nameListed, OWNER_PROOF_PATH, AD_PROOF_FIELD } from "./seller-ads-rules.js";
 
 const DAY_MS = 86_400_000;
@@ -85,7 +89,10 @@ export function unusedRefund(ad, now) {
 const heldNow = (ad, now) => ad.status === "draft" && ms(ad.heldUntil) > now;
 const disputed = (ad) => ad.status === "paused" && ad.pausedBy === "dispute";
 // An ad whose payment is disputed is shown to nobody and may never return: it takes no place.
-const onBoard = (ad, now) => ad.status === "active" ? ms(ad.endsAt) > now : (ad.status === "paused" && !disputed(ad)) || heldNow(ad, now);
+// A paid ad that waits to be read keeps its place, so the board is never sold past its size.
+const onBoard = (ad, now) => ad.status === "active" ? ms(ad.endsAt) > now : ad.status === "waiting" || (ad.status === "paused" && !disputed(ad)) || heldNow(ad, now);
+/** When a waiting ad's wait ends (ms): the moment its receipt named, else SELLER_AD_REVIEW_MAX_DAYS after its payment. */
+const waitEnds = (ad) => { const by = ms(ad.reviewBy); return Number.isFinite(by) ? by : ms(ad.waitingSince ?? ad.paidAt) + SELLER_AD_REVIEW_MAX_DAYS * DAY_MS; };
 const sellerBusy = (ad, now) => onBoard(ad, now) || disputed(ad);
 /** Places one client address may hold with unpaid checkouts at once. */
 export const HOLDS_PER_CLIENT = 2;
@@ -251,6 +258,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       const hold = mayHold(a, ads, t, sellerAdsMax(env), client);
       endCheckout(a);
       a.check = check; a.checkoutUntil = iso(t + HOLD_MS);
+      a.readFirst = sellerAdsReadFirst(env); // what this checkout tells the seller is what its payment gets
       a.holds = [...(a.holds || []).filter((h) => t - ms(h) < DAY_MS), ...(hold ? [iso(t)] : [])];
       if (hold) { a.heldUntil = a.checkoutUntil; if (client) a.client = client; }
       return a;
@@ -284,7 +292,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     tax_id_collection: { enabled: false },
     ...(customer ? { customer, customer_update: { address: "auto" } } : { customer_email: ad.email, customer_creation: creates }),
     line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: SELLER_AD_CENTS, ...lineTaxFields(), product_data: { name: `Agent402 ad, ${SELLER_AD_DAYS} days`, description: `For ${ad.host}`, tax_code: SELLER_AD_TAX_CODE } } }],
-    custom_text: { submit: { message: `Your ad runs for ${SELLER_AD_DAYS} days from payment, under the advertising terms (${baseUrl}/advertising-terms). We promise no number of showings, clicks or sales. If we end it for a reason that is not your breach, the unused days are refunded. A card billed outside the country you gave is refunded and the ad does not run.` } },
+    custom_text: { submit: { message: `${ad.readFirst ? `Your ad starts once we have read it, normally within one business day of your payment, and runs for ${SELLER_AD_DAYS} days from then, under the advertising terms (${baseUrl}/advertising-terms). If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded.` : `Your ad runs for ${SELLER_AD_DAYS} days from payment, under the advertising terms (${baseUrl}/advertising-terms).`} We promise no number of showings, clicks or sales. If we end it for a reason that is not your breach, the unused days are refunded. A card billed outside the country you gave is refunded and the ad does not run.` } },
     metadata: { seller_ad: ad.id },
     payment_intent_data: { description: `Agent402 ad, ${SELLER_AD_DAYS} days`, metadata: { seller_ad: ad.id } },
     success_url: `${baseUrl}${SELLER_AD_MANAGE_PATH}?paid=1`,
@@ -318,25 +326,30 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           : billed !== a.country ? "country"
           : Object.values(others).some((x) => x.seller === a.seller && sellerBusy(x, t)) ? "seller_running"
           : !heldNow(a, t) && boardOf(others, t, sellerAdsMax(env)).full ? "no_place" : null;
-        a.sessions[sessionId] = { pi, cents, at: iso(t), outcome: why || "started" };
+        // Read first or started at once: what its checkout said, else the switch now (a checkout opened by an earlier release).
+        const waits = !why && (typeof a.readFirst === "boolean" ? a.readFirst : sellerAdsReadFirst(env));
+        a.sessions[sessionId] = { pi, cents, at: iso(t), outcome: why || (waits ? "waiting" : "started") };
         if (why) {
           if (why !== "blocked" && cents > 0) a.refunds.push({ key: `s${Object.keys(a.sessions).length}`, pi, cents, why, state: "due", at: iso(t), attempts: 0 });
           if (a.status === "draft") { a.status = "refused"; a.endedAt = iso(t); a.reason = why; }
         } else {
-          a.status = "active"; a.paidAt = iso(t); a.startsAt = iso(t); a.endsAt = iso(t + SELLER_AD_DAYS * DAY_MS); a.pi = pi; a.paidCents = cents; a.taxCents = Math.max(0, Number(s.total_details?.amount_tax) || 0);
+          a.paidAt = iso(t); a.pi = pi; a.paidCents = cents; a.taxCents = Math.max(0, Number(s.total_details?.amount_tax) || 0);
           a.billing = { country: billed, postalCode: String(s.customer_details?.address?.postal_code || "").slice(0, 16) || null };
+          // Waiting: shown nowhere, its days not begun. `approve` starts it; `reviewBy` is the moment its receipt names.
+          if (waits) { a.status = "waiting"; a.waitingSince = iso(t); a.reviewBy = iso(t + SELLER_AD_REVIEW_MAX_DAYS * DAY_MS); }
+          else { a.status = "active"; a.startsAt = iso(t); a.endsAt = iso(t + SELLER_AD_DAYS * DAY_MS); }
         }
-        endCheckout(a); delete a.holds;
+        endCheckout(a); delete a.holds; delete a.readFirst;
         return a;
       });
     } catch (e) { throw Object.assign(e, { retryEvent: true }); }
     if (!first || !ad) { await refresh(); const a = at(cache.ads, id); return { status: a?.status || "unknown", id }; }
     const outcome = ad.sessions[sessionId].outcome;
-    log(`[seller-ads] ${id}: payment ${outcome === "started" ? "taken, the ad runs" : `not kept (${outcome})`}`);
-    if (outcome === "started") {
+    log(`[seller-ads] ${id}: payment ${outcome === "started" ? "taken, the ad runs" : outcome === "waiting" ? "taken, the ad waits to be read" : `not kept (${outcome})`}`);
+    if (outcome === "started" || outcome === "waiting") {
       try { await recordSale({ priceUsd: cents / 100, tx: pi, billing: s.customer_details?.address || null, email: ad.email }); } catch { /* accounting never stops an ad */ }
       await mail("receipt", ad).catch(() => false);
-      return { status: "active", id };
+      return { status: ad.status, id };
     }
     if (outcome === "blocked") {
       const row = await Promise.resolve().then(() => recordSanctions({ kind: "blocked-payment", rail: "stripe", country: billed, amount: (cents / 100).toFixed(2), amountUsd: cents / 100, route: "seller ad", via: "seller-ad-claim", paymentRef: pi || sessionId, detail: `seller ad ${id}: held as blocked property, not refunded, no ad ran` })).catch(() => null);
@@ -407,6 +420,41 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     delete a.remainingMs; delete a.pausedBy; delete a.pausedAt; delete a.pausedBefore;
     return a;
   };
+  // A paid ad that never started is turned away: with `refund`, its whole price goes back.
+  const drop = (a, t, reason, { refund = false } = {}) => {
+    if (refund && a.paidCents > 0) a.refunds.push({ key: `e${a.refunds.length + 1}`, pi: a.pi, cents: a.paidCents, why: reason, state: "due", at: iso(t), attempts: 0 });
+    a.status = "refused"; a.endedAt = iso(t); a.reason = reason;
+    return a;
+  };
+  /** We have read a waiting ad and it may run: it starts now, and its days count from now. */
+  async function approve(id) {
+    const ad = await update((ads) => {
+      const a = need(ads, id), t = now();
+      if (a.status !== "waiting") throw err(409, "that ad does not wait to be read");
+      if (!(t < waitEnds(a))) throw err(409, "that ad's wait has ended; its whole price is being refunded");
+      if (sellerAdsMode(env) === "off") throw err(409, "ads are switched off on this server, so this ad cannot start; decline it, or its whole price is refunded when its wait ends");
+      // A match stays on the ad until a person turns it away: it is never started over one.
+      if (a.check?.listed === true) throw err(409, "one of our screens matched this ad; read its record and the sanctions events, then decline it");
+      a.status = "active"; a.readAt = iso(t); a.startsAt = iso(t); a.endsAt = iso(t + SELLER_AD_DAYS * DAY_MS);
+      return a;
+    });
+    await mail("running", ad).catch(() => false);
+    return ad;
+  }
+  /** Turn a waiting ad away with its whole price, by the existing refund path, and tell its seller why. */
+  async function turnAway(id, reason, mark = () => {}) {
+    const ad = await update((ads) => {
+      const a = need(ads, id), t = now();
+      if (a.status !== "waiting") throw err(409, "that ad does not wait to be read");
+      mark(a);
+      return drop(a, t, reason, { refund: true });
+    });
+    await sendRefunds(id);
+    await mail("refused", ad, { why: reason }).catch(() => false);
+    return { ad: at(cache.ads, id) || ad, refund: { cents: ad.paidCents } };
+  }
+  /** We have read a waiting ad and it will not run. `why`: a reason the copy names; `note`: a plain sentence of the operator's for the seller. */
+  const decline = (id, { why = "other", note = null } = {}) => turnAway(id, "declined", (a) => { a.declined = { why, ...(note ? { note } : {}) }; });
   const pauseOn = (a, t, by) => { a.remainingMs = remainingMs(a, t); a.status = "paused"; a.pausedAt = iso(t); a.pausedBy = by; return a; };
   const resumeOn = (a, t) => { a.endsAt = iso(t + remainingMs(a, t)); a.status = "active"; delete a.remainingMs; delete a.pausedAt; delete a.pausedBy; return a; };
   /** Pause a running ad (its time stops) or let it run on. */
@@ -422,7 +470,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const ad = await update((ads) => {
       waits = false;
       const a = need(ads, id), t = now();
-      if (a.status !== "active" && a.status !== "paused") throw err(409, "that ad is not running");
+      // A waiting ad that broke the terms is turned away with nothing refunded; any other end of one is `decline`.
+      if (a.status === "waiting" && breach) { refund = null; return drop(a, t, "breach"); }
+      if (a.status !== "active" && a.status !== "paused") throw err(409, a.status === "waiting" ? "that ad has not started; approve or decline it" : "that ad is not running");
       // Nothing is sent beside a dispute: an ad ended for no breach keeps what it is owed, sent only if the dispute is won.
       if (disputed(a)) { const owed = breach ? null : full ? { cents: a.paidCents, days: SELLER_AD_DAYS } : unusedRefund(a, t); close(a, t, { reason: breach ? "breach" : "ended_by_us" }); if (owed?.cents > 0) { a.refundIfWon = owed; waits = true; } return a; }
       refund = breach ? null : full ? { cents: a.paidCents, days: SELLER_AD_DAYS } : unusedRefund(a, t);
@@ -443,14 +493,17 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (!dispute && reversal?.fullyRefunded !== true) return false; // a part refund is our own
     await update((ads) => {
       const a = need(ads, ad.id), t = now();
-      if (a.status !== "active" && a.status !== "paused") return SKIP_UPDATE;
+      if (a.status !== "active" && a.status !== "paused" && a.status !== "waiting") return SKIP_UPDATE;
       // Stripe can send a dispute's close before its start: one already decided pauses nothing.
       if (dispute && reversal?.disputeId && (a.closedDisputes || []).includes(reversal.disputeId)) return SKIP_UPDATE;
+      // A waiting ad whose payment is disputed or returned does not start. Nothing is sent beside a dispute: its price goes back only if the dispute is won.
+      if (a.status === "waiting") { drop(a, t, dispute ? "disputed" : "refunded_in_full"); if (dispute && a.paidCents > 0) a.refundIfWon = { cents: a.paidCents }; return a; }
       // A pause of ours (the operator's, the switch's) stands under the dispute's and comes back if it is won.
       if (dispute && a.status === "paused") { if (a.pausedBy !== "dispute") { a.pausedBefore = a.pausedBy; a.pausedBy = "dispute"; } return a; }
       return dispute ? pauseOn(a, t, "dispute") : close(a, t, { reason: "refunded_in_full" });
     });
-    log(`[seller-ads] ${ad.id}: its payment was ${dispute ? "disputed; the ad is paused" : "refunded in full; the ad is ended"}`);
+    const waited = ad.status === "waiting";
+    log(`[seller-ads] ${ad.id}: its payment was ${dispute ? `disputed; the ad ${waited ? "does not start" : "is paused"}` : `refunded in full; the ad ${waited ? "does not start" : "is ended"}`}`);
     return true;
   }
   /** A dispute closed: won, the ad runs on; lost, it ends (the bank returned the money). */
@@ -469,13 +522,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         return a;
       }
       // Its start has not arrived (or never will): a lost one still ends a running ad.
-      if (!disputed(a)) return !early ? SKIP_UPDATE : !won && (a.status === "active" || a.status === "paused") ? close(a, t, { reason: "dispute_lost" }) : a;
+      if (!disputed(a)) return !early ? SKIP_UPDATE : !won && (a.status === "active" || a.status === "paused") ? close(a, t, { reason: "dispute_lost" }) : !won && a.status === "waiting" ? drop(a, t, "dispute_lost") : a;
       if (!won) return close(a, t, { reason: "dispute_lost" });
       if (!a.pausedBefore) return resumeOn(a, t);
       a.pausedBy = a.pausedBefore; a.pausedAt = iso(t); delete a.pausedBefore;
       return a;
     });
-    if (refund) { await sendRefunds(ad.id); await mail("ended", after, { refund, breach: false }).catch(() => false); }
+    // An ad that never started is told so, with its whole price; one that ran, the amount for its unused days.
+    if (refund) { await sendRefunds(ad.id); await (after.startsAt ? mail("ended", after, { refund, breach: false }) : mail("refused", after, { why: after.reason })).catch(() => false); }
     return true;
   }
 
@@ -483,11 +537,12 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   async function fraudWarning(pi) {
     const ad = await byPayment(pi);
     if (!ad) return false;
-    if (ad.status === "active" || (ad.status === "paused" && ad.pausedBy !== "dispute")) await end(ad.id, { full: true });
+    if (ad.status === "waiting") await turnAway(ad.id, "payment_check");
+    else if (ad.status === "active" || (ad.status === "paused" && ad.pausedBy !== "dispute")) await end(ad.id, { full: true });
     return true;
   }
 
-  /** The minute job: ends, holds, the switch, paused ads past their limit, refunds due, re-checks, deletions. */
+  /** The minute job: ends, holds, the switch, paused ads past their limit, waiting ads nobody read in time, refunds due, re-checks, deletions. */
   async function tick() {
     await refresh();
     const t = now(), off = sellerAdsMode(env) === "off", mails = [];
@@ -497,7 +552,10 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (a.status === "active" && ms(a.endsAt) <= t) { close(a, t, { reason: "finished" }); a.endedAt = a.endsAt; }
         else if (a.status === "active" && off) pauseOn(a, t, "switch");
         else if (a.status === "paused" && a.pausedBy === "switch" && !off) resumeOn(a, t);
-        else if (a.status === "paused" && a.pausedBy !== "dispute" && t - ms(a.pausedAt) >= SELLER_AD_PAUSE_MAX_DAYS * DAY_MS) { const refund = unusedRefund(a, t); close(a, t, { reason: "ended_by_us", refund }); out.push([a, refund]); }
+        else if (a.status === "paused" && a.pausedBy !== "dispute" && t - ms(a.pausedAt) >= SELLER_AD_PAUSE_MAX_DAYS * DAY_MS) { const refund = unusedRefund(a, t); close(a, t, { reason: "ended_by_us", refund }); out.push(["ended", a, { refund, breach: false }]); }
+        // Not read inside the time its receipt named: it does not start, and its whole price goes back.
+        // One a list matched waits for a person instead: nothing is returned on a match without one.
+        else if (a.status === "waiting" && a.check?.listed !== true && !(t < waitEnds(a))) { drop(a, t, "not_read", { refund: true }); out.push(["refused", a, { why: "not_read" }]); }
         if (a.status === "draft" && a.checkoutUntil && !(ms(a.checkoutUntil) > t)) endCheckout(a);
         const open = a.refunds?.some((r) => r.state !== "done" && r.state !== "owed");
         const ended = ms(a.endedAt);
@@ -513,26 +571,27 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     plan(trial, []);
     if (JSON.stringify(trial) !== before) await update((ads) => { mails.length = 0; plan(ads, mails); return true; });
     for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => ["due", "pending", "failed"].includes(r.state))) await sendRefunds(a.id);
-    for (const [a, refund] of mails) await mail("ended", a, { refund, breach: false }).catch(() => false);
-    // To us: each ad that started, and each a list matched while it ran. Tried every pass until the mail is taken.
-    for (const a of Object.values(cache.ads)) for (const [kind, due] of [["started", Boolean(a.paidAt) && !a.toldStarted], ["match", a.check?.listed === true && Boolean(a.paidAt) && !a.toldMatch]]) {
+    for (const [kind, a, extra] of mails) await mail(kind, a, extra).catch(() => false);
+    // To us: each paid ad that waits to be read, each that started unread (SELLER_ADS_REVIEW=off), and each a list matched after its payment. Tried every pass until the mail is taken.
+    for (const a of Object.values(cache.ads)) for (const [kind, due, told] of [["waiting", a.status === "waiting" && !a.toldWaiting, "toldWaiting"], ["started", Boolean(a.paidAt) && !a.waitingSince && !a.toldStarted, "toldStarted"], ["match", a.check?.listed === true && Boolean(a.paidAt) && !a.toldMatch, "toldMatch"]]) {
       if (!due || !(await mail(kind, a).catch(() => false))) continue;
-      await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; x[kind === "started" ? "toldStarted" : "toldMatch"] = iso(t); return x; });
+      await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; x[told] = iso(t); return x; });
     }
+    // The daily screens: of a running ad, and of a paid one that waits to be read.
     if (!off) for (const a of Object.values(cache.ads)) {
-      if (a.status !== "active" || t - ms(a.check?.tried || a.check?.at) < (a.check?.ok ? RECHECK_OK_MS : RECHECK_FAILED_MS)) continue;
+      if ((a.status !== "active" && a.status !== "waiting") || t - ms(a.check?.tried || a.check?.at) < (a.check?.ok ? RECHECK_OK_MS : RECHECK_FAILED_MS)) continue;
       // One server takes the re-check: the others read it as tried.
-      const mine = await update((ads) => { const x = at(ads, a.id); if (!x || x.status !== "active" || x.check?.tried !== a.check?.tried) return SKIP_UPDATE; x.check = { ...x.check, tried: iso(t) }; return true; });
+      const mine = await update((ads) => { const x = at(ads, a.id); if (!x || x.status !== a.status || x.check?.tried !== a.check?.tried) return SKIP_UPDATE; x.check = { ...x.check, tried: iso(t) }; return true; });
       if (!mine) continue;
       const v = await evaluate(a, { owner: false }).catch(() => null);
       if (!v || (v.retry && !v.listed && v.failures.every((f) => f.check === "screening"))) continue; // our own list was away: no verdict on the seller
-      await update((ads) => { const x = at(ads, a.id); if (!x || x.status !== "active") return SKIP_UPDATE; const held = x.check?.listed === true; x.check = { at: iso(t), tried: iso(t), ok: v.ok && !held, priceUsd: v.endpoint.priceUsd ?? x.check?.priceUsd ?? null, networks: v.endpoint.networks ?? x.check?.networks ?? [], ...(v.ok && !held ? {} : { failed: v.ok ? ["screening"] : v.failures.map((f) => f.check) }), ...(v.listed || held ? { listed: true } : {}) }; return x; });
+      await update((ads) => { const x = at(ads, a.id); if (!x || (x.status !== "active" && x.status !== "waiting")) return SKIP_UPDATE; const held = x.check?.listed === true; x.check = { at: iso(t), tried: iso(t), ok: v.ok && !held, priceUsd: v.endpoint.priceUsd ?? x.check?.priceUsd ?? null, networks: v.endpoint.networks ?? x.check?.networks ?? [], ...(v.ok && !held ? {} : { failed: v.ok ? ["screening"] : v.failures.map((f) => f.check) }), ...(v.listed || held ? { listed: true } : {}) }; return x; });
       // A match stays on the ad until a person ends it: a seller that changes what matched does not bring it back.
       // A match found while the ad runs is a record for a person's review, once.
       if (v.listed && a.check?.listed !== true) {
-        await Promise.resolve().then(() => recordSanctions({ kind: "seller-ad-match", rail: "stripe", country: a.country, route: "seller ad", via: "seller-ad-daily", paymentRef: a.pi || a.id, detail: `seller ad ${a.id} for ${a.host}, ${a.legalName}: a name or payee matches the list; no longer shown` })).catch(() => null);
+        await Promise.resolve().then(() => recordSanctions({ kind: "seller-ad-match", rail: "stripe", country: a.country, route: "seller ad", via: "seller-ad-daily", paymentRef: a.pi || a.id, detail: `seller ad ${a.id} for ${a.host}, ${a.legalName}: a name or payee matches the list; ${a.status === "waiting" ? "paid and not started" : "no longer shown"}` })).catch(() => null);
       }
-      if (!v.ok) log(`[seller-ads] ${a.id}: not shown, its daily check failed (${v.failures.map((f) => f.check).join(", ")})`);
+      if (!v.ok) log(`[seller-ads] ${a.id}: ${a.status === "waiting" ? "waiting, and" : "not shown,"} its daily check failed (${v.failures.map((f) => f.check).join(", ")})`);
     }
   }
 
@@ -594,7 +653,10 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record } }, board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(ad.vatId ? { vatChecked: Boolean(ad.vatVerifiedAt) } : {}) } : {}),
       ...(ad.startsAt ? { startsAt: ad.startsAt, endsAt: ad.status === "paused" ? null : ad.status === "ended" ? ad.endedAt : ad.endsAt, shown: n.shown, opened: n.opened, countsComplete: n.shared, days: n.days } : {}),
       ...(ad.status === "active" ? { showing: ad.check?.ok === true, ...(ad.check?.listed === true ? { inReview: true } : {}) } : {}),
+      // Paid and not started: it starts once we have read it, or its whole price goes back at `readBy`.
+      ...(ad.status === "waiting" ? { waiting: { since: ad.waitingSince ?? ad.paidAt, readBy: ad.check?.listed !== true && Number.isFinite(waitEnds(ad)) ? iso(waitEnds(ad)) : null, days: SELLER_AD_DAYS }, ...(ad.check?.listed === true ? { inReview: true } : {}) } : {}),
       ...(ad.reason ? { reason: ad.reason } : {}),
+      ...(ad.declined ? { declined: ad.declined } : {}),
       ...(ad.refunds?.length ? { refunds: refundsOf(ad) } : {}),
     };
   }
@@ -605,10 +667,10 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const rows = Object.values(cache.ads).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const ads = [];
     for (const { token: _t, checkoutUrl: _u, client: _c, ...a } of rows) ads.push({ ...a, ...(a.startsAt ? { counts: await counts.read(a.id) } : {}), ...(a.status === "active" || a.status === "paused" ? { refundIfEndedNow: unusedRefund(a, t) } : {}) });
-    return { mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, ads };
+    return { mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, readFirst: sellerAdsReadFirst(env), ads };
   }
   const board = () => boardOf(cache.ads, now(), sellerAdsMax(env));
-  return { create, checkout, claim, status, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board };
+  return { create, checkout, claim, status, approve, decline, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board };
 }
 
 /** The disclosure sentence of a seller ad; the connector's adds one for the agent. */
