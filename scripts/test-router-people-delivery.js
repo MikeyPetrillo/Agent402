@@ -858,5 +858,21 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(scanPersonData({ contact: ["Jane Doe", "CEO", T], employee: ["Raj Patel", "CTO", T] })?.pattern === "person_role_row", "one array a person, under person keys, is read as records");
   for (const [k, b] of Object.entries({ cities: { city: ["\u6771\u4eac", "\u5927\u962a"], title: ["CEO", "CTO"], phone: [T, T] }, prices: { name: ["a", "b"], price: [1, 2] } })) ok(scanPersonData(b) === null, `control: columns that name no person (${k})`);
 }
+{
+  // The readings a scan keeps for repeated keys are capped. Each key here comes twice in a row, so the map is
+  // full before the last rows, and their keys (met twice too) are read past the cap: each is read as it is alone.
+  const filler = Array.from({ length: 6000 }, (_, i) => ({ [`field_${i >> 1}_x`]: i }));
+  const T = "+1 415 555 0199";
+  for (const [k, row] of Object.entries({
+    "a lead record": { name: "Jane Doe", title: "CEO", phone: T },
+    "a name in a script with no capitals": { name: "\u674e\u5c0f\u660e", title: "CEO", phone: T },
+    "a name field": { contact_name: "Jane Doe" },
+    "a business's own line": { office_mobile: T },
+  })) {
+    const alone = JSON.stringify(scanPersonData([row, row])), past = JSON.stringify(scanPersonData([...filler, row, row]));
+    ok(past === alone && (alone === "null") === (k === "a business's own line"), `past the cap, ${k} is read as it is alone (${past})`);
+  }
+  ok(scanPersonData(filler) === null, "control: the rows that fill the map name no person");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
