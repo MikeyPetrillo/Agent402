@@ -397,6 +397,10 @@ ok((await acct.sessionEmail(s3.sid)) === null, "signing out ends the session");
 const app = express();
 app.use(express.json());
 const pageOf = (name) => (...a) => `<html>${name}:${a.join("|")}</html>`;
+// A request the CDN carried, as the server's resolver marks it
+// (src/cdn-client-ip.js req.viaCdn): a test request says so with this header.
+const VIA_CDN = (req, _res, next) => { if (req.headers["x-test-via-cdn"] === "1") req.viaCdn = true; next(); };
+app.use(VIA_CDN);
 mountCreditsAccount(app, { express, account: acct, credits: cr, baseUrl: "https://agent402.tools", salesOn: () => /^on$/.test(process.env.CREDITS_SALES || ""), clientIp: (req) => req.ip,
   page: { account: pageOf("account"), verify: pageOf("verify"), notice: pageOf("notice"), noticeOff: pageOf("noticeOff") }, writeLimiter: createLimiter("t-w", { perMin: 1000, perHour: 1000 }),
   packs: () => Object.entries(CREDIT_PACKS).map(([id, p]) => ({ id, usd: p.cents / 100 })), capUsd: () => 100,
@@ -462,6 +466,23 @@ const overJ = await over.json();
 ok(over.status === 400 && overJ.roomUsd === 81.5 && /\$81\.50/.test(overJ.error), `an over-cap top-up is refused before payment with the room left (${overJ.error})`);
 const topR = await (await req("/credits/account/top-up", { method: "POST", body: { key: K.keyId, pack: "credits-20" }, headers: { ...C, ...SAME } })).json();
 ok(/^https:\/\/checkout\.stripe\.com\//.test(topR.url), "a top-up that fits opens checkout");
+{
+  // The stablecoin method at a top-up (CREDITS_CRYPTO on): not offered when
+  // the CDN places the visitor in New York (src/credits-crypto-region.js);
+  // the checkout still opens, with the card. The same headers from a client
+  // the CDN did not carry, another state, and no region at all change nothing.
+  const had = process.env.CREDITS_CRYPTO;
+  process.env.CREDITS_CRYPTO = "on";
+  const top = async (headers = {}) => { const n = creates.length; const r = await req("/credits/account/top-up", { method: "POST", body: { key: K.keyId, pack: "credits-20" }, headers: { ...C, ...SAME, ...headers } }); const j = await r.json(); return { status: r.status, url: j.url, made: creates.length === n + 1 ? creates.at(-1) : null }; };
+  const NY = { "cf-ipcountry": "US", "cf-region-code": "NY" };
+  const ny = await top({ "x-test-via-cdn": "1", ...NY }), spoofed = await top(NY), nc = await top({ "x-test-via-cdn": "1", "cf-ipcountry": "US", "cf-region-code": "NC" }), unknown = await top({ "x-test-via-cdn": "1", "cf-ipcountry": "US" }), none = await top();
+  ok(ny.status === 200 && /^https:\/\/checkout\.stripe\.com\//.test(ny.url) && ny.made?.excluded_payment_method_types.includes("crypto"), `a top-up started from New York opens checkout without the stablecoin method (${ny.status}, ${ny.made?.excluded_payment_method_types})`);
+  ok([spoofed, nc, unknown, none].every((x) => x.status === 200 && x.made && !x.made.excluded_payment_method_types.includes("crypto")), "controls: the same headers on a request the CDN did not carry, another state, a country with no region and no location at all are offered the method as before");
+  const { excluded_payment_method_types: _a, ...nyRest } = ny.made;
+  const { excluded_payment_method_types: _b, ...ncRest } = nc.made;
+  ok(JSON.stringify(nyRest) === JSON.stringify(ncRest), "the New York checkout differs in the method list alone");
+  if (had === undefined) delete process.env.CREDITS_CRYPTO; else process.env.CREDITS_CRYPTO = had;
+}
 {
   // Signed in as one person, naming a balance another person holds: no checkout is made, for a pack the same request may buy for its own balance.
   const before = creates.length;
@@ -537,6 +558,7 @@ server.close();
   ok(new URL(a2.signInLink("s@x.com", null, "ask402")).search.includes("t=") && !/utm_|ask402/.test(a2.signInLink("s@x.com", null, "ask402")), "the emailed link shows no source in its address");
   const app2 = express();
   app2.use(express.json());
+  app2.use(VIA_CDN);
   mountCreditsAccount(app2, { express, account: a2, credits: stubCredits, baseUrl: "https://agent402.tools", salesOn: () => true, clientIp: (r) => r.ip, page: { account: pageOf("account"), verify: pageOf("verify"), notice: pageOf("notice"), noticeOff: pageOf("noticeOff") }, writeLimiter: createLimiter("t-w-src", { perMin: 1000, perHour: 1000 }), packs: () => Object.entries(CREDIT_PACKS).map(([id, p]) => ({ id, usd: p.cents / 100 })), capUsd: () => 100 });
   const s2 = await new Promise((r) => { const x = app2.listen(0, "127.0.0.1", () => r(x)); });
   const B2 = `http://127.0.0.1:${s2.address().port}`;
@@ -562,6 +584,14 @@ server.close();
   const none = await signInVia("src3@x.com", null);
   await call("/credits/account/buy", { pack: "credits-5" }, { cookie: none.cookie });
   ok(seen.at(-1)?.email === "src3@x.com" && seen.at(-1).source == null, "control: a sign-in with no source books none");
+  // A purchase started from New York asks for a checkout without the
+  // stablecoin method (noCrypto); from anywhere else, or unplaced, it does not.
+  {
+    const NY = { "cf-ipcountry": "US", "cf-region-code": "NY" };
+    const flagOf = async (headers) => { const n = seen.length; const r = await call("/credits/account/buy", { pack: "credits-5" }, { cookie: none.cookie, ...headers }); return seen.length === n + 1 && r.status === 200 ? seen.at(-1).noCrypto : `no checkout (${r.status})`; };
+    ok((await flagOf({ "x-test-via-cdn": "1", ...NY })) === true, "a purchase started from New York passes noCrypto to the checkout, and the checkout is made");
+    ok((await flagOf(NY)) === false && (await flagOf({ "x-test-via-cdn": "1", "cf-ipcountry": "US", "cf-region-code": "NC" })) === false && (await flagOf({ "x-test-via-cdn": "1", "cf-ipcountry": "US" })) === false && (await flagOf({})) === false, "controls: unproven New York headers, another state, no region and no location pass none");
+  }
   const acctJs = (await import("node:fs")).readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
   ok(acctJs.includes('post("/sign-in", signInBody(email))') && acctJs.includes("if (saleSource) b.source = saleSource;"), "the page sends its address's source with the sign-in request");
   await new Promise((r) => s2.close(r));

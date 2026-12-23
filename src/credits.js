@@ -101,6 +101,7 @@ import { STARTER_NO_CASH_SENTENCE, starterOutText } from "./credits-starter.js";
 /** A starter balance (src/credits-starter.js issueStarter): promotional credit, never paid for. */
 export const isStarterRec = (rec) => Boolean(rec && rec.starter && typeof rec.starter === "object");
 import { billingStateOf } from "./us-zip-state.js";
+import { cryptoWithheldFor } from "./credits-crypto-region.js";
 
 // A hold whose buyer left before the first byte is decided when the response
 // ends; one that nothing ends within this long is released (call-time read,
@@ -1081,7 +1082,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // `country`: the buyer's proven country (src/buyer-location.js); a buyer in
   // the US may also pick personal use (src/credits-sales.js personalUseOffered).
   // `noCrypto`: the checkout never offers the stablecoin method, whatever
-  // CREDITS_CRYPTO says (the directory connector's sign-in, src/mcp-oauth.js).
+  // CREDITS_CRYPTO says (the directory connector's sign-in, src/mcp-oauth.js;
+  // a visitor placed where it is withheld, src/credits-crypto-region.js).
   async function createCheckout(packKey, { email = null, ip = null, returnTo = null, revealDigest = null, source = null, country = null, noCrypto = false } = {}) {
     const from = cleanSaleSource(source);
     const personal = personalUseOffered(country);
@@ -2013,7 +2015,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // A top-up checkout for a balance the signed-in buyer holds. The cap is
   // checked here, before any payment: a pack the balance has no room for is
   // refused with the room left. Answers { url } or throws a buyer-safe 4xx.
-  async function createTopupCheckout(keyId, account, packKey, { ip = null, country = null } = {}) {
+  // `noCrypto`: the checkout never offers the stablecoin method, whatever
+  // CREDITS_CRYPTO says (the caller's read of where the visitor is,
+  // src/credits-crypto-region.js). The balance's own billing location on
+  // record is read here and withholds it the same way.
+  async function createTopupCheckout(keyId, account, packKey, { ip = null, country = null, noCrypto = false } = {}) {
     const p = Object.hasOwn(CREDIT_PACKS, String(packKey)) ? CREDIT_PACKS[packKey] : null;
     const bad = (msg, extra = {}) => Object.assign(new Error(msg), { statusCode: 400, buyerSafe: true, ...extra });
     if (!p) throw bad(`Unknown credit pack. Valid packs: ${Object.keys(sellablePacks()).join(", ")}`, { validPacks: Object.keys(sellablePacks()) });
@@ -2035,7 +2041,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       customer_email: rec.email,
       payment_method_options: guard.payment_method_options,
-      ...creditsCheckoutMethodFields(),
+      ...creditsCheckoutMethodFields({ noCrypto: noCrypto === true || cryptoWithheldFor({ billing: rec.billing }) }),
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { topup: true, personal, taxedAtSale: creditsPersonalAllOn() }) } }],
       ...saleTaxFields(),
       tax_id_collection: { enabled: true },

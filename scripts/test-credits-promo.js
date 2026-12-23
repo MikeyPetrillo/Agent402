@@ -37,10 +37,10 @@ const creates = [], refunds = [], sessions = {}, charges = {}, readFails = {}, p
 let refundFails = false;
 // A paid session: `total` is the session's amount_total, `charge` the latest
 // charge's payment method details (a card by default).
-const session = (id, { total = CENTS, promo = null, use = "business", country = "US", charge = null, free = false, email = `${id}@x.com`, meta = {} } = {}) => {
+const session = (id, { total = CENTS, promo = null, use = "business", country = "US", charge = null, free = false, email = `${id}@x.com`, meta = {}, billing = { state: "NY", postal_code: "10001" } } = {}) => {
   const pi = free ? null : `pi_${id}`;
   if (pi) charges[pi] = { amount: total, amount_refunded: 0, payment_method_details: charge || { type: "card", card: { fingerprint: `fp_${id}`, country: "US" } } };
-  sessions[id] = { id, mode: "payment", payment_status: free ? "no_payment_required" : "paid", amount_total: total, payment_intent: pi, customer: `cus_${id}`, ...(promo ? { discounts: [{ coupon: "co_1", promotion_code: promo }] } : {}), customer_details: { email, address: { country, state: "NY", postal_code: "10001" } }, custom_fields: [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }], metadata: { credits_pack: PACK, terms: "t", ...meta } };
+  sessions[id] = { id, mode: "payment", payment_status: free ? "no_payment_required" : "paid", amount_total: total, payment_intent: pi, customer: `cus_${id}`, ...(promo ? { discounts: [{ coupon: "co_1", promotion_code: promo }] } : {}), customer_details: { email, address: { country, ...billing } }, custom_fields: [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }], metadata: { credits_pack: PACK, terms: "t", ...meta } };
   return id;
 };
 const stripe = {
@@ -205,7 +205,7 @@ ok((await recOf(fullB.key)).balanceMicro === (CENTS * 3 / 4) * 10_000, "control:
 
 // ---- a top-up at a discount ---------------------------------------------------------
 promoSwitch(false);
-const base = await cr.claim(session("cs_base", { email: "tu@x.com", total: CENTS }));
+const base = await cr.claim(session("cs_base", { email: "tu@x.com", total: CENTS, billing: { state: "NC", postal_code: "27601" } }));
 await cr.createTopupCheckout(base.keyId, "tu@x.com", "credits-5", { ip: "203.0.113.2" });
 const tuOff = creates.pop();
 promoSwitch(true);
@@ -233,6 +233,43 @@ same(tuCrypto.excluded_payment_method_types, ["affirm", "afterpay_clearpay", "al
 }
 const { excluded_payment_method_types: _tuY, ...tuCryptoRest } = tuCrypto;
 same({ ...tuCryptoRest, allow_promotion_codes: undefined }, { ...tuOffRest, allow_promotion_codes: undefined }, "top-up checkout, crypto switch on: every other parameter is unchanged");
+// The stablecoin method is withheld where the balance's own billing location
+// on record is New York (its state, or the state its ZIP code is in), and
+// where the caller says so (the visitor's network location,
+// src/credits-crypto-region.js). The card and every other method stay, and
+// every other parameter is the one any top-up sends. Unknown billing withholds nothing.
+{
+  const PAY_LATER = ["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"];
+  const topupOf = async (keyId, email, opts = {}) => { await cr.createTopupCheckout(keyId, email, "credits-5", { ip: "203.0.113.2", ...opts }); return creates.pop(); };
+  const ny = await cr.claim(session("cs_base_ny", { email: "tuny@x.com", total: CENTS }));
+  const nyZip = await cr.claim(session("cs_base_nyzip", { email: "tunyzip@x.com", total: CENTS, billing: { postal_code: "11201" } }));
+  const noBilling = await cr.claim(session("cs_base_nob", { email: "tunob@x.com", total: CENTS, country: null, billing: {} }));
+  ok(ny.status === "minted" && nyZip.status === "minted" && noBilling.status === "minted", `the New York, ZIP-only and no-billing balances are issued (${ny.status}, ${nyZip.status}, ${noBilling.status})`);
+  ok((await recOf(ny.key)).billing?.state === "NY" && (await recOf(nyZip.key)).billing?.state === "NY" && (await recOf(base.key)).billing?.state === "NC" && !(await recOf(noBilling.key)).billing, "their records hold New York (given, and from the ZIP code alone), North Carolina, and no billing location");
+  process.env.CREDITS_CRYPTO = "on";
+  const a = await topupOf(ny.keyId, "tuny@x.com"), b = await topupOf(nyZip.keyId, "tunyzip@x.com"), c = await topupOf(noBilling.keyId, "tunob@x.com");
+  const d = await topupOf(base.keyId, "tu@x.com", { noCrypto: true }), e = await topupOf(base.keyId, "tu@x.com", { noCrypto: false });
+  delete process.env.CREDITS_CRYPTO;
+  same(a.excluded_payment_method_types, ["crypto", ...PAY_LATER], "top-up, crypto switch on, New York billing state on record: the stablecoin method is not offered");
+  same(b.excluded_payment_method_types, ["crypto", ...PAY_LATER], "top-up, crypto switch on, a New York ZIP code on record and no state: the stablecoin method is not offered");
+  same(c.excluded_payment_method_types, PAY_LATER, "control: a balance with no billing location on record is offered the stablecoin method as before");
+  same(d.excluded_payment_method_types, ["crypto", ...PAY_LATER], "top-up, crypto switch on, noCrypto passed (the visitor is placed in New York): the stablecoin method is not offered");
+  same(e.excluded_payment_method_types, PAY_LATER, "control: the same balance without it is offered the stablecoin method");
+  const { excluded_payment_method_types: _d, ...dRest } = d;
+  same({ ...dRest, allow_promotion_codes: undefined }, { ...tuCryptoRest, allow_promotion_codes: undefined }, "a withheld top-up differs from an offered one in the method list alone");
+  ok(a.mode === "payment" && a.line_items[0].price_data.unit_amount === CREDIT_PACKS["credits-5"].cents && !a.excluded_payment_method_types.includes("card") && !("payment_method_types" in a), "a withheld top-up is still a checkout for the same pack, and the card is not excluded");
+  // A new purchase: the caller's flag alone decides (no balance exists yet).
+  process.env.CREDITS_CRYPTO = "on";
+  await cr.createCheckout(PACK, { email: "nyb@x.com", ip: "203.0.113.1", noCrypto: true });
+  const buyNo = creates.pop();
+  await cr.createCheckout(PACK, { email: "nyb@x.com", ip: "203.0.113.1" });
+  const buyYes = creates.pop();
+  delete process.env.CREDITS_CRYPTO;
+  same(buyNo.excluded_payment_method_types, ["crypto", ...PAY_LATER], "pack checkout, crypto switch on, noCrypto passed: the stablecoin method is not offered");
+  const { excluded_payment_method_types: _n, ...buyNoRest } = buyNo;
+  const { excluded_payment_method_types: _y, ...buyYesRest } = buyYes;
+  same(buyNoRest, buyYesRest, "...and every other parameter is the one an offered checkout sends");
+}
 const T = CREDIT_PACKS["credits-5"].cents;
 sessions.cs_tu = { ...sessions[session("cs_tu", { email: "tu@x.com", total: T / 5, promo: "promo_TOPUP" })], metadata: { credits_pack: "credits-5", credits_topup: base.keyId, credits_account: "tu@x.com", terms: "t" } };
 const tu = await cr.claim("cs_tu");

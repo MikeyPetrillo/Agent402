@@ -49,6 +49,7 @@ import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
 import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref, creditsPayPhrase, REFUND_HELD_SENTENCE, STARTER_NO_CASH_SENTENCE, refundAwaitingApprovalSentence } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
+import { cryptoWithheldForRequest } from "./credits-crypto-region.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
@@ -755,7 +756,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const email = await who(req, res);
     if (!email) return;
     if (limited(req, res)) return;
-    try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req), country: saleLocationOf(req).buyerCountry })).url }); }
+    try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req), country: saleLocationOf(req).buyerCountry, noCrypto: cryptoWithheldForRequest(req) })).url }); }
     catch (e) {
       if (e?.buyerSafe) return retryAfterFromError(res, e).status(e.statusCode || 400).json({ error: String(e.message).slice(0, 300), ...(e.roomUsd != null ? { roomUsd: e.roomUsd, capUsd: e.capUsd } : {}) });
       log(`[credits-account] top-up checkout failed: ${String(e?.message || e).slice(0, 160)}`);
@@ -781,7 +782,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       // The source in the request (the page's own address), else the one the
       // sign-in carried: the emailed link opens the page with no tag.
       const source = cleanSaleSource(req.body?.source) || await account.sessionSource(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
-      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry, door: "account" });
+      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry, door: "account", noCrypto: cryptoWithheldForRequest(req) });
       res.setHeader("Set-Cookie", revealCookie(nonce));
       res.json({ url: co.url });
     }
