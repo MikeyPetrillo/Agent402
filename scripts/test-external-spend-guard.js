@@ -507,10 +507,127 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   ok(maySpend(P, 2, { chain: "base", now: t }).ok === true, "and can be switched off");
   delete process.env.SOR_WALLET_DAILY_GROSS_USD;
   delete process.env.SOR_WALLET_DAILY_PAID_BACK;
-  const server = serverSource();
-  const at = server.indexOf("spendPaidBack(req.__externalSpends"), before = server.slice(at - 700, at);
-  ok(at > 0 && /paidAndSettled\(req, res/.test(before) && /req\.creditsStarter !== true && !req\.stripeSettled/.test(before) && /!FREE_MODE && res\.statusCode === 200/.test(before), "the server clears on settle evidence only, never for a starter balance, a per-call card or a free call");
   __reset();
+}
+
+// A charge owed back to its buyer is not a payment kept: its spends stay
+// counted, and one cleared earlier counts again (spendOwedBack).
+{
+  const g = await import("../src/external-spend-guard.js");
+  const t = Date.now(), close = (x, y) => Math.abs(x - y) < 1e-9;
+  const buy = (usd, at = t) => g.reserveSpend(null, usd, { chain: "base", now: at }).handle;
+  process.env.SOR_WALLET_DAILY_PAID_BACK = "on";
+  __reset();
+  const a = buy(2), b = buy(1.5, t + 5), c = buy(0.5, t + 9);
+  for (const h of [a, b, c]) g.spendPaidBack([h], 5, t + 10);
+  ok(g.walletDailySpentUsd("base", t + 10) === 0 && close(g.walletDailyPaidOutUsd("base", t + 10), 4), "control: three covered purchases leave the ceiling");
+  ok(g.spendOwedBack([b]) === true && close(g.walletDailySpentUsd("base", t + 10), 1.5) && close(g.walletDailyPaidOutUsd("base", t + 10), 4), "a charge owed back puts its purchase under the ceiling again; what was paid out is unchanged");
+  ok(g.walletDailyStatus(t + 10).chains.base.calls === 3, "and every purchase is still counted once");
+  ok(g.spendOwedBack([b]) === false && close(g.walletDailySpentUsd("base", t + 10), 1.5), "owed back twice counts it once");
+  g.spendPaidBack([b], 5, t + 11);
+  ok(close(g.walletDailySpentUsd("base", t + 11), 1.5), "a purchase whose charge is owed back never leaves the ceiling again");
+  adjustSpend(b, 1);
+  ok(close(g.walletDailySpentUsd("base", t + 11), 1), "and is lowered like any counted purchase");
+  g.spendOwedBack([a, c]);
+  ok(close(g.walletDailySpentUsd("base", t + 11), 3.5) && close(g.walletDailyPaidOutUsd("base", t + 11), 3.5) && g.walletDailyStatus(t + 11).chains.base.calls === 3, "an hour's row emptied by owed charges is gone");
+  __reset();
+  {
+    const x = buy(2), y = buy(1.5, t + 5), z = buy(0.5, t + 9), DAY = 24 * 3600_000;
+    for (const h of [x, y, z]) g.spendPaidBack([h], 5, t + 10);
+    g.spendOwedBack([y]);
+    ok(close(g.walletDailySpentUsd("base", t + 5 + DAY - 1), 1.5) && g.walletDailySpentUsd("base", t + 5 + DAY) === 0, "it ages out at its own time, no earlier");
+  }
+  __reset();
+  const d = buy(2);
+  ok(g.spendOwedBack([d, null, {}, undefined]) === false && d.owedBack === true, "owed before it was cleared: nothing to put back, and it is marked");
+  g.spendPaidBack([d], 5, t);
+  ok(close(g.walletDailySpentUsd("base", t), 2), "so the outcome hook cannot clear it afterwards");
+  delete process.env.SOR_WALLET_DAILY_PAID_BACK;
+  __reset();
+  const e = buy(2);
+  ok(g.spendOwedBack([e]) === false && close(g.walletDailySpentUsd("base", t), 2), "switch off: an owed charge changes nothing");
+  __reset();
+}
+
+// The rule for a call's outcome (src/spend-paid-back.js), run as the server
+// wires it: the block is cut out of the settlement-outcome hook in
+// src/server.js and run here against the real guard and the real settle
+// evidence. Every case but the first control leaves the purchase counted.
+{
+  const g = await import("../src/external-spend-guard.js");
+  const rule = await import("../src/spend-paid-back.js");
+  const { paidAndSettled } = await import("../src/paid-quote-trust.js");
+  const { mppSettledMethod, lightningPaymentOf } = await import("../src/mpp-settled-method.js");
+  const server = serverSource();
+  const from = server.indexOf("// What an outside seller was paid for this call"), to = server.indexOf("// A router call's record for the operator's report", from);
+  const block = server.slice(from, to);
+  ok(from > 0 && to > from && block.length < 2500 && server.lastIndexOf("onSettleOutcome(req, res, (outcome) => {", from) > from - 2500, "the paid-back block sits in the settlement-outcome hook");
+  // Every name the block may read; a name it reads that is not here throws
+  // inside its own try, the purchase stays counted and the first control fails.
+  const names = ["req", "res", "outcome", "FREE_MODE", "settleReceipt", "def", "callSpendsPaidBack", "callIsOurs", "isOwnWallet", "payerFromPaymentResponse", "loopbackCallCut",
+    "mppSettledMethod", "lightningPaymentOf", "settledPriceUsd", "paidUsdOf", "decodeSettleReceipt", "paidAndSettled", "spendPaidBack"];
+  const hook = new Function(...names, block);
+  const receipt = Buffer.from(JSON.stringify({ success: true, network: "eip155:8453", transaction: "0xabc", payer: "0xbuyer" })).toString("base64");
+  const OURS = "0xours";
+  // One call: a $2 purchase on Base, the buyer's $2.50 payment settled by x402.
+  const run = ({ via = "finish", status = 200, free = false, cut = false, synthetic = false, payer = "0xbuyer", headers = {}, reqMore = {}, paid = 2.5, forgiven = false, allowance = false, noOutcome = false } = {}) => {
+    g.__reset();
+    const handle = g.reserveSpend(null, 2, { chain: "base" }).handle;
+    const all = { "payment-response": receipt, ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])) };
+    const res = { statusCode: status, getHeader: (k) => all[String(k).toLowerCase()] };
+    const req = { __externalSpends: [handle], ...reqMore };
+    const deps = {
+      req, res, outcome: noOutcome ? undefined : { via, forgiven, allowance }, FREE_MODE: free, settleReceipt: all["payment-response"], def: { slug: "route-execute", price: "$2.50" },
+      callSpendsPaidBack: rule.callSpendsPaidBack, callIsOurs: () => synthetic, isOwnWallet: (p) => p === OURS, payerFromPaymentResponse: () => payer, loopbackCallCut: () => cut,
+      mppSettledMethod, lightningPaymentOf, settledPriceUsd: () => paid, paidUsdOf: () => paid, decodeSettleReceipt: (h) => JSON.parse(Buffer.from(h, "base64").toString()), paidAndSettled, spendPaidBack: g.spendPaidBack,
+    };
+    hook(...names.map((n) => deps[n]));
+    return { counted: g.walletDailySpentUsd("base"), paidOut: g.walletDailyPaidOutUsd("base"), req, handle };
+  };
+  process.env.SOR_WALLET_DAILY_PAID_BACK = "on";
+  const kept = run();
+  ok(kept.counted === 0 && kept.paidOut === 2, `control: a settled 200 written in full clears the purchase (counted ${kept.counted}, paid out ${kept.paidOut})`);
+  const stays = (r, m) => ok(r.counted === 2 && r.paidOut === 2, `${m} (counted ${r.counted})`);
+  stays(run({ via: "undelivered" }), "a buyer gone before the first byte, charged and owed back, leaves the purchase counted");
+  stays(run({ via: "close" }), "an answer cut part way leaves it counted");
+  stays(run({ noOutcome: true }), "no outcome, no clearing");
+  stays(run({ forgiven: true }), "a forgiven hang-up leaves it counted");
+  stays(run({ allowance: true }), "a first-call allowance leaves it counted");
+  stays(run({ cut: true }), "a connector that stopped waiting for the answer leaves it counted");
+  stays(run({ reqMore: { __a402HangupDebt: { tx: "0xabc" } } }), "a charge already booked as owed leaves it counted");
+  stays(run({ synthetic: true }), "a call of our own (a signed probe) leaves it counted");
+  stays(run({ payer: OURS }), "a payment from one of our own wallets leaves it counted");
+  stays(run({ reqMore: { creditsSettled: true }, headers: { "payment-response": undefined } }), "a credits debit leaves it counted");
+  stays(run({ reqMore: { creditsSettled: true, creditsStarter: true }, headers: { "payment-response": undefined } }), "a starter balance leaves it counted");
+  stays(run({ reqMore: { stripeSettled: true }, headers: { "payment-response": undefined } }), "a card charged for the one call leaves it counted");
+  stays(run({ headers: { "X-Pow-Accepted": "true" } }), "a proof-of-work call leaves it counted");
+  stays(run({ headers: { "X-Trial-Accepted": "true" } }), "a trial call leaves it counted");
+  stays(run({ headers: { "X-Replayed-Answer": "1" } }), "a replayed answer leaves it counted");
+  stays(run({ status: 402 }), "a payment that did not settle leaves it counted");
+  stays(run({ status: 500 }), "a failed run leaves it counted");
+  stays(run({ free: true }), "FREE_MODE leaves it counted");
+  stays(run({ paid: 1.99 }), "a payment smaller than the purchase leaves it counted");
+  stays(run({ paid: NaN }), "no readable amount leaves it counted");
+  stays(run({ headers: { "payment-response": Buffer.from(JSON.stringify({ success: false })).toString("base64") } }), "a settle receipt that reports a failure leaves it counted");
+  {
+    const r = run({ reqMore: { tempoSettled: true }, headers: { "payment-response": undefined } });
+    ok(r.counted === 0 && r.paidOut === 2, "control: a settled Tempo payment clears it too");
+  }
+  // The connector stopped waiting AFTER the answer was written: the charge is
+  // booked as owed then, and the purchase cleared a moment ago counts again.
+  {
+    const r = run();
+    ok(r.counted === 0 && rule.owedBackSpends(r.req) === true && g.walletDailySpentUsd("base") === 2 && g.walletDailyPaidOutUsd("base") === 2, "a charge booked as owed after the answer puts the cleared purchase back");
+    ok(rule.owedBackSpends({}) === false && rule.owedBackSpends({ __externalSpends: [] }) === false && rule.owedBackSpends(null) === false, "a call that bought nothing has nothing to put back");
+  }
+  {
+    const at = server.indexOf("req.__a402HangupDebt = row;"), fn = server.lastIndexOf("function recordHangupDebt(", at), next = server.indexOf("owedBackSpends(req)", at);
+    ok(at > 0 && fn > 0 && at - fn < 12_000 && next > at && next - at < 800 && server.indexOf("recordRefundOwed(", at) > next && server.split("req.__a402HangupDebt = row;").length === 2, "the hang-up debt recorder puts the purchase back where it books the charge as owed");
+  }
+  delete process.env.SOR_WALLET_DAILY_PAID_BACK;
+  const off = run();
+  ok(off.counted === 2 && off.handle.paidBack === undefined, "switch off: the block clears nothing");
+  g.__reset();
 }
 
 // route-execute keys a non-EVM x402 buyer on the signer of its payload and

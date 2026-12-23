@@ -212,11 +212,12 @@ function releasePayerShared(pre) {
 // unbounded behaviour - the fee-bid lesson).
 //
 // PAID BACK. The ceiling is for money the service can lose, so a spend leaves
-// it once the buyer's own payment for that call has settled for at least as
-// much (spendPaidBack, called by src/server.js on settle evidence): on a chain,
-// or from a bought credits balance, which is paid for in advance under its own
-// daily purchase limit (src/credits-sales.js). A starter balance and a card
-// charged for the one call stay counted.
+// it once the buyer's own payment for that call has settled on a chain for at
+// least as much and the answer was written in full (spendPaidBack, called
+// through src/spend-paid-back.js, which holds the rule for a call's outcome).
+// A charge booked as owed back to its buyer is not a payment kept: its spends
+// stay counted, and one cleared earlier counts again (spendOwedBack). So do a
+// credits debit, a card charged for the one call and a call of our own.
 // A second ceiling bounds everything paid out in the day, paid back or not:
 // SOR_WALLET_DAILY_GROSS_USD (and _<CHAIN>), default PAID_OUT_MULTIPLIER times
 // the chain's own ceiling; `0` or `off` disables it.
@@ -687,14 +688,15 @@ export function walletDailyPaidOutUsd(chain, now = Date.now()) {
 /**
  * The buyer's payment for a call settled for `usd`: the spends of
  * that call it covers in full leave their chain's daily ceiling. A spend it
- * does not cover, or whose answer was withheld, stays. Call it on settle
- * evidence only, never on a handler's success.
+ * does not cover, whose answer was withheld, or whose call's charge is owed
+ * back (spendOwedBack) stays. Call it through src/spend-paid-back.js, which
+ * reads the call's final outcome; never on a handler's success.
  */
 export function spendPaidBack(handles, usd, now = Date.now()) {
   if (!paidBackOn()) return;
   let left = microOf(usd), changed = false;
   for (const handle of new Set(Array.isArray(handles) ? handles : [handles])) {
-    if (!handle?.chain || handle.withheld === true) continue;
+    if (!handle?.chain || handle.withheld === true || handle.owedBack === true) continue;
     const rows = chainLedger.get(handle.chain) || [];
     const row = rows.find((r) => r.id === handle.id && r.o === PROC && r.back !== true);
     if (!row || microOf(row.usd) > left) continue;
@@ -706,9 +708,44 @@ export function spendPaidBack(handles, usd, now = Date.now()) {
     if (sum) { sum.usd += row.usd; sum.n += 1; sum.at = Math.max(sum.at, row.at); }
     else kept.push({ id, usd: row.usd, at: row.at, o: PROC, back: true, n: 1 });
     chainLedger.set(handle.chain, kept);
+    // What spendOwedBack needs to count this spend again.
+    handle.paidBack = { fold: id, usd: row.usd, at: row.at };
     changed = true;
   }
   if (changed) persistChainLedgerSoon();
+}
+
+/**
+ * The buyer's charge for a call is owed back (booked in the refund ledger: an
+ * answer that never reached the buyer). Its spends are money no payment
+ * covers: none of them leaves a ceiling afterwards, and one that already left
+ * counts again, as its own row at its own time. Whatever the switch says,
+ * so a rule switched on later never reads an owed charge as kept.
+ */
+export function spendOwedBack(handles) {
+  let changed = false;
+  for (const handle of new Set(Array.isArray(handles) ? handles : [handles])) {
+    if (!handle || typeof handle !== "object") continue;
+    handle.owedBack = true;
+    const was = handle.paidBack;
+    if (!handle.chain || !was) continue;
+    delete handle.paidBack;
+    const rows = chainLedger.get(handle.chain) || [];
+    const sum = rows.find((r) => r.id === was.fold && r.o === PROC && r.back === true);
+    if (!sum) continue; // aged out of the day with its hour
+    // The hour's row keeps its time (the newest spend folded into it): what
+    // stays in it is counted as paid out no shorter than before.
+    sum.usd = Math.max(0, sum.usd - was.usd);
+    sum.n = Math.max(0, (sum.n || 1) - 1);
+    const kept = sum.n === 0 ? rows.filter((r) => r !== sum) : rows;
+    kept.push({ id: handle.id, usd: was.usd, at: was.at, o: PROC });
+    chainLedger.set(handle.chain, kept);
+    changed = true;
+  }
+  // Counted spend went up, as a booking raises it: stored at once, so another
+  // process's next decision reads it.
+  if (changed) { if (PG) void writeChainLedgerPg(); else writeChainFile(); }
+  return changed;
 }
 
 const keyOf = (payer) => {
