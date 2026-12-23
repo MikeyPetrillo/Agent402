@@ -58,6 +58,7 @@ import { usdFigure } from "./price-usd.js";
 import { createWithConsent } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields } from "./checkout-tax.js";
 import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsReadFirst, sellerAdsShown, sellerAdsForSale, sellerAdsMax, noteSellerAdRecords } from "./sponsored-switch.js";
+import { SELLER_AD_SCREEN_WAIT } from "./seller-ads-copy.js";
 import { adEnvelope, adWordsOf, adMatches, parseAdOrder, newProofRecord, ownsSite, checkEndpoint, nameListed, OWNER_PROOF_PATH, AD_PROOF_FIELD } from "./seller-ads-rules.js";
 
 const DAY_MS = 86_400_000;
@@ -309,7 +310,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     tax_id_collection: { enabled: false },
     ...(customer ? { customer, customer_update: { address: "auto" } } : { customer_email: ad.email, customer_creation: creates }),
     line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: SELLER_AD_CENTS, ...lineTaxFields(), product_data: { name: `Agent402 ad, ${SELLER_AD_DAYS} days`, description: `For ${ad.host}`, tax_code: SELLER_AD_TAX_CODE } } }],
-    custom_text: { submit: { message: `${ad.readFirst ? `Your ad starts once we have read it, normally within one business day of your payment, and runs for ${SELLER_AD_DAYS} days from then, under the advertising terms (${baseUrl}/advertising-terms). If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded.` : `Your ad runs for ${SELLER_AD_DAYS} days from payment, under the advertising terms (${baseUrl}/advertising-terms).`} We promise no number of showings, clicks or sales. If we end it for a reason that is not your breach, the unused days are refunded. A card billed outside the country you gave is refunded and the ad does not run.` } },
+    custom_text: { submit: { message: `${ad.readFirst ? `Your ad starts once we have read it, normally within one business day of your payment, and runs for ${SELLER_AD_DAYS} days from then, under the advertising terms (${baseUrl}/advertising-terms). If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded. ${SELLER_AD_SCREEN_WAIT}` : `Your ad runs for ${SELLER_AD_DAYS} days from payment, under the advertising terms (${baseUrl}/advertising-terms).`} We promise no number of showings, clicks or sales. If we end it for a reason that is not your breach, the unused days are refunded. A card billed outside the country you gave is refunded and the ad does not run.` } },
     metadata: { seller_ad: ad.id },
     payment_intent_data: { description: `Agent402 ad, ${SELLER_AD_DAYS} days`, metadata: { seller_ad: ad.id } },
     success_url: `${baseUrl}${SELLER_AD_MANAGE_PATH}?paid=1`,

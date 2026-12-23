@@ -842,5 +842,25 @@ const HOUR = 60 * MIN;
   const texts = [on, page(SALE), manage(SALE), w.calls[0][1].custom_text.submit.message, ...w.mails.map((m) => m.subject + m.text + m.html), ...w.notes.map((m) => m.subject + m.text)];
   ok(w.mails.length === 4 && w.notes.length === 1 && texts.every((t) => !/[\u2013\u2014]/.test(t)) && w.mails.every((m) => m.html.includes("<p>") && !m.html.includes("<script")), "no dash character in any of these texts, and each email has its HTML part");
 }
+// ---- The refund time's one exception is said wherever that time is promised ----
+{
+  const C = await import("../src/seller-ads-copy.js");
+  const SALE = { SELLER_ADS: "on", STRIPE_SECRET_KEY: "sk_test_stub", STRIPE_WEBHOOK_SECRET: "whsec_stub", EMAIL_FROM: "ads@agent402.test", RESEND_API_KEY: "re_stub" }, START_AT_ONCE = { ...SALE, SELLER_ADS_REVIEW: "off" };
+  const body = (_base, _path, _title, _desc, _h1, html) => html, page = (env) => C.sellerAdsOrderPage("https://agent402.test", { adShell: body, jsSrc: (f) => f, countries: ["US"], max: 5, env });
+  const SCREEN = "If one of our screens matches the ad, those 3 days do not apply while a person checks the match.";
+  const on = C.sellerAdTerms("https://agent402.test", SALE), off = C.sellerAdTerms("https://agent402.test", START_AT_ONCE);
+  ok(C.SELLER_AD_SCREEN_WAIT === SCREEN, "the sentence on an ad a screen matched names the 3 days and a person");
+  ok(on.includes("the whole payment is refunded to the card. If your payment is disputed before the ad starts, the ad waits and that time stops until the dispute is decided; if the bank returns your payment, the ad does not run. If one of our screens matches your ad before it starts, it does not start and the 3 days do not apply while a person checks the match: we write to you, and when the check is done the whole payment is refunded to the card, unless the law requires us to hold it.</li>") && !/screens matches/.test(off), "the advertising terms say the 3 days do not apply to an ad one of our screens matched, and not with the switch off");
+  ok(page(SALE).includes(`If we decline it, or have not read it within 3 days, your whole payment is refunded. ${SCREEN}</li>`) && !/screens matches/.test(page(START_AT_ONCE)), "the order page says it beside the 3 days");
+  // What the texts name is what the code does: the receipt and the card page of one order, then 31 days under a match.
+  const w = readRig(), a = await w.run(1), pi = (await w.get(a.id)).pi, said = w.calls.find((c) => c[0] === "create")[1].custom_text.submit.message, rc = w.mails[0];
+  ok(said.includes(`If we decline it, or have not read it within 3 days, your whole payment is refunded. ${SCREEN} We promise no number of showings`) && said.length <= 1200, "the card page says it before the payment, inside the card processor's length");
+  ok(rc.kind === "receipt" && rc.text.includes("If we decline it, your whole payment is refunded too. If one of our screens matches your ad before it starts, that time does not apply while a person checks the match, and we write to you."), "the receipt says it beside the moment it names");
+  w.names = [{ name: order(1).legalName.toUpperCase() }]; w.t += 25 * HOUR; await w.ads.tick(); await w.ads.tick(); w.t += 30 * DAY; await w.ads.tick(); await w.ads.tick();
+  const got = await w.get(a.id);
+  ok(got.status === "waiting" && Boolean(got.heldAt) && w.refunds.length === 0 && w.mails.filter((m) => m.kind === "checking").length === 1 && pi === got.pi, "and that is the case the clock leaves alone: 31 days after its payment a matched ad still waits for a person, and its seller was written to");
+  const x = readRig({ SELLER_ADS_REVIEW: "off" }), b = await x.run(1);
+  ok(!/screens/.test(x.calls.find((c) => c[0] === "create")[1].custom_text.submit.message + x.mails[0].text) && (await x.get(b.id)).status === "active", "an ad that starts at its payment is told nothing of it");
+}
 console.log(`\ntest-seller-ads: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

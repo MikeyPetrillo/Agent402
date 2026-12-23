@@ -19,6 +19,12 @@ const YEARS = { 7: "seven" }[ADVERTISER_RECORD_KEEP_YEARS] || String(ADVERTISER_
 const HELP = COMPANY_MAILBOXES.operator;
 /** When a paid ad starts, as the order page, the private page and the receipt say it (sellerAdsReadFirst). */
 const READ_FIRST = "normally within one business day";
+/**
+ * The one case the refund time does not cover, said wherever that time is promised before or at the payment (the
+ * order page, the card page, the offer at /api/seller-ads; the terms and the receipt say it in their own sentence):
+ * an ad one of our screens matched is never refunded by the clock, only by a person (src/seller-ads.js).
+ */
+export const SELLER_AD_SCREEN_WAIT = `If one of our screens matches the ad, those ${SELLER_AD_REVIEW_MAX_DAYS} days do not apply while a person checks the match.`;
 /** Why we declined an ad we read: the operator names one (src/seller-ads-routes.js), and the seller is told its sentence. */
 export const SELLER_AD_DECLINE_REASONS = Object.freeze({
   kind: "It is for a kind of service our advertising terms do not accept.",
@@ -75,7 +81,7 @@ ${both ? `<h2 id="outside-services">Ads for your own service</h2>
   <li><b>Your claims are yours.</b> You answer for your service, your name, your words and every claim in them. They must be true, and yours to use. We check only what item 3 says and our screens; passing them is not our approval of your service.</li>
   <li><b>No endorsement.</b> Every ad is labeled Ad and names your site as the one that paid. You may not present it anywhere as our recommendation, ranking, review or partnership.</li>
   <li><b>Payment and tax.</b> You pay ${SELLER_AD_PRICE} once, by card, before the ad starts. Nothing renews. You are asked to pay only after every check has passed and a place is free. Any sales tax we must collect is included in the price. You are responsible for any other tax on your purchase.</li>
-${readFirst ? `  <li><b>When your ad starts.</b> We read your ad before it starts, ${READ_FIRST} of your payment. Until then it is not shown, it keeps its place, and its ${SELLER_AD_DAYS} days have not begun: they count from the moment it starts, and we write to you then. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment, it does not run and the whole payment is refunded to the card. If your payment is disputed before the ad starts, the ad waits and that time stops until the dispute is decided; if the bank returns your payment, the ad does not run.</li>
+${readFirst ? `  <li><b>When your ad starts.</b> We read your ad before it starts, ${READ_FIRST} of your payment. Until then it is not shown, it keeps its place, and its ${SELLER_AD_DAYS} days have not begun: they count from the moment it starts, and we write to you then. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment, it does not run and the whole payment is refunded to the card. If your payment is disputed before the ad starts, the ad waits and that time stops until the dispute is decided; if the bank returns your payment, the ad does not run. If one of our screens matches your ad before it starts, it does not start and the ${SELLER_AD_REVIEW_MAX_DAYS} days do not apply while a person checks the match: we write to you, and when the check is done the whole payment is refunded to the card, unless the law requires us to hold it.</li>
 ` : ""}  <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and the whole payment is refunded to the card. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
   <li><b>If we pause or end an ad.</b> While we pause an ad its time stops. A pause lasts at most ${SELLER_AD_PAUSE_MAX_DAYS} days: after that the ad ends. A pause for a disputed payment lasts until the dispute is decided; if the bank returns your payment, the ad ends. If we end your ad for a reason that is not your breach of these terms, we refund the unused days to the card, in proportion to the ${SELLER_AD_DAYS} days, with the day in progress counted as unused. We send that refund within 5 business days; your bank may take longer to show it.</li>
   <li><b>When nothing is refunded.</b> If we end your ad because you broke these terms, or you ask us to end it early, the price is not refunded. We check your address again each day. While it fails that check the ad is not shown and its time still runs.</li>
@@ -111,7 +117,7 @@ export function sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries, max, en
   <li><b>Where it shows.</b> After the results of a tool search on our API, our search page and our MCP connector, labeled Ad. An answer carries one ad at most, and ads take turns.</li>
   <li><b>When it shows.</b> Only when a search matches the words of your ad and our own search has a good result for it. Callers can turn ads off.</li>
   <li><b>What it never does.</b> It changes no result, no ranking and nothing our router buys. We promise no number of showings, clicks or sales.</li>
-${sellerAdsReadFirst(env) ? `  <li><b>When it starts.</b> After you pay, we read the ad before it starts, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded.</li>
+${sellerAdsReadFirst(env) ? `  <li><b>When it starts.</b> After you pay, we read the ad before it starts, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded. ${SELLER_AD_SCREEN_WAIT}</li>
 ` : ""}  <li><b>Places.</b> At most ${max} run at once. <span id="sa-board">Your private page says whether one is free before you pay.</span></li>
 </ul>
 <h2>Order</h2>
@@ -217,7 +223,7 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     lines = [
       `We received ${money(ad.paidCents)} from ${ad.legalName} for one ad on Agent402, for ${SELLER_AD_DAYS} days.`,
       `Service advertised: ${ad.url}`,
-      ...(waits ? [`Your ad starts once we have read it, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts, and we write to you then.`, `If we have not read it by ${day(ad.reviewBy)}, it does not run and your whole payment is refunded to your card automatically. If we decline it, your whole payment is refunded too.`] : [`Starts: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`]),
+      ...(waits ? [`Your ad starts once we have read it, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts, and we write to you then.`, `If we have not read it by ${day(ad.reviewBy)}, it does not run and your whole payment is refunded to your card automatically. If we decline it, your whole payment is refunded too. If one of our screens matches your ad before it starts, that time does not apply while a person checks the match, and we write to you.`] : [`Starts: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`]),
       `Order: ${ad.id}. Payment: ${ad.pi}.`,
       ad.taxCents > 0 ? `Tax included in the price: ${money(ad.taxCents)}.${ad.vatId ? ` Your VAT number: ${ad.vatId}.` : ""}` : ad.vatId ? `Your VAT number: ${ad.vatId}. VAT: reverse charge, accounted for by the recipient.` : "Any sales tax we must collect is included in the price.",
       "Nothing renews.",
