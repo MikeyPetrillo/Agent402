@@ -234,7 +234,10 @@ const STUCK_MS = 5 * 60_000;
 const SENT_STUCK_MS = 7 * 86_400_000;
 // "blocked": a payment from a wallet on the sanctions list, held as blocked
 // property: never refunded and never listed as a refund owed.
-const refusalRefunded = (v) => { const o = refusalOutcome(v); return o === "refunded" ? true : o === "failed" || o === "blocked" ? false : null; };
+// "approval": a refused payment made in stablecoins whose wallet screened
+// clear: nothing was sent, and it is owed until the operator approves it
+// (approveRefusalRefund) or refunds it by hand and marks it.
+const refusalRefunded = (v) => { const o = refusalOutcome(v); return o === "refunded" ? true : o === "failed" || o === "blocked" || o === "approval" ? false : null; };
 // EU member states and the United Kingdom: VAT is due on digital services to
 // a consumer there from the first sale. A buyer billed there is sold credits
 // whatever it gives at checkout: with no VAT number, as a consumer (VAT
@@ -408,6 +411,17 @@ export const chargeRefundScreen = (details) => {
   if (wallet) return walletRefundScreen(wallet);
   return details?.type === "crypto" ? "unavailable" : "clear";
 };
+// Whether a charge was paid in stablecoins (the account's crypto method).
+// Stripe returns a refund of one as stablecoins to the wallet that paid, so
+// the server never sends it by itself: it is recorded as owed and goes out
+// only inside a request the operator makes to approve it
+// (approveRefundRequest, approveRefusalRefund, the wind-down pass and an
+// approved fraud review), after the same wallet screen. A card charge is
+// refunded as before.
+export const chargeIsStablecoin = (details) => details?.type === "crypto";
+// A part of a requested refund that waits for that approval: marked when the
+// send was held, not at Stripe and not done.
+export const partAwaitsApproval = (p) => p?.approval === "owed" && p.state !== "done" && !p.refundId;
 export const walletBlockedHere = (wallet) => typeof wallet === "string" && wallet !== "" && blockedWalletAmong([wallet]) != null;
 export const walletRefused = (wallet) => walletListed(wallet) || walletBlockedHere(wallet);
 
@@ -1239,7 +1253,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       log(`[credits] the held-refusal sanctions events could not be read (${String(e?.message || e).slice(0, 80)}); the refusals-to-refund list is not answered until they can be`);
       throw Object.assign(new Error("The refused-purchase refund list cannot be read right now (its sanctions holds are unreadable); no row may be refunded from it."), { statusCode: 503, incomplete: true });
     }
-    return Object.entries(idx).filter(([sessionId, v]) => !heldRefusals.has(sessionId) && !heldByEvent.has(sessionId) && (refusalOutcome(v) === "failed" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS))).map(([sessionId]) => sessionId);
+    return Object.entries(idx).filter(([sessionId, v]) => !heldRefusals.has(sessionId) && !heldByEvent.has(sessionId) && (refusalOutcome(v) === "failed" || refusalOutcome(v) === "approval" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS))).map(([sessionId]) => sessionId);
+  }
+  /** The refused sessions among those whose refund waits for the operator's
+   *  approval (a payment made in stablecoins): send each with
+   *  approveRefusalRefund. A subset of refusalsToRefund. */
+  async function refusalsAwaitingApproval() {
+    const owed = new Set(await refusalsToRefund());
+    const idx = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
+    return Object.entries(idx).filter(([sessionId, v]) => owed.has(sessionId) && refusalOutcome(v) === "approval").map(([sessionId]) => sessionId);
   }
   /** After a by-hand refund of a refused session. */
   async function markRefusalRefunded(sessionId) { await setRefusal(String(sessionId), "refunded"); }
@@ -1405,13 +1427,18 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // to screen and send, and so is one whose wallet cannot be screened
     // because the sanctions list is not loaded or its paying address cannot
     // be read (chargeRefundScreen).
+    // A payment made in stablecoins whose wallet screens clear is not sent
+    // from here either: its refund goes back as stablecoins to that wallet,
+    // so it is recorded with the outcome "approval" (listed owed) and sent
+    // only when the operator approves it (approveRefusalRefund). A card
+    // payment is refunded here, as before.
     let screen = null;
     if (paymentIntent) {
       try {
         const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
         if (!pi?.latest_charge) throw new Error("the payment shows no completed charge yet");
         const details = pi.latest_charge.payment_method_details;
-        screen = { wallet: walletOfCharge(details), crypto: details?.crypto || null, cents: Math.max(0, Number(pi.latest_charge.amount) || 0), verdict: chargeRefundScreen(details) };
+        screen = { wallet: walletOfCharge(details), crypto: details?.crypto || null, stablecoin: chargeIsStablecoin(details), cents: Math.max(0, Number(pi.latest_charge.amount) || 0), verdict: chargeRefundScreen(details) };
       } catch (e) { screen = { unread: true }; }
     }
     const verdict = screen?.verdict || "clear";
@@ -1432,13 +1459,78 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     let refunded = false;
     const screenHadAddress = Boolean(screen?.wallet);
-    if (screen?.unread) log(`[credits] ${why} refund HELD for session ${sessionId}: the payment could not be read to screen its wallet, so nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
+    const awaitsApproval = !screen?.unread && verdict === "clear" && screen?.stablecoin === true;
+    if (awaitsApproval) log(`[credits] ${why} refund OWED for session ${sessionId}: the payment was made in stablecoins, so its refund waits for the operator's approval and nothing was sent - approve it on POST /__operator/credits/refusal-refund (creditsRefunds on /api/gateway-status)`);
+    else if (screen?.unread) log(`[credits] ${why} refund HELD for session ${sessionId}: the payment could not be read to screen its wallet, so nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
     else if (verdict === "unavailable") log(`[credits] ${why} refund HELD for session ${sessionId}: ${screenHadAddress ? "the sanctions list is not loaded" : "the paying address could not be read"}, so the paying wallet could not be screened and nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
     else try { if (paymentIntent) { await stripe.refunds.create({ payment_intent: paymentIntent, metadata: { credits_refused: why } }); refunded = true; } } catch (e) { log(`[credits] ${why} refund FAILED for session ${sessionId}: ${String(e?.message || e).slice(0, 160)} - refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`); }
-    await setRefusal(sessionId, refunded ? "refunded" : "failed").catch((e) => log(`[credits] could not record the refund outcome for session ${sessionId} (${String(e?.message || e).slice(0, 80)}); it is listed as owed after ${STUCK_MS / 60_000} minutes`));
+    const outcome = refunded ? "refunded" : awaitsApproval ? "approval" : "failed";
+    await setRefusal(sessionId, outcome).catch((e) => log(`[credits] could not record the refund outcome for session ${sessionId} (${String(e?.message || e).slice(0, 80)}); it is listed as owed after ${STUCK_MS / 60_000} minutes`));
     log(`[credits] session ${sessionId} refused (${why}); ${refunded ? "refunded" : "NOT refunded"}, no key issued`);
     onRefused?.(refunded);
-    return refusedAnswer(`${prefix}:${refunded ? "refunded" : "failed"}`);
+    return refusedAnswer(`${prefix}:${outcome}`);
+  }
+  // THE OPERATOR APPROVES A REFUSED PURCHASE'S REFUND (POST
+  // /__operator/credits/refusal-refund). Only for a session on the owed list
+  // (refusalsToRefund) whose payment was made in stablecoins: a card payment's
+  // owed refund is still made by hand in Stripe and marked. The charge is read
+  // and its paying wallet screened again here, since a refund goes back to
+  // that wallet: listed, it is held as blocked property (nothing sent, a
+  // sanctions event, off the owed list); unreadable or unscreenable, nothing
+  // is sent and it stays owed. A charge already refunded in full (by hand) is
+  // only marked. One approval of a session at a time in this process.
+  const approvingRefusals = new Set();
+  async function approveRefusalRefund(sessionId) {
+    const id = String(sessionId || "");
+    if (!SESSION_RE.test(id)) return { status: "invalid" };
+    if (!(await refusalsToRefund()).includes(id)) return { status: "not_listed" };
+    if (approvingRefusals.has(id)) return { status: "in_progress" };
+    approvingRefusals.add(id);
+    try {
+      let session = null;
+      try { session = await stripe.checkout.sessions.retrieve(id); } catch { session = null; }
+      if (!session) return { status: "unread", session: id };
+      const paymentIntent = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null;
+      if (!paymentIntent) return { status: "no_payment", session: id };
+      let charge = null;
+      try { charge = (await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] }))?.latest_charge || null; } catch { charge = null; }
+      if (!charge) return { status: "unread", session: id };
+      const details = charge.payment_method_details;
+      if (!chargeIsStablecoin(details)) return { status: "not_stablecoin", session: id };
+      const verdict = chargeRefundScreen(details);
+      const cents = Math.max(0, Number(charge.amount) || 0);
+      if (verdict === "listed") {
+        let written = false;
+        for (let i = 0; i < 3 && !written; i++) { try { await setRefusal(id, "blocked"); written = true; } catch { /* tried again */ } }
+        if (!written) { heldRefusals.add(id); log(`[credits] session ${id}: held as blocked property, but its outcome could NOT be written; it is held from the owed list in this process - record it as blocked by hand and send nothing`); }
+        let row = null;
+        try {
+          row = await recordSanctions({ kind: "blocked-payment", paymentRef: id, address: walletOfCharge(details), rail: "stripe-crypto", network: String(details?.crypto?.network || "") || null, asset: String(details?.crypto?.token_currency || "") || null, amount: (cents / 100).toFixed(2), amountUsd: cents / 100, route: "credits refusal", via: HELD_REFUSAL_VIA, detail: `credits session ${id}, payment ${paymentIntent}: the paying wallet is on a sanctions list at the approval of its refund; held as blocked property, nothing sent` });
+        } catch { row = null; }
+        log(`[credits] session ${id}: the refund was approved, but the paying wallet is on a sanctions list; held as blocked property (not refunded)${row ? ", sanctions event recorded" : ", but its sanctions event was NOT recorded; record it by hand"}`);
+        return { status: "blocked", session: id };
+      }
+      if (verdict !== "clear") {
+        log(`[credits] session ${id}: the refund was approved, but ${walletOfCharge(details) ? "the sanctions list is not loaded" : "the paying address could not be read"}, so the paying wallet could not be screened and nothing was sent; it stays owed`);
+        return { status: "unscreened", session: id };
+      }
+      const had = Math.max(0, Number(charge.amount_refunded) || 0);
+      if (cents > 0 && had >= cents) {
+        await setRefusal(id, "refunded");
+        log(`[credits] session ${id}: the payment already shows a full refund; marked refunded, nothing sent`);
+        return { status: "refunded", session: id, refundedUsd: cents / 100, alreadyRefunded: true };
+      }
+      try {
+        await stripe.refunds.create({ payment_intent: paymentIntent, metadata: { credits_refused: "approved" } });
+      } catch (e) {
+        await setRefusal(id, "failed").catch(() => {});
+        log(`[credits] session ${id}: the approved refund FAILED (${String(e?.message || e).slice(0, 160)}); it stays owed - approve it again, or refund it by hand, then mark it`);
+        return { status: "failed", session: id };
+      }
+      await setRefusal(id, "refunded").catch((e) => log(`[credits] session ${id}: the approved refund was sent, but its outcome could not be recorded (${String(e?.message || e).slice(0, 80)}); approving it again reads the charge and marks it`));
+      log(`[credits] session ${id}: the operator approved the refund ($${((cents - had) / 100).toFixed(2)}); sent`);
+      return { status: "refunded", session: id, refundedUsd: (cents - had) / 100 };
+    } finally { approvingRefusals.delete(id); }
   }
   // A payment from a wallet on the sanctions list: blocked property. Nothing
   // is issued and NOTHING is refunded (a refund would transfer the property
@@ -2816,6 +2908,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // next request under a new idempotency key. A key the operator switched off
   // keeps its unspent balance refundable; a key whose payment is under an open
   // dispute answers "disputed" (the dispute settles what goes back).
+  // A part paid in stablecoins is never sent on the holder's request: Stripe
+  // returns it as stablecoins to the wallet that paid, so it waits for the
+  // operator's approval (approveRefundRequest) and is owed until then.
   // A request is sent as one card refund per payment it draws on (a key
   // topped up holds more than one payment). Part 0 keeps the idempotency key
   // a one-payment request always had.
@@ -2930,7 +3025,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return { status: "malformed" };
     return requestRefundOf(hashKey(keyString));
   }
-  async function requestRefundOf(hash, { cause = null } = {}) {
+  // `approved`: the request is made by the operator (approveRefundRequest, the
+  // wind-down pass, an approved fraud review). Only then is a part paid in
+  // stablecoins sent; on any other request it is marked as waiting for
+  // approval (`approval: "owed"` on the part), nothing is sent and the
+  // request answers pending with `awaitingApproval`. A card part is sent on
+  // every request, as before.
+  async function requestRefundOf(hash, { cause = null, approved = false } = {}) {
     const windDown = cause === "winddown";
     const start = await mutate(hash, (rec) => {
       if (!rec) return { result: { status: "unknown" } };
@@ -2991,6 +3092,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
       return true;
     });
+    // The part's approval mark, under the key's lock: "owed" when its send
+    // was held for the operator, "approved" when a send goes out under one.
+    const markApproval = (pi, approval) => step((rec) => {
+      const parts = partsOf(rec);
+      const part = parts.find((p) => p.pi === pi);
+      if (!part || part.state === "done" || part.refundId || part.approval === approval) return null;
+      Object.assign(part, { approval, ...(approval === "owed" ? { approvalSince: now() } : { approvedAt: now() }) });
+      rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
+      return true;
+    });
     for (let i = 0; i < rr.parts.length; i++) {
       const part = rr.parts[i];
       if (part.state === "done") continue;
@@ -3007,7 +3118,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       try {
         const p = await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] });
         const c = p?.latest_charge;
-        if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0), wallet: walletOfCharge(c.payment_method_details), crypto: c.payment_method_details?.crypto || null, screen: chargeRefundScreen(c.payment_method_details) };
+        if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0), wallet: walletOfCharge(c.payment_method_details), crypto: c.payment_method_details?.crypto || null, stablecoin: chargeIsStablecoin(c.payment_method_details), screen: chargeRefundScreen(c.payment_method_details) };
       } catch { /* decided below */ }
       // A refund that already landed (a lost reply, a send from another
       // container, or one made by hand) is recorded, never sent again; on a
@@ -3047,6 +3158,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         log(`[credits] key ${keyId}: refund on request WAITING: ${chargeHadAddress ? "the sanctions list is not loaded, so the paying wallet could not be screened and nothing was sent; asking again once the list loads sends it" : "the paying address could not be read, so the paying wallet could not be screened and nothing was sent; screen it and refund it by hand (creditsRefunds on /api/gateway-status)"}`);
         continue;
       }
+      // A part paid in stablecoins goes back as stablecoins to the wallet
+      // that paid: the server never sends it by itself. Without the
+      // operator's approval it is marked as waiting (owed at once:
+      // refundRequestsOwed, refundApprovalsOwed) and nothing is sent.
+      if (charge.stablecoin && !approved) {
+        try { if (await markApproval(pi, "owed")) log(`[credits] key ${keyId}: refund of ${pi} OWED: the payment was made in stablecoins, so the refund waits for the operator's approval and nothing was sent - approve it on POST /__operator/credits/refund-approve (creditsRefunds on /api/gateway-status)`); } catch { /* owed once pending passes STUCK_MS */ }
+        continue;
+      }
+      if (charge.stablecoin) { try { await markApproval(pi, "approved"); } catch { /* the send below is the approval's own */ } }
       try {
         const r = await stripe.refunds.create({ payment_intent: pi, amount: part.cents, metadata: { credits_refund_request: keyId, ...(rr.cause === "winddown" ? { credits_winddown: "1" } : {}) } }, { idempotencyKey: refundIdemKey(keyId, rr, part, i) });
         await report(r, pi);
@@ -3064,7 +3184,31 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       log(`[credits] key ${keyId}: unspent balance refunded on request ($${((Number(now_.cents) || 0) / 100).toFixed(2)})`);
       return { status: "refunded", keyId, refundedUsd: (Number(now_.cents) || 0) / 100 };
     }
-    return { status: "pending", keyId, refundUsd: (Number(rr.cents) || 0) / 100 };
+    const waiting = partsOf(end).filter(partAwaitsApproval).reduce((a, p) => a + (Number(p.cents) || 0), 0);
+    return { status: "pending", keyId, refundUsd: (Number(rr.cents) || 0) / 100, ...(waiting > 0 ? { awaitingApproval: true, awaitingUsd: waiting / 100 } : {}) };
+  }
+  /** Operator: approve a requested refund that waits for approval, by key id
+   *  (POST /__operator/credits/refund-approve). The request is sent again
+   *  with the approval: each part is read and its wallet screened as on every
+   *  send. `not_listed` when the key holds no unfinished request. */
+  async function approveRefundRequest(keyId) {
+    const hit = (await keysByKeyId(String(keyId || ""))).find((x) => { const rr = x.rec?.refundRequest; return rr && rr.state !== "done" && rr.state !== "returned"; });
+    if (!hit) return { status: "not_listed" };
+    // A key a fraud review still holds is approved on that path, which also closes the review.
+    if (hit.rec?.fraudReview?.state === "owed") return approveFraudRefund(keyId);
+    return requestRefundOf(hit.hash, { approved: true });
+  }
+  /** Requested refunds with a part that waits for the operator's approval
+   *  (paid in stablecoins): [{ keyId, usd, since }]. No address is kept. */
+  async function refundApprovalsOwed() {
+    const out = [];
+    for (const { rec } of await allKeysLite()) {
+      const rr = rec?.refundRequest;
+      if (!rr || rr.state === "done" || rr.state === "returned") continue;
+      const waiting = partsOf(rec).filter(partAwaitsApproval);
+      if (waiting.length) out.push({ keyId: rec.keyId, usd: waiting.reduce((a, p) => a + (Number(p.cents) || 0), 0) / 100, since: new Date(Math.min(...waiting.map((p) => Number(p.approvalSince) || Number(rr.at) || now()))).toISOString() });
+    }
+    return out;
   }
   // ---- wind-down (src/credits-winddown.js) -------------------------------
   // What the wind-down run would do with each key, from the records as they
@@ -3111,7 +3255,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function windDownRefund(keyId) {
     const hits = await keysByKeyId(String(keyId || ""));
     if (!hits.length) return { status: "unknown" };
-    return requestRefundOf(hits[0].hash, { cause: "winddown" });
+    // The pass is run by the operator (POST /__operator/wind-down/refunds,
+    // live): that request is the approval a stablecoin part waits for.
+    return requestRefundOf(hits[0].hash, { cause: "winddown", approved: true });
   }
   /** A wind-down refund the card refused, settled by another method the
    *  holder agreed (the operator's record): the request is closed as done
@@ -3159,7 +3305,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const rr = rec?.refundRequest;
       if (!rr || rr.state === "done" || rr.state === "returned") return false;
       if (rr.state === "failed") return true;
-      return partsOf(rec).some((p) => p.state === "failed" || (p.state !== "done" && (p.refundId ? t - Number(p.sentAt || rr.at) > SENT_STUCK_MS : t - Number(rr.at) > STUCK_MS)));
+      // A part that waits for the operator's approval is owed at once.
+      return partsOf(rec).some((p) => p.state === "failed" || partAwaitsApproval(p) || (p.state !== "done" && (p.refundId ? t - Number(p.sentAt || rr.at) > SENT_STUCK_MS : t - Number(rr.at) > STUCK_MS)));
     }).map(({ rec }) => rec.keyId);
   }
 
@@ -3783,7 +3930,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // counts against the day and closes the review. Any other answer sent
     // nothing: the day total goes back and the review stays open (or waits on
     // the dispute, which decides what goes back).
-    if (r.status !== "refunded" && r.status !== "pending") {
+    // A part held for the operator's approval (paid in stablecoins) was not sent either.
+    if ((r.status !== "refunded" && r.status !== "pending") || r.awaitingApproval === true) {
       await shared.counterAdd("credits-efw-auto", day, -plan.cents, 2 * DAY_MS, { now: now() });
       // Held as blocked property (a listed wallet): decided, nothing sent.
       if (r.status === "blocked") { await setReview(hit.hash, { state: "blocked", decidedAt: now() }); return { ...r }; }
@@ -3801,7 +3949,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function approveFraudRefund(keyId) {
     const hit = (await keysByKeyId(String(keyId || ""))).find((x) => x.rec?.fraudReview?.state === "owed");
     if (!hit) return { status: "unknown" };
-    const r = await requestRefundOf(hit.hash);
+    // The operator's approval: a part paid in stablecoins is sent under it.
+    const r = await requestRefundOf(hit.hash, { approved: true });
     // Only a refund actually sent closes the review; an open dispute holds it
     // (the dispute's close makes it owed again), and anything else leaves it owed.
     if (r.status === "refunded" || r.status === "pending") await setReview(hit.hash, { state: "approved", decidedAt: now() });
@@ -4098,5 +4247,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return { due, reduced, removed };
   }
 
-  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, accountEmailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, inboxHoldsKey, historyFor, spendView, requestRefundFor, issueNewKey, issueStarter, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeFundsWithdrawn, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, accountEmailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, refusalsAwaitingApproval, approveRefusalRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, refundApprovalsOwed, approveRefundRequest, settleRefund, noteBadKey, balancesForEmail, inboxHoldsKey, historyFor, spendView, requestRefundFor, issueNewKey, issueStarter, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeFundsWithdrawn, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

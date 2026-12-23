@@ -20,7 +20,7 @@ const { _credits, operatorAuthed, operatorNotFound, operatorActorOf = () => null
 // @inline-begin
   app.get("/__operator/credits.json", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
-    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), refundRequestsOwed: await _credits.refundRequestsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview(), salesByState: creditsSalesByState(), counts: await creditsOpsSummary() });
+    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), refusalsAwaitingApproval: await _credits.refusalsAwaitingApproval(), refundRequestsOwed: await _credits.refundRequestsOwed(), refundApprovalsOwed: await _credits.refundApprovalsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview(), salesByState: creditsSalesByState(), counts: await creditsOpsSummary() });
   });
   // After reading a dispute's outcome in Stripe (one closed with a status
   // neither won nor lost, listed as disputesToReview): records it, lost takes
@@ -45,6 +45,55 @@ const { _credits, operatorAuthed, operatorNotFound, operatorActorOf = () => null
     if (!(await _credits.refusalsToRefund()).includes(s)) return res.status(404).json({ error: "that session is not awaiting a refund" });
     await _credits.markRefusalRefunded(s);
     res.json({ ok: true, session: s });
+  });
+  // What an approved refund of a refused purchase answers when nothing was sent.
+  const REFUSAL_REFUND_NOTES = Object.freeze({
+    blocked: "the paying wallet is on a sanctions list: held as blocked property, nothing sent",
+    unscreened: "the paying wallet could not be screened (the list is not loaded, or the address cannot be read): nothing sent, it stays owed",
+    unread: "the payment could not be read at Stripe: nothing sent, it stays owed",
+    no_payment: "the session names no payment: nothing to send",
+    not_stablecoin: "that payment was not made in stablecoins: refund it in Stripe, then mark it on POST /__operator/credits/refusal-refunded",
+    in_progress: "an approval of that session is already running",
+    failed: "Stripe did not take the refund: nothing sent, it stays owed",
+  });
+  // Approve the refund of a refused purchase that was paid in stablecoins
+  // (listed as refusalsAwaitingApproval, or owed after a send that could not
+  // be made): the server never sends one by itself. The paying wallet is
+  // screened again, then Stripe returns the payment to it. Body
+  // { session: "cs_...", live: true }; without live it answers what waits
+  // and sends nothing. A card payment's owed refund is still made in Stripe
+  // and marked above.
+  app.post("/__operator/credits/refusal-refund", express.json({ limit: "4kb" }), async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    res.set("Cache-Control", "no-store");
+    const s = String(req.body?.session || "");
+    if (!/^cs_[A-Za-z0-9_]+$/.test(s)) return res.status(400).json({ error: "session must be a Checkout session id (cs_...)" });
+    try {
+      if (!(await _credits.refusalsToRefund()).includes(s)) return res.status(404).json({ error: "that session is not awaiting a refund" });
+      if (req.body?.live !== true) return res.json({ ok: true, live: false, session: s, awaitingApproval: (await _credits.refusalsAwaitingApproval()).includes(s), note: 'nothing was sent: pass {"live": true} to approve and send this refund' });
+      const r = await _credits.approveRefusalRefund(s);
+      res.status(r.status === "refunded" || r.status === "blocked" ? 200 : r.status === "not_listed" ? 404 : r.status === "invalid" ? 400 : 409).json({ ok: r.status === "refunded", live: true, ...r, ...(REFUSAL_REFUND_NOTES[r.status] ? { note: REFUSAL_REFUND_NOTES[r.status] } : {}) });
+    } catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+  });
+  // Approve a requested refund that waits for approval because a payment it
+  // draws on was made in stablecoins (listed as refundApprovalsOwed): the
+  // request is sent again under this approval, each part read and its wallet
+  // screened as on every send. Body { keyId, live: true }; without live it
+  // answers what waits and sends nothing.
+  app.post("/__operator/credits/refund-approve", express.json({ limit: "4kb" }), async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    res.set("Cache-Control", "no-store");
+    const keyId = String(req.body?.keyId || "");
+    if (!/^[0-9a-f]{12}$/.test(keyId)) return res.status(400).json({ error: "keyId must be a 12-character key id" });
+    try {
+      if (req.body?.live !== true) {
+        const waits = (await _credits.refundApprovalsOwed()).find((x) => x.keyId === keyId) || null;
+        if (!waits && !(await _credits.refundRequestsOwed()).includes(keyId)) return res.status(404).json({ error: "no refund on that key is waiting" });
+        return res.json({ ok: true, live: false, keyId, awaitingApproval: Boolean(waits), ...(waits ? { awaitingUsd: waits.usd, since: waits.since } : {}), note: 'nothing was sent: pass {"live": true} to approve and send this refund' });
+      }
+      const r = await _credits.approveRefundRequest(keyId);
+      res.status(r.status === "refunded" || r.status === "blocked" ? 200 : r.status === "pending" ? 202 : r.status === "not_listed" || r.status === "unknown" ? 404 : 409).json({ ok: r.status === "refunded" || r.status === "pending", live: true, ...r });
+    } catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
   });
   // Approve the refund an early fraud warning left owed on a frozen key (one
   // the card refund made without review did not send: switched off, over its day total, or

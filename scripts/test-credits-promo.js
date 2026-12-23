@@ -287,6 +287,14 @@ const loadSdnList = async () => {
   return loaded.ok === true && await waitUntil(() => K.sanctionsStatus().payoutScreen.loaded);
 };
 ok(await loadSdnList(), "the sanctions list fixture loads (both sets) before the stablecoin refunds");
+// A refund of a payment made in stablecoins is never sent by the server
+// itself: it is owed until the operator approves it (approveRefundRequest for
+// a holder's request, approveRefusalRefund for a refused purchase), and the
+// approval screens the wallet again before it sends.
+// `heldForApproval`: a holder's request that sent nothing and waits.
+const heldForApproval = (r) => r.status === "pending" && r.awaitingApproval === true && r.awaitingUsd > 0;
+// `refusalWaits`: a refused purchase whose refund waits for approval.
+const refusalWaits = async (id) => (await cr.refusalsAwaitingApproval()).includes(id) && (await cr.refusalsToRefund()).includes(id);
 const c1 = await cr.claim(session("cs_c1", { charge: crypto("0xAbCdEf0000000000000000000000000000000001") }));
 ok(c1.status === "minted" && loads.at(-1).priceUsd === CENTS / 100, "stablecoins: a payment with no card issues the pack and books the USD paid");
 const c1rec = await recOf(c1.key);
@@ -300,7 +308,13 @@ process.env.CREDITS_PERSONAL_US = "on";
 const cp = await cr.claim(session("cs_cp", { charge: crypto("0x00000000000000000000000000000000000000c9"), email: "cp@x.com" }));
 ok(cp.status === "minted", "control: a business purchase in stablecoins issues with personal use on");
 const cpp = await cr.claim(session("cs_cpp", { charge: crypto("0x00000000000000000000000000000000000000ca"), email: "cpp@x.com", use: "personal" }));
-ok(cpp.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_cpp", "stablecoins, personal use: no card issued in the US, refunded in full (to the paying wallet, by Stripe)");
+ok(cpp.status === "not_completed" && cpp.refunded === false && !refunds.some((r) => r.payment_intent === "pi_cs_cpp") && await refusalWaits("cs_cpp"), "stablecoins, personal use: no card issued in the US, refused; its refund is not sent by the server and waits for approval");
+{
+  const sent = refunds.length;
+  const ap = await cr.approveRefusalRefund("cs_cpp");
+  ok(ap.status === "refunded" && ap.refundedUsd === CENTS / 100 && refunds.length === sent + 1 && refunds.at(-1).payment_intent === "pi_cs_cpp" && !(await cr.refusalsToRefund()).includes("cs_cpp"), `...approved by the operator, it is refunded in full (to the paying wallet, by Stripe) and leaves the owed list (${ap.status})`);
+  ok((await cr.approveRefusalRefund("cs_cpp")).status === "not_listed" && refunds.length === sent + 1, "...and a second approval finds nothing to send");
+}
 delete process.env.CREDITS_PERSONAL_US;
 // A stablecoin payment from a wallet on the U.S. sanctions list we screen
 // against issues nothing and is HELD as blocked property: no refund to that
@@ -347,12 +361,16 @@ delete process.env.CREDITS_PERSONAL_US;
     ok(walletRefundScreen("0x00000000000000000000000000000000000000a7") === "unavailable" && walletRefundScreen(LISTED) === "listed", "the EVM set held and the full map not: an unlisted wallet is unavailable, a listed one listed");
     ok(await loadSdnList() && walletRefundScreen("0x00000000000000000000000000000000000000a7") === "clear", "both sets held: an unlisted wallet is clear");
     const hu2 = await cr.requestRefund(u.key);
-    ok(hu2.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_un1", `control: asked again with the list loaded, an unlisted wallet is refunded (${hu2.status})`);
+    ok(heldForApproval(hu2) && refunds.length === r0 && (await cr.refundRequestsOwed()).includes(u.keyId) && (await cr.refundApprovalsOwed()).some((x) => x.keyId === u.keyId && x.usd === CENTS / 100), `asked again with the list loaded, an unlisted wallet's refund is still not sent: it waits for approval, owed at once (${hu2.status})`);
+    const hu3 = await cr.approveRefundRequest(u.keyId);
+    ok(hu3.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_un1" && !(await cr.refundRequestsOwed()).includes(u.keyId) && !(await cr.refundApprovalsOwed()).some((x) => x.keyId === u.keyId), `control: approved with the list loaded, an unlisted wallet is refunded (${hu3.status})`);
     const hl2 = await cr.requestRefund(l.key);
     ok(hl2.status === "blocked" && refunds.length === r0 + 1 && sanctionsEvents.length === e0 + 1 && sanctionsEvents.at(-1).kind === "blocked-refund", `control: asked again with the list loaded, a listed wallet is held, nothing sent (${hl2.status})`);
     session("cs_un4", { charge: crypto("0x00000000000000000000000000000000000000aa"), email: "un4@x.com" });
     const cu2 = await cr._internals.refuseAndRefund("cs_un4", "pi_cs_un4", "refused-review", "fraud_warning");
-    ok(cu2.refunded === true && refunds.at(-1).payment_intent === "pi_cs_un4", `control: with the list loaded, a claim refusal refunds an unlisted wallet (${cu2.status})`);
+    ok(cu2.refunded === false && !refunds.some((r) => r.payment_intent === "pi_cs_un4") && await refusalWaits("cs_un4"), `with the list loaded, a claim refusal of an unlisted wallet sends nothing: its refund waits for approval (${cu2.status})`);
+    const cu2a = await cr.approveRefusalRefund("cs_un4");
+    ok(cu2a.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_un4" && refunds.at(-1).metadata?.credits_refused === "approved", `control: approved with the list loaded, a claim refusal refunds an unlisted wallet (${cu2a.status})`);
     session("cs_un5", { charge: crypto(LISTED), email: "un5@x.com" });
     const r5 = refunds.length;
     const cu3 = await cr._internals.refuseAndRefund("cs_un5", "pi_cs_un5", "refused-review", "fraud_warning");
@@ -391,13 +409,20 @@ delete process.env.CREDITS_PERSONAL_US;
       ok(hc.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_nacard", `control: a card charge's holder refund is sent (${hc.status})`);
       const kw = await cr.claim(session("cs_nawal", { charge: crypto("0x00000000000000000000000000000000000000ac"), email: "nawal@x.com" }));
       const hw = await cr.requestRefund(kw.key);
-      ok(hw.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_nawal", `control: a readable unlisted address's holder refund is sent (${hw.status})`);
+      ok(heldForApproval(hw) && !refunds.some((r) => r.payment_intent === "pi_cs_nawal"), `a readable unlisted address's holder refund waits for approval (${hw.status})`);
+      const hwa = await cr.approveRefundRequest(kw.keyId);
+      ok(hwa.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_nawal", `control: approved, a readable unlisted address's holder refund is sent (${hwa.status})`);
       session("cs_nccard", { email: "nccard@x.com" });
       const cc = await cr._internals.refuseAndRefund("cs_nccard", "pi_cs_nccard", "refused-review", "fraud_warning");
       ok(cc.refunded === true && refunds.at(-1).payment_intent === "pi_cs_nccard", `control: a card charge's claim refusal is refunded (${cc.status})`);
       session("cs_ncwal", { charge: crypto("0x00000000000000000000000000000000000000ad"), email: "ncwal@x.com" });
       const cw = await cr._internals.refuseAndRefund("cs_ncwal", "pi_cs_ncwal", "refused-review", "fraud_warning");
-      ok(cw.refunded === true && refunds.at(-1).payment_intent === "pi_cs_ncwal", `control: a readable unlisted address's claim refusal is refunded (${cw.status})`);
+      ok(cw.refunded === false && !refunds.some((r) => r.payment_intent === "pi_cs_ncwal") && await refusalWaits("cs_ncwal"), `a readable unlisted address's claim refusal waits for approval (${cw.status})`);
+      const cwa = await cr.approveRefusalRefund("cs_ncwal");
+      ok(cwa.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_ncwal", `control: approved, a readable unlisted address's claim refusal is refunded (${cwa.status})`);
+      // An unreadable address stays unsent under an approval too: the screen comes first.
+      const cna = await cr.approveRefusalRefund("cs_nc0");
+      ok(cna.status === "not_listed", `an unreadable-address refusal a person already marked is not on the list (${cna.status})`);
     }
     await cr.markRefusalRefunded("cs_un3"); // a person screened it and sent it by hand
   }
@@ -417,12 +442,16 @@ delete process.env.CREDITS_PERSONAL_US;
   }
   W.addBlockedWallet(BLOCKED);
   const blocked = await cr.claim(session("cs_blk", { charge: crypto(BLOCKED), email: "blk@x.com" }));
-  ok(blocked.status === "not_completed" && !blocked.key && refunds.at(-1).payment_intent === "pi_cs_blk" && refunds.at(-1).metadata?.credits_refused === "wallet_screen" && (await cr.balanceRecords()).length === keysAfterListed && sanctionsEvents.length === eventsBefore + 1, `control: a wallet this server blocked (not listed) buys nothing, is refunded in full and records no sanctions event (${blocked.status})`);
+  ok(blocked.status === "not_completed" && !blocked.key && blocked.refunded === false && !refunds.some((r) => r.payment_intent === "pi_cs_blk") && await refusalWaits("cs_blk") && (await cr.balanceRecords()).length === keysAfterListed && sanctionsEvents.length === eventsBefore + 1, `a wallet this server blocked (not listed) buys nothing and records no sanctions event; its refund waits for approval (${blocked.status})`);
+  const blockedAp = await cr.approveRefusalRefund("cs_blk");
+  ok(blockedAp.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_blk" && sanctionsEvents.length === eventsBefore + 1, `control: approved, it is refunded in full, with no sanctions event (${blockedAp.status})`);
   const clean = await cr.claim(session("cs_cln", { charge: crypto("0x00000000000000000000000000000000000000b2"), email: "cln@x.com" }));
   ok(clean.status === "minted", "control: another wallet with the list loaded and a block in place issues the pack");
   const cleanRec = await recOf(clean.key);
   const top = await cr.claim(session("cs_blkt", { charge: crypto(BLOCKED), email: "cln@x.com", meta: { credits_topup: cleanRec.keyId, credits_account: "cln@x.com" } }));
-  ok(top.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_blkt" && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro, `stablecoins: a top-up paid from a blocked wallet adds nothing and is refunded (${top.status})`);
+  ok(top.status === "not_completed" && top.refunded === false && !refunds.some((r) => r.payment_intent === "pi_cs_blkt") && await refusalWaits("cs_blkt") && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro, `stablecoins: a top-up paid from a blocked wallet adds nothing; its refund waits for approval (${top.status})`);
+  const topAp = await cr.approveRefusalRefund("cs_blkt");
+  ok(topAp.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_blkt" && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro, `...approved, it is refunded and still adds nothing (${topAp.status})`);
   const rBefore = refunds.length;
   const topListed = await cr.claim(session("cs_sdnt", { charge: crypto(LISTED), email: "cln@x.com", meta: { credits_topup: cleanRec.keyId, credits_account: "cln@x.com" } }));
   ok(topListed.status === "not_completed" && topListed.refunded === false && refunds.length === rBefore && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro && sanctionsEvents.at(-1).kind === "blocked-payment" && /top-up/.test(sanctionsEvents.at(-1).route), `stablecoins: a top-up paid from a listed wallet adds nothing, is held (not refunded) and records the event (${topListed.status})`);
@@ -485,10 +514,12 @@ delete process.env.CREDITS_PERSONAL_US;
     const d = await cr.claim(session("cs_rd4", { charge: crypto("0x00000000000000000000000000000000000000d4"), email: "rd4@x.com" }));
     const r0 = refunds.length, e0 = sanctionsEvents.length;
     const dr = await cr.requestRefund(d.key);
-    ok(dr.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_rd4" && sanctionsEvents.length === e0, `control: an unlisted wallet is refunded as before, with no event (${dr.status})`);
+    ok(heldForApproval(dr) && refunds.length === r0 && sanctionsEvents.length === e0, `an unlisted wallet's holder refund waits for approval, with no event (${dr.status})`);
+    const dra = await cr.approveRefundRequest(d.keyId);
+    ok(dra.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_rd4" && sanctionsEvents.length === e0, `control: approved, an unlisted wallet is refunded, with no event (${dra.status})`);
     const e = await cr.claim(session("cs_re5", { charge: crypto("0x00000000000000000000000000000000000000e5"), email: "re5@x.com" }));
     const wd = await cr.windDownRefund(e.keyId);
-    ok(wd.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_re5", `control: the wind-down refunds an unlisted wallet (${wd.status})`);
+    ok(wd.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_re5", `control: the wind-down pass, which the operator runs, refunds an unlisted wallet (${wd.status})`);
   }
   // The claim path's refusals that refund (the region, limit, fraud-warning
   // and screen refusals, all through refuseAndRefund) screen the paying
@@ -577,7 +608,19 @@ delete process.env.CREDITS_PERSONAL_US;
       `a payment that cannot be read to screen its wallet is not refunded at a claim refusal; it is held and listed owed for a person (${ru.status}, ${refunds.length - r1} sent)`);
     session("cs_rs3", { charge: crypto("0x00000000000000000000000000000000000000f3"), email: "rs3@x.com" });
     const rc = await refuse("cs_rs3");
-    ok(rc.refunded === true && refunds.at(-1)?.payment_intent === "pi_cs_rs3", `control: a readable, unlisted wallet is refunded as before (${rc.status})`);
+    ok(rc.refunded === false && !refunds.some((r) => r.payment_intent === "pi_cs_rs3") && await refusalWaits("cs_rs3"), `a readable, unlisted wallet's refusal waits for approval (${rc.status})`);
+    const rca = await cr.approveRefusalRefund("cs_rs3");
+    ok(rca.status === "refunded" && refunds.at(-1)?.payment_intent === "pi_cs_rs3", `control: approved, a readable, unlisted wallet is refunded (${rca.status})`);
+    // The refusal whose payment could not be read at the claim (cs_rs2) is
+    // owed as before; approved once the read works, it is screened and sent.
+    ok(!(await cr.refusalsAwaitingApproval()).includes("cs_rs2"), "a refusal whose payment could not be read is owed as failed, not as awaiting approval");
+    readFails.pi_cs_rs2 = 5;
+    const rsU = refunds.length;
+    const ru0 = await cr.approveRefusalRefund("cs_rs2");
+    readFails.pi_cs_rs2 = 0;
+    ok(ru0.status === "unread" && refunds.length === rsU && (await cr.refusalsToRefund()).includes("cs_rs2"), `approved while its payment still cannot be read, nothing is sent and it stays owed (${ru0.status})`);
+    const ru1 = await cr.approveRefusalRefund("cs_rs2");
+    ok(ru1.status === "refunded" && refunds.length === rsU + 1 && refunds.at(-1).payment_intent === "pi_cs_rs2" && !(await cr.refusalsToRefund()).includes("cs_rs2"), `approved once the read works, it is screened and sent (${ru1.status})`);
   }
   // A refund request whose payment cannot be read sends nothing (it is never
   // sent unscreened) and waits; asked again once the read works, it is sent.
@@ -588,7 +631,9 @@ delete process.env.CREDITS_PERSONAL_US;
     const first = await cr.requestRefund(k.key);
     ok(first.status === "pending" && refunds.length === r0, `the first refund request, whose payment read fails, sends nothing (${first.status}, ${refunds.length - r0} sent)`);
     const again = await cr.requestRefund(k.key);
-    ok(again.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_rr4", `asked again with the read working, it is screened and sent (${again.status})`);
+    ok(heldForApproval(again) && refunds.length === r0, `asked again with the read working, it is screened and waits for approval (${again.status})`);
+    const approved = await cr.approveRefundRequest(k.keyId);
+    ok(approved.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_rr4", `approved, it is sent (${approved.status})`);
   }
 
   W.__resetRuntimeBlockedWallets();
@@ -618,15 +663,30 @@ ok(await loadSdnList(), "the sanctions list fixture loads again for the stableco
 }
 // A stablecoin purchase bought at a discount: the refund is capped at what was paid.
 const cd = await cr.claim(session("cs_cd", { total: CENTS / 2, promo: "promo_HALF", charge: crypto("0x00000000000000000000000000000000000000cd"), email: "cd@x.com" }));
-await cr.requestRefund(cd.key);
+{
+  const before = refunds.length;
+  const held = await cr.requestRefund(cd.key);
+  ok(heldForApproval(held) && held.awaitingUsd === CENTS / 200 && refunds.length === before, `stablecoins at 50% off: the holder's request waits for approval, for the amount paid (${held.awaitingUsd})`);
+  await cr.approveRefundRequest(cd.keyId);
+}
 ok(refunds.at(-1).payment_intent === "pi_cs_cd" && refunds.at(-1).amount === CENTS / 2, "stablecoins at 50% off: the refund is the amount paid");
 // A refund Stripe will not send: answered pending and listed owed for a person, never silent.
 const cf = await cr.claim(session("cs_cf", { charge: crypto("0x00000000000000000000000000000000000000cf"), email: "cf@x.com" }));
+ok(heldForApproval(await cr.requestRefund(cf.key)), "the holder's request waits for approval first");
 refundFails = true;
-const cfr = await cr.requestRefund(cf.key);
+const cfr = await cr.approveRefundRequest(cf.keyId);
 refundFails = false;
-ok(cfr.status === "pending", "a refund Stripe refuses to send answers pending, not refunded");
+ok(cfr.status === "pending" && cfr.awaitingApproval !== true, "an approved refund Stripe refuses to send answers pending, not refunded");
 ok((await cr.refundRequestsOwed()).includes(cf.keyId), "...and is listed owed for a person to refund by hand");
+// The send failed, so the next request from the holder is held again: every
+// send of a stablecoin refund is one the operator approved.
+{
+  const before = refunds.length;
+  const heldAgain = await cr.requestRefund(cf.key);
+  ok(heldForApproval(heldAgain) && refunds.length === before, `after a failed send, the holder asking again sends nothing: it waits for approval again (${heldAgain.status})`);
+  const sent = await cr.approveRefundRequest(cf.keyId);
+  ok(sent.status === "refunded" && refunds.length === before + 1 && refunds.at(-1).payment_intent === "pi_cs_cf" && (await cr.refundsOwedWord(0)) === "ok", `approved again with Stripe taking it, it is sent and nothing is owed (${sent.status})`);
+}
 
 // ---- every module that says how credits are bought says it through the switch ----
 {

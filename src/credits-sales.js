@@ -78,6 +78,15 @@ export const REFUND_HELD_SENTENCE = `This refund cannot be sent from here, so no
  *  sentence every surface that names one carries. Kept here, a leaf module,
  *  so the refund answers below read it. */
 export const STARTER_NO_CASH_SENTENCE = "A starter balance is promotional credit: it has no cash value and is never refunded, paid out, transferred or exchanged for money. Credits you buy are refundable as our terms describe.";
+/** What a refund request answers while a payment it draws on was made in
+ *  stablecoins (src/credits.js `awaitingApproval`), on the key route and the
+ *  balance page: that payment goes back in USDC to the wallet that paid, and
+ *  only once we approve it. The holder has nothing more to send. */
+export const refundAwaitingApprovalSentence = (r) => `The refund of $${Number(r?.refundUsd || 0).toFixed(2)} is recorded and the balance is closed. A payment made in USDC is refunded in USDC to the wallet that paid, once we approve it; $${Number(r?.awaitingUsd || 0).toFixed(2)} is waiting for that approval, and you do not need to ask again.`;
+/** The /terms sentence for the same rule (the refund terms, "By card."). It
+ *  is printed with the refund terms a balance carries, whatever CREDITS_CRYPTO
+ *  reads now: a balance bought in USDC keeps this rule after the switch moves. */
+export const USDC_REFUND_SENTENCE = "A purchase or top-up paid in USDC is refunded in USDC to the wallet that paid, once we approve the refund.";
 /** POST /api/credits/refund's answer for a refund request's outcome (src/credits.js
  *  requestRefund): its HTTP status and body. Every status the request can
  *  answer is mapped; anything else is a 500. */
@@ -87,7 +96,7 @@ export function keyRefundAnswer(r) {
     refunded: () => `The unspent balance was refunded to the payment method that bought this key ($${Number(r.refundedUsd || 0).toFixed(2)}); the key is disabled.`,
     nothing_to_refund: () => "This key holds no unspent balance; nothing was refunded.",
     promotional: () => `${STARTER_NO_CASH_SENTENCE} Nothing was refunded, and the key keeps working.`,
-    pending: () => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`,
+    pending: () => (r.awaitingApproval === true ? refundAwaitingApprovalSentence(r) : `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`),
     in_flight: () => "A call on this key is still running; send the request again when it ends. Nothing moved.",
     disputed: () => "The payment that bought this key is under a dispute, so the dispute settles what goes back to the card; no refund can be requested with the key while it is open.",
     blocked: () => REFUND_HELD_SENTENCE,

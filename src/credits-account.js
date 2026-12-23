@@ -47,7 +47,7 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
-import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref, creditsPayPhrase, REFUND_HELD_SENTENCE, STARTER_NO_CASH_SENTENCE } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref, creditsPayPhrase, REFUND_HELD_SENTENCE, STARTER_NO_CASH_SENTENCE, refundAwaitingApprovalSentence } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
@@ -824,7 +824,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     refunded: (r) => `The unspent balance was refunded to the payment method that paid ($${Number(r.refundedUsd || 0).toFixed(2)}); the balance is closed.`,
     nothing_to_refund: () => "This balance holds nothing unspent; nothing was refunded.",
     promotional: () => `${STARTER_NO_CASH_SENTENCE} Nothing was refunded, and the balance keeps working.`,
-    pending: (r) => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the balance is closed, but the refund has not gone through yet. Ask again to retry; if it still cannot be sent, we refund it by hand.`,
+    pending: (r) => (r.awaitingApproval === true ? refundAwaitingApprovalSentence(r) : `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the balance is closed, but the refund has not gone through yet. Ask again to retry; if it still cannot be sent, we refund it by hand.`),
     in_flight: () => "A call on this balance is still running; ask again when it ends. Nothing moved.",
     disputed: () => "The payment for this balance is under a dispute, so the dispute settles what goes back to the card.",
     blocked: () => REFUND_HELD_SENTENCE,
