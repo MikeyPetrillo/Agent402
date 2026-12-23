@@ -355,7 +355,16 @@ personal(true);
   ok(tco.metadata?.credits_where === "US", "a personal top-up checkout keeps the country it was started from");
   const TS = await cr.claim(paid("cs_sc_top", { card: "crypto", email: "cs_sc_us@x.com", meta: { credits_topup: S.keyId, credits_account: "cs_sc_us@x.com", credits_where: "US" } }));
   ok(TS.status === "topped_up", `a personal top-up paid in stablecoins from the US lands (${TS.status} ${TS.reason || ""})`);
+  const mailsBefore = mails.length;
   const TW = await cr.claim(paid("cs_sc_top2", { card: "crypto", email: "cs_sc_us@x.com", meta: { credits_topup: S.keyId, credits_account: "cs_sc_us@x.com", credits_where: "DE" } }));
+  // The email for a refusal whose refund waits for approval says so; it never says the refund was made.
+  {
+    const { REFUSED_USDC_REFUND_PHRASE } = await import("../src/credits-sales.js");
+    const { waitUntil } = await import("./lib/wait-until.js");
+    await waitUntil(() => mails.length > mailsBefore);
+    const m = JSON.stringify(mails.slice(mailsBefore));
+    ok(mails.length === mailsBefore + 1 && [].concat(mails.at(-1).to).join() === "cs_sc_us@x.com" && m.includes(`your payment ${REFUSED_USDC_REFUND_PHRASE}.`) && /in USDC to the wallet that paid, once we approve the refund/.test(m) && !/was refunded in full/.test(m), `the email for a refused stablecoin top-up says the payment is refunded in USDC once we approve it (${m.slice(0, 400)})`);
+  }
   ok(TW.reason === "personal_us_only" && TW.refunded === false && await heldThenApproved("cs_sc_top2"), "...and one started from outside the US adds nothing; its refund waits for approval, then is sent");
 }
 

@@ -79,30 +79,41 @@ const { _credits, operatorAuthed, operatorNotFound, operatorActorOf = () => null
   // draws on was made in stablecoins (listed as refundApprovalsOwed): the
   // request is sent again under this approval, each part read and its wallet
   // screened as on every send. Body { keyId, live: true }; without live it
-  // answers what waits and sends nothing.
+  // answers what waits and sends nothing, from the same lookup the live call
+  // makes (refundApprovalPreview): a key with no unfinished refund request is
+  // a 404 either way, and one a fraud warning froze before any request is
+  // approved on POST /__operator/credits/fraud-refund.
   app.post("/__operator/credits/refund-approve", express.json({ limit: "4kb" }), async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     res.set("Cache-Control", "no-store");
     const keyId = String(req.body?.keyId || "");
     if (!/^[0-9a-f]{12}$/.test(keyId)) return res.status(400).json({ error: "keyId must be a 12-character key id" });
     try {
+      const NOT_LISTED = "no refund request on that key is unfinished; a key a fraud warning froze before any request is approved on POST /__operator/credits/fraud-refund";
       if (req.body?.live !== true) {
-        const waits = (await _credits.refundApprovalsOwed()).find((x) => x.keyId === keyId) || null;
-        if (!waits && !(await _credits.refundRequestsOwed()).includes(keyId)) return res.status(404).json({ error: "no refund on that key is waiting" });
-        return res.json({ ok: true, live: false, keyId, awaitingApproval: Boolean(waits), ...(waits ? { awaitingUsd: waits.usd, since: waits.since } : {}), note: 'nothing was sent: pass {"live": true} to approve and send this refund' });
+        const p = await _credits.refundApprovalPreview(keyId);
+        if (p.status !== "listed") return res.status(404).json({ ok: false, live: false, status: "not_listed", error: NOT_LISTED });
+        return res.json({ ok: true, live: false, keyId, awaitingApproval: p.awaitingApproval, ...(p.awaitingApproval ? { awaitingUsd: p.awaitingUsd, since: p.since } : {}), note: 'nothing was sent: pass {"live": true} to approve and send this refund' });
       }
       const r = await _credits.approveRefundRequest(keyId);
-      res.status(r.status === "refunded" || r.status === "blocked" ? 200 : r.status === "pending" ? 202 : r.status === "not_listed" || r.status === "unknown" ? 404 : 409).json({ ok: r.status === "refunded" || r.status === "pending", live: true, ...r });
+      const missing = r.status === "not_listed" || r.status === "unknown";
+      res.status(r.status === "refunded" || r.status === "blocked" ? 200 : r.status === "pending" ? 202 : missing ? 404 : 409).json({ ok: r.status === "refunded" || r.status === "pending", live: true, ...r, ...(missing ? { error: NOT_LISTED } : {}) });
     } catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
   });
   // Approve the refund an early fraud warning left owed on a frozen key (one
   // the card refund made without review did not send: switched off, over its day total, or
-  // spanning other payments). Body { keyId }.
+  // spanning other payments). Body { keyId }. The card shares are sent as
+  // before. A share paid in stablecoins is sent only with { live: true }, the
+  // rule of the two approval routes above: without it that share is held as
+  // waiting for approval, nothing of it is sent, and the answer says so.
   app.post("/__operator/credits/fraud-refund", express.json(), async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     const keyId = String(req.body?.keyId || "");
     if (!/^[0-9a-f]{12}$/.test(keyId)) return res.status(400).json({ error: "keyId must be a 12-character key id" });
-    try { res.json(await _credits.approveFraudRefund(keyId)); }
+    try {
+      const r = await _credits.approveFraudRefund(keyId, { live: req.body?.live === true });
+      res.json({ ...r, ...(r?.awaitingApproval === true ? { note: 'the share paid in USDC was not sent: send this request again with {"live": true} to approve and send it' } : {}) });
+    }
     catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
   });
   app.post("/__operator/credits/disable", express.json(), async (req, res) => {

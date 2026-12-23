@@ -81,8 +81,22 @@ export const STARTER_NO_CASH_SENTENCE = "A starter balance is promotional credit
 /** What a refund request answers while a payment it draws on was made in
  *  stablecoins (src/credits.js `awaitingApproval`), on the key route and the
  *  balance page: that payment goes back in USDC to the wallet that paid, and
- *  only once we approve it. The holder has nothing more to send. */
-export const refundAwaitingApprovalSentence = (r) => `The refund of $${Number(r?.refundUsd || 0).toFixed(2)} is recorded and the balance is closed. A payment made in USDC is refunded in USDC to the wallet that paid, once we approve it; $${Number(r?.awaitingUsd || 0).toFixed(2)} is waiting for that approval, and you do not need to ask again.`;
+ *  only once we approve it. For that share the holder has nothing more to
+ *  send. A balance loaded by more than one payment can also hold a share
+ *  that is not done for another reason (`retryUsd`: a card refund that did
+ *  not go through): asking again is what retries that one, so the sentence
+ *  says so instead of "you do not need to ask again". */
+export const refundAwaitingApprovalSentence = (r) => {
+  const usd = (v) => `$${Number(v || 0).toFixed(2)}`;
+  const lead = `The refund of ${usd(r?.refundUsd)} is recorded and the balance is closed. A payment made in USDC is refunded in USDC to the wallet that paid, once we approve it; ${usd(r?.awaitingUsd)} is waiting for that approval`;
+  return Number(r?.retryUsd) > 0
+    ? `${lead}. The other ${usd(r.retryUsd)} has not gone through yet: ask again to retry it; if it still cannot be sent, we refund it by hand.`
+    : `${lead}, and you do not need to ask again.`;
+};
+/** What a refused purchase's email says of a payment made in USDC whose
+ *  refund waits for our approval (src/credits.js refuseAndRefund): the same
+ *  rule as USDC_REFUND_SENTENCE below, as the rest of "your payment ...". */
+export const REFUSED_USDC_REFUND_PHRASE = "will be refunded in full in USDC to the wallet that paid, once we approve the refund";
 /** The /terms sentence for the same rule (the refund terms, "By card."). It
  *  is printed with the refund terms a balance carries, whatever CREDITS_CRYPTO
  *  reads now: a balance bought in USDC keeps this rule after the switch moves. */

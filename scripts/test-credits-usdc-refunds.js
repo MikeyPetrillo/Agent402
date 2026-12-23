@@ -11,6 +11,12 @@
 //      stays, and an unknown location changes nothing.
 //   3. /terms says a USDC purchase is refunded in USDC to the paying wallet,
 //      once we approve it.
+//   4. What a second read of the change found, each with its control: the
+//      balance page's words for a top-up that added nothing, a top-up's
+//      billing location, a state spelled out, a signed-in account's other
+//      balances, two servers approving one refused purchase, the approval
+//      route's answer without `live`, a balance with a card share that
+//      failed, and the fraud review's approval of a USDC share.
 // Offline: file backend, stubbed Stripe, the sanctions list from the fixture.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { costsOrStandIn } from "./lib/stand-in-costs.js";
@@ -27,8 +33,8 @@ for (const k of ["CREDITS_PROMO_CODES", "CREDITS_CRYPTO", "CREDITS_PERSONAL_US",
 costsOrStandIn("test-credits-usdc-refunds");
 
 const { createCredits, CREDIT_PACKS, hashKey, chargeIsStablecoin, partAwaitsApproval } = await import("../src/credits.js");
-const { keyRefundAnswer, refundAwaitingApprovalSentence, USDC_REFUND_SENTENCE } = await import("../src/credits-sales.js");
-const { CRYPTO_WITHHELD_REGIONS, cryptoWithheldRegion, cryptoWithheldFor, cryptoWithheldForRequest } = await import("../src/credits-crypto-region.js");
+const { keyRefundAnswer, refundAwaitingApprovalSentence, USDC_REFUND_SENTENCE, REFUSED_USDC_REFUND_PHRASE } = await import("../src/credits-sales.js");
+const { CRYPTO_WITHHELD_REGIONS, cryptoWithheldRegion, cryptoWithheldFor, cryptoWithheldForRequest, cryptoWithheldRegionOfBilling, cryptoWithheldForBalance } = await import("../src/credits-crypto-region.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -38,6 +44,11 @@ const B = "https://agent402.tools", PACK = "credits-20", CENTS = CREDIT_PACKS[PA
 // ---- Stripe, stubbed -------------------------------------------------------------
 const creates = [], refunds = [], sessions = {}, charges = {};
 let refundFails = false;
+// `failPi`: refunds of that one payment fail. `hang`: the next refund of
+// { pi } never reaches Stripe: it waits for `until`, then throws.
+// `piReadFailsFor`: reads of that payment fail.
+let failPi = null, hang = null, piReadFailsFor = null;
+const refundsInFlight = new Set(), refundsByKey = new Map();
 const usdc = (addr) => ({ type: "crypto", crypto: { buyer_address: addr, network: "base", token_currency: "usdc" } });
 const card = (id) => ({ type: "card", card: { fingerprint: `fp_${id}`, country: "US" } });
 const session = (id, { pack = PACK, charge = null, email = `${id}@x.com`, meta = {}, billing = { state: "NC", postal_code: "27601" } } = {}) => {
@@ -48,15 +59,36 @@ const session = (id, { pack = PACK, charge = null, email = `${id}@x.com`, meta =
 };
 const stripe = {
   checkout: { sessions: { create: async (a) => { creates.push(a); return { id: "cs_new", url: "https://checkout.stripe.com/c/x" }; }, retrieve: async (id) => { if (!sessions[id]) throw new Error("no such session"); return sessions[id]; } } },
-  paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: charges[pi] ? { ...charges[pi] } : null }) },
+  paymentIntents: { retrieve: async (pi) => { if (piReadFailsFor === pi) throw new Error("the payment could not be read"); return { id: pi, latest_charge: charges[pi] ? { ...charges[pi] } : null }; } },
   refunds: {
-    create: async (a) => { if (refundFails) throw new Error("this payment cannot be refunded right now"); const c = charges[a.payment_intent]; const amount = a.amount ?? (c.amount - c.amount_refunded); refunds.push({ ...a, amount }); c.amount_refunded += amount; return { id: `re_${refunds.length}`, status: "succeeded", amount }; },
+    // One idempotency key is one refund, as at Stripe: a request under a key
+    // still in flight is refused, and one made after it answers the first's
+    // result. A full refund of a charge with nothing left is refused.
+    create: async (a, o) => {
+      if (hang && hang.pi === a.payment_intent && !hang.used) { hang.used = true; await hang.until; throw new Error("socket hang up"); }
+      if (refundFails || a.payment_intent === failPi) throw new Error("this payment cannot be refunded right now");
+      const key = o?.idempotencyKey || null;
+      if (key && refundsInFlight.has(key)) throw new Error("idempotency_key_in_use");
+      if (key && refundsByKey.has(key)) return refundsByKey.get(key);
+      if (key) refundsInFlight.add(key);
+      try {
+        await new Promise((r) => setImmediate(r));
+        const c = charges[a.payment_intent];
+        if (a.amount == null && c.amount - c.amount_refunded <= 0) throw new Error("charge_already_refunded");
+        const amount = a.amount ?? (c.amount - c.amount_refunded);
+        refunds.push({ ...a, amount, idempotencyKey: key }); c.amount_refunded += amount;
+        const r = { id: `re_${refunds.length}`, status: "succeeded", amount };
+        if (key) refundsByKey.set(key, r);
+        return r;
+      } finally { if (key) refundsInFlight.delete(key); }
+    },
     list: async () => ({ data: [] }),
     retrieve: async (id) => ({ id, status: "succeeded" }),
   },
 };
 const sanctionsEvents = [], logs = [];
-const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: (l) => logs.push(String(l)), onLoad: () => {}, onDebit: () => {}, recordSanctions: async (ev) => { sanctionsEvents.push(ev); return { id: sanctionsEvents.length, ...ev }; } });
+const mk = () => createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: (l) => logs.push(String(l)), onLoad: () => {}, onDebit: () => {}, recordSanctions: async (ev) => { sanctionsEvents.push(ev); return { id: sanctionsEvents.length, ...ev }; } });
+const cr = mk();
 const sentTo = (pi) => refunds.filter((r) => r.payment_intent === pi);
 const recOf = async (keyId) => JSON.parse(readFileSync(join(TMP, "credits", `k_${(await keyHashOf(keyId))}.json`), "utf8"));
 const hashes = new Map();
@@ -199,8 +231,11 @@ ok((await cr.approveRefundRequest("0123456789ab")).status === "not_listed" && (a
   const fw = await cr.fraudWarning("pi_cs_fw1");
   ok(fw.owed === true && fw.auto !== true && sentTo("pi_cs_fw1").length === 0, `a fraud warning on a USDC payment sends nothing automatically; the refund is owed for approval (${JSON.stringify(fw)})`);
   ok((await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state === "owed" && (await cr.refundRequestsOwed()).includes(c.keyId), "the fraud review stays owed and the key is on the owed list");
-  const ap = await cr.approveFraudRefund(c.keyId);
-  ok(ap.status === "refunded" && sentTo("pi_cs_fw1").length === 1 && (await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state === "approved", `the operator's fraud-refund approval sends it and closes the review (${ap.status})`);
+  // The fraud review's approval sends a USDC share only with `live`.
+  const dry = await cr.approveFraudRefund(c.keyId);
+  ok(dry.status === "pending" && dry.awaitingApproval === true && sentTo("pi_cs_fw1").length === 0 && (await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state === "owed" && (await cr.refundApprovalsOwed()).some((x) => x.keyId === c.keyId), `the fraud-refund approval without live sends no USDC: it waits for approval and the review stays owed (${JSON.stringify(dry)})`);
+  const ap = await cr.approveFraudRefund(c.keyId, { live: true });
+  ok(ap.status === "refunded" && sentTo("pi_cs_fw1").length === 1 && (await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state === "approved", `the operator's fraud-refund approval with live sends it and closes the review (${ap.status})`);
   // Control: the same warning on a card payment is refunded automatically, as before.
   const k = await buy("cs_fw2", { pack: SMALL });
   const fwc = await cr.fraudWarning("pi_cs_fw2");
@@ -370,7 +405,8 @@ ok((await cr.refundsOwedWord(0)) === "ok", "with every approval made, nothing is
   const reqSend = sends.find((i) => inFn(i) === "requestRefundOf");
   const hold = src.lastIndexOf("if (charge.stablecoin && !approved) {", reqSend);
   ok(hold > fnAt("requestRefundOf") && /\n        continue;\n      \}/.test(src.slice(hold, reqSend)), "the holder's request reaches its send only past the stablecoin hold, which continues without sending");
-  same([...src.matchAll(/requestRefundOf\(([^)]*)\)/g)].map((m) => m[1]).filter((a) => /approved: true/.test(a)).sort(), ["hit.hash, { approved: true }", "hit.hash, { approved: true }", "hits[0].hash, { cause: \"winddown\", approved: true }"], "an approved send is made only by the approval, the approved fraud review and the wind-down pass");
+  same([...src.matchAll(/requestRefundOf\(([^)]*)\)/g)].map((m) => m[1]).filter((a) => /approved/.test(a)).sort(), ["hash, { cause = null, approved = false } = {}", "hit.hash, { approved: live === true }", "hit.hash, { approved: true }", "hits[0].hash, { cause: \"winddown\", approved: true }"], "an approved send is made only by the approval, the wind-down pass, and the fraud review when its route is given live: true");
+  ok(/async function approveFraudRefund\(keyId, \{ live = false \} = \{\}\)/.test(src) && /return approveFraudRefund\(keyId, \{ live: true \}\);/.test(src) && /_credits\.approveFraudRefund\(keyId, \{ live: req\.body\?\.live === true \}\)/.test(readFileSync(new URL("../src/server/operator-credits.js", import.meta.url), "utf8")), "the fraud review's approval is not live unless its caller says so: the route reads the boolean, and the approval route (itself live) passes it");
 }
 
 // ---- (2) where the method is not offered ---------------------------------------------------
@@ -392,7 +428,7 @@ ok((await cr.refundsOwedWord(0)) === "ok", "with every approval made, nothing is
   ok(/credits\.createCheckout\(req\.body\?\.pack, \{[^\n]*door: "account", noCrypto: cryptoWithheldForRequest\(req\) \}\)/.test(acct), "the balance page's purchase passes the request's decision");
   ok(/noCrypto: resourceGroupOf\(r\.resource\) === "directory" \|\| cryptoWithheldForRequest\(req\) \}\)/.test(oauth), "the connector sign-in's purchase passes it too, beside the directory connector's own rule");
   const src = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
-  ok((src.match(/stripe\.checkout\.sessions\.create\(/g) || []).length === 2 && /\.\.\.creditsCheckoutMethodFields\(\{ noCrypto \}\),/.test(src) && /\.\.\.creditsCheckoutMethodFields\(\{ noCrypto: noCrypto === true \|\| cryptoWithheldFor\(\{ billing: rec\.billing \}\) \}\),/.test(src), "both credits checkouts read the decision, and the top-up also reads the balance's billing location on record");
+  ok((src.match(/stripe\.checkout\.sessions\.create\(/g) || []).length === 2 && /const withheld = noCrypto === true \|\| await accountCryptoWithheld\(email\);/.test(src) && /\.\.\.creditsCheckoutMethodFields\(\{ noCrypto: withheld \}\),/.test(src) && /\.\.\.creditsCheckoutMethodFields\(\{ noCrypto: noCrypto === true \|\| cryptoWithheldForBalance\(rec\) \|\| await accountCryptoWithheld\(account\) \}\),/.test(src), "both credits checkouts read the decision and the account's billing locations on record, and the top-up its own balance's first");
   // The checkout itself: the pack and the top-up, switch on.
   process.env.CREDITS_CRYPTO = "on";
   const PAY_LATER = ["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"];
@@ -430,6 +466,219 @@ ok((await cr.refundsOwedWord(0)) === "ok", "with every approval made, nothing is
   ok(!text(termsPage(B)).includes(USDC_REFUND_SENTENCE) && !/paid in USDC is refunded/.test(text(termsPage(B))), "control: with credits not sold the sentence is not printed");
   process.env.CREDITS_SALES = "on";
 }
+
+// ---- (4) what a second read of the change found ---------------------------------------------
+const rowOf = (id) => JSON.parse(readFileSync(join(TMP, "credits", "_sessions.json"), "utf8"))[id];
+const topUpOf = (id, keyId, email, opts = {}) => cr.claim(session(id, { pack: SMALL, email, meta: { credits_topup: keyId, credits_account: email }, ...opts }));
+const operatorApp = async () => {
+  const express = (await import("express")).default;
+  const { registerOperatorCredits } = await import("../src/server/operator-credits.js");
+  const app = express();
+  registerOperatorCredits(app, { _credits: cr, operatorAuthed: () => true, operatorNotFound: (_req, res) => res.status(404).send("Not found") });
+  const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+  const call = async (path, body) => {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+    const text = await r.text();
+    let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: r.status, json, text };
+  };
+  return { call, close: () => new Promise((r) => server.close(r)) };
+};
+
+// (4a) The balance page never says a top-up "was refunded" before the refund was sent.
+{
+  const acctJs = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
+  const fn = /\n  function topupNotAdded\(c\) \{[\s\S]*?\n  \}\n/.exec(acctJs);
+  const said = fn ? Function(`${fn[0]}\nreturn topupNotAdded;`)() : () => "(the page has no such function)";
+  ok(Boolean(fn) && acctJs.includes("note.textContent = topupNotAdded(c);") && !/note\.textContent = c\.status ===/.test(acctJs), "the balance page words a top-up that added nothing in one function, and no status carries a fixed 'was refunded' sentence");
+  // A real one: a USDC top-up of a balance already closed is refused, and its refund waits for approval.
+  const k = await buy("cs_pg1", { email: "pg1@x.com" });
+  ok((await cr.requestRefund(k.key)).status === "refunded", "a card balance is refunded and closed (the setup)");
+  const t = await topUpOf("cs_pg1t", k.keyId, "pg1@x.com", { charge: usdc(wallet(51)) });
+  ok(t.status === "topup_refused" && t.refunded === false && sentTo("pi_cs_pg1t").length === 0 && (await cr.refusalsAwaitingApproval()).includes("cs_pg1t"), `a refused USDC top-up answers refunded: false, with nothing sent (${JSON.stringify(t)})`);
+  const line = said(t);
+  ok(/^This balance could not take the top-up\. The top-up was not added and will be refunded in full to the payment method that paid\.$/.test(line) && !/was refunded/.test(line), `the page says of it that the refund is still to come (${line})`);
+  const STATUSES = ["over_balance_cap", "topup_refused", "over_limit", "not_completed"];
+  ok(STATUSES.every((status) => [false, null, undefined].every((refunded) => { const s = said({ status, refunded, error: "This purchase can't be completed right now. Try again later." }); return /will be refunded in full to the payment method that paid\.$/.test(s) && !/was refunded/.test(s) && !/\.\./.test(s); })), "every refused status whose refund has not been sent (false, or still in progress) says it will be refunded, never that it was");
+  ok(STATUSES.every((status) => { const s = said({ status, refunded: true }); return /The top-up was not added and was refunded in full\.$/.test(s) && !/will be/.test(s); }), "control: once the refund was sent, every status says it was refunded in full");
+  ok(said({ status: "processing" }) === "The top-up has not been confirmed yet. Reload in a moment." && said({ status: "unpaid", refunded: true }) === "The top-up has not been confirmed yet. Reload in a moment.", "control: a top-up not decided yet keeps its own words");
+  ok((await cr.approveRefusalRefund("cs_pg1t")).status === "refunded" && /was refunded in full\.$/.test(said(await cr.claim("cs_pg1t"))), "after the approval sends it, the same claim reads refunded and the page says so");
+}
+
+// (4b) A top-up's billing location is read too: the key keeps only its first purchase's.
+process.env.CREDITS_CRYPTO = "on";
+const topupOffered = async (keyId, email, opts = {}) => { await cr.createTopupCheckout(keyId, email, SMALL, { ip: "203.0.113.9", ...opts }); return !creates.pop().excluded_payment_method_types.includes("crypto"); };
+const packOffered = async (email, opts = {}) => { await cr.createCheckout(PACK, { email, ip: "203.0.113.9", ...opts }); return !creates.pop().excluded_payment_method_types.includes("crypto"); };
+{
+  const k = await buy("cs_tb1", { email: "tb1@x.com" });
+  ok(await topupOffered(k.keyId, "tb1@x.com"), "control: a balance billed in North Carolina is offered the method on a top-up");
+  const t0 = await topUpOf("cs_tb1a", k.keyId, "tb1@x.com");
+  ok(t0.status === "topped_up" && !("cryptoWithheld" in (await recOf(k.keyId))) && await topupOffered(k.keyId, "tb1@x.com"), "control: a top-up billed in North Carolina leaves no mark, and the next top-up is offered it");
+  const t1 = await topUpOf("cs_tb1b", k.keyId, "tb1@x.com", { billing: { state: "NY", postal_code: "10001" } });
+  const rec = await recOf(k.keyId);
+  ok(t1.status === "topped_up" && rec.cryptoWithheld === "US-NY", `a top-up billed in New York lands and leaves the region's code on the balance (${t1.status}, ${rec.cryptoWithheld})`);
+  same(rec.billing, { country: "US", state: "NC", postal: "27601" }, "the balance's own billing location is still its first purchase's");
+  ok(rec.payments.every((p) => !("billing" in p) && !("postal" in p) && !("state" in p)), "no payment entry keeps a billing location: the mark is a region code and nothing else");
+  ok(!(await topupOffered(k.keyId, "tb1@x.com")), "the next top-up of that balance withholds the method");
+  ok(cryptoWithheldForBalance(rec) && !cryptoWithheldForBalance({ ...rec, cryptoWithheld: undefined }) && !cryptoWithheldForBalance({ ...rec, cryptoWithheld: "US-NC" }) && !cryptoWithheldForBalance(null) && cryptoWithheldFor({ mark: "US-NY" }) && !cryptoWithheldFor({ mark: "NY" }), "the mark is read against the same named list: another region's code, or none, withholds nothing");
+  const t2 = await topUpOf("cs_tb1c", k.keyId, "tb1@x.com");
+  ok(t2.status === "topped_up" && (await recOf(k.keyId)).cryptoWithheld === "US-NY" && !(await topupOffered(k.keyId, "tb1@x.com")), "a later top-up billed elsewhere does not lift it");
+  // The ZIP alone names the state (the checkout often collects no state).
+  const z = await buy("cs_tb2", { email: "tb2@x.com" });
+  await topUpOf("cs_tb2a", z.keyId, "tb2@x.com", { billing: { state: null, postal_code: "11201" } });
+  ok((await recOf(z.keyId)).cryptoWithheld === "US-NY" && !(await topupOffered(z.keyId, "tb2@x.com")), "a top-up whose ZIP code is in New York, with no state given, does the same");
+}
+
+// (4c) A state spelled out, and a ZIP code that names the state whatever the state field says.
+{
+  const NY_BILLINGS = [{ country: "US", state: "New York", postal: "10001" }, { country: "US", state: "new york" }, { country: "US", state: " NEW  YORK ", postal: null }, { country: "us", state: "New York State" }, { country: "US", state: "N.Y.", postal: "10001" }, { country: "US", state: "NC", postal: "10001" }, { country: "US", state: "New York", postal_code: "10001" }, { country: "US", state: "Somewhere", postal: "14201-1234" }];
+  ok(NY_BILLINGS.every((billing) => cryptoWithheldFor({ billing }) && cryptoWithheldRegionOfBilling(billing) === "US-NY"), "a billing location reads as New York from the state spelled out, or from a New York ZIP code whatever the state field holds");
+  const ELSEWHERE = [{ country: "US", state: "New Jersey", postal: "07030" }, { country: "US", state: "North Carolina", postal: "27601" }, { country: "US", state: "York" }, { country: "US", state: "New Yorkshire" }, { country: "CA", state: "New York" }, { country: "GB", state: "New York", postal: "10001" }, { country: "MX", postal: "10001" }, { state: "New York", postal: "10001" }, { country: "US", state: "" }, { country: "US", postal: "1000" }];
+  ok(ELSEWHERE.every((billing) => !cryptoWithheldFor({ billing }) && cryptoWithheldRegionOfBilling(billing) === null) && cryptoWithheldRegionOfBilling(null) === null && cryptoWithheldRegionOfBilling("US-NY") === null, "controls: another state by name, a name that only starts the same, another country with the same name or ZIP digits, and no country withhold nothing");
+  // Through a purchase: the address Stripe hands over with the state spelled out.
+  const k = await buy("cs_sp1", { email: "sp1@x.com", billing: { state: "New York", postal_code: "10001" } });
+  ok((await recOf(k.keyId)).billing.state === "NEW YORK" && !(await topupOffered(k.keyId, "sp1@x.com")), "a balance bought with the state spelled out keeps its billing record as before, and its top-up withholds the method");
+}
+
+// (4d) A signed-in account with a balance billed in New York: a new balance, and its other balances.
+{
+  const ny = await buy("cs_ac1", { email: "ac1@x.com", billing: { state: "NY", postal_code: "10001" } });
+  ok(!(await packOffered("ac1@x.com")) && !(await packOffered("AC1@x.com")), "a new balance for an account that holds a New York balance withholds the method, wherever the visitor is");
+  ok(await packOffered("ac-other@x.com") && await packOffered(null), "controls: another account, and a checkout with no account, are offered it");
+  ok(!(await packOffered("tb1@x.com")), "an account whose balance carries a top-up's mark is read the same way");
+  const second = await buy("cs_ac2", { email: "ac1@x.com" });
+  ok((await recOf(second.keyId)).billing.state === "NC" && !(await topupOffered(second.keyId, "ac1@x.com")), "a top-up of that account's other balance, itself billed elsewhere, withholds it too");
+  ok(!(await topupOffered(ny.keyId, "ac1@x.com")), "control: the New York balance's own top-up withholds it, as before");
+  const lone = await buy("cs_ac3", { email: "ac3@x.com" });
+  ok(await topupOffered(lone.keyId, "ac3@x.com") && await packOffered("ac3@x.com"), "control: an account with no New York balance is offered it on both");
+  delete process.env.CREDITS_CRYPTO;
+  ok(!(await packOffered("ac3@x.com")) && !(await packOffered("ac1@x.com")), "control: with the switch off the method is excluded for every account, as before");
+  process.env.CREDITS_CRYPTO = "on";
+  ok(creates.length === 0, "every checkout above was created; none was refused");
+}
+delete process.env.CREDITS_CRYPTO;
+
+// (4e) Two servers approving one refused purchase: one refund, and the row stays refunded.
+{
+  const cr2 = mk(); // a second server on the same store
+  session("cs_tw1", { charge: usdc(wallet(61)) });
+  await refuse("cs_tw1");
+  const pair = await Promise.all([cr.approveRefusalRefund("cs_tw1"), cr2.approveRefusalRefund("cs_tw1")]);
+  ok(sentTo("pi_cs_tw1").length === 1 && charges.pi_cs_tw1.amount_refunded === CENTS && pair.some((x) => x.status === "refunded"), `two servers approving at once send one refund (${pair.map((x) => x.status).join()})`);
+  ok(/:refunded$/.test(rowOf("cs_tw1")) && !(await cr.refusalsToRefund()).includes("cs_tw1") && (await cr2.claim("cs_tw1")).refunded === true, `the session reads refunded on both servers (${rowOf("cs_tw1")})`);
+  const sent = sentTo("pi_cs_tw1")[0];
+  ok(sent.idempotencyKey === "credits-refusal-refund-cs_tw1-0" && sent.metadata.credits_refused === "approved" && sent.metadata.credits_refusal === "refused-review", `the send carries an idempotency key made from the session, and the kind the refusal was recorded under (${sent.idempotencyKey}, ${JSON.stringify(sent.metadata)})`);
+  // The order that wrote a refunded row back to owed: one server's send never
+  // reaches Stripe, the other's lands and is recorded, then the first fails
+  // and cannot read the charge.
+  session("cs_tw2", { charge: usdc(wallet(62)) });
+  await refuse("cs_tw2");
+  let release;
+  hang = { pi: "pi_cs_tw2", used: false, until: new Promise((r) => { release = r; }) };
+  const late = cr2.approveRefusalRefund("cs_tw2");
+  ok(await waitUntil(() => hang.used), "the second server's send is in flight (the setup)");
+  const first = await cr.approveRefusalRefund("cs_tw2");
+  piReadFailsFor = "pi_cs_tw2";
+  release();
+  const lost = await late;
+  piReadFailsFor = null; hang = null;
+  ok(first.status === "refunded" && lost.status === "failed" && sentTo("pi_cs_tw2").length === 1, `one send landed; the other failed and could not read the charge (${first.status}, ${lost.status})`);
+  ok(/:refunded$/.test(rowOf("cs_tw2")) && !(await cr.refusalsToRefund()).includes("cs_tw2") && !(await cr2.refusalsToRefund()).includes("cs_tw2") && (await cr.claim("cs_tw2")).refunded === true, `the failed send did not write the refunded session back to owed (${rowOf("cs_tw2")})`);
+  // The same order with the charge readable: the late server sees the refund and says so.
+  session("cs_tw3", { charge: usdc(wallet(63)) });
+  await refuse("cs_tw3");
+  hang = { pi: "pi_cs_tw3", used: false, until: new Promise((r) => { release = r; }) };
+  const late3 = cr2.approveRefusalRefund("cs_tw3");
+  await waitUntil(() => hang.used);
+  await cr.approveRefusalRefund("cs_tw3");
+  release();
+  const seen = await late3;
+  hang = null;
+  ok(seen.status === "refunded" && seen.alreadyRefunded === true && sentTo("pi_cs_tw3").length === 1 && /:refunded$/.test(rowOf("cs_tw3")), `a send that fails after the payment was refunded answers refunded, sent by the other request (${JSON.stringify(seen)})`);
+  // A send Stripe refuses is still owed, and the next approval is a new send, not a replay of the failure.
+  session("cs_tw4", { charge: usdc(wallet(64)) });
+  await refuse("cs_tw4");
+  failPi = "pi_cs_tw4";
+  const f = await cr.approveRefusalRefund("cs_tw4");
+  failPi = null;
+  ok(f.status === "failed" && /^refused-review:failed@\d{13}$/.test(rowOf("cs_tw4")) && (await cr.refusalsToRefund()).includes("cs_tw4") && !(await cr.refusalsAwaitingApproval()).includes("cs_tw4") && (await cr.claim("cs_tw4")).refunded === false, `control: a send Stripe refuses is recorded failed, with when, and stays owed (${rowOf("cs_tw4")})`);
+  const stamp = rowOf("cs_tw4").split("@")[1];
+  const g = await cr.approveRefusalRefund("cs_tw4");
+  ok(g.status === "refunded" && sentTo("pi_cs_tw4").length === 1 && sentTo("pi_cs_tw4")[0].idempotencyKey === `credits-refusal-refund-cs_tw4-${stamp}` && rowOf("cs_tw4") === "refused-review:refunded", `approved again, it is sent under a new idempotency key (${sentTo("pi_cs_tw4")[0]?.idempotencyKey})`);
+  await cr.markRefusalRefunded("cs_tw4");
+  ok(rowOf("cs_tw4") === "refused-review:refunded", "control: marking a refunded session leaves it refunded");
+}
+
+// (4f) refund-approve without live answers from the lookup the live call makes.
+{
+  process.env.CREDITS_EFW_AUTO_REFUND = "off";
+  const op = await operatorApp();
+  const e = await buy("cs_pv1", { email: "pv1@x.com" });
+  const fw = await cr.fraudWarning("pi_cs_pv1");
+  ok(fw.owed === true && (await cr.refundRequestsOwed()).includes(e.keyId) && !(await recOf(e.keyId)).refundRequest, "a card key a fraud warning froze is on the owed list with no refund request (the setup)");
+  const dry = await op.call("/__operator/credits/refund-approve", { keyId: e.keyId });
+  const live = await op.call("/__operator/credits/refund-approve", { keyId: e.keyId, live: true });
+  ok(dry.status === 404 && live.status === 404 && dry.json.status === "not_listed" && live.json.status === "not_listed" && dry.json.ok === false && sentTo("pi_cs_pv1").length === 0, `without live and with it the route answers the same 404 for a key with no unfinished request (${dry.status}, ${live.status})`);
+  ok(/fraud-refund/.test(dry.json.error) && dry.json.error === live.json.error && !/pass \{"live": true\}/.test(dry.text), "both name the route that approves a fraud review, and neither offers an approval that cannot be made");
+  same(await cr.refundApprovalPreview(e.keyId), { status: "not_listed" }, "the preview reads no unfinished request there");
+  ok((await cr.refundApprovalPreview("0123456789ab")).status === "not_listed" && (await cr.refundApprovalPreview("")).status === "not_listed", "nor for an unknown key id");
+  const viaFraud = await op.call("/__operator/credits/fraud-refund", { keyId: e.keyId });
+  ok(viaFraud.status === 200 && viaFraud.json.status === "refunded" && !("note" in viaFraud.json) && sentTo("pi_cs_pv1").length === 1, `control: that key's card refund is approved on fraud-refund, with no live flag, as before (${viaFraud.text.slice(0, 100)})`);
+  // A waiting USDC request: the preview and the route agree with the live call.
+  const u = await buy("cs_pv2", { charge: usdc(wallet(65)) });
+  await cr.requestRefund(u.key);
+  const pv = await cr.refundApprovalPreview(u.keyId);
+  ok(pv.status === "listed" && pv.awaitingApproval === true && pv.awaitingUsd === CENTS / 100 && /^\d{4}-\d{2}-\d{2}T/.test(pv.since) && sentTo("pi_cs_pv2").length === 0, `control: a waiting USDC request is previewed with its amount, and nothing is sent (${JSON.stringify(pv)})`);
+  const dry2 = await op.call("/__operator/credits/refund-approve", { keyId: u.keyId });
+  const live2 = await op.call("/__operator/credits/refund-approve", { keyId: u.keyId, live: true });
+  ok(dry2.status === 200 && dry2.json.awaitingApproval === true && dry2.json.awaitingUsd === CENTS / 100 && live2.status === 200 && live2.json.status === "refunded" && sentTo("pi_cs_pv2").length === 1, "control: the route previews it, then the live call sends it");
+  await op.close();
+  delete process.env.CREDITS_EFW_AUTO_REFUND;
+}
+
+// (4g) A balance loaded by a card and by USDC, whose card share fails: asking again is what retries it.
+{
+  const c = await buy("cs_mx1", { email: "mx1@x.com" });
+  ok((await topUpOf("cs_mx1t", c.keyId, "mx1@x.com", { charge: usdc(wallet(71)) })).status === "topped_up", "a card balance is topped up in USDC (the setup)");
+  failPi = "pi_cs_mx1";
+  const r = await cr.requestRefund(c.key);
+  ok(r.status === "pending" && r.awaitingApproval === true && r.refundUsd === (CENTS + SMALL_CENTS) / 100 && r.awaitingUsd === SMALL_CENTS / 100 && r.retryUsd === CENTS / 100 && sentTo("pi_cs_mx1").length === 0 && sentTo("pi_cs_mx1t").length === 0, `the request names the share that waits for approval and the share that is not done for another reason (${JSON.stringify(r)})`);
+  const msg = keyRefundAnswer(r).body.message;
+  ok(!/do not need to ask again/.test(msg) && msg.endsWith("$5.00 is waiting for that approval. The other $20.00 has not gone through yet: ask again to retry it; if it still cannot be sent, we refund it by hand.") && !/\u2014/.test(msg), `the holder is told to ask again for the card share (${msg})`);
+  failPi = null;
+  const again = await cr.requestRefund(c.key);
+  ok(again.status === "pending" && again.awaitingApproval === true && again.awaitingUsd === SMALL_CENTS / 100 && !("retryUsd" in again) && sentTo("pi_cs_mx1").length === 1 && sentTo("pi_cs_mx1t").length === 0, `asked again, the card share is sent and the USDC share still waits (${JSON.stringify(again)})`);
+  ok(/is waiting for that approval, and you do not need to ask again\.$/.test(keyRefundAnswer(again).body.message), "with only the approval left, the holder has nothing more to send, and is told so");
+  const ap = await cr.approveRefundRequest(c.keyId);
+  ok(ap.status === "refunded" && sentTo("pi_cs_mx1t").length === 1, `the approval then sends the USDC share (${ap.status})`);
+  const only = await buy("cs_mx2", { charge: usdc(wallet(73)) });
+  const alone = await cr.requestRefund(only.key);
+  ok(alone.awaitingApproval === true && !("retryUsd" in alone) && (await cr.approveRefundRequest(only.keyId)).status === "refunded", "control: a balance paid in USDC alone names no other share");
+}
+
+// (4h) The fraud review's approval: the card share as before, the USDC share only with live: true.
+{
+  process.env.CREDITS_EFW_AUTO_REFUND = "off";
+  const op = await operatorApp();
+  const c = await buy("cs_fx1", { email: "fx1@x.com" });
+  await topUpOf("cs_fx1t", c.keyId, "fx1@x.com", { charge: usdc(wallet(72)) });
+  ok((await cr.fraudWarning("pi_cs_fx1")).owed === true, "a fraud warning on the card payment of a mixed balance leaves its refund owed (the setup)");
+  const stateOf = async () => (await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state;
+  const r1 = await op.call("/__operator/credits/fraud-refund", { keyId: c.keyId });
+  ok(r1.status === 200 && r1.json.status === "pending" && r1.json.awaitingApproval === true && r1.json.awaitingUsd === SMALL_CENTS / 100 && /"live": true/.test(r1.json.note) && sentTo("pi_cs_fx1").length === 1 && sentTo("pi_cs_fx1t").length === 0 && (await stateOf()) === "owed", `fraud-refund without live sends the card share and holds the USDC share; the review stays owed (${r1.text.slice(0, 160)})`);
+  ok((await cr.refundApprovalsOwed()).some((x) => x.keyId === c.keyId && x.usd === SMALL_CENTS / 100), "the held share is on the approvals list");
+  for (const live of ["true", 1, "yes", null]) await op.call("/__operator/credits/fraud-refund", { keyId: c.keyId, live });
+  ok(sentTo("pi_cs_fx1t").length === 0 && sentTo("pi_cs_fx1").length === 1 && (await stateOf()) === "owed", "only live: true (the boolean) sends it, and the card share is not sent twice");
+  const r2 = await op.call("/__operator/credits/fraud-refund", { keyId: c.keyId, live: true });
+  ok(r2.status === 200 && r2.json.status === "refunded" && !("note" in r2.json) && sentTo("pi_cs_fx1t").length === 1 && (await stateOf()) === "approved", `with live: true the USDC share is sent and the review closes (${r2.text.slice(0, 120)})`);
+  await op.close();
+  delete process.env.CREDITS_EFW_AUTO_REFUND;
+}
+ok((await cr.refundsOwedWord(0)) === "ok", "with every approval above made, nothing is owed");
+
+// The refusal email's words for a refund that waits for approval (sent by src/credits.js refusalRefundWords;
+// the mail itself is read in scripts/test-credits-personal.js).
+ok(REFUSED_USDC_REFUND_PHRASE === "will be refunded in full in USDC to the wallet that paid, once we approve the refund" && !/\u2014/.test(REFUSED_USDC_REFUND_PHRASE) && USDC_REFUND_SENTENCE.includes("in USDC to the wallet that paid, once we approve the refund"), "a refused USDC purchase's email says the refund is made in USDC to the paying wallet once approved, in the terms' own words");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
