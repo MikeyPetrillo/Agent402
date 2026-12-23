@@ -142,6 +142,7 @@
     "EVM_RPC_<X>": "EVM RPC endpoint.",
     "REFUND_RPC_<X>": "Refund RPC endpoint.",
     "REVENUE_LEDGER_FROM_<X>": "Revenue ledger from.",
+    "SOR_WALLET_DAILY_GROSS_USD_<X>": "One chain's own value of SOR_WALLET_DAILY_GROSS_USD.",
     "SOR_WALLET_DAILY_MAX_USD_<X>": "Router wallet daily maximum, in USD.",
     "UPSTREAM_BUYER_LOW_USD_<X>": "Upstream buyer low, in USD."
   },
@@ -1232,7 +1233,9 @@
     "SOR_TEMPO_FROM_BASE": "Router tempo from base.",
     "SOR_TEMPO_MIN_DISTINCT_PAYERS": "Router tempo minimum distinct payers.",
     "SOR_TEMPO_MIN_SETTLED_TX": "Router tempo minimum settled transaction.",
+    "SOR_WALLET_DAILY_GROSS_USD": "With SOR_WALLET_DAILY_PAID_BACK on: the most one chain's spending wallet pays outside sellers in any 24 hours, in USD, whether a buyer's payment covered the purchase or not. Unset = 10 times that chain's daily maximum; 0 or off disables it.",
     "SOR_WALLET_DAILY_MAX_USD": "Router wallet daily maximum, in USD.",
+    "SOR_WALLET_DAILY_PAID_BACK": "on = a router purchase the buyer's settled payment covered in full leaves its chain wallet's daily maximum, and SOR_WALLET_DAILY_GROSS_USD bounds everything paid out. Unset = every purchase stays counted.",
     "SPAN_BLOCKS": "Span blocks.",
     "SQL_CERT_SIGNING_KEY": "SQL cert signing key (a credential, set on the host).",
     "SQL_QUERY_STATS_FILE": "SQL query stats file path.",

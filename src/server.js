@@ -13443,7 +13443,8 @@ app.use((req, res, next) => {
       // What an outside seller was paid for this call leaves the chain wallet's
       // daily ceiling once the buyer's payment for it is shown settled, on a
       // chain or from a bought credits balance (src/external-spend-guard.js
-      // spendPaidBack). A starter balance and a per-call card stay counted.
+      // spendPaidBack, off unless SOR_WALLET_DAILY_PAID_BACK=on). A starter
+      // balance and a per-call card stay counted.
       if (Array.isArray(req.__externalSpends) && req.__externalSpends.length && !FREE_MODE && res.statusCode === 200
         && req.creditsStarter !== true && !req.stripeSettled && res.getHeader("X-Pow-Accepted") !== "true" && res.getHeader("X-Trial-Accepted") !== "true") {
         try {

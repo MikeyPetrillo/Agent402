@@ -454,13 +454,30 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
 }
 
 // What a buyer's own settled payment covered leaves the chain's daily ceiling;
-// everything paid out stays under a second one.
+// everything paid out stays under a second one. Off unless
+// SOR_WALLET_DAILY_PAID_BACK=on: unset, every spend is decided as before.
 {
   const g = await import("../src/external-spend-guard.js");
   __reset();
   const t = Date.now(), P = "0xpaidback", close = (x, y) => Math.abs(x - y) < 1e-9;
   const buy = (usd, at = t) => { const d = g.reserveSpend(null, usd, { chain: "base", now: at }); return d.ok ? d.handle : null; };
   let n = 0;
+  delete process.env.SOR_WALLET_DAILY_PAID_BACK;
+  ok(g.paidBackOn() === false && g.paidBackOn({ SOR_WALLET_DAILY_PAID_BACK: " ON " }) === true && ["1", "true", "yes", "off", ""].every((v) => g.paidBackOn({ SOR_WALLET_DAILY_PAID_BACK: v }) === false), "the paid-back rule is off unless SOR_WALLET_DAILY_PAID_BACK is on");
+  for (; n < 40; n++) { const h = buy(2); if (!h) break; resolveSpend(h, true); g.spendPaidBack([h], 2.1, t); }
+  ok(n === 12 && close(g.walletDailySpentUsd("base", t), 24), `off: a paid-back purchase stays counted and the day stops at the $25 ceiling (${n} of $2)`);
+  {
+    const st = g.walletDailyStatus(t).chains.base;
+    ok(st.spentUsd === 24 && st.calls === 12 && st.paidOutCeilingUsd === null && st.paused === false, "off: the status reads every spend as counted and no second ceiling");
+  }
+  process.env.SOR_WALLET_DAILY_GROSS_USD = "4";
+  __reset();
+  for (n = 0; n < 40 && buy(2); n++);
+  ok(n === 12, `off: a second ceiling set on its own refuses nothing (${n} of $2)`);
+  delete process.env.SOR_WALLET_DAILY_GROSS_USD;
+  __reset();
+  process.env.SOR_WALLET_DAILY_PAID_BACK = "on";
+  n = 0;
   for (; n < 40; n++) { const h = buy(2); if (!h) break; resolveSpend(h, true); g.spendPaidBack([h], 2.1, t); }
   ok(n === 40 && g.walletDailySpentUsd("base", t) === 0 && close(g.walletDailyPaidOutUsd("base", t), 80), `paid-back purchases do not use up the day (${n} of $2)`);
   ok(g.walletDailyStatus(t).chains.base.calls === 40, "and every one is still counted");
@@ -476,6 +493,10 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   ok(close(g.walletDailySpentUsd("base", t), 2.5) && close(g.walletDailyPaidOutUsd("base", t), 4.5), "a spend is cleared once");
   g.spendPaidBack([h2], NaN, t); g.spendPaidBack([h2], -1, t); g.spendPaidBack([null, {}], 5, t); g.spendPaidBack(undefined, 5, t);
   ok(close(g.walletDailySpentUsd("base", t), 2.5), "no amount, no clearing");
+  delete process.env.SOR_WALLET_DAILY_PAID_BACK;
+  ok(close(g.walletDailySpentUsd("base", t), 4.5) && g.walletDailyStatus(t).chains.base.spentUsd === 4.5, "switched off again, a spend cleared earlier counts again");
+  process.env.SOR_WALLET_DAILY_PAID_BACK = "on";
+  ok(close(g.walletDailySpentUsd("base", t), 2.5), "and leaves again when it is back on");
   ok(close(g.walletDailyPaidOutUsd("base", t + 24 * 3600_000 + 1), 0), "paid-back rows age out too");
   __reset();
   for (n = 0; n < 200; n++) { const h = buy(2); if (!h) break; resolveSpend(h, true); g.spendPaidBack([h], 2, t); }
@@ -484,6 +505,7 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   process.env.SOR_WALLET_DAILY_GROSS_USD = "off";
   ok(maySpend(P, 2, { chain: "base", now: t }).ok === true, "and can be switched off");
   delete process.env.SOR_WALLET_DAILY_GROSS_USD;
+  delete process.env.SOR_WALLET_DAILY_PAID_BACK;
   const server = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
   const at = server.indexOf("spendPaidBack(req.__externalSpends"), before = server.slice(at - 700, at);
   ok(at > 0 && /paidAndSettled\(req, res/.test(before) && /req\.creditsStarter !== true && !req\.stripeSettled/.test(before) && /!FREE_MODE && res\.statusCode === 200/.test(before), "the server clears on settle evidence only, never for a starter balance, a per-call card or a free call");

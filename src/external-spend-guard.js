@@ -220,6 +220,9 @@ function releasePayerShared(pre) {
 // A second ceiling bounds everything paid out in the day, paid back or not:
 // SOR_WALLET_DAILY_GROSS_USD (and _<CHAIN>), default PAID_OUT_MULTIPLIER times
 // the chain's own ceiling; `0` or `off` disables it.
+// Off unless SOR_WALLET_DAILY_PAID_BACK=on (read at call time): unset, no spend
+// leaves a ceiling, a row folded earlier counts again, and the second ceiling
+// is not read, so every spend is decided exactly as before.
 const DEFAULT_WALLET_DAILY_MAX_USD = 25;
 const PAID_OUT_MULTIPLIER = 10;
 const WALLET_DAY_MS = 24 * 60 * 60_000;
@@ -607,6 +610,9 @@ export function walletDailyCeilingUsd(chain) {
   return all === undefined ? DEFAULT_WALLET_DAILY_MAX_USD : all;
 }
 
+/** Whether a spend the buyer's settled payment covered leaves its chain's daily ceiling. */
+export const paidBackOn = (env = process.env) => String(env?.SOR_WALLET_DAILY_PAID_BACK ?? "").trim().toLowerCase() === "on";
+
 /** The ceiling on everything paid out on a chain in 24 h, or null when disabled. */
 export function walletDailyPaidOutCeilingUsd(chain) {
   const k = chainKeyOf(chain);
@@ -668,7 +674,8 @@ export function globalExposureUsd(now = Date.now()) {
 export function walletDailySpentUsd(chain, now = Date.now()) {
   const k = chainKeyOf(chain);
   if (!k) return 0;
-  return pruneChain(k, now).reduce((s, r) => s + (r.back === true ? 0 : r.usd), 0);
+  const on = paidBackOn();
+  return pruneChain(k, now).reduce((s, r) => s + (on && r.back === true ? 0 : r.usd), 0);
 }
 /** Everything paid out on a chain in the last 24 h, paid back or not. */
 export function walletDailyPaidOutUsd(chain, now = Date.now()) {
@@ -684,6 +691,7 @@ export function walletDailyPaidOutUsd(chain, now = Date.now()) {
  * evidence only, never on a handler's success.
  */
 export function spendPaidBack(handles, usd, now = Date.now()) {
+  if (!paidBackOn()) return;
   let left = microOf(usd), changed = false;
   for (const handle of new Set(Array.isArray(handles) ? handles : [handles])) {
     if (!handle?.chain || handle.withheld === true) continue;
@@ -902,7 +910,7 @@ function decideSpend(payer, usd, { maxUnsettledUsd = DEFAULT_MAX_UNSETTLED_USD, 
       }
     }
   }
-  if (ck) {
+  if (ck && paidBackOn()) {
     const most = maxPaidOutUsd !== undefined ? maxPaidOutUsd : walletDailyPaidOutCeilingUsd(ck);
     const out = most == null ? 0 : walletDailyPaidOutUsd(ck, now);
     if (most != null && out + (Number(usd) || 0) > most) {
@@ -1097,8 +1105,9 @@ export function walletDailyStatus(now = Date.now()) {
   for (const k of new Set([...WALLET_CHAINS, ...chainLedger.keys()])) {
     const rows = pruneChain(k, now);
     const sumOf = (list) => Number(list.reduce((s, r) => s + r.usd, 0).toFixed(6));
-    const spentUsd = sumOf(rows.filter((r) => r.back !== true)), paidOutUsd = sumOf(rows);
-    const paidOutCeilingUsd = walletDailyPaidOutCeilingUsd(k);
+    const on = paidBackOn();
+    const spentUsd = sumOf(on ? rows.filter((r) => r.back !== true) : rows), paidOutUsd = sumOf(rows);
+    const paidOutCeilingUsd = on ? walletDailyPaidOutCeilingUsd(k) : null;
     const ceilingUsd = walletDailyCeilingUsd(k);
     chains[k] = {
       spentUsd, calls: rows.reduce((n, r) => n + (r.back === true ? r.n || 1 : 1), 0), ceilingUsd, paidOutUsd, paidOutCeilingUsd,
