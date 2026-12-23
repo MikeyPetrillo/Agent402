@@ -437,6 +437,25 @@ personal(true);
     let termsAdded;
     try { termsAdded = cs.personalUseTerms(); } finally { if (before === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = before; }
     ok(/outside the regions under comprehensive U\.S\. sanctions \(see /.test(termsDefault) && /outside the regions we do not serve \(see /.test(termsAdded) && !/comprehensive/.test(termsAdded) && termsAdded.replace("we do not serve", "under comprehensive U.S. sanctions") === termsDefault, "the personal-use terms sentence follows the refused set, and is unchanged by default");
+    // A HELD payment keeps the sanctions sentence under any country set. The
+    // stored outcome "blocked" exists only for a blocking program (Cuba,
+    // North Korea); that payment is not refunded and no email is sent, so
+    // this answer is the only word its buyer gets.
+    process.env.SANCTIONS_GEO_COUNTRIES = "CU,IR,KP,SY";
+    const refundsBeforeHeld = refunds.length, mailsBeforeHeld = mails.length;
+    let HCU, HCU2, HKP, RIR;
+    try {
+      HCU = await cr.claim(paid("cs_biz_cu_added", { country: "CU", card: "crypto", address: { country: "CU" }, email: "held@example.com" }));
+      HCU2 = await cr.claim("cs_biz_cu_added");
+      HKP = await cr.claim("cs_all_kp");
+      RIR = await cr.claim("cs_all_ir");
+    } finally { if (before === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = before; }
+    await new Promise((r) => setImmediate(r));
+    ok(HCU.status === "not_completed" && HCU.reason === "personal_region" && HCU.refunded === false && !HCU.key && refunds.length === refundsBeforeHeld && mails.length === mailsBeforeHeld, `with a country outside the programs on the list, a purchase billed in Cuba is still held: nothing issued, refunded or mailed (${HCU.status}, ${HCU.refunded})`);
+    ok(HCU.error === cs.PERSONAL_REGION_REFUSED && /comprehensive US sanctions/.test(HCU.error), `...and its answer keeps the sanctions sentence, the only explanation a held payment gets (${HCU.error})`);
+    ok(HCU2.error === cs.PERSONAL_REGION_REFUSED && HCU2.refunded === false && HKP.error === cs.PERSONAL_REGION_REFUSED && HKP.refunded === false, "...as does a second claim, and the claim of a payment held before the list changed");
+    ok(RIR.refunded === true && RIR.error === cs.REGION_NOT_SERVED, "CONTROL: a returned payment's answer still follows the country set (the neutral sentence)");
+    ok((await cr.claim("cs_biz_cu_added")).error === cs.PERSONAL_REGION_REFUSED && (await cr.claim("cs_all_ir")).error === cs.PERSONAL_REGION_REFUSED, "CONTROL: under the default set both read the sanctions sentence, as before");
   }
   const AB = await cr.claim(paid("cs_all_biz", { country: "DE", card: "DE" }));
   ok(AB.status === "minted", "control: a business purchase billed in Germany issues its key");

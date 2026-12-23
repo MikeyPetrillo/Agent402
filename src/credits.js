@@ -51,7 +51,7 @@ import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { sendEmail } from "./email.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, regionRefusedText, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
+import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, regionRefusedText, PERSONAL_REGION_REFUSED, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
 import { REPORT_TAX_CODE } from "./checkout-tax.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
@@ -1139,8 +1139,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const topupRefusedAnswer = (refunded) => ({ status: "topup_refused", refunded });
   const reviewAnswer = (refunded) => ({ status: "not_completed", refunded, error: PURCHASE_REFUSED });
   const personalAnswer = (refunded) => ({ status: "not_completed", reason: "personal_us_only", refunded, error: PERSONAL_US_ONLY });
-  const regionAnswer = (refunded) => ({ status: "not_completed", reason: "personal_region", refunded, error: regionRefusedText() });
-  const refusedAnswer = (v) => (String(v).startsWith(REFUSAL_KINDS.personalRegion) ? regionAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.personal) ? personalAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.review) ? reviewAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.taxId) ? taxIdAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.refunded) ? refundedAnswer() : String(v).startsWith(REFUSAL_KINDS.cap) ? capAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.topup) ? topupRefusedAnswer(refusalRefunded(v)) : overLimitAnswer(refusalRefunded(v)));
+  // `held`: the stored outcome "blocked", which a region refusal carries only
+  // for a blocking program (BLOCKING_PROGRAM_COUNTRIES; refuseSanctionedRegion
+  // below). That payment is held and never refunded, and this answer is the
+  // only word its buyer gets (no email is sent on that path), so it keeps the
+  // sanctions sentence whatever else the operator's country set holds.
+  const regionAnswer = (refunded, held = false) => ({ status: "not_completed", reason: "personal_region", refunded, error: held ? PERSONAL_REGION_REFUSED : regionRefusedText() });
+  const refusedAnswer = (v) => (String(v).startsWith(REFUSAL_KINDS.personalRegion) ? regionAnswer(refusalRefunded(v), refusalOutcome(v) === "blocked") : String(v).startsWith(REFUSAL_KINDS.personal) ? personalAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.review) ? reviewAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.taxId) ? taxIdAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.refunded) ? refundedAnswer() : String(v).startsWith(REFUSAL_KINDS.cap) ? capAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.topup) ? topupRefusedAnswer(refusalRefunded(v)) : overLimitAnswer(refusalRefunded(v)));
   // Who bought: lowercased email and the card's fingerprint, whichever the
   // session carries, and how much of the payment Stripe has refunded already
   // (cents). A read that fails leaves a field null; the other still matches.
