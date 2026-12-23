@@ -1372,7 +1372,7 @@ holds it.
 | `SANCTIONS_EVENTS_FILE` | Sanctions events file path when the server runs without a state database. |  | `src/sanctions-events.js` |
 | `SANCTIONS_EVENTS_RETENTION_YEARS` | Years a sanctions event is kept (10 at least). |  | `src/sanctions-events.js` |
 | `SANCTIONS_GEO_BLOCK` | The 451 answer for requests from sanctioned regions; off turns it off. |  | `src/changelog.js`, `src/sanctioned-regions.js` |
-| `SANCTIONS_GEO_COUNTRIES` | Comma list of ISO country codes the geo block refuses, replacing the default set. |  | `src/sanctioned-regions.js` |
+| `SANCTIONS_GEO_COUNTRIES` | Comma list of ISO country codes the geo block refuses, replacing the default set (CU, IR, KP): to refuse one more country, name the defaults too, as in CU,IR,KP,SY. An added country is refused as the operator's own choice, counted and never recorded as a sanctions report. |  | `src/sanctioned-regions.js` |
 | `SANCTIONS_LIST_REFRESH_MS` | Sanctions list refresh, in milliseconds. | `21600000` | `src/sanctions-screen.js` |
 | `SANCTIONS_LIST_RETRY_MS` | Sanctions list retry, in milliseconds. | `300000` | `src/sanctions-screen.js`, `src/tools/sanctions-kit.js` |
 | `SANCTIONS_LIST_TIMEOUT_MS` | Sanctions list timeout, in milliseconds. | `600000` | `src/ofac-sdn.js` |

@@ -1092,7 +1092,7 @@
     "PAYMENT_REFUSALS_FILE": "Payment refusal record file path when the server runs without a state database.",
     "SANCTIONS_EVENTS_RETENTION_YEARS": "Years a sanctions event is kept (10 at least).",
     "SANCTIONS_GEO_BLOCK": "The 451 answer for requests from sanctioned regions; off turns it off.",
-    "SANCTIONS_GEO_COUNTRIES": "Comma list of ISO country codes the geo block refuses, replacing the default set.",
+    "SANCTIONS_GEO_COUNTRIES": "Comma list of ISO country codes the geo block refuses, replacing the default set (CU, IR, KP): to refuse one more country, name the defaults too, as in CU,IR,KP,SY. An added country is refused as the operator's own choice, counted and never recorded as a sanctions report.",
     "SANCTIONS_LIST_REFRESH_MS": "Sanctions list refresh, in milliseconds.",
     "SANCTIONS_LIST_RETRY_MS": "Sanctions list retry, in milliseconds.",
     "SANCTIONS_LIST_TIMEOUT_MS": "Sanctions list timeout, in milliseconds.",
