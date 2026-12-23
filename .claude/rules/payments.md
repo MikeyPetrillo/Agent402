@@ -171,11 +171,21 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   A session a code took whole completes `no_payment_required` with no payment: it issues through the same claim, books $0, refunds $0,
   and a refusal of it is claimed with nothing owed. A payment made with stablecoins has no card: the paying wallet's keyed digest
   (`wallet_<tag>`, an EVM address lowercased first, any other exactly) stands in for the card fingerprint, its card country reads ""
-  (so personal use is refused and refunded), and Stripe refunds it to the paying wallet; a refund Stripe will not send is owed for a
-  person like any other. Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
+  (so personal use is refused), and Stripe returns its refund as stablecoins to the paying wallet. The server never sends that refund
+  by itself (`chargeIsStablecoin`, `src/credits.js`): a holder's request marks the part `approval: "owed"` and answers pending with
+  `awaitingApproval`, a refused purchase is recorded with the outcome `approval`, and both read `creditsRefunds=owed` at once and are
+  listed on `/__operator/credits.json` (`refundApprovalsOwed`, `refusalsAwaitingApproval`). It is sent only inside a request the
+  operator makes: `POST /__operator/credits/refund-approve {keyId, live: true}` (`approveRefundRequest`),
+  `POST /__operator/credits/refusal-refund {session, live: true}` (`approveRefusalRefund`), the wind-down pass and an approved fraud
+  review; each screens the paying wallet again, and without `live: true` the two routes answer what waits and send nothing. A send that
+  fails is owed and needs an approval again. A card payment is refunded as before (`scripts/test-credits-usdc-refunds.js`). Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
   `CREDITS_CRYPTO=on` (default off; read only while credits are on sale, `creditsCryptoOn`) is what offers that method: off, the pack
   and top-up checkouts send `excluded_payment_method_types: ["crypto"]`; every surface that says how credits are bought reads
   `creditsPayPhrase()` ("card", or "card or crypto (USDC)" while on), never a typed method (`scripts/test-credits-promo.js`).
+  The method is withheld (`noCrypto`, the card and every other method stay, nothing refused or capped) on a checkout whose visitor the
+  CDN places in a region on `CRYPTO_WITHHELD_REGIONS` (`src/credits-crypto-region.js`: New York, from `cf-region-code` on a request
+  the CDN carried) and on a top-up of a balance whose billing location on record is there (its state, or its ZIP code's); an unknown
+  location withholds nothing.
 - **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
   `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US
