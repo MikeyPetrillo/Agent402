@@ -27,6 +27,8 @@ export function sponsoredOptOut(v) {
 // for run to their end, none is sold) or anything else (off: nothing is sold or
 // shown, and an ad still running is held, then ended with its unused days
 // refunded).
+// A paid ad is read by us before it starts (sellerAdsReadFirst): until then it
+// is shown nowhere, holds its place and its days have not begun.
 export const SELLER_ADS_PATH = "/sell/ads";
 /** The countries whose businesses may order a seller ad. The United States only
  *  for now: an EU or UK order needs its VAT number, its card's country and the
@@ -44,7 +46,11 @@ export const SELLER_AD_PAUSE_MAX_DAYS = 7;
 export const SELLER_AD_DRAFT_KEEP_DAYS = 7;
 /** An advertiser's email is deleted this many days after its ad ends. */
 export const SELLER_AD_EMAIL_KEEP_DAYS = 90;
+/** A paid ad not read by us this many days after its payment is refunded in full. */
+export const SELLER_AD_REVIEW_MAX_DAYS = 3;
 export const sellerAdsMode = (env = process.env) => { const v = String(env?.SELLER_ADS ?? "").trim(); return v === "on" || v === "closing" ? v : "off"; };
+/** A paid ad waits until we have read it, and starts then: so unless SELLER_ADS_REVIEW is "off", which starts an ad at its payment. */
+export const sellerAdsReadFirst = (env = process.env) => String(env?.SELLER_ADS_REVIEW ?? "").trim() !== "off";
 /** Paid seller ads are shown, and their copy is served. */
 export const sellerAdsShown = (env = process.env) => sellerAdsMode(env) !== "off";
 let recordsHeld = false;

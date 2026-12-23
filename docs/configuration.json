@@ -1538,6 +1538,7 @@
     "SELLER_ADS": "on sells an outside seller one labeled ad for its own service (a flat price for 7 days, by card) and shows it on the search surfaces; closing shows the ads already paid for and sells none; anything else: off, and an ad still running is held, then ended with its unused days refunded after 7 days. Selling also needs the Stripe key, its webhook secret and the mail sender.",
     "SELLER_ADS_FILE": "Seller ads store file path, used when no state database is set.",
     "SELLER_ADS_MAX": "Seller ads that may run at once (a whole number of at least 1, anything else reads as the default). With every place taken no checkout opens and the order page says when the next one opens.",
+    "SELLER_ADS_REVIEW": "Unset or any value but off: a paid seller ad waits until we have read it, shown nowhere and on its place, and starts when the operator approves it (its 7 days count from then); one declined, or not read within 3 days, is refunded in full. off: an ad starts at its payment.",
     "SPONSORED_ADDRESS_DAILY_MAX": "Sponsored first calls one client address takes per UTC day (an IPv6 /64 counts as one address; a whole number of at least 1, anything else reads as the default). Past it the call is paid as usual.",
     "SPONSORED_LISTINGS": "Set to on to show one labeled ad row on the search surfaces and fund its free first call (off by default; while off no surface adds a row or mentions ads).",
     "SPONSORED_LISTINGS_FILE": "Sponsored listings store file path, used when no state database is set.",
