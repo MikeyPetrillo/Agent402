@@ -46,6 +46,7 @@ import { usdFigure } from "./price-usd.js";
 import { createWithConsent } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields } from "./checkout-tax.js";
 import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsShown, sellerAdsForSale, sellerAdsMax, noteSellerAdRecords } from "./sponsored-switch.js";
+import { euVatRegisterOn } from "./eu-vat-register.js";
 import { adEnvelope, adWordsOf, adMatches, parseAdOrder, newProofRecord, ownsSite, checkEndpoint, nameListed, OWNER_PROOF_PATH, AD_PROOF_FIELD } from "./seller-ads-rules.js";
 
 const DAY_MS = 86_400_000;
@@ -151,7 +152,8 @@ export function createAdCounts({ redis = sharedRedis } = {}) {
  *   stripe                 the card client
  *   probe, readMarker, dnsPublishes   the endpoint, the owner document, the TXT record
  *   sanctionNames()        the sanctions names (throws while not loaded)
- *   readVat(order)         the EU's VAT register (src/eu-vat-register.js); none: a person checks every number
+ *   readVat(order)         the EU's VAT register (src/eu-vat-register.js); none: a person checks every number.
+ *                          Asked only for an order whose country is sold now, with SELLER_AD_VAT_REGISTER on (asksRegister)
  *   addressListed, walletBlocked, removed, selfCheck   the address and seller rules
  *   regionTreatment(cc)    null, or "rejected", "refused" or "blocked" for a sanctioned billing country
  *   termsDate()            the date the advertising terms print now, kept with the order
@@ -203,7 +205,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     });
   }
 
+  // The register is asked about an order only while the order's country is one
+  // this store sells to and the register is switched on. An order kept from an
+  // earlier build (an unpaid draft lives SELLER_AD_DRAFT_KEEP_DAYS days) for a
+  // country no longer sold is sent nowhere: it waits for a person, as it did.
+  const asksRegister = (a) => countries.includes(a.country) && euVatRegisterOn(env);
   const VAT_SAYS = {
+    person: "a person checks your VAT number before you can pay; come back to this page later",
     later: "we check your VAT number once the record on your site can be read",
     outside: "a person checks this VAT number before you can pay; come back to this page later",
     name: "the EU's VAT register did not confirm that this number belongs to the legal name you gave, so a person checks it before you can pay; come back to this page later",
@@ -226,7 +234,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (!Array.isArray(names) || !names.length) { retry = true; fail("screening", "our sanctions list is not loaded right now; try again in a few minutes"); }
     else if (nameListed(ad.legalName, names) || nameListed(ad.name, names)) { listed = true; fail("screening", "this ad can't be sold online; write to us and a person will look at it"); }
     let vat = null;
-    if (ad.vatId && !ad.vatVerifiedAt) {
+    if (ad.vatId && !ad.vatVerifiedAt && !asksRegister(ad)) fail("vat", VAT_SAYS.person);
+    else if (ad.vatId && !ad.vatVerifiedAt) {
       // Asked only once the site is proven, so nobody can use an order to look numbers up.
       vat = !owns ? null : ad.vatCheck?.outcome === "name" ? ad.vatCheck : await readVat(ad).catch(() => ({ outcome: "unread", at: iso(now()) }));
       if (vat?.outcome === "unread") retry = true;
@@ -282,10 +291,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     await update((ads) => { const a = need(ads, id); a.sessionId = session.id; a.checkoutUrl = session.url; return a; });
     return { url: session.url };
   }
-  const vatWaits = (a) => a.status === "draft" && Boolean(a.vatId) && !a.vatVerifiedAt && ["name", "outside"].includes(a.vatCheck?.outcome);
+  // A VAT number that waits for a person: the register is not asked about this order, or did not confirm it.
+  const vatWaits = (a) => a.status === "draft" && Boolean(a.vatId) && !a.vatVerifiedAt && (!asksRegister(a) || ["name", "outside"].includes(a.vatCheck?.outcome));
+  // We are told of one only for a country sold now, once its site is proven (the register is asked no earlier).
+  const vatTellDue = (a) => vatWaits(a) && countries.includes(a.country) && (asksRegister(a) || proven(a) === 1);
   /** Email us, once, that an order's VAT number waits for a person; one that could not be sent is tried again in an hour (tick). */
   async function tellVatWaits(id) {
-    const t = now(), due = (a) => a && vatWaits(a) && !a.vatTold?.sent && !(t - ms(a.vatTold?.at) < 60 * MIN_MS);
+    const t = now(), due = (a) => a && vatTellDue(a) && !a.vatTold?.sent && !(t - ms(a.vatTold?.at) < 60 * MIN_MS);
     if (!due(at(cache.ads, id))) return;
     const ad = await update((ads) => { const a = at(ads, id); if (!due(a)) return SKIP_UPDATE; a.vatTold = { at: iso(t), sent: false }; return a; }).catch(() => null);
     if (!ad) return; // another server is sending it
@@ -542,7 +554,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     plan(trial, []);
     if (JSON.stringify(trial) !== before) await update((ads) => { mails.length = 0; plan(ads, mails); return true; });
     for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => ["due", "pending", "failed"].includes(r.state))) await sendRefunds(a.id);
-    for (const a of Object.values(cache.ads)) if (vatWaits(a)) await tellVatWaits(a.id);
+    for (const a of Object.values(cache.ads)) if (vatTellDue(a)) await tellVatWaits(a.id);
     for (const [a, refund] of mails) await mail("ended", a, { refund, breach: false }).catch(() => false);
     // To us: each ad that started, and each a list matched while it ran. Tried every pass until the mail is taken.
     for (const a of Object.values(cache.ads)) for (const [kind, due] of [["started", Boolean(a.paidAt) && !a.toldStarted], ["match", a.check?.listed === true && Boolean(a.paidAt) && !a.toldMatch]]) {

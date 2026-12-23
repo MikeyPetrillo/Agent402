@@ -9,8 +9,29 @@
 // with `at`, when it was read, and `name`, the register's, where it gives one.
 // Only a "match" stands in for a person's check; every other valid number waits
 // for one. Some countries (Spain) give no name but say whether ours is right.
+//
+// THE REGISTER'S TERMS, read EU_VAT_TERMS_READ in the site's own text (its
+// "Specific disclaimer for this service" and its questions and answers):
+//   - the site is for persons involved in the intra-Community supply of goods
+//     or services to confirm that a given person's VAT number is valid, and it
+//     forbids any other use of its data;
+//   - it forbids retransmitting its contents, for a commercial purpose or not,
+//     and copying or reproducing them, beyond what a legitimate user needs for
+//     its own activity (its example: drawing up its own invoices);
+//   - use it reads as abusive gets the requesting address blocked;
+//   - the Commission takes no responsibility for the information;
+//   - it offers SOAP and REST services with the function of the page.
+// Whether our use fits them is the owner's decision (who may ask, and whether
+// the register's name may be kept with an order and mailed to us), so the
+// register is asked only with SELLER_AD_VAT_REGISTER=on (euVatRegisterOn).
+// Unset, no order is sent to it: every VAT number waits for a person.
 import { safeFetch } from "./tools/fetch-guard.js";
 import { vatCode } from "./tools/vat-numbers.js";
+
+/** The day the register's terms were last read (above). Read them again before turning the switch on. */
+export const EU_VAT_TERMS_READ = "2026-12-23";
+/** Whether a seller ad's VAT number may be sent to the register. Off unless SELLER_AD_VAT_REGISTER is `on`. */
+export const euVatRegisterOn = (env = process.env) => String(env?.SELLER_AD_VAT_REGISTER ?? "").trim().toLowerCase() === "on";
 
 export const EU_VAT_URL = "https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number";
 /** Where a person looks a number up: the EU's register, and HM Revenue and Customs' for a UK one. */

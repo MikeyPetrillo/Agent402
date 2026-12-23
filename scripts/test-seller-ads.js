@@ -43,7 +43,7 @@ function rig(over = {}) {
   };
   const doc = createJsonDocument({ name: `seller-ads-test-${Math.random().toString(36).slice(2, 8)}`, file: null, log: () => {} });
   w.doc = doc;
-  w.make = () => createSellerAds({
+  w.make = (more = {}) => createSellerAds({
     stripe: () => stripe, baseUrl: "https://agent402.test", doc, counts: createAdCounts({ redis: async () => null }), now: () => w.t, log: () => {},
     probe: async (url, o) => { w.probes++; return w.answer(url, o); },
     readMarker: async (origin, path) => (path === "/.well-known/agent402-owner" ? w.marker[origin] ?? null : null),
@@ -58,7 +58,7 @@ function rig(over = {}) {
     recordOwed: async (r) => { w.owed.push(r); return "minted"; },
     termsDate: () => "2027-01-02",
     mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (w.mailDown) return false; if (m) (kind === "started" || kind === "match" ? w.notes : w.mails).push({ kind, ...m }); return true; },
-    ...over,
+    ...over, ...more,
   });
   w.ads = w.make();
   w.prove = (ad) => w.dns.add(`${new URL(ad.origin).hostname} ${ad.record}`);
@@ -67,6 +67,11 @@ function rig(over = {}) {
   /** Order, prove, check out and pay: the running ad. */
   w.run = async (n, o = {}) => { const ad = await w.ads.create(order(n, o)); w.prove(ad); const c = await w.ads.checkout(ad.id, ad.token); if (!c.url) throw new Error(JSON.stringify(c)); const sid = [...w.sessions.keys()].at(-1); w.pay(sid); await w.ads.claim(sid); return { ...ad, sid }; };
   return w;
+}
+/** A second store on `doc`, sold to SELLER_AD_COUNTRIES as the server builds it, with rig `w`'s card client and checks. */
+function createSellerAdsOn(w, doc, over = {}) {
+  const base = w.make;
+  return base.call(w, { doc, countries: undefined, ...over });
 }
 const ranking = (rarestTerm = "shipping") => () => ({ rows: [{ slug: "a", score: 40 }], rarestTerm });
 const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envelope({ query, organicSlugs: ["a", "b"], ranking: ranking(), ...over });
@@ -177,7 +182,9 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   ok((await read({}, { ...de, country: "GB", vatId: "GB123456789" })) === "outside" && (await read({}, { ...de, country: "FR" })) === "outside" && asked.length === 0, "a UK number, or one of another country, is not asked");
   ok((await read({}, { ...de, country: "GR", vatId: "EL094019245" })) === "name" && asked[0].q.countryCode === "EL", "Greece is asked under EL");
 }
+// With the register switched on (SELLER_AD_VAT_REGISTER; off by default) and the order's country sold.
 {
+  process.env.SELLER_AD_VAT_REGISTER = "on";
   let says = { outcome: "unread", at: "2027-01-04T12:00:00.000Z" }, asks = 0;
   const w = rig({ readVat: async () => { asks++; return says; } }), ad = await w.ads.create(order(1, { country: "DE", vatId: "DE123456789" }));
   const pay = () => w.ads.checkout(ad.id, ad.token), why = (r) => r.failures?.find((f) => f.check === "vat")?.reason || "";
@@ -213,6 +220,61 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   }
   const x = rig({ readVat: async () => { throw new Error("broke"); } }), c = await x.ads.create(order(3, { country: "DE", vatId: "DE123456789" })); x.prove(c);
   ok(/did not answer/.test(why(await x.ads.checkout(c.id, c.token))) && !x.calls.length, "a register read that breaks sells nothing");
+  delete process.env.SELLER_AD_VAT_REGISTER;
+}
+// The register is switched off unless SELLER_AD_VAT_REGISTER is on: no order is
+// sent to it, and every VAT number waits for a person. CONTROL: the same order
+// on the same store is read in the register once the switch is on.
+{
+  const { euVatRegisterOn, EU_VAT_TERMS_READ } = await import("../src/eu-vat-register.js");
+  ok(euVatRegisterOn() === false && euVatRegisterOn({ SELLER_AD_VAT_REGISTER: " ON " }) === true && ["1", "true", "yes", "off", ""].every((v) => euVatRegisterOn({ SELLER_AD_VAT_REGISTER: v }) === false) && /^\d{4}-\d{2}-\d{2}$/.test(EU_VAT_TERMS_READ), "the EU register is asked only with SELLER_AD_VAT_REGISTER on, and the day its terms were read is written down");
+  let asks = 0;
+  const w = rig({ readVat: async (o) => { asks++; return readEuVat(o, { read: async () => ({ html: JSON.stringify({ countryCode: "DE", vatNumber: "123456789", valid: true, name: "SELLER 1, INC." }) }) }); } });
+  const ad = await w.ads.create(order(1, { country: "DE", vatId: "DE123456789" })), why = (r) => r.failures?.find((f) => f.check === "vat")?.reason || "";
+  await w.ads.checkout(ad.id, ad.token); await w.ads.tick();
+  ok(asks === 0 && !w.mails.some((m) => m.kind === "vat") && (await w.ads.status(ad.id, ad.token)).vatWaits === true, "switched off: before the site is proven nothing is asked and nobody is emailed");
+  w.prove(ad);
+  const off = await w.ads.checkout(ad.id, ad.token); await w.ads.tick(); await w.ads.tick();
+  const kept = await w.get(ad.id), told = w.mails.filter((m) => m.kind === "vat");
+  ok(asks === 0 && why(off) === "a person checks your VAT number before you can pay; come back to this page later" && off.retry === false && !w.calls.length && !kept.vatCheck && !kept.vatVerifiedAt && (await w.ads.status(ad.id, ad.token)).vatWaits === true, "switched off: a proven EU order is sent to no register, opens no checkout and waits for a person");
+  ok(told.length === 1 && told[0].text.includes("The EU register was not asked.") && !told[0].text.includes("not an EU number") && told[0].text.includes("DE123456789") && !told[0].text.includes(ad.token), "and we are emailed once that it waits, saying the register was not asked");
+  process.env.SELLER_AD_VAT_REGISTER = "on";
+  const on = await w.ads.checkout(ad.id, ad.token);
+  ok(asks === 1 && Boolean(on.url) && (await w.get(ad.id)).vatVerifiedBy === "eu-register", "CONTROL: switched on, the same order is read in the register and a match opens its checkout");
+  delete process.env.SELLER_AD_VAT_REGISTER;
+}
+// An order an earlier build took for a country this store no longer sells to
+// (an unpaid draft is kept for days) is never sent to the register, whatever
+// the switch says: it waits for a person, as it did before the register was read.
+for (const sw of ["on", null]) {
+  if (sw) process.env.SELLER_AD_VAT_REGISTER = sw; else delete process.env.SELLER_AD_VAT_REGISTER;
+  const asked = [];
+  const readVat = (o) => readEuVat(o, { read: async (url, opt) => { asked.push({ url, body: opt.body }); const q = JSON.parse(opt.body); return { html: JSON.stringify({ countryCode: q.countryCode, vatNumber: q.vatNumber, valid: true, name: o.legalName.toUpperCase() }) }; } });
+  const w = rig({ readVat }), label = sw ? "register on" : "register off";
+  const de = await w.ads.create(order(1, { country: "DE", vatId: "DE123456789", legalName: "Seller Eins GmbH" })), uk = await w.ads.create(order(2, { country: "GB", vatId: "GB123456789" }));
+  // The store as it ships: the same document, sold to SELLER_AD_COUNTRIES. Both sites are proven.
+  const now = rig({ readVat });
+  now.prove(de); now.prove(uk); w.dns = now.dns;
+  now.ads = createSellerAdsOn(now, w.doc, { readVat, mail: async (kind, ad) => { now.mails.push({ kind, id: ad.id }); return true; } });
+  const why = (r) => r.failures?.find((f) => f.check === "vat")?.reason || "";
+  for (const ad of [de, uk]) {
+    const r = await now.ads.checkout(ad.id, ad.token), again = await now.ads.checkout(ad.id, ad.token);
+    await now.ads.tick();
+    const kept = (await now.ads.report()).ads.find((a) => a.id === ad.id), st = await now.ads.status(ad.id, ad.token);
+    ok(!r.url && !again.url && why(r) === "a person checks your VAT number before you can pay; come back to this page later" && r.retry === false && asked.length === 0 && !now.calls.length,
+      `${label}: a stored ${ad.country} order on a store sold to the United States alone opens no checkout and is sent to no register (${JSON.stringify([r.url || null, asked.length])})`);
+    ok(!kept.vatVerifiedAt && !kept.vatVerifiedBy && !kept.vatCheck && !kept.vatTold && st.vatWaits === true && st.vatChecked === false && !now.mails.some((m) => m.kind === "vat"), `${label}: nothing is written on it, its page says a person checks it, and nobody is emailed`);
+  }
+  await now.ads.verifyVat(de.id);
+  const paid = await now.ads.checkout(de.id, de.token);
+  ok(Boolean(paid.url) && asked.length === 0 && (await now.ads.report()).ads.find((a) => a.id === de.id).vatVerifiedBy === "person", `${label}: only a person's check opens it, as before`);
+  if (sw) {
+    // CONTROL: on the store that still sells to Germany the same kind of order is read in the register.
+    const c = await w.ads.create(order(3, { country: "DE", vatId: "DE999999999", legalName: "Seller Drei GmbH" })); now.prove(c);
+    const r = await w.ads.checkout(c.id, c.token);
+    ok(Boolean(r.url) && asked.length === 1 && JSON.parse(asked[0].body).vatNumber === "999999999", "CONTROL: where Germany is sold and the register is on, the order is read there");
+  }
+  delete process.env.SELLER_AD_VAT_REGISTER;
 }
 // With no register to ask, a VAT number waits for a person.
 {
@@ -375,11 +437,15 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   ok(vatAsks === 0 && !("vatId" in (await w.get(ad.id))) && !w.calls.some((c) => c[0] === "customer") && !w.mails.some((m) => m.kind === "vat"), "sold to the United States alone, no order holds a VAT number, the EU register is never asked and nobody is emailed about one");
   {
     const C = await import("../src/seller-ads-copy.js"), on = { SELLER_ADS: "on" };
-    const us = C.sellerAdsPrivacyItem(on), eu = C.sellerAdsPrivacyItem(on, { countries: ["US", "DE"] });
+    const reg = { ...on, SELLER_AD_VAT_REGISTER: "on" };
+    const us = C.sellerAdsPrivacyItem(on), eu = C.sellerAdsPrivacyItem(reg, { countries: ["US", "DE"] }), euOff = C.sellerAdsPrivacyItem(on, { countries: ["US", "DE"] });
+    ok(C.sellerAdsPrivacyItem(reg) === us, "sold to the United States alone, the register's switch changes no word of the /privacy item");
+    ok(/country and VAT number where one applies/.test(euOff) && !/VIES|European Commission|register/.test(euOff) && C.vatRegisterAsked(on, ["US", "DE"]) === false && C.vatRegisterAsked(reg, ["US", "DE"]) === true && C.vatRegisterAsked(reg) === false, "handed an EU country with the register off, it says a VAT number is kept and nothing of a register");
     ok(C.vatAreaSold() === false && us.length > 0 && !/VAT|VIES|European Commission/.test(us), "sold to the United States alone, the /privacy item says nothing of a VAT number or the EU register");
     ok(C.vatAreaSold(["US", "DE"]) === true && /country and VAT number where one applies/.test(eu) && /what the EU's VAT register answered/.test(eu) && /We send an EU business's VAT number and legal name to the European Commission's VAT register \(VIES\) to check them\./.test(eu), "handed an EU country, it says what is kept and that the number is read in the EU register");
-    const page = (countries) => C.sellerAdsOrderPage("https://agent402.test", { adShell: (_b, _p, _t, _d, _h, body) => String(body), jsSrc: (n) => `/js/${n}`, countries, max: 5 }) || "";
+    const page = (countries, more = reg) => C.sellerAdsOrderPage("https://agent402.test", { adShell: (_b, _p, _t, _d, _h, body) => String(body), jsSrc: (n) => `/js/${n}`, countries, max: 5, env: { ...process.env, ...more } }) || "";
     ok(!/sa-vat-row|VAT/.test(page(["US"])) && /sa-vat-row/.test(page(["US", "DE"])) && /an EU number in the European Commission's VAT register, and by a person where that can't confirm it/.test(page(["US", "DE"])), "the order form asks for a VAT number, and says how it is checked, only when handed a VAT-area country");
+    ok(/sa-vat-row/.test(page(["US", "DE"], on)) && /id="sa-vatId-hint">A person checks it before you can pay\.</.test(page(["US", "DE"], on)) && !/register|European Commission/.test(page(["US", "DE"], on)) && page(["US"], on) === page(["US"]), "with the register off the form says a person checks the number, and names no register");
   }
   w.mailDown = true; await w.ads.tick(); ok(w.notes.length === 0, "while the mail is away the note is not lost");
   w.mailDown = false; await w.ads.tick(); await w.ads.tick();
