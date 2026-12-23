@@ -3349,6 +3349,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!rec || rec.keyId !== keyId || !rr || rr.cause !== "winddown" || rr.state === "done" || rr.state === "returned") return { result: { status: "not_listed" } };
       const parts = partsOf(rec);
       if (!parts.some((p) => p.state === "failed") || parts.some((p) => p.state === "pending" && p.refundId)) return { result: { status: "not_listed" } };
+      // Handing the request back closes it for good, so it waits while any
+      // share is still to be sent (a card send held for a pass, say): that
+      // share would otherwise be left on a closed request, neither refunded
+      // nor back on the balance. The next pass sends it; then this is asked again.
+      if (action === "return-to-balance" && parts.some((p) => p.state === "pending")) return { result: { status: "not_listed", reason: "part_pending" } };
       const owed = parts.filter((p) => p.state === "failed").reduce((a, p) => a + (Number(p.cents) || 0), 0);
       const at = new Date(now()).toISOString();
       if (action === "paid-other") {

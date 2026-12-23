@@ -192,7 +192,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   lands and cannot be credited is booked owed in the refund ledger at the amount the chain shows, wire `mpp-tempo-credits`,
   and repaid by hand (`scripts/refund-run.js` class `credits-wallet-top-up`, one a payer a run). A transfer already sent against
   a purchase challenge is owed only when the chain shows it reached us and neither ledger already holds it, and it is read
-  under the purchase's own claim (`refusedPush`), so the same transfer is never credited as a pull and owed as a push. The paying wallet
+  under the purchase's own claim (`refusedPush`), so the same transfer is never credited as a pull and owed as a push. The two
+  records also meet in the purchase store: before credit the resolver reads the transaction's side record (one that is `watching`
+  or `refund_owed` makes the purchase `refund_owed already_owed`), a side record is booked only after the purchase's own record
+  and the sales ledger are read again (`sideClaim`: credited from it or sold by it closes the record, a purchase still settling
+  makes it wait), and a side record or refund ledger that cannot be read credits nothing until the sweep can read it. The paying wallet
   and every signer are screened on both lists before the broadcast and before credit (`src/credits-purchase-screen.js`: a list
   missing or older than a day means no sale), and the wallets of keys that still hold wallet-bought credit are screened again
   when a list is refreshed (`blocked-credit` event, the key frozen `wallet-listed`). Wallet-bought credit is final: a refund
@@ -315,7 +319,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   fraud review; a key with a call in flight waits. A refused card is `needs-other-method`
   (`/__operator/wind-down.json?list=needs-other-method`), never re-sent; `POST /__operator/wind-down/settle`
   records it `paid-other` or `return-to-balance` (the disabled key's balance again, so the unclaimed-property
-  path takes it). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
+  path takes it; refused 409 `part_pending` while any share of the request is still to be sent). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
   Stores without a state database: the stored switch in `WIND_DOWN_FILE` and the run's book in
   `WIND_DOWN_BOOK_FILE` (defaults `/data/wind-down.json` and `/data/wind-down-book.json` when a /data
   volume exists, else none: the operator switch then answers 503 and `SERVICE_WIND_DOWN` is the switch).

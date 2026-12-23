@@ -344,6 +344,36 @@ for (const mode of ["dashboard-refund", "dispute-lost"]) {
   await w3.cr.windDownRefund(K3.keyId);
   const s3 = await w3.cr.windDownSettle(K3.keyId, { action: "return-to-balance", note: "card closed" });
   ok(s3.status === "returned" && s3.owedUsd === 20 && w3.usd(K3) === 20 && w3.recOf(K3.key).refundRequest.returned.cents === 2000, "control: a card-only key handed back is unchanged");
+  // A share still to be sent: one wallet share failed (no purchase record) and the card's send was held for the
+  // pass (the other wallet's lists unread at its booking). Handed back then, the card's $20 would be left on a
+  // closed request, neither refunded nor on the balance. The action waits; the next pass sends it.
+  let unread = true;
+  const w4 = world({ walletRefundOwed: async (p) => (p.screenOnly ? "clear" : p.purchase === "cp_b" ? "no_record" : unread ? "unavailable" : "minted") });
+  const K4 = await w4.buy("cs_1", "credits-20", "pi_1", "d@x.com");
+  await w4.topup(K4, "cp_a", 1000, TX(11), WALLET_A);
+  await w4.topup(K4, "cp_b", 500, TX(12), WALLET_B);
+  await w4.cr.windDownRefund(K4.keyId);
+  const before4 = w4.recOf(K4.key);
+  const state4 = (rec, pi) => rec.refundRequest.parts.find((p) => p.pi === pi)?.state;
+  ok(state4(before4, "wallet:cp_b") === "failed" && state4(before4, "pi_1") === "pending" && !before4.refundRequest.parts.find((p) => p.pi === "pi_1").refundId && w4.charges.pi_1.amount_refunded === 0, `the case: a wallet share failed and the card's share is pending, unsent (${JSON.stringify(before4.refundRequest.parts.map((p) => [p.pi, p.state]))})`);
+  const s4 = await w4.cr.windDownSettle(K4.keyId, { action: "return-to-balance", note: "card closed" });
+  const held4 = w4.recOf(K4.key);
+  ok(s4.status === "not_listed" && s4.reason === "part_pending" && held4.refundRequest.state !== "returned" && held4.balanceMicro === before4.balanceMicro && state4(held4, "pi_1") === "pending", `a request with a share still to be sent is not handed back: nothing changes (${JSON.stringify(s4)})`);
+  unread = false;
+  await w4.cr.windDownRefund(K4.keyId);
+  ok(w4.charges.pi_1.amount_refunded === 2000 && state4(w4.recOf(K4.key), "pi_1") === "done", `the next pass sends the card's $20 (${w4.charges.pi_1.amount_refunded})`);
+  const s5 = await w4.cr.windDownSettle(K4.keyId, { action: "return-to-balance", note: "card closed" });
+  const rec5 = w4.recOf(K4.key);
+  ok(s5.status === "returned" && s5.owedUsd === 5 && rec5.balanceMicro === 5_000_000 && rec5.refundRequest.state === "returned", `asked again with nothing pending, the failed $5 goes back and every dollar is accounted for: card $20 refunded, wallet $10 on the ledger, $5 on the balance (${JSON.stringify(s5)})`);
+  // Control: paid by another method is taken as before while a share is pending (the request stays open for it).
+  const w6 = world({ walletRefundOwed: async (p) => (p.screenOnly ? "clear" : p.purchase === "cp_b" ? "no_record" : "unavailable") });
+  const K6 = await w6.buy("cs_1", "credits-20", "pi_1", "e@x.com");
+  await w6.topup(K6, "cp_a", 1000, TX(11), WALLET_A);
+  await w6.topup(K6, "cp_b", 500, TX(12), WALLET_B);
+  await w6.cr.windDownRefund(K6.keyId);
+  const s6 = await w6.cr.windDownSettle(K6.keyId, { action: "paid-other", note: "paid by bank transfer" });
+  const rec6 = w6.recOf(K6.key);
+  ok(s6.status === "paid-other" && s6.owedUsd === 5 && state4(rec6, "pi_1") === "pending" && rec6.refundRequest.state !== "done" && rec6.refundRequest.state !== "returned", `control: paid by another method closes the failed share only, and the request stays open for the pending one (${JSON.stringify(s6)}, ${rec6.refundRequest.state})`);
 }
 
 // ---- New York: by code, by name, by ZIP -------------------------------------------
