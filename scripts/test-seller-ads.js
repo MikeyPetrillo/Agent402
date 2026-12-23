@@ -365,12 +365,22 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
 {
   const { SELLER_AD_COUNTRIES } = await import("../src/sponsored-switch.js");
   ok(SELLER_AD_COUNTRIES.join() === "US", "ads are sold to businesses in the United States only");
-  const w = rig({ countries: undefined });
+  let vatAsks = 0;
+  const w = rig({ countries: undefined, readVat: async () => { vatAsks++; return { outcome: "match", at: "2027-01-04T12:00:00.000Z" }; } });
   for (const over of [{ country: "DE", vatId: "DE123456789" }, { country: "GB", vatId: "GB123456789" }, { country: "FR" }]) {
     let e = null; try { await w.ads.create(order(1, over)); } catch (x) { e = x; }
     ok(e?.statusCode === 400 && /based in the United States for now/.test(e.message), `an order from ${over.country} is refused at the form, not left to wait`);
   }
-  const ad = await w.ads.create(order(1)); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1"); await w.ads.claim("cs_test_1"); await w.ads.claim("cs_test_1");
+  const ad = await w.ads.create(order(1, { vatId: "DE123456789" })); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1"); await w.ads.claim("cs_test_1"); await w.ads.claim("cs_test_1");
+  ok(vatAsks === 0 && !("vatId" in (await w.get(ad.id))) && !w.calls.some((c) => c[0] === "customer") && !w.mails.some((m) => m.kind === "vat"), "sold to the United States alone, no order holds a VAT number, the EU register is never asked and nobody is emailed about one");
+  {
+    const C = await import("../src/seller-ads-copy.js"), on = { SELLER_ADS: "on" };
+    const us = C.sellerAdsPrivacyItem(on), eu = C.sellerAdsPrivacyItem(on, { countries: ["US", "DE"] });
+    ok(C.vatAreaSold() === false && us.length > 0 && !/VAT|VIES|European Commission/.test(us), "sold to the United States alone, the /privacy item says nothing of a VAT number or the EU register");
+    ok(C.vatAreaSold(["US", "DE"]) === true && /country and VAT number where one applies/.test(eu) && /what the EU's VAT register answered/.test(eu) && /We send an EU business's VAT number and legal name to the European Commission's VAT register \(VIES\) to check them\./.test(eu), "handed an EU country, it says what is kept and that the number is read in the EU register");
+    const page = (countries) => C.sellerAdsOrderPage("https://agent402.test", { adShell: (_b, _p, _t, _d, _h, body) => String(body), jsSrc: (n) => `/js/${n}`, countries, max: 5 }) || "";
+    ok(!/sa-vat-row|VAT/.test(page(["US"])) && /sa-vat-row/.test(page(["US", "DE"])) && /an EU number in the European Commission's VAT register, and by a person where that can't confirm it/.test(page(["US", "DE"])), "the order form asks for a VAT number, and says how it is checked, only when handed a VAT-area country");
+  }
   w.mailDown = true; await w.ads.tick(); ok(w.notes.length === 0, "while the mail is away the note is not lost");
   w.mailDown = false; await w.ads.tick(); await w.ads.tick();
   const n = w.notes[0];
