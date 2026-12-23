@@ -10,7 +10,8 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { REPO_URL } from "./repo-link.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { starterTermsText } from "./credits-starter.js";
-import { STARTER_NO_CASH_SENTENCE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
+import { STARTER_NO_CASH_SENTENCE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, withCreditsPurchaseDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
+import { creditsPurchaseTermsParagraph } from "./credits-purchase-copy.js";
 import { answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
 import { publicIndexTermsText, withPublicIndexDate } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
@@ -401,7 +402,7 @@ service, any unspent prepaid balance is refunded to the payment method that boug
 longer be credited, in the way the law requires, and any amount we owe you is repaid as the
 <a href="#refunds">refund terms</a> describe. The same applies to an unused monitor period. Nothing here waives a right you have by law,
 and it does not apply to a balance disabled for a refund or dispute.</p>
-<p><b>Free email alerts.</b> A free alert watches one subject with the same daily check a monitor uses and emails you when something changes, at most once a day. It is free, best-effort and not a monitor: no report is generated, delivery is not guaranteed, and we may pause or discontinue alerts at any time. It starts only after you confirm by email and ends the moment you use the unsubscribe link in any alert.</p>
+${creditsPurchaseTermsParagraph()}<p><b>Free email alerts.</b> A free alert watches one subject with the same daily check a monitor uses and emails you when something changes, at most once a day. It is free, best-effort and not a monitor: no report is generated, delivery is not guaranteed, and we may pause or discontinue alerts at any time. It starts only after you confirm by email and ends the moment you use the unsubscribe link in any alert.</p>
 <h2 id="subscriptions">Subscriptions and automatic renewal</h2>
 <p><b>Monitors renew automatically.</b> A monitor is a subscription that bills in advance, by card through Stripe each
 month, or over MPP on Tempo each 30 days from an authorization you sign, and <b>renews automatically at the price shown
@@ -515,5 +516,5 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page))))) });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page)))))) });
 }

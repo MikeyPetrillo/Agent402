@@ -38,6 +38,11 @@
 //     exists on these rails (a card, or a key bought by card), so this server
 //     runs no screen of its own; the card network's processor screens the
 //     cardholder. The conformance cells say so.
+//   - A credits top-up paid from a wallet (src/credits-purchase.js, off by
+//     default): the paying wallet and every address that signed for it, on
+//     its own stricter screen (src/credits-purchase-screen.js: both lists,
+//     neither older than a day, and no list loaded means no sale), before
+//     the broadcast and again before credit.
 import { screenAddresses, sanctionsScreenStatus, maskAddress } from "./sanctions-screen.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 

@@ -1186,7 +1186,9 @@ import { ledgerIntegrationsPage } from "./ledger-integrations.js";
 import { routerBenchmarks, ROUTER_BENCHMARKS_PATH } from "./router-benchmarks.js";
 import { agentcorePage, AGENTCORE_SLUG } from "./agentcore-page.js";
 import { managedAgentsPage, MANAGED_AGENTS_SLUG, managedAgentsListed } from "./managed-agents-page.js";
-import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer, creditsConnectorOn, sanctionedCountry } from "./credits-sales.js";
+import { createCreditsPurchaseService } from "./credits-purchase-wiring.js";
+import { WALLET_PREPAID_RAIL, WALLET_PREPAID_WIRE } from "./credits-purchase.js";
+import { creditsApiPurchaseOn, creditsApiPurchaseSwitch, creditsApiPurchaseMissing, CREDITS_PURCHASE_PATH, creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer, creditsConnectorOn, sanctionedCountry } from "./credits-sales.js";
 
 // The /v1 settle breaker reads whether a wallet has ever paid from the sales
 // ledger, handed in here so the breaker never imports it (see the module).
@@ -4247,7 +4249,7 @@ const _xReplyWatch = createXReplyWatch({ isDraining: () => draining });
 _xReplyWatch.start();
 // The switches whose text the legal pages print: the day one moves is the day
 // those pages were last updated (src/legal-switch-days.js).
-void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off" });
+void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off", CREDITS_MPP_PURCHASE: creditsApiPurchaseOn() });
 app.get("/__operator/x-replies.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   try { res.set("Cache-Control", "private, no-store").json(await _xReplyWatch.view()); }
@@ -4530,6 +4532,11 @@ if (_mppSubs) {
 // as the human checkout. The GATE mounts inside the paywall block below
 // (before x402mw); the routes/pages mount with the other storefront routes.
 let _credits = null;
+// The credits top-up paid from a wallet (src/credits-purchase.js): built beside
+// the Tempo gate, whose replay guard it shares, and only while
+// CREDITS_MPP_PURCHASE is on with everything it needs. Null otherwise, and
+// its routes then answer as any unknown path does.
+let _creditsPurchase = null;
 let _creditsAccount = null;
 // Seller ads (src/seller-ads.js), off unless SELLER_ADS: an outside seller buys
 // one labeled ad for its own service by card. Made without reading its store.
@@ -4579,7 +4586,11 @@ try {
     // reverse-charge once it is (src/credits.js taxStatusOf).
     // The card funnel (src/posthog.js capturePostHogCardFunnel): a pack paid,
     // and a key's first paid call. Product, price and step only.
-    onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus }) => { try { capturePostHogCardFunnel({ step: "paid", pack, priceUsd }); } catch { /* telemetry never breaks the sale */ } return recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
+    // A pack paid from a wallet (`wallet`, src/credits.js loadPaid) is booked
+    // on its own non-paying rail and wire, under the transfer's hash: a
+    // prepayment, counted when spent (rail "credits"), never as a card
+    // payment and never as a call paid on Tempo.
+    onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus, wallet = null }) => { if (wallet) return recordSale({ slug: `credits:${pack}`, priceUsd, rail: WALLET_PREPAID_RAIL, network: "tempo", payer: keyId, tx: wallet.tx, wire: WALLET_PREPAID_WIRE, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); try { capturePostHogCardFunnel({ step: "paid", pack, priceUsd }); } catch { /* telemetry never breaks the sale */ } return recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
     onDebit: ({ slug, priceUsd, keyId, via, buyerOrigin = null, billing, taxStatus, runKey = null, calls = null }) => { if (calls === 1 && firstCallOnce(keyId)) { try { capturePostHogCardFunnel({ step: "first_call" }); } catch { /* telemetry never breaks the debit */ } } return recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, buyerOrigin, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
     // A VAT number confirmed after the sale: the key's sales are relabeled
     // reverse-charge; no balance changes.
@@ -6783,6 +6794,14 @@ const creditsStart = !FREE_MODE && _credits && _creditsAccount ? createCreditsSt
 const stripeSessionId = (v) => (typeof v === "string" && /^cs_[A-Za-z0-9_]{1,250}$/.test(v) ? v : "");
 app.get("/credits/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsThanksPage(stripeSessionId(req.query.session), BASE_URL, { start: creditsStart && creditsSalesEnabled() ? creditsStart.choices() : [] })));
 if (_credits) {
+  // A top-up of an existing key paid from a wallet (src/credits-purchase-route.js).
+  // Registered here, ahead of every payment gate, so its credential is read
+  // by this route alone; with the switch off each handler passes on and the
+  // path answers as any unknown one does.
+  const purchaseRoute = (name) => (req, res, next) => (_creditsPurchase ? _creditsPurchase.handlers[name](req, res, next) : next());
+  app.get(`${CREDITS_PURCHASE_PATH}/setup`, purchaseRoute("setup"));
+  app.get(`${CREDITS_PURCHASE_PATH}/:id`, purchaseRoute("get"));
+  app.post(CREDITS_PURCHASE_PATH, express.json({ limit: "4kb" }), purchaseRoute("post"));
   app.post("/api/credits/checkout", async (req, res) => {
     // Sales off: refuse before Stripe is touched, so no session is created and
     // no obligation exists. Redemption below is untouched on purpose.
@@ -12254,6 +12273,30 @@ if (!FREE_MODE) {
   // x402mw dispatcher, so replay-guard.js (EIP-3009-nonce-specific) never
   // sees a Tempo credential at all.
   const tempoReplayGuard = createReplayGuard();
+  if (creditsApiPurchaseSwitch() && _credits) {
+    const missing = creditsApiPurchaseMissing();
+    if (missing.length) console.warn(`[credits-purchase] CREDITS_MPP_PURCHASE is on but the route stays closed: not set up: ${missing.join(", ")}`);
+    else {
+      try {
+        _creditsPurchase = createCreditsPurchaseService({
+          credits: _credits, replayGuard: tempoReplayGuard, verifyOriginalKey: verifyTempoOriginalKey, confirmSettlement: confirmTempoSettlement,
+          secretKey: process.env.MPP_SECRET_KEY, realm: new URL(BASE_URL).host, baseUrl: BASE_URL, packs: () => sellablePacks(),
+          recordOwed: recordRefundOwedVerdict,
+          ledgerHolds: async (tx) => { const row = tx ? await refundByEvidenceFresh(tx) : null; return Boolean(row && row.status !== "void"); },
+          recordSanctions: recordSanctionsEvent, isOwnKey: isOwnCreditsKey,
+          rateLimited: (req) => checkoutLimiter.check(clientIp(req)),
+          countryOf: (req) => saleLocationOf(req).buyerCountry,
+        });
+        const purchaseSweep = leased("credits-purchase-sweep", { ttlMs: 2 * 60_000 }, () => _creditsPurchase.sweep());
+        const purchaseRescreen = leased("credits-purchase-rescreen", { ttlMs: 10 * 60_000 }, () => _creditsPurchase.rescreen());
+        const purchaseEvery = (ms, name, fn) => { const t = setInterval(contained(name, () => { void Promise.resolve().then(fn).catch(() => {}); }), ms); t.unref?.(); };
+        setTimeout(contained("credits-purchase-sweep-first", () => { void Promise.resolve().then(purchaseSweep).catch(() => {}); }), 20_000).unref?.();
+        purchaseEvery(60_000, "credits-purchase-sweep", purchaseSweep);
+        purchaseEvery(60 * 60_000, "credits-purchase-rescreen", purchaseRescreen);
+        console.log(`[credits-purchase] wallet top-ups of existing keys: ${creditsApiPurchaseOn() ? "on" : "built, not selling (credits sales are off)"}`);
+      } catch (e) { _creditsPurchase = null; console.warn("[credits-purchase] not built:", String(e?.message || e).slice(0, 200)); }
+    }
+  }
   // Binding inputs (2026-08-18): the SAME secret + realm + priceFor the
   // appender mints with, so the gate can prove "we minted this challenge for
   // at least this route's price" before a single relay call. Without them

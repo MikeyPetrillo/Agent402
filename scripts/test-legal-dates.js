@@ -34,8 +34,14 @@ const PINS = {
   // The refund sentences /terms prints live in src/refund-terms.js (the
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
-  "src/terms.js": { date: "2026-12-19", sha: "57ce8500886c4a9f", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
-  "src/privacy.js": { date: "2026-12-21", sha: "62a9fe3d621bb6a8", with: ["src/credits-figures.js"] },
+  // The paragraph and the sentence about a credits top-up paid from a wallet
+  // (CREDITS_MPP_PURCHASE, off by default) live in src/credits-purchase-copy.js,
+  // hashed with both pages; while the route sells, each page prints the later
+  // of its date and CREDITS_PURCHASE_TERMS_DATE (src/credits-sales.js
+  // withCreditsPurchaseDate). Off, neither page's rendered text changes, so
+  // the dates here stand and only the source hashes moved.
+  "src/terms.js": { date: "2026-12-19", sha: "bb011292711d83e8", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/credits-purchase-copy.js"] },
+  "src/privacy.js": { date: "2026-12-21", sha: "7d7ac0fd29600eef", with: ["src/credits-figures.js", "src/credits-purchase-copy.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -307,7 +313,7 @@ const DPA_PIN = { date: "2026-12-17", sha: "6e561285598ba951", subs: "6577577177
     noteSellerAdRecords(false);
   }
   D.__resetLegalSwitchDaysForTest();
-  ok(/startLegalSwitchDays\(\{ X_REPLY_WATCH: xReplyWatchOn\(\), FORM_INBOX: formInboxDataServed\(\), SELLER_ADS: sellerAdsMode\(\) !== "off" \}\)/.test(serverSource()), "the server records both switches at boot");
+  ok(/startLegalSwitchDays\(\{ X_REPLY_WATCH: xReplyWatchOn\(\), FORM_INBOX: formInboxDataServed\(\), SELLER_ADS: sellerAdsMode\(\) !== "off", CREDITS_MPP_PURCHASE: creditsApiPurchaseOn\(\) \}\)/.test(serverSource()), "the server records the switches at boot");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
