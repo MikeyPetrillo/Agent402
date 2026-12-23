@@ -216,6 +216,10 @@ function mog(comments, args = [], later = {}, { reviews = true } = {}) {
   ok(requiredReviewsVerdict([rc(reviewsBlock(SHA, { drop: ["Devil"] }), at("09")), rc(reviewsBlock(SHA), at("10"))], SHA).ok, "newest wins: a later complete block passes");
   ok(requiredReviewsVerdict([rc(reviewsBlock(SHA), at("09")), rc(reviewsBlock(OLD, { drop: ["Devil"] }), at("10"))], SHA).ok, "a newer block for another SHA does not displace this one");
   ok(parseReviewsBlock("no markers") === null && snareVerdict([rc(reviewsBlock(SHA))], SHA).ok === false, "a reviews block is not a Snare block");
+  // The outside review runs on request, once for a release: it is not a
+  // required review, so no block needs a line for it and none may carry one.
+  ok(!REQUIRED_REVIEWS.some((n) => /outside/i.test(n)) && requiredReviewsVerdict([rc(reviewsBlock(SHA))], SHA).ok, "the outside review is not one of the required reviews: a block without it passes");
+  ok(!requiredReviewsVerdict([rc(reviewsBlock(SHA).replace("\nREVIEWS-SUMMARY-END", "\nOutside review: SHIP | To fix before merging: 0\nREVIEWS-SUMMARY-END"))], SHA).ok, "refused: a line for the outside review, which the block never records");
 
   const only = { reviews: false };
   let r = mog([c(block(SHA))], [], {}, only);
@@ -223,6 +227,7 @@ function mog(comments, args = [], later = {}, { reviews = true } = {}) {
   ok(!/re-reading/.test(r.out), "end to end: a missing review refuses at the first read, before any outside wait");
   r = mog([c(block(SHA)), c(reviewsBlock(SHA, { drop: ["Copy rules"] }))], [], {}, only);
   ok(r.code === 1 && !r.merged && /Copy rules is missing/.test(r.out), "end to end: one missing review refuses by name");
+  ok(/Record each review named above for a{40}/.test(r.out) && /reads only the changes since, in its own area/.test(r.out) && !/Run each review/.test(r.out) && !/outside review/i.test(r.out), "end to end: the refusal asks for the verdict to be recorded for this head, not for every review to start over, and for no outside review");
   r = mog([c(reviewsBlock(SHA, { drop: ["Copy rules"] }))], ["--no-snare"], {}, only);
   ok(r.code === 1 && !r.merged, "end to end: --no-snare does not skip the other reviews");
   r = mog([c(block(SHA)), c(reviewsBlock(SHA))], [], { 2: [c(block(SHA)), c(reviewsBlock(SHA), at("09")), c(reviewsBlock(SHA, { verdict: { Devil: "DO NOT SHIP | To fix before merging: 1" } }), at("11"))] }, only);

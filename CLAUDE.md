@@ -495,7 +495,9 @@ registered no token opens a browser session (header automation unchanged); enrol
   reviewer's pinned summary of that SHA (its login and markers are `OUTSIDE_REVIEW_*` settings,
   never named in the repo) and refuses on a Critical or High finding, any item its summary lists
   under "To fix before merging" whatever its severity, a summary in neither known form
-  (`scripts/lib/outside-review-summary.js`), or no current summary.
+  (`scripts/lib/outside-review-summary.js`), or no current summary. It is asked for at most once for a
+  release and is not one of the required reviews: the head that carries its fixes is re-checked by Snare
+  and merged without the flag.
 - A merge to `main` is not a package release: check `npm view <pkg> version` against the local
   `package.json`.
 - `[publish]` runs npm (the `publish` job, before the deploy) and then the MCP Registry

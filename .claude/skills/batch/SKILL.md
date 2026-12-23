@@ -162,9 +162,17 @@ REVIEWS-SUMMARY-END
 
 The helper refuses when the newest block for that SHA lacks a review, lists one twice, or holds any
 other verdict or count (`scripts/lib/required-reviews.js`), and names the review. No flag skips it.
-With `--outside-review` (on request only), it also refuses while the outside reviewer's pinned
-summary of that SHA lists any item under "To fix before merging", of any severity
-(`scripts/lib/outside-review-summary.js`), so fix each one first.
+A new head needs its own two blocks, and no review starts over for them: Snare and /devil read the
+final head (step 5.4), and each of the four reviewers reads only the changes since the head it last
+read, in its own area.
+The outside review is not one of the six and has no line in the reviews block. It runs only on
+request, at most once for a release (one that changes money, sign-in, the router or how outside
+input is read), on the final head after Snare reads 0: `--outside-review` then refuses while the
+outside reviewer's pinned summary of that SHA lists any item under "To fix before merging", of any
+severity (`scripts/lib/outside-review-summary.js`). It is never asked for a second time. Fix every
+item it lists, each with a test; `snare-reviewer` re-checks the fixes on the new head and gains a
+check for each class it had missed; then that head merges with its own two blocks and without
+`--outside-review`.
 
 Result: the PR has no open code-scanning alert from the batch, carries a clean Snare counts
 block and a complete reviews block for its head, and is merged by the helper, pinned to the tested SHA, every required check

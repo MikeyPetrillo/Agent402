@@ -289,11 +289,17 @@ snare_gate() {
 # verdicts and counts (scripts/lib/required-reviews.js). A release once merged
 # with four of them never run, because nothing here asked. Read twice like
 # Snare's block; no flag skips it, --no-snare included.
+# The block records a verdict for THIS SHA; it does not ask for a review to
+# start over. A review that read an earlier head reads the changes since, in
+# its own area, and gives its verdict on this one. The outside review (below)
+# is not one of the five and has no line in the block: it is asked for only
+# with --outside-review, once for a release, and never a second time.
 required_reviews_gate() {
   local out
   if ! out=$(printf '%s' "$PR_COMMENTS" | node "$SCRIPT_DIR/lib/required-reviews.js" "$SHA"); then
     echo "${out:-REQUIRED REVIEWS: the verdicts could not be read} - not merging."
-    echo "Run each review named above on $SHA, fix what it finds, and post the reviews block (verdicts and counts, never the findings) as a PR comment."
+    echo "Record each review named above for $SHA, then post the reviews block (verdicts and counts, never the findings) as a PR comment."
+    echo "A review that read an earlier head reads only the changes since, in its own area; one that never ran runs now."
     exit 1
   fi
   echo "$out"
@@ -432,8 +438,9 @@ if [ "$OUTSIDE_REVIEW" = "1" ]; then
     SUMOUT=$(printf '%s' "$COMMENTS" | node "$SCRIPT_DIR/lib/outside-review-summary.js" "$SHA" "$OR_BOT" "$OR_SUMMARY_MARKER") || SUMCODE=$?
     if [ "$SUMCODE" != "0" ] && [ "$SUMCODE" != "3" ]; then
       echo "OUTSIDE REVIEW: ${SUMOUT:-its summary of $SHA could not be read} - not merging."
-      echo "Fix every item it lists and have it review $SHA again;"
-      echo "or merge without it, as by default: scripts/merge-on-green.sh $PR"
+      echo "Fix every item it lists. The outside review is asked for once for a release, not again:"
+      echo "Snare re-checks the fixes on the new head, the reviews are recorded for it, and it merges"
+      echo "without the flag, as by default: scripts/merge-on-green.sh $PR"
       exit 1
     fi
     if [ "$SUMCODE" = "0" ]; then
@@ -460,8 +467,9 @@ if [ "$OUTSIDE_REVIEW" = "1" ]; then
     if [ "$OR_NO_REVIEW" = "1" ] && [ -z "$OR_READ_FAIL" ]; then
       echo "The outside reviewer may not re-review commits pushed after the PR was opened, so a review of this head may never come."
     fi
-    echo "The owner decides: re-request the outside review of $SHA, then run this again;"
-    echo "or merge without it, as by default: scripts/merge-on-green.sh $PR"
+    echo "The owner decides. If no outside review has read this release, ask for one of $SHA and run this again."
+    echo "If one already read an earlier head, do not re-request it: Snare re-checks its fixes on this head,"
+    echo "and it merges without the flag, as by default: scripts/merge-on-green.sh $PR"
     exit 1
   fi
   echo "$OR_OK"

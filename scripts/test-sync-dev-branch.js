@@ -261,6 +261,11 @@ echo x >> "$STUB_DIR/sleeps"
   ok(r.calls.filter((c) => /pulls\/77\/reviews\?per_page=100/.test(c)).length === 2 && r.calls.filter((c) => /pulls\/77\/reviews\?per_page=100/.test(c)).every((c) => c.includes("--paginate")), "default: the reviews are read twice, 100 per page with --paginate, before the merge");
   r = mog({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟠 **HIGH** [x](y)"))], "reviews.json": [review(9, "COMMENTED", SHA, "- 🟠 **HIGH** finding")] });
   ok(r.code === 0 && r.merged && outsideReads(r) === 0, "default: an outside summary listing a High finding is not read without --outside-review (it runs only on request)");
+  // The outside review runs once for a release: the head that carries its
+  // fixes merges on its own Snare and reviews blocks, and nothing asks for or
+  // waits on a second outside review.
+  r = mog({ "issue-comments.json": [issue(summary(OLD, "**To fix before merging** (1)\n\n- 🟡 **MEDIUM** [x](y)"))], "reviews.json": [review(5, "COMMENTED", OLD)] });
+  ok(r.code === 0 && r.merged && r.sleeps === 0 && outsideReads(r) === 0 && !/outside review/i.test(r.out), `default: the head that fixes an outside review's findings merges with no second outside review asked for or waited on (exit ${r.code}, ${r.sleeps} waits)`);
   r = mog({ "pr-reviews.json": [review(9, "CHANGES_REQUESTED", SHA, "Please fix the cap.", "member")] });
   ok(r.code === 1 && !r.merged && /changes requested on a{40} \(review 9 by member\)/.test(r.out), "reviews: a person's changes requested on the head SHA refuses");
   r = mog({ "pr-reviews.json": [review(9, "CHANGES_REQUESTED", SHA, "Fix it.", "member"), review(10, "APPROVED", SHA, "ok", "member"), review(11, "COMMENTED", SHA, "ok", "other")] });
@@ -319,12 +324,14 @@ echo x >> "$STUB_DIR/sleeps"
   ok(r.code === 0 && r.merged && r.sleeps === 2, `outside review: a review of an older SHA keeps it waiting until the head's arrives (${r.sleeps} waits)`);
   r = orv({ "reviews.json": [review(5, "APPROVED", OLD)], "issue-comments.json": [issue(summary(OLD, "✅ **No open security findings.**"))] });
   ok(r.code === 1 && !r.merged && r.sleeps === 3 && /owner decides/i.test(r.out) && /may not re-review commits pushed after the PR was opened/.test(r.out) && /re-request/.test(r.out) && /merge-on-green\.sh 77$/m.test(r.out), `outside review: no review of the head SHA in time refuses, says a later push may not be re-reviewed, and names re-request and the default run (${r.sleeps} waits)`);
+  ok(/If one already read an earlier head, do not re-request it/.test(r.out) && /If no outside review has read this release, ask for one of a{40}/.test(r.out), "outside review: that refusal asks for a first review only, never a second one of a release already read");
   r = orv({ "issue-comments.json": [CLEAN] });
   ok(r.code === 0 && r.merged && /outside review summary of a{40}/.test(r.out), "outside review: a clean summary pinned to the head SHA (no review posted) merges");
   r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟠 **HIGH** [x](y)"))] });
   ok(r.code === 1 && !r.merged, "outside review: a summary of the head SHA listing a High finding refuses");
   r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟡 **MEDIUM** [x](y)"))] });
   ok(r.code === 1 && !r.merged && r.sleeps === 0 && /1 item\(s\) under "To fix before merging" \(1 MEDIUM\)/.test(r.out), "outside review: a summary of the head SHA listing only a Medium item to fix refuses, naming it");
+  ok(/asked for once for a release, not again/.test(r.out) && /Snare re-checks the fixes on the new head/.test(r.out) && !/review a{40} again/.test(r.out) && /merge-on-green\.sh 77$/m.test(r.out), "outside review: a refusal on its findings sends the fixes to Snare and the default run, and asks for no second outside review");
   r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (2)\n\n- 🟡 **MEDIUM** [x](y)"))] });
   ok(r.code === 1 && !r.merged && /lists 1/.test(r.out), "outside review: a summary whose count differs from its items refuses as unreadable");
   r = orv({ "issue-comments.json": [issue(`${SUMMARY_MARKER.replace("summary", "other")}\n<sub>Review 2 on this PR · \`${SHA.slice(0, 7)}\`</sub>`)] });
