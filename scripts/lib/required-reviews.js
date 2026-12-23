@@ -31,8 +31,16 @@
 // The block is a record the operator posts: it makes a skipped review stop the
 // merge, and does not prove a review was done well.
 //
+// `posted` is whether the PR carries a reviews block from a trusted commenter
+// at all, for any head and in any state. The owner's override in
+// merge-on-green.sh (--no-reviews) sets aside one refusal only, the PR with
+// none (`posted: false`): a block that is there is always read, so a block
+// that does not pass, or one that names another head, refuses under it too.
+//
 // CLI: node scripts/lib/required-reviews.js <sha> < comments.json
-// Exit 0 when the gate passes, 1 when it refuses, 2 on unreadable input.
+// Exit 0 when the gate passes, 1 when it refuses, 2 on unreadable input, and 3
+// when it refuses because the PR carries no trusted reviews block at all (the
+// refusal the override may set aside; every other caller reads it as a refusal).
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -74,8 +82,8 @@ export function parseReviewsBlock(body) {
 }
 
 export function requiredReviewsVerdict(comments, sha) {
-  if (typeof sha !== "string" || !SHA_RE.test(sha)) return { ok: false, reason: `the SHA to merge is not a full 40-character SHA ('${sha}')` };
-  if (!Array.isArray(comments)) return { ok: false, reason: "the PR's comments could not be read as a list" };
+  if (typeof sha !== "string" || !SHA_RE.test(sha)) return { ok: false, posted: null, reason: `the SHA to merge is not a full 40-character SHA ('${sha}')` };
+  if (!Array.isArray(comments)) return { ok: false, posted: null, reason: "the PR's comments could not be read as a list" };
   const all = [];
   comments.forEach((c, i) => {
     const block = c && typeof c === "object" ? parseReviewsBlock(c.body) : null;
@@ -89,11 +97,11 @@ export function requiredReviewsVerdict(comments, sha) {
   if (!deciding) {
     const others = [...new Set(trusted.map((x) => x.head))];
     const why = others.length ? `no reviews block names ${sha}; the posted block(s) name ${others.join(", ")}` : "no reviews block was posted on the PR";
-    return { ok: false, reason: `${why}; missing: ${REQUIRED_REVIEWS.join(", ")}${note}` };
+    return { ok: false, posted: trusted.length > 0, reason: `${why}; missing: ${REQUIRED_REVIEWS.join(", ")}${note}` };
   }
   const where = deciding.id != null ? `comment ${deciding.id}` : "the newest block";
-  if (deciding.problems.length) return { ok: false, reason: `the newest reviews block for ${sha} (${where}) does not pass: ${deciding.problems.join("; ")}${note}` };
-  return { ok: true, reason: `reviews block for ${sha} (${where}): ${REQUIRED_REVIEWS.join(", ")} all read SHIP with nothing to fix${note}` };
+  if (deciding.problems.length) return { ok: false, posted: true, reason: `the newest reviews block for ${sha} (${where}) does not pass: ${deciding.problems.join("; ")}${note}` };
+  return { ok: true, posted: true, reason: `reviews block for ${sha} (${where}): ${REQUIRED_REVIEWS.join(", ")} all read SHIP with nothing to fix${note}` };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -103,5 +111,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   const v = requiredReviewsVerdict(comments, process.argv[2]);
   console.log(v.ok ? v.reason : `REQUIRED REVIEWS: ${v.reason}`);
-  process.exit(v.ok ? 0 : 1);
+  process.exit(v.ok ? 0 : v.posted === false ? 3 : 1);
 }

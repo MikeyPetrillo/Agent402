@@ -233,10 +233,12 @@ echo x >> "$STUB_DIR/sleeps"
     for (const [n, body] of [["gh", GH], ["git", GIT(REAL_GIT)], ["curl", CURL], ["sleep", SLEEP]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
     // Every PR comments list also carries the other five reviews and a clean
     // Snare block for the head SHA from a member (scripts/test-snare-verdict.js
-    // covers both gates); the Snare block is left out on the --no-snare path.
+    // covers both gates); the Snare block is left out on the --no-snare path,
+    // and the reviews block on the --no-reviews path (the override covers only
+    // a PR with none posted: one that is there is read).
     const withSnare = { ...files };
     {
-      const clean = args.includes("--no-snare") ? [reviewsComment(SHA)] : [SNARE_CLEAN, reviewsComment(SHA)];
+      const clean = args.includes("--no-snare") ? [reviewsComment(SHA)] : args.includes("--no-reviews") ? [SNARE_CLEAN] : [SNARE_CLEAN, reviewsComment(SHA)];
       if (!Object.keys(withSnare).some((n) => /^issue-comments(\.\d+)?\.json$/.test(n))) withSnare["issue-comments.json"] = [];
       for (const n of Object.keys(withSnare)) if (/^issue-comments(\.\d+)?\.json$/.test(n)) withSnare[n] = [...clean, ...withSnare[n]];
     }

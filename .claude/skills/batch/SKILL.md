@@ -163,10 +163,14 @@ REVIEWS-SUMMARY-END
 ```
 
 The helper refuses when the newest block for that SHA lacks a review, lists one twice, or holds any
-other verdict or count (`scripts/lib/required-reviews.js`), and names the review. No flag skips it on
-a batch. The owner's override for a PR this gate does not cover (a dependency update, a docs-only
-change, an urgent fix) is off by default: `--no-reviews` is refused unless the owner also names that PR
-for the run (`MERGE_NO_REVIEWS_PR=<pr>`), never with `--no-snare`, and it is never used on a batch PR.
+other verdict or count (`scripts/lib/required-reviews.js`), and names the review. No flag skips a
+block that is posted. The owner's override for a PR this gate does not cover (a dependency update, a
+docs-only change, an urgent fix) is off by default: `--no-reviews` is refused unless the owner has also
+set `MERGE_NO_REVIEWS_PR` to that PR's number for the run, and never with `--no-snare`. It sets aside
+only a PR that carries no reviews block: a block that is there is read, and one that does not pass or
+names another head refuses the merge. The helper cannot tell a batch PR from any other, so this part
+is the operator's rule: never pass `--no-reviews` on a batch PR and never set the variable yourself;
+setting it is the owner's own step.
 A new head needs its own two blocks, and no review starts over for them: Snare and /devil read the
 final head (step 5.4), and each of the four reviewers reads only the changes since the head it last
 read, in its own area.

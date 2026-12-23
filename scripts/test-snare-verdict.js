@@ -6,7 +6,7 @@
 // covered by scripts/test-sync-dev-branch.js; here no review requests changes
 // and no outside review is asked for, so each case reads the Snare gate alone.
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, mkdirSync, copyFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -124,7 +124,7 @@ const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8"
 const CURL = `#!/bin/sh
 case "$*" in *gateway-status*) echo '{"ledgerDeadLetter":{"status":"ok"}}' ;; *health*) echo '{"build":"${MERGE.slice(0, 7)}"}' ;; esac
 `;
-function mog(comments, args = [], later = {}, { reviews = true, env = {} } = {}) {
+function mog(comments, args = [], later = {}, { reviews = true, env = {}, reader = null } = {}) {
   const root = mkdtempSync(join(tmpdir(), "a402-snare-")), bin = join(root, "bin"), stubs = join(root, "stub"), cwd = join(root, "repo");
   for (const d of [bin, stubs, join(cwd, "scripts", "lib")]) mkdirSync(d, { recursive: true });
   copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
@@ -132,6 +132,8 @@ function mog(comments, args = [], later = {}, { reviews = true, env = {} } = {})
   // The other five reviews are recorded and clean, unless the case says otherwise.
   if (Array.isArray(comments) && reviews) comments = [reviewsComment(SHA), ...comments];
   if (reviews) later = Object.fromEntries(Object.entries(later).map(([n, l]) => [n, [reviewsComment(SHA), ...l]]));
+  // `reader`: a stand-in for the reviews reader, for a read that fails in a way of its own.
+  if (reader !== null) writeFileSync(join(cwd, "scripts", "lib", "required-reviews.js"), reader);
   writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
   writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");
   for (const [n, body] of [["gh", GH], ["git", GIT(REAL_GIT)], ["curl", CURL], ["sleep", "#!/bin/sh\n"]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
@@ -256,7 +258,8 @@ function mog(comments, args = [], later = {}, { reviews = true, env = {} } = {})
   // ---- the owner's override of the reviews block: off by default ----
   const named = { reviews: false, env: { MERGE_NO_REVIEWS_PR: "77" } };
   r = mog([c(block(SHA))], ["--no-reviews"], {}, only);
-  ok(r.code === 1 && !r.merged && /--no-reviews is off/.test(r.out) && /MERGE_NO_REVIEWS_PR=77/.test(r.out) && !r.calls.some((x) => x.startsWith("api ")), "end to end: --no-reviews alone is refused before anything is read, and says how the owner turns it on");
+  ok(r.code === 1 && !r.merged && /--no-reviews is off/.test(r.out) && /the owner has set MERGE_NO_REVIEWS_PR to this PR's number/.test(r.out) && !r.calls.some((x) => x.startsWith("api ")), "end to end: --no-reviews alone is refused before anything is read, and names the owner's variable");
+  ok(!/MERGE_NO_REVIEWS_PR=/.test(r.out) && !/merge-on-green\.sh 77 --no-reviews/.test(r.out) && /Setting it is the owner's step/.test(r.out), "end to end: that refusal prints no ready command that turns the override on");
   for (const [what, value] of [["another PR", "78"], ["a yes", "on"], ["a longer number", "770"], ["an empty value", ""]]) {
     r = mog([c(block(SHA))], ["--no-reviews"], {}, { reviews: false, env: { MERGE_NO_REVIEWS_PR: value } });
     ok(r.code === 1 && !r.merged && /--no-reviews is off/.test(r.out), `end to end: --no-reviews with MERGE_NO_REVIEWS_PR naming ${what} is refused`);
@@ -280,6 +283,55 @@ function mog(comments, args = [], later = {}, { reviews = true, env = {} } = {})
   ok(r.code === 1 && !r.merged, "end to end: under --no-reviews a Snare verdict that changes before the merge still refuses it");
   r = mog([c(reviewsBlock(SHA, { drop: ["Copy rules"] }))], ["--no-snare"], {}, named);
   ok(r.code === 1 && !r.merged && /Copy rules is missing/.test(r.out), "end to end: with this PR named, --no-snare alone still needs the five reviews");
+
+  // ---- the override never sets aside a reviews block that is posted ----
+  // It covers one answer: no trusted reviews block anywhere on the PR. A block
+  // that is there is read under it, at both reads.
+  const banner = /--no-reviews: the OWNER chose/, kept = /--no-reviews sets aside only a PR that carries no reviews block/;
+  const notShip = reviewsBlock(SHA, { verdict: { Devil: "DO NOT SHIP | To fix before merging: 3" } });
+  r = mog([c(block(SHA)), c(notShip)], ["--no-reviews"], {}, named);
+  ok(r.code === 1 && !r.merged && /Devil reads DO NOT SHIP, to fix before merging: 3/.test(r.out) && kept.test(r.out) && !banner.test(r.out),
+    `end to end: with the flag and this PR named, a reviews block for the SHA reading DO NOT SHIP refuses the merge (exit ${r.code})`);
+  r = mog([c(block(SHA)), c(notShip)], [], {}, only);
+  ok(r.code === 1 && !r.merged && /Devil reads DO NOT SHIP/.test(r.out) && !kept.test(r.out), "CONTROL: the same block refuses without the override, in the default words");
+  for (const [what, body, says] of [
+    ["one that reads SHIP AFTER FIXES", reviewsBlock(SHA, { verdict: { "Money and security": "SHIP AFTER FIXES | To fix before merging: 1" } }), /Money and security reads SHIP AFTER FIXES/],
+    ["one that lacks a review", reviewsBlock(SHA, { drop: ["Copy rules"] }), /Copy rules is missing/],
+    ["one for an earlier head", reviewsBlock(OLD), /no reviews block names a{40}; the posted block\(s\) name b{40}/],
+    ["a failing one for an earlier head", reviewsBlock(OLD, { verdict: { Devil: "DO NOT SHIP | To fix before merging: 3" } }), /the posted block\(s\) name b{40}/],
+    ["one that cannot be read", reviewsBlock(SHA).replace("\nREVIEWS-SUMMARY-END", ""), /does not hold one begin marker followed by one end marker/],
+    ["a comment that only names its marker", "Will post the REVIEWS-SUMMARY-BEGIN block later.", /quotes or names a marker without holding a block/],
+  ]) {
+    r = mog([c(block(SHA)), c(body)], ["--no-reviews"], {}, named);
+    ok(r.code === 1 && !r.merged && says.test(r.out) && kept.test(r.out) && !banner.test(r.out), `end to end: under the override a posted reviews block is read: ${what} refuses (exit ${r.code})`);
+  }
+  r = mog([c(block(SHA)), c(reviewsBlock(SHA), at("09")), c(notShip, at("11"))], ["--no-reviews"], {}, named);
+  ok(r.code === 1 && !r.merged && /Devil reads DO NOT SHIP/.test(r.out), "end to end: under the override the newest block for the SHA decides, as without it");
+  r = mog([c(block(SHA))], ["--no-reviews"], { 2: [c(block(SHA)), c(notShip)] }, named);
+  ok(r.code === 1 && !r.merged && banner.test(r.out) && /re-reading the required reviews/.test(r.out) && /Devil reads DO NOT SHIP/.test(r.out) && kept.test(r.out),
+    "end to end: a failing reviews block posted after the first read refuses the override's merge at the second read");
+  r = mog([c(block(SHA)), c(reviewsBlock(SHA))], ["--no-reviews"], {}, named);
+  ok(r.code === 0 && r.merged && !banner.test(r.out) && (r.out.match(/--no-reviews set nothing aside: the reviews block for a{40} was read, and it passes/g) || []).length === 2 && /all read SHIP with nothing to fix/.test(r.out),
+    "CONTROL: under the override a clean reviews block for the SHA is read and merges, and the run says the override set nothing aside");
+  r = mog([c(block(SHA)), c(notShip, { assoc: "NONE" })], ["--no-reviews"], {}, named);
+  ok(r.code === 0 && r.merged && (r.out.match(banner) || []).length === 1 && (r.out.match(/none is posted on the PR/g) || []).length === 2,
+    "CONTROL: an outside commenter's block is no reviews block: it cannot satisfy the gate, and cannot stop the owner's override");
+
+  // A read that fails in a way of its own is no "none posted": the override
+  // needs the reader's exit 3 AND its own sentence.
+  for (const [what, reader] of [["exits 3 and says nothing", "process.exit(3);\n"], ["exits 3 with other words", 'console.log("REQUIRED REVIEWS: something else"); process.exit(3);\n'], ["says none was posted and exits 1", 'console.log("REQUIRED REVIEWS: no reviews block was posted on the PR"); process.exit(1);\n'], ["crashes", 'throw new Error("boom");\n']]) {
+    r = mog([c(block(SHA))], ["--no-reviews"], {}, { ...named, reader });
+    ok(r.code === 1 && !r.merged && !banner.test(r.out) && /not merging/.test(r.out), `end to end: under the override a reviews reader that ${what} refuses the merge (exit ${r.code})`);
+  }
+  // The reader says which refusal it is: `posted` and the CLI's exit status.
+  const cli = (comments) => spawnSync(process.execPath, [fileURLToPath(new URL("./lib/required-reviews.js", import.meta.url)), SHA], { input: typeof comments === "string" ? comments : JSON.stringify(comments), encoding: "utf8" }).status;
+  ok(requiredReviewsVerdict([], SHA).posted === false && requiredReviewsVerdict([rc("no block here")], SHA).posted === false && requiredReviewsVerdict([rc(notShip, { assoc: "NONE" })], SHA).posted === false, "no trusted reviews block on the PR: posted is false");
+  ok(requiredReviewsVerdict([rc(notShip)], SHA).posted === true && requiredReviewsVerdict([rc(reviewsBlock(OLD))], SHA).posted === true && requiredReviewsVerdict([rc("names REVIEWS-SUMMARY-END only")], SHA).posted === true && requiredReviewsVerdict([rc(reviewsBlock(SHA))], SHA).posted === true,
+    "a trusted block that fails, names another head, cannot be read or passes: posted is true");
+  ok(requiredReviewsVerdict("not a list", SHA).posted === null && requiredReviewsVerdict([], "abc").posted === null, "unreadable input is neither");
+  ok(cli([rc(reviewsBlock(SHA))]) === 0 && cli([]) === 3 && cli([rc(notShip, { assoc: "NONE" })]) === 3, "the reader exits 0 on a pass and 3 only when the PR carries no trusted reviews block");
+  ok(cli([rc(notShip)]) === 1 && cli([rc(reviewsBlock(OLD))]) === 1 && cli([rc(reviewsBlock(SHA, { drop: ["Devil"] }))]) === 1 && cli([rc("names REVIEWS-SUMMARY-END only")]) === 1 && cli("not json") === 2,
+    "the reader exits 1 on every posted block that does not pass, and 2 on unreadable input: never the status the override sets aside");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

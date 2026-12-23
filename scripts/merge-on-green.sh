@@ -24,7 +24,9 @@
 # (see "Snare" below; --no-snare is the owner's explicit override) and the
 # other five reviews recorded for it (see "Required reviews" below; no flag
 # skips them on its own: --no-reviews is refused unless the owner also names
-# this PR in MERGE_NO_REVIEWS_PR for the run, and never beside --no-snare), and
+# this PR in MERGE_NO_REVIEWS_PR for the run, never beside --no-snare, and it
+# sets aside only a PR that carries no reviews block: one that is there is
+# read, and one that does not pass or names another head refuses), and
 # it refuses while any review of the head SHA, by anyone, requests changes (see
 # "Reviews" below; no flag skips it). It waits for an outside review only on
 # request: --outside-review (see "Outside review" below).
@@ -74,7 +76,8 @@ BRANCH="${2:-claude/sweet-brown-i99jl3}"
 # MERGE_NO_REVIEWS_PR for this run, so a value left in a shell never opens a
 # second PR, and never together with --no-snare: a merge without the reviews
 # block still needs Snare's clean block for the SHA. Refused here, before any
-# read or wait.
+# read or wait. Nothing here can tell who set the variable, so the refusal
+# names it and prints no ready command: setting it is the owner's own step.
 if [ "$NO_REVIEWS" = "1" ]; then
   if [ "$NO_SNARE" = "1" ]; then
     echo "REQUIRED REVIEWS: --no-reviews cannot be used with --no-snare: a merge without the reviews block needs Snare's clean block for the SHA - not merging"
@@ -82,7 +85,8 @@ if [ "$NO_REVIEWS" = "1" ]; then
   fi
   if [ "${MERGE_NO_REVIEWS_PR:-}" != "$PR" ]; then
     echo "REQUIRED REVIEWS: --no-reviews is off. It is the owner's override for a PR the batch gate does not cover (a dependency update, a docs-only change, an urgent fix),"
-    echo "and it is read only when the owner names this PR for this run: MERGE_NO_REVIEWS_PR=$PR scripts/merge-on-green.sh $PR --no-reviews - not merging"
+    echo "and it is read only when the owner has set MERGE_NO_REVIEWS_PR to this PR's number for this run. Setting it is the owner's step and nobody else's;"
+    echo "it never sets aside a reviews block that is posted on the PR - not merging"
     exit 1
   fi
 fi
@@ -320,27 +324,43 @@ snare_gate() {
 # reviews to record, and the two ways left were a block posted for reviews that
 # never ran or a merge outside this script, which drops the green CI and the
 # SHA pin. With --no-reviews AND MERGE_NO_REVIEWS_PR naming this PR (checked
-# above), the block is not read and the run says so loudly, twice. Everything
-# else holds: green CI on the SHA, Snare's clean block (it cannot be combined
-# with --no-snare), no request for changes, the merge pinned to the SHA.
+# above), a PR with no reviews block merges without one and the run says so
+# loudly, twice. Everything else holds: green CI on the SHA, Snare's clean
+# block (it cannot be combined with --no-snare), no request for changes, the
+# merge pinned to the SHA.
+# THE OVERRIDE NEVER SETS ASIDE A BLOCK THAT IS POSTED. The block is read under
+# it too, at both reads, and the override covers one answer only: no reviews
+# block from the owner, a member or a collaborator anywhere on the PR (the
+# reader's exit 3). A recorded verdict that is not clean (a block for this SHA
+# reading DO NOT SHIP once merged past the override), a block that cannot be
+# read, and a block that names another head all refuse: a PR that carries a
+# reviews block is one the reviews cover, so they are recorded for this head.
 required_reviews_gate() {
-  local out
-  if [ "$NO_REVIEWS" = "1" ]; then
+  local out rc=0
+  out=$(printf '%s' "$PR_COMMENTS" | node "$SCRIPT_DIR/lib/required-reviews.js" "$SHA") || rc=$?
+  if [ "$rc" = "0" ]; then
+    echo "$out"
+    if [ "$NO_REVIEWS" = "1" ]; then echo "REQUIRED REVIEWS: --no-reviews set nothing aside: the reviews block for $SHA was read, and it passes"; fi
+    return 0
+  fi
+  # The one answer the override sets aside, held to both of the reader's signs:
+  # its exit 3 and its own sentence. Any other failure of the read refuses.
+  if [ "$NO_REVIEWS" = "1" ] && [ "$rc" = "3" ] && [[ "$out" == "REQUIRED REVIEWS: no reviews block was posted on the PR"* ]]; then
     echo "################################################################"
     echo "## --no-reviews: the OWNER chose to merge PR #$PR WITHOUT the"
-    echo "## reviews block on $SHA."
+    echo "## reviews block on $SHA (none is posted on the PR)."
     echo "## Devil, money and security, copy rules, performance and"
     echo "## operations and merge integrity were NOT checked here."
     echo "################################################################"
     return 0
   fi
-  if ! out=$(printf '%s' "$PR_COMMENTS" | node "$SCRIPT_DIR/lib/required-reviews.js" "$SHA"); then
-    echo "${out:-REQUIRED REVIEWS: the verdicts could not be read} - not merging."
-    echo "Record each review named above for $SHA, then post the reviews block (verdicts and counts, never the findings) in its own PR comment."
-    echo "A review that read an earlier head reads only the changes since, in its own area; one that never ran runs now."
-    exit 1
+  echo "${out:-REQUIRED REVIEWS: the verdicts could not be read} - not merging."
+  if [ "$NO_REVIEWS" = "1" ]; then
+    echo "--no-reviews sets aside only a PR that carries no reviews block. This read did not answer that, so the override does not merge past it."
   fi
-  echo "$out"
+  echo "Record each review named above for $SHA, then post the reviews block (verdicts and counts, never the findings) in its own PR comment."
+  echo "A review that read an earlier head reads only the changes since, in its own area; one that never ran runs now."
+  exit 1
 }
 read_comments
 if [ "$NO_SNARE" = "1" ]; then
