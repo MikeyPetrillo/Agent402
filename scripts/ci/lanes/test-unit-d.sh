@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (310 scripts, one process each)
+# @step 1: Offline suites (312 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -139,6 +139,10 @@ t node scripts/test-credits-personal.js
 t node scripts/test-credits-promo.js
 # A refund retry racing its own refund.failed never records the older refund over a newer one; a success settles once.
 t node scripts/test-credits-refund-race.js
+# A credits top-up paid from a wallet (off by default): whole cents, one purchase per Idempotency-Key, a challenge that pays only its own purchase, every refusal before money moves, credit only after the chain's proof, one outcome per transfer; the HTTP shape (offline)
+t node scripts/test-credits-purchase.js
+# The key's side of it: which keys the route serves, the reservation, the daily limit with the paying wallet counted across keys, credit once, wallet-bought credit final on a refund request, the three-state screen and the re-screen, the switch and its copy, the books (offline)
+t node scripts/test-credits-purchase-key.js
 # Claim-once on the file store: racing claims (two buyers, a refusal, a top-up, two processes sharing the directory) keep every index entry; one session mints one key.
 t node scripts/test-credits-claim-race.js
 # Purchase checks: card authentication and neutral tags on every checkout, checkout and purchase counts, failed payments, a flagged charge, the freeze and refund on a fraud warning, spending limits, revoke by key, the key format (offline)
