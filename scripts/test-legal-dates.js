@@ -39,9 +39,12 @@ const PINS = {
   // hashed with both pages; while the route sells, each page prints the later
   // of its date and CREDITS_PURCHASE_TERMS_DATE (src/credits-sales.js
   // withCreditsPurchaseDate). Off, neither page's rendered text changes, so
-  // the dates here stand and only the source hashes moved.
-  "src/terms.js": { date: "2026-12-19", sha: "bb011292711d83e8", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/credits-purchase-copy.js"] },
-  "src/privacy.js": { date: "2026-12-21", sha: "7d7ac0fd29600eef", with: ["src/credits-figures.js", "src/credits-purchase-copy.js"] },
+  // the dates here stand and only the source hashes moved. The same holds for
+  // the three /terms sentences that read otherwise while the route sells (the
+  // refund on request, the daily limit, the wind-down): off, each is the
+  // sentence the page had (scripts/test-credits-purchase-surfaces.js).
+  "src/terms.js": { date: "2026-12-19", sha: "e59d0091f2d63fce", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/credits-purchase-copy.js"] },
+  "src/privacy.js": { date: "2026-12-21", sha: "b0ce008b0b77a2f7", with: ["src/credits-figures.js", "src/credits-purchase-copy.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);

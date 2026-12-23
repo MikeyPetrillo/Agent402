@@ -27,6 +27,7 @@ import { connectorWires } from "./connector-pay.js";
 import { mppFlagshipRows, mppFlagshipSnippet, MPP_FLAGSHIP_SNIPPET_SLUG } from "./mpp-flagship.js";
 import { STRIPE_MIN_USD } from "./mpp-stripe.js";
 import { creditsSalesEnabled, creditsKeyQualifier, CREDITS_INACTIVE_SENTENCE } from "./credits-sales.js";
+import { creditsPurchaseAgentSentence } from "./credits-purchase-copy.js";
 import { powCostPhrase, POW_DIFFICULTY, isComputePayable } from "./pow.js";
 import { LIMITS_LABEL as POW_LIMITS_LABEL } from "./rate-limit.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
@@ -292,7 +293,7 @@ ${lnSection()}
 ${section("credits", `
   ${eyebrow(`${num()} / PREPAID CREDITS`)}
   ${h2("Prepaid credits: a key instead of a wallet.")}
-  ${creditsLede}
+  ${creditsLede}${creditsPurchaseAgentSentence(baseUrl) ? `\n  ${p(esc(creditsPurchaseAgentSentence(baseUrl)))}` : ""}
   ${h3("How a key pays")}
   ${pre("one header on any paid tool", `curl -X POST ${baseUrl}/api/extract \\
   -H "Authorization: Bearer a402_YOUR_KEY" \\
