@@ -18,18 +18,20 @@
 # and every SHA is shape-checked before it is used, so an API hiccup cannot
 # turn into a merge of "null".
 #
-#   scripts/merge-on-green.sh <pr-number> [branch] [--no-snare] [--outside-review]
+#   scripts/merge-on-green.sh <pr-number> [branch] [--no-snare] [--outside-review] [--no-reviews]
 #
 # After CI is green it requires a clean Snare block posted for the head SHA
 # (see "Snare" below; --no-snare is the owner's explicit override) and the
 # other five reviews recorded for it (see "Required reviews" below; no flag
-# skips them), and it refuses while any review of the head SHA, by anyone, requests changes (see
+# skips them on its own: --no-reviews is refused unless the owner also names
+# this PR in MERGE_NO_REVIEWS_PR for the run, and never beside --no-snare), and
+# it refuses while any review of the head SHA, by anyone, requests changes (see
 # "Reviews" below; no flag skips it). It waits for an outside review only on
 # request: --outside-review (see "Outside review" below).
 #
 # Needs gh (authenticated) and jq. Exits non-zero, merging nothing, on any doubt.
 set -euo pipefail
-usage() { echo "usage: scripts/merge-on-green.sh <pr-number> [branch] [--no-snare] [--outside-review]"; }
+usage() { echo "usage: scripts/merge-on-green.sh <pr-number> [branch] [--no-snare] [--outside-review] [--no-reviews]"; }
 # WHERE IT RUNS (2026-12-08). The helpers it calls (lib/snare-verdict.js,
 # lib/outside-review-summary.js, sync-dev-branch.sh, the commit subject check)
 # are read from the checkout this script sits in, and that checkout must be the
@@ -52,11 +54,12 @@ cd "$REPO_ROOT"
 PUSH_CI_BRANCH="claude/sweet-brown-i99jl3"
 # An unknown flag is refused, never read as a branch name: a mistyped or retired
 # override must not merge against a branch nobody meant.
-NO_SNARE=0; OUTSIDE_REVIEW=0; ARGS=()
+NO_SNARE=0; OUTSIDE_REVIEW=0; NO_REVIEWS=0; ARGS=()
 for a in "$@"; do
   case "$a" in
     --no-snare) NO_SNARE=1 ;;
     --outside-review) OUTSIDE_REVIEW=1 ;;
+    --no-reviews) NO_REVIEWS=1 ;;
     -*) echo "unknown option '$a' - not merging"; usage; exit 2 ;;
     *) ARGS+=("$a") ;;
   esac
@@ -66,6 +69,23 @@ set -- ${ARGS[@]+"${ARGS[@]}"}
 [ -n "${1:-}" ] || { usage; exit 2; }
 PR="$1"
 BRANCH="${2:-claude/sweet-brown-i99jl3}"
+# --no-reviews (see REQUIRED REVIEWS below) is OFF by default: the flag alone
+# is refused. It is read only when the owner has also named this PR's number in
+# MERGE_NO_REVIEWS_PR for this run, so a value left in a shell never opens a
+# second PR, and never together with --no-snare: a merge without the reviews
+# block still needs Snare's clean block for the SHA. Refused here, before any
+# read or wait.
+if [ "$NO_REVIEWS" = "1" ]; then
+  if [ "$NO_SNARE" = "1" ]; then
+    echo "REQUIRED REVIEWS: --no-reviews cannot be used with --no-snare: a merge without the reviews block needs Snare's clean block for the SHA - not merging"
+    exit 1
+  fi
+  if [ "${MERGE_NO_REVIEWS_PR:-}" != "$PR" ]; then
+    echo "REQUIRED REVIEWS: --no-reviews is off. It is the owner's override for a PR the batch gate does not cover (a dependency update, a docs-only change, an urgent fix),"
+    echo "and it is read only when the owner names this PR for this run: MERGE_NO_REVIEWS_PR=$PR scripts/merge-on-green.sh $PR --no-reviews - not merging"
+    exit 1
+  fi
+fi
 WORKFLOW="${GATE_WORKFLOW:-Deploy to Railway}"
 is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 # --outside-review reads the reviewer's names from configuration (see OUTSIDE
@@ -277,7 +297,8 @@ snare_gate() {
   local out
   if ! out=$(printf '%s' "$PR_COMMENTS" | node "$SCRIPT_DIR/lib/snare-verdict.js" "$SHA"); then
     echo "${out:-SNARE: the verdict could not be read} - not merging."
-    echo "Run Snare on $SHA, fix what it proves, and post its counts block (never the findings) as a PR comment;"
+    echo "Run Snare on $SHA, fix what it proves, and post its counts block (never the findings) in its own PR comment"
+    echo "(a later comment that quotes or names its marker is read as a malformed block: post the block again after it);"
     echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-snare"
     exit 1
   fi
@@ -294,11 +315,28 @@ snare_gate() {
 # its own area, and gives its verdict on this one. The outside review (below)
 # is not one of the five and has no line in the block: it is asked for only
 # with --outside-review, once for a release, and never a second time.
+# THE OWNER'S OVERRIDE (--no-reviews, off by default). A PR the batch gate does
+# not cover (a dependency update, a docs-only change, an urgent fix) has no five
+# reviews to record, and the two ways left were a block posted for reviews that
+# never ran or a merge outside this script, which drops the green CI and the
+# SHA pin. With --no-reviews AND MERGE_NO_REVIEWS_PR naming this PR (checked
+# above), the block is not read and the run says so loudly, twice. Everything
+# else holds: green CI on the SHA, Snare's clean block (it cannot be combined
+# with --no-snare), no request for changes, the merge pinned to the SHA.
 required_reviews_gate() {
   local out
+  if [ "$NO_REVIEWS" = "1" ]; then
+    echo "################################################################"
+    echo "## --no-reviews: the OWNER chose to merge PR #$PR WITHOUT the"
+    echo "## reviews block on $SHA."
+    echo "## Devil, money and security, copy rules, performance and"
+    echo "## operations and merge integrity were NOT checked here."
+    echo "################################################################"
+    return 0
+  fi
   if ! out=$(printf '%s' "$PR_COMMENTS" | node "$SCRIPT_DIR/lib/required-reviews.js" "$SHA"); then
     echo "${out:-REQUIRED REVIEWS: the verdicts could not be read} - not merging."
-    echo "Record each review named above for $SHA, then post the reviews block (verdicts and counts, never the findings) as a PR comment."
+    echo "Record each review named above for $SHA, then post the reviews block (verdicts and counts, never the findings) in its own PR comment."
     echo "A review that read an earlier head reads only the changes since, in its own area; one that never ran runs now."
     exit 1
   fi

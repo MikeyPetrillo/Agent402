@@ -145,9 +145,11 @@ Merge only with `scripts/merge-on-green.sh <pr>`: it refuses unless the newest b
 exact SHA it merges, posted by the owner, a member or a collaborator, parses exactly and reads 0
 for every count and "To fix before merging: 0" (`scripts/lib/snare-verdict.js`);
 `--no-snare` is the owner's explicit override.
-Post the other five verdicts the same way, as a second block in a PR comment, only after each
-review has reported SHIP on that exact SHA with nothing left to fix. Never write a line for a review
-that did not run:
+Post the other five verdicts the same way, as a second block in its own PR comment, only after each
+review has reported SHIP on that exact SHA with nothing left to fix. Both readers fail closed: a
+later comment from the owner, a member or a collaborator that quotes a block or names its marker, and
+a blank line inside a block, read as a block that does not pass, and the way on is to post the block
+again in a new comment. Never write a line for a review that did not run:
 
 ```
 REVIEWS-SUMMARY-BEGIN
@@ -161,7 +163,10 @@ REVIEWS-SUMMARY-END
 ```
 
 The helper refuses when the newest block for that SHA lacks a review, lists one twice, or holds any
-other verdict or count (`scripts/lib/required-reviews.js`), and names the review. No flag skips it.
+other verdict or count (`scripts/lib/required-reviews.js`), and names the review. No flag skips it on
+a batch. The owner's override for a PR this gate does not cover (a dependency update, a docs-only
+change, an urgent fix) is off by default: `--no-reviews` is refused unless the owner also names that PR
+for the run (`MERGE_NO_REVIEWS_PR=<pr>`), never with `--no-snare`, and it is never used on a batch PR.
 A new head needs its own two blocks, and no review starts over for them: Snare and /devil read the
 final head (step 5.4), and each of the four reviewers reads only the changes since the head it last
 read, in its own area.

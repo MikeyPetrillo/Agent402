@@ -124,7 +124,7 @@ const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8"
 const CURL = `#!/bin/sh
 case "$*" in *gateway-status*) echo '{"ledgerDeadLetter":{"status":"ok"}}' ;; *health*) echo '{"build":"${MERGE.slice(0, 7)}"}' ;; esac
 `;
-function mog(comments, args = [], later = {}, { reviews = true } = {}) {
+function mog(comments, args = [], later = {}, { reviews = true, env = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), "a402-snare-")), bin = join(root, "bin"), stubs = join(root, "stub"), cwd = join(root, "repo");
   for (const d of [bin, stubs, join(cwd, "scripts", "lib")]) mkdirSync(d, { recursive: true });
   copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
@@ -142,7 +142,7 @@ function mog(comments, args = [], later = {}, { reviews = true } = {}) {
   let out, code = 0;
   try {
     out = execFileSync("bash", ["scripts/merge-on-green.sh", "77", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_DIR: stubs, STUB_SHA: SHA, STUB_MERGE: MERGE, GATE_WORKFLOW: "Deploy", TARGET_URL: "http://stub.invalid" } });
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_DIR: stubs, STUB_SHA: SHA, STUB_MERGE: MERGE, GATE_WORKFLOW: "Deploy", TARGET_URL: "http://stub.invalid", MERGE_NO_REVIEWS_PR: "", ...env } });
   } catch (e) { code = e.status; out = `${e.stdout}${e.stderr}`; }
   const merged = existsSync(join(stubs, "merged"));
   const calls = existsSync(join(stubs, "calls")) ? readFileSync(join(stubs, "calls"), "utf8").trim().split("\n") : [];
@@ -232,6 +232,54 @@ function mog(comments, args = [], later = {}, { reviews = true } = {}) {
   ok(r.code === 1 && !r.merged, "end to end: --no-snare does not skip the other reviews");
   r = mog([c(block(SHA)), c(reviewsBlock(SHA))], [], { 2: [c(block(SHA)), c(reviewsBlock(SHA), at("09")), c(reviewsBlock(SHA, { verdict: { Devil: "DO NOT SHIP | To fix before merging: 1" } }), at("11"))] }, only);
   ok(r.code === 1 && !r.merged && /Devil reads DO NOT SHIP/.test(r.out), "end to end: a verdict that changes before the merge refuses it");
+
+  // What surprises an operator fails closed, as Snare's block does, and the
+  // refusal says which it was and what to do.
+  const later = at("11");
+  let v = requiredReviewsVerdict([rc(reviewsBlock(SHA), at("09")), rc("Posted the REVIEWS-SUMMARY-BEGIN block above, merging now.", later)], SHA);
+  ok(!v.ok && /quotes or names a marker without holding a block/.test(v.reason) && /post the block again in a new comment/.test(v.reason), "a later comment that only names the marker refuses, and the refusal says to post the block again in a new comment");
+  v = requiredReviewsVerdict([rc(reviewsBlock(SHA), at("09")), rc(`${reviewsBlock(SHA).split("\n").map((l) => `> ${l}`).join("\n")}\n\nlooks right`, later)], SHA);
+  ok(!v.ok && /quotes or names a marker without holding a block/.test(v.reason), "a later quoted reply of the block refuses the same way");
+  v = requiredReviewsVerdict([rc(reviewsBlock(SHA).replace("\nDevil", "\n\nDevil"))], SHA);
+  ok(!v.ok && /it holds a blank line/.test(v.reason) && !/is missing/.test(v.reason), "a blank line inside the block refuses and is named");
+  v = requiredReviewsVerdict([rc(reviewsBlock(SHA).replace("\nREVIEWS-SUMMARY-END", ""))], SHA);
+  ok(!v.ok && /does not hold one begin marker followed by one end marker/.test(v.reason) && !/quotes or names/.test(v.reason), "a block missing a marker is not described as a quote");
+  ok(requiredReviewsVerdict([rc(reviewsBlock(SHA), at("09")), rc("The reviews are in, merging now.", later)], SHA).ok, "CONTROL: a later comment that names no marker changes nothing");
+  // The two blocks are read apart: each reader takes its own markers, so one
+  // comment that holds both passes as two comments do. The Snare refusal names
+  // the one surprise it shares with this reader.
+  r = mog([c(`${block(SHA)}\n\n${reviewsBlock(SHA)}`)], [], {}, only);
+  ok(r.code === 0 && r.merged, "end to end: Snare's block and the reviews block in one comment are each read, and merge");
+  r = mog([c(block(SHA), at("09")), c("Posted the SNARE-SUMMARY-BEGIN block above.", later)]);
+  ok(r.code === 1 && !r.merged && /malformed/.test(r.out) && /a later comment that quotes or names its marker is read as a malformed block: post the block again after it/.test(r.out), "end to end: a later comment naming Snare's marker refuses, and the refusal says why and what to do");
+
+  // ---- the owner's override of the reviews block: off by default ----
+  const named = { reviews: false, env: { MERGE_NO_REVIEWS_PR: "77" } };
+  r = mog([c(block(SHA))], ["--no-reviews"], {}, only);
+  ok(r.code === 1 && !r.merged && /--no-reviews is off/.test(r.out) && /MERGE_NO_REVIEWS_PR=77/.test(r.out) && !r.calls.some((x) => x.startsWith("api ")), "end to end: --no-reviews alone is refused before anything is read, and says how the owner turns it on");
+  for (const [what, value] of [["another PR", "78"], ["a yes", "on"], ["a longer number", "770"], ["an empty value", ""]]) {
+    r = mog([c(block(SHA))], ["--no-reviews"], {}, { reviews: false, env: { MERGE_NO_REVIEWS_PR: value } });
+    ok(r.code === 1 && !r.merged && /--no-reviews is off/.test(r.out), `end to end: --no-reviews with MERGE_NO_REVIEWS_PR naming ${what} is refused`);
+  }
+  r = mog([c(block(SHA))], [], {}, named);
+  ok(r.code === 1 && !r.merged && /no reviews block was posted/.test(r.out), "end to end: MERGE_NO_REVIEWS_PR without the flag skips nothing");
+  r = mog([c(block(SHA))], ["--no-reviews"], {}, named);
+  ok(r.code === 0 && r.merged && (r.out.match(/--no-reviews: the OWNER chose to merge PR #77 WITHOUT the/g) || []).length === 2 && /were NOT checked here/.test(r.out) && /Snare's block for a{40}/.test(r.out) && r.calls.find((x) => x.startsWith("pr merge"))?.includes(`--match-head-commit ${SHA}`),
+    "end to end: with the flag and this PR named, a green run with Snare's clean block merges without the reviews block, pinned to the SHA, and says so loudly at both reads");
+  r = mog([c(block(SHA))], ["dev", "--no-reviews"], {}, named);
+  ok(r.code === 0 && r.merged, "end to end: --no-reviews also works after the branch argument");
+  r = mog([], ["--no-reviews"], {}, named);
+  ok(r.code === 1 && !r.merged && /no Snare block was posted/.test(r.out), "end to end: --no-reviews does not skip Snare");
+  r = mog([c(block(SHA, [0, 1, 0, 0, 1]))], ["--no-reviews"], {}, named);
+  ok(r.code === 1 && !r.merged, "end to end: --no-reviews does not merge past a Snare block with a finding");
+  r = mog([c(block(SHA))], ["--no-reviews", "--no-snare"], {}, named);
+  ok(r.code === 1 && !r.merged && /cannot be used with --no-snare/.test(r.out) && !r.calls.some((x) => x.startsWith("api ")), "end to end: --no-reviews with --no-snare is refused: no merge skips every review");
+  r = mog(undefined, ["--no-reviews"], {}, named);
+  ok(r.code === 1 && !r.merged && /could not be read/.test(r.out), "end to end: --no-reviews with unreadable comments still refuses");
+  r = mog([c(block(SHA))], ["--no-reviews"], { 2: [c(block(SHA), at("09")), c(block(SHA, [0, 1, 0, 0, 1]), at("11"))] }, named);
+  ok(r.code === 1 && !r.merged, "end to end: under --no-reviews a Snare verdict that changes before the merge still refuses it");
+  r = mog([c(reviewsBlock(SHA, { drop: ["Copy rules"] }))], ["--no-snare"], {}, named);
+  ok(r.code === 1 && !r.merged && /Copy rules is missing/.test(r.out), "end to end: with this PR named, --no-snare alone still needs the five reviews");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -489,7 +489,9 @@ registered no token opens a browser session (header automation unchanged); enrol
   SHA posted as a PR comment by the owner, a member or a collaborator, never the findings; `--no-snare` overrides).
   It also needs the batch gate's other five reviews (Devil, money and security, copy rules, performance
   and operations, merge integrity) recorded for that SHA in one block, each SHIP with 0 to fix
-  (`scripts/lib/required-reviews.js`); no flag skips them. It refuses on changes requested in any review of that SHA, by
+  (`scripts/lib/required-reviews.js`); no flag skips them on its own: `--no-reviews`, the owner's override for a PR the
+  batch gate does not cover, is refused unless `MERGE_NO_REVIEWS_PR` names that PR for the run, and never beside
+  `--no-snare`. It refuses on changes requested in any review of that SHA, by
   anyone (no flag skips it), and on an unknown flag. An outside review runs only on request:
   `--outside-review` waits up to `OUTSIDE_REVIEW_WAIT_SECONDS` (default 1800) for the outside
   reviewer's pinned summary of that SHA (its login and markers are `OUTSIDE_REVIEW_*` settings,

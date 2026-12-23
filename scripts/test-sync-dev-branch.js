@@ -245,7 +245,7 @@ echo x >> "$STUB_DIR/sleeps"
     try {
       out = execFileSync("bash", ["scripts/merge-on-green.sh", ...(args.includes("--no-pr") ? args.filter((x) => x !== "--no-pr") : [PR, ...args])], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_DIR: stubs, STUB_SHA: SHA, STUB_MERGE: MERGE, GATE_WORKFLOW: "Deploy", TARGET_URL: "http://stub.invalid",
-          OUTSIDE_REVIEW_BOT: BOT, OUTSIDE_REVIEW_SUMMARY_MARKER: SUMMARY_MARKER, OUTSIDE_REVIEW_BILLING_MARKER: BILLING_MARKER, OUTSIDE_REVIEW_WAIT_SECONDS: "180", OUTSIDE_REVIEW_POLL_SECONDS: "60", ...env } });
+          OUTSIDE_REVIEW_BOT: BOT, OUTSIDE_REVIEW_SUMMARY_MARKER: SUMMARY_MARKER, OUTSIDE_REVIEW_BILLING_MARKER: BILLING_MARKER, OUTSIDE_REVIEW_WAIT_SECONDS: "180", OUTSIDE_REVIEW_POLL_SECONDS: "60", MERGE_NO_REVIEWS_PR: "", ...env } });
     } catch (e) { code = e.status; out = `${e.stdout}${e.stderr}`; }
     const calls = existsSync(join(stubs, "calls")) ? readFileSync(join(stubs, "calls"), "utf8").trim().split("\n") : [];
     const merged = existsSync(join(stubs, "merged")), sleeps = existsSync(join(stubs, "sleeps")) ? readFileSync(join(stubs, "sleeps"), "utf8").trim().split("\n").length : 0;
@@ -272,6 +272,10 @@ echo x >> "$STUB_DIR/sleeps"
   ok(r.code === 1 && !r.merged && /review 9 by member/.test(r.out), "reviews: changes requested on the head SHA refuses even after a later APPROVED or COMMENTED review");
   r = mog({ "pr-reviews.json": [review(9, "CHANGES_REQUESTED", SHA, "Fix it.", "member")] }, ["--no-snare"]);
   ok(r.code === 1 && !r.merged, "reviews: --no-snare does not skip the reviews gate");
+  r = mog({ "pr-reviews.json": [review(9, "CHANGES_REQUESTED", SHA, "Fix it.", "member")] }, ["--no-reviews"], { MERGE_NO_REVIEWS_PR: PR });
+  ok(r.code === 1 && !r.merged && /--no-reviews: the OWNER chose/.test(r.out) && /changes requested on a{40} \(review 9 by member\)/.test(r.out), "reviews: the owner's --no-reviews override does not skip a request for changes");
+  r = mog({}, ["--no-reviews"], { MERGE_NO_REVIEWS_PR: PR });
+  ok(r.code === 0 && r.merged && r.calls.find((c) => c.startsWith("pr merge"))?.includes(`--match-head-commit ${SHA}`), "CONTROL: with no request for changes the same override merges, pinned to the SHA");
   r = mog({ "pr-reviews.json": [review(5, "CHANGES_REQUESTED", OLD, "Fix it.", "member"), review(9, "DISMISSED", SHA, "Fix it.", "member"), review(10, "APPROVED", SHA, "ok", "member")] });
   ok(r.code === 0 && r.merged, "reviews: changes requested on an older SHA, or a dismissed review, does not refuse");
   r = mog({ "pr-reviews.json": `${JSON.stringify([review(4, "COMMENTED", SHA, "x", "member")])}${JSON.stringify([review(9, "CHANGES_REQUESTED", SHA, "Fix it.", "member")])}` });

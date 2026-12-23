@@ -22,6 +22,12 @@
 // reading SHIP with 0 to fix, and hold nothing else. It returns { ok, reason },
 // and a refusal names the reviews that are missing or not clean.
 //
+// The reading fails closed, as Snare's does: a later comment from a trusted
+// commenter that quotes the block or names a marker, and a block with a blank
+// line inside, count as a block that does not pass, so a newer verdict is never
+// skipped for an older clean one. The refusal says which it was and what to
+// do: post the block again in a new comment.
+//
 // The block is a record the operator posts: it makes a skipped review stop the
 // merge, and does not prove a review was done well.
 //
@@ -50,13 +56,14 @@ export function parseReviewsBlock(body) {
   const loose = guess ? guess[1].toLowerCase() : null;
   const count = (mark) => lines.filter((l) => l === mark).length;
   const b = lines.indexOf(BEGIN), e = lines.indexOf(END);
-  if (count(BEGIN) !== 1 || count(END) !== 1 || e < b) return { head: loose, problems: ["it does not hold one begin marker followed by one end marker"] };
+  if (count(BEGIN) !== 1 || count(END) !== 1 || e < b) return { head: loose, problems: [`it does not hold one begin marker followed by one end marker${count(BEGIN) + count(END) === 0 ? " (it quotes or names a marker without holding a block; any comment that does is read as one, so post the block again in a new comment)" : ""}`] };
   const inner = lines.slice(b + 1, e);
   const h = HEAD_RE.exec(inner[0] || "");
   if (!h) return { head: loose, problems: ["it has no Head line naming a full lowercase 40-character SHA"] };
   const problems = [], seen = new Map();
   for (const line of inner.slice(1)) {
     const m = LINE_RE.exec(line);
+    if (line === "") { problems.push("it holds a blank line (the block is its lines and nothing between them)"); continue; }
     if (!m || !REQUIRED_REVIEWS.includes(m[1])) { problems.push("it holds a line that is not '<review>: SHIP | To fix before merging: 0'"); continue; }
     if (seen.has(m[1])) problems.push(`${m[1]} is listed twice`);
     seen.set(m[1], true);
