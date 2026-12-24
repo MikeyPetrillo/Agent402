@@ -1427,7 +1427,7 @@ holds it.
 | `SELLER_REPUTATION_FLUSH_MS` | How often seller delivery outcomes are written, in milliseconds. | `60000` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_INTERVAL_MS` | Interval between seller reputation passes, in milliseconds. | `3600000` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_MAX_DELIVERY_ORIGINS` | Most seller origins with delivery outcomes kept. | `4000` | `src/seller-reputation.js` |
-| `SELLER_REPUTATION_MAX_SELLERS` | Most sellers with a reputation record kept. | `8000` | `src/seller-reputation.js` |
+| `SELLER_REPUTATION_MAX_SELLERS` | Most sellers with a reputation record kept. | `20000` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_META_FILE` | File for seller reputation re-check requests and the days a crawl cycle failed broadly on our side. | `/data/seller-reputation-meta.json` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_RECHECK_HOST_MS` | How long one accepted seller reputation re-check request holds before another is accepted for the same seller, in milliseconds. Default 21600000 (6 hours), at least 1000. | `21600000` | `src/seller-reputation.js` |
 | `SELLER_REVISIT_MAX_HOURS` | Seller revisit maximum, in hours. | `12` | `src/seller-load.js` |

@@ -840,6 +840,7 @@ const RECHECK_REASON_LABELS = Object.freeze({
   probe_malformed: "our probe was not a well-formed request for the route",
   probe_incomplete: "our probe did not complete",
   paywall_not_probed: "not probed since the request",
+  not_read: "no crawl read was recorded for the request",
 });
 // The reputation answer is keyed by an indexed origin (/api/reputation reads
 // the crawl cache). A card for a seller the crawl does not hold (a registry

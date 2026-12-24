@@ -43,9 +43,9 @@ the seller and `recordsSince`, the date the record began.
 
 `measurementIssue` lists the days left out of the crawl and paywall metrics because our own crawl cycle failed broadly on our side that day (see below), with the status "measurement issue on our side"; it is `null` when there are none.
 
-`lastRecheckedAt` is the newest crawl read after a re-check request, and `recheck` gives the newest request's time and its `status`: `none` (no request), `scheduled` (no crawl read since the request), `measured` (a crawl read and a paywall verdict, a 402 or a failure, both taken after the request), or `not-measured` (the crawl read the listing and no paywall verdict was taken since).
+`lastRecheckedAt` is the newest crawl read after a re-check request, and `recheck` gives the newest request's time and its `status`: `none` (no request), `scheduled` (no crawl read since the request, which the crawl still holds), `measured` (a crawl read and a paywall verdict, a 402 or a failure, both taken after the request), or `not-measured` (the crawl read the listing and no paywall verdict was taken since, or no crawl read was recorded while the request was held).
 
-A `not-measured` status carries `reason`: `probe_malformed` (the route refused our unpaid probe as not well formed, so no paywall was read), `probe_incomplete` (the probe did not complete) or `paywall_not_probed` (the paywall has not been probed since the request), and `reasonNote`, its sentence.
+A `not-measured` status carries `reason`: `probe_malformed` (the route refused our unpaid probe as not well formed, so no paywall was read), `probe_incomplete` (the probe did not complete), `paywall_not_probed` (the paywall has not been probed since the request) or `not_read` (no crawl read of the listing was recorded while the request was held; another request can be made), and `reasonNote`, its sentence.
 
 ## What is left out
 

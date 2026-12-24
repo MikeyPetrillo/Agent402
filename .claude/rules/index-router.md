@@ -717,7 +717,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `SELLER_REPUTATION_INTERVAL_MS`, first after `SELLER_REPUTATION_FIRST_MS`, waiting for the index to
   load) folds each indexed seller's newest crawl, paywall probe (its `ms`, the probe's answer time)
   and live-price reading into a per-day record in the state document `seller-reputation`
-  (`SELLER_REPUTATION_FILE`; 30 days, at most `SELLER_REPUTATION_MAX_SELLERS`, 8000). The router's
+  (`SELLER_REPUTATION_FILE`; 30 days, at most `SELLER_REPUTATION_MAX_SELLERS`, 20000: keep it above the
+  index's seller count, a seller past it has no record; a full store keeps those with a remembered
+  re-check first, and `lastPass.dropped` on the operator view counts the rest). The router's
   own purchases add delivery outcomes (`noteSellerDeliveryOutcome`: a settled 200 on the
   `memoizeDelivery` path, or a struck failure after the repeat rule), only for a request whose scope
   is not ours (`scope.isOurs`, set by the paid handler from `callIsOurs`), folded every minute into
