@@ -226,45 +226,48 @@ const usdcCheckLines = (ad) => [
   `Paid in USDC${ad.coin?.network ? ` on ${ad.coin.network}` : ""}${ad.coin?.token && ad.coin.token !== "usdc" ? ` (the token was ${String(ad.coin.token).toUpperCase()})` : ""}. USDC is only for businesses in the United States, outside New York, so check that too: the order gives the country ${ad.country}, the checkout was opened from ${ad.usdcFrom || "a place we did not record"}, and the payment names ${ad.billing?.country ? `a billing address in ${ad.billing.country}` : "no billing country"}.`,
   ...(ad.billedWithheld ? ["Its billing address is in New York, where USDC is not offered. Decide with that in mind."] : []),
 ];
-/** The refunds of an ad that wait for us (src/seller-ads.js awaiting), and the earliest day the terms name for one of them. */
-const dueOf = (ad) => (ad.refunds || []).filter((r) => r.state === "approval" && !r.disputedAt);
-const sendByOf = (ad) => dueOf(ad).map(refundSendBy).filter(Boolean).sort()[0] ?? null;
 /** Why each is owed, as the note to us says it. */
 const OWED_WHY = {
   declined: "we declined the ad", not_read: "we did not read the ad in time", ended_by_us: "we ended the ad", second_payment: "the ad had already been paid for", no_place: "no place was free",
   seller_running: "another ad of this seller was running", country: "the payment was billed in another country", region: "we cannot sell ads in the billing country", not_sold: "we had stopped selling ads",
   no_order: "the order had expired", dispute_part: "a dispute returned only part of the payment", dispute_won_late: "a dispute first decided against us was then decided for us", amount: "the amount was not the price", wallet: "we cannot take a payment from that wallet", refunded_in_full: "a refund made in the dashboard did not go through",
 };
-/** What we owe on an ad, to whom, and since when. A paying wallet is read by the route, never kept or mailed. */
-const owedLines = (ad, approve, late) => {
-  const due = dueOf(ad), usdc = due.filter((r) => r.method === "usdc").length, by = sendByOf(ad);
-  const sum = due.map((r) => `${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}`).join(" and ");
-  // The due time first, then the action, then what is owed and to whom.
-  return [by ? (late ? `OVERDUE. We told the seller this refund would be sent by ${day(by)}, and it is not: ${sum}.` : `Due by ${day(by)}: send the refund of ${sum}.`) : `Owed since ${day(due[0]?.at)}: send the refund of ${sum}. We named no time for it.`,
-    `To approve and send it: ${approve.replace(/}$/, ', "live": true}')}, with your operator token.`,
-    `To see what is owed${usdc ? ", and the wallet and its screen," : ""} with nothing sent: ${approve}.`,
-    "Nothing is sent until you approve it.",
-    ...due.map((r) => `Owed: ${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}, ${r.method === "usdc" ? "paid in USDC" : "paid by card"}, because ${OWED_WHY[r.why] || "the ad could not run"}. Payment: ${r.pi}. Since: ${day(r.at)}.${r.send ? ` The answer to the last try is not known${r.error ? ` (${r.error})` : ""}: approving it again repeats the same request.` : r.error ? ` The last try did not go through: ${r.error}` : ""}${r.bankUnread ? " A dispute on this payment closed, and what the bank returned could not be read. Open the payment in the card processor's dashboard and refund the rest there." : ""}`),
-    `Owed to: ${ad.legalName || "a business whose order had been deleted"}${ad.email ? `, ${ad.email}` : ""}. It goes back ${usdc === due.length ? `${coinWords(ad)} to the wallet that paid` : usdc ? "to the card or the wallet that paid" : "to the card that paid"}.`,
-    ...(ad.host ? [`Site: ${ad.host}`] : []), `Order: ${ad.id}`,
-    "This note is sent again each day until the refund is sent."];
-};
+/** What became of an owed refund, as our mail says it after its amount. */
+const rowState = (r) => (r.disputedAt ? "Its payment is disputed: nothing is sent until the bank decides." : r.bankUnread ? "A dispute on this payment closed, and what the bank returned could not be read. Open the payment in the card processor's dashboard and refund the rest there."
+  : r.state === "pending" ? "Approved and sent: the card processor has not finished it. Nothing for you to do yet. If it fails, it is owed again and this mail says so."
+  : `Waits for your approval.${r.send ? ` The answer to the last try is not known${r.error ? ` (${r.error})` : ""}: approving it again repeats the same request.` : r.error ? ` The last try did not go through: ${r.error}` : ""}`);
+/** The daily mail of every refund owed or on its way (`owed`: { ad, row }, the first due first). A paying wallet's address is read by the route, never kept or mailed. */
+function owedMail(owed, { baseUrl, now }) {
+  const usd = (r) => `${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}`, isLate = (r) => !r.disputedAt && Boolean(refundSendBy(r)) && now > Date.parse(refundSendBy(r));
+  const waits = owed.filter(({ row: r }) => r.state === "approval" && !r.disputedAt), late = owed.filter(({ row }) => isLate(row)), open = owed.filter(({ row }) => !row.disputedAt);
+  const by = open.map(({ row }) => refundSendBy(row)).filter(Boolean).sort()[0] ?? null, n = (k) => `${k} seller ad refund${k === 1 ? "" : "s"}`;
+  const subject = late.length ? `OVERDUE: ${n(late.length)} past the time we named${owed.length > late.length ? `, ${owed.length} in all` : ""}` : waits.length ? `${n(waits.length)} owed${by ? `, send by ${by.slice(0, 10)}` : ""}` : `${n(open.length)} on the way`;
+  const lines = [
+    waits.length ? `${n(waits.length)} wait${waits.length === 1 ? "s" : ""} for your approval. Nothing is sent until you approve it.` : "No refund waits for your approval.",
+    ...owed.map(({ ad, row: r }, i) => {
+      const due = refundSendBy(r), coin = r.method === "usdc" ? r.coin || ad.coin : null;
+      return [`${i + 1}. ${isLate(r) ? `OVERDUE, due by ${day(due)}` : due ? `Due by ${day(due)}` : `No time named, owed since ${day(r.at)}`}: ${usd(r)} back ${r.method === "usdc" ? `${coinWords({ coin })} to the wallet that paid${coin?.network ? ` on ${coin.network}` : ""}` : "to the card that paid"}, because ${OWED_WHY[r.why] || "the ad could not run"}.`,
+        rowState(r),
+        `Owed to: ${ad.legalName || "a business whose order had been deleted"}${ad.email ? `, ${ad.email}` : ""}.${ad.host ? ` Site: ${ad.host}.` : ""} Order: ${ad.id}. Payment: ${r.pi}. Since: ${day(r.at)}.`].join("\n");
+    }),
+    ...(waits.length ? [`To approve and send with your operator token: POST ${baseUrl}/__operator/seller-ads/refund-approve with {"id": "<the order>", "live": true}. Without "live" it shows what is owed, and a paying wallet and its screen, and sends nothing.`] : []),
+    "This mail comes once a day while a refund is owed or on its way.",
+  ];
+  return { to: HELP, subject, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l).replace(/\n/g, "<br>")}</p>`).join("") };
+}
 /** The same for a payment made in USDC, where the sentence above speaks of a card. */
 const REFUSED_WHY_USDC = { country: "Your payment names a billing country other than the one you gave.", region: "We cannot sell ads in the billing country your payment names." };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
-export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), paidWith = ad?.paidWith ?? null } = {}) {
+export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), owed = null, paidWith = ad?.paidWith ?? null } = {}) {
+  if (kind === "owed") return owed?.length ? owedMail(owed, { baseUrl, now }) : null;
   const usdc = paidWith === "usdc", inCoin = coinWords(ad), goesBack = usdc ? `${inCoin} to the wallet that paid` : "to your card";
   // To us: a paid ad that waits to be read (`again`: a reminder, `waited` hours into its wait), one that started unread, one a sanctions list
   // matched after its payment, and a waiting one the card network warned about. Never its private link.
-  if (kind === "started" || kind === "match" || kind === "waiting" || kind === "warned" || kind === "owed") {
+  if (kind === "started" || kind === "match" || kind === "waiting" || kind === "warned") {
     const waits = ad.status === "waiting", decline = `POST ${baseUrl}/__operator/seller-ads/decline with {"id": "${ad.id}", "reason": "other"}`;
-    const approveRefund = `POST ${baseUrl}/__operator/seller-ads/refund-approve with {"id": "${ad.id}"}`;
     // No payment is returned by a clock or a decline alone: each says what it leaves owed.
     const owedBack = usdc ? "owed back in USDC" : "owed back to the card", byItself = `its whole price is ${owedBack}, and nothing is sent until you approve that refund`;
-    const by = sendByOf(ad), late = Boolean(by) && now > Date.parse(by);
-    const lines = kind === "owed"
-      ? owedLines(ad, approveRefund, late)
-      : kind === "waiting"
+    const lines = kind === "waiting"
       ? [`A paid seller ad ${again ? `still waits to be read${waited ? `, ${waited} hours into its wait` : ""}` : "waits to be read"}. It is not shown, and its ${SELLER_AD_DAYS} days have not begun. Read it: is it one of the kinds the advertising terms refuse?`,
         ...(ad.disputeWonAt ? ["Its payment was disputed, and the bank decided for us. It waits to be read again, with the time it had left."] : []),
         `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`,
@@ -286,7 +289,7 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
       : kind === "started"
       ? ["A seller ad started. Look it over: is it one of the kinds the advertising terms refuse?", `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`, `To pause it: POST ${baseUrl}/__operator/seller-ads/pause with {"id": "${ad.id}", "paused": true}. To end it, which leaves its unused days owed back until you approve that refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}"}.`]
       : ["A running seller ad matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It is no longer shown. Read its record and the sanctions events.", `If the match is false, end it: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}", "full": true}. Its whole price is then ${owedBack}, and is sent when you approve that refund.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
-    return { to: HELP, subject: kind === "owed" ? `${late ? `OVERDUE: seller ad refund due ${by.slice(0, 10)}` : `Seller ad refund ${again ? "still owed" : "owed"}${by ? `, send by ${by.slice(0, 10)}` : ""}`}: ${ad.id}` : kind === "waiting" ? `Seller ad ${again ? "still waits" : "waits"} to be read: ${ad.host}` : kind === "started" ? `Seller ad started: ${ad.host}` : kind === "warned" ? `Seller ad payment warning: ${ad.id}` : `Seller ad ${again ? "still needs" : "needs"} a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
+    return { to: HELP, subject: kind === "waiting" ? `Seller ad ${again ? "still waits" : "waits"} to be read: ${ad.host}` : kind === "started" ? `Seller ad started: ${ad.host}` : kind === "warned" ? `Seller ad payment warning: ${ad.id}` : `Seller ad ${again ? "still needs" : "needs"} a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
   }
   if (!ad?.email) return null;
   const link = `${baseUrl}${SELLER_AD_MANAGE_PATH}#${ad.id}.${ad.token}`, terms = `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`;

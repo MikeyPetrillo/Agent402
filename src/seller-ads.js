@@ -107,7 +107,9 @@ export const SELLER_AD_TAX_CODE = "txcd_20060002";
 const iso = (ms) => new Date(ms).toISOString();
 const ms = (t) => Date.parse(String(t ?? ""));
 const err = (statusCode, message, extra = {}) => Object.assign(new Error(message), { statusCode, ...extra });
-const bodyOf = (b) => ({ ads: b && typeof b === "object" && b.ads && typeof b.ads === "object" && !Array.isArray(b.ads) ? b.ads : {} });
+const isObj = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
+/** The store: the ads, and when the daily mail of owed refunds last went (`owedMail`: `at`, and `noting` while one server sends it). */
+const bodyOf = (b) => ({ ads: isObj(b?.ads) ? b.ads : {}, ...(isObj(b?.owedMail) ? { owedMail: b.owedMail } : {}) });
 const idOf = (v) => (typeof v === "string" ? v : typeof v?.id === "string" ? v.id : null);
 
 /** Time an ad has left (ms): running, its end less now; paused, what it had when it was paused. */
@@ -122,13 +124,13 @@ export function unusedRefund(ad, now) {
 }
 /** Did a payment made in USDC touch this record, or a checkout that offered it? */
 const usdcRecord = (a) => Boolean(a.usdcFrom) || a.paidWith === "usdc" || Boolean(a.refunds?.some((r) => r.method === "usdc"));
-/** A refund an ad owes, written down before anything is sent: it waits for the operator's approval, and the operator is told of it at once. */
-const owes = (a, t, row, method = a.paidWith) => { delete a.toldOwed; return a.refunds.push({ ...row, ...(method === "usdc" ? { method } : {}), state: "approval", at: iso(t), attempts: 0 }); };
+/** A refund an ad owes, written down before anything is sent: it waits for the operator's approval, and the daily mail lists it. */
+const owes = (a, t, row, method = a.paidWith) => a.refunds.push({ ...row, ...(method === "usdc" ? { method } : {}), state: "approval", at: iso(t), attempts: 0 });
 /** The refunds not known to have succeeded: they wait for the operator, for the bank's word on a dispute, or for the processor. */
 const unsettled = (a) => (a.refunds || []).filter((r) => r.state === "approval" || r.state === "pending");
 /** States of a record an earlier release wrote. Each waits for the operator now; its last try may still show in the payment's refunds, so a new one is held back for SEND_QUIET_MS after it. */
 const EARLIER = new Set(["due", "failed", "owed"]);
-const fromEarlier = (a, t) => { for (const r of a.refunds || []) if (EARLIER.has(r.state)) { Object.assign(r, { state: "approval", send: { key: "earlier", at: iso(0), last: r.triedAt || iso(t) } }); delete a.toldOwed; } };
+const fromEarlier = (a, t) => { for (const r of a.refunds || []) if (EARLIER.has(r.state)) { Object.assign(r, { state: "approval", send: { key: "earlier", at: iso(0), last: r.triedAt || iso(t) } }); } };
 /** Did Stripe refuse the request itself, so nothing was made and nothing will be under its key? A timeout, a lost connection, a 409, a 429 or a 5xx does not say so. */
 const refusedByStripe = (e) => [400, 402, 404].includes(e?.statusCode) && !["StripeIdempotencyError", "StripeRateLimitError"].includes(e?.type);
 /** Those that wait for the operator: not one whose payment is disputed, which waits for the bank. */
@@ -143,7 +145,7 @@ function takeBank(a, r, t) {
     if (part.on || r.state !== "approval") continue;
     part.on = true;
     if (part.cents >= r.cents) { Object.assign(r, { state: "done", byBank: true, doneAt: iso(t) }); delete r.disputedAt; delete r.send; delete r.error; continue; }
-    r.cents -= part.cents; r.from = iso(t); delete a.toldOwed;
+    r.cents -= part.cents; r.from = iso(t);
     if (r.send) r.send.at = iso(0); // another amount is another request: a new key, once the last try is an hour old and not in the list
   }
 }
@@ -151,11 +153,13 @@ function takeBank(a, r, t) {
 function undoBank(a, r, part, t) {
   r.bank = r.bank.filter((x) => x !== part);
   if (!part.on) return;
-  delete a.toldOwed;
+ 
   if (r.byBank) { Object.assign(r, { state: "approval", from: iso(t), doneAt: null }); delete r.byBank; }
   else if (r.state === "approval" && !r.send) Object.assign(r, { cents: r.cents + part.cents, from: iso(t) });
   else owes(a, t, { key: `e${a.refunds.length + 1}`, pi: r.pi, cents: part.cents, why: r.why, ...(r.currency ? { currency: r.currency } : {}) }, r.method);
 }
+/** Every refund owed or on its way, with its ad: the first due first, then the longest owed; what waits for a bank last. */
+const owedList = (ads) => Object.values(ads).flatMap((ad) => unsettled(ad).map((row) => ({ ad, row }))).sort((x, y) => Number(Boolean(x.row.disputedAt)) - Number(Boolean(y.row.disputedAt)) || (ms(refundSendBy(x.row)) || Infinity) - (ms(refundSendBy(y.row)) || Infinity) || ms(x.row.at) - ms(y.row.at) || 0);
 const heldNow = (ad, now) => ad.status === "draft" && ms(ad.heldUntil) > now;
 const disputed = (ad) => ad.status === "paused" && ad.pausedBy === "dispute";
 /** A waiting ad a screen matched: never started, and never refunded without a person. */
@@ -258,7 +262,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     let out = null, thrown = null;
     const r = await d.update((cur) => {
       const b = bodyOf(cur);
-      try { out = mutate(b.ads); } catch (e) { thrown = e; return SKIP_UPDATE; }
+      try { out = mutate(b.ads, b); } catch (e) { thrown = e; return SKIP_UPDATE; }
       return out === SKIP_UPDATE ? SKIP_UPDATE : b;
     }, { fallback: { ads: {} } });
     if (thrown) throw thrown;
@@ -549,7 +553,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (ours) { delete r.byHand; delete r.handIds; delete r.send; } else { r.byHand = true; r.handIds = hand.map((x) => x.id); if (done) r.sentCents = centsOf(hand.filter((x) => x.status === "succeeded")); }
       }
     } else if (fell) {
-      Object.assign(r, { state: "approval", refundId: null, doneAt: null, error: `refund ${(r.failedIds || []).at(-1)} came back` }); delete r.byHand; delete r.handIds; delete a.toldOwed; takeBank(a, r, t);
+      Object.assign(r, { state: "approval", refundId: null, doneAt: null, error: `refund ${(r.failedIds || []).at(-1)} came back` }); delete r.byHand; delete r.handIds; takeBank(a, r, t);
       log(`[seller-ads] ${a.id}: refund ${r.key} did not go through; it is owed again and waits for a new approval`);
     }
     // Its seller is told that it was sent once the processor says it succeeded, once for each refund. The minute job sends the mail; one the refund no longer bears out is dropped.
@@ -652,7 +656,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
             if (!x) return SKIP_UPDATE;
             settle(a, x, [{ ...got, metadata: { seller_ad_refund: tag } }], now());
             x.approvedAt = iso(now());
-            if (x.state === "approval") { if (x.send?.key === send) delete x.send; x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = `the processor's refund ${got.id} failed`; delete a.toldOwed; }
+            if (x.state === "approval") { if (x.send?.key === send) delete x.send; x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = `the processor's refund ${got.id} failed`; }
             return x;
           });
           const state = now_?.state;
@@ -664,7 +668,6 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
             const a = at(ads, id), x = a?.refunds.find((y) => y.key === key);
             if (!x || x.state !== "approval") return SKIP_UPDATE;
             if (refused && x.send?.key === send) delete x.send;
-            if (refused) delete a.toldOwed; // we are told by the next pass, with the processor's reason
             x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = error;
             return x;
           }).catch(() => {});
@@ -844,8 +847,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           const part = (r.bank || []).find((b) => b.dispute === dispute);
           if (part && back === 0) { undoBank(a, r, part, t); moved = true; }
           if (r.state !== "approval" && r.state !== "pending") continue;
-          if (r.disputedAt) { delete r.disputedAt; r.from = iso(t); delete a.toldOwed; moved = true; } // the time we name for sending it starts again
-          if (back === null) { if (!r.bankUnread) { r.bankUnread = dispute; delete a.toldOwed; moved = true; } continue; }
+          if (r.disputedAt) { delete r.disputedAt; r.from = iso(t); moved = true; } // the time we name for sending it starts again
+          if (back === null) { if (!r.bankUnread) { r.bankUnread = dispute; moved = true; } continue; }
           if (r.bankUnread === dispute) { delete r.bankUnread; moved = true; }
           const cents = Math.min(left, r.cents);
           if (counted || !(cents > 0)) continue;
@@ -1038,18 +1041,27 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         ["waiting", waits && !a.disputedAt && !matched(a) && t < waitEnds(a) && (!a.toldWaiting || readStage(a, t) > (a.toldReadStage ?? 0)), "toldWaiting"],
         ["started", Boolean(a.paidAt) && !a.waitingSince && !a.toldStarted, "toldStarted"],
         ["match", matched(a) && Boolean(a.paidAt) && (!a.toldMatch || (waits && !a.disputedAt && again(a.toldMatch))), "toldMatch"],
-        // A refund that waits for us: told at once, with what is owed and to whom, and again each day until it is sent.
-        ["owed", awaiting(a).length > 0 && (!a.toldOwed || again(a.toldOwed)), "toldOwed"],
         ["warned", waits && Boolean(a.warnedAt) && !a.toldWarned, "toldWarned"],
       ]) {
         if (!due) continue;
         // One server sends a note: it takes it first, and only while the ad still stands as it was read. A note that
         // was not taken is let go for the next pass; one a stopped server left is free again after NOTE_HELD_MS.
-        const same = (x) => x[told] === a[told] && x.status === a.status && Boolean(x.disputedAt) === Boolean(a.disputedAt) && matched(x) === matched(a) && (kind !== "owed" || awaiting(x).length > 0);
+        const same = (x) => x[told] === a[told] && x.status === a.status && Boolean(x.disputedAt) === Boolean(a.disputedAt) && matched(x) === matched(a);
         const mine = await update((ads) => { const x = at(ads, a.id); if (!x || !same(x) || t - ms(x.noting?.[told]) < NOTE_HELD_MS) return SKIP_UPDATE; x.noting = { ...x.noting, [told]: iso(t) }; return structuredClone(x); });
         if (!mine) continue;
         const sent = await mail(kind, mine, { again: Boolean(a[told]), waited: kind === "waiting" ? READ_REMINDERS[readStage(a, t) - 1] : undefined, now: t }).catch(() => false);
         await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; if (x.noting) { delete x.noting[told]; if (!Object.keys(x.noting).length) delete x.noting; } if (sent && same(x)) { x[told] = iso(t); if (kind === "waiting") x.toldReadStage = readStage(a, t); } return x; });
+      }
+    }
+    // One mail a day in all, while any refund waits for us or is on its way: every one, the first due first. The
+    // first goes at once; one owed inside the day of a mail is in the next. One server sends it, as above.
+    const open = (ads) => Object.values(ads).some((a) => unsettled(a).some((r) => !r.disputedAt));
+    const due = (b) => open(b.ads) && (!b.owedMail?.at || again(b.owedMail.at)) && !(t - ms(b.owedMail?.noting) < NOTE_HELD_MS);
+    if (due(cache)) {
+      const owed = await update((ads, b) => { if (!due(b)) return SKIP_UPDATE; b.owedMail = { ...b.owedMail, noting: iso(t) }; return structuredClone(owedList(ads)); });
+      if (owed) {
+        const sent = await mail("owed", {}, { owed, now: t }).catch(() => false);
+        await update((_ads, b) => { b.owedMail = { ...(b.owedMail?.at ? { at: b.owedMail.at } : {}), ...(sent ? { at: iso(t) } : {}) }; return true; });
       }
     }
     // The daily screens: of a running ad, and of a paid one that waits to be read.
@@ -1162,15 +1174,16 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   /**
    * One word on the ads that wait for us, from the store as last read, never a count: clear (none waits),
    * pending (one waits to be read), due (one needs a person now: a screen matched it, the card network warned
-   * about its payment, or its wait ends within a day; or a refund waits for our approval), unknown (the store was not read yet). An ad held under
+   * about its payment, or its wait ends within a day; or a refund waits for our approval), refund-pending (a refund
+   * we approved is not finished at the processor), unknown (the store was not read yet). An ad held under
    * a dispute waits on the bank, not on us.
    */
   function reviewWord() {
     if (!read) return "unknown";
     if (Object.values(cache.ads).some((a) => awaiting(a).length)) return "due";
     const t = now(), ours = Object.values(cache.ads).filter((a) => a.status === "waiting" && !a.disputedAt);
-    if (!ours.length) return "clear";
-    return ours.some((a) => matched(a) || a.warnedAt || waitEnds(a) - t < DAY_MS) ? "due" : "pending";
+    if (ours.some((a) => matched(a) || a.warnedAt || waitEnds(a) - t < DAY_MS)) return "due";
+    return ours.length ? "pending" : Object.values(cache.ads).some((a) => a.refunds?.some((r) => r.state === "pending")) ? "refund-pending" : "clear";
   }
   const board = () => boardOf(cache.ads, now(), sellerAdsMax(env));
   return { create, checkout, claim, paymentFailed, status, approve, decline, approveRefund, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board, reviewWord };

@@ -266,8 +266,8 @@ const offers = (p) => p.allowed_payment_method_types.join();
     ok([["2027-01-08T20:00:00Z", "2027-01-15T20:00:00.000Z"], ["2027-01-09T02:00:00Z", "2027-01-15T02:00:00.000Z"]].every(([at, end]) => C.refundSendBy({ why: "ended_by_us", at }) === end) && ["declined", "not_read"].every((why) => C.refundSendBy({ why, at: "2027-01-07T12:00:00Z" }) === "2027-01-11T12:00:00.000Z") && C.refundSendBy({ why: "country", at: by }) === null, "from a Friday and from a Saturday; a decline and an ad not read have two business days, and a payment never kept has no time named");
     for (let t = 0; t < 6.5 * 24; t++) { w.t += HOUR; await w.ads.tick(); }
     const before = w.notes.filter((n) => n.kind === "owed");
-    ok(before.length === 7 && before.every((n) => n.subject.endsWith(`, send by 2027-01-13: ${a.id}`) && n.text.startsWith(`Due by 2027-01-13 12:00 UTC: send the refund of ${(FIVE / 100).toFixed(2)} USD.\n\nTo approve and send it: POST https://agent402.test/__operator/seller-ads/refund-approve with {"id": "${a.id}", "live": true}, with your operator token.`)), `we are told at once and each day before it, with the day in the subject (${before.length})`);
-    await days(w, 2); ok(w.notes.at(-1).subject === `OVERDUE: seller ad refund due 2027-01-13: ${a.id}` && w.notes.at(-1).text.startsWith(`OVERDUE. We told the seller this refund would be sent by 2027-01-13 12:00 UTC, and it is not: ${(FIVE / 100).toFixed(2)} USD.`) && (await w.ads.report()).refundsOwed[0].overdue === true && w.sends() === 0, "past it, the note and the list say so, and still nothing is sent by itself"); }
+    ok(before.length === 7 && before.every((n) => n.subject === "1 seller ad refund owed, send by 2027-01-13" && n.text.includes(`1. Due by 2027-01-13 12:00 UTC: ${(FIVE / 100).toFixed(2)} USD back to the card that paid, because we ended the ad.\nWaits for your approval.`) && n.text.includes(`Order: ${a.id}.`) && n.text.includes('POST https://agent402.test/__operator/seller-ads/refund-approve with {"id": "<the order>", "live": true}')), `we are mailed at once and each day before it, with the day in the subject (${before.length})`);
+    await days(w, 2); ok(w.notes.at(-1).subject === "OVERDUE: 1 seller ad refund past the time we named" && w.notes.at(-1).text.includes(`1. OVERDUE, due by 2027-01-13 12:00 UTC: ${(FIVE / 100).toFixed(2)} USD`) && (await w.ads.report()).refundsOwed[0].overdue === true && w.sends() === 0, "past it, the note and the list say so, and still nothing is sent by itself"); }
   // A running card ad refunded in full in the dashboard, and that refund failing later.
   { const w = rig(), a = await cardPaid(w); await w.ads.approve(a.id); const h = w.hand(a.pi); await w.refunded(a.pi); const was = await w.get(a.id);
     ok(was.status === "ended" && was.reason === "refunded_in_full" && was.refunds[0].state === "done" && !("refundsOwed" in (await w.ads.report())), "a running card ad refunded in the dashboard ends, and owes nothing");
@@ -281,6 +281,19 @@ const offers = (p) => p.allowed_payment_method_types.join();
     w.sessions.set("cs_two", { ...structuredClone(w.sessions.get(a.sid)), id: "cs_two", payment_intent: "pi_two" }); w.charges.set("pi_two", { ...structuredClone(w.charges.get(a.pi)), amount_refunded: 0 }); await w.event("completed", "cs_two");
     await w.ads.paymentReversed(a.pi, "charge.dispute.created", { disputeId: "dp_two" });
     ok((await w.get(a.id)).pausedBy === "dispute" && await res(w, a.id) === "sent" && w.refunds[0].payment_intent === "pi_two" && w.sends() === 1, "its refund can be approved, and nothing is sent on the disputed one"); }
+  // One mail a day for all of them, whatever their number, the first due first, with those on their way.
+  { const w = rig(), mails = () => w.notes.filter((n) => n.kind === "owed");
+    const late = await cardPaid(w, 1); await w.ads.decline(late.id, { why: "words" });
+    w.t += 3 * DAY; const ended = await cardPaid(w, 2); await w.ads.approve(ended.id); await w.ads.end(ended.id);
+    const none = await cardPaid(w, 3, { address: { country: "CA" } }), way = await cardPaid(w, 4); await w.ads.decline(way.id, { why: "kind" }); w.refundStatus = "pending"; await res(w, way.id);
+    await Promise.all([w.ads, w.make(), w.make()].map((s) => s.tick())); for (let h = 0; h < 23; h++) { w.t += HOUR; await Promise.all([w.ads.tick(), w.make().tick()]); }
+    const m = mails()[0], order = [late, way, ended, none].map((x) => m.text.indexOf(`Order: ${x.id}.`));
+    ok(mails().length === 1 && order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), "four refunds on four ads, three servers, 23 hours: one mail, with all four, the first due first and one with no time named last");
+    ok(m.subject === "OVERDUE: 1 seller ad refund past the time we named, 4 in all" && /1\. OVERDUE, due by 2027-01-06/.test(m.text) && m.text.split("OVERDUE").length === 2 && /3 seller ad refunds wait for your approval/.test(m.text) && /Approved and sent: the card processor has not finished it/.test(m.text), "the late one is marked, and the approved one is said to be on its way");
+    for (const x of [late, ended, none]) { w.refundStatus = "succeeded"; await res(w, x.id); } w.refunds[0].status = "pending"; await w.ads.tick(); w.t += HOUR; await w.ads.tick();
+    ok(w.ads.reviewWord() === "refund-pending" && mails().length === 2 && mails()[1].subject === "1 seller ad refund on the way" && /No refund waits for your approval/.test(mails()[1].text), "only the one on its way is left: the status word and the daily mail still say so");
+    w.t += 4 * DAY; await w.ads.tick(); ok(mails().length === 3 && /^OVERDUE/.test(mails()[2].subject), "and mark it once its time has passed");
+    w.refunds[0].status = "succeeded"; await w.hook("refund.updated", structuredClone(w.refunds[0])); w.t += 2 * DAY; await w.ads.tick(); ok(mails().length === 3 && w.ads.reviewWord() === "clear", "it succeeds: no more mails, and the word is clear"); }
   // One count of business days for the page, the mails and the list: a holiday is none.
   { const at = (iso) => C.refundSendBy({ why: "declined", at: iso });
     ok(at("2026-12-24T15:00:00Z") === "2026-12-29T15:00:00.000Z" && at("2026-12-31T15:00:00Z") === "2027-01-05T15:00:00.000Z" && at("2027-07-02T15:00:00Z") === "2027-07-07T15:00:00.000Z" && at("2027-06-17T15:00:00Z") === "2027-06-21T15:00:00.000Z" && C.refundSendBy({ why: "ended_by_us", at: "2027-11-22T15:00:00Z" }) === "2027-11-30T15:00:00.000Z", "Christmas, New Year's Day, a July 4 kept on a Monday and Thanksgiving are no business days; a holiday on a Saturday moves nothing");
@@ -294,11 +307,11 @@ const offers = (p) => p.allowed_payment_method_types.join();
   { let down = false; const said = []; const w = rig({}, { mail: async (kind, ad, extra) => { if (down) return false; await new Promise((r) => setImmediate(r)); const m = C.sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (kind === "owed") said.push(m); return true; } });
     const a = await ways.declined(w), all = [w.ads, w.make(), w.make()], pass = () => Promise.all(all.map((s) => s.tick()));
     for (let h = 0; h < 24; h++) { await pass(); w.t += HOUR; }
-    ok(said.length === 1 && said[0].subject === `Seller ad refund owed, send by 2027-01-06: ${a.id}`, `three servers, one day: one note (${said.length})`);
-    await pass(); ok(said.length === 2 && said[1].text.startsWith("Due by 2027-01-06 12:00 UTC: "), "the next day one more, before the time we named");
+    ok(said.length === 1 && said[0].subject === "1 seller ad refund owed, send by 2027-01-06", `three servers, one day: one note (${said.length})`);
+    await pass(); ok(said.length === 2 && said[1].text.includes("1. Due by 2027-01-06 12:00 UTC: "), "the next day one more, before the time we named");
     down = true; w.t += DAY; await pass(); await pass(); down = false; const back = w.make(); w.t += MIN; await Promise.all([back.tick(), pass()]);
     ok(said.length === 3 && said[2].subject.startsWith("OVERDUE: "), "the mail away at the time it fell due: sent once it is back, by one server, and marked overdue");
-    w.refundFails = 1; await res(w, a.id); w.t += MIN; await pass(); ok(said.length === 4 && said[3].text.includes("The last try did not go through: insufficient balance"), "a refund the processor refuses: we are told by the next pass, with its reason");
+    w.refundFails = 1; await res(w, a.id); w.t += MIN; await pass(); const inDay = said.length; w.t += DAY; await pass(); ok(inDay === 3 && said.length === 4 && said[3].text.includes("The last try did not go through: insufficient balance"), "a refund the processor refuses: the next daily mail gives its reason, and there is no other");
     await res(w, a.id); for (let d = 0; d < 3; d++) { w.t += DAY; await pass(); } ok(said.length === 4 && w.refunds.length === 1, "sent, the notes stop"); }
   // Its seller is told that a refund was sent, once Stripe says it succeeded, once.
   { const of = (w) => w.mails.filter((m) => m.kind === "refunded"), ticks = async (w, n) => { for (let i = 0; i < n; i++) { w.t += MIN; await Promise.all([w.ads.tick(), w.make().tick(), w.make().tick()]); } };
@@ -310,8 +323,8 @@ const offers = (p) => p.allowed_payment_method_types.join();
     const p = rig(), c = await ways.declined(p); p.refundStatus = "pending"; await res(p, c.id); await ticks(p, 3); const early = of(p).length;
     p.refunds[0].status = "succeeded"; await p.hook("refund.updated", structuredClone(p.refunds[0])); await ticks(p, 3);
     ok(early === 0 && of(p).length === 1, "pending: nothing is said until it has succeeded");
-    const f = rig(), d = await ways.declined(f); f.refundStatus = "pending"; await res(f, d.id); await ticks(f, 2); const n = f.notes.filter((x) => x.kind === "owed").length; await f.fail(f.refunds[0]); await ticks(f, 2);
-    ok(of(f).length === 0 && f.notes.filter((x) => x.kind === "owed").length === n + 1 && /The last try did not go through: refund re_1 came back/.test(f.notes.at(-1).text), "failed: its seller is told nothing, and we are told");
+    const f = rig(), d = await ways.declined(f); f.refundStatus = "pending"; await res(f, d.id); await ticks(f, 2); const n = f.notes.filter((x) => x.kind === "owed").length; await f.fail(f.refunds[0]); f.t += DAY; await ticks(f, 2);
+    ok(of(f).length === 0 && n === 1 && f.notes.filter((x) => x.kind === "owed").length === 2 && /The last try did not go through: refund re_1 came back/.test(f.notes.at(-1).text), "failed: its seller is told nothing, and we are told");
     f.refundStatus = "succeeded"; await res(f, d.id); await ticks(f, 2); ok(of(f).length === 1, "sent anew and succeeded: then its seller is told");
     const h = rig(), e = await ways.declined(h); h.hand(e.pi); await h.refunded(e.pi); await ticks(h, 2); ok(of(h).length === 1, "made in the dashboard: told the same way");
     let down = true; const got = []; const o = rig({}, { mail: async (kind, ad, extra) => { if (down) return false; got.push([kind, C.sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra })]); return true; } }), g = await ways.declined(o); await res(o, g.id); await ticks(o, 3); down = false; await ticks(o, 12);
@@ -328,10 +341,10 @@ const offers = (p) => p.allowed_payment_method_types.join();
     ok(held === 2 && back === 3 && reads(d).length === 4 && /48 hours into its wait/.test(reads(d)[3].text), "a dispute stops the reminders; decided for us we are told once, and the 48 hour one follows by the time it had left");
     let down = false; const got = []; const m = rig({}, { mail: async (kind) => { if (down) return false; got.push(kind); return true; } }); await cardPaid(m); await m.ads.tick(); down = true; await hours(m, 26); down = false; await hours(m, 3);
     ok(got.filter((k) => k === "waiting").length === 2, "the mail away at 24 hours: that reminder goes once when it is back"); }
-  // A second refund owed inside the day of a note is told at once.
+  // A second refund owed inside the day of a mail is in the next one.
   { const w = rig(), a = await ways.declined(w); await w.ads.tick(); const n = w.notes.filter((x) => x.kind === "owed").length;
-    w.sessions.set("cs_more", { ...structuredClone(w.sessions.get(a.sid)), id: "cs_more", payment_intent: "pi_more" }); w.charges.set("pi_more", { ...structuredClone(w.charges.get(a.pi)), amount_refunded: 0 }); await w.event("completed", "cs_more"); await w.ads.tick();
-    ok((await w.ads.report()).refundsOwed.length === 2 && w.notes.filter((x) => x.kind === "owed").length === n + 1 && await res(w, a.id) === "sent,sent" && new Set(w.refunds.map((r) => r.payment_intent)).size === 2, "a second payment for a declined ad: owed and told at once, one refund for each payment"); }
+    w.sessions.set("cs_more", { ...structuredClone(w.sessions.get(a.sid)), id: "cs_more", payment_intent: "pi_more" }); w.charges.set("pi_more", { ...structuredClone(w.charges.get(a.pi)), amount_refunded: 0 }); await w.event("completed", "cs_more"); await w.ads.tick(); const inDay = w.notes.filter((x) => x.kind === "owed").length; w.t += DAY; await w.ads.tick();
+    ok((await w.ads.report()).refundsOwed.length === 2 && n === 1 && inDay === 1 && w.notes.filter((x) => x.kind === "owed").length === 2 && /^2 seller ad refunds owed/.test(w.notes.at(-1).subject) && await res(w, a.id) === "sent,sent" && new Set(w.refunds.map((r) => r.payment_intent)).size === 2, "a second payment for a declined ad: owed, and in the next daily mail with the first, one refund for each payment"); }
 }
 // ---- Paid in USDC: it waits, whatever happens, until a person approves it ----
 {
@@ -434,7 +447,7 @@ for (const [what, how, why, cents, currency] of [
   ok(Object.keys(rep)[0] === "refundsOwed" && rep.refundsOwed.length === 1 && o.id === a.id && o.amount === PRICE / 100 && o.currency === "usd" && o.payment === a.pi && o.to.business === "Seller 1, Inc." && o.to.email === "pay@seller1.test" && o.to.wallet === WALLET && o.to.network === "base" && o.walletScreen === "clear", "the operator's list opens with what is owed and to whom: the business, its email and the wallet that paid");
   ok(w.ads.reviewWord() === "due", "and the operator's status word reads due while it waits");
   const owed = w.notes.filter((x) => x.kind === "owed");
-  ok(owed.length >= 9 && owed.length <= 11 && owed[0].subject === `Seller ad refund owed, send by 2027-01-06: ${a.id}` && owed[1].subject.includes("still owed") && owed[0].text.includes("Owed: 10.00 USD, paid in USDC, because ") && owed[0].text.includes("Owed to: Seller 1, Inc., pay@seller1.test.") && owed[0].text.includes(`/__operator/seller-ads/refund-approve with {"id": "${a.id}"}`) && !owed[0].text.includes(a.token), "we are mailed each day what is owed, to whom and how to approve it");
+  ok(owed.length >= 9 && owed.length <= 11 && owed[0].subject === "1 seller ad refund owed, send by 2027-01-06" && owed[0].text.includes("10.00 USD back in USDC to the wallet that paid on base, because ") && !owed[0].text.includes(WALLET) && owed[0].text.includes("Owed to: Seller 1, Inc., pay@seller1.test.") && owed[0].text.includes(`Order: ${a.id}.`) && !owed[0].text.includes(a.token), "we are mailed each day what is owed, to whom and how to approve it");
   const st = await w.ads.status(a.id, a.token);
   ok(st.refunds[0].state === "still owed to you, and later than the time we named. Write to us about it" && !JSON.stringify(st).includes(WALLET), "ten days on, the seller's page says the refund is owed and late");
 
