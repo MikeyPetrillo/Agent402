@@ -69,7 +69,7 @@ const word = (e) => String(e?.unread || (e?.statusCode ? `stripe_${e.statusCode}
 // Rows written before parts existed name one payment, or none.
 const oldKey = (b) => `winddown-sub-${b.subId}-${b.invoiceId}`;
 const partsOf = (b) => (Array.isArray(b?.parts) ? b.parts : b?.pi ? [{ pi: b.pi, cents: b.cents, key: oldKey(b), state: b.state, refundId: b.refundId || null, ...(b.first ? { first: b.first, last: b.last } : {}) }] : []);
-const STATE_ORDER = ["error", "pending", "needs-other-method"];
+const STATE_ORDER = ["error", "pending", "needs-other-method", "skipped"];
 const stateOf = (parts) => STATE_ORDER.find((x) => parts.some((p) => (p.state || "error") === x)) || "done";
 const centsIn = (b, state) => (Array.isArray(b.parts) ? b.parts.filter((p) => p.state === state).reduce((n, p) => n + p.cents, 0) : b.state === state ? Number(b.cents) || 0 : 0);
 // Nothing more to do for it: a done row names its refund, or the proof that
@@ -83,6 +83,10 @@ const periodOf = (sub) => {
   const end = Number(item?.current_period_end ?? sub?.current_period_end);
   return Number.isFinite(start) && Number.isFinite(end) && end > start ? { start: start * 1000, end: end * 1000 } : null;
 };
+// A refund that succeeded can still fail, up to 30 days later
+// (docs.stripe.com/refunds, read 2026-12-24): a done row's refund is read
+// again by a pass, once a day at most, for this long.
+const RECHECK_MS = 60 * 86_400_000;
 const START_ID = "meta:start";
 const usd = (cents) => Math.round(Number(cents) || 0) / 100;
 const sumUsd = (xs) => Number(xs.reduce((a, x) => a + (Number(x) || 0), 0).toFixed(2));
@@ -98,6 +102,8 @@ const sumUsd = (xs) => Number(xs.reduce((a, x) => a + (Number(x) || 0), 0).toFix
  * @param {()=>number} [d.now]
  */
 export function createWindDownRun({ credits = null, subs = null, mppSubs = null, stripe = null, recordOwed = null, book, now = () => Date.now(), log = console.log }) {
+  // One skipped for a dispute is open again once the dispute is decided for us.
+  const closed = (b) => settled(b) && !(b.state === "skipped" && subs?._store?.get(b.subId)?.disputed === false);
   // ---- card monitors -------------------------------------------------------
   // The managed subscriptions, and any with a refund whose outcome is not
   // known yet (`error` in the book), whatever became of the subscription.
@@ -110,7 +116,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     }
     const rows = (await book.all()).filter((b) => b.kind === "card" && !b.earlier);
     const listed = new Set(out.map((c) => c.subId));
-    for (const b of rows) if (!settled(b) && !listed.has(b.subId)) out.push({ subId: b.subId, disputed: subs._store.get(b.subId)?.disputed === true });
+    for (const b of rows) if (!closed(b) && !listed.has(b.subId)) out.push({ subId: b.subId, disputed: subs._store.get(b.subId)?.disputed === true });
     // Those never tried come first, then the longest waiting, so a monitor
     // that cannot be settled yet never keeps a pass from the others.
     const at = new Map(rows.map((b) => [b.subId, String(b.at || "")]));
@@ -160,7 +166,8 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   // One part's refund: found on its payment, or sent. `save` writes the try in
   // the book first, so a pass that never learns the outcome leaves what the
   // next one repeats: the same amount under the same key.
-  async function settlePart(subId, invoiceId, part, save) {
+  // `send` false (its payment is disputed): only what became of a try is read.
+  async function settlePart(subId, invoiceId, part, save, send = true) {
     if (part.state === "done" || part.state === "needs-other-method") return part;
     const readAt = now();
     let all;
@@ -168,6 +175,8 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     const ours = all.filter((x) => oursOn(x, subId, invoiceId));
     let r = ours.find((x) => x.status === "succeeded") || ours.find((x) => !GONE_REFUND.has(x.status)) || ours[0] || null;
     if (!r) {
+      // An hour after the last try, a refund it made is in the list: none was.
+      if (!send) return part.refundId || (part.last && readAt - part.last < 3_600_000) ? { ...part, state: "error", why: "not_confirmed" } : { ...part, state: "skipped", why: "disputed" };
       if (part.refundId || tooSoonToRepeat(part.first ? part : null, readAt)) return { ...part, state: "error", why: "not_confirmed" };
       // Someone refunded this payment since our first try: a person decides.
       if (part.first && all.some((x) => !GONE_REFUND.has(x?.status) && Number(x.created) * 1000 >= part.first)) return { ...part, state: "needs-other-method", why: "refunded_by_hand" };
@@ -188,23 +197,24 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     return { kind: "card", subId, state: stateOf(parts), invoiceId: invoiceId || null, cents: parts.reduce((n, p) => n + p.cents, 0), refundId: parts.find((p) => p.refundId)?.refundId || null, pi: parts[0]?.pi || null, parts, ...(why ? { why } : {}), at: new Date(now()).toISOString(), ...more };
   };
   // Every part of one invoice, one after the other. Resolves the row.
-  async function settleParts(subId, invoiceId, from) {
+  async function settleParts(subId, invoiceId, from, send = true) {
     const parts = [...from];
     for (let i = 0; i < parts.length; i++) {
-      parts[i] = await settlePart(subId, invoiceId, parts[i], (p) => book.put(`card:${subId}`, cardRow(subId, invoiceId, parts.map((x, j) => (j === i ? p : x)), { state: "error" })));
+      parts[i] = await settlePart(subId, invoiceId, parts[i], (p) => book.put(`card:${subId}`, cardRow(subId, invoiceId, parts.map((x, j) => (j === i ? p : x)), { state: "error" })), send);
     }
     return cardRow(subId, invoiceId, parts);
   }
   async function cardRun(subId, { disputed }, startMs) {
     const id = `card:${subId}`, prior = await book.get(id);
-    if (settled(prior)) return prior.state;
+    if (closed(prior)) return prior.state;
     const tried = partsOf(prior).length && prior.state !== "done" ? prior : null;
     let row, sub;
     try {
       sub = await stripe.subscriptions.retrieve(subId);
       if (!sub?.status) throw unread("subscription_shape");
       const invoiceId = idOf(sub.latest_invoice);
-      if (disputed) row = cardRow(subId, invoiceId, [], { state: "skipped" });
+      // Nothing is sent beside a dispute; what a try before it did is read, so a refund it made is known.
+      if (disputed) row = tried ? await settleParts(subId, tried.invoiceId, partsOf(tried), false) : cardRow(subId, invoiceId, [], { state: "skipped", why: "disputed" });
       else {
         // The subscription renewed since that try: the earlier invoice's
         // refund is settled first, on a record of its own.
@@ -271,9 +281,9 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     const booked = await book.all();
     const card = await cardCandidates();
     const cardDone = booked.filter((b) => b.kind === "card");
-    const cardOpen = card.filter((c) => !cardDone.some((b) => b.subId === c.subId && !b.earlier && settled(b)));
+    const cardOpen = card.filter((c) => !cardDone.some((b) => b.subId === c.subId && !b.earlier && closed(b)));
     // Those a pass has tried and not settled, with the reasons.
-    const waits = cardDone.filter((b) => !b.earlier && !settled(b)), why = {};
+    const waits = cardDone.filter((b) => !b.earlier && !closed(b)), why = {};
     for (const b of waits) { const k = b.state === "pending" ? "refund_pending" : b.why || "not_confirmed"; why[k] = (why[k] || 0) + 1; }
     const refunded = cardDone.filter((b) => b.state === "done" && settled(b));
     const wallet = walletCandidates(startMs ?? now());
@@ -319,6 +329,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     const startMs = await startedAt();
     const out = { credits: { refunded: 0, pending: 0, skipped: 0, inFlight: 0, needsOtherMethod: 0, errors: 0, usd: 0 }, cardMonitors: { done: 0, sent: 0, pending: 0, skipped: 0, needsOtherMethod: 0, errors: 0 }, walletMonitors: { booked: 0, needsOtherMethod: 0, errors: 0 } };
     await correctListed();
+    await recheckDone();
     let n = 0;
     const keys = credits ? (await credits.windDownPlan()).filter((k) => k.cls === "refund" || k.cls === "pending") : [];
     const sent = new Set();
@@ -348,7 +359,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       for (const c of await cardCandidates()) {
         if (n >= limit) break;
         const prior = await book.get(`card:${c.subId}`);
-        if (settled(prior)) continue;
+        if (closed(prior)) continue;
         n++;
         let st;
         try { st = await cardRun(c.subId, c, startMs); } catch { st = "error"; }
@@ -441,10 +452,43 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     if (b.earlier && stateOf(parts) === "pending") return;
     await book.put(b.earlier ? `card:${b.subId}:${b.invoiceId}` : `card:${b.subId}`, cardRow(b.subId, b.invoiceId, parts, b.earlier ? { earlier: true } : {}));
   }
+  // A refund of ours that Stripe now says failed or was canceled: its row is
+  // owed again, listed for another method, and never sent again here.
+  // Resolves true when it changed the row.
+  async function reopen(b, refund) {
+    let moved = false;
+    const parts = partsOf(b).map((p) => {
+      if (!GONE_REFUND.has(refund.status) || p.refundId !== refund.id || p.state === "needs-other-method") return p;
+      moved = true;
+      return { ...p, state: "needs-other-method", why: `refund_${refund.status}` };
+    });
+    if (!moved) return false;
+    await book.put(b.earlier ? `card:${b.subId}:${b.invoiceId}` : `card:${b.subId}`, cardRow(b.subId, b.invoiceId, parts, b.earlier ? { earlier: true } : {}));
+    log("[wind-down] a card monitor's refund did not go through after it was made; it is owed again and listed for another method");
+    return true;
+  }
+  /** Stripe's word on a refund (the webhook). True when the refund is one of a card monitor's here. */
+  async function refundUpdated(refund) {
+    const subId = refund?.metadata?.winddown_sub;
+    if (!subId || !refund.id) return false;
+    for (const b of (await book.all()).filter((x) => x.kind === "card" && x.subId === subId)) await reopen(b, refund);
+    return true;
+  }
+  // The refunds of done rows, read again. A payment that cannot be read is left for the next pass.
+  async function recheckDone() {
+    if (!stripe) return;
+    const rows = (await book.all()).filter((b) => b.kind === "card" && partsOf(b).some((p) => p.state === "done" && p.refundId) && now() - Date.parse(b.at) < RECHECK_MS && now() - (readRows.get(`done:${b.subId}:${b.invoiceId}`) ?? -Infinity) >= 86_400_000);
+    for (const b of rows) {
+      const gone = [];
+      try { for (const p of partsOf(b)) if (p.state === "done" && p.refundId) gone.push((await refundsOf(stripe, p.pi)).find((x) => x?.id === p.refundId && GONE_REFUND.has(x.status))); } catch { continue; }
+      readRows.set(`done:${b.subId}:${b.invoiceId}`, now());
+      for (const r of gone) if (r) await reopen(await book.get(b.earlier ? `card:${b.subId}:${b.invoiceId}` : `card:${b.subId}`) || b, r);
+    }
+  }
   /** The card monitors a pass tried and did not settle: ids, amounts and the
    *  reason. Reads the book only; the operator's view, never printed. */
   async function waiting() {
-    return (await book.all()).filter((b) => b.kind === "card" && !b.earlier && !settled(b)).map((b) => ({ subId: b.subId, invoiceId: b.invoiceId || null, state: b.state === "pending" ? "refund pending at Stripe" : "not known yet, tried again by the next pass", why: b.state === "pending" ? "refund_pending" : b.why || "not_confirmed", ...(partsOf(b).length ? { usd: usd(b.cents), payments: partsOf(b).map((p) => ({ payment: p.pi, usd: usd(p.cents), refundId: p.refundId || null, state: p.state || "error" })) } : { usd: null }) }));
+    return (await book.all()).filter((b) => b.kind === "card" && !b.earlier && !closed(b)).map((b) => ({ subId: b.subId, invoiceId: b.invoiceId || null, state: b.state === "pending" ? "refund pending at Stripe" : "not known yet, tried again by the next pass", why: b.state === "pending" ? "refund_pending" : b.why || "not_confirmed", ...(partsOf(b).length ? { usd: usd(b.cents), payments: partsOf(b).map((p) => ({ payment: p.pi, usd: usd(p.cents), refundId: p.refundId || null, state: p.state || "error" })) } : { usd: null }) }));
   }
   /** The operator's list: every balance and period that could not be
    *  refunded to its card or wallet, with ids and amounts, and for a card
@@ -454,7 +498,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   async function needsOtherMethod() {
     return (await listed()).map(({ row, payments, word }) => (payments ? { ...row, stripe: word, next: word === "no refund" && row.why === "charge_disputed" ? DISPUTED_NEXT : NEXT[word], payments: payments.map(({ live: _live, ...p }) => p) } : row));
   }
-  return { plan, run, needsOtherMethod, waiting, clearStart };
+  return { plan, run, needsOtherMethod, waiting, clearStart, refundUpdated };
 }
 
 /** The run's book in a json-document (src/json-document.js): one body,

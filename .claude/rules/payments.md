@@ -318,7 +318,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   up to `amount_paid` or the answer is "not known yet". Never read `invoice.payment_intent`, `invoice.charge` or a charge's
   `invoice` (gone since 2025-03-31), and never read a missing payment as nothing paid. A monitor's row is done only with a
   succeeded refund or a `proof` that nothing was owed; `waiting` beside the list names each one tried and not settled. A dispute
-  or refund event names only its payment: the webhook looks its invoice up (`invoicesOfPayment`) when the records do not know it.
+  or refund event names only its payment: the webhook looks its invoice up (`invoicesOfPayment`) when the records do not know it. While that read fails the
+  event is kept (`reversalsNotMatched` in the operator's monitors read) and read again every 15 minutes, never taken as "no monitor". A monitor's refund that fails after it
+  succeeded (`refundUpdated`, or a pass reading it again for 60 days) is owed again and listed. A disputed monitor is skipped, a try made before the dispute is read first,
+  and it is open again if the dispute is decided for us. A wallet monitor with no stored price is listed as `unknown_price` for a person, never done.
   Stores without a state database: the stored switch in `WIND_DOWN_FILE` and the run's book in
   `WIND_DOWN_BOOK_FILE` (defaults `/data/wind-down.json` and `/data/wind-down-book.json` when a /data
   volume exists, else none: the operator switch then answers 503 and `SERVICE_WIND_DOWN` is the switch).

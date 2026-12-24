@@ -4470,7 +4470,8 @@ try {
     ...createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits: () => _credits, sellerAds: () => sellerAds }),
     // A refund sent on request settles by its own status (src/credits.js settleRefund).
     // A refund made by hand carries no mark of ours: a seller ad knows it by its payment.
-    onRefundUpdated: async (refund) => ((await sellerAds.refundUpdated(refund)) || refund?.metadata?.seller_ad_refund || !_credits ? null : _credits.settleRefund(refund)),
+    // One of a card monitor in a wind-down that fails later is owed again (src/credits-winddown.js).
+    onRefundUpdated: async (refund) => (refund?.metadata?.winddown_sub ? windDownRun().refundUpdated(refund) : (await sellerAds.refundUpdated(refund)) || refund?.metadata?.seller_ad_refund || !_credits ? null : _credits.settleRefund(refund)),
     // An early fraud warning freezes the key that payment loaded and refunds its unspent balance.
     // On a seller ad's payment it ends the ad and returns the whole price.
     onFraudWarning: async (paymentIntent, o) => (await sellerAds.fraudWarning(paymentIntent) ? null : _credits ? _credits.fraudWarning(paymentIntent, o) : null),

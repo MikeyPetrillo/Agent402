@@ -476,6 +476,28 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
     ok((await w.run.plan()).cardMonitors.toRefund === 2, "a done row with no refund and no proof is open again"); await w.pass();
     ok(w.standing("pi_sub_1") === 200 && (await row(w)).state === "done" && w.standing("pi_sub_2") === 200 && w.sends.find((x) => x.pi === "pi_sub_2").key === "winddown-sub-sub_2-in_sub_2" && w.standing("pi_sub_3") === 0, "it is refunded; a try in the book repeats under the key it was made with; a refunded one is left alone");
   }
+  // A refund that succeeded and fails later, told by the webhook or found by a later pass.
+  {
+    const fail = async (w, how) => { w.refunds[0].status = "failed"; if (how === "webhook") await w.make().refundUpdated(structuredClone(w.refunds[0])); else { w.t += 25 * HOUR; await w.pass(); } };
+    for (const how of ["webhook", "pass"]) {
+      const w = world(); w.sub(); w.sub("sub_2"); await w.pass(); const was = (await row(w)).state; w.t += 20 * DAY; await fail(w, how);
+      const l = await listOf(w), n = w.sends.length; await w.pass();
+      ok(was === "done" && (await row(w)).state === "needs-other-method" && l.length === 1 && l[0].subId === "sub_1" && l[0].usd === 2 && l[0].why === "refund_failed" && l[0].stripe === "no refund" && w.sends.length === n && (await w.run.plan()).needsOtherMethod.usd === 2, `${how}: a monitor's refund that failed later is owed again and listed, and nothing is sent again by itself`);
+    }
+    const w = world(); w.sub(); await w.pass();
+    ok(await w.make().refundUpdated(structuredClone(w.refunds[0])) === true && (await row(w)).state === "done" && await w.make().refundUpdated({ id: "re_other", status: "failed", metadata: {} }) === false && await w.make().refundUpdated({ id: "re_old", status: "failed", metadata: { winddown_sub: "sub_1" } }) === true && (await row(w)).state === "done", "a refund that stands, one of another sale and one the row does not rest on change nothing");
+    w.listDown = true; w.t += 25 * HOUR; await w.pass(); ok((await row(w)).state === "done", "Stripe not read: the row stays as it was"); w.listDown = false; w.refunds[0].status = "failed"; await w.pass(); ok((await row(w)).state === "needs-other-method", "and the next pass reads it");
+  }
+  ok(/refund\?\.metadata\?\.winddown_sub \? windDownRun\(\)\.refundUpdated\(refund\)/.test(await serverSourceText()), "the webhook hands such a refund to the wind-down");
+  // A try whose answer was lost, then a dispute on the payment.
+  {
+    const held = async (fault) => { const w = world(); w.sub(); w.faults = [fault]; await w.pass(); w.store.get("sub_1").disputed = true; await w.pass(); return w; };
+    const a = await held("lost"); ok((await row(a)).state === "done" && (await row(a)).refundId === "re_w1" && a.sends.length === 1, "the refund had been made: it is found and written down, though the payment is disputed now");
+    const b = await held("never"); ok((await row(b)).state === "error" && b.sends.length === 1, "it is not in Stripe's list yet: still not known, and nothing is sent beside the dispute");
+    b.t += 2 * HOUR; await b.pass(); ok((await row(b)).state === "skipped" && (await row(b)).why === "disputed" && b.sends.length === 1 && b.canceled.length === 1, "an hour on it was never made: skipped for the dispute");
+    b.store.get("sub_1").disputed = false; ok((await b.run.plan()).remaining === 1, "the dispute decided for us: it is open again"); await b.pass();
+    ok((await row(b)).state === "done" && b.standing("pi_sub_1") === 200, "and is refunded, once");
+  }
   // One that cannot be settled never keeps a pass from the others.
   {
     const w = world(); for (const id of ["sub_1", "sub_2", "sub_3"]) w.sub(id); w.invoices.in_sub_1.payments = [];
