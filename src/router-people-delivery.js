@@ -1439,7 +1439,7 @@ const advertOrg = (bits) => (bits & (AD_ORG | AD_POSTING)) !== 0;
 // under a phone's key or written as one (a date, a number or a pay range is none), never the company's own; an inbox
 // is an address that is no role's.
 const AD_INBOX = new Set("apply application applications applicants hire hiring talent recruit recruitment recruiter recruiters resume resumes cv employment staffing vacancy vacancies people work join joinus".split(" "));
-const AD_LINE_KEY_RE = /phone|telefon|mobile|whatsapp|(?:^|[ _-])(?:tel|cell)$/i;
+const AD_LINE_KEY_RE = /phone|telefon|mobile|whatsapp|(?:^|[ _-])(?:tel|cell|ph|contact(?:[ _-]?(?:no|info|details))?)$/i;
 const AD_LINE_RE = /(?<![\d+(.-])(?:\+\d(?:[ ().-]{0,2}\d){8,14}|\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|\d{3}([ .-])\d{3}\1\d{4})(?![\d-])/;
 const advertInbox = (local) => !AD_INBOX.has(local.split(/[._-]/)[0]);
 const advertLine = (s, key, keyed) => keyed || (key == null ? AD_LINE_RE.test(s) : !businessKey(key) && (phoneKey(key) || AD_LINE_KEY_RE.test(key) || AD_LINE_RE.test(s)));
