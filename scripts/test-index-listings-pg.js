@@ -481,6 +481,14 @@ try {
   // new seller arrives on each (a crawl, then the peer pull). B's empty copy
   // must not renumber over A's placement, and no two sellers share an ord.
   {
+    // The process's own store still has an origin marked (the category bump
+    // above set the cache, whose hook marks it and arms the 2 s flush timer).
+    // Written here, while its stored hash still matches, the mark is a hash
+    // compare; left marked, the timer would write that origin's rows into the
+    // tables this section recreates, on any host slow enough to still be here
+    // 2 s later, and those rows are not this section's.
+    await store.flush();
+    ok(store.pending() === 0, `the process's own store has nothing left to write into this section's tables (${store.pending()} marked)`);
     const s = sdb.stateDbSchema();
     for (const t of ["index_listings", "index_listing_bodies", "index_listing_sellers", "index_listing_origins"]) await sdb.stateQuery(`DROP TABLE IF EXISTS ${s}.${t}`);
     const { createListingsStore } = await import("../src/index-listings-pg.js");
