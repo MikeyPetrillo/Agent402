@@ -53,9 +53,13 @@ export const sellerAdsMode = (env = process.env) => { const v = String(env?.SELL
 export const sellerAdsReadFirst = (env = process.env) => String(env?.SELLER_ADS_REVIEW ?? "").trim() !== "off";
 /** Paid seller ads are shown, and their copy is served. */
 export const sellerAdsShown = (env = process.env) => sellerAdsMode(env) !== "off";
-let recordsHeld = false;
-/** The store (src/seller-ads.js) says whether it holds any order or ad, each time it is read or written. */
-export const noteSellerAdRecords = (held) => { recordsHeld = held === true; };
+/** USDC beside the card on a seller ad's checkout: SELLER_ADS_USDC is exactly "on", ads are sold, and each is read before it starts (an ad paid in USDC never starts by itself). */
+export const sellerAdsUsdc = (env = process.env) => sellerAdsMode(env) === "on" && String(env?.SELLER_ADS_USDC ?? "").trim() === "on" && sellerAdsReadFirst(env);
+let recordsHeld = false, usdcRecordsHeld = false;
+/** The store (src/seller-ads.js) says whether it holds any order or ad, and any whose checkout offered USDC, each time it is read or written. */
+export const noteSellerAdRecords = (held, usdc = false) => { recordsHeld = held === true; usdcRecordsHeld = usdc === true; };
+/** What the terms and /privacy say of USDC is served while it is offered, and after that while a record of one is held. */
+export const sellerAdUsdcTextsServed = (env = process.env) => sellerAdsUsdc(env) || usdcRecordsHeld;
 /** The /privacy item, the advertising terms and the private page are served: while ads may run, and after that while any record is held. */
 export const sellerAdTextsServed = (env = process.env) => sellerAdsShown(env) || recordsHeld;
 /** A seller ad can be bought: the switch, the card checkout with its signed

@@ -211,7 +211,7 @@ const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t,
  *   while signing is off; called on invoice.paid with an amount paid, and the
  *   answer is kept on the record (`signedReceipts`, the newest last)
  */
-export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onChargeReversed, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
+export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onPaymentSessionFailed = null, onChargeReversed, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log: () => {} });
   const tallyDoc = createJsonDocument({ file: path + TALLY_SUFFIX, log: () => {} });
@@ -657,6 +657,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
         case "checkout.session.async_payment_failed": {
           const s = event.data.object;
           console.warn(`[stripe] delayed checkout payment failed (${String(s?.mode || "unknown").slice(0, 16)}); nothing issued`);
+          if (s?.mode === "payment" && typeof onPaymentSessionFailed === "function") { try { await onPaymentSessionFailed(s); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
           break;
         }
         case "customer.subscription.created":

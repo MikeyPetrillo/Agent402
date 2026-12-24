@@ -8,10 +8,10 @@
 //   /terms, /privacy      one item each
 //   /llms.txt, /llms-full.txt, the connector's catalog.search and catalog.find
 import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
-import { sponsoredListingsEnabled, anyAdsShown, sellerAdsShown, sellerAdTextsServed, sellerAdsReadFirst, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS } from "./sponsored-switch.js";
+import { sponsoredListingsEnabled, anyAdsShown, sellerAdsShown, sellerAdTextsServed, sellerAdsReadFirst, sellerAdUsdcTextsServed, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS } from "./sponsored-switch.js";
 import { legalSwitchDate } from "./legal-switch-days.js";
 import { CARD_REFUND_DAYS } from "./sponsored-budget.js";
-import { SELLER_ADS_TERMS_DATE, SELLER_AD_READ_FIRST_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsPrivacyItem } from "./seller-ads-copy.js";
+import { SELLER_ADS_TERMS_DATE, SELLER_AD_READ_FIRST_DATE, SELLER_AD_USDC_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsPrivacyItem } from "./seller-ads-copy.js";
 
 const YEARS_WORD = { 7: "seven" };
 
@@ -22,6 +22,8 @@ function withAdDates(own, env, today, records = true) {
   const d = sponsoredListingsEnabled(env) && SPONSORED_TERMS_DATE > own && SPONSORED_TERMS_DATE <= today ? SPONSORED_TERMS_DATE : own;
   return legalSwitchDate(d, "SELLER_ADS", { on: records ? sellerAdTextsServed(env) : sellerAdsShown(env), textDate: SELLER_ADS_TERMS_DATE, today });
 }
+/** The same for a page that says how USDC is handled (the advertising terms, the /privacy item): the day that text was written and the day SELLER_ADS_USDC last moved. */
+const withUsdcDate = (own, env, today) => legalSwitchDate(own, "SELLER_ADS_USDC", { on: sellerAdUsdcTextsServed(env), textDate: SELLER_AD_USDC_DATE, today });
 /** The date of the ad pages served now. */
 export const adTextsDate = (env = process.env, today = new Date().toISOString().slice(0, 10)) => withAdDates(SPONSORED_TERMS_DATE, env, today);
 /**
@@ -31,7 +33,7 @@ export const adTextsDate = (env = process.env, today = new Date().toISOString().
  */
 export function advertisingTermsDate(env = process.env, today = new Date().toISOString().slice(0, 10)) {
   const d = adTextsDate(env, today);
-  return sellerAdTextsServed(env) ? legalSwitchDate(d, "SELLER_ADS_REVIEW", { on: sellerAdsReadFirst(env), textDate: SELLER_AD_READ_FIRST_DATE, today }) : d;
+  return sellerAdTextsServed(env) ? withUsdcDate(legalSwitchDate(d, "SELLER_ADS_REVIEW", { on: sellerAdsReadFirst(env), textDate: SELLER_AD_READ_FIRST_DATE, today }), env, today) : d;
 }
 
 /** One sentence for the connector's catalog.search and catalog.find descriptions. */
@@ -67,7 +69,7 @@ const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
 export function withSponsoredDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
   // Switched off, only the page that still carries the item about held records (/privacy) keeps its date.
   const records = /Sellers who advertise their own service/.test(String(html));
-  return String(html).replace(DATE_LINE, (m, own) => `last updated ${withAdDates(own, env, today, records)}.`);
+  return String(html).replace(DATE_LINE, (m, own) => { const d = withAdDates(own, env, today, records); return `last updated ${records ? withUsdcDate(d, env, today) : d}.`; });
 }
 
 const CSS = `

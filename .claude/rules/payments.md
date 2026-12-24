@@ -1217,8 +1217,26 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   and the advertising terms' date also follows `SELLER_ADS_REVIEW`, whose two settings print different terms (`advertisingTermsDate`).
   A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the
   organic ranking never read the store. An advertiser's words are served only in `sellerProvided`. Operator:
-  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/approve`, `/decline`, `/pause`, `/refund`, `/end` (breach only), `/vat-verified`.
+  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/approve`, `/decline`, `/pause`, `/refund`, `/end` (breach only), `/vat-verified`, `/refund-approve`.
   Suites: `scripts/test-seller-ads.js`, `scripts/test-seller-ads-serve.js`.
+- **USDC for a seller ad:** `src/seller-ads-usdc.js`, off unless `SELLER_ADS_USDC=on` beside `SELLER_ADS=on` with ads read
+  first (`sellerAdsUsdc`). The ad's one Stripe checkout then allows `card` and `crypto` when the order states the US, the CDN
+  places the request in a US state (`saleLocationOf`), that state is not withheld (`CRYPTO_WITHHELD_REGIONS`) and no earlier
+  ad of the seller was billed in one; anything unproven is the card alone, and nobody is refused. An open checkout that
+  offers USDC is closed at Stripe before a caller it would not be offered to gets another. Stripe refusing the method opens
+  the card alone. `claim` reads the charge (`readPayment`) only for a session that offered USDC, and decides nothing while
+  it cannot. An ad paid in USDC (`paidWith: "usdc"`) always waits to be read, the note to us states the order's country, the
+  state the checkout was opened from (`usdcFrom`) and the billing country the payment names, and `approve` screens the
+  paying wallet again. A checkout completed unpaid keeps the order closed (`payingUntil`, a day at most) until
+  `async_payment_succeeded` claims it or `async_payment_failed` (`onPaymentSessionFailed`) opens it again. No refund of a
+  USDC payment is sent by a job, a webhook or a decline: every path writes it as `approval` (`owes`), `refundsOwed` leads
+  the operator's list with the business, its email and the paying wallet (read from Stripe, never kept), we are mailed each
+  day, `sellerAdReview` reads due, and only `POST /__operator/seller-ads/refund-approve {"id", "live": true}` sends it, after
+  the wallet's screen; without `live` it shows what is owed. A failed send, or a refund Stripe later fails, waits for a new
+  approval. One made by hand in the dashboard is marked from `charge.refunded` or by the next approval. The terms, /privacy and
+  their date follow the switch and `SELLER_AD_USDC_DATE`, and stay while a USDC order is on record. Before rolling back to a
+  release without this, settle every row in `refundsOwed` and approve or decline every waiting USDC ad.
+  Suite: `scripts/test-seller-ads-usdc.js`.
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
   `source` column (file and database), and anything else is dropped at every step.

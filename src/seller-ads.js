@@ -41,6 +41,15 @@
 // sent, carries its own Stripe key and metadata, and one that cannot be sent
 // is booked owed in the refund ledger for a person.
 //
+// USDC (src/seller-ads-usdc.js; off unless SELLER_ADS_USDC=on). The same
+// checkout may offer a stablecoin beside the card, to a US order opened from a
+// US state where it is offered. `claim` then reads which one paid. An ad paid
+// in USDC always waits to be read. No refund of a USDC payment is ever sent by
+// this code on its own: whatever makes one due (a decline, the clock, a
+// payment not kept, unused days) writes it down as "approval", the operator is
+// told each day what is owed and to whom, and `approveRefund` sends it, inside
+// the operator's own request and after the paying wallet is screened again.
+//
 // THE STORE is one JSON document (src/json-document.js), changed only through
 // update(). An ad's private token is in it and on no operator answer. Counts
 // are a number per ad and day in the shared store: no query, caller or address.
@@ -59,7 +68,9 @@ import { usdFigure } from "./price-usd.js";
 import { createWithConsent } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields } from "./checkout-tax.js";
 import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsReadFirst, sellerAdsShown, sellerAdsForSale, sellerAdsMax, noteSellerAdRecords } from "./sponsored-switch.js";
-import { SELLER_AD_SCREEN_WAIT } from "./seller-ads-copy.js";
+import { SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_REFUND_LINE } from "./seller-ads-copy.js";
+import { usdcOfferedAt, sessionOffersUsdc, readPayment } from "./seller-ads-usdc.js";
+import { cryptoWithheldRegionOfBilling } from "./credits-crypto-region.js";
 import { adEnvelope, adWordsOf, adMatches, parseAdOrder, newProofRecord, ownsSite, checkEndpoint, nameListed, OWNER_PROOF_PATH, AD_PROOF_FIELD } from "./seller-ads-rules.js";
 
 const DAY_MS = 86_400_000;
@@ -72,6 +83,8 @@ export const CHECKOUT_MS = 31 * MIN_MS;
 export const HOLD_MS = CHECKOUT_MS + 2 * MIN_MS;
 /** Places one seller may hold in a day with checkouts it does not pay. */
 export const HOLDS_PER_SELLER_DAY = 4;
+/** A checkout completed while its payment is still being confirmed keeps the order closed, and its place, this long at most. */
+export const PAYING_MS = DAY_MS;
 const DRAFTS_MAX = 1000;
 const RECHECK_OK_MS = DAY_MS;
 const RECHECK_FAILED_MS = 60 * MIN_MS;
@@ -96,6 +109,12 @@ export function unusedRefund(ad, now) {
   const days = Math.min(SELLER_AD_DAYS, Math.ceil(remainingMs(ad, now) / DAY_MS));
   return { days, cents: Math.min(SELLER_AD_CENTS, Math.ceil((SELLER_AD_CENTS * days) / SELLER_AD_DAYS)) };
 }
+/** Did a payment made in USDC touch this record, or a checkout that offered it? */
+const usdcRecord = (a) => Boolean(a.usdcFrom) || a.paidWith === "usdc" || Boolean(a.refunds?.some((r) => r.method === "usdc"));
+/** A refund an ad owes, written down before anything is sent. Of a payment made in USDC, it waits for the operator's approval. */
+const owes = (a, t, row, method = a.paidWith) => a.refunds.push({ ...row, ...(method === "usdc" ? { method, state: "approval" } : { state: "due" }), at: iso(t), attempts: 0 });
+/** The refunds of USDC payments that wait for the operator. */
+const awaiting = (a) => (a.refunds || []).filter((r) => r.state === "approval");
 const heldNow = (ad, now) => ad.status === "draft" && ms(ad.heldUntil) > now;
 const disputed = (ad) => ad.status === "paused" && ad.pausedBy === "dispute";
 /** A waiting ad a screen matched: never started, and never refunded without a person. */
@@ -177,17 +196,18 @@ export function createAdCounts({ redis = sharedRedis } = {}) {
  *   probe, readMarker, dnsPublishes   the endpoint, the owner document, the TXT record
  *   sanctionNames()        the sanctions names (throws while not loaded)
  *   addressListed, walletBlocked, removed, selfCheck   the address and seller rules
+ *   coinOf(details)        a payment's stablecoin reading (src/credits.js stablecoinOf), null for a card
  *   regionTreatment(cc)    null, or "rejected", "refused" or "blocked" for a sanctioned billing country
  *   termsDate()            the date the advertising terms print now, kept with the order and read again when its checkout opens
  *   recordSanctions, recordSale, recordOwed, mail(kind, ad, extra)
  */
-export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null, counts = createAdCounts(), probe, readMarker, dnsPublishes, sanctionNames, addressListed, walletBlocked = () => null, removed = () => false, selfCheck = () => null, countries = SELLER_AD_COUNTRIES, regionTreatment = () => null, recordSanctions = async () => null, recordSale = () => {}, recordOwed = async () => null, mail = async () => false, termsDate = () => null, env = process.env, now = () => Date.now(), log = console.log }) {
+export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null, counts = createAdCounts(), probe, readMarker, dnsPublishes, sanctionNames, addressListed, walletBlocked = () => null, removed = () => false, selfCheck = () => null, countries = SELLER_AD_COUNTRIES, coinOf = () => null, regionTreatment = () => null, recordSanctions = async () => null, recordSale = () => {}, recordOwed = async () => null, mail = async () => false, termsDate = () => null, env = process.env, now = () => Date.now(), log = console.log }) {
   const d = doc || createJsonDocument({ name: DOC_NAME, file: process.env.SELLER_ADS_FILE || null, log: () => {} });
   let cache = bodyOf(null);
   let read = false; // the store was read at least once: the review word has something to say
   let shown = { from: null, rows: [] }; // the running ads' built rows for `cache`
   let rotation = 0;
-  const take = (b) => { cache = bodyOf(JSON.parse(JSON.stringify(b ?? null))); read = true; noteSellerAdRecords(Object.keys(cache.ads).length > 0); return cache; };
+  const take = (b) => { cache = bodyOf(JSON.parse(JSON.stringify(b ?? null))); read = true; noteSellerAdRecords(Object.keys(cache.ads).length > 0, Object.values(cache.ads).some(usdcRecord)); return cache; };
   const refresh = async () => take(await d.load({ ads: {} }));
   async function update(mutate) {
     let out = null, thrown = null;
@@ -247,13 +267,21 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     return { ok: failures.length === 0, failures, retry, listed, endpoint };
   }
 
-  /** Check the order and, when it passes and a place is free, open its card checkout. `client`: a keyed digest of the caller's address, kept only while the checkout is open. */
-  async function checkout(id, token, client = null) {
+  /** Check the order and, when it passes and a place is free, open its card checkout. `client`: a keyed digest of the caller's address, kept only while the checkout is open. `location`: where the CDN places the caller (src/buyer-location.js), which decides whether USDC is offered beside the card. */
+  async function checkout(id, token, client = null, { location = null } = {}) {
     if (!sellerAdsForSale(env)) throw err(404, "ads are not sold on this server");
     let ad = await opened(id, token);
     if (ad.status !== "draft") throw err(409, "this ad has already been paid for");
     const open = (a) => ms(a.checkoutUntil) > now() + MIN_MS && a.checkoutUrl;
-    if (open(ad)) return { url: ad.checkoutUrl };
+    if (ad.payingUntil && ms(ad.payingUntil) > now()) throw err(409, "the payment for this ad is still being confirmed; do not pay again", { retryAfter: 60 });
+    const usdcAt = () => usdcOfferedAt(ad, location, Object.values(cache.ads).filter((x) => x.seller === ad.seller), env);
+    // An open checkout is answered again. One that offers USDC is not handed to a caller it would not be offered to:
+    // it is closed at the processor first, and a new one opens.
+    if (open(ad) && (!ad.usdcFrom || usdcAt())) return { url: ad.checkoutUrl, usdc: Boolean(ad.usdcFrom) };
+    if (open(ad)) {
+      try { await stripe().checkout.sessions.expire(ad.sessionId); } catch { throw err(409, "the card page opened for this ad is still in use; try again when it has closed", { retryAfter: 60 }); }
+      ad = await update((ads) => { const a = need(ads, id); if (a.status === "draft" && a.sessionId === ad.sessionId) endCheckout(a); return a; });
+    }
     const full = boardOf(cache.ads, now(), sellerAdsMax(env));
     if (full.full) throw boardFull(full);
     const v = await evaluate(ad);
@@ -265,7 +293,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       await update((ads) => { const a = need(ads, id); if (a.status !== "draft") return SKIP_UPDATE; a.check = check; return a; });
       return { failures: v.failures, retry: v.retry };
     }
-    const t = now(), expires = t + CHECKOUT_MS;
+    const t = now(), expires = t + CHECKOUT_MS, from = usdcAt();
     ad = await update((ads) => {
       const a = need(ads, id);
       if (a.status !== "draft") throw err(409, "this ad has already been paid for");
@@ -277,6 +305,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       const hold = mayHold(a, ads, t, sellerAdsMax(env), client);
       endCheckout(a);
       a.check = check; a.checkoutUntil = iso(t + HOLD_MS);
+      if (from) a.usdcFrom = from; else delete a.usdcFrom; // the state it was opened from: this checkout offers USDC
       a.readFirst = sellerAdsReadFirst(env); // what this checkout tells the seller is what its payment gets
       // So is the terms' date: an order made before SELLER_ADS_REVIEW moved is paid under the terms served now,
       // and keeps the date of the ones its seller ticked at the order beside it (`orderTermsDate`).
@@ -287,15 +316,24 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       return a;
     });
     let session;
-    try { session = await createWithConsent(stripe(), checkoutParams(ad, expires, await vatCustomer(ad)), baseUrl); } catch (e) {
+    try {
+      const customer = await vatCustomer(ad), open_ = (a) => createWithConsent(stripe(), checkoutParams(a, expires, customer), baseUrl);
+      try { session = await open_(ad); } catch (e) {
+        // The processor would not open one with USDC (the method is not active, say): the card is always sold.
+        if (!ad.usdcFrom || e?.type !== "StripeInvalidRequestError") throw e;
+        log(`[seller-ads] ${id}: the checkout was refused with USDC and is opened by card alone (${String(e?.message || e).slice(0, 120)})`);
+        ad = await update((ads) => { const a = need(ads, id); delete a.usdcFrom; return a; });
+        session = await open_(ad);
+      }
+    } catch (e) {
       await update((ads) => { const a = at(ads, id); if (!a || a.status !== "draft" || a.checkoutUntil !== ad.checkoutUntil) return SKIP_UPDATE; if (a.heldUntil) a.holds.pop(); endCheckout(a); return a; }).catch(() => {});
       log(`[seller-ads] ${id}: the checkout could not be opened (${String(e?.message || e).slice(0, 120)})`);
       throw err(503, `the card checkout could not be opened. ${NOT_CHARGED} Try again shortly.`);
     }
     await update((ads) => { const a = need(ads, id); a.sessionId = session.id; a.checkoutUrl = session.url; return a; });
-    return { url: session.url };
+    return { url: session.url, usdc: Boolean(ad.usdcFrom) };
   }
-  function endCheckout(a) { for (const k of ["heldUntil", "checkoutUntil", "checkoutUrl", "client"]) delete a[k]; }
+  function endCheckout(a) { for (const k of ["heldUntil", "checkoutUntil", "checkoutUrl", "client", "payingUntil"]) delete a[k]; }
   const boardFull = (b) => err(409, b.opensAt ? `every ad place is taken; the next one opens at ${b.opensAt}. ${NOT_CHARGED}` : `every ad place is taken, and we can't say yet when one opens. ${NOT_CHARGED}`, { code: "board_full", opensAt: b.opensAt });
   // A checked VAT number goes to Stripe on a customer marked reverse charge, so
   // a tax Stripe computes there is none, as the receipt says.
@@ -308,15 +346,15 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const { customer_creation: creates, ...tax } = checkoutTaxFields({ mode: "payment", env });
     return {
     mode: "payment",
-    // Card only. Stripe refuses a session that sends payment_method_types at our API version.
-    allowed_payment_method_types: ["card"],
+    // Card, and USDC where this checkout offers it. Stripe refuses a session that sends payment_method_types at our API version.
+    allowed_payment_method_types: ad.usdcFrom ? ["card", "crypto"] : ["card"],
     expires_at: Math.floor(expires / 1000),
     ...tax,
     tax_id_collection: { enabled: false },
     ...(customer ? { customer, customer_update: { address: "auto" } } : { customer_email: ad.email, customer_creation: creates }),
     line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: SELLER_AD_CENTS, ...lineTaxFields(), product_data: { name: `Agent402 ad, ${SELLER_AD_DAYS} days`, description: `For ${ad.host}`, tax_code: SELLER_AD_TAX_CODE } } }],
-    custom_text: { submit: { message: `${ad.readFirst ? `Your ad starts once we have read it, normally within one business day of your payment, and runs for ${SELLER_AD_DAYS} days from then, under the advertising terms (${baseUrl}/advertising-terms). If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded. ${SELLER_AD_SCREEN_WAIT}` : `Your ad runs for ${SELLER_AD_DAYS} days from payment, under the advertising terms (${baseUrl}/advertising-terms).`} We promise no number of showings, clicks or sales. If we end it for a reason that is not your breach, the unused days are refunded. A card billed outside the country you gave is refunded and the ad does not run.` } },
-    metadata: { seller_ad: ad.id },
+    custom_text: { submit: { message: `${ad.readFirst ? `Your ad starts once we have read it, normally within one business day of your payment, and runs for ${SELLER_AD_DAYS} days from then, under the advertising terms (${baseUrl}/advertising-terms). If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded. ${SELLER_AD_SCREEN_WAIT}` : `Your ad runs for ${SELLER_AD_DAYS} days from payment, under the advertising terms (${baseUrl}/advertising-terms).`} We promise no number of showings, clicks or sales. If we end it for a reason that is not your breach, the unused days are refunded. A card billed outside the country you gave is refunded and the ad does not run.${ad.usdcFrom ? ` ${SELLER_AD_USDC_REFUND_LINE}` : ""}` } },
+    metadata: { seller_ad: ad.id, ...(ad.usdcFrom ? { pay_with: "card_usdc" } : {}) },
     payment_intent_data: { description: `Agent402 ad, ${SELLER_AD_DAYS} days`, metadata: { seller_ad: ad.id } },
     success_url: `${baseUrl}${SELLER_AD_MANAGE_PATH}?paid=1`,
     cancel_url: `${baseUrl}${SELLER_AD_MANAGE_PATH}`,
@@ -329,10 +367,17 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     try { s = await stripe().checkout.sessions.retrieve(sessionId); } catch (e) { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { retryEvent: true }); }
     const id = s?.metadata?.seller_ad;
     if (typeof id !== "string" || !AD_ID_RE.test(id) || s.mode !== "payment") return { status: "invalid" };
-    if (s.payment_status !== "paid") return { status: "unpaid" };
+    if (s.payment_status !== "paid") { if (s.status === "complete") await confirming(id, sessionId); return { status: "unpaid" }; }
     const pi = idOf(s.payment_intent), cents = Math.max(0, Number(s.amount_total) || 0), t = now();
     const billed = String(s.customer_details?.address?.country || "").toUpperCase();
     let first = false, ad;
+    // Which method paid, read before anything is decided and only where the checkout offered two. While it cannot
+    // be read nothing is decided, and the processor sends the event again.
+    let paid = null;
+    if (sessionOffersUsdc(s)) { try { paid = await readPayment(stripe(), pi, coinOf); } catch (e) { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { retryEvent: true }); } }
+    const coin = paid?.coin || null, method = coin ? "usdc" : undefined;
+    // The amount of a USDC payment is the charge's own, in the session's currency; a session that says otherwise is not the price.
+    const short = coin && (paid.cents !== cents || paid.currency !== s.currency), sent = short ? paid.cents : cents;
     try {
       ad = await update((ads) => {
         first = false;
@@ -342,28 +387,37 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         first = true;
         const region = regionTreatment(billed);
         const others = Object.fromEntries(Object.entries(ads).filter(([k]) => k !== id));
-        const why = region === "blocked" ? "blocked" : region ? "region"
+        const why = region === "blocked" || coin?.screen === "listed" ? "blocked" : region ? "region" : coin?.blockedHere ? "wallet"
           : a.status !== "draft" ? (a.paidAt ? "second_payment" : "no_order")
           : sellerAdsMode(env) === "off" ? "not_sold"
-          : cents !== SELLER_AD_CENTS || s.currency !== "usd" ? "amount"
-          : billed !== a.country ? "country"
+          : cents !== SELLER_AD_CENTS || s.currency !== "usd" || short ? "amount"
+          // A USDC payment may name no billing country: the person who reads the ad is told, and decides.
+          : billed !== a.country && !(coin && !billed && a.country === "US") ? "country"
           : Object.values(others).some((x) => x.seller === a.seller && sellerBusy(x, t)) ? "seller_running"
           : !heldNow(a, t) && boardOf(others, t, sellerAdsMax(env)).full ? "no_place" : null;
         // Read first or started at once: what its checkout said. One that kept no word was opened by an
         // earlier release, whose card page said the ad runs from payment: it starts at its payment.
-        const waits = !why && a.readFirst === true;
-        a.sessions[sessionId] = { pi, cents, at: iso(t), outcome: why || (waits ? "waiting" : "started") };
+        // An ad paid in USDC waits whatever its checkout said.
+        const waits = !why && (a.readFirst === true || Boolean(coin));
+        a.sessions[sessionId] = { pi, cents, at: iso(t), outcome: why || (waits ? "waiting" : "started"), ...(method ? { paidWith: method } : {}) };
+        if (method && !a.coin) a.coin = { network: coin.network, token: coin.token };
         if (why) {
-          if (why !== "blocked" && cents > 0) a.refunds.push({ key: `s${Object.keys(a.sessions).length}`, pi, cents, why, state: "due", at: iso(t), attempts: 0 });
-          if (a.status === "draft") { a.status = "refused"; a.endedAt = iso(t); a.reason = why; }
+          if (why !== "blocked" && cents > 0) owes(a, t, { key: `s${Object.keys(a.sessions).length}`, pi, cents: sent, why, ...(method && s.currency !== "usd" ? { currency: String(s.currency).slice(0, 3) } : {}) }, method ?? null);
+          if (a.status === "draft") { a.status = "refused"; a.endedAt = iso(t); a.reason = why; if (method) a.paidWith = method; }
         } else {
           a.paidAt = iso(t); a.pi = pi; a.paidCents = cents; a.taxCents = Math.max(0, Number(s.total_details?.amount_tax) || 0);
           a.billing = { country: billed, postalCode: String(s.customer_details?.address?.postal_code || "").slice(0, 16) || null };
+          if (method) {
+            a.paidWith = method;
+            const withheld = cryptoWithheldRegionOfBilling(s.customer_details?.address);
+            if (withheld) a.billedWithheld = withheld;
+          }
           // Waiting: shown nowhere, its days not begun. `approve` starts it; `reviewBy` is the moment its receipt names.
           if (waits) { a.status = "waiting"; a.waitingSince = iso(t); a.reviewBy = iso(t + SELLER_AD_REVIEW_MAX_DAYS * DAY_MS); }
           else { a.status = "active"; a.startsAt = iso(t); a.endsAt = iso(t + SELLER_AD_DAYS * DAY_MS); }
         }
-        endCheckout(a); delete a.holds; delete a.readFirst;
+        if (a.paidWith !== "usdc") delete a.usdcFrom;
+        endCheckout(a); delete a.holds; delete a.readFirst; delete a.failedSession; delete a.payingSession;
         return a;
       });
     } catch (e) { throw Object.assign(e, { retryEvent: true }); }
@@ -376,14 +430,36 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       return { status: ad.status, id };
     }
     if (outcome === "blocked") {
-      const row = await Promise.resolve().then(() => recordSanctions({ kind: "blocked-payment", rail: "stripe", country: billed, amount: (cents / 100).toFixed(2), amountUsd: cents / 100, route: "seller ad", via: "seller-ad-claim", paymentRef: pi || sessionId, detail: `seller ad ${id}: held as blocked property, not refunded, no ad ran` })).catch(() => null);
-      log(`[seller-ads] ${id}: billed in a country under a blocking program; held, not refunded${row ? "" : "; its sanctions event was NOT recorded, record it by hand"}`);
+      const row = await Promise.resolve().then(() => recordSanctions({ kind: "blocked-payment", ...railOf(coin), country: billed || null, amount: (cents / 100).toFixed(2), amountUsd: cents / 100, route: "seller ad", via: "seller-ad-claim", paymentRef: pi || sessionId, detail: `seller ad ${id}: held as blocked property, not refunded, no ad ran` })).catch(() => null);
+      log(`[seller-ads] ${id}: ${coin?.screen === "listed" ? "paid from a wallet on the sanctions list" : "billed in a country under a blocking program"}; held, not refunded${row ? "" : "; its sanctions event was NOT recorded, record it by hand"}`);
       return { status: "refused", id };
     }
-    if (outcome === "region" && regionTreatment(billed) === "rejected") await Promise.resolve().then(() => recordSanctions({ kind: "region-checkout", rail: "stripe", country: billed, amount: (cents / 100).toFixed(2), amountUsd: cents / 100, route: "seller ad", via: "seller-ad-claim", paymentRef: pi || sessionId, detail: `seller ad ${id}: refused and returned` })).catch(() => null);
+    if (outcome === "region" && regionTreatment(billed) === "rejected") await Promise.resolve().then(() => recordSanctions({ kind: "region-checkout", rail: "stripe", country: billed, amount: (cents / 100).toFixed(2), amountUsd: cents / 100, route: "seller ad", via: "seller-ad-claim", paymentRef: pi || sessionId, detail: `seller ad ${id}: refused and ${coin ? "to be returned once the operator approves the refund" : "returned"}` })).catch(() => null);
     await sendRefunds(id);
-    await mail("refused", ad, { why: outcome }).catch(() => false);
+    await mail("refused", ad, { why: outcome, ...(sessionOffersUsdc(s) ? { paidWith: method ?? null } : {}) }).catch(() => false);
     return { status: "refused", id };
+  }
+
+  /** The sanctions event's rail fields: a USDC payment names its wallet, chain and token. */
+  const railOf = (coin) => (coin ? { rail: "stripe-crypto", address: coin.wallet, network: coin.network, asset: coin.token } : { rail: "stripe" });
+  /** A completed checkout whose payment is not confirmed yet: the order stays closed to a second payment, and keeps a place when one is free. */
+  const confirming = (id, sessionId) => update((ads) => {
+    const a = at(ads, id), t = now();
+    if (!a || a.status !== "draft" || a.sessionId !== sessionId || a.payingSession === sessionId || a.failedSession === sessionId || Object.hasOwn(a.sessions, sessionId)) return SKIP_UPDATE;
+    a.payingSession = sessionId; a.payingUntil = iso(t + PAYING_MS); a.checkoutUntil = a.payingUntil; delete a.checkoutUrl;
+    if (heldNow(a, t) || !boardOf(ads, t, sellerAdsMax(env)).full) a.heldUntil = a.payingUntil;
+    return a;
+  }).catch((e) => { throw Object.assign(e, { retryEvent: true }); });
+  /** The processor says a delayed payment failed: nothing was paid, and the order can be paid again. One it has since taken is claimed instead. */
+  async function paymentFailed(sessionId) {
+    const r = await claim(sessionId);
+    if (r.status !== "unpaid") return r;
+    await update((ads) => {
+      const a = Object.values(ads).find((x) => x.sessionId === sessionId);
+      if (!a || a.status !== "draft" || a.failedSession === sessionId) return SKIP_UPDATE;
+      a.failedSession = sessionId; endCheckout(a); return a;
+    }).catch((e) => { throw Object.assign(e, { retryEvent: true }); });
+    return { status: "failed" };
   }
 
   // ---- Refunds ---------------------------------------------------------------
@@ -393,6 +469,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   /** Send an ad's refunds that are due. Safe to run twice: each has its own Stripe key, and one Stripe already holds is taken as it is. */
   async function sendRefunds(id) {
     for (const r of at(cache.ads, id)?.refunds || []) {
+      if (r.method === "usdc") { if (r.state === "pending") await readUsdcRefund(id, r); continue; } // sent only by approveRefund
       if (r.state !== "due" && r.state !== "pending" && r.state !== "failed") continue;
       if (r.state === "failed" && now() - ms(r.triedAt) < r.attempts ** 2 * 2 * MIN_MS) continue; // tried again after 2, 8, 18 and 32 minutes
       const tag = `${id}:${r.key}`;
@@ -420,6 +497,93 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       }
     }
   }
+  /** A USDC refund the operator approved that the processor had not finished: read again, never sent again. One that failed waits for a new approval. */
+  async function readUsdcRefund(id, r) {
+    try {
+      const got = ((await stripe().refunds.list({ payment_intent: r.pi, limit: 100 }))?.data || []).find((x) => x?.id === r.refundId);
+      if (got) await usdcRefundRead(id, r, got);
+    } catch (e) { log(`[seller-ads] ${id}: USDC refund ${r.key} could not be read (${String(e?.message || e).slice(0, 120)})`); }
+  }
+  async function usdcRefundRead(id, r, refund) {
+    const state = stateOf(refund.status);
+    if (state === "done") { if (r.state !== "done") await note(id, r.key, { state, doneAt: iso(now()) }); return; }
+    if (state !== "failed") return;
+    log(`[seller-ads] ${id}: USDC refund ${r.key} came back ${refund.status}; it is owed again and waits for a new approval`);
+    await update((ads) => {
+      const a = at(ads, id), x = a?.refunds.find((y) => y.key === r.key);
+      if (!x || x.refundId !== refund.id) return SKIP_UPDATE;
+      Object.assign(x, { state: "approval", refundId: null, doneAt: null, failedIds: [...(x.failedIds || []), refund.id].slice(-20) }); delete a.toldOwed;
+      return a;
+    });
+  }
+  const approving = new Set();
+  /** What an ad owes in USDC, and to whom, with its paying wallet read from the processor (never kept here). */
+  async function owedOf(ad, r) {
+    let p = null;
+    try { p = await readPayment(stripe(), r.pi, coinOf); } catch { /* said as unread */ }
+    return { p, row: { id: ad.id, key: r.key, amount: r.cents / 100, currency: r.currency || "usd", why: r.why, since: r.at, payment: r.pi, to: { business: ad.legalName || null, email: ad.email || null, wallet: p?.coin?.wallet ?? null, network: p?.coin?.network ?? null, token: p?.coin?.token ?? null }, walletScreen: p?.coin?.screen ?? "unread", ...(r.attempts ? { attempts: r.attempts, lastError: r.error || null } : {}) } };
+  }
+  /**
+   * The operator approves the refund of an ad paid in USDC, and it is sent here and nowhere else. Without `live`
+   * it answers what is owed and to whom, and sends nothing. The processor returns it to the wallet that paid, so
+   * the wallet is screened again: listed, the payment is held and recorded; unreadable, nothing is sent. A refund
+   * made by hand in the processor's dashboard is only marked. A send that fails stays owed for another approval.
+   */
+  async function approveRefund(id, { live = false } = {}) {
+    await refresh();
+    const ad = need(cache.ads, id), rows = awaiting(ad), out = [];
+    if (!rows.length) throw err(409, "no USDC refund of that ad waits for approval");
+    if (ad.disputedAt || disputed(ad)) throw err(409, "that ad's payment is disputed; nothing is sent beside a dispute");
+    if (live && approving.has(id)) throw err(409, "that refund is being sent now");
+    if (live) approving.add(id);
+    try {
+      for (const r of rows) {
+        const { p, row } = await owedOf(ad, r), say = (result, extra = {}) => out.push({ ...row, result, ...extra });
+        if (!live) { say("owed"); continue; }
+        const tag = `${id}:${r.key}`;
+        if (!p) { say("unread"); continue; }
+        if (!p.coin) { say("not_usdc"); continue; }
+        let made = [];
+        try { made = ((await stripe().refunds.list({ payment_intent: r.pi, limit: 100 }))?.data || []).filter((x) => x?.metadata?.seller_ad_refund === tag); } catch { say("unread"); continue; }
+        const mine = made.find((x) => LIVE.has(x.status) && !(r.failedIds || []).includes(x.id));
+        if (!mine && p.refunded > 0) {
+          if (p.refunded < r.cents) { say("partly_refunded"); continue; } // finished in the dashboard, by the person who began it there
+          await note(id, r.key, { state: "done", doneAt: iso(now()), byHand: true }); say("already_refunded"); continue;
+        }
+        if (!mine && p.coin.screen === "listed") {
+          await note(id, r.key, { state: "held", heldAt: iso(now()) });
+          const ev = await Promise.resolve().then(() => recordSanctions({ kind: "blocked-refund", ...railOf(p.coin), country: ad.billing?.country || ad.country || null, amount: (r.cents / 100).toFixed(2), amountUsd: r.cents / 100, route: "seller ad", via: "seller-ad-refund", paymentRef: r.pi, detail: `seller ad ${id}: the paying wallet is on a sanctions list at the approval of its refund; held as blocked property, nothing sent` })).catch(() => null);
+          log(`[seller-ads] ${id}: its USDC refund was approved, but the paying wallet is on a sanctions list; held, nothing sent${ev ? "" : "; its sanctions event was NOT recorded, record it by hand"}`);
+          say("held", { sanctionsEvent: ev ? "recorded" : "not recorded: record it by hand" }); continue;
+        }
+        if (!mine && p.coin.screen !== "clear") { say("unscreened"); continue; }
+        try {
+          // The key moves with each failed try, so two approvals of one refund are one send and a retry is a new one.
+          const got = mine || await stripe().refunds.create({ payment_intent: r.pi, amount: r.cents, metadata: { seller_ad_refund: tag } }, { idempotencyKey: `seller-ad-refund-${tag}-${made.length}-${r.attempts || 0}` });
+          const state = stateOf(got?.status);
+          if (state === "failed") throw new Error(`the processor answered ${String(got?.status)}`);
+          await note(id, r.key, { state, refundId: got.id, approvedAt: iso(now()), ...(state === "done" ? { doneAt: iso(now()) } : {}) });
+          log(`[seller-ads] ${id}: the operator approved USDC refund ${r.key}; ${state === "done" ? "sent" : "sent, and the processor has not finished it"}`);
+          say(state === "done" ? "sent" : "pending", { refundId: got.id });
+        } catch (e) {
+          const error = String(e?.message || e).slice(0, 160);
+          await update((ads) => { const x = at(ads, id)?.refunds.find((y) => y.key === r.key); if (!x || x.state !== "approval") return SKIP_UPDATE; x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = error; return x; }).catch(() => {});
+          log(`[seller-ads] ${id}: the approved USDC refund ${r.key} was not sent (${error}); it stays owed`);
+          say("failed", { error });
+        }
+      }
+    } finally { if (live) approving.delete(id); }
+    return { live, refunds: out };
+  }
+  /** A USDC payment refunded outside this module, by hand in the dashboard: what it covers in full is no longer owed. */
+  async function refundedByHand(pi, cents) {
+    if (typeof pi !== "string" || !pi || !(Number(cents) > 0)) return false;
+    await refresh();
+    const ad = Object.values(cache.ads).find((a) => a.refunds?.some((r) => r.method === "usdc" && r.pi === pi));
+    if (!ad) return false;
+    await update((ads) => { const r = at(ads, ad.id)?.refunds.find((x) => x.method === "usdc" && x.pi === pi && x.state === "approval" && x.cents <= Number(cents)); if (!r) return SKIP_UPDATE; Object.assign(r, { state: "done", doneAt: iso(now()), byHand: true }); return r; });
+    return true;
+  }
   /** Stripe's word on a refund we sent (the webhook); another refund is not ours to read. */
   async function refundUpdated(refund) {
     const m = /^(ad_[0-9a-f]{12}):/.exec(String(refund?.metadata?.seller_ad_refund || ""));
@@ -427,6 +591,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     await refresh();
     const r = at(cache.ads, m[1])?.refunds.find((x) => `${m[1]}:${x.key}` === refund.metadata.seller_ad_refund);
     if (!r) return false;
+    if (r.method === "usdc") { if (r.refundId === refund.id) await usdcRefundRead(m[1], r, refund); return true; }
     // The bank can send back a refund Stripe had called done: it is owed again,
     // and sent anew. An event about an earlier one, already replaced, changes nothing.
     if ((refund.status === "failed" || refund.status === "canceled") && r.refundId === refund.id && r.state !== "owed") {
@@ -439,14 +604,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
 
   // ---- An ad's life ------------------------------------------------------------
   const close = (a, t, { reason, refund = null }) => {
-    if (refund?.cents > 0) a.refunds.push({ key: `e${a.refunds.length + 1}`, pi: a.pi, cents: refund.cents, days: refund.days, why: reason, state: "due", at: iso(t), attempts: 0 });
+    if (refund?.cents > 0) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, cents: refund.cents, days: refund.days, why: reason });
     a.status = "ended"; a.endedAt = iso(t); a.reason = reason;
     delete a.remainingMs; delete a.pausedBy; delete a.pausedAt; delete a.pausedBefore;
     return a;
   };
   // A paid ad that never started is turned away: with `refund`, its whole price goes back.
   const drop = (a, t, reason, { refund = false } = {}) => {
-    if (refund && a.paidCents > 0) a.refunds.push({ key: `e${a.refunds.length + 1}`, pi: a.pi, cents: a.paidCents, why: reason, state: "due", at: iso(t), attempts: 0 });
+    if (refund && a.paidCents > 0) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, cents: a.paidCents, why: reason });
     a.status = "refused"; a.endedAt = iso(t); a.reason = reason;
     for (const k of ["disputedAt", "waitLeftMs", "heldAt"]) delete a[k];
     return a;
@@ -469,8 +634,20 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (sent) await update((ads) => { const x = at(ads, ad.id); if (!x?.owedMail || x.owedMail.at !== m.at || x.owedMail.kind !== m.kind) return SKIP_UPDATE; delete x.owedMail; return x; }).catch(() => {});
     return Boolean(sent);
   }
+  /** The wallet that paid a waiting ad in USDC, screened again before the ad may start: listed, the ad is marked as one a screen matched; unread, it does not start yet. */
+  async function screenPayer(id) {
+    await refresh();
+    const ad = need(cache.ads, id);
+    if (ad.status !== "waiting" || ad.paidWith !== "usdc" || matched(ad)) return;
+    const coin = await readPayment(stripe(), ad.pi, coinOf).then((p) => p.coin, () => null);
+    if (coin?.screen === "clear" && !coin.blockedHere) return;
+    if (coin?.screen !== "listed" && !coin?.blockedHere) throw err(503, "the wallet that paid for this ad could not be screened right now, so it was not started; try again in a few minutes");
+    await update((ads) => { const a = need(ads, id); if (a.status !== "waiting" || matched(a)) return SKIP_UPDATE; a.check = { ...a.check, ok: false, failed: ["screening"], listed: true }; return a; });
+    await Promise.resolve().then(() => recordSanctions({ kind: "seller-ad-match", ...railOf(coin), country: ad.country, route: "seller ad", via: "seller-ad-approve", paymentRef: ad.pi, detail: `seller ad ${id} for ${ad.host}, ${ad.legalName}: the wallet that paid matches a list we screen against; paid and not started` })).catch(() => null);
+  }
   /** We have read a waiting ad and it may run: it starts now, and its days count from now. */
   async function approve(id) {
+    await screenPayer(id);
     const ad = await update((ads) => {
       const a = need(ads, id), t = now();
       if (a.status !== "waiting") throw err(409, "that ad does not wait to be read");
@@ -478,7 +655,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       // A match stays on the ad until a person turns it away: it is never started over one, and never refunded by the clock.
       if (matched(a)) throw err(409, "one of our screens matched this ad; read its record and the sanctions events, then decline it (its whole price goes back) or hold its payment (/__operator/seller-ads/end with breach)");
       if (a.warnedAt) throw err(409, "the card network warned that this ad's payment may be fraudulent, so it cannot start; decline it, or its whole price is refunded when its wait ends");
-      if (!(t < waitEnds(a))) throw err(409, "that ad's wait has ended; its whole price is being refunded");
+      if (!(t < waitEnds(a))) throw err(409, a.paidWith === "usdc" ? "that ad's wait has ended; its whole price is owed back in USDC, and is sent when you approve the refund" : "that ad's wait has ended; its whole price is being refunded");
       if (sellerAdsMode(env) === "off") throw err(409, "ads are switched off on this server, so this ad cannot start; decline it, or its whole price is refunded when its wait ends");
       a.status = "active"; a.readAt = iso(t); a.startsAt = iso(t); a.endsAt = iso(t + SELLER_AD_DAYS * DAY_MS);
       return owe(a, t, "running");
@@ -533,7 +710,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       return close(a, t, { reason: breach ? "breach" : "ended_by_us", refund });
     });
     if (held) {
-      const row = await Promise.resolve().then(() => recordSanctions({ kind: "blocked-payment", rail: "stripe", country: ad.billing?.country || ad.country, amount: (ad.paidCents / 100).toFixed(2), amountUsd: ad.paidCents / 100, route: "seller ad", via: "seller-ad-operator", paymentRef: ad.pi || id, detail: `seller ad ${id}: a screen matched it while it waited and a person confirmed the match; held as blocked property, not refunded, no ad ran` })).catch(() => null);
+      const row = await Promise.resolve().then(async () => recordSanctions({ kind: "blocked-payment", ...railOf(ad.paidWith === "usdc" ? await readPayment(stripe(), ad.pi, coinOf).then((p) => p.coin, () => null) || { wallet: null, network: ad.coin?.network ?? null, token: ad.coin?.token ?? null } : null), country: ad.billing?.country || ad.country, amount: (ad.paidCents / 100).toFixed(2), amountUsd: ad.paidCents / 100, route: "seller ad", via: "seller-ad-operator", paymentRef: ad.pi || id, detail: `seller ad ${id}: a screen matched it while it waited and a person confirmed the match; held as blocked property, not refunded, no ad ran` })).catch(() => null);
       log(`[seller-ads] ${id}: a matched ad that never started was turned away; its payment is held, not refunded${row ? "" : "; its sanctions event was NOT recorded, record it by hand"}`);
       await deliver(ad);
       return { ad: at(cache.ads, id) || ad, refund, held: { eventRecorded: Boolean(row) } };
@@ -547,10 +724,11 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   const byPayment = async (pi) => { if (typeof pi !== "string" || !pi) return null; await refresh(); return Object.values(cache.ads).find((a) => a.pi === pi) || null; };
   /** The card payment was disputed, or refunded outside this module. */
   async function paymentReversed(pi, type, reversal) {
+    const byHand = type === "charge.refunded" && await refundedByHand(pi, reversal?.amountRefundedCents);
     const ad = await byPayment(pi);
-    if (!ad) return false;
+    if (!ad) return byHand;
     const dispute = type === "charge.dispute.created";
-    if (!dispute && reversal?.fullyRefunded !== true) return false; // a part refund is our own
+    if (!dispute && reversal?.fullyRefunded !== true) return byHand; // a part refund is our own
     await update((ads) => {
       const a = need(ads, ad.id), t = now();
       if (a.status !== "active" && a.status !== "paused" && a.status !== "waiting") return SKIP_UPDATE;
@@ -581,7 +759,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (early) a.closedDisputes = [...(a.closedDisputes || []), disputeId].slice(-10);
       if (a.refundIfWon) {
         refund = won ? a.refundIfWon : null; delete a.refundIfWon;
-        if (refund) a.refunds.push({ key: `e${a.refunds.length + 1}`, pi: a.pi, ...refund, why: a.reason, state: "due", at: iso(t), attempts: 0 });
+        if (refund) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, ...refund, why: a.reason });
         return a;
       }
       // A waiting ad held under the dispute. Lost: the bank returned the money, and it does not start. Won: it
@@ -637,7 +815,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           else if (!a.heldAt) { a.heldAt = iso(t); owe(a, t, "checking", null, { sending: false }); }
         }
         if (a.status === "draft" && a.checkoutUntil && !(ms(a.checkoutUntil) > t)) endCheckout(a);
-        const open = a.refunds?.some((r) => r.state !== "done" && r.state !== "owed");
+        const open = a.refunds?.some((r) => r.state !== "done" && r.state !== "owed" && r.state !== "held");
         const ended = ms(a.endedAt);
         if (a.status === "draft" && !a.checkoutUntil && t - ms(a.createdAt) > SELLER_AD_DRAFT_KEEP_DAYS * DAY_MS) delete ads[a.id];
         else if (Number.isFinite(ended) && !open) {
@@ -674,6 +852,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         ["waiting", waits && !a.disputedAt && !matched(a) && (!a.toldWaiting || again(a.toldWaiting)), "toldWaiting"],
         ["started", Boolean(a.paidAt) && !a.waitingSince && !a.toldStarted, "toldStarted"],
         ["match", matched(a) && Boolean(a.paidAt) && (!a.toldMatch || (waits && !a.disputedAt && again(a.toldMatch))), "toldMatch"],
+        // A USDC refund that waits for us: told at once, with what is owed and to whom, and again each day until it is sent.
+        ["owed", awaiting(a).length > 0 && (!a.toldOwed || again(a.toldOwed)), "toldOwed"],
         ["warned", waits && Boolean(a.warnedAt) && !a.toldWarned, "toldWarned"],
       ]) {
         if (!due || !(await mail(kind, a, { again: Boolean(a[told]) }).catch(() => false))) continue;
@@ -745,7 +925,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   }
 
   // ---- What each reader sees --------------------------------------------------------
-  const refundsOf = (a) => (a.refunds || []).map((r) => ({ usd: r.cents / 100, ...(r.days ? { unusedDays: r.days } : {}), state: r.state === "done" ? "sent" : "on its way" }));
+  const refundsOf = (a) => (a.refunds || []).map((r) => ({ usd: r.cents / 100, ...(r.days ? { unusedDays: r.days } : {}), state: r.state === "done" ? "sent" : r.state === "approval" ? "waiting for our approval, then sent in USDC to the wallet that paid" : r.state === "held" ? "held. Write to us about it" : "on its way" }));
   /** The seller's private page. A checkout just paid is claimed here too, when the webhook has not arrived. */
   async function status(id, token) {
     let ad = await opened(id, token);
@@ -759,6 +939,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       // Paid and not started: it starts once we have read it, or its whole price goes back at `readBy`.
       ...(ad.status === "waiting" ? { waiting: { since: ad.waitingSince ?? ad.paidAt, readBy: !matched(ad) && !ad.disputedAt && Number.isFinite(waitEnds(ad)) ? iso(waitEnds(ad)) : null, days: SELLER_AD_DAYS, ...(ad.disputedAt ? { disputed: true } : {}) }, ...(matched(ad) ? { inReview: true } : {}) } : {}),
       ...(ad.reason ? { reason: ad.reason } : {}),
+      ...(ad.paidWith ? { paidWith: ad.paidWith } : {}),
+      ...(ad.status === "draft" && ms(ad.payingUntil) > t ? { paying: true } : {}),
+      ...(ad.status === "draft" && !ad.payingUntil && ad.failedSession && ad.failedSession === ad.sessionId ? { paymentFailed: true } : {}),
       ...(ad.declined ? { declined: ad.declined } : {}),
       ...(ad.refunds?.length ? { refunds: refundsOf(ad) } : {}),
     };
@@ -770,22 +953,26 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const rows = Object.values(cache.ads).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const ads = [];
     for (const { token: _t, checkoutUrl: _u, client: _c, ...a } of rows) ads.push({ ...a, ...(a.startsAt ? { counts: await counts.read(a.id) } : {}), ...(a.status === "active" || a.status === "paused" ? { refundIfEndedNow: unusedRefund(a, t) } : {}) });
-    return { mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, review: reviewWord(), readFirst: sellerAdsReadFirst(env), ads };
+    // First, what we owe in USDC and to whom: each is sent only by POST /__operator/seller-ads/refund-approve.
+    const refundsOwed = [];
+    for (const a of rows) for (const r of awaiting(a)) refundsOwed.push((await owedOf(a, r)).row);
+    return { ...(refundsOwed.length ? { refundsOwed } : {}), mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, review: reviewWord(), readFirst: sellerAdsReadFirst(env), ads };
   }
   /**
    * One word on the ads that wait for us, from the store as last read, never a count: clear (none waits),
    * pending (one waits to be read), due (one needs a person now: a screen matched it, the card network warned
-   * about its payment, or its wait ends within a day), unknown (the store was not read yet). An ad held under
+   * about its payment, or its wait ends within a day; or a USDC refund waits for our approval), unknown (the store was not read yet). An ad held under
    * a dispute waits on the bank, not on us.
    */
   function reviewWord() {
     if (!read) return "unknown";
+    if (Object.values(cache.ads).some((a) => awaiting(a).length)) return "due";
     const t = now(), ours = Object.values(cache.ads).filter((a) => a.status === "waiting" && !a.disputedAt);
     if (!ours.length) return "clear";
     return ours.some((a) => matched(a) || a.warnedAt || waitEnds(a) - t < DAY_MS) ? "due" : "pending";
   }
   const board = () => boardOf(cache.ads, now(), sellerAdsMax(env));
-  return { create, checkout, claim, status, approve, decline, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board, reviewWord };
+  return { create, checkout, claim, paymentFailed, status, approve, decline, approveRefund, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board, reviewWord };
 }
 
 /** The disclosure sentence of a seller ad; the connector's adds one for the agent. */

@@ -420,6 +420,14 @@ export const chargeRefundScreen = (details) => {
 // approved fraud review), after the same wallet screen. A card charge is
 // refunded as before.
 export const chargeIsStablecoin = (details) => details?.type === "crypto";
+// A stablecoin payment as a seller ad reads it (src/seller-ads-usdc.js): the
+// paying wallet, its chain and token, the refund screen's word on the wallet
+// and whether this server blocks it. Null for a card.
+export const stablecoinOf = (details) => {
+  if (!chargeIsStablecoin(details)) return null;
+  const wallet = walletOfCharge(details);
+  return { wallet, network: String(details.crypto?.network || "") || null, token: String(details.crypto?.token_currency || "") || null, screen: chargeRefundScreen(details), blockedHere: walletBlockedHere(wallet) };
+};
 // A part of a requested refund that waits for that approval: marked when the
 // send was held, not at Stripe and not done.
 export const partAwaitsApproval = (p) => p?.approval === "owed" && p.state !== "done" && !p.refundId;

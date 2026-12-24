@@ -590,7 +590,7 @@ import { monitorsPage, monitorThanksPage } from "./monitors-page.js";
 import { createManageLinkHandler, createManageOpenHandler, createFreshLinkHandler, subManageMessage, reportManageMessage, manageExpiryAt } from "./monitor-manage-link.js";
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicker, normalizeManagerSlug, isSeededTicker, seededManager, programmaticThinReady } from "./programmatic-pages.js";
 import { createMonitorScheduler } from "./monitor-scheduler.js";
-import { createCredits, sellablePacks, CREDIT_PACKS, sanctionedRegionTreatment } from "./credits.js";
+import { createCredits, sellablePacks, CREDIT_PACKS, sanctionedRegionTreatment, stablecoinOf } from "./credits.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { callsLeft as creditsCallsLeft, offeredPackCoverage, setCoverageReadiness } from "./credits-coverage.js";
 import { openAiRoutes } from "./tools/openai-upstream.js";
@@ -749,7 +749,7 @@ import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisput
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
 import { sponsoredPolicyPage, advertisingTermsPage, advertisingTermsDate } from "./sponsored-listing-copy.js";
-import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
+import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
 import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
@@ -4247,7 +4247,7 @@ const _xReplyWatch = createXReplyWatch({ isDraining: () => draining });
 _xReplyWatch.start();
 // The switches whose text the legal pages print: the day one moves is the day
 // those pages were last updated (src/legal-switch-days.js).
-void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst() });
+void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst(), SELLER_ADS_USDC: sellerAdsUsdc() });
 app.get("/__operator/x-replies.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   try { res.set("Cache-Control", "private, no-store").json(await _xReplyWatch.view()); }
@@ -4461,6 +4461,8 @@ try {
     // _humanCheckout are wired below.
     onPaymentSession: (session) => (session?.metadata?.seller_ad ? sellerAds.claim(session.id) : session?.metadata?.credits_pack && _credits ? _credits.claim(session.id)
       : session?.metadata?.product && _humanCheckout ? _humanCheckout.fulfill(session.id, { fresh: true }) : null),
+    // A delayed payment that failed: a seller ad's order is open to be paid again.
+    onPaymentSessionFailed: (session) => (session?.metadata?.seller_ad ? sellerAds.paymentFailed(session.id) : null),
     // A refunded or disputed payment marks its card sale in the ledger (the
     // /revenue card payments line counts only what was kept), then a pack's
     // balance follows it; a closed dispute counts a won sale again
@@ -4532,7 +4534,7 @@ if (_mppSubs) {
 let _credits = null;
 let _creditsAccount = null;
 // Seller ads (src/seller-ads.js), off unless SELLER_ADS: an outside seller buys
-// one labeled ad for its own service by card. Made without reading its store.
+// one labeled ad for its own service by card, or in USDC with SELLER_ADS_USDC. Made without reading its store.
 let _sellerAdsStripe = null;
 const sellerAds = createSellerAds({
   baseUrl: BASE_URL,
@@ -4546,6 +4548,7 @@ const sellerAds = createSellerAds({
   walletBlocked: blockedWalletAmong,
   removed: isRemovedOrigin,
   selfCheck: (origin) => validateOriginInput(origin, { selfOrigin: BASE_URL }).error || null,
+  coinOf: stablecoinOf,
   regionTreatment: (cc) => (sanctionedCountry(cc) ? sanctionedRegionTreatment(cc) : null),
   recordSanctions: recordSanctionsEvent,
   termsDate: () => advertisingTermsDate(),
@@ -5804,7 +5807,7 @@ app.get("/api/gateway-status", async (req, res) => {
     // Paid seller ads that wait for us (src/seller-ads.js reviewWord): clear while
     // none waits, pending while one waits to be read, due while one needs a
     // person now (a screen matched it, the card network warned about its
-    // payment, or its wait ends within a day). OPERATOR-ONLY, and only with the
+    // payment, its wait ends within a day, or a USDC refund waits for approval). OPERATOR-ONLY, and only with the
     // operator token: nobody outside learns that an ad waits or was matched.
     ...(full ? { sellerAdReview: { status: (() => { try { return sellerAds.reviewWord(); } catch { return "unknown"; } })() } } : {}),
     // An operator credential used as it was not before, in the last 24 hours

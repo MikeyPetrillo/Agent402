@@ -373,11 +373,29 @@ const DPA_PIN = { date: "2026-12-17", sha: "6e561285598ba951", subs: "6577577177
       const rows = AD_TERMS[variant], last = rows.at(-1);
       ok(last[0] === date && last[1] === termsHash(env) && rows.every((r, i) => i === 0 || r[0] > rows[i - 1][0]), `the seller ad terms (${variant}) are the text pinned to ${date} (a text change needs a later date and a new row; now ${termsHash(env)})`);
     }
+    // SELLER_ADS_USDC adds text to the advertising terms and to the /privacy item: both are pinned to its own date
+    // the same way, both pages print it, and the day the switch moves dates them; /terms, which says nothing of it, stays.
+    {
+      const { SELLER_AD_USDC_DATE, sellerAdsPrivacyItem: item } = await import("../src/seller-ads-copy.js");
+      const USDC = { ...READ, SELLER_ADS_USDC: "on" }, sha = (t) => createHash("sha256").update(t).digest("hex").slice(0, 16);
+      const USDC_ROWS = [["2026-12-24", "f1f04854c77329d4", "10e1ce031ec5630a"]], last = USDC_ROWS.at(-1), now = [termsHash(USDC), sha(item(USDC))];
+      ok(last[0] === SELLER_AD_USDC_DATE && last[1] === now[0] && last[2] === now[1] && now[0] !== termsHash(READ) && now[1] !== sha(item(READ)), `the texts on paying in USDC are pinned to ${SELLER_AD_USDC_DATE} (a text change needs a later date and a new row; now ${now.join(" ")})`);
+      const priv = "<p>last updated 2026-12-01.</p>Sellers who advertise their own service", other = "<p>last updated 2026-12-01.</p>";
+      const on = (h, env, today) => /last updated ([\d-]+)\./.exec(withSponsoredDate(h, { env, today }))[1];
+      D.__resetLegalSwitchDaysForTest();
+      ok(advertisingTermsDate(USDC, "2027-03-01") === SELLER_AD_USDC_DATE && on(priv, USDC, "2027-03-01") === SELLER_AD_USDC_DATE && on(priv, READ, "2027-03-01") === SELLER_ADS_TERMS_DATE && on(other, USDC, "2027-03-01") === SELLER_ADS_TERMS_DATE, "with no switch day on record the advertising terms and /privacy carry the day the USDC text was written; /terms does not");
+      await D.recordLegalSwitches({ SELLER_ADS: true, SELLER_ADS_REVIEW: true, SELLER_ADS_USDC: false }, { now: at("2027-01-18") });
+      await D.recordLegalSwitches({ SELLER_ADS: true, SELLER_ADS_REVIEW: true, SELLER_ADS_USDC: true }, { now: at("2027-02-10") });
+      ok(advertisingTermsDate(USDC, "2027-03-01") === "2027-02-10" && on(priv, USDC, "2027-03-01") === "2027-02-10" && on(other, USDC, "2027-03-01") === "2027-01-18", "SELLER_ADS_USDC turned on: those two are dated that day, and /terms is not");
+      await D.recordLegalSwitches({ SELLER_ADS: true, SELLER_ADS_REVIEW: true, SELLER_ADS_USDC: false }, { now: at("2027-02-20") });
+      ok(advertisingTermsDate(READ, "2027-03-01") === "2027-02-20" && on(priv, READ, "2027-03-01") === "2027-02-20", "turned off: the date says when");
+      D.__resetLegalSwitchDaysForTest();
+    }
     const today = new Date().toISOString().slice(0, 10);
     ok(advertisingTermsPage("https://x.test", READ).includes(`last updated ${advertisingTermsDate(READ, today)}.`) && advertisingTermsPage("https://x.test", AT_ONCE).includes(`last updated ${advertisingTermsDate(AT_ONCE, today)}.`), "the advertising terms page prints that date for the setting it is rendered for");
   }
   D.__resetLegalSwitchDaysForTest();
-  ok(/startLegalSwitchDays\(\{ X_REPLY_WATCH: xReplyWatchOn\(\), FORM_INBOX: formInboxDataServed\(\), SELLER_ADS: sellerAdsMode\(\) !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst\(\) \}\)/.test(serverSource()), "the server records each switch at boot");
+  ok(/startLegalSwitchDays\(\{ X_REPLY_WATCH: xReplyWatchOn\(\), FORM_INBOX: formInboxDataServed\(\), SELLER_ADS: sellerAdsMode\(\) !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst\(\), SELLER_ADS_USDC: sellerAdsUsdc\(\) \}\)/.test(serverSource()), "the server records each switch at boot");
   ok(/termsDate: \(\) => advertisingTermsDate\(\),/.test(serverSource()), "an ad's order keeps the date of the advertising terms it was made under");
 }
 console.log(`\n${pass} passed, ${fail} failed`);

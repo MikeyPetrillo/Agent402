@@ -228,7 +228,7 @@ export const FIELD_WORD_LEGEND = Object.freeze({
   }),
   sellerAdReview: Object.freeze({
     pending: "A paid seller ad waits for us to read it before it starts.",
-    due: "A paid seller ad that waits needs a person's decision now: a screen matched it, its payment drew a warning, or its wait is about to end.",
+    due: "A paid seller ad needs a person's decision now: a screen matched it, its payment drew a warning, its wait is about to end, or a refund in USDC waits for approval.",
   }),
   sellerEye: Object.freeze({
     attention: "A seller's listing here differs from the documents that seller published, on two checks of it in a row; we review it.",

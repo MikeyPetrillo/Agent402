@@ -1,6 +1,6 @@
 // The seller ads' routes (src/seller-ads.js): the order and private pages, the
 // JSON API the pages and an agent use, the ad's counted link, and the operator
-// view (list, approve, decline, pause, refund, end, the VAT check). Every
+// view (list, approve, decline, pause, refund, end, the approval of a USDC refund, the VAT check). Every
 // route answers the ordinary not-found while SELLER_ADS is off, but
 // the private page while any record is held (sellerAdTextsServed); the operator's stay, so an ad held by a switched-off server can still be ended.
 import express from "express";
@@ -9,8 +9,10 @@ import { NOT_CHARGED } from "./not-charged.js";
 import { jsSrc } from "./ledger-chrome.js";
 import { adShell } from "./sponsored-listing-copy.js";
 import { sponsoredAddressKey } from "./sponsored-listing.js";
-import { sellerAdsOrderPage, sellerAdManagePage, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT } from "./seller-ads-copy.js";
-import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsMax } from "./sponsored-switch.js";
+import { sellerAdsOrderPage, sellerAdManagePage, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE } from "./seller-ads-copy.js";
+import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsMax, sellerAdsUsdc } from "./sponsored-switch.js";
+import { saleLocationOf } from "./buyer-location.js";
+import { usdcRegionOf } from "./seller-ads-usdc.js";
 import { AD_ID_RE, startAnswer } from "./seller-ads.js";
 
 const COUNTRIES = SELLER_AD_COUNTRIES;
@@ -34,10 +36,11 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
 
   app.get(SELLER_ADS_PATH, sold, (_req, res) => htmlCache(res, 300, 900).send(sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries: COUNTRIES, max: sellerAdsMax() })));
   app.get(SELLER_AD_MANAGE_PATH, shown, (_req, res) => private_(res).type("html").send(sellerAdManagePage(baseUrl, { adShell, jsSrc })));
-  app.get("/api/seller-ads", sold, (_req, res) => {
+  app.get("/api/seller-ads", sold, (req, res) => {
     res.set("Cache-Control", "no-store").json({
-      priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
+      priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
       ...(sellerAdsReadFirst() ? { starts: { when: "once we have read the ad, normally within one business day of payment; its days count from then", refundedInFullIfNotReadWithinDays: SELLER_AD_REVIEW_MAX_DAYS, exception: SELLER_AD_SCREEN_WAIT } } : {}),
+      ...(sellerAdsUsdc() ? { usdc: { offeredFromHere: usdcRegionOf(saleLocationOf(req)) !== null, where: SELLER_AD_USDC_WHERE, refunds: SELLER_AD_USDC_REFUND_LINE } } : {}),
       order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", legalName: "registered business name", country: "US", email: "for the receipt", agree: true } },
       next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix.",
     });
@@ -60,8 +63,8 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
     private_(res);
     if (limited(req, res, checks)) return;
     try {
-      const r = await ads.checkout(...keyOf(req), sponsoredAddressKey(clientIp(req)));
-      if (r.url) return res.json({ url: r.url });
+      const r = await ads.checkout(...keyOf(req), sponsoredAddressKey(clientIp(req)), { location: saleLocationOf(req) });
+      if (r.url) return res.json({ url: r.url, ...(sellerAdsUsdc() ? { payWith: r.usdc ? ["card", "usdc"] : ["card"] } : {}) });
       res.status(r.retry ? 503 : 422).json({ error: `the ad did not pass every check. ${NOT_CHARGED}`, failures: r.failures });
     } catch (e) { refuse(res, e); }
   });
@@ -106,6 +109,9 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   // {"id", "breach": true}: the seller broke the terms: ended, nothing refunded. Any other end refunds. A waiting ad never ran, so this
   // keeps its price only when a screen matched it: its payment is held with a blocked-payment event; any other waiting ad is declined.
   app.post("/__operator/seller-ads/end", body, act(async (id, b) => { if (b.breach !== true) throw Object.assign(new Error('pass {"id", "breach": true} to end an ad with no refund; any other end is /__operator/seller-ads/refund'), { statusCode: 400 }); return ended(await ads.end(id, { breach: true })); }));
+  // {"id", "live"?: true}: the refund owed on an ad paid in USDC. Without `live` it answers what is owed, to whom, the wallet it
+  // goes back to and that wallet's screen, and sends nothing; with it, this request is the approval, and the refund is sent.
+  app.post("/__operator/seller-ads/refund-approve", body, act(async (id, b) => { const r = await ads.approveRefund(id, { live: b.live === true }); return { ...r, ...(r.live ? {} : { sent: false, next: 'add "live": true to approve and send' }) }; }));
   // {"id"}: the order's VAT number was read as valid in its authority's register.
   app.post("/__operator/seller-ads/vat-verified", body, act(async (id) => ({ vatVerifiedAt: (await ads.verifyVat(id)).vatVerifiedAt })));
 }
