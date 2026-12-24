@@ -131,6 +131,42 @@ seed("https://rival.example", "https://rival.example", ["url-to-markdown-fast"])
   ok((await lookup("zantoro.old-platform.example"))?.join() === OLD, "a query for the old host itself is still answered");
   ok(sellerEntry(OLD)?.origin === OLD, "and its own record is still read");
 
+  // A payTo search: the old host's rows name one address, its home's rows
+  // another, and another seller lists the first too.
+  {
+    const PAY = `0x${"a1".repeat(20)}`, NEW_PAY = `0x${"b2".repeat(20)}`, OTHER = "https://unrelated.example";
+    const priced = (to, over) => entry({ tools: [{ slug: "invoice-parse", method: "POST", route: "/api/invoice-parse", price: "$0.01", paid: true, payToByNetwork: { "eip155:8453": to } }], ...over });
+    const matches = async (q) => { await warmSellerLookup({ force: true }); return sellerLookupBlock(q, { baseUrl: "https://b.example" }); };
+    cache.clear(); cache.set(OLD, priced(PAY, { redirectedTo: HOME })); cache.set(HOME, priced(NEW_PAY)); cache.set(OTHER, priced(PAY));
+    const both = await matches(PAY);
+    const row = (block, o) => block.matches.find((m) => m.origin === o);
+    const named = (block) => block.matches.map((m) => m.origin).sort().join();
+    ok(named(both) === [OLD, OTHER].sort().join(), `a payTo search names the sellers that use the address (${named(both)})`);
+    ok(row(both, OLD)?.currentHome === HOME && row(both, OLD).verdict.endsWith("seller=zantoro.old-platform.example") && !("currentHome" in row(both, OTHER)), "a moved one with its current home, only there");
+    cache.delete(OTHER);
+    ok(named(await matches(PAY)) === OLD && row(await matches(PAY), OLD).currentHome === HOME, "alone, the same");
+    ok(named(await matches(NEW_PAY)) === HOME && !("currentHome" in row(await matches(NEW_PAY), HOME)), "CONTROL: the home's own address names the home");
+    ok(row(await matches("zantoro.old-platform.example"), OLD)?.currentHome === HOME, "the old host's own name is answered with it and its home");
+    cache.set(OTHER, priced(PAY)); cache.set(HOME, priced(PAY));
+    ok(named(await matches(PAY)) === [OLD, HOME, OTHER].sort().join() && (await matches(PAY)).matches.at(-1).origin === OLD, "a home that uses the address too is named before its old host");
+    // A homepage field folds a seller too: the address still names its user.
+    cache.clear(); cache.set(OLD, priced(PAY, { manifest: { name: "seller", homepage: HOME } })); cache.set(HOME, priced(NEW_PAY));
+    ok(computeAliasOrigins(cache).has(OLD) && (await matches(PAY)).host === "zantoro.old-platform.example" && named(await matches(PAY)) === OLD, "a seller folded by its homepage is the one its address names");
+    // Two moves: the last home is given.
+    const LAST = "https://last.zantoro.example";
+    cache.clear(); cache.set(OLD, priced(PAY, { redirectedTo: HOME })); cache.set(HOME, priced(NEW_PAY, { redirectedTo: LAST })); cache.set(LAST, priced(NEW_PAY)); cache.set(OTHER, priced(PAY));
+    ok(row(await matches(PAY), OLD)?.currentHome === LAST && row(await matches(PAY), OTHER), "a home that moved on is followed to the current one");
+  }
+
+  // Two empty hosts, each on www, that redirect to each other: neither folds.
+  {
+    const A = "https://www.loop-a.example", B = "https://www.loop-b.example";
+    cache.clear(); cache.set(A, entry({ redirectedTo: B })); cache.set(B, entry({ redirectedTo: A }));
+    ok(indexed().includes(A) && indexed().includes(B) && computeAliasOrigins(cache).size === 0, `two empty hosts that redirect to each other both stay listed (${indexed()})`);
+    cache.clear(); cache.set(A, entry({ redirectedTo: "https://loop-b.example" })); cache.set(B, entry({ redirectedTo: "https://loop-a.example/" }));
+    ok(computeAliasOrigins(cache).size === 0, "written without www too");
+  }
+
   // Nobody else's word folds a host.
   start({ manifest: { name: "seller", homepage: HOME } });
   ok(!computeAliasOrigins(cache).has(OLD), "a homepage field alone folds no host that has no tools");
