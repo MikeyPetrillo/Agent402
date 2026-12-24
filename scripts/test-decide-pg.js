@@ -107,6 +107,43 @@ await admin.query("DROP TABLE IF EXISTS decide_decision_steps, decide_decisions,
   await pool.end();
 }
 
+// ---- the boot load has a longer statement limit of its own, and nothing else does ----
+{
+  const pool = mk();
+  // Every read of the table now takes 2 s, past this pool's 1.5 s limit.
+  await admin.query("ALTER TABLE decide_tools RENAME TO decide_tools_kept");
+  await admin.query("CREATE VIEW decide_tools AS SELECT * FROM decide_tools_kept WHERE (SELECT true FROM pg_sleep(2))");
+  const store = new PgToolStore(pool);
+  const read = async (limits) => { const ids = []; let err = null; try { await store.load((row) => ids.push(row.id), limits); } catch (e) { err = e; } return { ids, err }; };
+  const plain = await read();
+  ok(/statement timeout/i.test(plain.err?.message || ""), "CONTROL: under the pool's limit the slow load is cut off");
+  const own = await read({ statementMs: 10_000, tries: 1, totalMs: 60_000 });
+  ok(!own.err && own.ids.length === 1200 && new Set(own.ids).size === 1200, `under its own limit the same load finishes, each row once (${own.err?.message || own.ids.length})`);
+  const limits = new Set();
+  const held = await Promise.all(Array.from({ length: 5 }, () => pool.connect()));
+  for (const c of held) { limits.add((await c.query("SHOW statement_timeout")).rows[0].statement_timeout); c.release(); }
+  ok(limits.size === 1 && limits.has("1500ms"), `every pool connection keeps the pool's limit afterwards (${[...limits].join()})`);
+  const cut = await read({ statementMs: 1_200, tries: 2, totalMs: 60_000 });
+  ok(/statement timeout/i.test(cut.err?.message || "") && cut.ids.length === 0, "the load's own limit is enforced, and its tries end");
+  await admin.query("DROP VIEW decide_tools");
+  await admin.query("ALTER TABLE decide_tools_kept RENAME TO decide_tools");
+
+  // boot() reads the index under those limits (stopped there, before it listens).
+  process.env.DECIDE_DATABASE_URL = URL_;
+  const { boot, state, BOOT_LOAD } = await import("../services/decide/server.js");
+  const load = PgToolStore.prototype.load;
+  let passed = null;
+  PgToolStore.prototype.load = async (_onRow, l) => { passed = l; throw new Error("stop here"); };
+  let stopped = null;
+  try { await boot(); } catch (e) { stopped = e; }
+  PgToolStore.prototype.load = load;
+  ok(stopped?.message === "stop here" && passed && passed === BOOT_LOAD, "the service boots with the load's own limits");
+  ok(BOOT_LOAD.statementMs > 15_000 && BOOT_LOAD.tries > 1 && BOOT_LOAD.totalMs <= 5 * 60_000, "longer than the pool's 15 s, tried again, and well inside the deploy's 15 minute wait");
+  ok((await state.pool.query("SHOW statement_timeout")).rows[0].statement_timeout === "15s", "the service's other statements stay at 15 s");
+  await state.pool.end();
+  await pool.end();
+}
+
 // ---- a stream that repeats an id syncs (Postgres refuses to upsert one row twice in a batch) ----
 {
   const pool = mk();

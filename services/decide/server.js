@@ -272,10 +272,17 @@ export function handler(req, res) {
   });
 }
 
+/** The boot load reads the whole table, a page at a time, and can meet a cold
+ *  or busy database: its pages alone get longer than the pool's statement
+ *  limit, and another try. The whole load ends well inside the 15 minutes the
+ *  deploy waits for the service (.github/workflows/deploy.yml). */
+export const BOOT_LOAD = Object.freeze({ statementMs: 60_000, tries: 3, totalMs: 240_000 });
+
 export async function boot() {
   if (DB_URL) {
     // A statement that runs long here holds a connection on a database the
-    // main app shares, so every statement is bounded.
+    // main app shares, so every statement is bounded
+    // (the boot load's pages by BOOT_LOAD).
     state.pool = new pg.Pool({ connectionString: DB_URL, max: 5, connectionTimeoutMillis: 20_000, statement_timeout: 15_000, ssl: decideDbSsl(DB_URL) });
     await migrate(state.pool);
     state.store = new PgToolStore(state.pool);
@@ -296,7 +303,7 @@ export async function boot() {
     setTimeout(prune, 60_000).unref();
     setInterval(prune, 24 * 3_600_000).unref();
   }
-  state.loadedRows = await loadIndex({ index: state.index, store: state.store });
+  state.loadedRows = await loadIndex({ index: state.index, store: state.store, limits: BOOT_LOAD });
   console.log(`[decide] loaded ${state.loadedRows} rows, ${state.index.vectors.count} vectors`);
   http.createServer(handler).listen(PORT, () => console.log(`[decide] listening on ${PORT}`));
   setTimeout(runSync, 15_000).unref();
