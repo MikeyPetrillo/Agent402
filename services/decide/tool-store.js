@@ -8,9 +8,10 @@ const PAGE_SQL = "SELECT id, row, embedding, embedded_hash, content_hash FROM de
 const PAGE_ROWS = 5000;
 
 /** Worth another try: a statement the server cut off, a connection it dropped
- *  or refused, or a failure of the connection itself (no SQLSTATE). An error in
- *  the statement or the data is the same on every try. */
-const passing = (e) => !/^[0-9A-Z]{5}$/.test(String(e?.code || "")) || /^(08|53|57)/.test(e.code);
+ *  or refused, or a failure of the connection itself (no SQLSTATE; every
+ *  SQLSTATE class has a digit, a socket's own code such as EPIPE has none). An
+ *  error in the statement or the data is the same on every try. */
+const passing = (e) => !/^(?=.*\d)[0-9A-Z]{5}$/.test(String(e?.code || "")) || /^(08|53|57)/.test(e.code);
 
 export class PgToolStore {
   constructor(pool) { this.pool = pool; }

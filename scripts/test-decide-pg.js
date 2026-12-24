@@ -191,6 +191,68 @@ await admin.query("DROP TABLE IF EXISTS decide_decision_steps, decide_decisions,
   ok(slow.up && !slow.early && slow.ms < bound && /loaded 1200 rows/.test(slow.out), `a slow load that finishes in time listens, and only then (${slow.ms} ms of ${bound})`);
 }
 
+// ---- a database that drops connections while the service sets it up ----
+{
+  const { spawn } = await import("node:child_process");
+  const net = await import("node:net");
+  const { fileURLToPath } = await import("node:url");
+  const target = new URL(URL_);
+  // Between the service and the database: `cut(n, chunk)` true ends connection n;
+  // "answer" passes the chunk on and drops the database's answer to it.
+  const proxied = async (cut) => {
+    let n = 0;
+    const open = new Set();
+    const server = net.createServer((a) => {
+      const id = ++n;
+      const b = net.connect(Number(target.port || 5432), target.hostname);
+      for (const s of [a, b]) { open.add(s); s.on("error", () => {}); s.on("close", () => { open.delete(s); a.destroy(); b.destroy(); }); }
+      let mute = false;
+      a.on("data", (d) => {
+        const c = cut(id, d.toString("latin1"));
+        if (c === "answer") { mute = true; b.write(d); } else if (c) { a.destroy(); b.destroy(); } else b.write(d);
+      });
+      b.on("data", (d) => { if (mute) a.destroy(); else a.write(d); });
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const url = new URL(URL_); url.hostname = "127.0.0.1"; url.port = String(server.address().port);
+    return { url: url.href, seen: () => n, close: () => { server.close(); for (const s of open) s.destroy(); } };
+  };
+  const path = fileURLToPath(new URL("../services/decide/server.js", import.meta.url));
+  const bootOver = async (url) => {
+    const code = `const { boot } = await import(${JSON.stringify(path)}); boot({ endAt: Date.now() + 15000 }).then(() => { console.log("LISTENING"); process.exit(0); }, (e) => { console.error("boot failed:", e.code || "", e.message); process.exit(1); });`;
+    const t0 = Date.now();
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, PORT: "0", DECIDE_DATABASE_URL: url, DECIDE_SOURCE_URL: "", DECIDE_INTERNAL_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+    const exit = await new Promise((r) => child.once("exit", r));
+    return { exit, out, ms: Date.now() - t0 };
+  };
+  const first = await proxied((id) => id <= 2);
+  const r1 = await bootOver(first.url); first.close();
+  ok(r1.exit === 0 && /LISTENING/.test(r1.out), `connections dropped at the start are tried again and the service listens (exit ${r1.exit}, ${first.seen()} connections)`);
+  const down = await bootOver("postgres://decide@127.0.0.1:1/none");
+  ok(down.exit === 1 && down.ms < 20_000 && /ECONNREFUSED/.test(down.out), `a database that stays unreachable ends the boot inside its bound, with why (${down.ms} ms)`);
+  const missing = new URL(URL_); missing.pathname = "/decide_no_such_database";
+  const wrong = await bootOver(missing.href);
+  ok(wrong.exit === 1 && !/database setup failed/.test(wrong.out) && /3D000/.test(wrong.out), "an answer from the database that is not a connection failure is not tried again");
+
+  // Cut in the middle of a migration, and at its commit: each is applied once.
+  const { whileConnecting } = await import("../services/decide/migrations.js");
+  for (const [at, how, word] of [["INSERT INTO decide_migrations", true, "before its record"], ["COMMIT", "answer", "after its commit, before the answer,"]]) {
+    await admin.query("DROP SCHEMA IF EXISTS decide_retry CASCADE"); await admin.query("CREATE SCHEMA decide_retry");
+    let cuts = 0;
+    const p = await proxied((_id, text) => (text.includes(at) && cuts < 2 && ++cuts > 0 ? how : false));
+    const pool = new pg.Pool({ connectionString: p.url, max: 5, statement_timeout: 15_000, options: "-c search_path=decide_retry" });
+    pool.on("error", () => {});
+    let err = null;
+    try { await whileConnecting(() => migrate(pool), Date.now() + 15_000); } catch (e) { err = e; }
+    const { rows } = await admin.query("SELECT id FROM decide_retry.decide_migrations ORDER BY id");
+    ok(!err && cuts === 2 && rows.length === MIGRATIONS.length, `a migration cut off ${word} is applied and recorded once (${err?.message || `${rows.length} of ${MIGRATIONS.length}`})`);
+    await pool.end(); p.close();
+  }
+  await admin.query("DROP SCHEMA decide_retry CASCADE");
+}
+
 // ---- a stream that repeats an id syncs (Postgres refuses to upsert one row twice in a batch) ----
 {
   const pool = mk();

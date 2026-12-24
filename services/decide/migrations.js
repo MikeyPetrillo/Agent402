@@ -113,34 +113,76 @@ export const MIGRATIONS = [
 // migrate at boot: a session advisory lock makes them take turns.
 const MIGRATE_LOCK = 402020;
 
-export async function migrate(pool) {
-  const lock = await pool.connect();
+// Longer than the pool's statement limit, so the server's own answer comes
+// first; it ends the wait on a server that has gone silent.
+const SETUP_QUERY_MS = 20_000;
+
+/** One client for `fn`, each query bounded. A client whose work failed is
+ *  closed, not reused: its transaction and its advisory lock end with it. */
+async function withClient(pool, fn) {
+  const c = await pool.connect();
+  const onError = () => {}; // a dropped connection rejects the query in progress
+  c.on?.("error", onError);
+  let failed = true;
   try {
-    await lock.query("SELECT pg_advisory_lock($1)", [MIGRATE_LOCK]);
-    await migrateLocked(pool);
+    const out = await fn((text, values) => c.query({ text, values, query_timeout: SETUP_QUERY_MS }));
+    failed = false;
+    return out;
   } finally {
-    await lock.query("SELECT pg_advisory_unlock($1)", [MIGRATE_LOCK]).catch(() => {});
-    lock.release();
+    c.off?.("error", onError);
+    c.release(failed);
   }
 }
 
+/** Apply what is not applied yet. Safe to run again after any failure: each
+ *  migration and its record commit together or not at all. */
+export async function migrate(pool) {
+  await withClient(pool, async (lock) => {
+    await lock("SELECT pg_advisory_lock($1)", [MIGRATE_LOCK]);
+    await migrateLocked(pool);
+    await lock("SELECT pg_advisory_unlock($1)", [MIGRATE_LOCK]);
+  });
+}
+
 async function migrateLocked(pool) {
-  await pool.query("CREATE TABLE IF NOT EXISTS decide_migrations (id INT PRIMARY KEY, name TEXT, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
-  const { rows } = await pool.query("SELECT id FROM decide_migrations");
-  const done = new Set(rows.map((r) => r.id));
+  const done = await withClient(pool, async (q) => {
+    await q("CREATE TABLE IF NOT EXISTS decide_migrations (id INT PRIMARY KEY, name TEXT, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+    return new Set((await q("SELECT id FROM decide_migrations")).rows.map((r) => r.id));
+  });
   for (const m of MIGRATIONS) {
     if (done.has(m.id)) continue;
-    const c = await pool.connect();
-    try {
-      await c.query("BEGIN");
-      await c.query(m.sql);
-      await c.query("INSERT INTO decide_migrations (id, name) VALUES ($1, $2)", [m.id, m.name]);
-      await c.query("COMMIT");
-    } catch (e) {
-      await c.query("ROLLBACK").catch(() => {});
-      throw e;
-    } finally {
-      c.release();
+    await withClient(pool, async (q) => {
+      await q("BEGIN");
+      await q(m.sql);
+      await q("INSERT INTO decide_migrations (id, name) VALUES ($1, $2)", [m.id, m.name]);
+      await q("COMMIT");
+    });
+  }
+}
+
+// A socket's or resolver's own codes, and what pg says without one.
+const CONNECTION_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH", "EHOSTDOWN", "ENETUNREACH", "ENETDOWN", "EAI_AGAIN", "ENOTFOUND"]);
+const CONNECTION_WORDS = /^(Connection terminated|timeout (expired|exceeded when trying to connect)|Query read timeout|Client has encountered a connection error)/;
+/** Did the connection fail, or the wait run out, rather than the statement or
+ *  the credentials? SQLSTATE class 08 (connection), 57P (the server stopping or
+ *  starting), 53300 (no connection free), 57014 (a statement cut off). */
+export function connectionFailure(e) {
+  const code = String(e?.code || "");
+  return code ? CONNECTION_CODES.has(code) || /^(08|57P)/.test(code) || code === "53300" || code === "57014" : CONNECTION_WORDS.test(String(e?.message || ""));
+}
+
+const CUT_OFF_TRIES = 3; // a statement that keeps running out its limit
+/** Run a repeatable setup step, again after a connection failure, while the
+ *  next try can start before `endAt`. Any other error is thrown at once. */
+export async function whileConnecting(step, endAt) {
+  let cutOff = 0;
+  for (let n = 1; ; n++) {
+    try { return await step(); }
+    catch (e) {
+      const wait = Math.min(n * 1_000, 5_000);
+      if (!connectionFailure(e) || (e.code === "57014" && ++cutOff >= CUT_OFF_TRIES) || Date.now() + wait >= endAt) throw e;
+      console.warn(`[decide] database setup failed (try ${n}): ${String(e?.message || e.code || e).slice(0, 120)}`);
+      await new Promise((r) => setTimeout(r, wait));
     }
   }
 }

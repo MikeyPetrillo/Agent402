@@ -20,7 +20,7 @@ import { pathToFileURL } from "node:url";
 import { ToolIndex } from "./tool-index.js";
 import { withSellerProvidedNote } from "../../src/listing-text.js";
 import { PgToolStore, MemoryToolStore } from "./tool-store.js";
-import { migrate } from "./migrations.js";
+import { migrate, whileConnecting } from "./migrations.js";
 import { syncIndex, loadIndex } from "./sync.js";
 import { embedTexts, embedBudgetStatus, EMBED_MODEL } from "./embed.js";
 import { companyOfModel } from "../../src/provider-regions.js";
@@ -303,7 +303,10 @@ async function bootSteps(endAt, at) {
     // main app shares, so every statement is bounded
     // (the boot load's pages by BOOT_LOAD).
     state.pool = new pg.Pool({ connectionString: DB_URL, max: 5, connectionTimeoutMillis: 20_000, statement_timeout: 15_000, ssl: decideDbSsl(DB_URL) });
-    await migrate(state.pool);
+    // An idle connection the database drops is replaced on the next use.
+    state.pool.on("error", (e) => console.warn("[decide] database connection lost:", String(e?.message || e).slice(0, 120)));
+    // A database restarting or not reachable yet is tried again, inside endAt.
+    await whileConnecting(() => migrate(state.pool), endAt);
     state.store = new PgToolStore(state.pool);
     state.decisions = new PgDecisionStore(state.pool);
   } else {
@@ -311,7 +314,7 @@ async function bootSteps(endAt, at) {
     console.warn("[decide] no database configured: index lives in memory only");
   }
   if (state.pool) {
-    const { rows } = await state.pool.query("SELECT tool_id, successes, failures, fb_successes, fb_failures, latency_p95_ms, last_success_at FROM decide_tool_reliability");
+    const { rows } = await whileConnecting(() => state.pool.query({ text: "SELECT tool_id, successes, failures, fb_successes, fb_failures, latency_p95_ms, last_success_at FROM decide_tool_reliability", query_timeout: 20_000 }), endAt);
     state.reliability.load(rows);
     setInterval(() => {
       const dirty = state.reliability.takeDirty();
