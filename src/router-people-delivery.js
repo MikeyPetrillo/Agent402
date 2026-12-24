@@ -270,7 +270,9 @@ const PERSON_KEY_RE = /(?:(?:first|last|full|given|family|contact|person|sur)[ _
 // is kept, never what is read.
 const KEY_MARKS = new Int32Array(4096), KEY_MARK_READ = 24;
 let keyWalks = 0;
-const keyMemo = () => ({ kept: null, walk: (keyWalks = (keyWalks + 8) | 0) });
+// `titled`: whether the walk met a key that may be a job title's (AD_TITLE_RE finds no other), whatever parts its letters.
+const TITLED_KEY_RE = /t[ _-]*i[ _-]*t[ _-]*l[ _-]*e|p[ _-]*o[ _-]*s[ _-]*i[ _-]*t[ _-]*i[ _-]*o[ _-]*n|r[ _-]*o[ _-]*l[ _-]*e|j[ _-]*o[ _-]*b[ _-]*n[ _-]*a[ _-]*m[ _-]*e/i;
+const keyMemo = () => ({ kept: null, titled: false, walk: (keyWalks = (keyWalks + 8) | 0) });
 function keyMet(key, asked) {
   const n = key.length;
   let h = Math.imul(n ^ asked, 0x9e3779b1);
@@ -298,6 +300,7 @@ function keyText(memo, key) {
   let e = memo.kept === null ? undefined : memo.kept.get(key);
   if (e !== undefined && e.text !== undefined) return e.text;
   const t = `"${normKey(key).replace(/["\\]/g, " ")}":`;
+  if (!memo.titled) memo.titled = TITLED_KEY_RE.test(t);
   if (e === undefined) e = keyEntry(memo, key, 0);
   if (e != null) e.text = t;
   return t;
@@ -1585,8 +1588,11 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
   // the value being read is the whole of its field.
   let within = null, columns = null, column = null, wholeField = true, fieldKind = -1;
   // Whether the value being read is an advert's employer, place or posting field (read once a value).
+  // An answer whose keys the text walk has met, none of them like a job title's, holds no advert's record.
+  const titles = keys === null || keys.titled;
   const ofAdvert = () => {
     if (columns !== null) { const kind = columns.ad && column !== null ? advertKey(memo ??= keyMemo(), column) & AD_KIND : 0; return kind === 3 ? columns.org : kind === 1 || kind === 2; }
+    if (!titles) return false;
     if (fieldKind < 0) fieldKind = advertField(keyOf, within, budget, memo ??= keyMemo());
     return fieldKind === 2 || (fieldKind > 0 && wholeField);
   };
@@ -1631,25 +1637,25 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
     if (raw.length > 80 || raw.length < 2 || startsUncased(raw)) return false;
     if (deskStart(raw) && deskValue(raw)) return false;
     const core = titleCased(raw);
-    if ((PERSON_NAME_RE.test(core) || LAST_FIRST_RE.test(core) || NAME_WORD_RE.test(core)) && singleWords && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core) && ofAdvert()) {
+    const full = PERSON_NAME_RE.test(core), flipped = !full && LAST_FIRST_RE.test(core);
+    if (!full && !flipped && !(singleWords && NAME_WORD_RE.test(core))) return false;
+    if (COMPANY_WORD_RE.test(core) || JOB_VALUE_RE.test(core)) return false;
+    if (singleWords && ofAdvert()) {
       const words = core.split(/,? /).filter((w) => !w.endsWith("."));
       if (words.length < 2) return false;
       names.push({ at, group, src, words, sent: sent(), org: true }); if (names.length > LEAD_WINDOW) names.shift();
       return true;
     }
-    if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { setName({ at, group, src, words: core.split(" ").filter((w) => !w.endsWith(".")), sent: sent() }); return true; }
-    if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { setName({ at, group, src, words: [f, l], sent: sent() }); return true; } }
+    if (full) { setName({ at, group, src, words: core.split(" ").filter((w) => !w.endsWith(".")), sent: sent() }); return true; }
+    if (flipped) { const [l, f] = core.split(", "); setName({ at, group, src, words: [f, l], sent: sent() }); return true; }
     // A first and a last name in columns of their own: joined when they are
     // at most two atoms apart or in one container (a middle-name column or
     // blank cells between them), the first of the container's words kept.
-    if (singleWords && NAME_WORD_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) {
-      const w = { at, group, w: core, src, sent: sent() };
-      const joined = word && (at - word.at <= 2 || word.group === group);
-      if (joined) setName({ at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent });
-      if (!word || word.group !== group || !joined) word = w;
-      return joined;
-    }
-    return false;
+    const w = { at, group, w: core, src, sent: sent() };
+    const joined = word && (at - word.at <= 2 || word.group === group);
+    if (joined) setName({ at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent });
+    if (!word || word.group !== group || !joined) word = w;
+    return joined;
   };
   // What each key is and whether it names a person (keyKind, namesPerson), kept for this scan: the scan's own
   // (`keys`), or made when first asked.

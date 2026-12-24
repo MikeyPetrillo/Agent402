@@ -896,6 +896,9 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
     ...Object.fromEntries([[false, 0], ["N/A", "n/a"], [[], {}], ["-", "unknown"], [" ", "TBD"], [[null], { min: null }]].map(([a, b]) => [`marks that say nothing (${JSON.stringify([a, b])})`, { ...AD, company: "Jane Doe", apply_url: a, posted_at: b }])),
     "one mark and empty ones": { ...without(AD, "apply_url"), company: "Jane Doe", salary: 0, jobId: false },
   })) ok(scanPersonData(b)?.pattern === "person_role_row", `with no advert around it, a person under a company key is withheld (${k})`);
+  // A title's key is found however it is written.
+  for (const k of ["job title", "job-title", "TITLE", "Posi_tion", "ti\u200btle", "job_name"]) ok(scanPersonData({ ...without(AD, "title"), [k]: "Sales Manager" }) === null, `an advert's title key in any spelling (${JSON.stringify(k)})`);
+  ok(scanPersonData({ ...without(AD, "title"), headline: "Sales Manager" })?.pattern === "person_role_row", "a record with no title's key is no advert");
   // A name under an advert's title, role, department or category is a post's only beside an employer.
   for (const k of ["title", "role", "department", "category"]) for (const [j, b] of Object.entries({ "a number and pay": { jobId: "7", salary: "90000" }, "no employer": { apply_url: AD.apply_url, posted_at: AD.posted_at }, "an empty employer": { apply_url: AD.apply_url, posted_at: AD.posted_at, company: "N/A" } }))
     ok(scanPersonData({ position: "CEO", [k]: "Jane Doe", phone: PH, ...b })?.pattern === "person_role_row", `a person under ${k} is withheld (${j})`);
