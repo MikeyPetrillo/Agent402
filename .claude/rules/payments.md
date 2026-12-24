@@ -1227,7 +1227,8 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   amount, to whom and `since`, we are mailed at once and each day, `sellerAdReview` reads due, and only
   `POST /__operator/seller-ads/refund-approve {"id", "live": true}` sends it (`approveRefund`; without `live` it shows what
   is owed). We name 2 business days for sending the refund of an ad declined or not read in time (the order page, the terms, its mail, the private page, with
-  `SELLER_AD_SEND_EXCEPT` beside it each time) and the terms name 5 for an ad we ended; when the money arrives is never promised: `refundSendBy` is that moment, on the
+  `SELLER_AD_SEND_EXCEPT` beside it each time) and the terms name 5 for an ad we ended; when the money arrives is never promised: `refundSendBy` is that moment, in business days
+  (`src/business-days.js`: Monday to Friday less the US federal holidays, the one count for the page, the mails and the list), from the end of an unread ad's wait however late the job ran, on the
   row as `sendBy` and first in the daily note, which gives the approval request and is marked OVERDUE once it has passed; one server takes each note
   (`noting`), and a refund the processor refused or sent back is told by the next pass. A refund
   that Stripe shows succeeded leaves its seller one mail (`refunded`, kept as `owedMail` on the refund's own row, so the mail of a decline

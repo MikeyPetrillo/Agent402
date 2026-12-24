@@ -268,6 +268,28 @@ const offers = (p) => p.allowed_payment_method_types.join();
     const before = w.notes.filter((n) => n.kind === "owed");
     ok(before.length === 7 && before.every((n) => n.subject.endsWith(`, send by 2027-01-13: ${a.id}`) && n.text.startsWith(`Due by 2027-01-13 12:00 UTC: send the refund of ${(FIVE / 100).toFixed(2)} USD.\n\nTo approve and send it: POST https://agent402.test/__operator/seller-ads/refund-approve with {"id": "${a.id}", "live": true}, with your operator token.`)), `we are told at once and each day before it, with the day in the subject (${before.length})`);
     await days(w, 2); ok(w.notes.at(-1).subject === `OVERDUE: seller ad refund due 2027-01-13: ${a.id}` && w.notes.at(-1).text.startsWith(`OVERDUE. We told the seller this refund would be sent by 2027-01-13 12:00 UTC, and it is not: ${(FIVE / 100).toFixed(2)} USD.`) && (await w.ads.report()).refundsOwed[0].overdue === true && w.sends() === 0, "past it, the note and the list say so, and still nothing is sent by itself"); }
+  // A running card ad refunded in full in the dashboard, and that refund failing later.
+  { const w = rig(), a = await cardPaid(w); await w.ads.approve(a.id); const h = w.hand(a.pi); await w.refunded(a.pi); const was = await w.get(a.id);
+    ok(was.status === "ended" && was.reason === "refunded_in_full" && was.refunds[0].state === "done" && !("refundsOwed" in (await w.ads.report())), "a running card ad refunded in the dashboard ends, and owes nothing");
+    await w.fail(h); await w.ads.tick(); ok((await w.ads.report()).refundsOwed?.[0]?.amount === PRICE / 100 && w.sends() === 0 && await res(w, a.id) === "sent", "that refund fails later: it is owed again, and an approval sends it"); }
+  // The time for an ad nobody read runs from the end of its wait, however late the minute job comes.
+  { const w = rig(), a = await cardPaid(w), end_ = Date.parse((await w.get(a.id)).reviewBy); w.t = end_ + 2 * DAY; await w.ads.tick(); const r = (await w.ads.report()).refundsOwed[0];
+    ok(r.since === new Date(end_).toISOString() && r.sendBy === C.refundSendBy({ why: "not_read", at: end_ && new Date(end_).toISOString() }) && w.mails.at(-1).text.includes(`within 2 business days of ${new Date(end_).toISOString().slice(0, 10)}`), "a server away for two days does not move the date we named");
+    const v = rig(), b = await cardPaid(v); await v.ads.approve(b.id); await v.ads.setPaused(b.id, true); const from = v.t; v.t += 9 * DAY; await v.ads.tick(); ok((await v.ads.report()).refundsOwed[0].since === new Date(from + 7 * DAY).toISOString(), "nor does it for an ad paused past its limit"); }
+  // A second payment for an ad whose own payment is disputed.
+  { const w = rig(), a = await cardPaid(w); await w.ads.approve(a.id);
+    w.sessions.set("cs_two", { ...structuredClone(w.sessions.get(a.sid)), id: "cs_two", payment_intent: "pi_two" }); w.charges.set("pi_two", { ...structuredClone(w.charges.get(a.pi)), amount_refunded: 0 }); await w.event("completed", "cs_two");
+    await w.ads.paymentReversed(a.pi, "charge.dispute.created", { disputeId: "dp_two" });
+    ok((await w.get(a.id)).pausedBy === "dispute" && await res(w, a.id) === "sent" && w.refunds[0].payment_intent === "pi_two" && w.sends() === 1, "its refund can be approved, and nothing is sent on the disputed one"); }
+  // One count of business days for the page, the mails and the list: a holiday is none.
+  { const at = (iso) => C.refundSendBy({ why: "declined", at: iso });
+    ok(at("2026-12-24T15:00:00Z") === "2026-12-29T15:00:00.000Z" && at("2026-12-31T15:00:00Z") === "2027-01-05T15:00:00.000Z" && at("2027-07-02T15:00:00Z") === "2027-07-07T15:00:00.000Z" && at("2027-06-17T15:00:00Z") === "2027-06-21T15:00:00.000Z" && C.refundSendBy({ why: "ended_by_us", at: "2027-11-22T15:00:00Z" }) === "2027-11-30T15:00:00.000Z", "Christmas, New Year's Day, a July 4 kept on a Monday and Thanksgiving are no business days; a holiday on a Saturday moves nothing");
+    const w = rig(); w.t = Date.parse("2026-12-24T15:00:00Z"); const a = await ways.declined(w), said = async () => (await w.ads.status(a.id, a.token)).refunds[0].state;
+    w.t = Date.parse("2026-12-29T14:00:00Z"); await w.ads.tick(); const r = (await w.ads.report()).refundsOwed[0];
+    ok(!/later than/.test(await said()) && r.overdue === false && r.sendBy === "2026-12-29T15:00:00.000Z" && !/OVERDUE/.test(w.notes.at(-1).subject + w.notes.at(-1).text), "declined on December 24: on the 29th neither the page, the list nor the mail says that we are late");
+    w.t += 2 * HOUR; ok(/later than the time we named/.test(await said()) && (await w.ads.report()).refundsOwed[0].overdue === true, "and two hours on, page and list say so together");
+    const { BUSINESS_DAYS_LINE } = await import("../src/business-days.js"), terms = C.sellerAdTerms("https://agent402.test", { ...process.env, SELLER_ADS: "on" });
+    ok(terms.split(BUSINESS_DAYS_LINE).length === 2 && /within 5 business days; your bank may take longer to show it\. That time does not apply while the payment is disputed/.test(terms), "the terms say what a business day is, and what neither time covers"); }
   // One note a day, whichever servers run, kept through a mail outage, and none once it is sent.
   { let down = false; const said = []; const w = rig({}, { mail: async (kind, ad, extra) => { if (down) return false; await new Promise((r) => setImmediate(r)); const m = C.sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (kind === "owed") said.push(m); return true; } });
     const a = await ways.declined(w), all = [w.ads, w.make(), w.make()], pass = () => Promise.all(all.map((s) => s.tick()));

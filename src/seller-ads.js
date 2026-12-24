@@ -595,7 +595,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     await refresh();
     const ad = need(cache.ads, id), open = unsettled(ad), out = [];
     if (!open.length) throw err(409, "no refund of that ad waits for approval");
-    if (ad.disputedAt || disputed(ad)) throw err(409, "that ad's payment is disputed; nothing is sent beside a dispute");
+    // Another payment for the ad than the disputed one is its own: a refund of it can be approved.
+    const held = (r) => Boolean(r.disputedAt) || ((ad.disputedAt || disputed(ad)) && r.pi === ad.pi);
+    if ((ad.disputedAt || disputed(ad)) && open.every(held)) throw err(409, "that ad's payment is disputed; nothing is sent beside a dispute");
     if (live && approving.has(id)) throw err(409, "that refund is being sent now");
     if (live) approving.add(id);
     try {
@@ -606,7 +608,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         const { p, row } = await owedOf(ad, r), say = (result, extra = {}) => out.push({ ...row, result, ...extra });
         if (r.state !== "approval") { say(r.state === "done" ? (r.byHand ? "already_refunded" : "sent") : r.state, r.refundId ? { refundId: r.refundId } : {}); continue; }
         if (!live) { say("owed"); continue; }
-        if (r.disputedAt) { say("disputed"); continue; }
+        if (held(r)) { say("disputed"); continue; }
         if (r.bankUnread) { say("bank_amount_unread", { error: "a dispute on this payment closed and the amount the bank returned could not be read; open the payment in the processor's dashboard and refund the rest there" }); continue; }
         // The charge shows more refunded than its list does: one is being made elsewhere, and nothing is added to it.
         const made = (list || []).filter((x) => x?.metadata?.seller_ad_refund === tag);
@@ -862,32 +864,33 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     let byHand = false, list = null;
     if (type === "charge.refunded" && typeof pi === "string" && pi) {
       byHand = Object.values(cache.ads).some((a) => rowsAt(a, pi).length);
-      if (byHand || ad?.paidWith === "usdc") ({ list } = await reconcile(pi));
+      if (byHand || ad) ({ list } = await reconcile(pi));
     }
     const dispute = type === "charge.dispute.created", owedOn = dispute && await rowsDisputed(pi, reversal?.disputeId);
     if (!ad) return byHand || owedOn;
     if (!dispute && reversal?.fullyRefunded !== true) return byHand; // a part refund ends nothing
-    // The event of a USDC payment may be an old one: the ad ends only if its refunds stand now.
-    const usdc = !dispute && ad.paidWith === "usdc";
-    if (usdc && centsOf(byHandOf({}, list)) < ad.paidCents) return true;
+    // The event may be an old one: the ad ends only if its refunds stand now.
+    if (!dispute && centsOf(byHandOf({}, list)) < ad.paidCents) {
+      // One that failed since is in the list; without one, the list does not show the refund yet: the event is asked for again.
+      if (["active", "paused", "waiting"].includes(ad.status) && !list.some((x) => GONE.has(x?.status))) throw err(503, "the payment's refunds do not show what its charge says was refunded; asked for again");
+      return true;
+    }
     await update((ads) => {
       const a = need(ads, ad.id), t = now();
       if (a.status !== "active" && a.status !== "paused" && a.status !== "waiting") return SKIP_UPDATE;
-      if (usdc) {
-        // Its refund is kept with the ad, so that one the processor later fails is owed again.
+      if (!dispute) {
+        // Its refund is kept with the ad, so that one the processor later fails is owed again. Nothing is sent beside it.
         if (a.status === "waiting") drop(a, t, "refunded_in_full", { refund: true }); else close(a, t, { reason: "refunded_in_full", refund: { cents: a.paidCents } });
         settle(a, a.refunds.at(-1), list, t); return a;
       }
       // Stripe can send a dispute's close before its start: one already decided pauses nothing.
-      if (dispute && reversal?.disputeId && (a.closedDisputes || []).includes(reversal.disputeId)) return SKIP_UPDATE;
-      // A waiting ad whose payment came back in full outside this module does not start, and we send nothing beside it.
-      if (a.status === "waiting" && !dispute) return drop(a, t, "refunded_in_full");
+      if (reversal?.disputeId && (a.closedDisputes || []).includes(reversal.disputeId)) return SKIP_UPDATE;
       // One whose payment is disputed is held: off the board, not started, its wait stopped, and nothing is sent
       // beside the dispute. The bank's decision moves it (disputeClosed), never the clock.
       if (a.status === "waiting") { if (a.disputedAt) return SKIP_UPDATE; a.disputedAt = iso(t); a.waitLeftMs = Math.max(0, waitEnds(a) - t) || 0; return a; }
       // A pause of ours (the operator's, the switch's) stands under the dispute's and comes back if it is won.
-      if (dispute && a.status === "paused") { if (a.pausedBy !== "dispute") { a.pausedBefore = a.pausedBy; a.pausedBy = "dispute"; } return a; }
-      return dispute ? pauseOn(a, t, "dispute") : close(a, t, { reason: "refunded_in_full" });
+      if (a.status === "paused") { if (a.pausedBy !== "dispute") { a.pausedBefore = a.pausedBy; a.pausedBy = "dispute"; } return a; }
+      return pauseOn(a, t, "dispute");
     });
     const waited = ad.status === "waiting";
     log(`[seller-ads] ${ad.id}: its payment was ${dispute ? `disputed; the ad ${waited ? "is held, not started" : "is paused"}` : `refunded in full; the ad ${waited ? "does not start" : "is ended"}`}`);
@@ -987,13 +990,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (a.status === "active" && ms(a.endsAt) <= t) { close(a, t, { reason: "finished" }); a.endedAt = a.endsAt; }
         else if (a.status === "active" && off) pauseOn(a, t, "switch");
         else if (a.status === "paused" && a.pausedBy === "switch" && !off) resumeOn(a, t);
-        else if (a.status === "paused" && a.pausedBy !== "dispute" && t - ms(a.pausedAt) >= SELLER_AD_PAUSE_MAX_DAYS * DAY_MS) { const refund = unusedRefund(a, t); close(a, t, { reason: "ended_by_us", refund }); out.push(["ended", a, { refund, breach: false }]); }
+        else if (a.status === "paused" && a.pausedBy !== "dispute" && t - ms(a.pausedAt) >= SELLER_AD_PAUSE_MAX_DAYS * DAY_MS) { const refund = unusedRefund(a, t); close(a, ms(a.pausedAt) + SELLER_AD_PAUSE_MAX_DAYS * DAY_MS, { reason: "ended_by_us", refund }); out.push(["ended", a, { refund, breach: false }]); }
         // Not read inside the time its receipt named: it does not start, and its whole price is owed back.
         // One a list matched waits for a person instead: nothing is returned on a match without one. It
         // leaves the board, so its place is sold again, and its seller is told the check goes on.
         // One whose payment is disputed is not judged by the clock at all.
         else if (a.status === "waiting" && !a.disputedAt && !(t < waitEnds(a))) {
-          if (!matched(a)) owe(drop(a, t, "not_read", { refund: true }), t, "refused", { why: "not_read" }, { sending: false });
+          // Its end is when its wait ended, however late this job ran: the time we name for its refund counts from there.
+          if (!matched(a)) owe(drop(a, waitEnds(a), "not_read", { refund: true }), t, "refused", { why: "not_read" }, { sending: false });
           else if (!a.heldAt) { a.heldAt = iso(t); owe(a, t, "checking", null, { sending: false }); }
         }
         if (a.status === "draft" && a.checkoutUntil && !(ms(a.checkoutUntil) > t)) endCheckout(a);
