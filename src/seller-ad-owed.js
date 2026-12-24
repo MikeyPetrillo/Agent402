@@ -114,8 +114,8 @@ export function recordReturned(a, pi, total, t) {
   delete b.asked;
 }
 /**
- * What the refunds since then say of the record. One that shows is taken for money already recorded only when it is
- * exactly that amount and both together would be more than the buyer paid. While both can be true, a person says which.
+ * What the refunds since then say of the record. One that shows, alone, is taken for money already recorded only when it is
+ * exactly that amount and both together would be more than the buyer paid; of several, one can be sent for the rest. While both can be true, a person says which.
  */
 function readRecord(a, pi, b) {
   const extra = extraOf(b);
@@ -124,7 +124,7 @@ function readRecord(a, pi, b) {
   // A refund that failed and that the record did not know can be the part seen nowhere. One it did know counts for nothing now, which says what is left only if no more than all had gone back.
   if (b.refunds.some((x) => x.gone && !x.key && !b.rec.failed.includes(x.id) && (b.rec.all || !b.rec.ids.includes(x.id)))) askAgain(b, "failed");
   else if (!since.length) return;
-  else if (sum(since) === extra && back(b) > paid(a, pi, b) && !unread(b).length) { b.rec.extra = 0; pushAll(b.rec.ids, since.map((x) => x.id)); } else askAgain(b, "refund");
+  else if (since.length === 1 && sum(since) === extra && back(b) > paid(a, pi, b) && !unread(b).length) { b.rec.extra = 0; pushAll(b.rec.ids, since.map((x) => x.id)); } else askAgain(b, "refund");
 }
 /** What we came to owe on a payment grows by `row.cents`; the rows are written again. */
 export function addDue(a, t, row) {

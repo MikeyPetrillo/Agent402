@@ -409,6 +409,7 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     const c = refund?.cents || 0, of = refund?.of ?? c, days = `${refund?.days || 0} unused day${refund?.days === 1 ? "" : "s"} of ${SELLER_AD_DAYS}`, sendsBack = `It goes back ${goesBack}, once we approve the refund.`;
     const owe = !of ? "It had no unused days, so no refund is owed." : refund.unread ? `Its ${days} come to ${money(of)}. We are checking what the bank already returned to you in a dispute, and we owe you the rest. ${sendsBack}`
       : refund.byBank ? `Its ${days} come to ${money(of)}. The bank already returned at least that much of your payment to you in a dispute, so nothing more is owed.`
+      : refund.unseen && !c ? `Its ${days} come to ${money(of)}. By our records at least that much of your payment already went back to you.`
       : refund.unseen ? `Its ${days} come to ${money(of)}. We are checking whether part of your payment already went back to you, and we owe you the rest. ${sendsBack}`
       : !c ? `Its ${days} come to ${money(of)}. At least that much of your payment already went back to you, so nothing more is owed.`
         : c < of ? `Its ${days} come to ${money(of)}, and ${money(of - c)} already went back to you. We owe you ${money(c)}. ${sendsBack}` : `We owe you ${money(c)} for ${days}. ${sendsBack}`;

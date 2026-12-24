@@ -901,6 +901,14 @@ for (const [what, how, why, cents, currency] of [
       const [w, a] = await case_(); const h = await shows(w, a, 100); await say(w, a, 10); const none = await total(w); await w.fail(h); await w.ads.tick();
       ok(none === 0 && await asks(w, a) && (await say(w, a, 10)).owedUsd === 0 && w.sends() === 0, "all of it, or more, had gone back, and a refund in it fails: a person says what is left");
     });
+    // Two refunds that together make the recorded amount: one can be the owner's own, sent for the rest.
+    await each("the rest sent by hand, beside a part of the recorded money", async () => {
+      const [w, a] = await case_(6); w.hand(a.pi, 400); await shows(w, a, 200); w.t += DAY; await w.ads.tick();
+      ok(await total(w) === 400 && await asks(w, a) && w.sends() === 0 && told(w) === 0, "6 recorded, to come back as 2 and 4; 4 more is sent by hand and the first 2 shows: a person is asked, and nothing can be approved");
+      const x = await say(w, a, 10); ok(x.owedUsd === 0 && await total(w) === 0 && w.sends() === 0, "...10 went back in all: nothing more is sent");
+      const [v, b] = await case_(6); v.hand(b.pi, 400); await shows(v, b, 200); const y = await say(v, b, 6);
+      ok(y.owedUsd === 4 && await res(v, b.id) === "sent" && went(v) === PRICE, "the two were the recorded 6: said once more, and the 4 is sent");
+    });
     // Two readings: asked again, never guessed, and no mail.
     for (const [what, usd, cents, listed] of [["equal halves", 5, 500, 500], ["the rest typed for what went back", 6, 400, 600], ["less than was recorded", 6, 550, 450], ["all was recorded, and part shows", 10, 400, 600], ["the recorded amount, and as much could be sent on top", 3, 300, 700]]) await each(what, async () => {
       const [w, a] = await case_(usd); await shows(w, a, cents); w.t += DAY; await w.ads.tick();
@@ -957,6 +965,8 @@ for (const [what, how, why, cents, currency] of [
       const w = rig(), a = await pay(w); await three(w, a); w.hand(a.pi, 300); const up = list_(w), r = await w.ads.end(a.id); up();
       ok(last(w).includes(`Its 4 unused days of 7 come to $5.72. We are checking whether part of your payment already went back to you, and we owe you the rest. It goes back ${back}, once we approve the refund.`) && !owes_.test(last(w)) && r.ad.status === "ended" && r.refund.unseen === true, `${how}: its refunds cannot be read: the ad ends, and its mail names no amount as owed`);
       const first = await res(w, a.id), second = await res(w, a.id); ok(first === "partly_refunded" && second === "sent" && w.refunds.at(-1).amount === 272 && w.sends() === 1, `${how}: ...the approval still reads it first, and only the 2.72 is sent`);
+      const z = rig(), k = await pay(z); await three(z, k); z.hand(k.pi, 600); await z.refunded(k.pi, 600); const back_ = list_(z); await z.ads.end(k.id); back_();
+      ok(last(z).includes("Its 4 unused days of 7 come to $5.72. By our records at least that much of your payment already went back to you.") && !/We are checking|we owe you|It goes back/i.test(last(z)) && await total(z) === 0, `${how}: ...with 6 known to have gone back before, its mail promises nothing further`);
       const d = rig(), b = await pay(d), on = list_(d); await d.ads.decline(b.id, { why: "words" }); on();
       ok(/we are checking whether part of your payment already went back to you, and we owe you the rest\./.test(last(d)) && !owes_.test(last(d)) && (await d.get(b.id)).status === "refused" && await total(d) === PRICE, `${how}: a waiting one is declined the same way`);
       const u = rig(), n = await pay(u), ready = list_(u); u.t += 3 * DAY + MIN; await u.ads.tick(); ready(); ok((await u.get(n.id)).reason === "not_read" && /we are checking whether part/.test(last(u)) && !owes_.test(last(u)), `${how}: nor does one nobody read in time wait for it`);
@@ -1108,7 +1118,7 @@ for (const [what, how, why, cents, currency] of [
           if (rnd() < 0.15) w.stripe.refunds.list = async () => { throw new Error("no answer"); }; // the payment cannot be read as the ad ends
           try { if (run) await w.ads.end(a.id); else await w.ads.decline(a.id, { why: "words" }); } catch (e) { if (e.statusCode !== 409) throw e; return; } finally { w.stripe.refunds.list = list; }
           await ended(); const m = w.mails.slice(n).find((x) => ["ended", "refused"].includes(x.kind)); if (!m) return;
-          const says = /nothing more is owed/.test(m.text) ? 0 : /whole payment\./.test(m.text) ? PRICE : /We are checking/i.test(m.text) ? null : Math.round(Number(/[Ww]e owe you \$([\d.]+\d)/.exec(m.text)?.[1]) * 100);
+          const says = /nothing more is owed|By our records at least/.test(m.text) ? 0 : /whole payment\./.test(m.text) ? PRICE : /We are checking/i.test(m.text) ? null : Math.round(Number(/[Ww]e owe you \$([\d.]+\d)/.exec(m.text)?.[1]) * 100);
           const still = ((await w.get(a.id)).refunds || []).reduce((n, r) => n + (r.state === "approval" ? r.cents : 0), 0); // not one by hand that is on its way
           if (says !== null && says !== still) bad.amount.push(`${i} ${says} mailed, ${still} listed: ${log.join(" ")}`);
           // And what is owed in truth, with no dispute in the way: a refund by hand counts though its event is still to come.
