@@ -142,6 +142,8 @@ t node scripts/test-form-inbox-pg.js
 t node scripts/test-credits-purchase-pg.js
 # Seller ads on a REAL postgres: the suites that drive the ads in memory, on the store the server runs on: a mailed refund's code from the mail to the send, disputes, refunds, the switch days.
 t node scripts/test-seller-ads-pg.js
+# The wind-down on a REAL postgres with two servers on one database: every payment refunded once, a USDC share approved once, a wallet's share booked once, a card monitor's try repeated under its own key, a dispute kept until its monitor can be read.
+t node scripts/test-credits-winddown-pg.js
 # The Solana activity scans' stored state: one row a wallet, written in chunks under a lease, read one wallet at a time, bounded.
 t node scripts/test-solana-activity-store-pg.js
 # The stock token swap reader on the database: one replica walks under the lease, a restart resumes from the row, a tick saves nothing over a newer row.
