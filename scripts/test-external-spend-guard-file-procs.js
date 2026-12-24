@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { waitUntil } from "./lib/wait-until.js";
 import { privateReadText, privateWriteAtomic, privateLockHost } from "../src/private-file.js";
 
 let pass = 0, fail = 0;
@@ -203,7 +204,7 @@ try {
     ok(cleared.every((r) => r.ok), `one process buys three of ${SPEND} and each is covered by its buyer's payment`);
     // The clearing reaches the file on the ledger's short write delay.
     const folded = () => (JSON.parse(privateReadText(file) || "{}")?.chains?.base || []).filter((r) => r.back === true);
-    for (let i = 0; i < 100 && !(folded().length === 1 && folded()[0].n === 3); i++) await new Promise((r) => setTimeout(r, 100));
+    await waitUntil(() => folded().length === 1 && folded()[0].n === 3, { stepMs: 100 });
     ok(folded().length === 1 && folded()[0].n === 3 && near(folded()[0].usd, 3 * SPEND), `the file holds the three as one cleared row (${JSON.stringify(folded())})`);
     const seen = await b.send("read");
     ok(seen.counted === 0 && near(seen.paidOut, 3 * SPEND), `the other process counts none of them as spend and all of them as paid out (${JSON.stringify(seen)})`);
