@@ -752,6 +752,7 @@ import { sponsoredPolicyPage, advertisingTermsPage, advertisingTermsDate } from 
 import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdUsdcTextsServed, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
+import { refundClickReady } from "./seller-ad-refund-click.js";
 import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
@@ -4570,6 +4571,8 @@ const sellerAds = createSellerAds({
 // is read at boot in either state: while it holds a record, /privacy, the
 // advertising terms and the private page stay.
 {
+  // Ads sold while the owner's phone approval of a refund is not set up: said at boot, and on the operator's list (refundClick).
+  if (sellerAdsForSale() && !refundClickReady().ready) console.warn(`[seller-ads] refund approval from the mail's code is NOT READY: missing ${refundClickReady().missing.join("; ")}. Refunds can only be approved with an operator token until it is (docs/operator-actors.md)`);
   sellerAds.refresh().catch((e) => console.warn(`[seller-ads] store read failed (${String(e?.message || e).slice(0, 80)})`));
   const pass = contained("seller-ads", () => { sellerAds.tick().then(startPayerScreen).catch((e) => console.warn(`[seller-ads] pass failed (${String(e?.message || e).slice(0, 120)})`)); });
   setTimeout(pass, sellerAdsMode() === "off" ? 5 * 60_000 : 1_000).unref();

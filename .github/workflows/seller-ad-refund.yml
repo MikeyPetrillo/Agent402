@@ -1,0 +1,69 @@
+# The owner's click for a seller ad's refund, from a phone: paste the code the
+# daily mail gives for one refund, run it, and approve the second job.
+#
+# Dispatch-only. The first job asks the server whether the code still stands
+# and cannot send: its token opens that one route. The second job waits behind
+# the `refund-approval` environment, which alone holds the token that can send,
+# and the server checks the code again at the moment it sends.
+#
+# This run is public, so it takes the code and nothing else. The code is not
+# in the run's name or in any step's environment: scripts/seller-ad-refund.js
+# reads it from the run's event file and masks it first. It prints one fixed
+# sentence, never an ad, a seller or an amount; what changed is mailed.
+# Without its token a job stops and says which one is missing. There is no
+# fallback to the shared operator token.
+name: Seller ad refund
+run-name: Seller ad refund
+on:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: "The 12 character code from the mail"
+        type: string
+        required: true
+
+concurrency:
+  group: seller-ad-refund
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PUBLIC_LOG: "1"
+
+jobs:
+  check:
+    name: Check the code (sends nothing)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Does the code still match its mail
+        env:
+          OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_AD_REFUND_CHECK }}
+        run: node scripts/seller-ad-refund.js check
+  send:
+    name: Send the refund (after your approval)
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: refund-approval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Send the approved refund
+        env:
+          OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_AD_REFUND_SEND }}
+        run: node scripts/seller-ad-refund.js send

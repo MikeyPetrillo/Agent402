@@ -14,6 +14,7 @@ import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_
 import { saleLocationOf } from "./buyer-location.js";
 import { usdcRegionOf } from "./seller-ads-usdc.js";
 import { AD_ID_RE, startAnswer } from "./seller-ads.js";
+import { REFUND_CHECK_PATH, REFUND_SEND_PATH } from "./seller-ad-refund-click.js";
 
 const COUNTRIES = SELLER_AD_COUNTRIES;
 /** The longest sentence of its own the operator adds to a decline. */
@@ -113,6 +114,17 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   // {"id", "live"?: true}: the refund owed on an ad, by card or in USDC. Without `live` it answers what is owed, to whom and since when, with
   // a paying wallet and its screen, and sends nothing; with it, this request is the approval, and the refund is sent.
   app.post("/__operator/seller-ads/refund-approve", body, act(async (id, b) => { const r = await ads.approveRefund(id, { live: b.live === true }); return { ...r, ...(r.live ? {} : { sent: false, next: 'add "live": true to approve and send' }) }; }));
+  // {"code"}: the owner's click (src/seller-ad-refund-click.js), asked by a workflow whose run is public. Each answers one
+  // word: whether the code still stands (sends nothing), and what became of the send. Why not is mailed to us, never answered.
+  const checksOfCode = createRateLimiter("seller-ads-refund-check", { perMin: 6, perHour: 30 }), sendsByCode = createRateLimiter("seller-ads-refund-send", { perMin: 6, perHour: 30 });
+  const click = (limiter, run) => async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    res.set("Cache-Control", "no-store");
+    if (limitedWithRetryAfter(res, limiter.check("code"))) return res.status(429).json({ error: "too many tries; wait a few minutes" });
+    try { res.json(await run(req.body?.code)); } catch { res.status(503).json({ error: "the refund could not be read right now; run it again with the same code" }); }
+  };
+  app.post(REFUND_CHECK_PATH, body, click(checksOfCode, async (code) => ({ match: await ads.checkCode(code) })));
+  app.post(REFUND_SEND_PATH, body, click(sendsByCode, async (code) => ({ result: await ads.sendByCode(code) })));
   // {"id"}: the order's VAT number was read as valid in its authority's register.
   app.post("/__operator/seller-ads/vat-verified", body, act(async (id) => ({ vatVerifiedAt: (await ads.verifyVat(id)).vatVerifiedAt })));
 }

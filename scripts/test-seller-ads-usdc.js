@@ -17,6 +17,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import { createJsonDocument } from "../src/json-document.js";
 
@@ -238,6 +239,9 @@ const offers = (p) => p.allowed_payment_method_types.join();
     ok((await w.ads.status(a.id, a.token)).refunds[0].state === "waiting for the bank to decide the dispute on your payment", "its seller's page says so");
     await w.ads.disputeClosed(a.pi, { won: true, disputeId: "dp_2" }); await w.ads.paymentReversed(a.pi, "charge.dispute.created", { disputeId: "dp_2" }); await w.ads.tick();
     ok(w.notes.filter((n) => n.kind === "owed").length === told + 1 && await res(w, a.id) === "sent" && w.refunds.length === 1, "decided for us: owed again, we are told at once, and an approval sends it");
+    { const v = rig(), c = await cardPaid(v), owed = () => v.notes.filter((n) => n.kind === "owed"); await v.ads.approve(c.id); await v.ads.paymentReversed(c.pi, "charge.dispute.created", { disputeId: "dp_e" }); await v.ads.end(c.id); await v.ads.tick(); const before = owed().length;
+      await v.ads.disputeClosed(c.pi, { won: true, disputeId: "dp_e" }); await v.ads.tick(); await v.ads.tick();
+      ok(before === 0 && owed().length === 1 && owed()[0].text.includes(c.id) && v.sends() === 0, "an ad we ended under a dispute, then decided for us: we are mailed what is owed, once, and nothing is sent"); }
     { const v = rig(), c = await ways.declined(v); await v.ads.paymentReversed(c.pi, "charge.dispute.created", { disputeId: "dp_9" }); v.t = Date.parse("2027-01-20T12:00:00Z"); await v.ads.disputeClosed(c.pi, { won: true, disputeId: "dp_9" }); const r = (await v.ads.report()).refundsOwed[0]; ok(r.sendBy === "2027-01-22T12:00:00.000Z" && r.since.startsWith("2027-01-04") && r.overdue === false, "the time we name does not run while the payment is disputed: it is counted from the bank's decision, and the list still says since when it is owed"); }
     const l = rig(), b = await ways.declined(l); await l.ads.disputeClosed(b.pi, { won: false, status: "lost", amountCents: PRICE, currency: "usd", disputeId: "dp_3" }); await l.ads.paymentReversed(b.pi, "charge.dispute.created", { disputeId: "dp_3" }); await l.ads.tick();
     ok(!("refundsOwed" in (await l.ads.report())) && l.sends() === 0 && (await l.ads.status(b.id, b.token)).refunds[0].state === "returned by the bank" && (await thrown(() => l.ads.approveRefund(b.id, live)))?.statusCode === 409, "decided against us: the bank returned it, and nothing more is owed or sent"); }
@@ -760,11 +764,137 @@ for (const [what, how, why, cents, currency] of [
     ok((await owedCents(w)).join() === String(PRICE) && await res(w, a.id) === "bank_amount_unread" && w.sends() === 0 && /could not be read/.test(w.notes.at(-1).text), "an amount that could not be read is not taken as nothing owed: it stays listed, for a person to finish");
     w.hand(a.pi, REST); await w.refunded(a.pi, REST); ok(!(await owedCents(w)).length, "the rest refunded in the dashboard: no longer owed");
   }
+  // An approved send with no known answer, then a dispute for part: the rest is another request, under a key of its own.
+  {
+    const w = rig(), a = await declined(w); w.faults.push("never"); const first = await res(w, a.id); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi));
+    const soon = await res(w, a.id); w.t += 2 * HOUR; const later = await res(w, a.id), keys = w.calls.filter((c) => c[0] === "refund");
+    ok(first === "unconfirmed" && soon === "unconfirmed" && later === "sent" && keys.length === 2 && keys[0][2].idempotencyKey !== keys[1][2].idempotencyKey && keys[1][1].amount === REST, "the rest goes under a new key, once the first try has had an hour to show");
+  }
+  // The amount changes while an approval is under way.
+  {
+    const w = rig(), a = await declined(w), read = w.stripe.paymentIntents.retrieve; let once = true;
+    w.stripe.paymentIntents.retrieve = async (...x) => { const p = await read(...x); if (once) { once = false; await w.doc.update((b) => { b.ads[a.id].refunds[0].cents = 700; return b; }, { fallback: { ads: {} } }); } return p; };
+    ok(await res(w, a.id) === "changed" && w.sends() === 0 && await res(w, a.id) === "sent" && w.refunds[0].amount === 700, "an approval sends only the amount it read; asked again, it sends the new one");
+  }
   // A refund on its way when the dispute opens, then failed.
   {
     const w = rig(), a = await declined(w); w.refundStatus = "pending"; await res(w, a.id); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi)); await w.fail(w.refunds[0]);
     ok((await owedCents(w)).join() === String(REST), "a refund that was on its way, a dispute lost for part, and then the refund fails: only the rest is owed");
     w.refundStatus = "succeeded"; ok(await res(w, a.id) === "sent" && w.refunds.at(-1).amount === REST, "and an approval sends the rest");
+  }
+}
+// ---- The owner's click: a code from the mail, pasted into a public run ----
+{
+  const K = await import("../src/seller-ad-refund-click.js"), { refundClick, maskLines, SAYS } = await import("./seller-ad-refund.js"), { parseActorConfig, actorAllows } = await import("../src/operator-actors.js"), { createHash } = await import("node:crypto");
+  const sha = (t) => createHash("sha256").update(t).digest("hex"), CHECK = "check-token", SEND = "send-token";
+  const TOKENS = JSON.stringify({ "ad-refund-check": { sha256: sha(CHECK), paths: [`POST ${K.REFUND_CHECK_PATH}`] }, "ad-refund-send": { sha256: sha(SEND), paths: [`POST ${K.REFUND_SEND_PATH}`] } });
+  const actors = parseActorConfig(TOKENS).actors, authed = (req) => { const t = req.headers["x-operator-token"]; return Boolean(t) && [...actors.values()].some((a) => a.digest.equals(Buffer.from(sha(t), "hex")) && actorAllows(a, { method: req.method, path: req.path })); };
+  const cardPaid = async (w, n = 1) => { const a = await w.open(n); w.pay(a.sid, { card: true }); await w.event("completed", a.sid); return a; };
+  const world = async (n = 1) => {
+    const w = rig({ OPERATOR_ACTOR_TOKENS: TOKENS }); w.list = [];
+    for (let i = 1; i <= n; i++) { const a = await cardPaid(w, i); await w.ads.decline(a.id, { why: "words" }); w.list.push(a); }
+    await w.ads.tick();
+    w.codes = () => [...(w.notes.filter((x) => x.kind === "owed").at(-1)?.text || "").matchAll(/^Code: (.+)$/gm)].map((x) => x[1]);
+    w.told = () => w.notes.filter((x) => x.kind === "refund_code");
+    const app = express(); mountSellerAds(app, { ads: w.ads, baseUrl: "https://agent402.test", clientIp: () => "192.0.2.1", htmlCache: "no-store", operatorAuthed: authed, operatorNotFound: (_q, r) => r.status(404).json({ error: "not found" }), ownTraffic: () => false });
+    const srv = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    w.close = () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); });
+    w.asked = [];
+    w.job = async (mode, raw, token = mode === "check" ? CHECK : SEND) => { const r = await refundClick({ mode, token, raw, fetchImpl: async (u, o) => { const res = await fetch(`http://127.0.0.1:${srv.address().port}${new URL(u).pathname}`, o); const t = await res.text(); w.asked.push([u, o.body, t]); return new Response(t, { status: res.status }); } }); w.printed = `${w.printed || ""}${r.says}\n`; return r; };
+    return w;
+  };
+  // The whole path, from the mail to the refund.
+  {
+    const w = await world(2), [one, two] = w.codes(), mail = w.notes.find((x) => x.kind === "owed");
+    ok(w.codes().length === 2 && one !== two && w.codes().every((c) => /^[2-9A-HJKMNP-Z]{12}$/.test(c)) && mail.text.includes(`${K.refundClickUrl()} , tap Run workflow, paste its code`) && !mail.subject.includes(one) && !/operator token/.test(mail.text), "the daily mail gives each refund a code of its own, and the link to the workflow");
+    const typed = ` ${one.slice(0, 4).toLowerCase()} ${one.slice(4, 8)}-${one.slice(8)} `, c = await w.job("check", typed);
+    ok(c.code === 0 && c.says === SAYS.match && w.sends() === 0 && w.told().length === 0, "the first job says that it matches, however a phone typed it, and sends nothing");
+    ok((await w.job("send", one)).says === SAYS.sent && w.sends() === 1 && w.refunds[0].payment_intent === w.list[0].pi && w.refunds[0].amount === PRICE && (await w.ads.report()).refundsOwed.length === 1, "the second sends that one refund, and the other stays owed");
+    const again = await w.job("send", one); ok(again.code === 1 && again.says === SAYS.no_match && w.sends() === 1 && w.told().length === 1 && /This refund was already sent, so nothing is owed/.test(w.told()[0].text), "used again, it sends nothing, and we are told by mail that it was sent");
+    await w.job("check", one); ok(w.told().length === 1, "the same word is not mailed twice in an hour");
+    const all = w.printed + JSON.stringify(w.asked.map(([u, , t]) => [u, t]));
+    ok(![one, two, ...w.list.map((a) => a.id), ...w.list.map((a) => a.pi), "seller1", "Seller 1", "10.00", String(PRICE)].some((x) => all.includes(x)) && w.asked.every(([, b]) => Object.keys(JSON.parse(b)).join() === "code"), "no code, ad, payment, seller or amount is printed, answered or in an address");
+    ok(!JSON.stringify(await w.ads.report()).includes(two), "nor is a code on the operator's list");
+    await w.close();
+  }
+  // Each token opens its own route alone.
+  {
+    const w = await world(), [code] = w.codes();
+    ok((await w.job("send", code, CHECK)).says === SAYS.refused && (await w.job("check", code, SEND)).says === SAYS.refused && (await w.job("send", code, "wrong")).says === SAYS.refused && w.sends() === 0, "the check's token cannot send, the other cannot check, and a wrong one does neither");
+    ok((await w.job("check", code, "")).says === SAYS.no_token.check && (await w.job("send", code, "")).says === SAYS.no_token.send && w.sends() === 0, "a missing token: the job stops, and names what is missing");
+    ok((await w.job("check", "ABCDEFGHJKMN")).says === SAYS.no_match && (await w.job("send", "ABCDEFGHJKMN")).says === SAYS.no_match && w.told().length === 0 && w.sends() === 0, "a code nobody was given: no match, and no mail");
+    for (const bad of ["", null, "ad_0123456789ab", code.slice(1), `${code}2`, code.replace(/./, "0"), "x".repeat(500)]) if ((await w.job("send", bad)).says !== SAYS.bad_code) ok(false, `not a code: ${JSON.stringify(bad)}`);
+    ok(w.sends() === 0, "what is not a code is never asked about");
+    const many = []; for (let i = 0; i < 8; i++) many.push((await w.job("check", code)).says); ok(many.at(-1) === SAYS.busy && (await w.job("send", code)).says === SAYS.sent, "the check is limited to a few a minute, and that does not hold up a send");
+    await w.close();
+  }
+  // Two refunds with one code: neither is sent.
+  {
+    const w = await world(2), [code] = w.codes(); await w.doc.update((b) => { b.ads[w.list[1].id].refunds[0].code.v = code; return b; }, { fallback: { ads: {} } });
+    ok((await w.job("send", code)).says === SAYS.no_match && w.sends() === 0, "a code that names two refunds names none"); await w.close();
+  }
+  // Two refunds owed on one ad: a code sends its own.
+  {
+    const w = await world(), a = w.list[0]; w.sessions.set("cs_x2", { ...structuredClone(w.sessions.get(a.sid)), id: "cs_x2", payment_intent: "pi_x2" }); w.charges.set("pi_x2", { ...structuredClone(w.charges.get(a.pi)), amount_refunded: 0 }); await w.event("completed", "cs_x2"); w.t += DAY; await w.ads.tick();
+    const [, second] = w.codes(); ok(w.codes().length === 2 && (await w.job("send", second)).says === SAYS.sent && w.sends() === 1 && w.refunds[0].payment_intent === "pi_x2" && (await w.ads.report()).refundsOwed.length === 1, "one code, one refund: the other on the same ad stays owed"); await w.close();
+  }
+  // What a code covers changed after its mail.
+  {
+    const dispute = (pi, status, amount) => ({ id: "dp_c", object: "dispute", payment_intent: pi, charge: "ch_c", amount, currency: "usd", status, balance_transactions: [{ amount: -amount }] });
+    const w = await world(), [code] = w.codes(), pi = w.list[0].pi;
+    await w.hook("charge.dispute.created", dispute(pi, "needs_response", 400));
+    ok((await w.job("check", code)).says === SAYS.no_match && /disputed now/.test(w.told()[0].text) && !/^Code:/m.test(w.told()[0].text), "disputed: the code stands no more, and the mail says why");
+    await w.hook("charge.dispute.closed", dispute(pi, "lost", 400));
+    ok((await w.job("send", code)).says === SAYS.no_match && w.sends() === 0 && w.told()[1].text.includes("The amount was 10.00 USD. It is 6.00 USD now."), "another amount is owed: nothing is sent, and the mail says both amounts");
+    const next = /^Code: (.+)$/m.exec(w.told()[1].text)[1]; w.t += DAY; await w.ads.tick();
+    ok(next !== code && w.codes().join() === next && (await w.job("send", next)).says === SAYS.sent && w.refunds[0].amount === 600, "the new code is in that mail and in the next daily one, and sends the new amount"); await w.close();
+  }
+  {
+    const w = await world(), [code] = w.codes(); w.hand(w.list[0].pi); // told by no event yet
+    ok((await w.job("check", code)).says === SAYS.no_match && /refunded in the card processor's dashboard/.test(w.told()[0].text) && w.sends() === 0, "refunded in the dashboard meanwhile: the check reads the payment, and the code stands no more"); await w.close();
+  }
+  // The amount changes between the check inside the send and the send itself.
+  {
+    const w = await world(), [code] = w.codes(), id = w.list[0].id, read = w.stripe.paymentIntents.retrieve; let once = true;
+    w.stripe.paymentIntents.retrieve = async (...a) => { const r = await read(...a); if (once) { once = false; await w.doc.update((b) => { b.ads[id].refunds[0].cents = 700; return b; }, { fallback: { ads: {} } }); } return r; };
+    ok((await w.job("send", code)).says === SAYS.not_sent && w.sends() === 0 && w.told()[0].text.includes("It is 7.00 USD now."), "changed at the last moment: the server sends nothing"); await w.close();
+  }
+  // The amount is the same, and something else its mail said is not.
+  {
+    const w = await world(), [code] = w.codes(), id = w.list[0].id, read = w.stripe.paymentIntents.retrieve; let n = 0;
+    w.stripe.paymentIntents.retrieve = async (...a) => { const r = await read(...a); if (++n === 1) await w.doc.update((b) => { b.ads[id].refunds[0].why = "ended"; return b; }, { fallback: { ads: {} } }); return r; };
+    ok((await w.job("send", code)).says === SAYS.not_sent && n > 0 && w.sends() === 0, "nor when the reason changed and the amount did not"); await w.close();
+  }
+  // The processor's answers.
+  {
+    const w = await world(), [code] = w.codes(); w.faults.push("lost");
+    ok((await w.job("send", code)).says === SAYS.unconfirmed && /not known yet whether the refund was made/.test(w.told()[0].text), "no answer: it is said to be not known, and safe to repeat");
+    ok((await w.job("send", code)).code === 1 && w.refunds.length === 1 && !("refundsOwed" in (await w.ads.report())), "run again, the refund it had made is found, and none is added"); await w.close();
+    const v = await world(), [c2] = v.codes(); v.faults.push("never"); await v.job("send", c2); ok((await v.job("send", c2)).says === SAYS.sent && v.refunds.length === 1 && new Set(v.calls.filter((x) => x[0] === "refund").map((x) => x[2].idempotencyKey)).size === 1, "one never made: run again with the same code, under the same key"); await v.close();
+    const u = await world(), [c3] = u.codes(); u.refundFails = 1; ok((await u.job("send", c3)).says === SAYS.not_sent && /The card processor refused it\. \(insufficient balance\)/.test(u.told()[0].text) && (await u.job("send", c3)).says === SAYS.sent, "refused: the mail says why, and the code can be used again"); await u.close();
+    const p = await world(), [c4] = p.codes(); p.refundStatus = "pending"; const r = await p.job("send", c4), twice = await p.job("send", c4);
+    ok(r.says === SAYS.pending && twice.says === SAYS.no_match && p.sends() === 1, "accepted and not finished: said so, and never sent twice");
+    await p.fail(p.refunds[0]); p.t += DAY; await p.ads.tick(); ok(p.codes().length === 1 && p.codes()[0] !== c4 && (await p.job("check", c4)).says === SAYS.no_match, "it fails later: owed again under a new code, and the old one stays dead"); await p.close();
+  }
+  // Two runs at once.
+  { const w = await world(), [code] = w.codes(); const r = await Promise.all([1, 2, 3].map(() => w.job("send", code))); ok(w.refunds.length === 1 && r.filter((x) => x.says === SAYS.sent).length >= 1, "three sends at once: one refund"); await w.close(); }
+  // Not set up: said in the mail, on the operator's list, and by the job.
+  {
+    const w = rig(), a = await cardPaid(w); await w.ads.decline(a.id, { why: "words" }); await w.ads.tick(); const m = w.notes.at(-1).text, rep = (await w.ads.report()).refundClick;
+    ok(/Approving from your phone is not set up yet\. Missing: the ad-refund-check token/.test(m) && /refund-approve/.test(m) && !/^Code:/m.test(m) && rep.ready === false && rep.missing.length === 2, "without the tokens the mail and the operator's list say that it is not ready, and what is missing");
+    const only = (paths) => K.refundClickReady({ OPERATOR_ACTOR_TOKENS: JSON.stringify(Object.fromEntries(paths.map((p, i) => [`a${i}`, { sha256: sha(`t${i}`), paths: p }]))) });
+    ok(K.refundClickReady({ OPERATOR_ACTOR_TOKENS: TOKENS }).ready && !only([[`POST ${K.REFUND_CHECK_PATH}`]]).ready && !only([[`POST ${K.REFUND_CHECK_PATH}`, `POST ${K.REFUND_SEND_PATH}`]]).ready && !K.refundClickReady({ OPERATOR_ACTOR_TOKENS: "{" }).ready, "ready needs both, and a check token that cannot send");
+    ok(/sellerAdsForSale\(\) && !refundClickReady\(\)\.ready\) console\.warn\(`\[seller-ads\] refund approval from the mail's code is NOT READY/.test((await import("./lib/server-source.js")).serverSource()), "and a server that sells ads without it says so at boot");
+  }
+  // The workflow: a public run that prints the code nowhere.
+  {
+    const wf = readFileSync(new URL("../.github/workflows/seller-ad-refund.yml", import.meta.url), "utf8"), live = wf.replace(/^\s*#.*$/gm, ""), [check, send] = live.split(/^ {2}send:$/m), src = readFileSync(new URL("./seller-ad-refund.js", import.meta.url), "utf8");
+    ok(/^on:\n {2}workflow_dispatch:\n/m.test(live) && !/schedule:|pull_request|push:|workflow_call/.test(live) && !/inputs\.|github\.event/.test(live) && /^run-name: Seller ad refund$/m.test(live), "dispatch only, and neither its name, its environment nor its commands hold the code");
+    ok(!/environment:/.test(check) && /OPERATOR_TOKEN_AD_REFUND_CHECK/.test(check) && !/REFUND_SEND/.test(check) && /environment: refund-approval/.test(send) && /needs: check/.test(send) && /OPERATOR_TOKEN_AD_REFUND_SEND/.test(send) && !/AGENT402_OPERATOR_TOKEN/.test(live) && live.split("github.ref == 'refs/heads/main'").length === 3, "the job before the approval holds no token that can send, and there is no fallback to the shared one");
+    ok(maskLines("abcd efgh-jkmn").join("\n") === "::add-mask::abcd efgh-jkmn\n::add-mask::ABCDEFGHJKMN" && maskLines("").length === 0 && !maskLines("ABCD\n::error::x").some((l) => l.includes("\n")) && src.indexOf("maskLines(raw)) console.log") < src.indexOf("refundClick({ mode: process.argv[2]") && src.indexOf("maskLines(raw)) console.log") > 0, "the code is masked, as typed and as read, before anything else is printed");
+    const { spawnSync } = await import("node:child_process"), { writeFileSync } = await import("node:fs"), ev = join(TMP, "event.json"); writeFileSync(ev, JSON.stringify({ inputs: { code: "ABCDEFGHJKMN" } }));
+    const out = spawnSync(process.execPath, [fileURLToPath(new URL("./seller-ad-refund.js", import.meta.url)), "check"], { env: { PATH: process.env.PATH, GITHUB_EVENT_PATH: ev }, encoding: "utf8" });
+    ok(out.status === 1 && out.stdout === `::add-mask::ABCDEFGHJKMN\n::error::${SAYS.no_token.check}\n` && out.stderr === "", "run as the workflow runs it, with no token: it fails closed and says what is missing");
   }
 }
 // ---- What the texts say ----

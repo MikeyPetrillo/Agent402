@@ -455,7 +455,8 @@ SHA-256 digest and rules `<METHODS> <path>`, exact or `/*` prefix, or the `settl
 capability); outside its rules a token is answered as no credential and counted as a wrong one
 (`fail-scope`). One actor per workflow, reading `secrets.OPERATOR_TOKEN_<ACTOR>` before the shared
 secret; the table is `docs/operator-actors.md` (held to the workflows and routes by
-`scripts/test-operator-actors.js`): brave-reconcile and charged-failure-alert GET /__operator/stats;
+`scripts/test-operator-actors.js`): ad-refund-check POST seller-ads/refund-check and ad-refund-send POST
+seller-ads/refund-send (both `seller-ad-refund.yml`, no shared fallback); brave-reconcile and charged-failure-alert GET /__operator/stats;
 credits-winddown GET wind-down.json, POST wind-down/refunds; dataset-health GET dataset.json;
 heartbeat POST /api/status/probe, GET /api/gateway-status, GET referral.json, serving-health.json,
 mpp-reconcile.json; paid-canary POST /api/status/probe; ref-check GET referral-routes.json;

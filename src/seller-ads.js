@@ -59,6 +59,7 @@
 // THE STORE is one JSON document (src/json-document.js), changed only through
 // update(). An ad's private token is in it and on no operator answer. Counts
 // are a number per ad and day in the shared store: no query, caller or address.
+import { newRefundCode, readRefundCode, refundClickReady, refundClickUrl, sameCode, sameSaid, saidOf } from "./seller-ad-refund-click.js";
 import { randomBytes } from "node:crypto";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { getSharedRedisClient } from "./shared-limit.js";
@@ -160,6 +161,16 @@ function undoBank(a, r, part, t) {
 }
 /** Every refund owed or on its way, with its ad: the first due first, then the longest owed; what waits for a bank last. */
 const owedList = (ads) => Object.values(ads).flatMap((ad) => unsettled(ad).map((row) => ({ ad, row }))).sort((x, y) => Number(Boolean(x.row.disputedAt)) - Number(Boolean(y.row.disputedAt)) || (ms(refundSendBy(x.row)) || Infinity) - (ms(refundSendBy(y.row)) || Infinity) || ms(x.row.at) - ms(y.row.at) || 0);
+/** May an approval send this refund as it stands? */
+const approvable = (r) => r.state === "approval" && !r.disputedAt && !r.bankUnread;
+/** Give a refund that waits for an approval the code its mail carries; one whose terms have changed gets a new one, and the old are kept to say so. */
+function giveCode(a, r, t) {
+  if (!approvable(r)) return;
+  const said = saidOf(a, r);
+  if (r.code && sameSaid(r.code.said, said)) return;
+  if (r.code) r.oldCodes = [...(r.oldCodes || []), r.code].slice(-5);
+  r.code = { v: newRefundCode(), said, at: iso(t) };
+}
 const heldNow = (ad, now) => ad.status === "draft" && ms(ad.heldUntil) > now;
 const disputed = (ad) => ad.status === "paused" && ad.pausedBy === "dispute";
 /** A waiting ad a screen matched: never started, and never refunded without a person. */
@@ -595,9 +606,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
    * the key as it is ("unconfirmed"). Past the time the processor keeps a key, the payment's refunds decide: ours in
    * the list settles the row, and only a list without it, read an hour or more after the last try, opens a new key.
    */
-  async function approveRefund(id, { live = false } = {}) {
+  async function approveRefund(id, { live = false, only = null, said = null } = {}) {
     await refresh();
-    const ad = need(cache.ads, id), open = unsettled(ad), out = [];
+    const ad = need(cache.ads, id), open = unsettled(ad).filter((r) => only === null || r.key === only), out = [];
     if (!open.length) throw err(409, "no refund of that ad waits for approval");
     // Another payment for the ad than the disputed one is its own: a refund of it can be approved.
     const held = (r) => Boolean(r.disputedAt) || ((ad.disputedAt || disputed(ad)) && r.pi === ad.pi);
@@ -635,6 +646,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           send = null; recent = false;
           const x = at(ads, id)?.refunds.find((y) => y.key === key), t = now();
           found = x?.state === "approval" && x.disputedAt ? "disputed" : x?.state;
+          // What is sent is what was read: another amount since, or anything a code covers, needs a new approval.
+          if (found === "approval" && (x.cents !== r.cents || x.bankUnread || (said && !sameSaid(saidOf(at(ads, id), x), said)))) found = "changed";
           if (found !== "approval") return SKIP_UPDATE;
           if (x.send && t - ms(x.send.at) >= SEND_KEY_MS) {
             if (readAt - ms(x.send.last) < SEND_QUIET_MS) { recent = true; return SKIP_UPDATE; }
@@ -677,6 +690,50 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       }
     } finally { if (live) approving.delete(id); }
     return { live, refunds: out };
+  }
+  // ---- The owner's click (src/seller-ad-refund-click.js) -------------------------
+  /** The refund a code was given for, or null for none, or more than one. `stands`: all its mail said of it is still true, and it waits for an approval. */
+  function byCode(code) {
+    const c = readRefundCode(code), found = [];
+    if (!c) return null;
+    for (const ad of Object.values(cache.ads)) for (const row of ad.refunds || []) for (const given of [row.code, ...(row.oldCodes || [])]) {
+      if (given && sameCode(given.v, c)) found.push({ ad, row, given, stands: given === row.code && approvable(row) && sameSaid(given.said, saidOf(ad, row)) });
+    }
+    return found.length === 1 ? found[0] : null;
+  }
+  /** Tell us, by mail alone, why a code sent nothing: what changed since its mail, or what the send answered. The same word once an hour. */
+  async function tellCode({ ad, row, given }, result, error = null) {
+    const t = now(), word = `${result}:${JSON.stringify(saidOf(ad, row))}:${row.state}:${Boolean(row.disputedAt)}`;
+    const mine = await update((ads) => {
+      const a = at(ads, ad.id), r = a?.refunds.find((x) => x.key === row.key);
+      if (!r || (r.codeTold?.v === given.v && r.codeTold.word === word && t - ms(r.codeTold.at) < 60 * MIN_MS)) return SKIP_UPDATE;
+      r.codeTold = { v: given.v, word, at: iso(t) };
+      giveCode(a, r, t);
+      return structuredClone({ ad: a, row: r });
+    });
+    if (!mine) return;
+    const sent = await mail("refund_code", {}, { ...mine, was: given.said, result, error, now: t, click: { ...refundClickReady(env), url: refundClickUrl() } }).catch(() => false);
+    if (!sent) await update((ads) => { const r = at(ads, ad.id)?.refunds.find((x) => x.key === row.key); if (!r?.codeTold) return SKIP_UPDATE; delete r.codeTold; return true; }).catch(() => {});
+  }
+  /** Does a code still stand? The payment's refunds are read first. True or false and no more; sends nothing. */
+  async function checkCode(code) {
+    await refresh();
+    let m = byCode(code);
+    if (m?.stands) { await reconcile(m.row.pi); m = byCode(code); }
+    if (m && !m.stands) await tellCode(m, "changed");
+    return m?.stands === true;
+  }
+  /** The owner's approval by code: sends that one refund, if the code still stands when it is sent. One word: sent, pending, unconfirmed, not_sent or no_match. */
+  async function sendByCode(code) {
+    if (!await checkCode(code)) return "no_match";
+    const m = byCode(code);
+    if (!m?.stands) return "no_match";
+    const r = (await approveRefund(m.ad.id, { live: true, only: m.row.key, said: m.given.said })).refunds[0];
+    if (r.result === "sent" || r.result === "pending") return r.result;
+    await refresh();
+    const row = at(cache.ads, m.ad.id)?.refunds.find((x) => x.key === m.row.key) || m.row;
+    await tellCode({ ad: at(cache.ads, m.ad.id) || m.ad, row, given: m.given }, r.result, r.error || null).catch((e) => log(`[seller-ads] a refund's mail could not be written (${String(e?.message || e).slice(0, 80)})`));
+    return r.result === "unconfirmed" ? "unconfirmed" : "not_sent";
   }
   /** Stripe's word on a refund (the webhook): one we sent, or one made by hand of a payment we owe a refund on. Another is not ours to read. */
   async function refundUpdated(refund) {
@@ -1058,9 +1115,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const open = (ads) => Object.values(ads).some((a) => unsettled(a).some((r) => !r.disputedAt));
     const due = (b) => open(b.ads) && (!b.owedMail?.at || again(b.owedMail.at)) && !(t - ms(b.owedMail?.noting) < NOTE_HELD_MS);
     if (due(cache)) {
-      const owed = await update((ads, b) => { if (!due(b)) return SKIP_UPDATE; b.owedMail = { ...b.owedMail, noting: iso(t) }; return structuredClone(owedList(ads)); });
+      const owed = await update((ads, b) => { if (!due(b)) return SKIP_UPDATE; b.owedMail = { ...b.owedMail, noting: iso(t) }; for (const a of Object.values(ads)) for (const r of a.refunds || []) giveCode(a, r, t); return structuredClone(owedList(ads)); });
       if (owed) {
-        const sent = await mail("owed", {}, { owed, now: t }).catch(() => false);
+        const sent = await mail("owed", {}, { owed, now: t, click: { ...refundClickReady(env), url: refundClickUrl() } }).catch(() => false);
         await update((_ads, b) => { b.owedMail = { ...(b.owedMail?.at ? { at: b.owedMail.at } : {}), ...(sent ? { at: iso(t) } : {}) }; return true; });
       }
     }
@@ -1164,12 +1221,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const t = now();
     const rows = Object.values(cache.ads).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const ads = [];
-    for (const { token: _t, checkoutUrl: _u, client: _c, ...a } of rows) ads.push({ ...a, ...(a.startsAt ? { counts: await counts.read(a.id) } : {}), ...(a.status === "active" || a.status === "paused" ? { refundIfEndedNow: unusedRefund(a, t) } : {}) });
+    const plain = ({ code: _v, oldCodes: _o, codeTold: _w, ...r }) => r; // a code is in the mail alone
+    for (const { token: _t, checkoutUrl: _u, client: _c, ...a } of rows) ads.push({ ...a, refunds: (a.refunds || []).map(plain), ...(a.startsAt ? { counts: await counts.read(a.id) } : {}), ...(a.status === "active" || a.status === "paused" ? { refundIfEndedNow: unusedRefund(a, t) } : {}) });
     // First, what we owe, to whom and since when, the oldest first, until the processor shows it succeeded: each is sent only by POST /__operator/seller-ads/refund-approve.
     const refundsOwed = [];
     for (const a of rows) for (const r of unsettled(a)) refundsOwed.push((await owedOf(a, r)).row);
     refundsOwed.sort((a, b) => ms(a.since) - ms(b.since));
-    return { ...(refundsOwed.length ? { refundsOwed } : {}), mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, review: reviewWord(), readFirst: sellerAdsReadFirst(env), ads };
+    return { ...(refundsOwed.length ? { refundsOwed } : {}), refundClick: refundClickReady(env), mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, review: reviewWord(), readFirst: sellerAdsReadFirst(env), ads };
   }
   /**
    * One word on the ads that wait for us, from the store as last read, never a count: clear (none waits),
@@ -1186,7 +1244,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     return ours.length ? "pending" : Object.values(cache.ads).some((a) => a.refunds?.some((r) => r.state === "pending")) ? "refund-pending" : "clear";
   }
   const board = () => boardOf(cache.ads, now(), sellerAdsMax(env));
-  return { create, checkout, claim, paymentFailed, status, approve, decline, approveRefund, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board, reviewWord };
+  return { create, checkout, claim, paymentFailed, status, approve, decline, approveRefund, checkCode, sendByCode, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board, reviewWord };
 }
 
 /** The disclosure sentence of a seller ad; the connector's adds one for the agent. */
