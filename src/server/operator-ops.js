@@ -41,7 +41,7 @@ import { inFlightCount, responseCounts, routeTimings } from "../request-timing.j
 import { isGatewayWire } from "../gateway-wire.js";
 import { listRefunds, refundTotals, refundsCreatedBetween, crawlRemainderBaseStatus, unreadShareUsdOf } from "../refund-ledger.js";
 import { listWellKnown, registerWellKnown, removeWellKnown } from "../well-known-store.js";
-import { longStallVerdict, loopLagStatus, recentStalls, resetLoopLag, stallAlarmMsFromEnv, stallsInWindow, stallVerdict, stallWarnMs } from "../loop-lag.js";
+import { longStallVerdict, loopLagStatus, recentStalls, resetLoopLag, stallAlarmMsFromEnv, stallsInWindow, bootStallsInWindow, stallVerdict, stallWarnMs } from "../loop-lag.js";
 import { memoryStoreFigures } from "../memory-stores.js";
 import { newStripeClient } from "../stripe-api-version.js";
 import { operatorRoutesOf } from "../operator-routes.js";
@@ -138,7 +138,7 @@ function servingHealth() {
   pushAll(reasons, shedWords.reasons);
   const paidRoutes = routeTimings({ top: 200, minSamples: 5 }).filter((r) => Object.prototype.hasOwnProperty.call(CATALOG, r.route)).sort((a, b) => b.count - a.count).slice(0, 10)
     .map((r) => ({ route: r.route, count: r.count, p95Ms: r.totalMs.p95, computeP95Ms: r.computeMs.p95 }));
-  return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs }, responses1h: counts, shed, paidRoutes, stallCulprits: counted.culprits, stallCause: counted.cause, stallCauses: counted.causes, longStallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };
+  return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs, bootStalls1h: bootStallsInWindow(3600_000) }, responses1h: counts, shed, paidRoutes, stallCulprits: counted.culprits, stallCause: counted.cause, stallCauses: counted.causes, longStallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };
 }
 // The shed counter is cumulative since boot; reset hourly so "shed in the last
 // hour" means that.

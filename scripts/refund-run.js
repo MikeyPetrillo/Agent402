@@ -87,6 +87,7 @@ import { createHash, createHmac } from "node:crypto";
 import { hasLastingEffect } from "../src/hangup-forgiveness.js";
 import { EVM_RPCS } from "../src/evm-rpcs.js";
 import { RETIRED_RAILS } from "../src/rails.js";
+import { TEMPO_DOLLAR_TOKENS } from "../src/tempo-currencies.js";
 import { USDC_DOMAIN_BY_NETWORK } from "../src/evm-usdc-domain.js";
 import { usdToBaseUnits } from "../src/base-units.js";
 import { BNB_CAIP2, BNB_TOKENS } from "../src/bnb-rail.js";
@@ -524,6 +525,15 @@ export function planRefunds(rawRows, {
  * offered. Null unless every tempo challenge names the same recipient on
  * Tempo mainnet. The accepts-shaped entry the verifier and sender read.
  */
+/** The Tempo tokens a debt may be repaid in: those our live 402 offers, and
+ *  every dollar token this server has ever named (src/tempo-currencies.js). A
+ *  token taken off the offer leaves debts paid in it behind, and each is still
+ *  proven on chain as a payment of that token to our own payTo. */
+export function tempoRefundTokens(offered) {
+  const out = [...(offered || [])], have = new Set(out.map((a) => String(a).toLowerCase()));
+  for (const t of TEMPO_DOLLAR_TOKENS) if (!have.has(t.address.toLowerCase())) out.push(t.address);
+  return out;
+}
 export async function parseTempoOffer(wwwAuthenticate) {
   const header = String(wwwAuthenticate || "");
   if (!/method="tempo"/.test(header)) return null;
@@ -568,7 +578,7 @@ async function liveAcceptsByNetwork() {
   } catch { /* the sub-cent accepts above are the floor */ }
   // Tempo is offered over MPP, not in the x402 accepts: its payTo and
   // currencies come from the same 402's tempo challenges.
-  try { const t = await parseTempoOffer(www); if (t && !byNet[TEMPO_NETWORK]) byNet[TEMPO_NETWORK] = t; } catch { /* no Tempo offer: its rows hold unverified */ }
+  try { const t = await parseTempoOffer(www); if (t && !byNet[TEMPO_NETWORK]) byNet[TEMPO_NETWORK] = { ...t, assets: tempoRefundTokens(t.assets) }; } catch { /* no Tempo offer: its rows hold unverified */ }
   return withRetiredRails(byNet);
 }
 
@@ -865,7 +875,7 @@ export function tempoRefundMemo() {
 }
 
 /** Reads before the claim: the token is the one the payment moved (proof.token,
- *  one of our live Tempo currencies), the amount is the debt in its decimals,
+ *  one tempoRefundTokens lists), the amount is the debt in its decimals,
  *  and the sending wallet must hold it. A refusal here leaves the row owed. */
 async function prepareTempo(row, proof, accepts) {
   const { createPublicClient, http, isAddress } = await import("viem");
@@ -873,7 +883,7 @@ async function prepareTempo(row, proof, accepts) {
   const { tempo } = await import("viem/tempo/chains");
   const offered = new Set((accepts?.assets || []).map((a) => String(a).toLowerCase()));
   const token = String(proof?.token || "");
-  if (!/^0x[0-9a-fA-F]{40}$/.test(token) || !offered.has(token.toLowerCase())) throw new Error("the paid Tempo token is not one our live challenge offers (nothing was claimed or sent)");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(token) || !offered.has(token.toLowerCase())) throw new Error("the paid Tempo token is not one this server has offered (nothing was claimed or sent)");
   if (!isAddress(String(row.payer))) throw new Error(`payer is not an EVM address (${tag(row.payer)})`);
   const decimals = Number(proof.decimals);
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("token decimals unreadable (nothing was claimed or sent)");

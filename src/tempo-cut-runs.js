@@ -7,8 +7,9 @@
 // of a slow model meets it, and so does a buyer who means to.
 //
 // Neither is refused or made to wait. Once an account's cut runs come to
-// CUT_RUNS_MAX times the price of the run it asks for, beyond what its runs
-// settled after the work have paid, its payment is settled BEFORE the paid
+// CUT_RUNS_MAX times the price of the run it asks for, beyond PAID_OFFSET of
+// what its runs settled after the work have paid (so paying for every other
+// run does not keep the rest free), its payment is settled BEFORE the paid
 // upstream work (src/settle-first.js), on the routes that have a settle point.
 // The run is then bound by no payment's life, so the slow call finishes, and
 // every further run is paid for. A payment settled first pays nothing back
@@ -28,7 +29,9 @@ import { shared } from "./shared-limits.js";
 /** Cut runs, at the price of the run asked for, before an account settles first. */
 export const CUT_RUNS_MAX = 3;
 export const CUT_RUN_WINDOW_MS = 15 * 60_000;
-const CUT = "tempo-cut", PAID = "tempo-cut-paid", CLEARED = "tempo-cut-cleared";
+/** The share of what an account paid after its work that its cut runs are set against. */
+export const PAID_OFFSET = 0.25;
+const CUT = "tempo-cut", PAID = "tempo-cut-paid", CLEARED = "tempo-cut-cleared", FORGIVEN = "tempo-cut-forgiven";
 
 export function createCutRuns({ max = CUT_RUNS_MAX, windowMs = CUT_RUN_WINDOW_MS, limits = shared, now = Date.now } = {}) {
   const self = randomBytes(6).toString("hex");
@@ -36,8 +39,8 @@ export function createCutRuns({ max = CUT_RUNS_MAX, windowMs = CUT_RUN_WINDOW_MS
   const add = (name, key, price) => limits.windowAdd(name, key, { windowMs, member: `${self}:${++seq}`, weight: price, now: now() });
   // What an account's cut runs come to beyond what it paid for (0: nothing, or not read).
   const owing = async (key) => {
-    const r = await limits.windowReadMany([CUT, PAID].map((name) => ({ name, key, windowMs })), { now: now() });
-    return r?.ok === true && r.results[0].sum > 0 ? Math.max(0, r.results[0].sum - r.results[1].sum) : 0;
+    const r = await limits.windowReadMany([CUT, PAID, FORGIVEN].map((name) => ({ name, key, windowMs })), { now: now() });
+    return r?.ok === true && r.results[0].sum > 0 ? Math.max(0, r.results[0].sum - r.results[1].sum * PAID_OFFSET - r.results[2].sum) : 0;
   };
   return {
     /** A run was ended by its payment's life, unpaid. */
@@ -49,14 +52,17 @@ export function createCutRuns({ max = CUT_RUNS_MAX, windowMs = CUT_RUN_WINDOW_MS
       // first holder clears the sum, the others the price of their own run.
       const mark = await add(CLEARED, key, 1);
       const sum = await owing(key);
-      if (sum > 0) await add(PAID, key, mark?.ok === true && mark.count === 1 ? sum : Math.min(price, sum));
+      if (sum > 0) await add(FORGIVEN, key, mark?.ok === true && mark.count === 1 ? sum : Math.min(price, sum));
     },
     /** A run settled after its work. */
     paid: (key, price) => add(PAID, key, price),
-    /** Should a run priced `price` settle first? */
-    async due(key, price) {
+    /** Should a run priced `price` settle first? `atRisk`: what the account's
+     *  runs still going on payments about to end come to. `alone`: those runs
+     *  count with no cut run yet (a wallet that has never paid here). */
+    async due(key, price, atRisk = 0, { alone = true } = {}) {
+      if (alone && atRisk >= max * price) return true;
       const sum = await owing(key);
-      return sum > 0 && sum >= max * price;
+      return sum > 0 && sum + atRisk >= max * price;
     },
   };
 }

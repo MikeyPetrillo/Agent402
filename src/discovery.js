@@ -21,6 +21,7 @@ import { frontDoorOneLine } from "./front-door.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { toolList, CATEGORIES } from "./pages.js";
 import { SKILL_PACKS } from "./skills.js";
+import { challengeUrlHelp } from "./pow.js";
 import { mppMethodsSummary } from "./mpp-offers.js";
 import { railKey, liveRails } from "./rails.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
@@ -252,6 +253,7 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
         difficultyBits: powDifficulty,
         eligibleTools: powEligible.length,
         challengeUrl: `${baseUrl}/api/pow/challenge`,
+        ...challengeUrlHelp(baseUrl),
         info: `${baseUrl}/api/pow`,
       },
       // Data minimisation on the payment path (machine-readable so a

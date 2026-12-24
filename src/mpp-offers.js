@@ -52,12 +52,18 @@ export function tempoCurrencyLabel(address) {
 
 // The one sentence that names Visa CLI (plain text, no mark): its agents pay
 // tempo/charge in OUSD, so it is said only while this instance's tempo
-// challenges name OUSD (TEMPO_CURRENCY), and every surface reads it here.
+// challenges name OUSD (TEMPO_CURRENCY) AND the operator has seen such a
+// payment settle here (VISA_CLI_PAYS=on): taking the token does not prove
+// that client. Every surface reads it here.
 export const VISA_CLI_MPP_SENTENCE = "Agents using Visa CLI can pay over MPP on Tempo.";
-/** VISA_CLI_MPP_SENTENCE while the tempo method is on and offers OUSD, else "". */
+/** Do this instance's tempo challenges name OUSD? */
+export function tempoOffersOusd() {
+  return Boolean(tempoDiscoveryInfo()?.currencies.some((c) => String(c).toLowerCase() === TEMPO_OUSD_ADDRESS.toLowerCase()));
+}
+/** VISA_CLI_MPP_SENTENCE while VISA_CLI_PAYS is on and the tempo method offers OUSD, else "". */
 export function visaCliMppSentence() {
-  const t = tempoDiscoveryInfo();
-  return t && t.currencies.some((c) => String(c).toLowerCase() === TEMPO_OUSD_ADDRESS.toLowerCase()) ? VISA_CLI_MPP_SENTENCE : "";
+  if (String(process.env.VISA_CLI_PAYS || "").trim().toLowerCase() !== "on") return "";
+  return tempoOffersOusd() ? VISA_CLI_MPP_SENTENCE : "";
 }
 
 // The card price rule (server.js cardPriceFromQuote: def, quote -> card USD),

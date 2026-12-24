@@ -7,12 +7,12 @@ import { createLimiter as createRateLimiter, limitedWithRetryAfter } from "./rat
 import { NOT_CHARGED } from "./not-charged.js";
 import { jsSrc } from "./ledger-chrome.js";
 import { adShell } from "./sponsored-listing-copy.js";
-import { EU_COUNTRIES, sponsoredAddressKey } from "./sponsored-listing.js";
+import { sponsoredAddressKey } from "./sponsored-listing.js";
 import { sellerAdsOrderPage, sellerAdManagePage } from "./seller-ads-copy.js";
-import { SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdTextsServed, sellerAdsMax } from "./sponsored-switch.js";
+import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdTextsServed, sellerAdsMax } from "./sponsored-switch.js";
 import { AD_ID_RE } from "./seller-ads.js";
 
-const COUNTRIES = ["US", "GB", ...EU_COUNTRIES];
+const COUNTRIES = SELLER_AD_COUNTRIES;
 
 export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic, redact = (t) => t }) {
   const orders = createRateLimiter("seller-ads-order", { perMin: 3, perHour: 10 });
@@ -34,7 +34,7 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   app.get("/api/seller-ads", sold, (_req, res) => {
     res.set("Cache-Control", "no-store").json({
       priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
-      order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", legalName: "registered business name", country: "US", vatId: "EU and UK businesses only", email: "for the receipt", agree: true } },
+      order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", legalName: "registered business name", country: "US", email: "for the receipt", agree: true } },
       next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix.",
     });
   });

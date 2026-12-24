@@ -118,6 +118,13 @@ const turn = async (o) => idx.__crawlScheduledForTest(o);
   await idx.registerOrigin(O).catch(() => null);
   ok(fetchedFrom(O) === n, "a second registration inside the cooldown re-reads nothing");
   ok((await turn(O)) === "unchanged", "and the back-off stands: the origin is not read on the next cycle");
+  {
+    // A re-check request promises the next cycle (POST /api/reputation/recheck),
+    // so it sets our own back-off aside (a seller's waited 21 h, 2026-12-21).
+    const before = fetchedFrom(O);
+    ok((await idx.__crawlScheduledForTest(O, { asked: true })) === null && fetchedFrom(O) > before, "a requested re-check is read on its next turn, back-off or not");
+    ok((await turn(O)) === "unchanged", "and the back-off still holds the turns nobody asked for");
+  }
   // Past the cooldown a registration re-reads and puts it back on the cycle.
   idx.__resetForcedCrawlForTest();
   await idx.registerOrigin(O).catch(() => null);
@@ -173,6 +180,16 @@ const turn = async (o) => idx.__crawlScheduledForTest(o);
   await idx.__crawlSellerForTest(R);
   clock += CYCLE;
   ok((await turn(R)) === null, "an unscheduled read (registration) does not start the hinted wait");
+  // A re-check anyone may request sets our back-off aside, never the wait the
+  // seller asked for (POST /api/reputation/recheck takes any caller).
+  const HELD = "https://asked-hinted.example";
+  serve(HELD, hinted(HELD, 21600));
+  await turn(HELD);
+  clock += 30 * 60_000;
+  const hBefore = fetchedFrom(HELD);
+  ok((await idx.__crawlScheduledForTest(HELD, { asked: true })) === "unchanged" && fetchedFrom(HELD) === hBefore, "a requested re-check waits while the seller's own hint has not passed");
+  clock += 21600_000;
+  ok((await idx.__crawlScheduledForTest(HELD, { asked: true })) === null, "and is read once it has");
   // A state written before the hint existed (four fields) still decodes.
   await sellerLoad.noteDiscoveryRead("https://legacy.example", { manifestHash: "a", openapiHash: "b" });
   ok((await sellerLoad.revisitDue("https://legacy.example")).due === true, "an unhinted changed read stays on the cycle");

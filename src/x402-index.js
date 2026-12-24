@@ -1455,8 +1455,10 @@ class ObservedMap extends GuardedMap {
 // only when they changed.
 let successionsVersion = 0;
 class VersionedMap extends Map {
-  set(k, v) { successionsVersion++; return super.set(k, v); }
-  delete(k) { const had = super.delete(k); if (had) successionsVersion++; return had; }
+  // The database-backed directory writes an origin's rows when the origin is
+  // marked, and a succession decides whether they are listed (movedAway).
+  set(k, v) { successionsVersion++; const moved = super.get(k)?.to !== v?.to; super.set(k, v); if (moved && listings) listingsChanged(k); return this; }
+  delete(k) { const had = super.delete(k); if (had) { successionsVersion++; if (listings) listingsChanged(k); } return had; }
   clear() { successionsVersion++; super.clear(); }
 }
 // Set of origins auto-discovered from public x402 registries (distinct from
@@ -2854,13 +2856,20 @@ export function listRemovedOrigins() {
  * handful of requests a cycle. A marker we could not READ changes nothing: an
  * origin that is merely down must not be un-retired by its own outage.
  */
+const successionTriedAt = new Map(); // old origin -> the order of its latest re-check
+let successionTries = 0;
 export async function reverifySuccessions({ now = Date.now(), maxAgeMs = 24 * 3600_000, limit = 5, verify = verifySuccessionMarkers } = {}) {
-  const due = [...successions.entries()].filter(([, r]) => now - (r.at || 0) >= maxAgeMs).slice(0, limit);
+  // The least recently tried first: an old host that never answers again keeps
+  // its record and goes to the back, so it never holds the others' turn.
+  for (const k of successionTriedAt.keys()) if (!successions.has(k)) successionTriedAt.delete(k);
+  const due = [...successions.entries()].filter(([, r]) => now - (r.at || 0) >= maxAgeMs)
+    .sort((a, b) => (successionTriedAt.get(a[0]) || 0) - (successionTriedAt.get(b[0]) || 0)).slice(0, limit);
   let dropped = 0;
   for (const [from, r] of due) {
+    successionTriedAt.set(from, ++successionTries);
     let res = null;
     try { res = await verify(r.to, from); } catch { res = null; }
-    if (res && res.ok === false && res.reason) {
+    if (res && res.ok === false && res.reason && res.unread !== true) {
       // A definite NO from a readable pair of origins: the claim no longer
       // holds, so stop hiding the predecessor.
       successions.delete(from);
@@ -2869,7 +2878,7 @@ export async function reverifySuccessions({ now = Date.now(), maxAgeMs = 24 * 36
     } else if (res?.ok) {
       successions.set(from, { to: r.to, at: now });
     }
-    // res === null means unreadable. Leave it exactly as it was and try again
+    // res === null, or `unread`, means unreadable. Leave it exactly as it was and try again
     // next pass: an outage is not evidence either way.
   }
   if (dropped) persistSuccessions();
@@ -3108,15 +3117,22 @@ export function sharesPayTo(claimant, predecessor) {
 
 /** Fetch one origin's succession marker. Never throws; an unreadable marker is
  *  simply not a proof. */
-async function readMarker(origin, fetchImpl) { return readOriginMarker(origin, SUCCESSION_PATH, { fetchImpl }); }
+async function readMarker(origin, fetchImpl, opts = {}) { return readOriginMarker(origin, SUCCESSION_PATH, { fetchImpl, ...opts }); }
 
 /** Fetch the JSON document an origin serves at `path` (a well-known path), as
  *  the proof of control over that origin: served by the origin itself (a
  *  redirect off the origin, or off a path seller's prefix, is never followed
  *  or accepted), at most 4 KB, through the SSRF-guarded fetcher. The succession
  *  check and the seller owner proof (src/seller-owner-proof.js) read their
- *  markers here. Never throws; an unreadable marker is null. */
-export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs } = {}) {
+ *  markers here. Never throws; an unreadable marker is null.
+ *  `noAnswer()` is called when the null says nothing about the marker: the
+ *  origin was not reached, or answered with an error of its own, a rate limit
+ *  or a refusal. An origin that answered without the document (404, 410, a
+ *  body past the size read, a
+ *  redirect off it, a body that is not JSON) does not call it. */
+export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noAnswer = null } = {}) {
+  let reached = false, offOrigin = false;
+  const unread = () => { if (!offOrigin && !reached) noAnswer?.(); return null; };
   try {
     const url = `${String(origin).replace(/(?<!\/)\/+$/, "")}${path}`;
     // SSRF: `origin` is caller-supplied, so this goes through safeFetch - the
@@ -3135,14 +3151,15 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs } = 
     //
     // `fetchImpl` remains only for tests and is never the network path.
     const res = fetchImpl
-      ? await fetchImpl(url).then(async (r) => (r.ok ? { html: await r.text(), finalUrl: r.url || url } : null))
+      ? await fetchImpl(url).then(async (r) => { if (r.status === 404 || r.status === 410) reached = true; return r.ok ? { html: await r.text(), finalUrl: r.url || url } : null; })
       : await safeFetch(url, {
         headers: { accept: "application/json" }, maxBytes: 4096, userAgent: CRAWLER_UA, ...(timeoutMs ? { timeoutMs } : {}),
         // A marker served from another origin is never a proof (below), so a
         // redirect that leaves this origin is not followed at all.
-        beforeRedirect: (next) => { if (!sameOrigin(next, origin)) throw new Error("the marker redirects off its origin"); },
-      }).catch(() => null);
-    if (!res) return null;
+        beforeRedirect: (next) => { if (!sameOrigin(next, origin)) { offOrigin = true; throw new Error("the marker redirects off its origin"); } },
+      }).catch((e) => { if (e?.upstreamStatus === 404 || e?.upstreamStatus === 410 || e?.statusCode === 413) reached = true; return null; });
+    if (!res) return unread();
+    reached = true;
     // THE MARKER MUST BE SERVED BY THE ORIGIN ITSELF.
     //
     // safeFetch follows redirects (redirect: "follow"), and its SSRF guard
@@ -3159,7 +3176,7 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs } = 
     // app on the same host is not the seller.
     if (res.finalUrl && !(sellerPrefixOf(origin) ? isUnderSeller(res.finalUrl, origin) : sameOrigin(res.finalUrl, origin))) return null;
     return JSON.parse(String(res.html).slice(0, 4000));
-  } catch { return null; }
+  } catch { return unread(); }
 }
 
 const sameOrigin = (a, b) => {
@@ -3177,8 +3194,16 @@ const sameSeller = (named, sellerKey) => {
 
 /** Both origins must name the other, so neither can be annexed by the other. */
 export async function verifySuccessionMarkers(claimant, predecessor, { fetchImpl } = {}) {
-  const [mNew, mOld] = await Promise.all([readMarker(claimant, fetchImpl), readMarker(predecessor, fetchImpl)]);
-  if (!mNew || !mOld) return { ok: false, reason: `serve a JSON document at ${SUCCESSION_PATH} on BOTH origins: {"succeeds":"<old origin>"} on the new one and {"succeededBy":"<new origin>"} on the old one` };
+  // `unread`: every marker missing here is one its origin did not answer for,
+  // so none is known to be removed. An origin that answered without a marker
+  // naming the pair ends it, whatever the other one answers.
+  let newUnread = false, oldUnread = false;
+  const [mNew, mOld] = await Promise.all([
+    readMarker(claimant, fetchImpl, { noAnswer: () => { newUnread = true; } }),
+    readMarker(predecessor, fetchImpl, { noAnswer: () => { oldUnread = true; } }),
+  ]);
+  const unread = (newUnread || sameSeller(mNew?.succeeds || "", predecessor)) && (oldUnread || sameSeller(mOld?.succeededBy || "", claimant));
+  if (!mNew || !mOld) return { ok: false, ...(unread ? { unread: true } : {}), reason: `serve a JSON document at ${SUCCESSION_PATH} on BOTH origins: {"succeeds":"<old origin>"} on the new one and {"succeededBy":"<new origin>"} on the old one` };
   if (!sameSeller(mNew.succeeds || "", predecessor)) return { ok: false, reason: `${SUCCESSION_PATH} on the new origin must name the old origin as "succeeds"` };
   if (!sameSeller(mOld.succeededBy || "", claimant)) return { ok: false, reason: `${SUCCESSION_PATH} on the old origin must name the new origin as "succeededBy"` };
   return { ok: true, via: "cross-served markers" };
@@ -4036,9 +4061,19 @@ function priceKnownProjection(t) {
  *  quote its `price` is; every other row gets nothing, so its answer keeps
  *  its shape. */
 function perRequestProjection(t) {
-  if (!isPricedPerRequest(t)) return {};
-  const at = t.quoteSource === "live-402" ? Number(t.quoteObservedAt) : NaN;
-  return { pricing: PRICING_PER_REQUEST, ...(Number.isFinite(at) && at > 0 ? { priceObservedAt: new Date(at).toISOString() } : {}) };
+  const perRequest = isPricedPerRequest(t), range = t?.declaredPriceRange;
+  // A row listed at one price whose seller declares that a request can cost
+  // more carries the range too ($0.02 a day is $7.30 a year); one whose range
+  // is a single price does not.
+  if (!perRequest && !(Array.isArray(range) && range[1] > range[0])) return {};
+  const at = perRequest && t.quoteSource === "live-402" ? Number(t.quoteObservedAt) : NaN;
+  return {
+    ...(perRequest ? { pricing: PRICING_PER_REQUEST } : {}),
+    ...(Number.isFinite(at) && at > 0 ? { priceObservedAt: new Date(at).toISOString() } : {}),
+    // The lowest and highest price the seller's own OpenAPI says a request can
+    // cost. Shown, never read for ranking, routing or payment.
+    ...(Array.isArray(range) && range[0] > 0 && range[1] >= range[0] ? { declaredPriceRangeUsd: { min: microUsdToPrice(range[0]), max: microUsdToPrice(range[1]) } } : {}),
+  };
 }
 /** The route-execute tier for a row's price (routeExecuteHint), marked per
  *  request when the row is: the underlying figure is the latest quote. */
@@ -4047,7 +4082,7 @@ function executeViaOf(t) {
   if (!hint) return null;
   return isPricedPerRequest(t) ? { ...hint, pricing: PRICING_PER_REQUEST } : hint;
 }
-export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt.";
+export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt. declaredPriceRangeUsd, when present, is the lowest and highest price the seller's own OpenAPI declares: the price depends on the request.";
 function isObservedFree(t, now = Date.now()) {
   const at = Number(t?.freeObservedAt || t?.quoteRetiredAt);
   return t?.quoteSource === "live-200" && Number.isFinite(at) && at > 0 && now - at < QUOTE_MAX_AGE_MS;
@@ -4956,6 +4991,7 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
           const micro = priceToMicroUsd(pay.price);
           return micro != null && micro > 0 ? { originDeclaredPrice: microUsdToPrice(micro) } : {};
         })(),
+        ...((range) => (range ? { declaredPriceRange: range } : {}))(declaredPriceRangeOf(op)),
         ...(pay.networks.length ? { networks: pay.networks } : {}),
         ...(Object.keys(pay.payToByNetwork).length ? { payToByNetwork: pay.payToByNetwork } : {}),
         // The operation's own documentation link (externalDocs.url), kept
@@ -6296,6 +6332,17 @@ const PAYMENT_ANNOTATION_KEYS = [
 const SCALAR_PRICE_KEYS = ["x-price", "x-x402-price", "x-x402-price-usdc", "x-price-usd", "x-price-usdc", "x-x402-price-usd"];
 const OBJECT_PAYMENT_KEYS = ["x-payment-info", "x-x402", "x-402", "x-payment", "x-x402-payment", "x-pricing", "x-payment-protocol"];
 const isScalar = (v) => typeof v === "number" || typeof v === "string";
+/** The dollar range an operation declares for a price that depends on the
+ *  request (`x-payment-info: { price: { mode: "dynamic", currency: "USD", min,
+ *  max } }`), as [min, max] in micro-dollars, or null. Dollars only, by name:
+ *  a range in anything else is not one we can size. */
+export function declaredPriceRangeOf(op) {
+  const p = op && typeof op === "object" && Object.hasOwn(op, "x-payment-info") ? op["x-payment-info"]?.price : null;
+  if (!p || typeof p !== "object" || p.mode !== "dynamic" || String(p.currency || "").toUpperCase() !== "USD") return null;
+  const micro = (x) => ((typeof x === "number" || (typeof x === "string" && /^\s*\d+(\.\d+)?\s*$/.test(x))) ? Math.round(Number(x) * 1e6) : NaN);
+  const min = micro(p.min), max = micro(p.max);
+  return min > 0 && max >= min && max < DOLLAR_READING_CEILING * 1e6 ? [min, max] : null;
+}
 export function openapiOperationPayment(op) {
   const first = openapiOperationPaymentOnce(op);
   if (first.price != null || first.paid === false || !op || typeof op !== "object") return first;
@@ -6805,6 +6852,7 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     // checked again against this row's seller origin.
     ...(o.sellerDocsUrl !== undefined ? sellerDocsFieldOf({ externalDocs: { url: o.sellerDocsUrl } }, o.seller ?? b.seller) : {}),
     price,
+    ...(o.declaredPriceRange ? { declaredPriceRange: o.declaredPriceRange } : {}),
     // A chain the operation names that no payment has reached yet is offered too.
     ...(missingNetworks(bazaar, o).length ? { networks: [...(bazaar.networks || []), ...missingNetworks(bazaar, o)] } : {}),
     // What the ORIGIN itself declared this crawl, kept separately so a later
@@ -9126,7 +9174,7 @@ function noteLandingHeld(origin, host) {
  *  served was not parsed). "landing": its documents are read from another
  *  operator's host whose landed allowance for the day is spent. Either way the
  *  entry stays as the last completed read left it. */
-async function crawlScheduled(origin, outcome = { ours: false }) {
+async function crawlScheduled(origin, outcome = { ours: false }, { asked = false } = {}) {
   // A document of this origin was not parsed on its last read (KeptPrevious):
   // its scheduled turns pass under the same word with no request until the
   // parser's memory of that document ends (crawlParseRecallMs), rather than
@@ -9138,7 +9186,7 @@ async function crawlScheduled(origin, outcome = { ours: false }) {
   const keptWait = keptPreviousWait(origin);
   if (keptWait) { if (keptWait !== KEEP_PREVIOUS.ended) noteTurnNotRead(origin); return keptWait; }
   const landsOn = [cache.get(origin)?.redirectedTo, landingHeldOn.get(origin)].filter(Boolean);
-  const plan = await sellerLoad.crawlPlan(origin, { landsOn });
+  const plan = await sellerLoad.crawlPlan(origin, { landsOn, asked });
   if (plan.skip) { noteTurnNotRead(origin); return plan.skip; }
   landingHeldOn.delete(origin);
   sellerLoad.noteSlowRead(origin, "x402");
@@ -9211,7 +9259,7 @@ function noteTurnNotRead(origin, at = Date.now()) {
   turnNotReadAt.set(origin, at);
   while (turnNotReadAt.size > LANDING_HELD_CAP) turnNotReadAt.delete(turnNotReadAt.keys().next().value);
 }
-export async function __crawlScheduledForTest(originUrl) { return crawlScheduled(originUrl); }
+export async function __crawlScheduledForTest(originUrl, opts) { return crawlScheduled(originUrl, undefined, opts); }
 /** Test seam: when an origin's scheduled turn last passed for a limit of ours (null when never). */
 export function __turnNotReadAtForTest(originUrl) { return turnNotReadAt.get(originUrl) ?? null; }
 /** Test seam: one whole crawl cycle (no lease), and the summary it logged. */
@@ -10941,6 +10989,13 @@ function* computeAliasOriginsSteps(cacheMap) {
   // set (index listing, remote pool, route query, seller roster) all honour it
   // without a second exclusion to keep in step.
   for (const o of supersededOrigins(cacheMap)) aliases.add(o);
+  // Two origins that point at each other: a redirect that leads back here folds
+  // nothing, so one of them always stays (a recorded succession still holds).
+  if (cacheMap === cache) for (const o of base) {
+    if (successions.has(o)) continue;
+    const v = cache.get(o), host = canonicalHostOf(v?.redirectedTo);
+    if (host && redirectComesBack(o, cache.get(`https://${host}`))) aliases.delete(o);
+  }
   return aliases;
 }
 function* computeAliasOriginsBaseSteps(entries) {
@@ -10979,6 +11034,12 @@ function* computeAliasOriginsBaseSteps(entries) {
     const theirs = slugSet(primary.v);
     let subset = true;
     for (const s of mine) if (!theirs.has(s)) { subset = false; break; }
+    // Under a permanent redirect the old host's tools are the primary's at the
+    // same address, whatever each is called: the old host's rows may come from
+    // a registry (named by their path) and the primary's from its OpenAPI
+    // (named by operationId), and a name mismatch kept both listed. A homepage
+    // field alone is a claim, so it still needs the names.
+    if (!subset && canonicalHostOf(v?.redirectedTo) === homeHost) subset = toolsAllAt(v.tools, primary.v);
     if (subset) aliases.add(origin);
   }
   // One service on a durable domain and again on a generated deployment host
@@ -11474,7 +11535,7 @@ async function runCrawl() {
     const oursByOrigin = new Map();
     const takeTurn = async (origin) => {
       const outcome = { ours: false };
-      const skip = await crawlScheduled(origin, outcome);
+      const skip = await crawlScheduled(origin, outcome, { asked: Boolean(prefer?.(origin)) });
       if (skip) skipped.set(origin, skip); else oursByOrigin.set(origin, outcome.ours);
     };
     // Origins that share one landing host's allowance are read one after
@@ -14631,7 +14692,7 @@ function sellerDetailOf(origin, v, rows = null) {
     tools: detailRows(),
   };
   if (detail.tools.some((t) => t.sellerDocsUrl)) detail.sellerDocsUrlLegend = SELLER_DOCS_URL_LEGEND;
-  if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST)) detail.pricingLegend = PER_REQUEST_LEGEND;
+  if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST || t.declaredPriceRangeUsd)) detail.pricingLegend = PER_REQUEST_LEGEND;
   return detail;
 }
 
@@ -16843,7 +16904,12 @@ const yieldToLoop = () => new Promise((r) => setImmediate(r));
 // read their view of the cache (so a suite can stop one right after it has).
 let routeQueryViews = 0;
 export function _routeQueryStepsForTest(args) { return { steps: routeQuerySteps({ ...args, drainBacklog: false }), views: () => routeQueryViews }; }
-export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null, onTurn = null, signal = null } = {}) {
+// `partialOk` (the free searches): while the index is still taking in a large
+// backlog (minutes after a restart), or when the turn does not come within
+// BACKLOG_WAIT_MS, the query answers from the rows indexed so far, marked
+// `partialIndex`, instead of holding its caller for the rest.
+const BACKLOG_WAIT_MS = 2500, BACKLOG_LARGE_ENTRIES = 300;
+export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null, onTurn = null, signal = null, partialOk = false } = {}) {
   // Our own rows' statics are being read at boot (warmLocalRouteStatics): wait
   // for that pass, off this query's slices, rather than read them here.
   if (localStaticsWarm && args?.include !== "external") await localStaticsWarm;
@@ -16852,7 +16918,19 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
   // call whose scored memo already holds its ranking (the /api/route
   // shortlist after its page) scans nothing and goes straight on.
   const scans = args?.include !== "local" && !(args?.scoredMemo && args.scoredMemo.key !== undefined);
-  const release = scans && routeIndexHasBacklog() ? await backlogTurn() : null;
+  let release = null;
+  if (scans && routeIndexHasBacklog()) {
+    if (partialOk && routeIdx.pending.size > BACKLOG_LARGE_ENTRIES) return routeQueryIndexedOnly(args, sliceMs, onBusy, signal);
+    const turn = backlogTurn();
+    let timer = null;
+    const late = partialOk ? new Promise((r) => { timer = setTimeout(() => r(undefined), BACKLOG_WAIT_MS); }) : null;
+    release = late ? await Promise.race([turn, late]) : await turn;
+    clearTimeout(timer);
+    if (release === undefined) {
+      turn.then((r) => r?.());
+      return routeQueryIndexedOnly(args, sliceMs, onBusy, signal);
+    }
+  }
   // A caller that stopped waiting while this query waited for its turn (its
   // busy answer is already sent: `signal`) scans nothing: the turn passes on
   // at once, so the queries behind it are not held by work nobody reads.
@@ -16890,6 +16968,14 @@ async function backlogTurn() {
   await before;
   if (!routeIndexHasBacklog()) { release(); return null; }
   return release;
+}
+// Marked `partialIndex` when the query left a seller out, whatever the index
+// has taken in by the time it answers.
+async function routeQueryIndexedOnly(args, sliceMs, onBusy, signal) {
+  let skipped = false;
+  const out = await routeQueryInThreadRun({ ...args, indexedOnly: true, onSkipped: () => { skipped = true; } }, sliceMs, onBusy, signal);
+  if (skipped && out && typeof out === "object") out.partialIndex = true;
+  return out;
 }
 async function routeQueryInThreadRun(args, sliceMs, onBusy, signal = null) {
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
@@ -16986,7 +17072,7 @@ function* routeQuerySteps(args) {
   rowIds.active.set(token, { n: ++rowIds.queriesStarted, at: Date.now() });
   try { return yield* routeQueryStepsRun(args); } finally { rowIds.active.delete(token); }
 }
-function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true }) {
+function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true, indexedOnly = false, onSkipped = null }) {
   if (routeQueryFaultForTest) { const e = routeQueryFaultForTest; routeQueryFaultForTest = null; throw e; }
   const q = String(query || "").slice(0, 500);
   // Unicode-aware (src/query-terms.js): a CJK query used to tokenize to
@@ -17175,6 +17261,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     const live = new Set(liveOrder);
     routeQueryViews++;
     const unindexed = routeIndexUnindexedLive(); // entry -> origin, scanned whole
+    if (indexedOnly && unindexed.size) onSkipped?.();
     // Which entries are in the pool this query: the routable / alias / self
     // filters, decided once per ENTRY (a seller's 500 candidate rows used to
     // re-run them 500 times). A per-query set dedupes a tool reached through
@@ -17260,7 +17347,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
       for (const tok of toks) for (const sel of selectedBy) if (sel(tok)) return true;
       return false;
     };
-    for (const [v, origin] of unindexed) {
+    for (const [v, origin] of indexedOnly ? [] : unindexed) {
       if (!okOf(v, origin)) continue;
       let pool;
       // An entry whose rows cannot be read is dropped (decoration contains it);
@@ -18124,7 +18211,59 @@ function directoryListsEntry(origin, v, self) {
   if (!origin.startsWith("https:")) return false;
   if (isSelfSeller(origin, { baseUrl: self || "", redirectedTo: v?.redirectedTo })) return false;
   if (v?.error) return false;
-  return healthScore(v) > 0;
+  if (!(healthScore(v) > 0)) return false;
+  return !movedAway(origin, v);
+}
+/** Has this seller moved to another origin we list, by a proof of its own: a
+ *  recorded succession, or a permanent redirect to an origin that lists every
+ *  one of its tools (by name or at the same address)? The router and the
+ *  seller list fold such an origin (computeAliasOrigins); the directory reads
+ *  this per origin, so its two builds need no walk of the whole cache. Only
+ *  these two proofs: a homepage field alone never takes rows off the
+ *  directory. False while the new origin is missing or in error. */
+function movedAway(origin, v) {
+  if (sellerPrefixOf(origin)) return false;
+  const heir = cache.get(successions.get(origin)?.to);
+  if (heir && !heir.error) return true;
+  const host = canonicalHostOf(v?.redirectedTo);
+  if (!host || host === canonicalHostOf(origin) || !v.tools?.length) return false;
+  const to = cache.get(`https://${host}`) || cache.get(String(v.redirectedTo).replace(/\/+$/, ""));
+  if (!to || to === v || to.error) return false;
+  const home = canonicalHostOf(to.manifest?.homepage);
+  if (home && home !== host) return false; // the new origin names another home (the fold's rule)
+  if (redirectComesBack(origin, to)) return false;
+  return toolsAllAt(v.tools, to);
+}
+/** Does `to`, the entry `origin` redirects to, lead back to `origin` by its own
+ *  succession or redirect (or theirs, a few steps on)? Folding each side of
+ *  such a loop into the other would list neither. */
+const REDIRECT_CHAIN_MAX = 8;
+function redirectComesBack(origin, to) {
+  const own = canonicalHostOf(origin);
+  let at = to, host = canonicalHostOf(cache.get(origin)?.redirectedTo);
+  for (let i = 0; i < REDIRECT_CHAIN_MAX && at && host; i++) {
+    const next = canonicalHostOf(successions.get(`https://${host}`)?.to) || canonicalHostOf(at.redirectedTo);
+    if (!next || next === host) return false;
+    if (next === own) return true;
+    host = next;
+    at = cache.get(`https://${host}`);
+  }
+  return Boolean(at && host && (successions.get(`https://${host}`)?.to || at.redirectedTo)); // a chain this long is not one we followed to its end
+}
+/** The address a tool is listed at ("POST /v1/x"), or null. */
+function toolAddressOf(t) { return typeof t?.route === "string" && t.route ? `${String(t.method || "GET").toUpperCase()} ${t.route}` : null; }
+// Kept per entry (the crawler replaces an entry, it does not edit one): any
+// number of hosts may redirect to one large seller.
+const namesAndAddressesMemo = keyMemo("namesAndAddressesMemo"); // entry -> { names, at }
+/** Is every one of `mine` a tool of the entry `to`, by name or at the same address? */
+function toolsAllAt(mine, to) {
+  let m = namesAndAddressesMemo.get(to);
+  if (!m) {
+    m = { names: new Set(), at: new Set() };
+    for (const t of to.tools || []) { m.names.add(t?.slug); const a = toolAddressOf(t); if (a) m.at.add(a); }
+    namesAndAddressesMemo.set(to, m);
+  }
+  return mine.every((t) => m.names.has(t?.slug) || m.at.has(toolAddressOf(t)));
 }
 /** One crawled tool as the directory serves it. The in-memory directory and the
  *  database-backed one both build their rows here, so they cannot drift.
@@ -18414,7 +18553,28 @@ async function listingRowsForOriginSliced(origin, sliceMs = LISTINGS_ROWS_SLICE_
 /** The warm load is over: no warm start is folding rows, and the state
  *  database's warm load (when this process started one) has landed. */
 const listingsWarmSettled = () => !warmStartInProgress && (!warmLoader || warmLoader.isLoaded());
+// host -> the origins whose documents permanently redirect to it, kept as
+// entries are marked: their rows are listed or not by the state of THAT host's
+// entry (movedAway), so a change there marks them too.
+const redirectersOf = new Map();
+const redirectHostOf = new Map(); // origin -> the host it is filed under
+function noteRedirecter(origin) {
+  const host = canonicalHostOf(cache.get(origin)?.redirectedTo);
+  const was = redirectHostOf.get(origin);
+  if (was === host || (!was && !host)) return;
+  if (was) { const s = redirectersOf.get(was); s?.delete(origin); if (!s?.size) redirectersOf.delete(was); redirectHostOf.delete(origin); }
+  if (host) { if (!redirectersOf.has(host)) redirectersOf.set(host, new Set()); redirectersOf.get(host).add(origin); redirectHostOf.set(origin, host); }
+}
+/** Mark every origin whose place in the directory rests on `origin`'s entry:
+ *  those that redirect to it and those it succeeded. A mark whose rows did
+ *  not change is a hash compare, not a write. */
+function markMovedTo(origin) {
+  for (const o of redirectersOf.get(canonicalHostOf(origin)) || []) if (o !== origin) listings.markDirty(o, { backfill: false });
+  for (const [from, rec] of successions) if (rec?.to === origin && cache.has(from)) listings.markDirty(from, { backfill: false });
+}
 function listingsChanged(origin) {
+  noteRedirecter(origin);
+  markMovedTo(origin);
   // Until the warm load lands, every origin it folds is part of the backfill:
   // the directory is partial until each one's first write lands.
   listings.markDirty(origin, { backfill: !listingsWarmSettled() });
@@ -18481,7 +18641,7 @@ export function configureListingsStore({ excludeOrigin = "", ourTools = null } =
     });
   }
   if (Array.isArray(ourTools)) listings.setOurs(ourTools);
-  for (const origin of cache.keys()) listings.markDirty(origin, { backfill: true });
+  for (const origin of cache.keys()) { noteRedirecter(origin); listings.markDirty(origin, { backfill: true }); }
   if (cache.size) scheduleListingsFlush();
   if (!listingsReconcileTimer) {
     // Stored origins the cache no longer holds are removed: first a few

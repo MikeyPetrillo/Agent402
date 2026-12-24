@@ -40,6 +40,74 @@ ok(searchTerms("word ".repeat(400) + Array.from({ length: 200 }, (_, i) => `t${i
   const none = searchPages(searchTerms("zzzqqqxxy"));
   ok(none.guides.length === 0 && none.docs.length === 0, "a word on no page matches nothing");
   const html = searchPage(BASE, { q: "zzzqqqxxy", catalog: {} });
+  {
+    // The ad place left empty: our own line, only under results, never labeled as an ad.
+    const adSpace = { price: "$10", days: 7, href: "/sell/ads" };
+    const own = searchPage(BASE, { q: "x402", catalog: {}, adSpace }), plain = searchPage(BASE, { q: "x402", catalog: {} });
+    const at = own.indexOf('<section class="sp-group sp-house"'), card = own.slice(at, own.indexOf("</section>", at) + 10);
+    ok(at > 0 && /aria-label="Advertise here"/.test(card) && /<span class="sp-house-fig">\$10<\/span> for 7 days, paid by card</.test(card) && /<a class="btn btn-secondary" href="\/sell\/ads">See how ads work<\/a>/.test(card) && !/aria-label="Ad"/.test(own) && !/class="[^"]*\bsp-ad\b/.test(own), "an empty ad place says it is for sale, in our own name");
+    {
+      // Its words: the heading is ours, nothing reads as a paid placement, and it promises nothing.
+      const words = card.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      ok((card.match(/<h[1-6][^>]*>[^<]*<\/h[1-6]>/g) || []).join("") === "<h2>Advertise here</h2>" && !/\bAds?\b|\bAD\b/.test(words) && !/sponsor|promoted|paid for by/i.test(words) && !/rel="sponsored/.test(card), "the card's one heading is exactly Advertise here, and it carries no Ad label");
+      ok(/For businesses based in the United States/.test(words) && /one labeled ad that can show after the results of matching tool searches/.test(words) && /paid by card/.test(words) && !/can place/.test(words), "the card says who it is for, what is sold and how it is paid, as an offer");
+      ok(!/visitor|reader|impression|view|click|sale|traffic|reach|guarantee|best|top\b|only|now\b|today|limited|hurry/i.test(words) && (words.match(/\d[\d,.]*/g) || []).join(" ") === "10 7", "the card holds no number of visitors, no promise and no number but the price and the days");
+      // The price, the days and the link are the caller's, escaped; a typed literal fails here.
+      const otherPage = searchPage(BASE, { q: "x402", catalog: {}, adSpace: { price: "$25<b>", days: 14, href: "/sell/ads?a=1&b=<2>" } });
+      const o = otherPage.slice(otherPage.indexOf('<section class="sp-group sp-house"'));
+      const other = o.slice(0, o.indexOf("</section>"));
+      ok(/<span class="sp-house-fig">\$25&lt;b&gt;<\/span> for 14 days, paid by card</.test(other) && /href="\/sell\/ads\?a=1&amp;b=&lt;2&gt;"/.test(other) && !/\$10|7 days|<b>|href="\/sell\/ads"/.test(other), "the card's price, days and link come from the server, escaped");
+      ok(at > own.lastIndexOf('<ul class="sp-list">') && at > own.lastIndexOf("</ul>") && !/\u2014|\sstyle=|<img|<script|url\(/.test(card), "the card is after the last result list, with no em dash, style attribute, image or script");
+      const css = own.slice(own.indexOf(".sp-house{"), own.indexOf("}}", own.indexOf(".sp-house{")));
+      ok(/\.sp-house\{[^}]*border:1px dashed var\(--dash\)/.test(css) && !/background|var\(--accent|var\(--card\)|radius-pill|#[0-9a-f]{3,8}\b|rgb/i.test(css) && !/\.sp-house/.test(plain) && !/\.sp-ad\{/.test(own), "the card is a dashed outline on the page ground: no fill, no accent, no color of its own, and its CSS ships only with it");
+    }
+    ok(!/Advertise here/.test(plain) && !/Advertise here/.test(searchPage(BASE, { q: "zzzqqqxxy", catalog: {}, adSpace })) && !/Advertise here/.test(searchPage(BASE, { adSpace })), "control: nothing while none is sold, on a search that matched nothing, or before one");
+  }
+  {
+    // The paid ad card (adCard): a labeled, bounded card after the results. Both kinds are rendered
+    // here from a stub of what the server hands the page, with values that must come out escaped.
+    const catalog = { "POST /api/hash-text": { slug: "hash-text", name: "Hash text", description: "Hash a text with SHA-256 and return the digest as hex.", price: "$0.001", category: "crypto" } };
+    const POLICY = `${BASE}/sponsored?a=1&b=2`; // on this site, as served: the shell marks no arrow on it
+    const outsideAd = { sponsoredPolicy: POLICY, sponsored: [{ outsideService: true, label: "Ad", sponsor: { domain: "api.parcel-quotes.test" }, link: `${BASE}/sponsored/go/ad_1?x=1&y=<2>`, endpoint: { price: "$0.01" },
+      sellerProvided: { sellerName: "Parcel & Quotes, Inc.", name: "Hash <b>Maker</b>", description: "Hashes a text <i>fast</i>." },
+      disclosure: "Ad: the business behind api.parcel-quotes.test paid Agent402 to show its own service here. Ads do not change the results above, which are ranked only by how well each tool matches your search. Agent402 does not sell or endorse this service." }] };
+    const toolAd = { sponsoredPolicy: POLICY, sponsored: [{ label: "Ad", slug: "hash-text", name: "Hash <text>", price: "$0.001", description: "Hash a text & return the digest.", sponsor: { name: "Example Data & Co", domain: "example-data.test" },
+      disclosure: "Ad: Example Data & Co paid Agent402 to show this tool here and pays for the offer. Ads do not change the results above, which are ranked only by how well each tool matches your search." }] };
+    const page = (ad, extra = {}) => searchPage(BASE, { q: "hash text", catalog, sponsoredFor: () => ad, ...extra });
+    const cardOf = (html) => { const at = html.indexOf('<section class="sp-group sp-ad"'); return at < 0 ? "" : html.slice(at, html.indexOf("</section>", at) + 10); };
+    const unesc = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+    const textOf = (card) => unesc(card.replace(/<[^>]+>/g, "\n")).split("\n").map((x) => x.trim()).filter(Boolean);
+    const outsidePage = page(outsideAd), toolPage = page(toolAd), plainPage = searchPage(BASE, { q: "hash text", catalog });
+    const outside = cardOf(outsidePage), tool = cardOf(toolPage);
+    for (const [kind, html, card] of [["a seller's own service", outsidePage, outside], ["a sponsored tool", toolPage, tool]]) {
+      ok(card.startsWith('<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">Ad: paid for by ') && html.split('class="sp-group sp-ad"').length === 2 && html.indexOf(card) > html.lastIndexOf("</ul>", html.indexOf(card)) && html.indexOf(card) > html.indexOf('aria-label="Tools"') && !/sp-house|Advertise here/.test(html), kind + ": one section, sp-group sp-ad with aria-label Ad, after the results, opening on its label");
+      ok((card.match(/<h2[\s>]/g) || []).length === 1 && (card.match(/<h3[\s>]/g) || []).length === 1 && card.indexOf("<h2") < card.indexOf("<h3") && !/<h2[^>]*>\s*Ad\s*<\/h2>/.test(card) && !/<h[1-6][^>]*>(?:(?!<\/h[1-6]>)[\s\S])*<h[1-6]/.test(card), kind + ": the label is the card's one h2, before the name's h3, and no heading says a bare Ad a second time");
+      ok(!/\u2014|\sstyle=|<img|<svg|<script|<ul|<li|url\(|\bhidden\b|aria-hidden|ml-sr/.test(card) && /<p class="sp-ad-note">Ad: [^<]+ <a href="http:\/\/127\.0\.0\.1:10402\/sponsored\?a=1&amp;b=2">About ads<\/a><\/p><\/section>$/.test(card), kind + ": no style attribute, image, script or hidden text; it is not a result row; it closes on the disclosure and the About ads link");
+    }
+    eq(JSON.stringify(textOf(outside)), JSON.stringify(["Ad: paid for by Parcel & Quotes, Inc. (api.parcel-quotes.test)", "Hash <b>Maker</b>", "$0.01 a call when we read it, paid to that seller", "The seller says:", "Hashes a text <i>fast</i>.", outsideAd.sponsored[0].disclosure, "About ads"]), "a seller's own service: every word shown, in order, the label first");
+    eq(JSON.stringify(textOf(tool)), JSON.stringify(["Ad: paid for by Example Data & Co", "Hash <text>", "$0.001", "a call, first call free for a new wallet", "Hash a text & return the digest.", toolAd.sponsored[0].disclosure, "About ads"]), "a sponsored tool: every word shown, in order, the label first");
+    ok(/<h3><a href="http:\/\/127\.0\.0\.1:10402\/sponsored\/go\/ad_1\?x=1&amp;y=&lt;2&gt;" rel="sponsored nofollow noopener">Hash &lt;b&gt;Maker&lt;\/b&gt;<\/a><\/h3>/.test(outside) && (outside.match(/rel="/g) || []).length === 1 && /<h3><a href="\/tools\/hash-text">Hash &lt;text&gt;<\/a><\/h3>/.test(tool), "the outside link keeps rel=\"sponsored nofollow noopener\"; the tool's link is its own page; names are escaped");
+    ok(/<p class="sp-ad-words sp-ad-says"><span class="sp-ad-who">The seller says:<\/span> Hashes a text &lt;i&gt;fast&lt;\/i&gt;\.<\/p>/.test(outside) && /<p class="sp-price">\$0\.01 a call when we read it, paid to that seller<\/p>/.test(outside) && !/sp-ad-fig|sp-ad-ours/.test(outside), "the seller's words are named as the seller's, and its price sentence is one run of text, not set as a catalog figure");
+    ok(/<p class="sp-ad-words">Hash a text &amp; return the digest\.<\/p>/.test(tool) && !/sp-ad-says|sp-ad-who|The seller says|rel="sponsored/.test(tool) && /<p class="sp-price sp-ad-ours"><span class="sp-ad-fig">\$0\.001<\/span> a call, first call free for a new wallet<\/p>/.test(tool), "our own catalog words never take the seller's class or lead-in");
+    {
+      const bare = cardOf(page({ sponsoredPolicy: POLICY, sponsored: [{ ...toolAd.sponsored[0], price: "", description: "", name: "" }] }));
+      eq(JSON.stringify(textOf(bare)), JSON.stringify(["Ad: paid for by Example Data & Co", "hash-text", toolAd.sponsored[0].disclosure, "About ads"]), "a sponsored tool with no price or description still opens on the label and closes on the disclosure");
+    }
+    {
+      // Its CSS: shipped only with the card, on tokens, the label a 13px bold heading in the body face, nothing that shouts.
+      const css = outsidePage.slice(outsidePage.indexOf(".sp-ad{"), outsidePage.indexOf("}}", outsidePage.lastIndexOf("@media (pointer:coarse){.sp-ad-body h3 a{")) + 2);
+      const rule = (sel) => { const at = css.indexOf(sel + "{"); return at < 0 ? "" : css.slice(at, css.indexOf("}", at) + 1); };
+      ok(css.length > 200 && !/\.sp-ad[\s{,.-]/.test(plainPage) && !/\.sp-house/.test(outsidePage), "the card's CSS ships only with the card, and the house card's does not ship with it");
+      ok(/\.sp-ad\{border:1px solid var\(--hairline\);border-radius:var\(--radius\);background:var\(--card\);\}/.test(css) && !/#[0-9a-f]{3,8}\b|rgb|hsl|animation|transition|@keyframes|url\(|radius-pill|box-shadow|background:var\(--accent|!important/i.test(css), "a bounded card: a solid hairline on the raised surface at the surface radius; no color literal, accent fill, shadow, image or motion");
+      ok(/font-family:var\(--font-body\)/.test(rule(".sp-ad h2.sp-ad-label")) && /font-size:var\(--fs-sm\)/.test(rule(".sp-ad h2.sp-ad-label")) && /font-weight:700/.test(rule(".sp-ad h2.sp-ad-label")) && /color:var\(--ink\)/.test(rule(".sp-ad h2.sp-ad-label")), "the label is set in the body face at 13px, weight 700, in ink");
+      ok(/font-size:var\(--fs-sm\)/.test(rule(".sp-ad-note")) && /color:var\(--muted\)/.test(rule(".sp-ad-note")) && !/var\(--fs-(2xs|xs)\)|var\(--faint\)|opacity|display:none|visibility|clip|text-indent|font-size:0|max-height|line-clamp|text-overflow/.test(css), "the disclosure is 13px in the muted token; nothing in the card is under 13px, faint, dimmed, clipped or hidden");
+      ok(/font-size:var\(--fs-lg\)/.test(rule(".sp-ad-body h3")) && /font-size:var\(--fs-lg\)/.test(outsidePage.match(/\.sp-list h3\{[^}]*\}/)?.[0] || "") && !/var\(--fs-(xl|2xl|3xl|4xl|5xl|hero)\)/.test(css), "the ad's name is the size of a result's title, and nothing in the card is larger");
+      ok((css.match(/var\(--font-mono\)/g) || []).length === 1 && /font-family:var\(--font-mono\)/.test(rule(".sp-ad-fig")) && (css.match(/[{;]color:var\(--accent\)/g) || []).length === 1 && /[{;]color:var\(--accent\)/.test(rule(".sp-ad-fig")), "mono and the accent are set once, on our own catalog price figure");
+      ok(css.includes("@media (pointer:coarse){.sp-ad-body h3 a{display:inline-flex;align-items:center;min-height:var(--tap-min);max-width:100%;overflow-wrap:anywhere;}}") && !/\.sp-ad-note a\{[^}]*(padding|margin|display|min-height)/.test(css), "on a coarse pointer the name link is a 44px box in its own space that wraps a long name; the link in the disclosure sentence keeps its line");
+      ok(!/margin[a-z-]*:(?:[^;}]*[\s(,])?-(?=[\d.]|var|calc)/.test(css) && /margin/.test(css), "no negative margin in the card's CSS: nothing is pulled over the line beside it");
+    }
+    ok(cardOf(page(null)) === "" && cardOf(page({ sponsored: [] })) === "" && cardOf(searchPage(BASE, { q: "hash text", catalog, sponsoredFor: () => { throw new Error("x"); } })) === "" && cardOf(searchPage(BASE, { q: "zzzqqqxxy", catalog, sponsoredFor: () => outsideAd })) === "" && cardOf(searchPage(BASE, { sponsoredFor: () => outsideAd })) === "" && /class="sp-group sp-house"/.test(page(null, { adSpace: { price: "$10", days: 7, href: "/sell/ads" } })) && !/sp-house/.test(page(outsideAd, { adSpace: { price: "$10", days: 7, href: "/sell/ads" } })), "control: no card with no ad, an empty or failed answer, no match or no query; the house card shows only when no ad does");
+  }
   ok(/Nothing matched zzzqqqxxy\./.test(html) && !/class="sp-group"/.test(html), "a query with no match says so and lists nothing");
 }
 

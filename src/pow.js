@@ -825,6 +825,16 @@ export function verifyHeartbeatToken(headerValue, nowMs = Date.now()) {
   return false;
 }
 
+/** What every place that names the bare challengeUrl says beside it: a challenge
+ *  is for one tool, so the URL answers only with that tool's slug. */
+export function challengeUrlHelp(baseUrl) {
+  return {
+    challengeUrlTemplate: `${baseUrl}/api/pow/challenge?slug={slug}`,
+    challengeUrlExample: `${baseUrl}/api/pow/challenge?slug=hash`,
+    challengeUrlNote: "slug is required: a challenge is issued for one tool. GET /api/pow lists the eligible slugs.",
+  };
+}
+
 /** Machine-readable description of the PoW option for discovery surfaces. */
 export function powInfo(baseUrl, computeSlugs) {
   return {
@@ -832,6 +842,7 @@ export function powInfo(baseUrl, computeSlugs) {
     summary:
       "Agents without a wallet can access the pure-CPU tools by solving a sha256 puzzle (a fraction of a second of the caller's CPU) instead of paying USDC. No money, no AI tokens, no model involved. Request a challenge, solve it, and resend with the X-Pow-Solution header.",
     challengeUrl: `${baseUrl}/api/pow/challenge`,
+    ...challengeUrlHelp(baseUrl),
     difficultyBits: POW_DIFFICULTY,
     ttlSeconds: TTL_SECONDS,
     submitHeader: "X-Pow-Solution",

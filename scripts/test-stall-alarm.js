@@ -32,6 +32,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
 // --- one long stall degrades on its own -----------------------------------------
 {
   const L = await tryImport("../src/loop-lag.js?single");
+  L.__setProcessStartForTest?.(0); // a process long past its boot
   const now = Date.now();
   if (fn(L.recordStall)) {
     L.recordStall({ at: now - 120_000, ms: 1500, inFlight: ["GET /api/pricing 1400ms"], jobs: [] });
@@ -51,6 +52,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
 // --- a stall that was mostly garbage collection says so, and still alarms ---------
 {
   const L = await tryImport("../src/loop-lag.js?gc");
+  L.__setProcessStartForTest?.(0); // a process long past its boot
   const now = Date.now();
   const gcRow = fn(L.recordStall) ? L.recordStall({ at: now - 50_000, ms: 14_600, gcMs: 9_000, inFlight: [], jobs: [] }) : {};
   ok(gcRow.mostlyGc === true, "a stall whose GC time is at least half of it is marked mostly GC");
@@ -63,6 +65,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
   ok(fn(L.longStallVerdict) && L.longStallVerdict(5000, 3600_000, now).cause === "mixed", "a GC stall beside a code stall reads mixed");
   ok(fn(L.longStallVerdict) && L.longStallVerdict(5000, 3600_000, now + 3_700_000).cause === null, "no long stall in the window: no cause");
   const L2 = await tryImport("../src/loop-lag.js?code");
+  L2.__setProcessStartForTest?.(0); // a process long past its boot
   if (fn(L2.recordStall)) L2.recordStall({ at: now - 20_000, ms: 8000, gcMs: 100 });
   ok(fn(L2.longStallVerdict) && L2.longStallVerdict(5000, 3600_000, now).cause === "code", "a long stall with little GC reads code");
   ok(fn(L.recentStalls) && L.recentStalls().some((r) => r.mostlyGc === true), "the stall ring rows carry the mostly-GC flag");
@@ -108,6 +111,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
 // --- every counted stall is read for names and cause, not only the long ones ------
 {
   const L = await tryImport("../src/loop-lag.js?counted");
+  L.__setProcessStartForTest?.(0); // a process long past its boot
   const J = await tryImport("../src/active-jobs.js");
   const now = Date.now();
   const LR = J.LONG_RUNNING_MARK || " (long-running)";
@@ -143,6 +147,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
 // --- the ring stays bounded -----------------------------------------------------
 {
   const L = await tryImport("../src/loop-lag.js?ring");
+  L.__setProcessStartForTest?.(0); // a process long past its boot
   if (fn(L.recordStall)) for (let i = 0; i < 130; i++) L.recordStall({ at: Date.now() - (130 - i), ms: 1000 + i, inFlight: [], jobs: [] });
   const ring = fn(L.recentStalls) ? L.recentStalls() : [];
   ok(ring.length === 50, `the stall ring keeps the last 50 (${ring.length})`);
@@ -155,6 +160,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
 // --- a stall inside leased() names the job ---------------------------------------
 {
   const L = await tryImport("../src/loop-lag.js");
+  L.__setProcessStartForTest?.(0); // a process long past its boot
   const { leased } = await tryImport("../src/state-db.js");
   const lines = [];
   const stop = fn(L.startLoopLagMonitor) ? L.startLoopLagMonitor({ tickMs: 40, warnMs: 150, log: (s) => lines.push(s), statsLog: () => {} }) : () => {};
@@ -182,6 +188,36 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
   let threw = false;
   try { await leased("stall-test-throws", {}, async () => { throw new Error("boom"); })(); } catch { threw = true; }
   ok(threw && fn(jobs.activeJobs) && jobs.activeJobs().length === 0, "a job that throws still leaves the active set, and the error reaches the caller");
+}
+
+// --- a restart's own stalls -------------------------------------------------------
+{
+  const L = await tryImport("../src/loop-lag.js?boot-stalls");
+  if (fn(L.__setProcessStartForTest) && fn(L.recordStall)) {
+    const now = Date.now(), H = 3600_000;
+    L.__setProcessStartForTest(now - 20 * 60_000); // up for 20 minutes
+    for (let i = 0; i < 9; i++) L.recordStall({ at: now - 18 * 60_000 - i * 5_000, ms: 6_000, jobs: ["index-load"] });
+    const v = L.longStallVerdict(5000, H, now);
+    ok(L.stallsInWindow(H, now).count === 0 && !v.degraded && v.longStalls === 0 && L.stallVerdict(1000, H, now).stalls === 0, "a normal restart's stalls are not in the hourly count, the long-stall verdict or the names");
+    const b = L.bootStallsInWindow(H, now);
+    ok(b.count === 9 && b.maxMs === 6_000, `...and are reported apart (${JSON.stringify(b)})`);
+    L.recordStall({ at: now - 14 * 60_000, ms: 6_000, jobs: ["index-load"] });
+    ok(L.stallsInWindow(H, now).count === 1 && L.longStallVerdict(5000, H, now).degraded, "a stall that outlasts the boot counts and alarms");
+    L.recordStall({ at: now - 19 * 60_000, ms: 31_000 });
+    ok(L.stallsInWindow(H, now).maxMs === 31_000, "a stall of 30 s or more counts even inside the boot");
+    const M = await tryImport("../src/loop-lag.js?boot-long");
+    M.__setProcessStartForTest(now - 20 * 60_000);
+    for (let i = 0; i < 10; i++) M.recordStall({ at: now - 19 * 60_000 + i * 20_000, ms: 29_000 });
+    ok(M.stallsInWindow(H, now).count === 10 && M.longStallVerdict(5000, H, now).degraded, "a boot whose stalls add up to 90 s or more is no normal boot: all of them count");
+    const R = await tryImport("../src/loop-lag.js?boot-loop");
+    R.__setProcessStartForTest(now - 60_000);
+    R.recordStall({ at: now - 30_000, ms: 6_000 });
+    const { createMemoryLimits } = await import("../src/shared-limits.js");
+    const store = createMemoryLimits(), seen = [];
+    for (let i = 0; i < R.BOOTS_PER_HOUR_MAX; i++) seen.push([await R.noteBoot(store, { now, member: `m${i}` }), R.stallsInWindow(H, now).count]);
+    ok(seen.slice(0, -1).every(([r, n]) => !r && n === 0) && seen.at(-1)[0] && seen.at(-1)[1] === 1, `a process that keeps restarting has its boots' stalls counted (${JSON.stringify(seen)})`);
+    ok(await R.noteBoot({ windowAdd: async () => { throw new Error("down"); } }) === true && await tryImport("../src/loop-lag.js?boot-down").then((D) => D.noteBoot({ windowAdd: async () => ({ ok: false }) })) === false, "a store that does not answer changes nothing");
+  } else ok(false, "the boot's stalls are counted apart");
 }
 
 // --- serving health and the operator reads are wired ------------------------------

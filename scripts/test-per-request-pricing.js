@@ -29,7 +29,7 @@ process.env.REMOVED_ORIGINS_FILE = join(TMP, "removed-origins.json");
 process.env.INDEX_CACHE_FILE = join(TMP, "x402-index-cache.json");
 const idx = await import("../src/x402-index.js");
 const { __setCrawlFetchForTest, __setProbeFetchForTest, __crawlSellerForTest, __resetRobotsCacheForTest, _cacheForTests,
-  sellerDetail, routeQuery, allIndexedTools, normaliseManifestTools } = idx;
+  sellerDetail, routeQuery, allIndexedTools, normaliseManifestTools, declaredPriceRangeOf, _resetFlatCacheForTest, _resetIndexRowsForTest } = idx;
 const { indexToolsPage } = await import("../src/index-tools-page.js");
 
 const CHILD = process.env.PER_REQUEST_CHILD === "1";
@@ -140,6 +140,38 @@ if (CHILD) { process.stdout.write(`CONTROLS ${normalized(controls)}\n`); rmSync(
   ok((page.match(/quoted per request/g) || []).length === 1, "directory page: the per-request row alone reads quoted per request");
 }
 
+// --------------------------------------------------------------- the range the seller's own OpenAPI declares
+{
+  const op = (price) => ({ "x-payment-info": { price } });
+  const D = { mode: "dynamic", currency: "USD" };
+  ok(JSON.stringify(declaredPriceRangeOf(op({ ...D, min: "0.300000", max: "2.750000" }))) === "[300000,2750000]", "a dynamic dollar range is read, in micro-dollars");
+  const refused = { fixed: { mode: "fixed", currency: "USD", amount: "0.3" }, "another currency": { ...D, currency: "EUR", min: "1", max: "2" }, "no currency": { mode: "dynamic", min: "1", max: "2" }, "max under min": { ...D, min: "2", max: "1" }, "no max": { ...D, min: "1" }, "a zero min": { ...D, min: "0", max: "1" }, "not a number": { ...D, min: "1", max: "lots" }, "past the dollar ceiling": { ...D, min: "1", max: "5000000" }, "a list": { ...D, min: ["1"], max: ["2"] } };
+  for (const [why, price] of Object.entries(refused)) ok(declaredPriceRangeOf(op(price)) === null, `no range is read from ${why}`);
+  ok([null, {}, { "x-payment-info": null }, { "x-payment-info": "x" }].every((o) => declaredPriceRangeOf(o) === null), "an operation with no payment object has no range");
+  const C = "https://range-seller.example";
+  QUOTES[`${C} POST /v1/batch`] = 300000; QUOTES[`${C} POST /v1/one`] = 300000;
+  served.set(`${C}/.well-known/x402`, { x402Version: 2, name: "Range", resources: [{ resource: `${C}/v1/batch`, method: "POST", accepts: [] }, { resource: `${C}/v1/one`, method: "POST", accepts: [accept(300000)] }, { resource: `${C}/v1/backtest`, method: "POST", price: "$0.02", accepts: [accept(20000)] }] });
+  served.set(`${C}/openapi.json`, { openapi: "3.1.0", info: { title: "r", version: "1" }, paths: {
+    "/v1/batch": { post: { summary: "Batch", "x-payment-info": { price: { ...D, min: "0.300000", max: "2.750000" }, protocols: [{ x402: {} }] }, responses: { 200: { description: "ok" } } } },
+    "/v1/backtest": { post: { summary: "Backtest", "x-payment-info": { price: { ...D, min: "0.02", max: "14.62" }, protocols: [{ x402: {} }] }, responses: { 200: { description: "ok" } } } },
+    "/v1/one": { post: { summary: "One", "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: "0.300000" }, protocols: [{ x402: {} }] }, responses: { 200: { description: "ok" } } } },
+  } });
+  await crawl(C);
+  const d = sellerDetail(C), batch = dRow(d, "/v1/batch"), one = dRow(d, "/v1/one");
+  ok(batch?.pricing === "per-request" && JSON.stringify(batch?.declaredPriceRangeUsd) === '{"min":0.3,"max":2.75}', `?seller= row: the declared range beside the latest quote (${JSON.stringify(batch?.declaredPriceRangeUsd)})`);
+  ok(one && !("declaredPriceRangeUsd" in one), "a fixed-price route carries no range");
+  const back = dRow(d, "/v1/backtest");
+  ok(back && JSON.stringify(back.declaredPriceRangeUsd) === '{"min":0.02,"max":14.62}' && !("priceObservedAt" in back), `a route listed at its lowest price carries the range its seller declares (${JSON.stringify([back?.price, back?.pricing, back?.declaredPriceRangeUsd])})`);
+  ok(/declaredPriceRangeUsd/.test(d.pricingLegend), "the legend says what the range is");
+  _resetFlatCacheForTest(); _resetIndexRowsForTest();
+  const f = allIndexedTools({ ourTools: [], excludeOrigin: "https://agent402.test", limit: 50 }).results.find((r) => r.seller === C && r.route === "/v1/batch");
+  ok(f?.declaredPriceRangeUsd?.max === 2.75, "directory row: the same range");
+  const page = indexToolsPage("https://agent402.test", { results: [f], total: 1, ours: 0, offset: 0, limit: 50 }, [], {});
+  ok(/quoted per request, up to \$2\.75/.test(page), "directory page: quoted per request, up to the declared maximum");
+  const fb = allIndexedTools({ ourTools: [], excludeOrigin: "https://agent402.test", limit: 50 }).results.find((r) => r.seller === C && r.route === "/v1/backtest");
+  ok(/up to \$14\.62/.test(indexToolsPage("https://agent402.test", { results: [fb], total: 1, ours: 0, offset: 0, limit: 50 }, [], {})), "directory page: a price that depends on the request shows its declared maximum");
+}
+
 // --------------------------------------------------------------- a later quote replaces it
 {
   for (const t of _cacheForTests().get(A).tools) if (t.route === "/v1/task") { t.quoteObservedAt = Date.now() - 9 * 86_400_000; t.unpaidAskedAt = Date.now() - 9 * 86_400_000; t.networksVerifiedAt = Date.now() - 9 * 86_400_000; }
@@ -170,7 +202,7 @@ if (CHILD) { process.stdout.write(`CONTROLS ${normalized(controls)}\n`); rmSync(
     ["export function entryDeclaresPerRequest(raw) {", "export function entryDeclaresPerRequest(raw) { return false;"],
     ["...(isObservedFree(t) ? { freeObserved: true } : {}), ...perRequestProjection(t) };", "...(isObservedFree(t) ? { freeObserved: true } : {}) };"],
     ["return isPricedPerRequest(t) ? { ...hint, pricing: PRICING_PER_REQUEST } : hint;", "return hint;"],
-    ["if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST)) detail.pricingLegend = PER_REQUEST_LEGEND;", ""],
+    ["if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST || t.declaredPriceRangeUsd)) detail.pricingLegend = PER_REQUEST_LEGEND;", ""],
   ];
   for (const [from, to] of cuts) {
     ok(src.includes(from), `the copy's cut applies: ${from.slice(0, 60)}`);

@@ -103,21 +103,55 @@ export function searchTools(q, { catalog, powSlugs, weakScore = 3, max = SEARCH_
 // The sponsored card (src/sponsored-listing.js): its own labeled section after
 // the results, written only when the server hands the page an ad. Its CSS is
 // added with it, so a page without an ad is the same bytes as before.
+// Three bands on one bordered, raised surface: the label, which is the card's
+// heading and its first text ("Ad: paid for by ..."), so a reader by eye or by
+// screen reader meets "Ad" before anything the payer wrote; the name, price and
+// words; the disclosure. The name is the size of a result's title, never larger.
+// A seller's words sit behind a rule, as a quotation; our own catalog words do not.
 const AD_CSS = `
-.sp-ad{border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-1) var(--sp-4h) var(--sp-2);background:var(--card);}
-.sp-ad h2{border-bottom:0;}
-.sp-ad-label{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:600;color:var(--ink);margin:0 0 var(--sp-1);}
-.sp-ad .sp-list li{border-bottom:0;}
-.sp-ad .sp-price{white-space:normal;font-family:var(--font-body);font-size:var(--fs-base);}
-.sp-ad .sp-ad-note{font-size:var(--fs-sm);margin:var(--sp-2) 0 0;}
+.sp-ad{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);}
+.sp-ad h2.sp-ad-label{font-family:var(--font-body);font-size:var(--fs-sm);font-weight:700;line-height:1.4;color:var(--ink);margin:0;padding:var(--sp-3) var(--sp-5);border-bottom:1px solid var(--hairline);overflow-wrap:break-word;}
+.sp-ad-body{padding:var(--sp-4h) var(--sp-5) var(--sp-5);}
+.sp-ad-body h3{font-size:var(--fs-lg);font-weight:600;line-height:1.25;margin:0 0 var(--sp-1);overflow-wrap:break-word;}
+.sp-ad-body h3 a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:3px;}
+.sp-ad-body h3 a:hover{text-decoration-color:var(--accent);}
+.sp-ad .sp-price{white-space:normal;font-family:var(--font-body);font-size:var(--fs-base);line-height:1.4;margin:0;overflow-wrap:break-word;}
+.sp-ad .sp-ad-ours{color:var(--muted);}
+.sp-ad-fig{font-family:var(--font-mono);font-weight:500;color:var(--accent);}
+.sp-ad-words{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:var(--sp-3) 0 0;overflow-wrap:break-word;}
+.sp-ad-says{border-left:2px solid var(--control);padding-left:var(--sp-3);}
+.sp-ad-who{font-weight:600;color:var(--ink);}
+.sp-ad-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0;padding:var(--sp-3) var(--sp-5) var(--sp-3h);border-top:1px solid var(--hairline);overflow-wrap:break-word;}
+.sp-ad-note a{white-space:nowrap;}
+@media (max-width:640px){.sp-ad h2.sp-ad-label{padding:var(--sp-3) var(--sp-4);}.sp-ad-body{padding:var(--sp-4) var(--sp-4) var(--sp-4h);}.sp-ad-note{padding:var(--sp-3) var(--sp-4) var(--sp-3h);}}
+@media (pointer:coarse){.sp-ad-body h3 a{display:inline-flex;align-items:center;min-height:var(--tap-min);max-width:100%;overflow-wrap:anywhere;}}
 `;
 function adCard(ad) {
   if (!ad || !Array.isArray(ad.sponsored) || !ad.sponsored[0]) return "";
   const r = ad.sponsored[0];
-  // A seller ad (src/seller-ads.js): the seller's own service, its words named as its own.
-  if (r.outsideService === true) return `<section class="sp-group sp-ad" aria-label="Ad"><h2>Ad</h2><ul class="sp-list"><li><p class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sellerProvided.sellerName)} (${esc(r.sponsor.domain)})</p><h3><a href="${esc(r.link)}" rel="sponsored nofollow noopener">${esc(r.sellerProvided.name)}</a></h3><span class="sp-price">${esc(r.endpoint.price)} a call when we read it, paid to that seller</span><p>The seller says: ${esc(r.sellerProvided.description)}</p><p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p></li></ul></section>`;
-  return `<section class="sp-group sp-ad" aria-label="Ad"><h2>Ad</h2><ul class="sp-list"><li><p class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sponsor?.name)}</p><h3><a href="${esc(`/tools/${r.slug}`)}">${esc(r.name || r.slug)}</a></h3>${r.price ? `<span class="sp-price">${esc(r.price)} a call, first call free for a new wallet</span>` : ""}${r.description ? `<p>${esc(r.description)}</p>` : ""}<p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p></li></ul></section>`;
+  const note = `<p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p>`;
+  // A seller ad (src/seller-ads.js): the seller's own service, its words named as its own, its price in one voice with the words that say whose it is.
+  if (r.outsideService === true) return `<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sellerProvided.sellerName)} (${esc(r.sponsor.domain)})</h2><div class="sp-ad-body"><h3><a href="${esc(r.link)}" rel="sponsored nofollow noopener">${esc(r.sellerProvided.name)}</a></h3><p class="sp-price">${esc(r.endpoint.price)} a call when we read it, paid to that seller</p><p class="sp-ad-words sp-ad-says"><span class="sp-ad-who">The seller says:</span> ${esc(r.sellerProvided.description)}</p></div>${note}</section>`;
+  // A sponsored tool of our own catalog: our price figure as a catalog row sets it, our description with no quote rule.
+  return `<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sponsor?.name)}</h2><div class="sp-ad-body"><h3><a href="${esc(`/tools/${r.slug}`)}">${esc(r.name || r.slug)}</a></h3>${r.price ? `<p class="sp-price sp-ad-ours"><span class="sp-ad-fig">${esc(r.price)}</span> a call, first call free for a new wallet</p>` : ""}${r.description ? `<p class="sp-ad-words">${esc(r.description)}</p>` : ""}</div>${note}</section>`;
 }
+
+// The place left empty: our own notice that it is for sale, never labeled as a
+// seller's ad, on this page only (an API or MCP answer carries none). It is a
+// dashed outline on the page ground (the rule of an empty place), with no fill
+// and no accent, so the paid card's solid raised surface outranks it. Its CSS
+// is added with it.
+const HOUSE_CSS = `
+.sp-house{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sp-6);row-gap:var(--sp-4);border:1px dashed var(--dash);border-radius:var(--radius);padding:var(--sp-4h) var(--sp-5);}
+.sp-house h2{font-size:var(--fs-lg);font-weight:700;margin:0 0 var(--sp-2);padding-bottom:0;border-bottom:0;}
+.sp-house-text{min-width:0;}
+.sp-house-text p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;overflow-wrap:break-word;}
+.sp-house-offer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-3) var(--sp-5);min-width:0;border-left:1px dashed var(--dash);padding-left:var(--sp-6);}
+.sp-house-price{min-width:0;margin:0;font-size:var(--fs-sm);line-height:1.4;color:var(--muted);overflow-wrap:break-word;}
+.sp-house-fig{display:block;font-size:var(--fs-xl);font-weight:600;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums;}
+@media (max-width:900px){.sp-house{grid-template-columns:minmax(0,1fr);padding:var(--sp-4) var(--sp-4);}.sp-house-offer{justify-content:space-between;border-left:0;padding-left:0;border-top:1px dashed var(--dash);padding-top:var(--sp-4);}}
+`;
+const houseCard = (o) => `<section class="sp-group sp-house" aria-label="Advertise here"><div class="sp-house-text"><h2>Advertise here</h2><p>For businesses based in the United States: one labeled ad that can show after the results of matching tool searches.</p></div><div class="sp-house-offer"><p class="sp-house-price"><span class="sp-house-fig">${esc(o.price)}</span> for ${esc(o.days)} days, paid by card</p><a class="btn btn-secondary" href="${esc(o.href)}">See how ads work</a></div></section>`;
 
 const SEARCH_CSS = `
 .sp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}
@@ -159,7 +193,7 @@ const exampleLinks = () => `<div class="sp-try"><h2>Try a search</h2><ul>${SEARC
  * @param {number} [o.weakScore]  the find score under which a tool answer is a miss
  * @param {string} [o.notice]     shown in place of results (a search refused for load)
  */
-export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "", sponsoredFor = null } = {}) {
+export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "", sponsoredFor = null, adSpace = null } = {}) {
   const query = searchQueryOf(q);
   const canonical = `${baseUrl}${SEARCH_PATH}`;
   const title = query ? `Search: ${query}` : "Search Agent402";
@@ -180,6 +214,7 @@ export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScor
       const card = adCard(ad);
       if (card) { results += card; adCss = AD_CSS; }
     }
+    if (groups && !adCss && adSpace) { results += houseCard(adSpace); adCss = HOUSE_CSS; }
   } else {
     results = exampleLinks();
   }

@@ -5,7 +5,7 @@ import { stockToolServed } from "./tools/stock-provider.js";
 import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscription-retention.js";
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
 import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp-offer-gate.js";
-import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
+import { mppMethodsSummary, tempoOffersOusd } from "./mpp-offers.js";
 import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn, creditsPersonalAllOn, creditsCryptoOn } from "./credits-sales.js";
 import { awsListingNamed } from "./aws-presence.js";
 import { mediaMeterEnabled, meterEnabled } from "./gateway-meter.js";
@@ -22,7 +22,7 @@ import { lightningAnyEnabled, mppLightningEnabled, x402LnbtcEnabled, l402Enabled
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
 import { batchJobsEnabled, batchMaxItems, batchDiscountText } from "./tools/batch-kit.js";
-import { sponsoredListingsEnabled } from "./sponsored-switch.js";
+import { sponsoredListingsEnabled, sellerAdsShown } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
@@ -63,7 +63,7 @@ const svmStructureRefuses = () => svmStructureMode() === "refuse";
 // The OUSD entry: shown while this server's Tempo challenges include OUSD
 // (src/mpp-offers.js reads the same list for its Visa CLI sentence).
 export const stockHistoryShown = () => stockToolServed("stock-history");
-export const tempoOusdShown = () => Boolean(visaCliMppSentence());
+export const tempoOusdShown = () => tempoOffersOusd();
 
 // The offer gate entry: shown while this server sends MPP challenges and the
 // gate is on (src/mpp-offer-gate.js).
@@ -103,6 +103,29 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-22",
+    title: "Moved sellers fold into one listing, and price ranges shown",
+    items: [
+      "Index: A seller that moves to a new address with a permanent redirect is listed once, at the new address: its routes fold together by address even when the tool names changed, and, once the new address lists all of its routes, the old one leaves search, routing and the tool directory. A recorded move is kept while the old site is only unreachable, and ends when its marker is taken down.",
+      "Index: A route quoted per request whose OpenAPI declares a dollar range (`x-payment-info` with a minimum and a maximum) carries it as `declaredPriceRangeUsd`, and the tool directory says it is quoted per request, with the highest price. A route listed at one price carries the range too when its seller declares one, and the directory shows the highest price.",
+      "Index: A re-check a seller asks for no longer waits longer because its documents had not changed.",
+      "API: `/api/x402/seller-trust` counts distinct payers in `routerGate` and says whether they meet the router's minimum (`meetsPayerThreshold`).",
+      "API: `/api/pow/challenge` without a `slug` answers 400 with what to add, and `/api/pow`, the manifest and `/api/pricing` carry a template and an example of the challenge address.",
+      "API: `sql-guard` warns on a `pg_` table or function in your own schema that it does not know, since PostgreSQL extensions use that prefix. If it is your own object, send `allow: [\"unknown-pg-name\"]` and the statement can pass.",
+      "Search: While the seller index is catching up, for example after a restart, `/api/find` and `/api/route` answer from the sellers read so far and say so (`indexing: true`), where some searches were answered busy.",
+      "Payments: When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. The same applies when a wallet that has not paid here before starts several runs at once on payments that expire within four minutes, as Solana payments do. If the run then fails, the payment is owed back, as for any payment settled first. An `upto` or Circle batched payment cannot settle first, so a short-lived one from that wallet is answered with the ask for an exact payment, with nothing charged.",
+      "Packages: agent402-mcp 0.23.9 ships the site's current listing-text rules.",
+    ],
+  },
+  {
+    date: "2026-12-22",
+    title: "Ads for sellers",
+    shownWhen: sellerAdsShown,
+    items: [
+      "Search: On a server that sets `SELLER_ADS=on`, a seller based in the United States can place one labeled ad for its own paid service in tool search: $10 for 7 days, by card, at `/sell/ads`. The ad sits apart from the results and changes no result, ranking or router choice. Add `sponsored=off` to a search for an answer without ads. The terms are at `/advertising-terms`.",
+    ],
+  },
   {
     date: "2026-12-21",
     title: "Seller prices and routes read once and right",

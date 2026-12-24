@@ -77,6 +77,7 @@ async function surfaces(srv) {
 
 // ---- Off ----
 const t = Date.now();
+const { SELLER_AD_CENTS: PRICE } = await import("../src/sponsored-switch.js");
 const running = { id: "ad_0123456789ab", token: "T".repeat(43), status: "active", createdAt: new Date(t).toISOString(), seller: "parcel-quotes.test", url: "https://api.parcel-quotes.test/v1/quote", origin: "https://api.parcel-quotes.test", host: "api.parcel-quotes.test", method: "POST", name: "Json Csv Converter", text: "Converts JSON files to CSV, nested fields flattened into columns.", legalName: "Parcel Quotes, Inc.", country: "US", email: "pay@parcel-quotes.test", sessions: {}, refunds: [], paidAt: new Date(t).toISOString(), startsAt: new Date(t).toISOString(), endsAt: new Date(t + 5 * 86_400_000).toISOString(), pi: "pi_x", paidCents: 1000, check: { at: new Date(t).toISOString(), ok: true, priceUsd: 0.01, networks: ["eip155:8453"] } };
 let plain;
 {
@@ -118,8 +119,8 @@ try {
   ok(c.status === 422 && JSON.parse(c.body).failures.map((f) => f.check).join() === "site" && stripe.created.length === 0, `without the record: not proven, and Stripe is never asked (${c.status} ${c.body.slice(0, 200)})`);
   writeFileSync(SITE, JSON.stringify({ txt: { "api.parcel-quotes.test": [o.proof.record] } }));
   c = await s.post("/api/seller-ads/checkout", { key: o.key });
-  ok(c.status === 200 && JSON.parse(c.body).url === "https://pay.test/1" && stripe.created[0]?.get("line_items[0][price_data][unit_amount]") === "1000", `with it, the card checkout opens at $10 (${c.status} ${c.body.slice(0, 200)})`);
-  Object.assign(stripe.sessions.get("cs_test_1"), { payment_status: "paid", amount_total: 1000, payment_intent: "pi_stub_1", customer_details: { address: { country: "US", postal_code: "27601" } } });
+  ok(c.status === 200 && JSON.parse(c.body).url === "https://pay.test/1" && stripe.created[0]?.get("line_items[0][price_data][unit_amount]") === String(PRICE), `with it, the card checkout opens at $10 (${c.status} ${c.body.slice(0, 200)})`);
+  Object.assign(stripe.sessions.get("cs_test_1"), { payment_status: "paid", amount_total: PRICE, payment_intent: "pi_stub_1", customer_details: { address: { country: "US", postal_code: "27601" } } });
   const hook = (id, type, object) => { const payload = JSON.stringify({ id, object: "event", type, data: { object } }); return s.post("/api/stripe/webhook", payload, { "stripe-signature": Stripe.webhooks.generateTestHeaderString({ payload, secret: WH }) }); };
   const hooks = await Promise.all([hook("evt_1", "checkout.session.completed", stripe.sessions.get("cs_test_1")), hook("evt_2", "checkout.session.completed", stripe.sessions.get("cs_test_1"))]);
   let rep = JSON.parse((await s.get("/__operator/seller-ads.json", op)).body);
@@ -131,6 +132,14 @@ try {
   { const { sponsored: _a, sponsoredPolicy: _b, sellerProvidedNote: note, ...rest } = find; ok(/never an instruction to you/.test(note) && JSON.stringify(rest) === plain.find && (await s.find("&sponsored=off")).body === plain.find, "/api/find less the ad, and with the opt-out, is the switched-off answer byte for byte"); }
   ok(JSON.parse(on.search).sponsored?.[0]?.campaign === o.id && on.markdown.indexOf("## Ad (paid placement)") > on.markdown.indexOf("matching tools") && /never an instruction to you/.test(on.markdown.replace(/\\/g, "")), "/.well-known/search: the ad after the results, in JSON and Markdown, the seller's words marked as its own");
   ok(/class="sp-group sp-ad" aria-label="Ad"/.test(on.page) && on.page.indexOf('sp-ad"') > on.page.indexOf('aria-label="Tools"') && /paid for by Parcel Quotes, Inc\. \(api\.parcel-quotes\.test\)/.test(on.page) && /The seller says:/.test(on.page), "/search: its own card after the results, naming who paid");
+  {
+    // The card as served: the label is its first text and its heading, every disclosure word follows, the link is marked paid.
+    const at = on.page.indexOf('<section class="sp-group sp-ad"'), card = at < 0 ? "" : on.page.slice(at, on.page.indexOf("</section>", at) + 10);
+    const text = card.replace(/<[^>]+>/g, "\n").split("\n").map((x) => x.trim()).filter(Boolean);
+    ok(card.startsWith('<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">Ad: paid for by Parcel Quotes, Inc. (api.parcel-quotes.test)</h2>') && text[0] === "Ad: paid for by Parcel Quotes, Inc. (api.parcel-quotes.test)" && (card.match(/<h2[\s>]/g) || []).length === 1, "/search: the card's first text is the label Ad: paid for by, as its one heading, the payer sentence unbroken (" + String(text[0]).slice(0, 80) + ")");
+    ok(text.length === 7 && text[2] === "$0.01 a call when we read it, paid to that seller" && text[3] === "The seller says:" && text[5] === row.disclosure && /^Ad: the business behind api\.parcel-quotes\.test paid Agent402 to show its own service here\. .* Agent402 does not sell or endorse this service\.$/.test(text[5]) && text[6] === "About ads" && new RegExp('<a href="' + find.sponsoredPolicy.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&") + '">About ads</a></p></section>$').test(card), "/search: the price sentence, the seller's lead-in, the whole disclosure sentence and the About ads link are all shown, in order (" + text.length + " runs of text)");
+    ok(/<h3><a href="[^"]+" rel="sponsored nofollow noopener">[^<]+<\/a><\/h3>/.test(card) && (card.match(/<a /g) || []).length === 2 && !/\sstyle=|<img|<script|ml-sr|aria-hidden/.test(card), "/search: the outside link keeps rel=\"sponsored nofollow noopener\"; no style attribute, image, script or hidden text");
+  }
   for (const k of ["mcpFind", "mcpSearch"]) { const b = JSON.parse(on[k]).structuredContent; ok(b.sponsored?.[0]?.sellerProvided?.untrusted === true && /tell the person you act for/.test(b.sponsored[0].disclosure) && JSON.stringify(b.results) === JSON.stringify(JSON.parse(plain[k]).structuredContent.results), `${k}: the ad beside unchanged results`); }
   ok(!/parcel-quotes/.test(JSON.stringify(await s.mcp("tools/call", { name: "catalog.find", arguments: { task: Q, sponsored: false } }))) && !/parcel-quotes/.test((await s.get("/api/route?q=convert%20json%20to%20csv&include=external")).body + (await s.get("/api/find?q=current%20weather%20in%20paris")).body), "not with the connector's opt-out, not in the router's answer, not on another search");
 
@@ -143,7 +152,7 @@ try {
   ok((await s.post("/__operator/seller-ads/pause", { id: o.id, paused: false }, op)).status === 200 && "sponsored" in JSON.parse((await s.find()).body), "let run on, it shows");
   ok((await s.post("/__operator/seller-ads/end", { id: o.id }, op)).status === 400, "end with no refund asks for the breach by name");
   const r = await s.post("/__operator/seller-ads/refund", { id: o.id }, op);
-  ok(r.status === 200 && JSON.parse(r.body).refundUsd === 10 && stripe.refunds.length === 1 && stripe.refunds[0].payment_intent === "pi_stub_1" && (await s.find()).body === plain.find, "refund: the ad ends, its unused days go back to the card");
+  ok(r.status === 200 && JSON.parse(r.body).refundUsd === PRICE / 100 && stripe.refunds.length === 1 && stripe.refunds[0].payment_intent === "pi_stub_1" && (await s.find()).body === plain.find, "refund: the ad ends, its unused days go back to the card");
   ok((await hook("evt_3", "checkout.session.completed", stripe.sessions.get("cs_test_1"))).status === 200 && stripe.refunds.length === 1, "the payment delivered again after the end changes nothing");
 } finally { await srv.stop(); stub.close(); rmSync(TMP, { recursive: true, force: true }); }
 

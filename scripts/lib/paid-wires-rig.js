@@ -70,7 +70,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   // any other pair answers the empty record. st.keyReadDelayMs delays it
   // (st.keyReadDelayFor(pair), when set, per pair).
   const chainKeys = new Set();
-  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, codeReadDelayMs: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
+  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, codeReadDelayMs: 0, tempoCodes: new Map(), verifyDelayMs: 0, verifyFunds: false, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
   // What reached the stubs, in order: { t: "settle", id } when a settle call
   // arrives and { t: "upstream", path } when a model call does, so a test
   // can read which came first. st.settleAnswer (when set) answers a settle
@@ -253,7 +253,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
     const p = paymentOf(fam, j);
     const payer = p ? p.id.slice(p.id.indexOf(":") + 1) : "";
     const network = j?.paymentRequirements?.network || j?.paymentPayload?.accepted?.network || BASE;
-    if (kind === "verify") { st.verifies++; if (st.verifyDelayMs) await sleep(st.verifyDelayMs); return reply(200, { isValid: true, payer }); }
+    if (kind === "verify") { st.verifies++; if (st.verifyDelayMs) await sleep(st.verifyDelayMs); if (st.verifyFunds && p && acct(p.id).balance < p.amount) return reply(200, { isValid: false, invalidReason: "insufficient_funds", payer }); return reply(200, { isValid: true, payer }); }
     if (!p) return reply(200, { success: false, errorReason: "invalid_payload", transaction: "", network, payer });
     st.events.push({ t: "settle", id: p.id, at: Date.now() });
     if (typeof st.settleAnswer === "function") {
@@ -355,14 +355,14 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   }
   /** The request headers of one new, distinct payment from `w` for `route`. */
   // tempoCurrency: pay the tempo challenge in that token (it must be one the 402 lists); default the rig's own.
-  async function credentialFor(w, route, { ttlMs = null, validForSeconds = null, scheme = "exact", tempoCurrency = null, txLifeMs = TEMPO_TX_LIFE_MS } = {}) {
+  async function credentialFor(w, route, { ttlMs = null, validForSeconds = null, scheme = "exact", tempoCurrency = null, txLifeMs = TEMPO_TX_LIFE_MS, avmLastValid = 2000 } = {}) {
     const o = await offerOf(route);
     const x402 = (accept, payload) => ({ "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, resource: o.offer.resource, accepted: accept, payload })).toString("base64") });
     // An upto (Permit2) payment from an EVM wallet, on the Base upto accept.
     if (w.wire === "evm" && scheme === "upto") {
       const a = (o.offer?.accepts || []).find((x) => x.scheme === "upto" && x.network === BASE);
       if (!a) throw new Error("rig: the route offers no upto accept on Base");
-      return x402(a, { signature: "0x" + "11".repeat(65), permit2Authorization: { from: w.address, permitted: { token: a.asset, amount: a.amount }, spender: "0x" + "22".repeat(20), nonce: BigInt("0x" + randomBytes(16).toString("hex")).toString(), deadline: "9999999999", witness: { to: a.payTo, validAfter: "0", extra: "0x" } } });
+      return x402(a, { signature: "0x" + "11".repeat(65), permit2Authorization: { from: w.address, permitted: { token: a.asset, amount: a.amount }, spender: "0x" + "22".repeat(20), nonce: BigInt("0x" + randomBytes(16).toString("hex")).toString(), deadline: validForSeconds == null ? "9999999999" : String(Math.floor(Date.now() / 1000) + validForSeconds), witness: { to: a.payTo, validAfter: "0", extra: "0x" } } });
     }
     if (w.wire === "evm") {
       const a = acceptOn(o, (n) => n === BASE);
@@ -410,7 +410,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
     }
     if (w.wire === "avm") {
       const a = acceptOn(o, (n) => n.startsWith("algorand:"));
-      const sp = { fee: 1000, flatFee: true, minFee: 1000, firstValid: 1000, lastValid: 2000, genesisID: "mainnet-v1.0", genesisHash: new Uint8Array(Buffer.from("wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", "base64")) };
+      const sp = { fee: 1000, flatFee: true, minFee: 1000, firstValid: 1000, lastValid: avmLastValid, genesisID: "mainnet-v1.0", genesisHash: new Uint8Array(Buffer.from("wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", "base64")) };
       const stx = Buffer.from(algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({ sender: w.account.addr, receiver: algoPayTo.addr, amount: Number(a.amount), assetIndex: Number(a.asset), suggestedParams: sp, note: new Uint8Array(Buffer.from(`n${avmSeq++}`)) }).signTxn(w.account.sk)).toString("base64");
       payments.set(stx, { id: w.id, amount: BigInt(a.amount) });
       return x402(a, { paymentGroup: [stx], paymentIndex: 0 });

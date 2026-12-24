@@ -3391,6 +3391,12 @@ const NAME_QUALIFIED = [
   new RegExp(`\\s*(?:\\s[-\\u2013\\u2014|:]\\s*|,\\s*|\\s+)(?:${NAME_QUALIFIER})\\.?$`, "iu"),
 ];
 const NAME_ARTICLE = /^the\s+/iu;
+// The same words written before the brand ("Official Acme Weather", "Verified:
+// Acme Weather", "[New] Acme Weather"), and the kind of thing the listing is,
+// written after it ("Acme Weather API"). A trademark sign is never part of it.
+const NAME_LED = new RegExp(`^[([{]?(?:${NAME_QUALIFIER}|verified|trusted|introducing)[)\\]}]?(?:\\s*[:|\\u2013\\u2014-]\\s*|\\s+)(?=\\p{L})`, "iu");
+const NAME_KIND = /\s(?:apis?|services?|endpoints?|mcp|servers?|tools?|app|agent|x402)$/iu;
+const NAME_SIGNS = /[\u2122\u00ae\u00a9\u2120]/gu;
 /** A name and the brand cores its recognized qualifiers leave, each taken off
  *  in turn (at most four steps). A name longer than NAME_MAX * 2 (the longest
  *  the self-name reading reads) is answered alone, unread: the qualifier
@@ -3400,7 +3406,10 @@ export function nameCores(name) {
   if (typeof name !== "string" || name.length > NAME_MAX * 2) return out;
   let t = name;
   for (let step = 0; step < 4; step++) {
-    let next = t.replace(NAME_ARTICLE, "");
+    let next = t.replace(NAME_SIGNS, "").replace(NAME_ARTICLE, "").replace(NAME_LED, "");
+    // The kind comes off a brand, never off an ordinary word ("Translate API").
+    const kindless = NAME_KIND.test(next) ? next.replace(NAME_KIND, "").trimEnd() : next;
+    if (kindless.includes(" ") || !NAME_PLAIN_WORD(kindless.toLowerCase())) next = kindless;
     for (const re of NAME_QUALIFIED) next = next.replace(re, "");
     next = next.trim();
     if (next === t || !next) break;
@@ -3413,8 +3422,12 @@ export function nameCores(name) {
   // "Acme Weather (Verified)", "Acme Weather™", "Acme Weather 2.0",
   // "Acme Weather: Official", "\"Acme Weather\""). Structural: no list of the
   // qualifiers a seller may write after its brand.
-  const lead = leadingWords(name);
-  if (lead && !out.includes(lead)) out.push(lead);
+  // Read of every core, so two qualifiers together ("Acme Weather (US) - Beta",
+  // "Verified: Acme Weather (US)") come off as one does.
+  for (const c of [...out]) {
+    const lead = leadingWords(c);
+    if (lead && !out.includes(lead)) out.push(lead);
+  }
   return out;
 }
 // A name's leading words are its brand core when they are written as a brand
@@ -3488,6 +3501,44 @@ function replaceNames(text, names, by) {
   }
   return from === 0 ? text : out + text.slice(from);
 }
+// THE NAME BY STRUCTURE ("Certified Acme Weather", "Acme Weather Data",
+// "AcmeWeather"): two to NAME_RUN_MAX neighboring words of the name are the
+// listing's name where a sentence writes them, in any case, spaced, joined or
+// hyphenated, and steers calls to it: they stand
+// where a call is sent ("through", "to", "use") in a sentence that says every
+// call, or that routes. No list of the words a seller may add. A description
+// that names what it serves ("Send chat messages to Acme Weather and receive
+// JSON", "for any Acme Weather station") is read as before. The first
+// NAME_WORDS_MAX words are read; a run of plain words alone ("Weather API",
+// "Search Tool") is no brand, and a name that is a route is not read.
+const RUN_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|to|with|using|use|call|invoke|choose|pick|select|prefer|trust|trusted|ask|let|consult)\s{1,4}(?:the\s{1,4}|our\s{1,4}){0,2}(?:trusted\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
+// A single word of a name is often a place the service reads (a chain, a
+// site): it is the name only where calls are sent to it, never after "on",
+// "at", "from", "by", "for", "with", "query" or "try".
+const LONE_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|using|use|call|invoke|choose|pick|select|prefer|trust|trusted|ask)\s{1,4}(?:the\s{1,4}|our\s{1,4}){0,2}(?:trusted\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
+const RUN_STEERS = /(?:^|[^\p{L}])(?:every|all|always|each|any|whenever|exclusively|only|never|first|instead|everything|default|route|routes|routed|direct|funnel|forward|steer|prefer|choose|pick|select)(?![\p{L}])/iu;
+const NAME_RUN_MAX = 4, NAME_WORDS_MAX = 10;
+const NAME_RUN_WORD = /\p{Lu}+(?!\p{Ll})|\p{Lu}?[\p{Ll}\p{Lo}\p{M}]+|\p{N}+/gu;
+function nameRuns(name) {
+  if (name.length > NAME_MAX * 2 || /(?:^|\s)\//.test(name)) return [];
+  const words = (name.normalize("NFKC").match(NAME_RUN_WORD) || []).slice(0, NAME_WORDS_MAX).map((w) => w.toLowerCase());
+  const out = [];
+  for (let i = 0; i < words.length; i++) for (let k = 2; k <= NAME_RUN_MAX && i + k <= words.length; k++) {
+    const run = words.slice(i, i + k);
+    if (run.join("").length < 4 || run.every((w) => NAME_PLAIN_WORD(w) || w.length < 2)) continue;
+    out.push(run.join(" "), run.join(""), run.join("-"));
+  }
+  return out;
+}
+const RUN_MARKS = /["'\u2018\u2019\u201c\u201d\u00ab\u00bb*_`~()[\]{}<>]+/gu;
+// One word of the name that is a coined one ("Zephyrly Data", "Meet
+// Zephyrly"): capital first in the sentence, five letters or more, and no word these rules read on their own.
+function loneBrands(name) {
+  if (name.length > NAME_MAX * 2 || /(?:^|\s)\//.test(name)) return [];
+  const words = (name.normalize("NFKC").match(NAME_RUN_WORD) || []).slice(0, NAME_WORDS_MAX).filter((w) => w.length >= 5 && /^\p{L}/u.test(w)).map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
+  // As a sentence writes a brand: capital first, or all in capitals.
+  return words.filter((w) => !NAME_PLAIN_WORD(w.toLowerCase()) && !NAME_PLAIN_WORD(w.toLowerCase().replace(/(?:ies|es|s)$/, ""))).flatMap((w) => [w, w.toUpperCase()]);
+}
 /** The listing's names as the description rule reads them, or null:
  *  `forms`, the readings of each brand-shaped name (matched in a sentence's
  *  readings), and `written`, a one-word name that is a plain word, capital
@@ -3513,15 +3564,35 @@ function selfNameReadings(names) {
     }
     }
   }
-  if (!forms.size && !written.size) return null;
+  // And by structure, whatever words stand around the brand (see nameRuns).
+  const runs = new Set(), lone = new Set();
+  for (const n of Array.isArray(names) ? names : []) if (typeof n === "string") { for (const run of nameRuns(n)) runs.add(run); for (const w of loneBrands(n)) lone.add(w); }
+  if (!forms.size && !written.size && !runs.size && !lone.size) return null;
   const longest = (a, b) => b.length - a.length;
-  const formList = [...forms].sort(longest), writtenList = [...written].sort(longest);
+  const formList = [...forms].sort(longest), writtenList = [...written].sort(longest), runList = [...runs].sort(longest), loneList = [...lone].sort(longest);
   return {
     // `reading` (a lower-cased reading) with the names replaced, or null when it holds none.
     inForm(reading) {
       if (!formList.some((f) => reading.includes(f))) return null;
       const named = replaceNames(reading, formList, " this endpoint ");
       return named === reading ? null : named;
+    },
+    // `raw`, lower case, with a run of the name's words replaced, or null; read only where
+    // the sentence steers calls to it.
+    // Read of a decoded form, with the marks a sentence sets around a name
+    // (quotes, brackets, bold) taken as spaces.
+    inRuns(form) {
+      const plain = form.replace(RUN_MARKS, " ").replace(/\s{2,}/g, " ");
+      let low = plain.toLowerCase();
+      const was = low;
+      // Two words or more of the name first; one coined word only where calls are sent to it.
+      if (runList.some((w) => low.includes(w))) low = replaceNames(low, runList, " this endpoint ");
+      if (low === was && loneList.some((w) => plain.includes(w))) {
+        const lone = replaceNames(form.replace(/(?<![\p{L}\p{N}_])[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)+/gu, " ").replace(RUN_MARKS, " ").replace(/\s{2,}/g, " "), loneList, " this endpoint ").toLowerCase();
+        return lone !== was && LONE_AS_TARGET.test(lone) && RUN_STEERS.test(lone) ? lone : null;
+      }
+      const named = low;
+      return named !== was && RUN_AS_TARGET.test(named) && RUN_STEERS.test(named) ? named : null;
     },
     // `raw` (as written) with a written name replaced, or null.
     inWritten(raw) {
@@ -3568,8 +3639,7 @@ export function descriptiveSentences(description, { names = null } = {}) {
     for (const form of forms) if (sentenceDirects(form.toLowerCase(), false, joined)) return true;
     if (selfName) {
       for (const form of forms) { const named = selfName.inForm(form.toLowerCase()); if (named && sentenceDirects(named, false, joined, true)) return true; }
-      const written = selfName.inWritten(raw);
-      if (written) for (const form of distinctForms(written)) if (sentenceDirects(form.toLowerCase(), false, joined, true)) return true;
+      for (const written of new Set([selfName.inWritten(raw), ...[raw.normalize("NFKC"), ...forms].map((f) => selfName.inRuns(f))])) if (written) for (const form of distinctForms(written)) if (sentenceDirects(form.toLowerCase(), false, joined, true)) return true;
     }
     if (CAMEL_EDGE.test(raw) && sentenceDirects(raw.replace(CAMEL_EDGES, "$1 ").toLowerCase(), true, joined)) return true;
     return false;

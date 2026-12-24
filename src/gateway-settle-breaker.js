@@ -589,7 +589,7 @@ function verdict(failTimes, nFails, nOks, max = MAX_FAILS) {
 /** The payer address inside a count key, as the sales ledger spells it
  *  (an EVM key's address, or a rail-prefixed signer's address), or null for
  *  a key that names no wallet (an IP or a credits key). */
-function payerOfKey(key) {
+export function payerOfKey(key) {
   const s = buyerOf(String(key || ""));
   if (s.startsWith("ip:") || s.startsWith("credits:")) return null;
   return s.slice(s.indexOf(":") + 1) || null;

@@ -64,10 +64,15 @@ try {
     const poor = await rig.wallet(wire);
     const price = await rig.priceOf(poor, SQL);
     rig.fund(poor, price);
+    // The facilitator reads the balance, as a real one does: on a slow machine
+    // the last of the burst can arrive after the first has settled, and is then
+    // refused at verify (402) instead of by the coverage check.
+    rig.st.verifyFunds = true;
     let rs = await rig.burst(poor, SQL, N_BURST);
+    rig.st.verifyFunds = false;
     let t = tallyOf(rs), o = rig.outcomesOf(poor);
     await ok(o.attempts === 1 && o.settled === 1 && o.refused === 0, `${wire}: ${N_BURST} payments at once from a wallet holding one call's price ran ONE handler, and it settled (${JSON.stringify(o)})`);
-    await ok(t[200] === 1 && t[429] === N_BURST - 1, `${wire}: one 200, the rest refused 429 before the handler (${JSON.stringify(t)})`);
+    await ok(t[200] === 1 && t[429] >= 1 && t[429] + (t[402] || 0) === N_BURST - 1, `${wire}: one 200, the rest refused before the handler (${JSON.stringify(t)})`);
     const refusal = rs.find((r) => r.status === 429);
     await ok(/You have not been charged\./.test(refusal?.json?.error || "") && /balance/.test(refusal.json.error) && /^([1-9]|[12]\d|30)$/.test(refusal.headers.get("retry-after")), `${wire}: the 429 says the balance does not cover the wallet's calls and that nothing was charged, with Retry-After (${String(refusal?.json?.error).slice(0, 90)}...)`);
     // Not an input error: the answer names its class and carries no input schema envelope.
@@ -532,7 +537,7 @@ try {
       c0 = rig.st.completions;
       rs = await rig.burst(one, CHAT, 40);
       const refusal = rs.find((r) => r.status === 429);
-      await ok(rig.st.completions - c0 === UNREAD_PAID_MAX && tallyOf(rs)[200] === 1 && tallyOf(rs)[429] === 40 - UNREAD_PAID_MAX && /could not be read just now/.test(refusal?.json?.error || "") && /You have not been charged\./.test(refusal.json.error) && refusal.headers.get("retry-after") === "5", `${wire}: balance unreadable, a wallet whose last good read held one price: never stricter than no read, so the allowance of ${UNREAD_PAID_MAX} runs and the rest are 429 with Retry-After 5, uncharged (${rig.st.completions - c0}; ${JSON.stringify(tallyOf(rs))})`);
+      await ok(rig.st.completions - c0 === UNREAD_PAID_MAX && tallyOf(rs)[200] === 1 && tallyOf(rs)[429] === 40 - UNREAD_PAID_MAX && /could not be read just now/.test(refusal?.json?.error || "") && /You have not been charged\./.test(refusal.json.error) && refusal.headers.get("retry-after") === "5", `${wire}: balance unreadable, a wallet whose last good read held one price: never stricter than no read, so the allowance of ${UNREAD_PAID_MAX} is admitted and the rest are 429 with Retry-After 5, uncharged (${rig.st.completions - c0}; ${JSON.stringify(tallyOf(rs))})`);
     }
     rig.st.llmDelayMs = 0;
     const after = (await rig.operator("/api/gateway-status")).inflightCover;

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1374 variables in 133 groups.
+1375 variables in 133 groups.
 
 ## Contents
 
@@ -2050,6 +2050,7 @@ holds it.
 | `VIDEOS_POLL_MS` | Videos poll, in milliseconds. | `5000` | `src/tools/llm-images-fast-kit.js` |
 | `VIDEO_JOIN_BURN` | Set to on to offer burned-in captions on video-join, which decode and re-encode the picture (off by default; the copy path opens no video decoder). |  | `src/tools/video-join-kit.js` |
 | `VIDEO_PARK_MS` | Video park, in milliseconds. | `1800000` | `src/tools/llm-images-fast-kit.js` |
+| `VISA_CLI_PAYS` | Set to on once a Visa CLI payment has been seen to settle here: the MPP pages then say those agents can pay, while OUSD is offered (off by default). |  | `src/mpp-offers.js` |
 | `WARMING_GRACE_MS` | How long after listen a readiness 503 (a store still warming, with Retry-After) is kept out of the 5xx counts on serving health, in milliseconds (default 600000). Past it such a 503 is still counted under warming and counts as 5xx again, so a store that never warms pages. |  | `src/request-timing.js` |
 | `WEB_BOT_AUTH` | Web Bot Auth signature verification on requests (on). |  | `src/web-bot-auth.js` |
 | `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database (else the /data volume, else memory). |  | `src/wind-down.js` |

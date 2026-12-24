@@ -626,6 +626,45 @@ try {
     ok(after.skipped - before.skipped === 1 && after.writes === before.writes, "control: a flush of the same rows matches the stored hash and writes nothing");
   }
 
+  // ---- an origin that moved: its rows follow the state of its new home ------
+  // An origin's rows are written when it is marked, and whether they are listed
+  // rests on ANOTHER origin's entry, so each order of the two must come right.
+  {
+    const store = x._listingsStoreForTest();
+    const OLD = "https://moved-old.example", NEW = "https://moved-new.example", PRE = "https://moved-pre.example";
+    const t = (o, i, slug) => ({ seller: o, route: `/v1/moved-${i}`, method: "POST", slug, name: slug, description: "a tool that moved to a new address", price: 0.002, networks: ["eip155:8453"], tags: [] });
+    const entry = (o, name, n, extra = {}) => ({ manifest: { name: "moved", homepage: o }, tools: Array.from({ length: n }, (_, i) => t(o, i, `${name}-${i}`)), fetchedAt: Date.now(), error: null, history: [1, 1, 1], ...extra });
+    const rows = async (o) => { await store.flush(); return (await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${sdb.stateDbSchema()}.index_listings WHERE origin = $1`, [o])).rows[0].n; };
+    cache.set(OLD, entry(OLD, "path", 3, { redirectedTo: NEW }));
+    ok(await rows(OLD) === 3, "a redirected origin is listed while its new home is not in the index");
+    cache.set(NEW, entry(NEW, "op", 5));
+    ok(await rows(OLD) === 0 && await rows(NEW) === 5, "the new home loading later takes the old origin's rows off, with no new read of the old one");
+    cache.set(NEW, entry(NEW, "op", 5, { error: "HTTP 500" }));
+    ok(await rows(OLD) === 3 && await rows(NEW) === 0, "the new home in error puts the old origin's rows back");
+    cache.set(NEW, entry(NEW, "op", 5));
+    ok(await rows(OLD) === 0, "and its recovery takes them off again");
+    cache.set(NEW, entry(NEW, "op", 2));
+    ok(await rows(OLD) === 3, "a new home that no longer holds every tool puts them back");
+    cache.set(NEW, entry(NEW, "op", 5));
+    cache.delete(NEW);
+    ok(await rows(OLD) === 3, "a new home gone from the index puts them back");
+    cache.set(NEW, entry(NEW, "op", 5));
+    cache.set(PRE, entry(PRE, "other", 4));
+    ok(await rows(PRE) === 4, "control: an origin with no succession is listed");
+    ok(x.recordSuccession(PRE, NEW) && await rows(PRE) === 0, "a succession recorded later takes the replaced origin's rows off");
+    cache.set(NEW, entry(NEW, "op", 5, { error: "HTTP 500" }));
+    ok(await rows(PRE) === 4, "the successor in error puts them back");
+    cache.set(NEW, entry(NEW, "op", 5));
+    ok(await rows(PRE) === 0 && x.revokeSuccession(PRE) && await rows(PRE) === 4, "a revoked succession puts them back");
+    const before = store._statsForTest();
+    cache.set(NEW, entry(NEW, "op", 6));
+    await store.flush();
+    const after = store._statsForTest();
+    ok(after.writes - before.writes === 1, `a change to the new home that moves nothing rewrites only the new home (${after.writes - before.writes} write)`);
+    for (const o of [OLD, NEW, PRE]) cache.delete(o);
+    await store.flush();
+  }
+
   // ---- a failing flush backs off: doubling, 1 s to 60 s, a line per step ----
   {
     const warn = console.warn; const lines = [];

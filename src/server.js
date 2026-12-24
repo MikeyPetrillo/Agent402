@@ -56,7 +56,7 @@ setGlobalDispatcher(new UndiciAgent({ allowH2: false, connect: withDistrust({ fa
 // is a TIMER firing, so a blocked loop is indistinguishable from an unreachable
 // upstream - which is what seven CDP verify failures looked like on 2026-08-30
 // while CDP answered from outside in 15-37 ms. See src/loop-lag.js.
-import { loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
+import { noteBoot, loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
 import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, directoryWaitMsFrom } from "./health-ready.js";
@@ -104,7 +104,7 @@ import { creditFromTx as solanaCreditFromTx } from "./solana-buyer.js";
 import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
-import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, unpaidBatchesStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
+import { gatewaySettleBreakerCheck, gatewaySettleBreakerCountKey, payerOfKey, gatewaySettleFailuresStatus, unpaidBatchesStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
 import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markResendRanNothing, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { batchChargeFirstDue, noteBatchChargeFirst } from "./batch-charge-first.js";
@@ -618,7 +618,8 @@ import { phaseArrivalMiddleware, markPaidHandlerStart, markCoverRefusalLine, pai
 import { slowPaidMsFromEnv, slowPaidVerdict, recentSlowPaidCalls } from "./slow-paid-calls.js";
 import { createRailValidityGuard, PAYMENT_EXPIRES_BEFORE_RUN } from "./rail-validity.js";
 import { noteSvmPayment } from "./svm-blockhash-life.js";
-import { assertEvmValidityCovers, evmRunSecondsFor, runTimeNote } from "./evm-validity.js";
+import { assertEvmValidityCovers, evmRunSecondsFor, runTimeNote, paymentSettleableUntil } from "./evm-validity.js";
+import { createCutRuns, CUT_RUN_WINDOW_MS } from "./tempo-cut-runs.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
 import { providerRegionsMiddleware, providerRegionGate, modelRefusal, outsideProviderRegions, answerBlockedHere, KEPT_ANSWER_REFUSAL } from "./provider-regions.js";
@@ -636,7 +637,7 @@ import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
 import { admitCoveredRun, readTokenBalance, readAuthorizationUsed, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
 import { answerHeadersGuard, setAnswerHeader } from "./answer-headers.js";
 import { routeRunSeconds } from "./challenge-life.js";
-import { setPaidRecordLedger, paidRecordProven } from "./paid-record.js";
+import { setPaidRecordLedger, paidRecordProven, hasPaidRecord } from "./paid-record.js";
 import { paymentReplayKeyAsync, consumedHoldFor, createReplayGuard, replayGuardStoreStatus } from "./replay-guard.js";
 import { statusPage, statusSnapshot } from "./status.js";
 import { recordProbes, statusStoreFlush } from "./status-store.js";
@@ -748,7 +749,7 @@ import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisput
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
 import { sponsoredPolicyPage, advertisingTermsPage, adTextsDate } from "./sponsored-listing-copy.js";
-import { anyAdsShown, sellerAdsMode, sellerAdTextsServed } from "./sponsored-switch.js";
+import { anyAdsShown, sellerAdsMode, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
 import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
@@ -979,7 +980,7 @@ import { LLM_GEMINI_TOOLS, GEMINI_PATH_BY_TIER } from "./tools/llm-gemini-kit.js
 import { refusalReason } from "./refusal-reason.js";
 import { setKnownProductKeys } from "./posthog.js";
 import { LLM_RESPONSES_TOOLS } from "./tools/llm-responses-kit.js";
-import { MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, directMapGaps, PRICED_BY_MODEL_NOTE, modelsList, promptCacheKey, promptCacheGetShared, promptCacheStore, GATEWAY_TIER_BY_PATH, embeddingsCacheKey, EMBEDDINGS_PATH, rerankCacheKey, RERANK_PATH, gatewayCreditsStatus, isFlatTier, METERED_MAX_QUOTE_USD, warmQuoteTokenCounts, QUOTE_WARM_MIN_CHARS, PAYMENT_WINDOW_TAIL_MS, UPSTREAM_TIMEOUT_MS as CHAT_UPSTREAM_TIMEOUT_MS } from "./tools/llm-gateway-kit.js";
+import { paymentWindowEnded, MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, directMapGaps, PRICED_BY_MODEL_NOTE, modelsList, promptCacheKey, promptCacheGetShared, promptCacheStore, GATEWAY_TIER_BY_PATH, embeddingsCacheKey, EMBEDDINGS_PATH, rerankCacheKey, RERANK_PATH, gatewayCreditsStatus, isFlatTier, METERED_MAX_QUOTE_USD, warmQuoteTokenCounts, QUOTE_WARM_MIN_CHARS, PAYMENT_WINDOW_TAIL_MS, UPSTREAM_TIMEOUT_MS as CHAT_UPSTREAM_TIMEOUT_MS } from "./tools/llm-gateway-kit.js";
 // /v1/audio/speech stays behind OPENROUTER_TTS_ENABLED as a rollout gate:
 // @x402/express (v2.16) runs the handler first and settles only a <400
 // response, so a 502 is never charged — but an UNLISTED route returns no 402
@@ -1293,7 +1294,7 @@ import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, ST
 import { createIdentityReadLimit } from "./identity-read-limit.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
 import { pageToolsFor, PAGE_TOOLS_PATH } from "./webmcp-tools.js";
-import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
+import { issueChallenge, verifySolution, isComputePayable, powInfo, challengeUrlHelp, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
 import { withReadTime, runWithReadTime, isLiveDataTool, ageSecondsOf, READ_TIME_OUTPUT_FIELDS, CACHED_FIELD } from "./read-time.js";
 import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, limiterKey, limitedWithRetryAfter, retryAfterSecondsOf, retryAfterFromError, toolErrorRetryAfter } from "./rate-limit.js";
 import { createPowChallengeLimit } from "./pow-challenge-limit.js";
@@ -2918,6 +2919,7 @@ for (const tier of EXEC_TIERS) {
     getUnprovenMaxUsd: () => baseUnprovenAllowanceUsd(),
     execTiers: EXEC_TIERS,
     sorThreshold: SOR_MIN_SETTLED_TX,
+    sorMinPayers: SOR_MIN_DISTINCT_PAYERS,
     sorCap: EXEC_TIERS[0].underlyingMaxUsd,
     settlementNetwork: "eip155:8453",
     selfHost: (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })(),
@@ -7915,8 +7917,10 @@ const externalServes = async (q, meter = null) => {
   try {
     // `signal`: a /api/find that passed its busy limit stops waiting for a
     // backlog turn (no onTurn: a miss's hint never holds /api/find past it).
-    const { results } = await routeQueryAsync({ query: qStr, top: 3, include: "external", ...indexCtx() }, { onBusy: meter, signal: meter?.signal });
+    const { results, partialIndex } = await routeQueryAsync({ query: qStr, top: 3, include: "external", ...indexCtx() }, { onBusy: meter, signal: meter?.signal, partialOk: true });
     val = (results || []).some((r) => r && r.seller);
+    // None among the sellers indexed so far is not none.
+    if (!val && partialIndex) return null;
   } catch { return null; } // not read (the query was given up or failed): neither served nor a miss
   // Nothing found while the seller index is still loading is not read either,
   // and is not remembered.
@@ -8057,6 +8061,12 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
       markWeakMatches(result, `${BASE_URL}/api/route?q=${encodeURIComponent(String(q ?? ""))}&include=external`);
     } else {
       if (result.count > 0) markMissRows(result);
+      // The outside sellers could not all be read: said, and not cached.
+      if (served === null && !result.indexing) {
+        result.indexing = true;
+        result.indexState = "indexing";
+        result.indexingNote = "the CATALOG half of this answer is complete, but this server is still indexing outside sellers, so one that does this task may be missing - retry in 60s";
+      }
       result.hint = result.count > 0
         ? "none of these results does this task; POST /api/wish with what you needed"
         : "POST /api/wish with what you needed";
@@ -8575,6 +8585,8 @@ function sponsoredFor(args) {
   return sellerAdTurn ? sellerAd() || sponsoredToolFor(args) : sponsoredToolFor(args) || sellerAd();
 }
 let sellerAdTurn = false;
+/** What the search page says of an ad place that is for sale and free now, or null. */
+const adSpaceForSale = () => (sellerAdsForSale() && !sellerAds.board().full ? { price: SELLER_AD_PRICE, days: SELLER_AD_DAYS, href: SELLER_ADS_PATH } : null);
 function sponsoredToolFor({ query, organicSlugs, weak, rowFields, surface = "http", count = true, bySlug = sponsorDefOf }) {
   if (!sponsoredListingsEnabled()) return null;
   return sponsoredEnvelope({ store: sponsorStoreOf(), query, organicSlugs, weak, ranking: sponsoredRanking, rowFields, weakScore: FIND_WEAK_SCORE, surface, baseUrl: BASE_URL, catalogBySlug: (slug) => { const d = bySlug(slug); return d && !sponsorRefusal(d) ? d : null; }, count });
@@ -8638,7 +8650,7 @@ app.get(SEARCH_PATH, (req, res) => {
   if (clientBudget?.over()) return refuse(429, clientBudget.retryAfterSeconds(), "Too many searches from this address at once. Try again in a few seconds.");
   if (outside && discoveryCpuBudget.over()) { noteShed("discovery-budget"); return refuse(503, 2, "Search is busy right now. Try again in a few seconds."); }
   const started = Date.now();
-  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE, ...(anyAdsShown() && !sponsoredOptOut(req.query?.sponsored) ? { sponsoredFor: (args) => sponsoredFor({ ...args, surface: "html", count: outside }) } : {}) });
+  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE, ...(anyAdsShown() && !sponsoredOptOut(req.query?.sponsored) ? { sponsoredFor: (args) => sponsoredFor({ ...args, surface: "html", count: outside }), adSpace: adSpaceForSale() } : {}) });
   const ms = Date.now() - started;
   discoveryCpuBudget.record(ms);
   clientBudget?.record(ms);
@@ -10045,7 +10057,9 @@ app.post("/api/mpp-index/register", async (req, res) => {
   res.json(result);
 });
 const computeRoute = async (q, k, include, net, scoredMemo = null, meter = null) => {
-  const out = await routeQueryAsync({ query: q, top: k, include, networkFilter: net, scoredMemo, ...indexCtx() }, { onBusy: meter, onTurn: meter?.onTurn, signal: meter?.signal });
+  const out = await routeQueryAsync({ query: q, top: k, include, networkFilter: net, scoredMemo, ...indexCtx() }, { onBusy: meter, onTurn: meter?.onTurn, signal: meter?.signal, partialOk: true });
+  const partial = out.partialIndex === true;
+  delete out.partialIndex;
   // Every row says whether the router would pay it and why (the readout's
   // finding: executeVia with no networks in the row read as "dispatchable").
   out.results = (out.results || []).map((r) => withDispatchFields(r, { local: r.seller === "self", rowLevel: true, request: q }));
@@ -10062,6 +10076,13 @@ const computeRoute = async (q, k, include, net, scoredMemo = null, meter = null)
     out.indexState = ready.state;
     out.indexingNote = `the seller index is still loading on this server (${ready.state}), so an absence here is not a reading about the ecosystem - retry in ${ready.retryAfterSeconds}s`;
     out.retryAfterSeconds = ready.retryAfterSeconds;
+  } else if (partial) {
+    // Ranked from the sellers indexed so far (after a restart, or a large crawl):
+    // served, marked, and not kept in the answer cache.
+    out.indexing = true;
+    out.indexState = "indexing";
+    out.indexingNote = "this server is still indexing sellers: these rows are ranked from the ones indexed so far, so an absence here is not a reading about the ecosystem - retry in 60s for the full ranking";
+    out.retryAfterSeconds = 60;
   }
   return out;
 };
@@ -10840,6 +10861,12 @@ app.get("/api/pow/challenge", (req, res) => {
     return res.status(429).json({ error: `Too many challenge requests (${POW_CHALLENGE_PER_MIN}/min). Solve the ones you have, or pay via x402.` });
   }
   const requested = (req.query.slug || req.query.path || "").toString().replace(/^.*\//, "");
+  // The address on its own (as challengeUrl names it) is a request missing its
+  // slug, not an unknown tool: say what to add.
+  if (!requested) {
+    const { challengeUrlTemplate, challengeUrlExample } = challengeUrlHelp(BASE_URL);
+    return res.status(400).json({ error: "Missing slug: a challenge is issued for one tool. Add ?slug=<tool>.", challengeUrlTemplate, challengeUrlExample, eligibleTools: `${BASE_URL}/api/pow` });
+  }
   // Challenges are strictly scoped to one known compute-payable tool — no
   // wildcard tokens, so a solved challenge can never be retargeted.
   if (!POW_SLUGS.has(requested)) {
@@ -11276,6 +11303,7 @@ app.get("/api/pricing", (_req, res) => {
       protocol: "proof-of-work",
       summary: "No wallet? Solve a sha256 puzzle (a fraction of a second of CPU) instead - no money, no AI tokens, no model involved.",
       challengeUrl: `${BASE_URL}/api/pow/challenge`,
+      ...challengeUrlHelp(BASE_URL),
       info: `${BASE_URL}/api/pow`,
       difficultyBits: POW_DIFFICULTY,
       eligibleTools: [...POW_SLUGS].sort(),
@@ -14244,6 +14272,70 @@ setSettleFirstRouteReader((req) => { const d = CATALOG[`${req.method} ${req.path
  * Refuses nothing else: an armed run whose payment settles is served.
  * Called after every admission that can refuse the call uncharged.
  */
+// Runs an x402 payment's own life cut short (src/tempo-cut-runs.js, the count
+// the Tempo gate keeps for its pulls). A Solana blockhash, an Algorand lastValid
+// round or an EVM validBefore the buyer chose ends the run before its answer:
+// the upstream was called, and nothing can be charged for it. Once a wallet
+// holds CUT_RUNS_MAX of them unpaid, its next run is settled before its upstream
+// work, so it completes past the payment's life and is paid. An upto or Circle
+// batched payment cannot settle first: a short-lived one from such a wallet is
+// answered with the ask for an exact payment, uncharged (OPTION A), where the
+// route takes one.
+const x402CutRuns = createCutRuns();
+// The gateway ends a run about 5 s before its payment can no longer settle, the
+// run's ceiling 4 s before (SETTLE_MARGIN_SECONDS): one that failed in this
+// last stretch was ended by it.
+const PAYMENT_CUT_WINDOW_MS = 6_000;
+/** The wallet and the price (micro-dollars) of an x402 run, or null. */
+function cutRunBuyerOf(req, def) {
+  const key = gatewaySettleBreakerCountKey(req);
+  let price = 0;
+  try { price = Math.round(quotedPriceUsd(def, req) * 1e6); } catch { price = 0; }
+  // One count for a wallet, whichever network it pays on.
+  const payer = key && payerOfKey(key);
+  return payer && price > 0 ? { key: `x402:${payer}`, price, payer } : null;
+}
+// Runs still going on a payment that may end before its run does, by
+// wallet: started together, none has been counted yet, so each is held to what
+// the ones before it put at risk, by price. This process's own. An EVM client
+// signs for five minutes; a Solana payment, and an Algorand one on its default
+// window, live for less than a run may take.
+// A payment signed for this long outlives a run, and is served whatever its
+// wallet's cut runs (a stock client signs for five minutes).
+const CUT_RUN_LONG_LIFE_MS = 240_000;
+const shortLifeRuns = new Map(); // wallet -> micro-dollars in flight
+function shortLifeAtRisk(req, res, { key, price }) {
+  const before = shortLifeRuns.get(key) || 0;
+  if ((paymentSettleableUntil(req) ?? Infinity) - Date.now() >= CUT_RUN_LONG_LIFE_MS) return before;
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    const left = (shortLifeRuns.get(key) || 0) - price;
+    if (left > 0) shortLifeRuns.set(key, left); else shortLifeRuns.delete(key);
+  };
+  shortLifeRuns.set(key, before + price);
+  if (!onResponseEnd(req, res, release)) release();
+  return before;
+}
+/** Note how a paid run ended: cut by its payment's life, paid after its work,
+ *  or failed after it was paid for. */
+function watchCutRun(req, res, def, { key, price }) {
+  onSettleOutcome(req, res, () => {
+    const st = res.statusCode, first = settledFirstOf(req);
+    if (st >= 500 && first) void x402CutRuns.failed(key, price).catch(() => {});
+    else if (st === 200 && !first) {
+      // What was taken, not what was quoted: an upto or metered call can settle for far less.
+      let took = 0;
+      try { took = Math.min(price, Math.round(settledPriceUsd(def, req, res) * 1e6)); } catch { took = 0; }
+      if (took > 0) void x402CutRuns.paid(key, took).catch(() => {});
+    }
+    else if (st >= 500 && !settleFirstRefusalOf(req) && res.locals.shed !== true && (paymentWindowEnded(req) || (paymentSettleableUntil(req) ?? Infinity) - Date.now() <= PAYMENT_CUT_WINDOW_MS)) {
+      void x402CutRuns.cut(key, price).catch(() => {});
+      noteUnpaidRun(req);
+    }
+  });
+}
 // A batch's guard key, and whether its payment could be charged first.
 const batchBuyers = new WeakMap();
 async function settleFirstPlanFor(req, res, def) {
@@ -14262,6 +14354,19 @@ async function settleFirstPlanFor(req, res, def) {
   if (lane === BATCH_LANE && kind !== "exact" && !tempo) return null;
   try { plan = await gatewaySettleFirstPlan(req, { lane }); } catch { plan = null; }
   let due = plan?.due || null;
+  // The same for an x402 payment, whose own life ended its wallet's runs.
+  const cut = tempo || lane === BATCH_LANE ? null : cutRunBuyerOf(req, def);
+  if (cut) {
+    watchCutRun(req, res, def, cut);
+    const atRisk = shortLifeAtRisk(req, res, cut);
+    // An exact payment is only settled earlier, so runs still going count for it
+    // too. A payment that cannot settle first is refused, so only cut runs count,
+    // and only while it is itself signed for less than a run may take. A wallet
+    // that has paid here is not charged first for its runs still going alone:
+    // while a model fails, that would charge it for run after run it never gets.
+    const canWait = kind !== "exact" && (paymentSettleableUntil(req) ?? Infinity) - Date.now() >= CUT_RUN_LONG_LIFE_MS;
+    if (!due && !canWait && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, kind === "exact" ? atRisk : 0, { alone: !hasPaidRecord(cut.payer) })) due = { reason: "cut-runs" }; } catch { due = null; } }
+  }
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;
   if (!due && guarded?.first && await batchChargeFirstDue(guarded.key)) due = { reason: "batch-cut-short" };
@@ -14276,7 +14381,7 @@ async function settleFirstPlanFor(req, res, def) {
   }
   if (!due) return null;
   if (kind !== "exact" && !tempo) {
-    const answer = await exactPaymentRequiredAnswer(req, { body: exactPaymentRequiredBody(def, kind) });
+    const answer = await exactPaymentRequiredAnswer(req, { body: exactPaymentRequiredBody(def, kind, due.reason) });
     if (answer) {
       markExactRequired(req, kind);
       noteSettleFirst("exact-required", { reason: due.reason });
@@ -14307,14 +14412,14 @@ async function refuseUnsettledWallet(req, def) {
   if (refusal) throw refusal;
 }
 /** The body of option A's 402: what to send instead, and that nothing was charged. */
-function exactPaymentRequiredBody(def, kind) {
+function exactPaymentRequiredBody(def, kind, reason = null) {
   return {
     error: "exact_payment_required",
     reason: "exact_payment_required",
     tool: def.slug,
     charged: false,
     retry: "exact-payment",
-    hint: `Send this call with an exact payment: sign one of the exact accepts listed first in this 402 (PAYMENT-REQUIRED). An ${kind === "upto" ? "upto" : "Circle Gateway batched"} payment is not accepted from this wallet on this route until one of its payments settles. Nothing was charged.`,
+    hint: `Send this call with an exact payment: sign one of the exact accepts listed first in this 402 (PAYMENT-REQUIRED). ${kind === "upto" ? "An upto" : "A Circle Gateway batched"} payment is not accepted from this wallet on this route ${reason === "cut-runs" ? `for up to ${Math.round(CUT_RUN_WINDOW_MS / 60_000)} minutes, because its recent runs ended when their payments expired${kind === "upto" ? "; an upto payment signed to stay valid for 5 minutes is accepted now" : ""}` : "until one of its payments settles"}. Nothing was charged.`,
   };
 }
 // The ambient request of a settle point: the armed request of the scope the
@@ -15382,6 +15487,8 @@ if (EARLY_LISTENER) app.listen = (_port, onListening) => adoptEarlyListener(EARL
 // A PORT=0 boot with a BASE_URL listens on the loopback too (src/early-listener.js);
 // a fixed PORT keeps express's own listen.
 else if (isPortZero(PORT)) { const listen = app.listen.bind(app); app.listen = (_port, onListening) => listen(0, PORT_ZERO_HOST, onListening); }
+// A container that keeps restarting: its boots' stalls count (src/loop-lag.js).
+if (sharedLimitsEnabled()) void noteBoot(sharedLimits);
 const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
   noteListening(listenedAt);

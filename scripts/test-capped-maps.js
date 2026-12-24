@@ -26,6 +26,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 /** "file map" -> how a full cap recovers. */
 export const SITES = {
+  "src/router-people-delivery.js kept": "the readings one scan keeps for keys it meets again: the map is made for that scan and dropped when the scan ends, and a key past the cap is read each time as it was before the map existed, so a full map changes no result and the next scan starts empty (scripts/test-router-people-delivery.js)",
   "src/charge-readers.js read": "the rows one payment's readings have told apart: the set lives with that payment's reader, and a full one ends the question (answered as charged), so it is freed with the reader (scripts/test-seller-loss-guard.js)",
   "src/tool-failure-monitor.js sellerFaults": "at the cap a seller with no failure in the spread window, else the lowest-spread seller under the raise mark, gives up its slot; one buyer key holds at most MAX_SELLERS_PER_BUYER sellers (scripts/test-seller-fault-spread.js)",
   "src/x402-index.js submissionWaitlist": "the waiting line for a full submission list: an entry leaves when a freed slot admits it, after three reads that do not verify it, or 60 days after it joined, so places free as slots do; a newcomer turned away while it is full is told to register again later, and one place per domain per network and a few per network keep one party from holding it (scripts/test-index-register.js)",

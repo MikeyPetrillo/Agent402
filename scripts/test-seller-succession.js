@@ -354,6 +354,37 @@ const NEW = `https://api.seller-${TAG}.com`;
   eq(unreadable.dropped, 0, "an unreadable origin changes nothing: an outage is not evidence either way");
   ok(succeededBy(A) === B, "so the retirement stands until something is actually read");
 
+  // The same through the real check: only an origin that answered without its
+  // marker has taken it down.
+  {
+    const { verifySuccessionMarkers } = await import("../src/x402-index.js");
+    const answer = (status, text = "") => async () => ({ ok: status === 200, status, text: async () => text });
+    const down = async () => { throw new Error("connect ETIMEDOUT"); };
+    const pass = (oldSide) => reverifySuccessions({ maxAgeMs: -1, limit: 10, verify: (to, from) => verifySuccessionMarkers(to, from, {
+      fetchImpl: async (u) => (new URL(u).origin === B ? { ok: true, status: 200, text: async () => JSON.stringify({ succeeds: A }) } : oldSide()) }) });
+    for (const [what, side] of [["does not answer", down], ["answers 503", answer(503)], ["answers 429", answer(429)], ["answers 403", answer(403)]]) {
+      eq((await pass(side)).dropped, 0, `an old origin that ${what} keeps its succession`);
+      ok(succeededBy(A) === B, `...and stays retired (${what})`);
+    }
+    for (const [what, side] of [["answers 404", answer(404)], ["answers 410", answer(410)], ["answers a page that is not JSON", answer(200, "<html></html>")], ["answers a page past the size read", answer(200, `<html>${"x".repeat(9000)}</html>`)], ["names another successor", answer(200, JSON.stringify({ succeededBy: "https://third.example" }))]]) {
+      eq((await pass(side)).dropped, 1, `an old origin that ${what} has taken its marker down: dropped`);
+      recordSuccession(A, B);
+    }
+  }
+
+  // Old hosts that never answer do not hold the others' turn.
+  {
+    __testResetSubmitted();
+    for (let i = 0; i < 7; i++) recordSuccession(`https://dead${i}.example`, B);
+    recordSuccession("https://undone.example", B);
+    const verify = async (_to, from) => (from === "https://undone.example" ? { ok: false, reason: "taken down" } : { ok: false, unread: true, reason: "no answer" });
+    let n = 0;
+    for (let i = 0; i < 2; i++) n += (await reverifySuccessions({ maxAgeMs: -1, limit: 5, verify })).dropped;
+    ok(n === 1 && succeededBy("https://undone.example") === null && succeededBy("https://dead0.example") === B, "a removed marker behind seven dead hosts is read by the second pass, and the dead hosts keep theirs");
+    __testResetSubmitted();
+    recordSuccession(A, B);
+  }
+
   // A still-good claim is refreshed rather than dropped.
   const before = listSuccessions().find((r) => r.from === A).recordedAt;
   const LATER = Date.now() + 9_000_000;
@@ -464,6 +495,24 @@ const NEW = `https://api.seller-${TAG}.com`;
   const after = reads;
   await discoverSuccessions({ origins: [NEW], read: counting, verify: async () => ({ ok: false, reason: "no" }) });
   eq(reads, after, "an origin already scanned is not re-read on the next cycle");
+}
+
+// A marker taken down ends the move, whatever the other origin answers for its own.
+{
+  const { verifySuccessionMarkers } = await import("../src/x402-index.js");
+  const OLD = "https://old.example", NEW = "https://new.example";
+  const answer = (status, doc) => ({ status, ok: status === 200, text: async () => (typeof doc === "string" ? doc : JSON.stringify(doc)) });
+  const via = (map) => async (url) => { const a = map[new URL(url).origin]; if (a === "timeout") throw new Error("timeout"); return a; };
+  const both = { [NEW]: answer(200, { succeeds: OLD }), [OLD]: answer(200, { succeededBy: NEW }) };
+  eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via(both) })).ok, true, "control: both markers up is a proven move");
+  for (const gone of [answer(404), answer(410), answer(200, "<html>")]) for (const other of [answer(503), answer(429), answer(403), "timeout"]) {
+    eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via({ [OLD]: gone, [NEW]: other }) })).unread, undefined, "the old origin took its marker down: a definite no, though the new one did not answer");
+    eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via({ [NEW]: gone, [OLD]: other }) })).unread, undefined, "...and the same the other way round");
+  }
+  for (const other of [answer(503), "timeout"]) {
+    eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via({ ...both, [NEW]: other }) })).unread, true, "control: one origin silent and the other's marker still up is unread, not a no");
+    eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via({ [NEW]: other, [OLD]: other }) })).unread, true, "control: neither answered is unread");
+  }
 }
 
 rmSync(dir, { recursive: true, force: true });

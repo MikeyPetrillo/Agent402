@@ -163,8 +163,17 @@ const BUSINESS_WORDS = new Set(("company business org organization organisation 
   + "repo package player club agency group hq main general support reception frontdesk switchboard corporate corp headquarters").split(" "));
 // The key's words: its first 200 characters, split at separators and at a
 // lowercase-to-capital step, lowercased (two linear replaces and a split).
+// A key is asked for its words by several readers in turn (a business's, a phone's, a byline's), so the
+// last key's words are kept (no reader changes them): the same key again costs one comparison.
+const KEY_WORDS_KEPT = 400;
+const wordsOf = (x) => x.slice(0, 200).replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
+let keyWordsOf = null, keyWordsKept = null;
 function keyWords(k) {
-  return normKey(k).slice(0, 200).replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
+  const x = normKey(k);
+  if (x === keyWordsOf) return keyWordsKept;
+  const w = wordsOf(x);
+  if (x.length <= KEY_WORDS_KEPT) { keyWordsOf = x; keyWordsKept = w; }
+  return w;
 }
 // One lowercase word or number (most keys): looked up as it is, no split.
 const ONE_WORD_KEY_RE = /^[a-z0-9]{1,40}$/;
@@ -228,7 +237,20 @@ export function echoCheck(sent) {
 const LIST_URL_KEY_RE = /^(?:url|link|href|uri|source|source[ _-]?url|page[ _-]?url|display[ _-]?url|canonical[ _-]?url)$/i;
 // A key with its format characters dropped (linear), and its core: the
 // separators at either end cut by a loop (no backtracking on a long run).
-const normKey = (k) => String(k).replace(/\p{Cf}/gu, "");
+// U+00AD is the one format character before U+0600, so a key of at most NORM_KEY_READ characters with neither
+// it nor anything from there on (ASCII, accented Latin, Greek, Cyrillic, Hebrew) is its own result; a longer
+// key goes to the replace unread. A key's readers ask in turn, so the last key's result is kept (keys of at
+// most KEY_MEMO_LEN characters): the same key again costs one comparison.
+const NORM_KEY_READ = 16;
+let normKeyOf = "", normKeyKept = "";
+function normKey(k) {
+  const s = String(k), n = s.length;
+  if (n > 64) return s.replace(/\p{Cf}/gu, "");
+  if (s === normKeyOf) return normKeyKept;
+  normKeyOf = s;
+  if (n <= NORM_KEY_READ) { let i = 0; for (; i < n; i++) { const c = s.charCodeAt(i); if (c >= 0x600 || c === 0xad) break; } if (i === n) return (normKeyKept = s); }
+  return (normKeyKept = s.replace(/\p{Cf}/gu, ""));
+}
 function keyCore(k) {
   const x = normKey(k);
   const sep = (c) => c === 32 || c === 95 || c === 45 || c === 9 || c === 10 || c === 13;
@@ -237,7 +259,58 @@ function keyCore(k) {
   while (j >= i && sep(x.charCodeAt(j))) j--;
   return x.slice(i, j + 1);
 }
+const KEY_MEMO_MAX = 2048, KEY_MEMO_LEN = 64;
 const PERSON_KEY_RE = /(?:(?:first|last|full|given|family|contact|person|sur)[ _-]?name|name|person|contact|employee|member|executive|officer|job[ _-]?title|position|role|seniority|designation|job|department|direct[ _-]?(?:phone|dial|line|email)|mobile|cell|phone|email|personal[ _-]?(?:email|phone)|work[ _-]?email)$/i;
+// What a key reads as depends on the key alone, and rows repeat their keys: its text, whether it names a
+// person and what kind of key it is are kept together, one entry a key, from the second time the key is met
+// (up to KEY_MEMO_MAX keys of at most KEY_MEMO_LEN characters). The first meeting leaves a mark and nothing
+// else (KEY_MARKS: a number made of the key's length, the walk, the question asked and the key's characters,
+// all of them up to KEY_MARK_READ and that many spread over a longer key), so a key met once leaves a mark
+// and no entry. A mark lost under another, or found where another key left it, moves only the moment a key
+// is kept, never what is read.
+const KEY_MARKS = new Int32Array(4096), KEY_MARK_READ = 24;
+let keyWalks = 0;
+const keyMemo = () => ({ kept: null, walk: (keyWalks = (keyWalks + 4) | 0) });
+function keyMet(key, asked) {
+  const n = key.length;
+  let h = Math.imul(n ^ asked, 0x9e3779b1);
+  if (n <= KEY_MARK_READ) for (let i = 0; i < n; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x85ebca6b);
+  else {
+    const span = n - 16;
+    for (let i = 0; i < 8; i++) { h = Math.imul(h ^ key.charCodeAt(i), 0x85ebca6b); h = Math.imul(h ^ key.charCodeAt(8 + ((span * i) >> 3)), 0xc2b2ae35); h = Math.imul(h ^ key.charCodeAt(n - 1 - i), 0x27d4eb2f); }
+  }
+  const at = (h >>> 20) & 4095;
+  if (KEY_MARKS[at] === h) return true;
+  KEY_MARKS[at] = h;
+  return false;
+}
+// The entry kept for a key met again (`asked`: which question meets it), or null: each answer is set in it when made.
+function keyEntry(memo, key, asked) {
+  if (!keyMet(key, memo.walk + asked)) return null;
+  if (memo.kept === null) memo.kept = new Map();
+  else if (memo.kept.size >= KEY_MEMO_MAX) return null;
+  const e = { text: undefined, person: undefined, kind: -1, names: undefined };
+  memo.kept.set(key, e);
+  return e;
+}
+function keyText(memo, key) {
+  if (key.length > KEY_MEMO_LEN) return `"${normKey(key).replace(/["\\]/g, " ")}":`;
+  let e = memo.kept === null ? undefined : memo.kept.get(key);
+  if (e !== undefined && e.text !== undefined) return e.text;
+  const t = `"${normKey(key).replace(/["\\]/g, " ")}":`;
+  if (e === undefined) e = keyEntry(memo, key, 0);
+  if (e != null) e.text = t;
+  return t;
+}
+function personKey(memo, key) {
+  if (key.length > KEY_MEMO_LEN) return PERSON_KEY_RE.test(keyCore(key));
+  let e = memo.kept === null ? undefined : memo.kept.get(key);
+  if (e !== undefined && e.person !== undefined) return e.person;
+  const t = PERSON_KEY_RE.test(keyCore(key));
+  if (e === undefined) e = keyEntry(memo, key, 1);
+  if (e != null) e.person = t;
+  return t;
+}
 
 // The answer as bounded text: a string as is, anything else walked key by
 // key ("key":"value" pairs, the shape the field patterns read) until SCAN_MAX
@@ -246,7 +319,7 @@ const PERSON_KEY_RE = /(?:(?:first|last|full|given|family|contact|person|sur)[ _
 // (a value cut, or values left unread). With { weak }, a
 // LinkedIn profile URL in a results list's url/link field is collected there
 // instead of in the text.
-export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = null, nodesMax = SCAN_NODES_MAX } = {}) {
+export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = null, nodesMax = SCAN_NODES_MAX, reads = null, keys = null } = {}) {
   let cut = false;
   const over = () => { if (!cut) { cut = true; if (onOverflow) onOverflow(); } };
   if (typeof body === "string") { if (body.length > max) over(); return body.slice(0, max); }
@@ -257,6 +330,9 @@ export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = nul
     if (s.length > max - size) over();
     if (size < max) { const t = s.slice(0, max - size); parts.push(t); size += t.length; }
   };
+  // What each key's text is and whether it names a person (keyText, personKey), kept for this walk: the scan's
+  // own (`keys`), or made when first asked.
+  let memo = keys;
   // [key, value, the value is an array element, the value's parent is one]
   const stack = [[null, body, false, false]];
   let seen = 0;
@@ -265,17 +341,17 @@ export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = nul
     const [key, v, isItem, inItem] = stack.pop();
     // The whole key, never clipped (its length counts in the text budget),
     // with format characters dropped and quotes blanked like a value's.
-    const k = key == null ? "" : `"${normKey(key).replace(/["\\]/g, " ")}":`;
+    const k = key == null ? "" : keyText(memo ??= keyMemo(), key);
     if (v && typeof v === "object") {
       if (k) push(`${k} `);
       if (Array.isArray(v)) for (let i = v.length - 1; i >= 0; i--) stack.push([null, v[i], true, false]);
       else {
         const entries = Object.entries(v);
-        const resultItem = isItem && !entries.some(([ek]) => PERSON_KEY_RE.test(keyCore(ek)));
+        const resultItem = isItem && !entries.some(([ek]) => personKey(memo ??= keyMemo(), ek));
         for (let i = entries.length - 1; i >= 0; i--) stack.push([entries[i][0], entries[i][1], false, resultItem]);
       }
     } else if (typeof v === "string") {
-      const t = v.length > max ? v.slice(0, max) : v;
+      const t = reads !== null && v.length > 8 && v.length <= max ? unhiddenKept(v, reads) : unhidden(v.length > max ? v.slice(0, max) : v);
       if (weak && inItem && key != null && LIST_URL_KEY_RE.test(String(key)) && LINKEDIN_RE.test(t)) { if (weak.length < 50) weak.push(t.slice(0, 200)); continue; }
       push(`${k}"${t.replace(/["\\]/g, " ")}" `);
     } else push(`${k}${typeof v === "number" ? String(v).slice(0, NUMBER_TEXT_MAX) : String(v)} `);
@@ -292,8 +368,11 @@ export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = nul
 // Read at the key's end, so a leading word may come first (lead_name,
 // contactPerson, "  title  "); a leading word naming a business thing
 // (company_name, product_title) leaves the key a business's.
-const ROLE_NAME_KEY_RE = /^([\s\S]*?)(?:name|full[ _-]?name|person|contact|employee|member|executive|officer)$/i;
-const ROLE_JOB_KEY_RE = /^([\s\S]*?)(?:job[ _-]?title|title|position|role|seniority|designation|job)$/i;
+const NATIVE_NAME_KEYS = "\u59d3\u540d|\u540d\u5b57|\u540d\u524d|\u6c0f\u540d|\u8054\u7cfb\u4eba|\u806f\u7d61\u4eba|\u806f\u7e6b\u4eba|\u62c5\u5f53\u8005|\uc774\ub984|\uc131\uba85|\ub2f4\ub2f9\uc790|\u0627\u0644\u0627\u0633\u0645|\u0627\u0633\u0645|\u05e9\u05dd|\u05e9\u05dd \u05de\u05dc\u05d0|\u0928\u093e\u092e|\u0e0a\u0e37\u0e48\u0e2d|\u10e1\u10d0\u10ee\u10d4\u10da\u10d8";
+const NATIVE_JOB_KEYS = "\u804c\u4f4d|\u8077\u4f4d|\u804c\u52a1|\u8077\u52d9|\u804c\u79f0|\u8077\u7a31|\u5c97\u4f4d|\u5f79\u8077|\u80a9\u66f8\u304d|\uc9c1\uc704|\uc9c1\ucc45|\uc9c1\uae09|\uc9c1\ud568|\u0627\u0644\u0645\u0646\u0635\u0628|\u0627\u0644\u0648\u0638\u064a\u0641\u0629|\u05ea\u05e4\u05e7\u05d9\u05d3|\u092a\u0926|\u0e15\u0e33\u0e41\u0e2b\u0e19\u0e48\u0e07|\u10d7\u10d0\u10dc\u10d0\u10db\u10d3\u10d4\u10d1\u10dd\u10d1\u10d0";
+// The same keys in the scripts with no capitals, each read whole.
+const ROLE_NAME_KEY_RE = new RegExp(`^(?:([\\s\\S]*?)(?:name|full[ _-]?name|person|contact|employee|member|executive|officer)|(?:${NATIVE_NAME_KEYS}))$`, "i");
+const ROLE_JOB_KEY_RE = new RegExp(`^(?:([\\s\\S]*?)(?:job[ _-]?title|title|position|role|seniority|designation|job)|(?:${NATIVE_JOB_KEYS}))$`, "i");
 // A one-word key read after a leading word only at a word boundary: a
 // separator, or a capital starting the word (leadName, lead_name), never
 // inside a word (subtitle, automobile).
@@ -307,6 +386,7 @@ function atWordStart(lead, word) {
 function roleKey(re, k) {
   const core = keyCore(k);
   const m = re.exec(core);
+  if (m && m[1] === undefined) return true; // a native word, read whole
   return !!m && !businessKey(m[1]) && atWordStart(m[1], core.slice(m[1].length));
 }
 // Names in any script's letters, two to four words (an initial allowed), read
@@ -322,6 +402,79 @@ const NAME_WORD_RE = /^\p{Lu}[\p{Ll}'\u2019-]{1,24}$/u;
 // linear in the value.
 const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|cpo|chief|founder|cofounder|co-founder|owner|co-owner|coowner|proprietor|president|vp|svp|evp|avp|vice president|director|head of|manager|supervisor|foreman|lead|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|programmer|designer|scientist|researcher|counsel|attorney|lawyer|solicitor|paralegal|notary|secretary|treasurer|chairman|chairwoman|chairperson|chair|executive|specialist|coordinator|administrator|accountant|bookkeeper|controller|comptroller|auditor|actuary|broker|agent|realtor|underwriter|banker|trader|advisor|adviser|planner|economist|nurse|doctor|physician|surgeon|dentist|pharmacist|therapist|psychologist|veterinarian|teacher|professor|lecturer|instructor|tutor|dean|editor|writer|journalist|reporter|author|producer|photographer|buyer|merchandiser|technician|electrician|plumber|contractor|mechanic|carpenter|driver|chef|assistant|associate|clerk|receptionist|representative|rep|salesperson|salesman|saleswoman|intern|trainee|apprentice|employee|staff|superintendent|inspector|surveyor|pastor|mayor|senator|governor|councilmember|c-level|c-suite)(?:$|[^a-z])/i;
 const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support)(?:$|[^a-z])/i;
+// A desk, not a person: every word is a desk's ("Customer Service", "Order
+// Status", "Guest Relations"). A person whose last name is one of these words
+// ("Robert Service") is still a person: the first name is no desk word.
+const DESK_WORDS = new Set("customer customers client clients guest guests patient patients member members human general main front help technical tech press media public investor billing order orders account accounts service services care relations resources status line questions inquiries enquiries desk office reception reservations bookings support information info box sales team department".split(" "));
+// Every word has to be a desk's and there have to be two. An ASCII value is read as written first: its words
+// are its runs of letters, and a word whose first letter, last letter and length are no desk word's
+// (DESK_SHAPES) settles it with nothing made. What passes, and any value with a character past ASCII (lowered,
+// it may be a letter), is read word by word in lower case.
+const DESK_SHAPES = new Uint8Array(26 * 26 * 16);
+for (const w of DESK_WORDS) DESK_SHAPES[(((w.charCodeAt(0) - 97) * 26 + w.charCodeAt(w.length - 1) - 97) << 4) | Math.min(w.length, 15)] = 1;
+function deskValue(core) {
+  const n = core.length;
+  let words = 0, first = 0, last = 0, len = 0, ascii = true;
+  for (let i = 0; i <= n; i++) {
+    let c = i < n ? core.charCodeAt(i) : 0;
+    if (c > 127) { ascii = false; break; }
+    c |= 32;
+    if (c >= 97 && c <= 122) { if (len++ === 0) first = c; last = c; continue; }
+    if (len === 0) continue;
+    if (DESK_SHAPES[(((first - 97) * 26 + last - 97) << 4) | (len < 15 ? len : 15)] === 0) return false;
+    words++; len = 0;
+  }
+  if (ascii && words < 2) return false;
+  const low = core.toLowerCase(), m = low.length;
+  words = 0;
+  for (let i = 0; ;) {
+    while (i < m) { const c = low.charCodeAt(i); if (c >= 97 && c <= 122) break; i++; }
+    if (i === m) return words > 1;
+    let j = i + 1;
+    while (j < m) { const c = low.charCodeAt(j); if (c < 97 || c > 122) break; j++; }
+    if (!DESK_WORDS.has(low.slice(i, j))) return false;
+    words++; i = j;
+  }
+}
+// Whether a value's first word may be a desk's, read from the value as written: false only where deskValue is.
+// The first letter and the length of each desk word are in DESK_STARTS; a character past ASCII before the first
+// word's end leaves it open (lowered, it may be a letter of the word).
+const DESK_STARTS = new Uint8Array(26 << 4);
+for (const w of DESK_WORDS) DESK_STARTS[((w.charCodeAt(0) - 97) << 4) | Math.min(w.length, 15)] = 1;
+function deskStart(raw) {
+  const n = raw.length;
+  let i = 0, c = 0;
+  for (; i < n; i++) { c = raw.charCodeAt(i); if (c > 127) return true; c |= 32; if (c >= 97 && c <= 122) break; }
+  if (i === n) return false;
+  const first = c;
+  let j = i + 1;
+  for (; j < n; j++) { c = raw.charCodeAt(j); if (c > 127) return true; c |= 32; if (c < 97 || c > 122) break; }
+  return DESK_STARTS[((first - 97) << 4) | Math.min(j - i, 15)] === 1;
+}
+// A name in a script with no capitals (Chinese, Japanese, Korean, Arabic,
+// Hebrew, the Indic scripts, Thai): nothing in its shape says a person, so it
+// is one only under a key that names a person, and never with a business word.
+// Han, kana and Hangul: two to six letters, a space or a middle dot allowed;
+// any other: two to six words. A company's own name can have the same shape, so
+// a lead row that rests on such a name is weak: withheld, never a reason to bar.
+const UNCASED_NAME_RE = /^(?:[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\u30fc]{1,4}[ \u3000\u30fb\u00b7]?[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\u30fc]{1,6}|\p{sc=Hangul}{1,3} ?\p{sc=Hangul}{1,3}|[\p{Lo}\p{M}\p{sc=Georgian}'\u2019-]{2,20}(?: [\p{Lo}\p{M}\p{sc=Georgian}'\u2019-]{2,20}){1,5})$/u;
+const UNCASED_BUSINESS_RE = /\u524d\u53f0|\u524d\u81fa|\u5ba2\u670d|\u5ba2\u6236|\u5ba2\u6237|\u670d\u52a1|\u670d\u52d9|\u54a8\u8be2|\u8aee\u8a62|\u71b1\u7dda|\u70ed\u7ebf|\u603b\u673a|\u7e3d\u6a5f|\u53d7\u4ed8|\u7a93\u53e3|\u4ee3\u8868\u96fb\u8a71|\u4eba\u4e8b|\u7dcf\u52d9|\u8d22\u52a1|\u8ca1\u52d9|\u552e\u540e|\u552e\u5f8c|\uace0\uac1d|\uc0c1\ub2f4|\uc548\ub0b4|\uc811\uc218|\ubb38\uc758|\ub300\ud45c\uc804\ud654|\uc778\uc0ac\ud300|\u0627\u0644\u0627\u0633\u062a\u0642\u0628\u0627\u0644|\u062e\u062f\u0645\u0629|\u05e9\u05d9\u05e8\u05d5\u05ea|\u79d1\u6280|\u6280\u8853|\u6280\u672f|\u96fb\u5b50|\u7535\u5b50|\u706b\u9505|\u706b\u934b|\u9910|\u6599\u7406|\u98df\u5802|\u98df\u54c1|\u9762\u9986|\u90e8\u9580|\u9500\u552e\u90e8|\u92b7\u552e\u90e8|\u55b6\u696d\u90e8|\u7db2$|\u7f51$|\u5de5\u696d|\u5de5\u4e1a|\u8cbf\u6613|\u8d38\u6613|\u5546\u4e8b|\u5546\u4f1a|\u5546\u6703|\u5546\u884c|\u88fd\u4f5c\u6240|\u5de5\u5834|\u5de5\u5382|\u5de5\u5ee0|\u4e2d\u5fc3|\u30bb\u30f3\u30bf\u30fc|\u30b5\u30fc\u30d3\u30b9|\u30b7\u30b9\u30c6\u30e0|\u30db\u30c6\u30eb|\u30ec\u30b9\u30c8\u30e9\u30f3|\u30ab\u30d5\u30a7|\u30b9\u30c8\u30a2|\u30af\u30ea\u30cb\u30c3\u30af|\u4e8b\u52d9\u6240|\u4e8b\u52a1\u6240|\u534f\u4f1a|\u5354\u4f1a|\u5354\u6703|\u7d44\u5408|\u5b66\u9662|\u5b78\u9662|\u65c5\u9928|\u65c5\u884c\u793e|\u5730\u7523|\u5730\u4ea7|\u4e0d\u52d5\u7523|\u4fdd\u967a|\u4fdd\u9669|\uc804\uc790|\uae30\uc220|\uc2dd\ub2f9|\uce74\ud398|\uc13c\ud130|\uc9c0\uc810|\ubd80\uc11c|\uc601\uc5c5\ubd80|\uadf8\ub8f9|\uc0c1\uc0ac|\uc0b0\uc5c5|\ud559\uad50|\uc57d\uad6d|\ub9c8\ud2b8|\uc11c\uc6b8|\ubd80\uc0b0|(?<=..)[\u5e02\u7701\u770c\u53bf\u533a\u5340\u753a\u6751\u90e8]$|\u516c\u53f8|\u96c6\u56e2|\u96c6\u5718|\u9152\u5e97|\u9910\u5385|\u9910\u5ef3|\u5546\u5e97|\u533b\u9662|\u91ab\u9662|\u75c5\u9662|\u94f6\u884c|\u9280\u884c|\u5927\u5b66|\u5927\u5b78|\u5b66\u6821|\u4f1a\u793e|\u90e8\u95e8|\u90e8\u9580|[\u5e97\u9928\u9986\u7ad9\u99c5]$|\ud68c\uc0ac|\uc740\ud589|\ubcd1\uc6d0|\ud638\ud154|\uc2dd\ub2f9|\ub300\ud559|\u0634\u0631\u0643\u0629|\u0645\u0624\u0633\u0633\u0629|\u0641\u0646\u062f\u0642|\u0645\u0637\u0639\u0645|\u0628\u0646\u0643|\u05d7\u05d1\u05e8\u05ea|\u0915\u0902\u092a\u0928\u0940|\u092c\u0948\u0902\u0915|\u0e1a\u0e23\u0e34\u0e29\u0e31\u0e17/u;
+// Job words of those scripts: executives, managers, engineers, sales. Each holds a character from
+// U+0590 on (Hebrew and after), so a value with none (JOB_SCRIPT_RE) holds no such word.
+const PAST_LATIN_RE = /[^\u0000-\u00ff]/, JOB_SCRIPT_RE = /[^\u0000-\u058f]/;
+const UNCASED_JOB_RE = /\u7ecf\u7406|\u7d93\u7406|\u603b\u76d1|\u7e3d\u76e3|\u603b\u88c1|\u7e3d\u88c1|\u8463\u4e8b|\u4e3b\u7ba1|\u4e3b\u4efb|\u5de5\u7a0b\u5e08|\u5de5\u7a0b\u5e2b|\u521b\u59cb\u4eba|\u5275\u59cb\u4eba|\u53d6\u7de0\u5f79|\u793e\u9577|\u90e8\u9577|\u8ab2\u9577|\u62c5\u5f53|\u30de\u30cd\u30fc\u30b8\u30e3\u30fc|\u30a8\u30f3\u30b8\u30cb\u30a2|\ub300\ud45c|\uc774\uc0ac|\ubd80\uc7a5|\ud300\uc7a5|\uacfc\uc7a5|\ub9e4\ub2c8\uc800|\uc5d4\uc9c0\ub2c8\uc5b4|\u0645\u062f\u064a\u0631|\u0631\u0626\u064a\u0633|\u0645\u0647\u0646\u062f\u0633|\u05de\u05e0\u05d4\u05dc|\u05de\u05e0\u05db"?\u05dc|\u05de\u05d4\u05e0\u05d3\u05e1|\u092a\u094d\u0930\u092c\u0902\u0927\u0915|\u0928\u093f\u0926\u0947\u0936\u0915|\u0905\u092d\u093f\u092f\u0902\u0924\u093e|\u0e1c\u0e39\u0e49\u0e08\u0e31\u0e14\u0e01\u0e32\u0e23|\u0e01\u0e23\u0e23\u0e21\u0e01\u0e32\u0e23/u;
+const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
+/** Whether a value under a key that names a person is a name in a script with no capitals. */
+export function uncasedNameValue(x) {
+  if (typeof x !== "string" || x.length > 200) return false;
+  // No ASCII letter or digit stands in such a name, and none is dropped on the way to it
+  // (the first few characters read here, the rest by one pattern).
+  const n = x.length, m = n < 8 ? n : 8;
+  for (let i = 0; i < m; i++) { const c = x.charCodeAt(i); if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)) return false; }
+  if (n > m && ASCII_ALNUM_RE.test(x)) return false;
+  const core = normValue(x);
+  return core.length <= 80 && UNCASED_NAME_RE.test(core) && !UNCASED_BUSINESS_RE.test(core) && !UNCASED_JOB_RE.test(core);
+}
 export const ROLE_RECORD_NODES_MAX = SCAN_NODES_MAX;
 
 // ---------------------------------------------------------------------------
@@ -341,7 +494,32 @@ function workBudget(max = SCAN_WORK_MAX) {
 
 // A value with its invisible format characters dropped and its whitespace
 // collapsed (linear: two global replaces and a trim).
-const normValue = (x) => String(x).replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
+// Short values (at most NORM_VALUE_MAX characters) skip what changes nothing. Whitespace at the ends goes
+// the same whether cut before or after the runs between are collapsed, so the ends are cut first. With no
+// space left, the replace finds nothing or does its work. With spaces, single ones stay as they are: one
+// pattern finds the first whitespace that is not a lone space (ODD_SPACE_RE), and only the value from that
+// run on is collapsed.
+const NORM_VALUE_MAX = 96, NORM_VALUE_READ = 16;
+const ODD_SPACE_RE = /[^\S ]|  /g;
+function normValue(x) {
+  const s = String(x), n = s.length;
+  if (n > NORM_VALUE_MAX) return s.replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
+  // Printable ASCII with no space at either end and no two together holds no format
+  // character and no whitespace to collapse: it is its own result.
+  if (n <= NORM_VALUE_READ) {
+    let i = 0, prev = 32;
+    for (; i < n; i++) { const c = s.charCodeAt(i); if (c > 126 || c < 32 || (c === 32 && prev === 32)) break; prev = c; }
+    if (i === n && prev !== 32) return s;
+  }
+  const t = s.replace(/\p{Cf}/gu, "").trim();
+  if (t.indexOf(" ") < 0) return t.replace(/\s+/g, " ");
+  ODD_SPACE_RE.lastIndex = 0;
+  if (!ODD_SPACE_RE.test(t)) return t;
+  // The run that match stands in starts at the match or at the lone space before it.
+  let q = ODD_SPACE_RE.lastIndex - 1;
+  if (q > 0 && t.charCodeAt(q - 1) === 32) q--;
+  return t.slice(0, q) + t.slice(q).replace(/\s+/g, " ");
+}
 // The value cut to its first and last letter (a loop, not a regex, so a long
 // run of padding costs its length once).
 const LETTER_RE = /\p{L}/u;
@@ -358,29 +536,440 @@ function lettersCore(x) {
 export function personNameValue(x) {
   if (typeof x !== "string") return false;
   const core = titleCased(lettersCore(normValue(x)));
-  return core.length <= 80 && PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core);
+  return core.length <= 80 && PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core) && !deskValue(core);
 }
 // A value written in capitals (no lowercase letter) read in title case; any
 // other value as it is. Values of at most 80 characters only.
-const LOWER_RE = /\p{Ll}/u;
+const LOWER_RE = /\p{Ll}/u, LOWER_FROM_RE = /\p{Ll}/gu, TITLE_STOP_RE = /[a-z\u0080-\uffff]/g;
 function titleCased(core) {
-  if (core.length > 80 || core.length < 2 || LOWER_RE.test(core)) return core;
+  const n = core.length;
+  if (n > 80 || n < 2) return core;
+  // A lowercase ASCII letter leaves the value as it is: looked for in the first few characters here, then
+  // by one pattern that stops at it or at the first character past ASCII (TITLE_STOP_RE).
+  const m = n < 8 ? n : 8;
+  let i = 0;
+  for (; i < m; i++) { const c = core.charCodeAt(i); if (c > 127) break; if (c >= 97 && c <= 122) return core; }
+  if (i === m && m < n) {
+    TITLE_STOP_RE.lastIndex = m;
+    if (TITLE_STOP_RE.test(core)) { i = TITLE_STOP_RE.lastIndex - 1; if (core.charCodeAt(i) < 128) return core; } else i = n;
+  }
+  if (i === n) {
+    // ASCII with no lowercase letter: each capital stays one at the start and after a space, an
+    // apostrophe or a hyphen, and is lowered elsewhere (the lowered text, joined at those capitals).
+    const low = core.toLowerCase();
+    let out = "", from = 0, up = true;
+    for (let j = 0; j < n; j++) { const c = core.charCodeAt(j); if (up && c >= 65 && c <= 90) { out += low.slice(from, j) + core[j]; from = j + 1; } up = c === 32 || c === 39 || c === 45; }
+    return from === 0 ? low : out + low.slice(from);
+  }
+  // No lowercase letter stands before the first character past ASCII: the test starts there.
+  if (i === 0) { if (LOWER_RE.test(core)) return core; } else { LOWER_FROM_RE.lastIndex = i; if (LOWER_FROM_RE.test(core)) return core; }
   return core.toLowerCase().replace(/(^|[ '\u2019-])(\p{Ll})/gu, (_, a, b) => a + b.toUpperCase());
 }
+// Each name pattern starts at a capital, and a value's title case starts with the value's own first character
+// or with that character's lower case (raised again only when it is a lowercase letter). A text's first
+// character is lowered the same whatever follows it (the one mapping that reads around itself is the capital
+// sigma's, a lowercase letter either way). So a value whose first character is no capital, and once lowered
+// neither a capital nor a lowercase letter (a digit, a mark, a letter of a script with no capitals), is no
+// name, and its title case is not made. Read once for each character past ASCII and kept for good: a byte a
+// character (0 not read yet, 1 cased, 2 not), each of the 17 planes of 65,536 made when a character of it is met.
+const CAPITAL_START_RE = /^\p{Lu}/u, CASED_START_RE = /^[\p{Ll}\p{Lu}]/u;
+const START_PLANES = new Array(17).fill(null);
+function startsUncased(s) {
+  const c = s.charCodeAt(0);
+  if (c < 128) return !((c >= 65 && c <= 90) || (c >= 97 && c <= 122));
+  const cp = c < 0xd800 || c > 0xdbff ? c : s.codePointAt(0);
+  const plane = START_PLANES[cp >> 16] ?? (START_PLANES[cp >> 16] = new Uint8Array(65536));
+  let x = plane[cp & 65535];
+  if (x === 0) {
+    const first = String.fromCodePoint(cp);
+    x = plane[cp & 65535] = !CAPITAL_START_RE.test(first) && !CASED_START_RE.test(first.toLowerCase()) ? 2 : 1;
+  }
+  return x === 2;
+}
 // HTML entities a value may hide a name behind, decoded (bounded patterns).
-const ENTITY_RE = /&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]{2,8});/g;
-const NAMED_ENTITIES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", ensp: " ", emsp: " ", thinsp: " ", ndash: "\u2013", mdash: "\u2014", rsquo: "\u2019", lsquo: "\u2018" };
-function decodeEntities(s) {
-  if (s.indexOf("&") < 0) return s;
-  return s.replace(ENTITY_RE, (m, e) => {
-    if (e[0] !== "#") return NAMED_ENTITIES[e.toLowerCase()] ?? m;
-    const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-    return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
-  });
+// The semicolon may be missing after a number and after the oldest names, as
+// every HTML reader allows.
+const ENTITY_RE = /&(?:(#[0-9]{1,40}|#[xX][0-9a-fA-F]{1,40});?|([A-Za-z]{2,16});|(amp|shy|nbsp))/g;
+const NAMED_ENTITIES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", ensp: " ", emsp: " ", thinsp: " ", ndash: "\u2013", mdash: "\u2014", rsquo: "\u2019", lsquo: "\u2018", commat: "@", period: ".", lowbar: "_", plus: "+", hyphen: "-", num: "#", semi: ";", percnt: "%", bsol: "\\", shy: "\u00ad", zwnj: "\u200c", zwj: "\u200d", lrm: "\u200e", rlm: "\u200f", nobreak: "\u2060", zerowidthspace: "\u200b" };
+const decodeEntities = (s) => s.replace(ENTITY_RE, (m, num, named, bare) => {
+  if (!num) return NAMED_ENTITIES[(named || bare).toLowerCase()] ?? m;
+  const n = num[1] === "x" || num[1] === "X" ? parseInt(num.slice(2), 16) : parseInt(num.slice(1), 10);
+  return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+});
+// An address written so a reader of raw text misses it (jane.doe%40acme.example,
+// jane.doe&#64;acme&#46;example, encoded again over that) reads as its letters:
+// percent escapes of the characters an address or a profile URL is made of,
+// entities, \u0040 and \x40 written out, a mail body's =40, the full-width and
+// small forms of those characters, characters that show nothing, and a tag set
+// against the "@". Each round is linear and never longer than what it reads;
+// rounds go on while one changes something, up to UNHIDE_ROUNDS.
+const UNHIDE_ROUNDS = 6;
+// One set, written as its Latin-1 members or the ones past Latin-1, each half a class of its own.
+const HIDDEN_RE = /[&%\\=<\u00ad]|[\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\ufe52\ufe6b\uff0e\uff20-\uff3a\uff3f\uff41-\uff5a]/;
+// The same set asked as two patterns: so is a long text asked, and one that starts past Latin-1.
+const HIDDEN_LOW_RE = /[&%\\=<\u00ad]/, HIDDEN_PAST_RE = /[\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\ufe52\ufe6b\uff0e\uff20-\uff3a\uff3f\uff41-\uff5a]/, HIDDEN_SPLIT = 256;
+// The members of WIDE_RE and of UNSEEN past Latin-1 (U+00AD is the one inside it).
+const HIDDEN_WIDE_RE = /[\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\ufe52\ufe6b\uff0e\uff20-\uff3a\uff3f\uff41-\uff5a]/g;
+const ESCAPE_RE = /%(25(?=[0-9a-fA-F]{2})|2[36bBdDeEfF]|3[0-9bB]|40|4[1-9a-fA-F]|5[0-9aAfF]|6[1-9a-fA-F]|7[0-9aA])/g;
+// WIDE_ESCAPE_RE's replace and then ESCAPE_RE's, read by one loop. The two never meet: a wide escape is made
+// of bytes from 80 up and the other pattern takes bytes under 80, what a wide escape is written as is no "%" and
+// no hex digit, and the two characters "%25" looks at are hex digits, which stand in no wide escape's start. So
+// each "%" is read once, as either. The two-digit escapes are a table made from the pattern itself, %25 goes by
+// the two digits after it, and a wide escape (its first byte is c2, cd, e2 or ef) by its own pattern at that
+// place. `escapes.risk` is set when a character written is a "%" or a hex digit, the only ones a further
+// percent escape can be made of; `escapes.wide` when a wide escape was met; `escapes.u` when a "%u" may stand
+// in the result with four characters after it (a "%" kept before a "u" kept or written, or a "%" written). The
+// loop goes from one "%" to the next while they start escapes; past two in a row that start none, one pattern
+// finds the next that does, or the next "%u".
+const HEX_OF = new Int8Array(128).fill(-1);
+for (let i = 0; i < 16; i++) { HEX_OF["0123456789abcdef".charCodeAt(i)] = i; HEX_OF["0123456789ABCDEF".charCodeAt(i)] = i; }
+const ESCAPE_ONE_RE = new RegExp(`^${ESCAPE_RE.source}$`);
+const ESCAPE_BYTE = Uint8Array.from({ length: 128 }, (_, v) => (ESCAPE_ONE_RE.test(`%${v.toString(16).padStart(2, "0")}`) ? 1 : 0));
+const escapes = { risk: false, wide: false, u: false };
+const hexAt = (s, i) => { const c = s.charCodeAt(i); return c < 128 && HEX_OF[c] >= 0; };
+const wideDecoded = (m) => { escapes.wide = true; try { return decodeURIComponent(m); } catch { return m; } };
+function percentDecoded(s) {
+  const n = s.length;
+  let out = "", from = 0, p = s.indexOf("%"), none = 0;
+  while (p >= 0 && p + 2 < n) {
+    const a = s.charCodeAt(p + 1), b = s.charCodeAt(p + 2);
+    if (a === 117) escapes.u = true;
+    else if (a < 128 && b < 128) {
+      const hi = HEX_OF[a], lo = HEX_OF[b], v = (hi << 4) | lo;
+      if (hi >= 0 && hi < 8) {
+        if (lo >= 0 && (ESCAPE_BYTE[v] === 1 || (v === 37 && p + 4 < n && hexAt(s, p + 3) && hexAt(s, p + 4)))) {
+          out += s.slice(from, p) + String.fromCharCode(v);
+          if (v === 37) escapes.risk = escapes.u = true;
+          else if (HEX_OF[v] >= 0) escapes.risk = true;
+          else if (v === 117 && p > from && s.charCodeAt(p - 1) === 37) escapes.u = true;
+          from = p + 3; p = s.indexOf("%", from); none = 0;
+          continue;
+        }
+      } else if (v === 0xc2 || v === 0xcd || v === 0xe2 || v === 0xef) {
+        WIDE_ESCAPE_AT_RE.lastIndex = p;
+        if (WIDE_ESCAPE_AT_RE.test(s)) {
+          const end = WIDE_ESCAPE_AT_RE.lastIndex;
+          out += s.slice(from, p) + wideDecoded(s.slice(p, end));
+          from = end; p = s.indexOf("%", from); none = 0;
+          continue;
+        }
+      }
+    }
+    p = ++none < 2 ? s.indexOf("%", p + 1) : escapeFrom(s, p + 1);
+  }
+  return from === 0 ? s : out + s.slice(from);
+}
+// The UTF-8 percent escapes of the same full-width forms and unseen characters.
+const WIDE_ESCAPE_RE = /%(?:c2%ad|cd%8f|e2%80%8[b-f]|e2%81%a[0-9a-f]|ef%b8%8[0-9a-f]|ef%bb%bf|ef%b9%(?:92|ab)|ef%bc%(?:8e|[a-b][0-9a-f])|ef%bd%[89][0-9a-f])/gi;
+const WIDE_ESCAPE_AT_RE = new RegExp(WIDE_ESCAPE_RE.source, "iy");
+// Where the next escape of either pattern starts, from `i` on, or the next "%u" while none was met; or -1.
+// Each pattern takes the "%" and looks at what follows, so a match ends one character past its start.
+const ESCAPE_NEXT_RE = new RegExp(`%(?=${WIDE_ESCAPE_RE.source.slice(1)}|${ESCAPE_RE.source.slice(1)})`, "gi");
+const ESCAPE_NEXT_U_RE = new RegExp(`%(?=${WIDE_ESCAPE_RE.source.slice(1)}|${ESCAPE_RE.source.slice(1)}|u)`, "gi");
+function escapeFrom(s, i) { const next = escapes.u ? ESCAPE_NEXT_RE : ESCAPE_NEXT_U_RE; next.lastIndex = i; return next.test(s) ? next.lastIndex - 1 : -1; }
+const TEXT_ESCAPE_RE = /(?:\\(?:u00|x)|%u00)([2-7][0-9a-fA-F])|\\u\{0{0,4}([2-7][0-9a-fA-F])\}/g;
+const MAIL_ESCAPE_RE = /(?<=[a-z0-9])=40(?=[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,4}\.[a-z]{2,24}(?![a-z0-9=&]))/gi;
+const WIDE_RE = /[\ufe52\ufe6b\uff0e\uff20-\uff3a\uff3f\uff41-\uff5a]/g;
+// Between two digits an unseen character stays: figures typeset so are read by
+// the phone rule (typesetPhone).
+const UNSEEN = "[\\u00ad\\u034f\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff]";
+const UNSEEN_RE = new RegExp(`(?<![0-9]|${UNSEEN})${UNSEEN}{1,64}|${UNSEEN}(?![0-9]|${UNSEEN})`, "g");
+const TAG_AT_RE = /(?:<(?:!--[^<>]{0,80}--|\/?[a-z][^<>@]{0,80})>){1,4}(?=@)|(?<=@)(?:<(?:!--[^<>]{0,80}--|\/?[a-z][^<>@]{0,80})>){1,4}/gi;
+// The full-width forms written plain and the unseen characters dropped: WIDE_RE's replace, then UNSEEN_RE's,
+// read by one loop. A full-width form is written as its plain character, which is no digit and no unseen
+// character, so the second replace reads around it what it would have read. A run of unseen characters goes
+// as UNSEEN_RE takes it: after a digit, only its last character, and that only when no digit follows; after
+// anything else, its first 64, and of a longer run the last one too unless a digit follows. The loop goes
+// from one character of either set to the next: read one by one for WIDE_NEAR characters past the last, then
+// found by a search (U+00AD by indexOf, the rest by HIDDEN_WIDE_RE, which a text inside Latin-1 answers at
+// once; each search goes on from where its last one ended, so each reads the text once). With none the text
+// stays as it is. `wide.met` is set when a full-width form was written, the one change here that keeps the
+// length.
+const WIDE_KIND = new Uint8Array(65536); // 1 a full-width form (WIDE_RE), 2 an unseen character (UNSEEN)
+for (const [a, b] of [[0xfe52, 0xfe52], [0xfe6b, 0xfe6b], [0xff0e, 0xff0e], [0xff20, 0xff3a], [0xff3f, 0xff3f], [0xff41, 0xff5a]]) WIDE_KIND.fill(1, a, b + 1);
+for (const [a, b] of [[0xad, 0xad], [0x34f, 0x34f], [0x61c, 0x61c], [0x180e, 0x180e], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x206f], [0xfe00, 0xfe0f], [0xfeff, 0xfeff]]) WIDE_KIND.fill(2, a, b + 1);
+const WIDE_NEAR = 32;
+const wide = { met: false };
+function unwidened(t) {
+  wide.met = false;
+  let shy = t.indexOf("\u00ad");
+  HIDDEN_WIDE_RE.lastIndex = 0;
+  let far = HIDDEN_WIDE_RE.test(t) ? HIDDEN_WIDE_RE.lastIndex - 1 : -1;
+  if (shy < 0 && far < 0) return t;
+  const n = t.length;
+  let out = "", from = 0, i = shy < 0 || (far >= 0 && far < shy) ? far : shy;
+  for (;;) {
+    const c = t.charCodeAt(i);
+    if (WIDE_KIND[c] === 1) {
+      out += (i > from ? t.slice(from, i) : "") + (c === 0xfe52 ? "." : c === 0xfe6b ? "@" : String.fromCharCode(c - 0xfee0));
+      from = ++i; wide.met = true;
+    } else {
+      let b = i + 1;
+      while (b < n && WIDE_KIND[t.charCodeAt(b)] === 2) b++;
+      const before = i > 0 ? t.charCodeAt(i - 1) : 0, after = b < n ? t.charCodeAt(b) : 0;
+      const digitAfter = after >= 48 && after <= 57;
+      if (before < 48 || before > 57) {
+        const cut = b - i > 64 ? i + 64 : b;
+        out += t.slice(from, i); from = cut;
+        if (cut < b && !digitAfter) { out += t.slice(cut, b - 1); from = b; }
+      } else if (!digitAfter) { out += t.slice(from, b - 1); from = b; }
+      i = b;
+    }
+    const near = i + WIDE_NEAR < n ? i + WIDE_NEAR : n;
+    while (i < near && WIDE_KIND[t.charCodeAt(i)] === 0) i++;
+    if (i < near) continue;
+    if (i === n) break;
+    if (shy >= 0 && shy < i) shy = t.indexOf("\u00ad", i);
+    if (far >= 0 && far < i) { HIDDEN_WIDE_RE.lastIndex = i; far = HIDDEN_WIDE_RE.test(t) ? HIDDEN_WIDE_RE.lastIndex - 1 : -1; }
+    if (shy < 0 && far < 0) break;
+    i = shy < 0 || (far >= 0 && far < shy) ? far : shy;
+  }
+  return from === 0 ? t : out + t.slice(from);
+}
+// TAG_AT_RE's replace, read by a loop over the text's "@"s. A tag of the pattern holds no "<" or ">" inside, so
+// the tag that ends at a ">" starts at the "<" nearest before it and the tag that starts at a "<" ends at the
+// ">" nearest after it, 86 characters away at most (TAG_AT_FAR); tagAt reads whether what stands between is
+// the pattern's comment or its tag. The pattern, read from the left, takes the tags that end at an "@" (the
+// last four of a longer chain) and the first four that start after one, and never the same tag twice: so for
+// each "@" in turn, up to four tags back from it (none before the end of what the "@" before it took) and up
+// to four on from it. An "@" with no ">" before it and no "<" after it costs two characters read, and the next
+// "@" is looked for by hand over TAG_AT_NEAR characters before a search is made for it.
+const TAG_AT_FAR = 86, TAG_AT_NEAR = 4;
+function tagAt(t, i, e, at) {
+  const n = e - i - 1;
+  let c = t.charCodeAt(i + 1);
+  if (c === 33) return n >= 5 && n <= 85 && t.charCodeAt(i + 2) === 45 && t.charCodeAt(i + 3) === 45 && t.charCodeAt(e - 2) === 45 && t.charCodeAt(e - 1) === 45;
+  if (at) return false;
+  let m = n;
+  if (c === 47) { c = t.charCodeAt(i + 2); m--; }
+  c |= 32;
+  return m >= 1 && m <= 81 && c >= 97 && c <= 122;
+}
+// The start of the pattern's tag that ends at the ">" at `e`, no earlier than `low`; or -1.
+function tagStart(t, e, low) {
+  const stop = e - TAG_AT_FAR > low ? e - TAG_AT_FAR : low;
+  let i = e - 1, at = false, c = 0;
+  for (; i >= stop; i--) { c = t.charCodeAt(i); if (c === 60 || c === 62) break; if (c === 64) at = true; }
+  return i >= stop && c === 60 && tagAt(t, i, e, at) ? i : -1;
+}
+// The end (its ">") of the pattern's tag that starts at the "<" at `i`; or -1.
+function tagEnd(t, i) {
+  const last = t.length - 1, stop = i + TAG_AT_FAR < last ? i + TAG_AT_FAR : last;
+  let e = i + 1, at = false, c = 0;
+  for (; e <= stop; e++) { c = t.charCodeAt(e); if (c === 60 || c === 62) break; if (c === 64) at = true; }
+  return e <= stop && c === 62 && tagAt(t, i, e, at) ? e : -1;
+}
+function untagged(t) {
+  const n = t.length;
+  let out = "", from = 0;
+  for (let at = t.indexOf("@"); at >= 0;) {
+    if (at >= from) { // else inside a comment that went
+      if (at > from && t.charCodeAt(at - 1) === 62) {
+        let a = at;
+        for (let k = 0; k < 4 && a > from && t.charCodeAt(a - 1) === 62; k++) { const start = tagStart(t, a - 1, from); if (start < 0) break; a = start; }
+        if (a < at) { out += t.slice(from, a); from = at; }
+      }
+      if (t.charCodeAt(at + 1) === 60) {
+        let b = at + 1;
+        for (let k = 0; k < 4 && t.charCodeAt(b) === 60; k++) { const end = tagEnd(t, b); if (end < 0) break; b = end + 1; }
+        if (b > at + 1) { out += t.slice(from, at + 1); from = b; }
+      }
+    }
+    let q = at + 1;
+    const near = q + TAG_AT_NEAR < n ? q + TAG_AT_NEAR : n;
+    while (q < near && t.charCodeAt(q) !== 64) q++;
+    at = q < near ? q : t.indexOf("@", q);
+  }
+  return from === 0 ? t : out + t.slice(from);
+}
+// Around an "@" every character that shows nothing and every inline tag goes,
+// digits or not. Each stretch of the text is read once, whatever its "@"s.
+const NOTHING_RE = /[\p{Default_Ignorable_Code_Point}\u2800]+/gu;
+const INLINE_TAG_RE = /<(?:!--(?:[^-]|-(?!->)){0,200}--|\/?(?:wbr|b|i|u|em|strong|span|font|small|mark|code)(?:\s[^<>@]{0,300})?\/?)>/gi;
+// A dot as East Asian text writes it, which a browser reads as the dot of a host name.
+const WIDE_DOT_RE = /[\u3002\uff61\u2024]/g;
+const AT_BEFORE = 1200, AT_AFTER = 800, AT_NEAR = 8, AT_DENSE = 256;
+// NOTHING_RE and WIDE_DOT_RE match nothing inside Latin-1 but U+00AD, and INLINE_TAG_RE nothing without a "<":
+// a text with none of these is its own result, and a stretch that no pattern changed is not written again.
+function bareAddresses(s, tags = true) {
+  const lt = tags && s.indexOf("<") >= 0, past = s.indexOf("\u00ad") >= 0 || PAST_LATIN_RE.test(s);
+  if (!lt && !past) return s;
+  let out = "", from = 0, kept = 0;
+  for (let at = s.indexOf("@"); at >= 0;) {
+    const a = Math.max(from, at - AT_BEFORE);
+    let b = Math.min(s.length, at + AT_AFTER), next = s.indexOf("@", at + 1), near = 0, base = at;
+    // Each "@" within reach moves the stretch's end past itself. After AT_NEAR of them inside AT_DENSE
+    // characters the last one within reach is found by one search from the far side, which takes all between
+    // as they would have been taken.
+    while (next >= 0 && next - AT_BEFORE <= b) {
+      if (++near > AT_NEAR) { if (next - base < AT_DENSE) next = s.lastIndexOf("@", b + AT_BEFORE); near = 0; base = next; }
+      b = Math.min(s.length, next + AT_AFTER); next = s.indexOf("@", next + 1);
+    }
+    const part = s.slice(a, b);
+    let read = lt ? part.replace(INLINE_TAG_RE, "") : part;
+    if (past) read = read.replace(NOTHING_RE, "").replace(WIDE_DOT_RE, ".");
+    if (read !== part) { out += s.slice(kept, a) + read; kept = b; }
+    from = b; at = next;
+  }
+  return kept === 0 ? s : out + s.slice(kept);
+}
+// Whether an "@" may stand beside what hides it: a "<", a character that shows nothing, a dot of East Asian
+// text. The two inside Latin-1 are "<" and U+00AD, so a text with neither and nothing past Latin-1 is settled
+// by one call (HIDES_ANY_RE). From the first such character on, a "<" settles it by a search, and the ones past
+// Latin-1 are read once, as the set's two halves.
+const HIDES_ANY_RE = /[<\u00ad]|[^\u0000-\u00ff]/g;
+const HIDES_PAST_RE = /[\u2800\u3002\uff61\u2024]|\p{Default_Ignorable_Code_Point}/gu;
+function hides(t) {
+  HIDES_ANY_RE.lastIndex = 0;
+  if (!HIDES_ANY_RE.test(t)) return false;
+  const first = HIDES_ANY_RE.lastIndex - 1;
+  if (t.charCodeAt(first) <= 0xff || t.indexOf("<", first) >= 0) return true;
+  HIDES_PAST_RE.lastIndex = first;
+  return HIDES_PAST_RE.test(t);
+}
+// What is no string (no caller passes one) is read by the statements this reading had before its shortcuts,
+// as they stood: they return or throw for it as they did.
+const HIDES_RE = /[\p{Default_Ignorable_Code_Point}\u2800\u3002\uff61\u2024<]/u;
+function bareOther(s, tags) {
+  let out = "", from = 0;
+  for (let at = s.indexOf("@"); at >= 0;) {
+    const a = Math.max(from, at - AT_BEFORE);
+    let b = Math.min(s.length, at + AT_AFTER), next = s.indexOf("@", at + 1);
+    while (next >= 0 && next - AT_BEFORE <= b) { b = Math.min(s.length, next + AT_AFTER); next = s.indexOf("@", next + 1); }
+    out += s.slice(from, a) + (tags ? s.slice(a, b).replace(INLINE_TAG_RE, "") : s.slice(a, b)).replace(NOTHING_RE, "").replace(WIDE_DOT_RE, ".");
+    from = b; at = next;
+  }
+  return out + s.slice(from);
+}
+function unhiddenOther(s, tags) {
+  let t = s;
+  if (HIDDEN_RE.test(s)) {
+    for (let i = 0; i < UNHIDE_ROUNDS; i++) {
+      t = s;
+      if (t.indexOf("%") >= 0) t = t.replace(WIDE_ESCAPE_RE, (m) => { try { return decodeURIComponent(m); } catch { return m; } }).replace(ESCAPE_RE, (_, h) => String.fromCharCode(parseInt(h, 16)));
+      if (t.indexOf("&") >= 0) t = decodeEntities(t);
+      if (/\\|%u/.test(t)) t = t.replace(TEXT_ESCAPE_RE, (_, h, g) => String.fromCharCode(parseInt(h || g, 16)));
+      if (t.indexOf("=40") >= 0) t = t.replace(MAIL_ESCAPE_RE, "@");
+      t = t.replace(WIDE_RE, (c) => { const n = c.charCodeAt(0); return n === 0xfe52 ? "." : n === 0xfe6b ? "@" : String.fromCharCode(n - 0xfee0); }).replace(UNSEEN_RE, "");
+      if (tags && t.indexOf("<") >= 0 && t.indexOf("@") >= 0) t = t.replace(TAG_AT_RE, "");
+      if (t === s) break;
+      s = t;
+    }
+    t = s;
+  }
+  return t.indexOf("@") >= 0 && HIDES_RE.test(t) ? bareOther(t, tags) : t;
+}
+export function unhidden(s, { tags = true } = {}) {
+  if (typeof s !== "string") return unhiddenOther(s, tags);
+  // A short value of letters, digits and plain marks (no & % \ = < @, nothing past ASCII) is read as it is.
+  if (s.length <= 8) {
+    let i = 0;
+    for (; i < s.length; i++) { const c = s.charCodeAt(i); if (c > 126 || c === 38 || c === 37 || c === 92 || c === 61 || c === 60 || c === 64) break; }
+    if (i === s.length) return s;
+  }
+  const t = decoded(s, tags);
+  return t.indexOf("@") >= 0 && hides(t) ? bareAddresses(t, tags) : t;
+}
+const unhiddenFrom = (t, tags) => (t.indexOf("@") >= 0 && hides(t) ? bareAddresses(t, tags) : t);
+// The values of an answer are read twice, for its text (tags by an "@" dropped) and for its lead rows (kept).
+// The rounds of one reading are those of the other until one of them drops a tag beside an "@", so the first
+// reading keeps, in the order met, each value its rounds changed (up to READS_MAX), and the second takes it
+// from there when it comes to the same value next: the text the rounds ended at, or, where a tag went, the
+// text as it stood before the first one did and the round to go on from with the tags kept (plainRead).
+const READS_MAX = 16384;
+const readsKept = () => ({ raw: null, out: null, from: null, at: 0, tagAt: false, changed: false, plain: null, plainFrom: 0, missed: 0 });
+const plainRead = (text, from) => (from < UNHIDE_ROUNDS ? rounds(text, false, null, from) : text);
+// Whether `v` is the value kept next. Two long values of one length that differ are compared only where their
+// first, middle and last characters agree, and READS_MISSES such comparisons end the keeping for the scan.
+const READS_PROBE = 256, READS_MISSES = 8;
+function keptNext(v, reads) {
+  const r = reads.raw[reads.at], n = v.length;
+  if (n !== r.length) return false;
+  if (n <= READS_PROBE) return v === r;
+  if (v.charCodeAt(0) !== r.charCodeAt(0) || v.charCodeAt(n >> 1) !== r.charCodeAt(n >> 1) || v.charCodeAt(n - 1) !== r.charCodeAt(n - 1)) return false;
+  if (v === r) return true;
+  if (++reads.missed >= READS_MISSES) reads.raw = null;
+  return false;
+}
+function unhiddenKept(s, reads) {
+  reads.tagAt = reads.changed = false;
+  const d = decoded(s, true, reads);
+  if (reads.changed) {
+    if (reads.raw === null) { reads.raw = []; reads.out = []; reads.from = []; }
+    if (reads.raw.length < READS_MAX) { reads.raw.push(s); reads.out.push(reads.tagAt ? reads.plain : d); reads.from.push(reads.tagAt ? reads.plainFrom : UNHIDE_ROUNDS); }
+    reads.plain = null;
+  }
+  return unhiddenFrom(d, true);
+}
+// An answer that is one string, read for both passes (the patterns with tags by an "@" dropped, the lead rows
+// with them kept). The first reading serves the second: as it is where no tag went (and what was read around
+// its "@"s too, where it holds no "<" for the two to differ by), and from the round the first tag went in
+// where one did (plainRead).
+const bodyMet = { tagAt: false, changed: false, plain: null, plainFrom: 0 };
+function bodyRead(s) {
+  bodyMet.tagAt = false;
+  const read = decoded(s, true, bodyMet), bare = read.indexOf("@") >= 0 && hides(read);
+  const r = { raw: s, read, bare, text: bare ? bareAddresses(read, true) : read, tagAt: bodyMet.tagAt, plain: bodyMet.plain, from: bodyMet.plainFrom };
+  bodyMet.plain = null;
+  return r;
+}
+const bodyText = (r) => r.text;
+function bodyPlain(r) {
+  if (r.tagAt) return unhiddenFrom(plainRead(r.plain, r.from), false);
+  if (!r.bare) return r.read;
+  return r.read.indexOf("<") < 0 ? r.text : bareAddresses(r.read, false);
+}
+function decoded(s, tags = true, met = null) {
+  if (!(s.length > HIDDEN_SPLIT || s.charCodeAt(0) > 255 ? HIDDEN_LOW_RE.test(s) || HIDDEN_PAST_RE.test(s) : HIDDEN_RE.test(s))) return s;
+  return rounds(s, tags, met, 0);
+}
+function rounds(s, tags, met, from) {
+  for (let i = from; i < UNHIDE_ROUNDS; i++) {
+    let t = s, settled = false;
+    const percent = t.indexOf("%") >= 0;
+    if (percent) {
+      escapes.risk = escapes.wide = escapes.u = false;
+      t = percentDecoded(t);
+      settled = !escapes.risk && !escapes.wide;
+    }
+    const escaped = t, entity = t.indexOf("&") >= 0;
+    if (entity) t = decodeEntities(t);
+    // A "%u" needs a "%": an entity may have written one (asked only when one was written), or the text had
+    // one, and then the escapes step has said whether a "%u" may stand in what it left (`escapes.u`).
+    if (t.indexOf("\\") >= 0 || ((entity && t !== escaped) || (percent && escapes.u)) && t.indexOf("%u") >= 0) t = t.replace(TEXT_ESCAPE_RE, (_, h, g) => String.fromCharCode(parseInt(h || g, 16)));
+    if (t.indexOf("=40") >= 0) t = t.replace(MAIL_ESCAPE_RE, "@");
+    t = unwidened(t);
+    const tagged = t;
+    if (tags && t.indexOf("<") >= 0 && t.indexOf("@") >= 0) {
+      t = untagged(t);
+      // The first tag to go: up to here the reading that keeps such tags is this one. It ends in this round
+      // where this one would have with the tags in place, and goes on from the round after where not.
+      if (met !== null && !met.tagAt && t !== tagged) {
+        met.tagAt = true; met.plain = tagged;
+        met.plainFrom = tagged === s || (settled && !wide.met && tagged === escaped) ? UNHIDE_ROUNDS : i + 1;
+      }
+    }
+    if (t === s) break;
+    if (met !== null) met.changed = true;
+    // Tags alone went. The steps before the tags read no "<", ">" or "@" and take each the same for what stands
+    // beside their match, and every tag that went left an "@" where a "<" or a ">" stood: they find in the
+    // text without those tags what they found with them, nothing to change, in this round and each one after.
+    // So the rounds left are the tags' step alone, as many as there would have been.
+    if (i + 1 < UNHIDE_ROUNDS && t !== tagged && !wide.met && tagged === s) {
+      for (s = t; ++i < UNHIDE_ROUNDS && s.indexOf("<") >= 0; s = t) { t = untagged(s); if (t === s) break; }
+      break;
+    }
+    s = t;
+    // The next round would change nothing, so it is not run. With no wide escape in the text and no "%" or hex
+    // digit written, no percent escape stands in what the escapes step left (each would lie whole in a stretch
+    // it kept, where it was read already); and the steps after it left that as it was, as they would again.
+    if (settled && !wide.met && t === escaped) break;
+  }
+  return s;
 }
 // A record's job value: a job word in a value of at most 80 characters once
 // padding is dropped (a page or product title longer than that is not a job).
-const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.length <= 80 && JOB_VALUE_RE.test(core); };
+const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.length <= 80 && (JOB_VALUE_RE.test(core) || (JOB_SCRIPT_RE.test(core) && UNCASED_JOB_RE.test(core))); };
 
 // A person's contact channel in a piece of text, found by one forward pass
 // with no regular expression: a phone number (a run of digits and phone
@@ -391,6 +980,23 @@ const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.le
 const isLocalC = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 46 || c === 95 || c === 37 || c === 43 || c === 45;
 const isDomainC = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 46;
 const isPhoneC = (c) => (c >= 48 && c <= 57) || c === 32 || c === 40 || c === 41 || c === 46 || c === 45 || c === 47 || c === 43;
+// EMAIL_RE finds nothing unless some "@" has a local part's character before it and, after it, one label
+// (1 to 63 letters, digits or hyphens: the whole run, since a dot has to follow) and a dot with a label's
+// character behind it; and a match holds one "@", at most 64 characters past its start. So the pattern has no
+// match that starts more than 64 characters before the first such "@": where it can be read from, or -1 when
+// the text has none. ADDRESS_AT_RE finds that "@" (with the character before it): it goes on only at an "@"
+// and reads a label once. A text under ADDRESS_MIN characters is read from its first "@".
+const ADDRESS_AT_RE = /[A-Za-z0-9._%+-]@[A-Za-z0-9-]{1,63}?\.[A-Za-z0-9-]/g;
+const ADDRESS_MIN = 512, ADDRESS_AT_MAX = 66; // an "@", a label of 63 at most, a dot, one character
+function addressFrom(s) {
+  const at = s.indexOf("@");
+  if (at < 0) return -1;
+  if (s.length < ADDRESS_MIN) return at > 64 ? at - 64 : 0;
+  ADDRESS_AT_RE.lastIndex = at > 0 ? at - 1 : 0;
+  if (!ADDRESS_AT_RE.test(s)) return -1;
+  const from = ADDRESS_AT_RE.lastIndex - ADDRESS_AT_MAX - 64;
+  return from > 0 ? from : 0;
+}
 function contactIn(s) {
   let digits = 0, runLen = 0;
   let found = null;
@@ -422,7 +1028,7 @@ function contactIn(s) {
 // no amount has (a country code, a trunk zero, a bracketed area code, 3-3-4 or
 // a mobile's own groups), or where the field's key says phone. A label's word
 // does not decide: "Phone: 383" also counts orders taken by phone.
-const TYPESET_RE = /[\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u2000-\u200d\u2010-\u2015\u2022\u202f\u205f\u2043\u2060\u2212\u223c\u3000\u30fb\ufe58\ufe63\uff08-\uff19]/;
+const TYPESET_RE = /[\u00a0\u00ad\u00b7]|[\u0660-\u0669\u06f0-\u06f9\u2000-\u200d\u2010-\u2015\u2022\u202f\u205f\u2043\u2060\u2212\u223c\u3000\u30fb\ufe58\ufe63\uff08-\uff19]/;
 const TYPESET_DROP_RE = /[\u00ad\u200b-\u200d\u2060]/g;
 const TYPESET_DIGIT_RE = /[\u0660-\u0669\u06f0-\u06f9]/g;
 const TYPESET_WIDE_RE = /[\uff08-\uff19]/g;
@@ -444,7 +1050,10 @@ const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact
 const noAccents = (x) => (/[^\x00-\x7f]/.test(x) ? x.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : x);
 function phoneKey(k) {
   if (k.length > 40) return false;
-  const words = keyWords(noAccents(normKey(k))).map((w) => w.toLowerCase().replace(/\d{1,3}$/, ""));
+  // The words of the key with its format characters and accents dropped: the key's own where it has
+  // neither (kept by keyWords), and read apart where it has, so the words kept for the key's next reader stay.
+  const y = noAccents(normKey(k));
+  const words = (y === k ? keyWords(k) : wordsOf(y.replace(/\p{Cf}/gu, ""))).map((w) => w.toLowerCase().replace(/\d{1,3}$/, ""));
   if (!words.every((w) => PHONE_KEY_WORDS.has(w) || PHONE_KEY_OTHERS.has(w))) return false;
   return words.some((w) => PHONE_KEY_WORDS.has(w)) || ((words.includes("contact") || words.includes("cell")) && words.some((w) => /^num/.test(w)));
 }
@@ -582,6 +1191,7 @@ function cellsOf(s, budget) {
         if (close > 0) {
           end(i);
           const tag = s.slice(i, close);
+          if (tag.charCodeAt(1) === 47 && (tag.charCodeAt(2) | 32) === 116 && (tag.charCodeAt(3) | 32) === 114 && /^<\/tr\b/i.test(tag)) out.push(LINE);
           if (/@|%40/.test(tag)) { budget.spend(tag.length * 2); for (const m of tag.matchAll(TAG_ADDRESS)) out.push(`${m[1]}@${m[2]}`); }
           start = close + 1; i = close; continue;
         }
@@ -704,6 +1314,40 @@ function rowOf(lead, c, text, budget, echoed) {
   return null;
 }
 
+// A cell without the quotes around it.
+const unquoted = (x) => { const t = x.trim(); return t.length > 1 && (t[0] === '"' || t[0] === "'") && t[t.length - 1] === t[0] ? t.slice(1, -1) : t; };
+// A table's headings, when one of them names a person; read only to tell which
+// column a name in a script with no capitals stands in.
+const HEADINGS_MAX = 256, HEADING_ROWS = 6;
+const headText = (x) => (typeof x === "string" ? x : x && typeof x === "object" && !Array.isArray(x) ? [x.field, x.name, x.key, x.header, x.label, x.title].find((y) => typeof y === "string") ?? "" : "");
+function headings(row, budget) {
+  if (!Array.isArray(row) || row.length < 2 || row.length > HEADINGS_MAX) return null;
+  budget.spend(row.length * ATOM_UNITS);
+  const heads = row.map((x) => { const t = headText(x); return t.length <= 60 ? unquoted(t) : ""; });
+  return heads.some((h) => roleKey(ROLE_NAME_KEY_RE, h)) ? heads : null;
+}
+
+/** The headings among the first rows of a table given as arrays, or null. */
+function headingRowOf(v, budget) {
+  if (v.length < 2) return null;
+  for (let i = 0; i < Math.min(v.length - 1, HEADING_ROWS); i++) { const h = Array.isArray(v[i]) ? headings(v[i], budget) : null; if (h) return h; }
+  return null;
+}
+/** A table given by columns ({ name: [...], title: [...], phone: [...] }) as its rows, or null. */
+function columnsAsRows(v, keys, budget) {
+  // The same reads of each key as a filter over them, with no list made for a record that holds no such column.
+  let cols = null;
+  for (let i = 0; i < keys.length; i++) { const k = keys[i]; if (Array.isArray(v[k]) && v[k].length > 0 && v[k].length <= ROLE_RECORD_NODES_MAX && typeof v[k][0] !== "object") (cols ??= []).push(k); }
+  if (cols === null) return null;
+  // A table by columns names a person in one column and a job or a phone in another; arrays under
+  // person keys alone (one array a person) are records, read as before.
+  if (cols.length < 2 || cols.length > HEADINGS_MAX || !cols.some((k) => roleKey(ROLE_NAME_KEY_RE, k)) || !cols.some((k) => roleKey(ROLE_JOB_KEY_RE, k) || phoneKey(k))) return null;
+  const n = v[cols[0]].length;
+  if (!cols.every((k) => v[k].length === n)) return null;
+  budget.spend(n * cols.length);
+  return { cols, rows: Array.from({ length: n }, (_, i) => cols.map((k) => v[k][i])) };
+}
+
 /** What an answer holds of a person read through its structure: `row` when
  *  a lead record stands anywhere in it (see above), `record` when a record
  *  names a person beside that person's job (the weak person_role_record).
@@ -711,12 +1355,32 @@ function rowOf(lead, c, text, budget, echoed) {
  *  strong one. Iterative; bounded by nodes visited (`onOverflow` when the
  *  bound leaves any unread) and by the work budget (throws ScanBudgetSpent,
  *  or ends at the weak match already found). */
-export function personStructure(body, echoed = () => false, { onOverflow = null, budget = workBudget() } = {}) {
+export function personStructure(body, echoed = () => false, { onOverflow = null, budget = workBudget(), readBody = null, reads = null, keys = null } = {}) {
   const out = { row: false, record: false, pattern: null };
-  try { return readStructure(body, echoed, out, onOverflow, budget); }
+  try { return readStructure(body, echoed, out, onOverflow, budget, readBody, reads, keys); }
   catch (e) { if (out.row && e instanceof ScanBudgetSpent) return out; throw e; }
 }
-function readStructure(body, echoed, out, onOverflow, budget) {
+// What a key is, read once in a scan for each key met again: 1 a business's, 2 a phone's, 4 a byline's.
+function keyKind(memo, k) {
+  if (k.length > KEY_MEMO_LEN) return (businessKey(k) ? 1 : 0) | (phoneKey(k) ? 2 : 0) | (bylineKey(k) ? 4 : 0);
+  let e = memo.kept === null ? undefined : memo.kept.get(k);
+  if (e !== undefined && e.kind >= 0) return e.kind;
+  const x = (businessKey(k) ? 1 : 0) | (phoneKey(k) ? 2 : 0) | (bylineKey(k) ? 4 : 0);
+  if (e === undefined) e = keyEntry(memo, k, 2);
+  if (e != null) e.kind = x;
+  return x;
+}
+// Whether a key names a person, read once in a scan for each key met again (a table's cells go through its headings in turn).
+function namesPerson(memo, k) {
+  if (typeof k !== "string" || k.length > KEY_MEMO_LEN) return roleKey(ROLE_NAME_KEY_RE, k);
+  let e = memo.kept === null ? undefined : memo.kept.get(k);
+  if (e !== undefined && e.names !== undefined) return e.names;
+  const x = roleKey(ROLE_NAME_KEY_RE, k);
+  if (e === undefined) e = keyEntry(memo, k, 3);
+  if (e != null) e.names = x;
+  return x;
+}
+function readStructure(body, echoed, out, onOverflow, budget, readBody = null, reads = null, keys = null) {
   // The newest atom index of each piece, with what the hit needs of it.
   // Atoms of one container (a record's keys and values, an array's values,
   // one line of delimited text) are one group: pieces in the same group are
@@ -767,7 +1431,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // The group of a record whose address field was a mailbox in its own name
   // (`box` until that name is read),
   // and the key of the value being read.
-  let boxed = -1, boxer = null, box = null, keyOf = null, byline = 0, marks = 0;
+  // `colKey`: the heading of the column a table's cell stands in, or null.
+  let boxed = -1, boxer = null, box = null, keyOf = null, colKey = null, byline = 0, marks = 0;
   // Read once per key (one value may hold a job in every cell).
   let titledKey = null, titledIs = false;
   const titled = (j) => {
@@ -796,12 +1461,13 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       else box = { group, local: contact.local };
     }
     if (of) return hit("person_contact", prose(of, contact));
-    if (near(job) && near(contact) && !(name.sent && job.sent)) { const text = prose(name, job, contact); hit("person_role_row", contact.soft || text, !text); }
+    if (near(job) && near(contact) && !(name.sent && job.sent)) { const text = prose(name, job, contact); hit("person_role_row", contact.soft || text || !!name.uncased, !text); }
   };
   // A cell's letters core (padding and format characters dropped) read as
   // a name; `sent` reads whether the router sent it.
   const nameAtom = (raw, sent, { words: singleWords = true } = {}) => {
-    if (raw.length > 80 || raw.length < 2) return false;
+    if (raw.length > 80 || raw.length < 2 || startsUncased(raw)) return false;
+    if (deskStart(raw) && deskValue(raw)) return false;
     const core = titleCased(raw);
     if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { setName({ at, group, src, words: core.split(" ").filter((w) => !w.endsWith(".")), sent: sent() }); return true; }
     if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { setName({ at, group, src, words: [f, l], sent: sent() }); return true; } }
@@ -817,6 +1483,9 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     }
     return false;
   };
+  // What each key is and whether it names a person (keyKind, namesPerson), kept for this scan: the scan's own
+  // (`keys`), or made when first asked.
+  let memo = keys;
   // One value atom (a cell): name, job or contact. Charged a fixed cost per
   // atom (its allocations and pattern calls) and its length per pass.
   const valueAtom = (s, businessKey, hint) => {
@@ -825,8 +1494,13 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     if (nameAtom(core, sentOf)) { check(); return strong(); }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
-    if (!businessKey) {
+    const nameKey = colKey ?? keyOf;
+    if (nameKey != null && core.length <= 80) {
+      const bareName = colKey == null ? s : unquoted(s);
+      if (uncasedNameValue(bareName) && namesPerson(memo ??= keyMemo(), nameKey)) { setName({ at, group, src, words: normValue(bareName).split(/[ \u3000\u30fb\u00b7]/), sent: sentOf(), uncased: true }); check(); return strong(); }
+    }
+    if (core.length <= 80 && (JOB_VALUE_RE.test(core) || (JOB_SCRIPT_RE.test(core) && UNCASED_JOB_RE.test(core)))) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
+    if (!businessKey || colKey != null) {
       const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
       const held = contact;
       if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, soft: !!c.soft, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
@@ -849,7 +1523,12 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   const scalar = (v, businessKey, underPhone = false) => {
     if (typeof v === "string") {
       budget.spend(v.length * 2 + 1);
-      v = decodeEntities(v);
+      // The cells are split with the tags in place (a card of spans is one cell a span); the text pass reads the addresses with them gone.
+      // An answer that is one string was read so by the scan already (`readBody`: the string and that reading of it).
+      // A value of a walked answer whose escapes the text pass read comes with them read (`reads`).
+      if (readBody !== null && v === readBody.raw) v = bodyPlain(readBody);
+      else if (reads !== null && reads.raw !== null && reads.at < reads.raw.length && keptNext(v, reads)) { const k = reads.at++; v = unhiddenFrom(plainRead(reads.out[k], reads.from[k]), false); }
+      else v = unhidden(v, { tags: false });
       if (!businessKey && spacedRows(v, budget, echoed, (pattern) => { gap = 0; if (++spaced < 2) return false; hit(pattern, false); return true; }, () => { if (++gap > 1) spaced = 0; })) return strong();
       const cells = cellsOf(v, budget);
       const outer = group;
@@ -860,10 +1539,13 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       // text; the pieces of running text share one source id, so a match
       // inside it is weak.
       const table = tabular(v, cells);
-      let from = 0;
+      let from = 0, heads = null;
       const lineSrc = (to) => (table || to - from < 2 || rowShaped(cells, from, to) ? 0 : to - from === 2 && shortCells(cells, from, to) ? -(++srcs) : ++srcs);
       let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
       src = lineSrc(to);
+      if (table) heads = headings(cells.slice(0, to), budget);
+      let line = 0, headLine = heads ? 0 : -1;
+      const outerCol = colKey;
       for (let i = 0; i < cells.length; i++) {
         const c = cells[i];
         if (c === SENTENCE) continue;
@@ -871,12 +1553,16 @@ function readStructure(body, echoed, out, onOverflow, budget) {
           group = ++groups;
           from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
           src = lineSrc(to);
+          line++;
+          if (table && !heads && line < HEADING_ROWS && (heads = headings(cells.slice(from, to), budget))) headLine = line;
           continue;
         }
+        colKey = heads && line > headLine && to - from === heads.length ? heads[i - from] : outerCol;
         const prev = i > from && typeof cells[i - 1] === "string" ? cells[i - 1] : "";
         const hint = { keyed: underPhone, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
         if (valueAtom(c, businessKey, hint)) return true;
       }
+      colKey = outerCol;
       group = outer;
       src = 0;
       if (dropped && before) { ({ name, job, contact, word } = before); names.splice(0, names.length, ...before.names); }
@@ -891,14 +1577,16 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   };
   if (body == null || typeof body !== "object") { if (typeof body === "string") scalar(body, false); return out; }
   // [key, value, the key is a business's, the group of the container, the key
-  // is a phone's, the mark of the byline's key it sits under, or 0]
-  const stack = [[null, body, false, 0, false, 0]];
+  // is a phone's, the mark of the byline's key it sits under, or 0, the
+  // headings of the table it is a row or the rows of, or its own column's]
+  const stack = [[null, body, false, 0, false, 0, null]];
   let seen = 0;
   while (stack.length && seen < ROLE_RECORD_NODES_MAX) {
     seen++;
     // A node's fixed cost here and in the text walk before it.
     budget.spend(NODE_UNITS);
-    const [key, v, biz, g, tel, by] = stack.pop();
+    const [key, v, biz, g, tel, by, cols] = stack.pop();
+    colKey = typeof cols === "string" ? cols : null;
     group = g;
     keyOf = key;
     byline = by;
@@ -907,7 +1595,10 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (Array.isArray(v)) {
       if (v.length > ROLE_RECORD_NODES_MAX && onOverflow) onOverflow();
       const own = ++groups;
-      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own, tel, by]);
+      // Rows given as arrays: the first row's headings, or the ones beside them.
+      const isRow = Array.isArray(cols) && !Array.isArray(v[0]);
+      const heads = isRow ? null : headingRowOf(v, budget) || (Array.isArray(cols) ? cols : null);
+      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own, tel, by, isRow ? (v.length === cols.length ? cols[i] : null) : Array.isArray(v[i]) ? heads : null]);
       continue;
     }
     const keys = Object.keys(v);
@@ -920,16 +1611,23 @@ function readStructure(body, echoed, out, onOverflow, budget) {
         const x = v[k];
         if (typeof x !== "string") continue;
         budget.spend(k.length * 3 + x.length * 3 + 8);
-        if (roleKey(ROLE_NAME_KEY_RE, k) && personNameValue(x)) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
+        if (roleKey(ROLE_NAME_KEY_RE, k) && (personNameValue(x) || uncasedNameValue(x))) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
         else if (roleKey(ROLE_JOB_KEY_RE, k) && jobValue(x)) { hasJob = true; if (!jobSent && echoed(normValue(x))) jobSent = true; }
       }
       if (named && hasJob && !(nameSent && jobSent)) out.record = true;
     }
     const own = ++groups;
+    const byColumn = columnsAsRows(v, keys, budget);
+    if (byColumn) for (let i = byColumn.rows.length - 1; i >= 0; i--) stack.push([null, byColumn.rows[i], biz, own, tel, by, byColumn.cols]);
+    // A table's headings in a list of their own beside its rows.
+    let beside = null;
+    for (let i = 0; i < keys.length && i < 32 && !beside; i++) if (Array.isArray(v[keys[i]]) && !Array.isArray(v[keys[i]][0])) beside = headings(v[keys[i]], budget);
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
       budget.spend(k.length + 1);
-      stack.push([k, v[k], businessKey(k), own, phoneKey(k), bylineKey(k) ? ++marks : by]);
+      if (byColumn && byColumn.cols.includes(k)) continue; // read as rows above
+      const kind = keyKind(memo ??= keyMemo(), k);
+      stack.push([k, v[k], (kind & 1) !== 0, own, (kind & 2) !== 0, kind & 4 ? ++marks : by, beside && Array.isArray(v[k]) && Array.isArray(v[k][0]) ? beside : null]);
     }
   }
   if (stack.length && onOverflow) onOverflow();
@@ -940,28 +1638,45 @@ export function holdsPersonRoleRecord(body, echoed = () => false, opts = {}) {
   return personStructure(body, echoed, opts).record;
 }
 
+// The answer for a scan that did not read to the end, made when it is given: `e` is what stopped it, if thrown.
+const unscannedBy = (e) => (e instanceof ScanBudgetSpent ? { pattern: UNSCANNED, unscanned: true, budget: true } : { pattern: UNSCANNED, unscanned: true });
 /** The first person-shaped pattern an answer holds, or null. Never throws.
  *  `sent` is what the router sent the seller (params, the URL): a match
  *  that echoes it is never a hit (see above). An answer the scan could not
  *  read to its end is { pattern: UNSCANNED, unscanned: true }: not
  *  delivered, and never a reason to bar the seller. */
-export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onWork = null } = {}) {
-  let text, echoed, complete = true;
+export function scanPersonData(body, opts = undefined) {
+  // The last key read is kept while a scan runs (normKey, keyWords) and let go when it ends, however it ends.
+  try { return scanned(body, opts); } finally { normKeyOf = normKeyKept = ""; keyWordsOf = keyWordsKept = null; }
+}
+function scanned(body, { sent = null, workMax = SCAN_WORK_MAX, onWork = null } = {}) {
+  let text, echoed, complete = true, readBody = null;
+  const walked = body !== null && typeof body === "object";
+  const reads = walked ? readsKept() : null, keys = walked ? keyMemo() : null;
   const weak = [];
   const onOverflow = () => { complete = false; };
-  const unscanned = { pattern: UNSCANNED, unscanned: true };
   const budget = workBudget(workMax);
   const done = (r) => { if (onWork) onWork(budget.used); return r; };
   try {
-    echoed = echoCheck(sent == null ? null : sentStrings(sent));
-    text = answerText(body, SCAN_MAX, { weak, onOverflow });
-    budget.spend(text.length);
-  } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
-  if (!complete) return done(unscanned);
+    // What the router sent is read both as sent and as the scan reads it.
+    const sentAs = sent == null ? null : sentStrings(sent);
+    echoed = echoCheck(sentAs && [...new Set([...sentAs, ...sentAs.map(unhidden)])]);
+    text = answerText(body, SCAN_MAX, { weak, onOverflow, reads, keys });
+    // Each value's escapes were read as its text was gathered (a quote one hid
+    // closes no field: answerText blanks it); an answer that is one string is
+    // read here.
+    budget.spend(text.length * 3);
+    if (typeof body === "string" && text !== "") {
+      const r = bodyRead(text);
+      if (text.length === body.length) readBody = r;
+      text = bodyText(r);
+    }
+  } catch (e) { return done(unscannedBy(e)); }
+  if (!complete) return done(unscannedBy(null));
   if (!text) return done(null);
   let structure;
-  try { structure = personStructure(body, echoed, { onOverflow, budget }); } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
-  if (!complete) return done(unscanned);
+  try { structure = personStructure(body, echoed, { onOverflow, budget, readBody, reads, keys }); } catch (e) { return done(unscannedBy(e)); }
+  if (!complete) return done(unscannedBy(null));
   // A lead record found inside running text (an article's sentence) is
   // withheld but weak: it excludes the payer and never bars the seller. The
   // field patterns are still read after it: a strong one beside it wins.
@@ -999,12 +1714,14 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
       if (echoed(v)) continue;
       if (/email/.test(key) ? /@/.test(v) && !GENERIC.has(v.split("@")[0].toLowerCase().split(/[._+-]/)[0]) : (v.match(/[0-9]/g) || []).length >= 7) return done({ pattern: "direct_contact_field" });
     }
-    EMAIL_RE.lastIndex = 0;
-    for (let m = EMAIL_RE.exec(text); m; m = EMAIL_RE.exec(text)) {
+    const from = addressFrom(text);
+    EMAIL_RE.lastIndex = from < 0 ? 0 : from;
+    for (let m = from < 0 ? null : EMAIL_RE.exec(text); m; m = EMAIL_RE.exec(text)) {
       budget.spend(m[0].length * 2 + 8);
+      if (/@v?[0-9]+(?:\.[0-9]+){1,2}$/.test(m[0])) continue; // a package and its version (lodash.merge@4.6.2), not a domain
       if (personalLocalPart(m[0].split("@")[0]) && wholeValue(m) && !echoed(m[0])) return done({ pattern: "personal_email" });
     }
-  } catch (e) { return done(weakRow || (e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned)); }
+  } catch (e) { return done(weakRow || unscannedBy(e)); }
   if (weakRow) return done(weakRow);
   // A name beside a job and nothing else a company record cannot carry: the
   // answer is withheld, and the hit is weak (it never bars a seller).

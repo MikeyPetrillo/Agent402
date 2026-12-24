@@ -7,6 +7,32 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.13 - 2026-12-22
+
+### 2026-12-22 (Moved sellers fold into one listing, and price ranges shown)
+Index:
+- A seller that moves to a new address with a permanent redirect is listed once, at the new address: its routes fold together by address even when the tool names changed, and, once the new address lists all of its routes, the old one leaves search, routing and the tool directory. A recorded move is kept while the old site is only unreachable, and ends when its marker is taken down.
+- A route quoted per request whose OpenAPI declares a dollar range (`x-payment-info` with a minimum and a maximum) carries it as `declaredPriceRangeUsd`, and the tool directory says it is quoted per request, with the highest price. A route listed at one price carries the range too when its seller declares one, and the directory shows the highest price.
+- A re-check a seller asks for no longer waits longer because its documents had not changed.
+
+API:
+- `/api/x402/seller-trust` counts distinct payers in `routerGate` and says whether they meet the router's minimum (`meetsPayerThreshold`).
+- `/api/pow/challenge` without a `slug` answers 400 with what to add, and `/api/pow`, the manifest and `/api/pricing` carry a template and an example of the challenge address.
+- `sql-guard` warns on a `pg_` table or function in your own schema that it does not know, since PostgreSQL extensions use that prefix. If it is your own object, send `allow: ["unknown-pg-name"]` and the statement can pass.
+
+Search:
+- While the seller index is catching up, for example after a restart, `/api/find` and `/api/route` answer from the sellers read so far and say so (`indexing: true`), where some searches were answered busy.
+
+Payments:
+- When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. The same applies when a wallet that has not paid here before starts several runs at once on payments that expire within four minutes, as Solana payments do. If the run then fails, the payment is owed back, as for any payment settled first. An `upto` or Circle batched payment cannot settle first, so a short-lived one from that wallet is answered with the ask for an exact payment, with nothing charged.
+
+Packages:
+- agent402-mcp 0.23.9 ships the site's current listing-text rules.
+
+### 2026-12-22 (Ads for sellers)
+Search:
+- On a server that sets `SELLER_ADS=on`, a seller based in the United States can place one labeled ad for its own paid service in tool search: $10 for 7 days, by card, at `/sell/ads`. The ad sits apart from the results and changes no result, ranking or router choice. Add `sponsored=off` to a search for an answer without ads. The terms are at `/advertising-terms`.
+
 ## v2.29.12 - 2026-12-21
 
 ### 2026-12-21 (Seller prices and routes read once and right)

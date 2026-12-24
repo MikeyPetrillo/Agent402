@@ -45,9 +45,46 @@ const RECENT_TICKS = 4;
 const recentLate = [];
 // Stalls over WARN_MS in the last hour (bounded), for the heartbeat's alarm.
 const stallTimes = []; // [at, ms]
+// A restart loads its stores and builds its indexes, and holds the loop while
+// it does. A stall that ended within BOOT_STALL_MS of the process starting is
+// that work: counted apart (bootStallsInWindow), never toward the hourly
+// alarm. One that ends later, or one of BOOT_STALL_MAX_MS or more whenever it
+// falls, counts as any other: a boot that never settles still alarms.
+export const BOOT_STALL_MS = 5 * 60_000;
+export const BOOT_STALL_MAX_MS = 30_000;
+let processStartedAt = performance.timeOrigin;
+/** Test hook: when this process is taken to have started (epoch ms). */
+export function __setProcessStartForTest(at) { processStartedAt = at; }
+// Two boots that are not normal, whose stalls all count: one whose stalls come
+// to BOOT_STALL_TOTAL_MS or more, and one of a process that keeps restarting.
+export const BOOT_STALL_TOTAL_MS = 90_000;
+export const BOOTS_PER_HOUR_MAX = 6;
+let repeatedBoots = false;
+const inBoot = (at) => at - processStartedAt <= BOOT_STALL_MS;
+export function isBootStall(at, ms) {
+  if (repeatedBoots || !inBoot(at) || ms >= BOOT_STALL_MAX_MS) return false;
+  let total = 0;
+  for (const [t, m] of stallTimes) if (inBoot(t)) total += m;
+  return total < BOOT_STALL_TOTAL_MS;
+}
+/** Count this start among every container's in the last hour (the shared
+ *  limits store); from BOOTS_PER_HOUR_MAX on, a boot's stalls are counted like
+ *  any other. A store that does not answer changes nothing. */
+export async function noteBoot(limits, { now = Date.now(), member = `${process.pid}:${now}` } = {}) {
+  try {
+    const r = await limits.windowAdd("process-boots", "all", { windowMs: 3600_000, member, now });
+    repeatedBoots = r?.ok === true && r.count >= BOOTS_PER_HOUR_MAX;
+  } catch { /* the boot is taken as normal */ }
+  return repeatedBoots;
+}
+/** The boot's own stalls in the window, for the operator's read. */
+export function bootStallsInWindow(windowMs = 3600_000, now = Date.now()) {
+  const rows = stallTimes.filter(([at, ms]) => now - at <= windowMs && isBootStall(at, ms));
+  return { count: rows.length, maxMs: rows.reduce((m, [, ms]) => Math.max(m, ms), 0) };
+}
 export function stallsInWindow(windowMs = 3600_000, now = Date.now()) {
   while (stallTimes.length && now - stallTimes[0][0] > 3600_000) stallTimes.shift();
-  const rows = stallTimes.filter(([at]) => now - at <= windowMs);
+  const rows = stallTimes.filter(([at, ms]) => now - at <= windowMs && !isBootStall(at, ms));
   return { count: rows.length, maxMs: rows.reduce((m, [, ms]) => Math.max(m, ms), 0) };
 }
 // The last STALL_RING stalls in full (time, ms, gc ms, in-flight routes with
@@ -109,7 +146,7 @@ function stallNames(minMs, windowMs, now) {
   const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   let count = 0, gc = 0;
   for (const r of stallRing) {
-    if (now - r.atMs > windowMs || r.ms < minMs) continue;
+    if (now - r.atMs > windowMs || r.ms < minMs || isBootStall(r.atMs, r.ms)) continue;
     count++;
     if (r.mostlyGc) gc++;
     bump(causes, stallCauseOf(r));

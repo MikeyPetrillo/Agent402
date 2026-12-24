@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (64 scripts, one process each)
+# @step 1: Offline suites (65 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -45,6 +45,8 @@ t node scripts/test-inflight-admission.js
 t node scripts/test-settle-first.js
 # Settle first on the catalog routes with an upstream cost (search and answer, image generation, speech, transcription, judgment): the settle call before the upstream call, a buyer's mistake and a reached daily ceiling refused before any settle, a failure after it owed in its class and run free on the same payment, the switch off unchanged, and those routes feeding the same budget meter and per-wallet count (boots paid servers against stub upstreams - offline)
 t node scripts/test-settle-first-routes.js
+# Runs cut short by an x402 payment's own life (an EVM validBefore, a Solana blockhash, an Algorand lastValid round): three are ended uncharged, the wallet's next run is settled before its upstream call and completes, nobody is refused, another wallet and a model that fails fast are untouched (boots a paid server against stub upstreams - offline)
+t node scripts/test-short-payment-cut-runs.js
 # No answer leaves through the CDN as 502 or 504: sent as 503 with originalStatus and X-Agent402-Original-Status, every reader in the process keeps the handler's status, a run settled first and failed keeps its charged fields and receipt and is booked owed as before, every other status and a direct request unchanged (free and paid boots against stub upstreams - offline)
 t node scripts/test-cdn-status-remap.js
 # OpenAI and Anthropic models where the company does not serve: another company's model answers, else a refusal before payment; every other country, model and tool as before (paid boot, stub upstream - offline)

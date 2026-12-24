@@ -116,6 +116,7 @@ function fresh(opts = {}) {
   const until = await load.noteThrottle(u, 429, "120");
   ok(until === now() + 120_000 && (await load.throttledUntil("https://busy.example/other")) === until, "a 429 holds the whole host until its Retry-After");
   ok((await load.crawlPlan("https://busy.example")).skip === "throttled", "a scheduled crawl of a held host waits");
+  ok((await load.crawlPlan("https://busy.example", { asked: true })).skip === "throttled", "a requested re-check still waits out the host's Retry-After");
   ok((await load.probeRefusal(u, "paywall")) === "throttled", "and so does an unpaid probe");
   step(121_000);
   ok(!(await load.throttledUntil(u)) && !(await load.crawlPlan("https://busy.example")).skip, "the hold ends at the Retry-After");

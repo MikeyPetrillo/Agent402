@@ -9,7 +9,7 @@
 //
 // Offline, no server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { computeAliasOrigins, routeQuery, _cacheForTests } from "../src/x402-index.js";
+import { computeAliasOrigins, routeQuery, allIndexedTools, recordSuccession, _cacheForTests, _resetFlatCacheForTest, _resetIndexRowsForTest } from "../src/x402-index.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 const ok = (c, m) => { if (!c) fail(m); };
@@ -104,6 +104,54 @@ seed("https://rival.example", "https://rival.example", ["url-to-markdown-fast"])
   for (const x of r.results) perSeller[x.seller] = (perSeller[x.seller] || 0) + 1;
   ok(!perSeller["https://old-host.example"], "alias takes zero shortlist slots");
   ok(perSeller["https://rival.example"] >= 1, "rival gets a slot instead of the operator's duplicate");
+}
+
+// ---- 7b. a permanent redirect folds by address, whatever the tools are called ----
+// The old host's rows came from a registry (named by path), the primary's from
+// its OpenAPI (named by operationId): one seller, listed twice (2026-12-21).
+cache.clear();
+seed("https://new.example", "https://new.example", ["a", "b", "c"]);
+seed("https://old.example", "https://old.example", ["a", "b"]);
+for (const t of cache.get("https://new.example").tools) t.slug = `op-${t.slug}`;
+{
+  ok(!computeAliasOrigins(cache).has("https://old.example"), "control: with no redirect, a different name keeps the host listed");
+  const old = cache.get("https://old.example");
+  cache.set("https://old.example", { ...old, redirectedTo: "https://new.example" });
+  const aliases = computeAliasOrigins(cache);
+  ok(aliases.has("https://old.example") && !aliases.has("https://new.example"), "a redirected host whose tools sit at the primary's addresses is folded");
+  const sellers = new Set(routeQuery({ query: "url to markdown", top: 10, include: "external", ...ctx }).results.map((x) => x.seller));
+  ok(sellers.has("https://new.example") && !sellers.has("https://old.example"), "and only the primary produces route rows");
+  // The tool directory lists each origin's rows on its own: the same proofs
+  // take the old host's rows off it, and nothing weaker does.
+  const listed = () => { _resetFlatCacheForTest(); _resetIndexRowsForTest(); return new Set(allIndexedTools({ ourTools: [], excludeOrigin: "http://127.0.0.1:1", limit: 50 }).results.map((x) => x.seller)); };
+  ok(listed().has("https://new.example") && !listed().has("https://old.example"), "the directory lists the primary's rows and not the redirected host's");
+  const primary = cache.get("https://new.example");
+  cache.set("https://new.example", { ...primary, error: "HTTP 500" });
+  ok(listed().has("https://old.example"), "a redirected host stays in the directory while its new home is in error");
+  cache.set("https://new.example", primary);
+  cache.set("https://old.example", { ...old, manifest: { name: "seller", homepage: "https://new.example" } });
+  ok(listed().has("https://old.example"), "a homepage field alone takes nothing off the directory");
+  cache.set("https://old.example", old);
+  ok(listed().has("https://old.example"), "control: with no redirect the old host is in the directory");
+  cache.set("https://old.example", { ...old, redirectedTo: "https://new.example" });
+  cache.set("https://new.example", { ...primary, redirectedTo: "https://old.example" });
+  ok(listed().has("https://old.example") && listed().has("https://new.example") && computeAliasOrigins(cache).size === 0, "two origins that redirect to each other: neither is folded, so neither is lost");
+  cache.set("https://new.example", primary);
+  cache.set("https://old.example", old);
+  seed("https://was.example", "https://was.example", ["unlike-any-other"]);
+  ok(listed().has("https://was.example"), "control: an origin with no succession is in the directory");
+  recordSuccession("https://was.example", "https://new.example");
+  ok(!listed().has("https://was.example"), "a recorded succession takes the old origin's rows off the directory");
+  cache.set("https://new.example", { ...primary, redirectedTo: "https://was.example" });
+  for (const t of primary.tools) cache.get("https://was.example").tools.push({ ...t, seller: "https://was.example" });
+  ok(listed().has("https://new.example") && !listed().has("https://was.example") && !computeAliasOrigins(cache).has("https://new.example"), "the successor stays listed even when it redirects back to the origin it replaced");
+  cache.set("https://new.example", primary);
+  cache.set("https://old.example", { ...old, redirectedTo: "https://new.example", tools: [...old.tools, tool("https://old.example", "only-here")] });
+  ok(!computeAliasOrigins(cache).has("https://old.example"), "a redirected host with a tool the primary lacks stays listed");
+  cache.set("https://old.example", { ...old, redirectedTo: "https://new.example", tools: old.tools.map((t) => ({ ...t, method: "GET" })) });
+  ok(!computeAliasOrigins(cache).has("https://old.example"), "the same path under another verb is not the same address");
+  cache.set("https://old.example", { ...old, manifest: { name: "seller", homepage: "https://new.example" } });
+  ok(!computeAliasOrigins(cache).has("https://old.example"), "a homepage field alone still needs the names");
 }
 
 // ---- 8 and 9. generated deployment hostnames (*.up.railway.app) ----

@@ -19,7 +19,7 @@
   var form = $("sa-form");
   if (form) {
     var country = $("sa-country");
-    var vat = function () { show("sa-vat-row", country.value !== "US"); };
+    var vat = function () { if ($("sa-vat-row")) show("sa-vat-row", country.value !== "US"); };
     country.addEventListener("change", vat); vat();
     fetch("/api/seller-ads").then(function (r) { return r.json(); }).then(function (j) {
       if (!j.board) return;
@@ -32,7 +32,7 @@
       go.disabled = true; out.textContent = "Checking...";
       var v = function (k) { return $("sa-" + k).value; };
       try {
-        var j = await post("/api/seller-ads", { url: v("url"), method: v("method"), name: v("name"), text: v("text"), legalName: v("legalName"), country: v("country"), vatId: v("vatId"), email: v("email"), agree: $("sa-agree").checked });
+        var j = await post("/api/seller-ads", { url: v("url"), method: v("method"), name: v("name"), text: v("text"), legalName: v("legalName"), country: v("country"), vatId: $("sa-vatId") ? v("vatId") : "", email: v("email"), agree: $("sa-agree").checked });
         try { sessionStorage.setItem(KEY, j.key); } catch (e) { /* the fragment carries it */ }
         location.href = j.privatePage;
       } catch (e) { out.textContent = e.message; go.disabled = false; }
@@ -48,7 +48,7 @@
   var WHY = { finished: "It ran its full time.", breach: "It ended because it broke the advertising terms.", ended_by_us: "We ended it.", refunded_in_full: "Its payment was refunded.", dispute_lost: "Its payment was returned by the bank.", no_place: "No place was free when your payment arrived.", region: "We cannot sell ads in the country the card is billed in.", not_sold: "We had stopped selling ads.", amount: "The amount paid was not the price of the ad.", blocked: "Write to us about the payment.", seller_running: "Another ad of yours was already running.", no_order: "The order had already expired.", second_payment: "The ad had already been paid for.", country: "The card is billed in a different country from the one you gave." };
   var render = function (j) {
     var s = $("sa-state");
-    s.textContent = j.host + ": " + (j.status === "draft" ? "not paid yet." : j.status === "active" ? (j.showing ? "running until " + when(j.endsAt) + "." : "not shown now, because your endpoint did not pass today's check. We check again every hour. It ends " + when(j.endsAt) + ".") : j.status === "paused" ? "paused by us. Its time has stopped." : j.status === "ended" ? "ended " + when(j.endsAt) + ". " + (WHY[j.reason] || "") : "did not start. " + (WHY[j.reason] || ""));
+    s.textContent = j.host + ": " + (j.status === "draft" ? "not paid yet." : j.status === "active" ? (j.showing ? "running until " + when(j.endsAt) + "." : j.inReview ? "not shown now, while we check this ad. It ends " + when(j.endsAt) + "." : "not shown now, because your endpoint did not pass today's check. We check again every hour. It ends " + when(j.endsAt) + ".") : j.status === "paused" ? "paused by us. Its time has stopped." : j.status === "ended" ? "ended " + when(j.endsAt) + ". " + (WHY[j.reason] || "") : "did not start. " + (WHY[j.reason] || ""));
     show("sa-draft", j.status === "draft");
     show("sa-link-row", j.status === "draft");
     if (j.status === "draft") {

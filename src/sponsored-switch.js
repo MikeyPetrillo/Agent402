@@ -28,6 +28,11 @@ export function sponsoredOptOut(v) {
 // shown, and an ad still running is held, then ended with its unused days
 // refunded).
 export const SELLER_ADS_PATH = "/sell/ads";
+/** The countries whose businesses may order a seller ad. The United States only
+ *  for now: an EU or UK order needs its VAT number, its card's country and the
+ *  card processor's record of it handled first (src/seller-ads.js still runs one
+ *  when it is handed those countries, as its suite does). */
+export const SELLER_AD_COUNTRIES = Object.freeze(["US"]);
 export const SELLER_AD_MANAGE_PATH = "/sell/manage";
 export const SELLER_AD_LINK_PATH = "/sponsored/go";
 export const SELLER_AD_CENTS = 1000;

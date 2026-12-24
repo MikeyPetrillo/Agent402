@@ -379,7 +379,18 @@ for (const tool of SQL_GUARD_TOOLS) {
   B("server-access", ...["pg_authid", "pg_catalog.pg_shadow", "pg_user_mapping", "pg_user_mappings", "pg_hba_file_rules", "pg_file_settings", "pg_stat_ssl", "information_schema.user_mapping_options", "information_schema._pg_user_mappings", "pg_stats", "pg_statistic", "pg_settings"].map((t) => `SELECT * FROM ${t}`), "COPY pg_authid TO STDOUT", "SHOW ALL", "SHOW primary_conninfo", "SELECT current_setting('primary_conninfo')", "SELECT current_setting(name) FROM t", "TABLE pg_authid", "SELECT 1 WHERE EXISTS (SELECT 1 FROM pg_shadow)",
     "SELECT cron.schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT cron.schedule_in_database('a', 'b', 'c', 'd')", "SELECT cron.alter_job(1)", "SELECT cron.unschedule(1)", "SELECT add_job('f', '1 h')", "SELECT pg_background_launch('DELETE FROM t')");
   B("system-catalog-write", "INSERT INTO cron.job (command) VALUES ('DELETE FROM t')");
-  P("SELECT * FROM pg_roles", "SELECT * FROM app.pg_stat_activity", "SELECT * FROM app.pg_shadow", "SELECT * FROM app.pg_orders", "SELECT * FROM public.pg_search_documents", "SELECT * FROM pg_search_documents", "SELECT j.schedule FROM jobs j", "SELECT * FROM schedule");
+  P("SELECT * FROM pg_roles", "SELECT * FROM public.pg_search_documents", "SELECT * FROM pg_search_documents", "SELECT j.schedule FROM jobs j", "SELECT * FROM schedule");
+  // a pg_ name this check does not know, in a schema an extension could be created in: a warning, never a pass
+  for (const q of ["SELECT * FROM monitoring.pg_active_session_history", "SELECT * FROM monitoring.pg_log_userqueries", "SELECT * FROM app.pg_stat_activity", "SELECT * FROM app.pg_shadow", "SELECT * FROM app.pg_orders", "SELECT app.pg_custom(1)"]) {
+    const a = analyzeSql(q);
+    ok(a.verdict === "warn" && !a.mutating && a.risks.map((r) => r.id).join() === "unknown-pg-name", `unknown-pg-name, a warning: ${q} (${a.verdict} ${a.risks.map((r) => r.id).join()})`);
+  }
+  {
+    const own = analyzeSql("SELECT * FROM app.pg_orders", { allow: ["unknown-pg-name"] });
+    ok(own.verdict === "pass" && own.policy.allow.join() === "unknown-pg-name", `the caller's own pg_ object, allowed, passes and the policy records it (${own.verdict})`);
+    ok(analyzeSql("SELECT * FROM pg_authid", { allow: ["unknown-pg-name"] }).verdict === "block", "control: allowing it clears nothing else");
+  }
+  P("SELECT * FROM app.orders", "SELECT * FROM app.pg_search_documents", "SELECT * FROM app.pgorders", "SELECT app.custom(1)");
   B("copy-from-program", "COPY (SELECT 1) TO PROGRAM 'sh'", "COPY t FROM/**/PROGRAM 'sh'");
   B("drop-column", "ALTER TABLE t DROP email", "ALTER TABLE t DROP CONSTRAINT c");
   B("disable-trigger-or-constraint", "ALTER TABLE t DROP CONSTRAINT c", "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 1) NOT VALID", "ALTER TABLE t ENABLE REPLICA TRIGGER x", "ALTER TABLE t ALTER CONSTRAINT c NOT ENFORCED", "ALTER TABLE t DISABLE ROW LEVEL SECURITY");
@@ -408,7 +419,7 @@ for (const tool of SQL_GUARD_TOOLS) {
   // an extension's names in whatever schema holds them, and any unlisted pg_ name where an extension is created by default
   B("server-access", ...["mon.pg_stat_monitor", "mon.pg_qualstats", "mon.pg_store_plans", "mon.pg_stat_plans", "mon.pg_show_plans", "mon.pg_proctab", "mon.pg_stat_kcache_detail", "public.pg_stat_activity", "public.pg_a_later_view", "extensions.pg_a_later_view", "pg_toast.pg_toast_2619",
     "mon.pg_buffercache_pages()", "mon.pg_store_plans()", "mon.pg_qualstats()", "mon.pg_wait_sampling_get_profile()", "mon.pg_stat_monitor_reset()", "mon.pg_get_wal_records_info('0/1', '0/2')", "mon.pg_get_wal_stats('0/1', '0/2')", "public.pg_a_later_function()", "extensions.pg_a_later_function()", "pgrowlocks('t')", "mon.pgrowlocks('t')"].map((t) => `SELECT * FROM ${t}`));
-  P("SELECT * FROM pg_stat_bgwriter", "SELECT * FROM pg_stat_wal", "SELECT * FROM pg_stat_io", "SELECT * FROM pg_stat_user_tables", "SELECT * FROM pg_indexes", "SELECT * FROM pg_tables", "SELECT pg_get_viewdef('v'::regclass)", "SELECT pg_size_pretty(pg_total_relation_size('t'))", "SELECT pg_table_is_visible(1)", "SELECT app.pg_custom(1)", "SELECT pg_get_serial_sequence('t', 'id')");
+  P("SELECT * FROM pg_stat_bgwriter", "SELECT * FROM pg_stat_wal", "SELECT * FROM pg_stat_io", "SELECT * FROM pg_stat_user_tables", "SELECT * FROM pg_indexes", "SELECT * FROM pg_tables", "SELECT pg_get_viewdef('v'::regclass)", "SELECT pg_size_pretty(pg_total_relation_size('t'))", "SELECT pg_table_is_visible(1)", "SELECT pg_get_serial_sequence('t', 'id')");
   B("lock-or-maintenance", "PREPARE TRANSACTION 'x'", "VACUUM FULL users", "VACUUM (FULL) users", "VACUUM (FULL true, VERBOSE) users", "VACUUM FULL", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "LOCK users", "CLUSTER", "CLUSTER users USING users_pkey", "REINDEX DATABASE d", "REINDEX TABLE users", "CHECKPOINT");
   for (const q of ["VACUUM FULL users", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "CLUSTER", "REINDEX DATABASE d"]) ok(analyzeSql(q).mutating === true, `${q} reads as mutating`);
   for (const q of ["SELECT * FROM t WHERE id = 1 FOR UPDATE", "SELECT * FROM t FOR SHARE", "SELECT * FROM t FOR NO KEY UPDATE SKIP LOCKED"]) {

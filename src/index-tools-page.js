@@ -146,7 +146,7 @@ function row(t) {
   </td>
   <td class="ix-seller">${sellerCell}<br><span class="ix-meth">${esc(t.method)} ${esc(t.route)}</span></td>
   <td class="ix-meth">${esc(t.category)}${nets ? ` \u00b7 ${nets} chain${nets === 1 ? "" : "s"}` : ""}</td>
-  <td class="ix-price">${esc(fmtPrice(t.priceUsd))}${t.pricing === "per-request" ? `<br><span class="ix-meth" title="The seller quotes each request; this is the latest live quote.">quoted per request</span>` : ""}</td>
+  <td class="ix-price">${esc(fmtPrice(t.priceUsd))}${t.pricing === "per-request" ? `<br><span class="ix-meth" title="The seller quotes each request; this is the latest live quote.">quoted per request${t.declaredPriceRangeUsd?.max > 0 ? `, up to ${esc(fmtPrice(t.declaredPriceRangeUsd.max))}` : ""}</span>` : t.declaredPriceRangeUsd?.max > 0 ? `<br><span class="ix-meth" title="The seller's own OpenAPI says the price depends on the request.">up to ${esc(fmtPrice(t.declaredPriceRangeUsd.max))}, by request</span>` : ""}</td>
 </tr>`;
 }
 

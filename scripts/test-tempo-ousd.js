@@ -49,7 +49,10 @@ const USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
     const { whatIsMppPage } = await import("../src/what-is-mpp.js");
     const { howToPayPage } = await import("../src/how-to-pay.js");
     const surfaces = () => ({ "/llms.txt": llmsTxt("https://agent402.example.test", {}), "/llms-full.txt": llmsFullTxt("https://agent402.example.test", {}), "/what-is-mpp": whatIsMppPage("https://agent402.example.test", {}), "/how-to-pay": howToPayPage("https://agent402.example.test", {}) });
-    await ok(VISA_CLI_MPP_SENTENCE === "Agents using Visa CLI can pay over MPP on Tempo." && visaCliMppSentence() === VISA_CLI_MPP_SENTENCE, "with OUSD listed the Visa CLI sentence is said");
+    delete process.env.VISA_CLI_PAYS;
+    await ok(visaCliMppSentence() === "", "OUSD listed alone does not say the Visa CLI sentence");
+    process.env.VISA_CLI_PAYS = "on";
+    await ok(VISA_CLI_MPP_SENTENCE === "Agents using Visa CLI can pay over MPP on Tempo." && visaCliMppSentence() === VISA_CLI_MPP_SENTENCE, "with OUSD listed and VISA_CLI_PAYS on the Visa CLI sentence is said");
     for (const [path, text] of Object.entries(surfaces())) await ok(text.split(VISA_CLI_MPP_SENTENCE).length === 2, `${path} says it once while OUSD is listed`);
     process.env.TEMPO_CURRENCY = "usdc,pathusd";
     await ok(visaCliMppSentence() === "", "without OUSD it is not said");
@@ -59,6 +62,18 @@ const USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
     await ok(visaCliMppSentence() === "", "with the tempo method off it is not said");
     process.env.TEMPO_API_KEY = "stub";
   }
+  // Production offers pathUSD too: OUSD joins the list last and drops nothing.
+  process.env.TEMPO_CURRENCY = "usdc,pathusd,ousd";
+  await ok(mppOffersFor({ priceUsd: 0.01 }).filter((o) => o.method === "tempo").map((o) => o.description).join("|") === "USDC.e on Tempo|pathUSD on Tempo|OUSD on Tempo", "usdc,pathusd,ousd: all three are offered, OUSD last");
+  // Single charges only: no session is offered in OUSD.
+  const { mppSessionCurrencyLabels } = await import("../src/mpp-sessions.js");
+  await ok(mppSessionCurrencyLabels().join("|") === "USDC.e|pathUSD" && mppSessionCurrencyLabels({ TEMPO_CURRENCY: "ousd" }).join() === "pathUSD" && mppSessionCurrencyLabels({}).join() === "pathUSD", "a session names every listed token except OUSD");
+  // A debt paid in OUSD stays payable after OUSD leaves the offer.
+  const { tempoRefundTokens } = await import("./refund-run.js");
+  const after = tempoRefundTokens([USDC_E]);
+  await ok(after[0] === USDC_E && after.length === 3 && after.includes(OUSD) && tempoRefundTokens([USDC_E.toLowerCase()]).length === 3, "a refund may be sent in any token this server names, offered today or not");
+  const other = "0x20c0000000000000000000000000000000000abc";
+  await ok(!tempoRefundTokens([USDC_E]).includes(other) && tempoRefundTokens([other])[0] === other, "and in no other token, unless the live 402 offers it");
   process.env.TEMPO_CURRENCY = "ousd";
   await ok(tempo.tempoDiscoveryInfo()?.currency === OUSD, "the name resolves where TEMPO_CURRENCY names OUSD alone");
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];

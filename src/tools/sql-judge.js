@@ -90,6 +90,7 @@ const EXTENSION_NAME = /^(?:pg_(?:stat_(?:statements|monitor|kcache|plans)(?:_.*
 // pg_catalog, then on the path), the system's, and the two an extension is created in unless
 // told otherwise. There a pg_ name is read only when it is listed as PostgreSQL's own.
 const LISTED_SCHEMA = /^(?:pg_catalog|pg_toast|information_schema|public|extensions)$/;
+const unknownPg = (name, known) => /^pg_/.test(name) && !known.test(name);
 const isListed = (schema) => !schema || LISTED_SCHEMA.test(schema);
 
 // Settings that name the server's commands, files, libraries and connections. (A name with a dot is an application's own.)
@@ -261,6 +262,9 @@ function judgeTree(root) {
       case "RangeVar": case "relation":
         if (isListed(n.schemaname) && (SERVER_RELATION.test(n.relname) || (/^pg_/.test(n.relname) && !OWN_PG_RELATION.test(n.relname)))) ids.add("server-access");
         if (EXTENSION_NAME.test(n.relname) || n.schemaname === "cron") ids.add("server-access");
+        // An extension is created in whatever schema its owner names, and its view of other
+        // sessions there reads like a table of the caller's: a warning, so never a pass.
+        else if (!isListed(n.schemaname) && unknownPg(n.relname, OWN_PG_RELATION)) ids.add("unknown-pg-name");
         break;
       case "VacuumStmt": // FULL rewrites each table under a lock no other session passes
         if (optionOn(n.options, "full")) ids.add("lock-or-maintenance");
@@ -304,6 +308,7 @@ function judgeTree(root) {
         const own = !isListed(n.funcname.at(-2)?.String.sval);
         if ((own ? SYSTEM_FUNCTION.test(name) || EXTENSION_NAME.test(name) : isSystemCall(name)) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
         const schema = n.funcname.at(-2)?.String.sval;
+        if (own && !ids.has("server-access") && unknownPg(name, OWN_PG_FUNCTION)) ids.add("unknown-pg-name");
         if (EXTENSION_SCHEMA.test(schema ?? "") || EXTENSION_FUNCTION.test(name) || (!own && HTTP_FUNCTION.test(name))) ids.add("extension-function");
         if (name === "current_setting") {
           const setting = n.args?.[0]?.NamedArgExpr ? undefined : plain(n.args?.[0]);
@@ -406,7 +411,7 @@ function parseAll(text) {
  *
  * @param {string} sql              exactly the text the caller will execute
  * @param {object} [opts]
- * @param {string[]} [opts.allow]   risk ids downgraded from block to warn
+ * @param {string[]} [opts.allow]   risk ids downgraded from block to warn; unknown-pg-name is cleared
  * @param {boolean} [opts.allowMultiStatement]
  * @returns {{ sha256, statementCount, statements, risks, verdict, blocked, policy }}
  */
@@ -434,6 +439,9 @@ export function analyzeSql(sql, opts = {}) {
   const collected = [];
   const push = (id, statementIndex, always = false) => {
     const meta = RISK_CATALOGUE[id];
+    // The caller says the pg_ name is its own object: nothing is left to warn
+    // about, and the certificate's policy records what was allowed.
+    if (id === "unknown-pg-name" && allow.has(id)) return;
     const severity = meta.severity === "block" && allow.has(id) && !always ? "warn" : meta.severity;
     collected.push({ id, severity, why: meta.why, ...(statementIndex == null ? {} : { statement: statementIndex }) });
   };
