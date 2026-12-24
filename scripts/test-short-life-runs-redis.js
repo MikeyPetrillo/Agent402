@@ -52,6 +52,13 @@ const turn = () => new Promise((r) => setTimeout(r, 5));
     ok(await A.inFlight("w") === 0 && A._size() === 0, `...and it empties as before (a store that ${k})`);
   }
   console.warn = warn;
+  // What this process counts itself decides at once, with no wait for the store; less than that waits for it.
+  const never = () => new Promise(() => {}), quiet = { windowAdd: never, windowRead: never, windowReadMany: never, windowRemove: never };
+  const Q = createShortLifeRuns({ limits: quiet, on: true }), cuts = createCutRuns({ limits: quiet });
+  const held = Array.from({ length: CUT_RUNS_MAX + 1 }, () => Q.hold("w", 10)), next = held[CUT_RUNS_MAX];
+  const soon = (p) => Promise.race([p, turn().then(() => "waiting")]);
+  ok(next.own === CUT_RUNS_MAX * 10 && await soon(cuts.due("w", 10, next.before, { own: next.own })) === true && await soon(cuts.due("w", 10, Q.inFlight("w"), { own: Q.ownInFlight("w") })) === true, "enough runs on this process settle the next first without a read of the store");
+  ok(await soon(cuts.due("w", 10, held[1].before, { own: held[1].own })) === "waiting" && await soon(cuts.due("w", 10, next.before, { own: next.own, alone: false })) === "waiting", "...fewer runs, or a wallet that has paid here, are decided on every process's figure");
   // An add that lands after the run ended is taken out too.
   const limits = createMemoryLimits(), slow = { ...limits, windowAdd: async (...a) => { await turn(); return limits.windowAdd(...a); } };
   const S = createShortLifeRuns({ limits: slow, on: true });

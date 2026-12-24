@@ -27,14 +27,15 @@ export function createShortLifeRuns({ limits = shared, on = sharedLimitsEnabled(
   const larger = (mine, p, less = 0) => p.then((r) => (r?.ok === true ? Math.max(mine, r.sum - less) : mine));
   return {
     /** A run of `price` starts: `before`, what the wallet's other runs in
-     *  flight come to (a number, or a promise of one that never rejects), and
-     *  `release`, called once when its response ends. */
+     *  flight come to (a number, or a promise of one that never rejects),
+     *  `own`, this process's part of it, and `release`, called once when its response ends. */
     hold(key, price) {
       const mine = own.get(key) || 0, member = `${self}:${++seq}`;
       own.set(key, mine + price);
       const added = on ? sharedWrite(SHORT_LIFE_NAME, limits.windowAdd(SHORT_LIFE_NAME, key, { windowMs, member, weight: price })) : null;
       let held = true;
       return {
+        own: mine,
         before: added ? larger(mine, added, price) : mine,
         release() {
           if (!held) return;
@@ -51,6 +52,8 @@ export function createShortLifeRuns({ limits = shared, on = sharedLimitsEnabled(
       const mine = own.get(key) || 0;
       return on ? larger(mine, sharedWrite(SHORT_LIFE_NAME, limits.windowRead(SHORT_LIFE_NAME, key, { windowMs }))) : mine;
     },
+    /** The same on this process alone, read at once. */
+    ownInFlight: (key) => own.get(key) || 0,
     /** Test seam: wallets counted on this process. */
     _size: () => own.size,
   };

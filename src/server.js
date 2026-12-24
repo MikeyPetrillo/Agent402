@@ -14304,13 +14304,14 @@ function cutRunBuyerOf(req, def) {
 // may take. A payment signed for LONG_LIFE_MS outlives a run, and is served
 // whatever its wallet's cut runs.
 const shortLifeRuns = createShortLifeRuns();
-/** What the wallet's other runs in flight put at risk, read when asked; a run
- *  whose own payment is short-lived is counted from here to its response's end. */
+/** What the wallet's other runs in flight put at risk, read when asked: `own`
+ *  on this process, `all` on every one (which may take a read). A run whose
+ *  own payment is short-lived is counted from here to its response's end. */
 function shortLifeAtRisk(req, res, { key, price }) {
-  if ((paymentSettleableUntil(req) ?? Infinity) - Date.now() >= LONG_LIFE_MS) return () => shortLifeRuns.inFlight(key);
+  if ((paymentSettleableUntil(req) ?? Infinity) - Date.now() >= LONG_LIFE_MS) return { own: () => shortLifeRuns.ownInFlight(key), all: () => shortLifeRuns.inFlight(key) };
   const run = shortLifeRuns.hold(key, price);
   if (!onResponseEnd(req, res, run.release)) run.release();
-  return () => run.before;
+  return { own: () => run.own, all: () => run.before };
 }
 /** Note how a paid run ended: cut by its payment's life, paid after its work,
  *  or failed after it was paid for. */
@@ -14359,7 +14360,7 @@ async function settleFirstPlanFor(req, res, def) {
     // that has paid here is not charged first for its runs still going alone:
     // while a model fails, that would charge it for run after run it never gets.
     const canWait = kind !== "exact" && (paymentSettleableUntil(req) ?? Infinity) - Date.now() >= LONG_LIFE_MS;
-    if (!due && !canWait && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, kind === "exact" ? atRisk() : 0, { alone: !hasPaidRecord(cut.payer) })) due = { reason: "cut-runs" }; } catch { due = null; } }
+    if (!due && !canWait && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, kind === "exact" ? atRisk.all() : 0, { alone: !hasPaidRecord(cut.payer), own: kind === "exact" ? atRisk.own() : 0 })) due = { reason: "cut-runs" }; } catch { due = null; } }
   }
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;
