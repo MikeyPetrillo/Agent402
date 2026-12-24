@@ -18,6 +18,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, mkdirSync, copyFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reviewsComment } from "./lib/reviews-block-fixture.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -56,6 +57,7 @@ if (a[0] === "api" && a[1].endsWith("/rules/branches/main")) out("CodeQL");
 if (a[0] === "api" && a[1].endsWith("/git/ref/heads/${DEV}")) out(process.env.STUB_CI_HEAD || "");
 if (a[0] === "api" && a[1].endsWith("/git/ref/heads/main")) out(process.env.STUB_MAIN_HEAD || "");
 if (a[0] === "api" && /\\/pulls\\/\\d+\\/reviews\\?per_page=100$/.test(a[1])) out("[]");
+if (a[0] === "api" && /\\/issues\\/\\d+\\/comments\\?per_page=100$/.test(a[1])) out(${JSON.stringify(JSON.stringify([reviewsComment(SHA)]))});
 process.stderr.write("stub gh: unexpected " + j + "\\n"); process.exit(2);
 `;
 const GIT = `#!/bin/sh
@@ -77,7 +79,7 @@ function mog({ how = "path", env = {}, args = ["77", "--no-snare"] } = {}) {
   copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
   if (how !== "nolib") {
     mkdirSync(join(cwd, "scripts", "lib"));
-    for (const lib of ["snare-verdict.js", "outside-review-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
+    for (const lib of ["snare-verdict.js", "required-reviews.js", "outside-review-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
   }
   writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
   writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");

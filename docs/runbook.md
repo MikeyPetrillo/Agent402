@@ -13,8 +13,8 @@ live in `.claude/rules/`.
 2. Push and open a draft pull request. Every push to the development branch runs every test lane
    in `.github/workflows/deploy.yml`; read the push-event run, not the pull-request-event run.
 3. Merge only with `scripts/merge-on-green.sh <pr>`: it requires a push-event run with every
-   required check green on the tested commit, waits for the security review summary of that
-   commit, and merges pinned to that commit.
+   required check green on the tested commit, a clean Snare block and the other five reviews
+   recorded for that commit (`scripts/lib/required-reviews.js`), and merges pinned to it.
 4. A merge to `main` tests and deploys. A run on `main` is never canceled by a newer push; a
    second merge's run waits for the first.
 5. Verify the release: `GET /health` reports the new build in `meta.build`, and

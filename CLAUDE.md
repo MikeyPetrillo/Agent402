@@ -487,13 +487,20 @@ registered no token opens a browser session (header automation unchanged); enrol
   draft PR, let CI run, merge with `scripts/merge-on-green.sh <pr>` (push-event run, every
   required check green, pinned to the tested SHA, and a clean Snare counts block for that
   SHA posted as a PR comment by the owner, a member or a collaborator, never the findings; `--no-snare` overrides).
-  Snare is the review gate. It refuses on changes requested in any review of that SHA, by
+  It also needs the batch gate's other five reviews (Devil, money and security, copy rules, performance
+  and operations, merge integrity) recorded for that SHA in one block, each SHIP with 0 to fix
+  (`scripts/lib/required-reviews.js`); no flag skips them on its own: `--no-reviews`, the owner's override for a PR the
+  batch gate does not cover, is refused unless `MERGE_NO_REVIEWS_PR` names that PR for the run, and never beside
+  `--no-snare`; it sets aside only a PR with no reviews block, and one that is posted is read and refuses unless it
+  passes for that SHA. It refuses on changes requested in any review of that SHA, by
   anyone (no flag skips it), and on an unknown flag. An outside review runs only on request:
   `--outside-review` waits up to `OUTSIDE_REVIEW_WAIT_SECONDS` (default 1800) for the outside
   reviewer's pinned summary of that SHA (its login and markers are `OUTSIDE_REVIEW_*` settings,
   never named in the repo) and refuses on a Critical or High finding, any item its summary lists
   under "To fix before merging" whatever its severity, a summary in neither known form
-  (`scripts/lib/outside-review-summary.js`), or no current summary.
+  (`scripts/lib/outside-review-summary.js`), or no current summary. It is asked for at most once for a
+  release and is not one of the required reviews: the head that carries its fixes is re-checked by Snare
+  and merged without the flag.
 - A merge to `main` is not a package release: check `npm view <pkg> version` against the local
   `package.json`.
 - `[publish]` runs npm (the `publish` job, before the deploy) and then the MCP Registry
