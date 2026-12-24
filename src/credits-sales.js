@@ -3,7 +3,7 @@ import { legalSwitchDate, legalSwitchDay, legalSwitchMoment } from "./legal-swit
 import { formInboxDataServed, FORM_INBOX_TERMS_DATE } from "./form-inbox-switch.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { windDownOn } from "./wind-down.js";
-import { sanctionedCountries } from "./sanctioned-regions.js";
+import { sanctionedCountries, PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
 import { MALFORMED_KEY_MESSAGE } from "./credits-key-intake.js";
 import { stateDbEnabled } from "./state-db.js";
 
@@ -50,12 +50,14 @@ export const creditsHoldersServed = () => creditsSalesSwitch() && creditsGuardsR
 export const creditsPersonalUsOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PERSONAL_US || "").trim() === "on";
 // PERSONAL USE EVERYWHERE. Off unless CREDITS_PERSONAL_ALL=on as well, and then
 // only while personal use is sold in the US: personal use is offered to every
-// buyer outside the regions under comprehensive US sanctions
-// (src/sanctioned-regions.js), and the checkout has Stripe Tax compute the
+// buyer outside the regions the region block refuses
+// (src/sanctioned-regions.js: by default the ones under comprehensive US
+// sanctions, plus any country an operator added), and the checkout has Stripe Tax compute the
 // sales tax, VAT or GST inside the price (src/credits.js). Off, everything is
 // the US-only build's.
 export const creditsPersonalAllOn = () => creditsPersonalUsOn() && String(process.env.CREDITS_PERSONAL_ALL || "").trim() === "on";
-/** A country under comprehensive US sanctions (the region block's own set). */
+/** A country the region block refuses (its own set: by default the countries
+ *  under comprehensive US sanctions, plus any an operator added). */
 export const sanctionedCountry = (country) => typeof country === "string" && sanctionedCountries().has(country.toUpperCase());
 // PROMOTION CODES. Off unless CREDITS_PROMO_CODES=on, and then only while
 // credits are on sale: a pack or top-up checkout lets the buyer enter a code
@@ -154,18 +156,27 @@ export const PERSONAL_ALL_NOTE = "Personal use: you must be 18 or older. The sal
 export const personalUseNote = () => (creditsPersonalAllOn() ? PERSONAL_ALL_NOTE : PERSONAL_USE_NOTE);
 export const PERSONAL_US_ONLY = "Personal-use credits are sold only to buyers in the US: billed in the US, a checkout started from the US and, when a card pays, a card issued in the US.";
 export const PERSONAL_REGION_REFUSED = "Credits are not sold in a region under comprehensive US sanctions.";
+// What a buyer in a refused country is told when the operator's country set
+// holds a country outside the sanctions programs (SANCTIONS_GEO_COUNTRIES):
+// that buyer's country is under no program this code names, so no sentence
+// says it is.
+export const REGION_NOT_SERVED = "Credits are not sold in your region.";
+/** Is every refused country a program country (the default set is)? */
+export const refusedSetIsProgramOnly = (env = process.env) => [...sanctionedCountries(env)].every((c) => PROGRAM_COUNTRIES.has(c));
+/** The refusal sentence for a credits purchase from a refused country. */
+export const regionRefusedText = (env = process.env) => (refusedSetIsProgramOnly(env) ? PERSONAL_REGION_REFUSED : REGION_NOT_SERVED);
 /** The /terms sentences, shown only while personal use is sold. */
 export const personalUseTerms = () => {
   if (!creditsPersonalUsOn()) return "";
   const who = creditsPersonalAllOn()
-    ? `Credits for personal use are sold to buyers who are 18 or older, outside the regions under comprehensive U.S. sanctions (see <a href="#acceptable-use">Acceptable use</a>); the sales tax, VAT or GST Stripe calculates where we are registered is included in the price and shown at checkout.`
+    ? `Credits for personal use are sold to buyers who are 18 or older, outside the regions ${refusedSetIsProgramOnly() ? "under comprehensive U.S. sanctions" : "we do not serve"} (see <a href="#acceptable-use">Acceptable use</a>); the sales tax, VAT or GST Stripe calculates where we are registered is included in the price and shown at checkout.`
     : "Credits for personal use are sold to buyers in the United States who are 18 or older. A personal-use purchase billed to an address outside the United States, started from outside the United States, or paid with a card issued elsewhere, is refunded in full and issues no credits.";
   return ` <span id="credits-personal">${who} For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the payment method that paid, and after that on the same <a href="#refunds">refund terms</a>. AI answers can be wrong. Check important ones.</span>`;
 };
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-19";
+export const TERMS_VERSION = "2026-12-23";
 
 // Hard ceilings in code: credits stay a small, closed-loop balance spent only
 // on our own services whatever the settings say. A setting may lower either

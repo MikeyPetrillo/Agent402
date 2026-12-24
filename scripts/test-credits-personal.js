@@ -386,19 +386,77 @@ personal(true);
   ok(!(await cr.refusalsToRefund()).some((x) => ["cs_all_kp", "cs_biz_cu"].includes(String(x?.sessionId || x))), "...and neither held payment is listed as a refund owed");
   const AIRB = await cr.claim(paid("cs_biz_ir", { country: "IR", card: "crypto", address: { country: "IR" } }));
   ok(AIRB.status === "not_completed" && AIRB.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_ir"), `a business purchase billed in Iran is refused and returned (${AIRB.status})`);
-  const ASY = await cr.claim(paid("cs_biz_sy", { country: "SY", card: "crypto", address: { country: "SY" } }));
-  ok(ASY.status === "not_completed" && ASY.refunded === true, `a purchase billed in a listed country under no program is refused and returned (${ASY.status})`);
+  // Syria is not in the default refused set: a purchase billed there is treated like any other country's.
+  const ASYD = await cr.claim(paid("cs_biz_sy_default", { country: "SY", card: "crypto", address: { country: "SY" } }));
+  const ADE = await cr.claim(paid("cs_biz_de_like", { country: "DE", card: "crypto", address: { country: "DE" } }));
+  ok(ASYD.status === ADE.status && ASYD.reason === ADE.reason && ASYD.status === "minted", `by default a business purchase billed in Syria is treated as one billed in Germany is (${ASYD.status} ${ASYD.reason || ""}; ${ADE.status} ${ADE.reason || ""})`);
+  // Countries an operator added (the list replaces the default). Syria is
+  // blocked by choice: refused and returned, no report. Another added country
+  // (VE) is on no choice list: refused, returned and recorded as Iran's is,
+  // until SANCTIONS_GEO_CHOICE_COUNTRIES names it. Neither buyer is told the
+  // country is under sanctions.
+  const geoBefore = process.env.SANCTIONS_GEO_COUNTRIES, choiceBefore = process.env.SANCTIONS_GEO_CHOICE_COUNTRIES;
+  process.env.SANCTIONS_GEO_COUNTRIES = "CU,IR,KP,SY,VE";
+  delete process.env.SANCTIONS_GEO_CHOICE_COUNTRIES;
+  let ASY, AVE, AVE2, AIR3;
+  try {
+    ASY = await cr.claim(paid("cs_biz_sy", { country: "SY", card: "crypto", address: { country: "SY" } }));
+    AVE = await cr.claim(paid("cs_biz_ve", { country: "VE", card: "crypto", address: { country: "VE" } }));
+    AIR3 = await cr.claim(at("cs_all_ir3", { country: "IR", card: "crypto", where: "DE" }));
+    process.env.SANCTIONS_GEO_CHOICE_COUNTRIES = "VE";
+    AVE2 = await cr.claim(paid("cs_biz_ve2", { country: "VE", card: "crypto", address: { country: "VE" } }));
+  } finally {
+    if (geoBefore === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = geoBefore;
+    if (choiceBefore === undefined) delete process.env.SANCTIONS_GEO_CHOICE_COUNTRIES; else process.env.SANCTIONS_GEO_CHOICE_COUNTRIES = choiceBefore;
+  }
+  ok(ASY.status === "not_completed" && ASY.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_sy"), `a purchase billed in a country the operator added by choice is refused and returned (${ASY.status})`);
+  ok(AVE.status === "not_completed" && AVE.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_ve"), `a purchase billed in an added country on no choice list is refused and returned (${AVE.status})`);
+  ok(AVE2.status === "not_completed" && AVE2.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_ve2"), `...and the same once SANCTIONS_GEO_CHOICE_COUNTRIES names it (${AVE2.status})`);
+  ok([ASY, AVE, AVE2, AIR3].every((a) => a.error === "Credits are not sold in your region." && !/sanction/i.test(a.error)) && AIR3.reason === "personal_region", "with a country outside the programs on the list, no refused buyer is told its region is under sanctions");
   ok((await cr.claim("cs_all_ir")).reason === "personal_region" && (await cr.claim("cs_all_kp")).refunded === false, "...and a second claim answers the same");
   const AUS = await cr.claim(paid("cs_biz_us", { country: "US", card: "US" }));
   ok(AUS.status === "minted", "control: a US business purchase issues its key");
   await new Promise((r) => setImmediate(r));
   const regionEvents = sanctionsEvents.filter((e) => e.kind === "region-checkout");
   const blockedEvents = sanctionsEvents.filter((e) => e.kind === "blocked-payment");
-  ok(regionEvents.map((e) => e.country).join() === "IR,IR" && regionEvents.every((e) => !e.address && /cs_all_ir|cs_biz_ir/.test(e.detail) && e.paymentRef), `Iran: each refusal is recorded once as a rejected transaction (${JSON.stringify(regionEvents.map((e) => e.country))})`);
+  ok(regionEvents.map((e) => e.country).join() === "IR,IR,VE,IR" && regionEvents.every((e) => !e.address && /cs_all_ir|cs_biz_ir|cs_biz_ve,|cs_all_ir3/.test(e.detail) && e.paymentRef), `Iran, and an added country on no choice list: each refusal is recorded once as a rejected transaction (${JSON.stringify(regionEvents.map((e) => e.country))})`);
+  ok(regionEvents.filter((e) => e.country === "VE").length === 1 && /cs_biz_ve,/.test(regionEvents.find((e) => e.country === "VE").detail), "the added country's refusal is recorded once, and not again once it is named a choice");
   ok(blockedEvents.map((e) => e.country).join() === "KP,CU" && blockedEvents.every((e) => e.amountUsd === CENTS / 100 && e.paymentRef && !e.address), `North Korea and Cuba: each held payment is recorded once as blocked property (${JSON.stringify(blockedEvents.map((e) => e.country))})`);
-  ok(!sanctionsEvents.some((e) => e.country === "SY" || e.country === "US"), "a country under no program and the US control record no sanctions event");
+  ok(!sanctionsEvents.some((e) => e.country === "SY" || e.country === "US" || e.country === "DE"), "a country blocked by choice, a served country and the US control record no sanctions event");
   const { sanctionedRegionTreatment } = await import("../src/credits.js");
-  ok(["CU", "KP", "IR", "SY", "cu"].map(sanctionedRegionTreatment).join() === "blocked,blocked,rejected,refused,blocked", "the treatment by program: Cuba and North Korea blocked, Iran rejected, a non-program country refused");
+  ok(["CU", "KP", "IR", "SY", "cu", "ir", "sy", "RU", "VE"].map((c) => sanctionedRegionTreatment(c)).join() === "blocked,blocked,rejected,refused,blocked,rejected,refused,rejected,rejected", "the treatment by program: Cuba and North Korea blocked, Iran rejected, Syria (a choice) refused, any other added country rejected and so recorded");
+  ok(sanctionedRegionTreatment("RU", { SANCTIONS_GEO_CHOICE_COUNTRIES: "RU" }) === "refused" && sanctionedRegionTreatment("RU", {}) === "rejected" && sanctionedRegionTreatment("CU", { SANCTIONS_GEO_CHOICE_COUNTRIES: "CU,IR" }) === "blocked" && sanctionedRegionTreatment("IR", { SANCTIONS_GEO_CHOICE_COUNTRIES: "CU,IR" }) === "rejected", "SANCTIONS_GEO_CHOICE_COUNTRIES makes an added country refused with no report, and never changes a program country's treatment");
+  ok(["RU", "SY"].map(sanctionedRegionTreatment).join() === "rejected,refused", "CONTROL: the treatment used as a bare map callback reads the process settings");
+  {
+    const cs = await import("../src/credits-sales.js");
+    ok(cs.regionRefusedText({}) === cs.PERSONAL_REGION_REFUSED && cs.regionRefusedText({ SANCTIONS_GEO_COUNTRIES: "IR,CU" }) === cs.PERSONAL_REGION_REFUSED && /comprehensive US sanctions/.test(cs.PERSONAL_REGION_REFUSED), "CONTROL: with only program countries refused, the refusal sentence is the sanctions one");
+    ok(cs.regionRefusedText({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }) === cs.REGION_NOT_SERVED && cs.regionRefusedText({ SANCTIONS_GEO_COUNTRIES: "VE" }) === cs.REGION_NOT_SERVED && cs.REGION_NOT_SERVED === "Credits are not sold in your region.", "with a country outside the programs refused, the refusal sentence names no sanctions");
+    const termsDefault = cs.personalUseTerms();
+    const before = process.env.SANCTIONS_GEO_COUNTRIES;
+    process.env.SANCTIONS_GEO_COUNTRIES = "CU,IR,KP,SY";
+    let termsAdded;
+    try { termsAdded = cs.personalUseTerms(); } finally { if (before === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = before; }
+    ok(/outside the regions under comprehensive U\.S\. sanctions \(see /.test(termsDefault) && /outside the regions we do not serve \(see /.test(termsAdded) && !/comprehensive/.test(termsAdded) && termsAdded.replace("we do not serve", "under comprehensive U.S. sanctions") === termsDefault, "the personal-use terms sentence follows the refused set, and is unchanged by default");
+    // A HELD payment keeps the sanctions sentence under any country set. The
+    // stored outcome "blocked" exists only for a blocking program (Cuba,
+    // North Korea); that payment is not refunded and no email is sent, so
+    // this answer is the only word its buyer gets.
+    process.env.SANCTIONS_GEO_COUNTRIES = "CU,IR,KP,SY";
+    const refundsBeforeHeld = refunds.length, mailsBeforeHeld = mails.length;
+    let HCU, HCU2, HKP, RIR;
+    try {
+      HCU = await cr.claim(paid("cs_biz_cu_added", { country: "CU", card: "crypto", address: { country: "CU" }, email: "held@example.com" }));
+      HCU2 = await cr.claim("cs_biz_cu_added");
+      HKP = await cr.claim("cs_all_kp");
+      RIR = await cr.claim("cs_all_ir");
+    } finally { if (before === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = before; }
+    await new Promise((r) => setImmediate(r));
+    ok(HCU.status === "not_completed" && HCU.reason === "personal_region" && HCU.refunded === false && !HCU.key && refunds.length === refundsBeforeHeld && mails.length === mailsBeforeHeld, `with a country outside the programs on the list, a purchase billed in Cuba is still held: nothing issued, refunded or mailed (${HCU.status}, ${HCU.refunded})`);
+    ok(HCU.error === cs.PERSONAL_REGION_REFUSED && /comprehensive US sanctions/.test(HCU.error), `...and its answer keeps the sanctions sentence, the only explanation a held payment gets (${HCU.error})`);
+    ok(HCU2.error === cs.PERSONAL_REGION_REFUSED && HCU2.refunded === false && HKP.error === cs.PERSONAL_REGION_REFUSED && HKP.refunded === false, "...as does a second claim, and the claim of a payment held before the list changed");
+    ok(RIR.refunded === true && RIR.error === cs.REGION_NOT_SERVED, "CONTROL: a returned payment's answer still follows the country set (the neutral sentence)");
+    ok((await cr.claim("cs_biz_cu_added")).error === cs.PERSONAL_REGION_REFUSED && (await cr.claim("cs_all_ir")).error === cs.PERSONAL_REGION_REFUSED, "CONTROL: under the default set both read the sanctions sentence, as before");
+  }
   const AB = await cr.claim(paid("cs_all_biz", { country: "DE", card: "DE" }));
   ok(AB.status === "minted", "control: a business purchase billed in Germany issues its key");
   // The location the least collection leaves: a US ZIP with no state.

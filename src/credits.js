@@ -51,7 +51,7 @@ import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { sendEmail } from "./email.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_PURCHASE_TERMS_DATE, creditsPurchaseTermsFloor, creditsPurchaseTermsCoveredAt, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
+import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_PURCHASE_TERMS_DATE, creditsPurchaseTermsFloor, creditsPurchaseTermsCoveredAt, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref, regionRefusedText } from "./credits-sales.js";
 import { REPORT_TAX_CODE } from "./checkout-tax.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
@@ -75,7 +75,7 @@ import { screenAddresses } from "./sanctions-screen.js";
 import { sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent, sanctionsEventPaymentRefs } from "./sanctions-events.js";
-import { NON_PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
+import { blockedByChoice, choiceCountries } from "./sanctioned-regions.js";
 
 // A credits checkout billed in or started from a country under comprehensive
 // US sanctions gets the treatment that country's program requires:
@@ -88,13 +88,17 @@ import { NON_PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
 //     the transaction is prohibited, not blocked: refused, the payment
 //     returned, and a "region-checkout" event for the rejected-transaction
 //     report (31 CFR 501.604);
-//   - a listed country under no program today (NON_PROGRAM_COUNTRIES,
-//     src/sanctioned-regions.js): refused and returned, no report.
+//   - a country the operator refuses by choice (blockedByChoice,
+//     src/sanctioned-regions.js: Syria, whose program ended, and any country
+//     named in SANCTIONS_GEO_CHOICE_COUNTRIES): refused and returned, no report;
+//   - any other country an operator added to the refused set
+//     (SANCTIONS_GEO_COUNTRIES): this code cannot know why it was added, so it
+//     keeps the record: refused, returned and recorded as Iran's is.
 export const BLOCKING_PROGRAM_COUNTRIES = Object.freeze(new Set(["CU", "KP"]));
-/** "blocked", "rejected" or "refused": the treatment for a sanctioned country's checkout. */
-export const sanctionedRegionTreatment = (country) => {
+/** "blocked", "rejected" or "refused": the treatment for a refused country's checkout. */
+export const sanctionedRegionTreatment = (country, env = process.env) => {
   const c = String(country || "").toUpperCase();
-  return BLOCKING_PROGRAM_COUNTRIES.has(c) ? "blocked" : NON_PROGRAM_COUNTRIES.has(c) ? "refused" : "rejected";
+  return BLOCKING_PROGRAM_COUNTRIES.has(c) ? "blocked" : blockedByChoice(c, null, choiceCountries(env && typeof env === "object" ? env : process.env)) ? "refused" : "rejected";
 };
 import { paymentProcessing } from "./checkout-processing.js";
 import { STARTER_NO_CASH_SENTENCE, starterOutText } from "./credits-starter.js";
@@ -1160,8 +1164,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const topupRefusedAnswer = (refunded) => ({ status: "topup_refused", refunded });
   const reviewAnswer = (refunded) => ({ status: "not_completed", refunded, error: PURCHASE_REFUSED });
   const personalAnswer = (refunded) => ({ status: "not_completed", reason: "personal_us_only", refunded, error: PERSONAL_US_ONLY });
-  const regionAnswer = (refunded) => ({ status: "not_completed", reason: "personal_region", refunded, error: PERSONAL_REGION_REFUSED });
-  const refusedAnswer = (v) => (String(v).startsWith(REFUSAL_KINDS.personalRegion) ? regionAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.personal) ? personalAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.review) ? reviewAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.taxId) ? taxIdAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.refunded) ? refundedAnswer() : String(v).startsWith(REFUSAL_KINDS.cap) ? capAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.topup) ? topupRefusedAnswer(refusalRefunded(v)) : overLimitAnswer(refusalRefunded(v)));
+  // `held`: the stored outcome "blocked", which a region refusal carries only
+  // for a blocking program (BLOCKING_PROGRAM_COUNTRIES; refuseSanctionedRegion
+  // below). That payment is held and never refunded, and this answer is the
+  // only word its buyer gets (no email is sent on that path), so it keeps the
+  // sanctions sentence whatever else the operator's country set holds.
+  const regionAnswer = (refunded, held = false) => ({ status: "not_completed", reason: "personal_region", refunded, error: held ? PERSONAL_REGION_REFUSED : regionRefusedText() });
+  const refusedAnswer = (v) => (String(v).startsWith(REFUSAL_KINDS.personalRegion) ? regionAnswer(refusalRefunded(v), refusalOutcome(v) === "blocked") : String(v).startsWith(REFUSAL_KINDS.personal) ? personalAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.review) ? reviewAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.taxId) ? taxIdAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.refunded) ? refundedAnswer() : String(v).startsWith(REFUSAL_KINDS.cap) ? capAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.topup) ? topupRefusedAnswer(refusalRefunded(v)) : overLimitAnswer(refusalRefunded(v)));
   // Who bought: lowercased email and the card's fingerprint, whichever the
   // session carries, and how much of the payment Stripe has refunded already
   // (cents). A read that fails leaves a field null; the other still matches.
@@ -1410,14 +1419,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.personalRegion, "sanctioned_region", (refunded) => {
       if (treatment === "rejected" && !nothingPaid) void recordOrSay(event("region-checkout", `refused and ${refunded ? "returned" : "to be returned"}`));
       if (!email) return;
-      const text = `${PERSONAL_REGION_REFUSED} No credits were issued for your purchase and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
+      const text = `${regionRefusedText()} No credits were issued for your purchase and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
       sendEmail({ to: email, subject: "Your Agent402 credits purchase was not completed", text: `${text}\n\nAgent402`, html: `<p>${text}</p>` }).catch(() => {});
     }, { nothingPaid });
   }
   async function refusePersonal(sessionId, paymentIntent, email, opts = {}, region = false) {
     return refuseAndRefund(sessionId, paymentIntent, region ? REFUSAL_KINDS.personalRegion : REFUSAL_KINDS.personal, region ? "personal_region" : "personal_us_only", (refunded) => {
       if (!email) return;
-      const text = `${region ? PERSONAL_REGION_REFUSED : PERSONAL_US_ONLY} No credits were issued for your purchase and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
+      const text = `${region ? regionRefusedText() : PERSONAL_US_ONLY} No credits were issued for your purchase and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
       sendEmail({ to: email, subject: "Your Agent402 credits purchase was not completed", text: `${text}\n\nAgent402`, html: `<p>${text}</p>` }).catch(() => {});
     }, opts);
   }
@@ -1993,7 +2002,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // Checked before any payment: a starter balance is promotional credit and never takes money.
     if (isStarterRec(rec)) throw bad(`A starter balance cannot be topped up. Buy credits as a new balance on this page. ${STARTER_NO_CASH_SENTENCE}`);
     const personal = buyerUseOf(rec) === "personal";
-    if (personal && !personalUseOffered(country)) throw bad(creditsPersonalAllOn() ? `${PERSONAL_REGION_REFUSED} What this balance holds keeps working.` : creditsPersonalUsOn() ? "This balance is for personal use, which is sold only to buyers in the US, so it cannot be topped up from here. What it holds keeps working." : "Personal-use credits are not on sale, so this balance cannot be topped up. What it holds keeps working.");
+    if (personal && !personalUseOffered(country)) throw bad(creditsPersonalAllOn() ? `${regionRefusedText()} What this balance holds keeps working.` : creditsPersonalUsOn() ? "This balance is for personal use, which is sold only to buyers in the US, so it cannot be topped up from here. What it holds keeps working." : "Personal-use credits are not on sale, so this balance cannot be topped up. What it holds keeps working.");
     const capCents = creditsBalanceMaxCents();
     const usedCents = Math.ceil(((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) + pendingMicroOf(rec)) / 10_000);
     const roomCents = Math.max(0, capCents - usedCents);

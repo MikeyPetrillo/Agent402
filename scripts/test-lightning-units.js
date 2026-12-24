@@ -333,7 +333,8 @@ const L = await import("../src/lightning-rail.js");
   const E = await import("../src/sanctions-events.js");
   const recorded = [];
   const holds = [];
-  const mwRec = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_BLOCK: "on" }, trustedOf: () => true, log: () => {}, lightningHold: (a) => { holds.push(a.paymentHash); return rail.holdProof(a); },
+  // The operator's list here re-adds a country by choice (SY) beside the defaults.
+  const mwRec = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_BLOCK: "on", SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }, trustedOf: () => true, log: () => {}, lightningHold: (a) => { holds.push(a.paymentHash); return rail.holdProof(a); },
     // server.js's mapping of an aggregate onto the events store.
     record: async ({ req, country, region, lightning = false, aggregate = false, kind = null, reason = null }) => { const row = aggregate ? await E.recordSanctionsAggregate({ kind, reason, rail: lightning ? "lightning" : "x402", route: `${req.method} ${req.path}`, country, region }) : null; recorded.push({ kind, reason, lightning, aggregate, row }); } });
   const callRec = (headers) => new Promise((resolve) => {
@@ -357,9 +358,21 @@ const L = await import("../src/lightning-rail.js");
   const o3 = await mint();
   const pre3 = wallet.__markPaid(o3.id);
   const before = recorded.length;
-  const sy = await callRec({ "cf-ipcountry": "SY", authorization: `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "lightning" }, payload: { preimage: pre3 } })).toString("base64url")}` });
+  const auth3 = `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "lightning" }, payload: { preimage: pre3 } })).toString("base64url")}`;
+  // With the default country set Syria is served: the proof goes on to its gate, nothing held or recorded.
+  {
+    const holdsBefore = holds.length;
+    const mwDefault = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_BLOCK: "on" }, trustedOf: () => true, log: () => {}, lightningHold: (a) => { holds.push(a.paymentHash); return rail.holdProof(a); }, record: async () => { recorded.push({ kind: "default-set" }); } });
+    const served = await new Promise((resolve) => {
+      const res = { statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, setHeader(k, v) { this.headers[k] = v; }, json(b) { resolve({ status: this.statusCode, body: b }); } };
+      mwDefault({ path: "/api/tool", method: "GET", headers: { "cf-ipcountry": "SY", authorization: auth3 }, ip: "203.0.113.10" }, res, () => resolve({ status: "next" }));
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    ok(served.status === "next" && holds.length === holdsBefore && recorded.length === before, "by default a Lightning proof from Syria is served: no hold, no record");
+  }
+  const sy = await callRec({ "cf-ipcountry": "SY", authorization: auth3 });
   await new Promise((r) => setTimeout(r, 50));
-  ok(sy.status === 451 && sy.body.held === true && recorded.length === before, "a held invoice from a country blocked by choice is held and counted only, never a reportable row");
+  ok(sy.status === 451 && sy.body.held === true && recorded.length === before, "a held invoice from a country the operator blocked by choice is held and counted only, never a reportable row");
   const { serverSource } = await import("./lib/server-source.js");
   const srv = serverSource();
   ok(/if \(aggregate\) return recordSanctionsAggregate\(\{ kind, reason, rail: lightning \? "lightning"/.test(srv), "server.js records the region block's aggregate under rail lightning for a Lightning proof");

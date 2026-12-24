@@ -28,6 +28,7 @@ const dir = mkdtempSync(join(tmpdir(), "sanctions-events-"));
 process.env.SANCTIONS_EVENTS_FILE = join(dir, "events.jsonl");
 delete process.env.SANCTIONS_GEO_BLOCK;
 delete process.env.SANCTIONS_GEO_COUNTRIES;
+delete process.env.SANCTIONS_GEO_CHOICE_COUNTRIES;
 
 const geo = await import("../src/sanctioned-regions.js");
 const { NOT_CHARGED } = await import("../src/not-charged.js");
@@ -41,7 +42,120 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
 // ---- unit: the verdict
 const req = (h, path = "/api/x") => ({ headers: h, path, method: "GET", header: (n) => h[n.toLowerCase()] });
 ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "IR" }), { trusted: true })?.country === "IR", "Iran is blocked when the header is trusted");
-for (const c of ["CU", "KP", "SY"]) ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": c }), { trusted: true })?.country === c, `${c} is blocked`);
+for (const c of ["CU", "KP"]) ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": c }), { trusted: true })?.country === c, `${c} is blocked`);
+// The default set is the three countries the code names a program for, and
+// nothing else: Syria is served like any other country.
+ok(geo.DEFAULT_SANCTIONED_COUNTRIES.join() === "CU,IR,KP" && [...geo.sanctionedCountries({})].join() === "CU,IR,KP" && [...geo.PROGRAM_COUNTRIES].join() === "CU,IR,KP", "the default refused countries are Cuba, Iran and North Korea, each under a named program");
+ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "SY" }), { trusted: true }) === null && geo.sanctionedLocationOf(req({ "cf-ipcountry": "SY", "cf-region-code": "DI", "cf-region": "Damascus" }), { trusted: true }) === null, "Syria is served by default, whatever its region headers say");
+// An operator re-adds a country by naming the whole list (it replaces the default).
+{
+  const readded = geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" });
+  ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "SY" }), { trusted: true, countries: readded })?.country === "SY" && ["CU", "IR", "KP"].every((c) => geo.sanctionedLocationOf(req({ "cf-ipcountry": c }), { trusted: true, countries: readded })?.country === c), "SANCTIONS_GEO_COUNTRIES=CU,IR,KP,SY refuses Syria again beside the defaults");
+  ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "IR" }), { trusted: true, countries: geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: "SY" }) }) === null, "the list replaces the default: a list of one country refuses that country only");
+}
+// Which refusals are the operator's own choice: a whole country on the choice
+// list (Syria, plus SANCTIONS_GEO_CHOICE_COUNTRIES). Any other added country
+// is recorded. A program country, and any refusal that names a region, never is one.
+ok(geo.blockedByChoice("SY") && geo.blockedByChoice("sy") && [...geo.choiceCountries({})].join() === "SY" && geo.BUILT_IN_CHOICE_COUNTRIES.join() === "SY", "Syria is blocked by choice when an operator adds it, and by default nothing else is");
+ok(!geo.blockedByChoice("RU", null) && !geo.blockedByChoice("VE") && !geo.blockedByChoice("ve") && !geo.blockedByChoice("ZZ"), "a country on no choice list is never counted only: its refusal is recorded");
+{
+  const named = geo.choiceCountries({ SANCTIONS_GEO_CHOICE_COUNTRIES: "ve, RU ,CU,IR,KP,Venezuela,," });
+  ok([...named].sort().join() === "RU,SY,VE" && geo.blockedByChoice("VE", null, named) && geo.blockedByChoice("ru", null, named), "SANCTIONS_GEO_CHOICE_COUNTRIES names more countries blocked by choice");
+  ok(!geo.blockedByChoice("CU", null, named) && !geo.blockedByChoice("IR", null, named) && !geo.blockedByChoice("KP", null, named), "a program country named on the choice list stays a program country");
+  ok(!geo.blockedByChoice("UA", "UA-43", geo.choiceCountries({ SANCTIONS_GEO_CHOICE_COUNTRIES: "UA,RU" })) && !geo.blockedByChoice("RU", "UA-43", geo.choiceCountries({ SANCTIONS_GEO_CHOICE_COUNTRIES: "UA,RU" })), "an occupied region is never blocked by choice, even with its country on the choice list");
+  ok(!geo.blockedByChoice("SY", null, null) && !geo.blockedByChoice("SY", null, ["SY"]), "a choice list that is not a set counts nothing as a choice (the record is kept)");
+}
+ok(!geo.blockedByChoice("CU") && !geo.blockedByChoice("IR") && !geo.blockedByChoice("KP") && !geo.blockedByChoice("ir"), "a program country is never blocked by choice");
+ok(!geo.blockedByChoice("UA", "UA-43") && !geo.blockedByChoice("RU", "UA-43") && !geo.blockedByChoice(null, "UA-14") && !geo.blockedByChoice(null) && !geo.blockedByChoice("") && !geo.blockedByChoice(undefined, null), "a refusal that names an occupied region, or no country, is never blocked by choice");
+ok(["CU", "ir", "SY", "VE", ""].map((c) => geo.refusedCountryKind(c, {})).join() === "program,program,choice,other,other" && geo.refusedCountryKind("VE", { SANCTIONS_GEO_CHOICE_COUNTRIES: "VE" }) === "choice" && geo.refusedCountryKind("CU", { SANCTIONS_GEO_CHOICE_COUNTRIES: "CU" }) === "program", "a refused country is a program country, a choice, or neither");
+// The program list is a list of its own: a country added to the default set
+// later is not a program country until its program is cited there.
+{
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../src/sanctioned-regions.js", import.meta.url), "utf8");
+  const decl = /export const PROGRAM_COUNTRIES = ([^\n]+)/.exec(source)?.[1] || "";
+  ok(decl !== "" && !/DEFAULT_SANCTIONED_COUNTRIES/.test(decl) && /\["CU", "IR", "KP"\]/.test(decl), "PROGRAM_COUNTRIES is written out, never derived from the default set");
+  ok(geo.DEFAULT_SANCTIONED_COUNTRIES.every((c) => geo.PROGRAM_COUNTRIES.has(c)) && geo.BUILT_IN_CHOICE_COUNTRIES.every((c) => !geo.PROGRAM_COUNTRIES.has(c) && !geo.DEFAULT_SANCTIONED_COUNTRIES.includes(c)), "every default country is a program country, and no built-in choice country is a default or a program country");
+  const prose = source.replace(/\n\/\/ ?/g, " ");
+  ok(/Executive Order 14312 of June 30, 2025/.test(prose) && /90 FR 29395/.test(source) && /31 CFR part 542/.test(source) && /90 FR 41505/.test(source) && /91 FR 55965/.test(source) && /91 FR 80862/.test(source), "the reason Syria is not a default is cited where the default is set");
+  // What remains for Syria is worded as its source words it: the BIS rule
+  // keeps destination-based controls, so the header never says no country rule remains.
+  ok(/What remains is not a comprehensive embargo:/.test(prose) && !/not a country rule/.test(prose) && /keeps Syria in Country Groups D:3 and D:4/.test(prose) && /advanced computing items to or within Syria/.test(prose), "the header says what remains for Syria as the cited rule does (no comprehensive embargo; destination-based controls stay)");
+}
+// The country lists as written: an entry that is not two letters is dropped,
+// and the boot says which position (never the value).
+{
+  ok(JSON.stringify(geo.parseCountryList("CU,IR,KP,SYR")) === JSON.stringify({ codes: ["CU", "IR", "KP"], dropped: [4] }) && JSON.stringify(geo.parseCountryList(" cu , ir,,KP,CU, ")) === JSON.stringify({ codes: ["CU", "IR", "KP"], dropped: [] }) && JSON.stringify(geo.parseCountryList(undefined)) === JSON.stringify({ codes: [], dropped: [] }), "a country list reads its two-letter codes once each, skips blanks, and counts what it drops");
+  for (const [value, want] of [["CU,IR,KP,SYR", "CU,IR,KP"], ["Syria", "CU,IR,KP"], ["CU;IR;KP;SY", "CU,IR,KP"], ["CU,IR,KP,SY", "CU,IR,KP,SY"]]) ok([...geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: value })].join() === want, `CONTROL: SANCTIONS_GEO_COUNTRIES=${value} still resolves to ${want}`);
+  const warned = (env) => { const lines = []; const out = geo.warnGeoCountryLists({ env, log: (l) => lines.push(l) }); return { lines, out }; };
+  const one = warned({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SYR" });
+  ok(one.lines.length === 1 && one.out.length === 1 && /SANCTIONS_GEO_COUNTRIES: entry 4 /.test(one.lines[0]) && /NOT refused/.test(one.lines[0]) && !/SYR/.test(one.lines[0]), "a dropped entry is warned about at boot by its position, never its value");
+  const two = warned({ SANCTIONS_GEO_COUNTRIES: "CU, Iran ,KP,S1" });
+  ok(two.lines.length === 2 && /entries 2, 4 /.test(two.lines[0]) && !/Iran|S1/.test(two.lines.join()) && /leaves out IR, /.test(two.lines[1]), "several dropped entries are named together (and the program country that entry lost is named as left out)");
+  for (const value of ["Syria", "CU;IR;KP;SY"]) { const w = warned({ SANCTIONS_GEO_COUNTRIES: value }); ok(w.lines.length === 1 && /holds no two-letter country code/.test(w.lines[0]) && /default set CU,IR,KP is refused instead/.test(w.lines[0]) && !w.lines[0].includes(value), `a list with no usable entry (${value}) warns that the default set is refused instead`); }
+  for (const env of [{}, { SANCTIONS_GEO_COUNTRIES: "" }, { SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }, { SANCTIONS_GEO_COUNTRIES: " cu, ir ,kp, " }, { SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE", SANCTIONS_GEO_CHOICE_COUNTRIES: "VE" }]) ok(warned(env).lines.length === 0, `CONTROL: a well-formed setting warns of nothing (${JSON.stringify(env)})`);
+  const ch = warned({ SANCTIONS_GEO_CHOICE_COUNTRIES: "VE,Venezuela,CU" });
+  ok(ch.lines.length === 3 && /SANCTIONS_GEO_CHOICE_COUNTRIES: entry 2 /.test(ch.lines[0]) && /still recorded/.test(ch.lines[0]) && /SANCTIONS_GEO_CHOICE_COUNTRIES: entry 3 /.test(ch.lines[1]) && /stays a program country/.test(ch.lines[1]) && !/Venezuela/.test(ch.lines.join()), "the choice list warns of a dropped entry and of a program country, by position");
+  // A choice entry the country list does not refuse does nothing: said, by position.
+  ok(/SANCTIONS_GEO_CHOICE_COUNTRIES: entry 1 \(counted from 1\) names a country SANCTIONS_GEO_COUNTRIES does not refuse; it changes nothing/.test(ch.lines[2]) && !/\bVE\b/.test(ch.lines[2]), "a choice entry the country list does not refuse is warned about, by position");
+  {
+    const lone = warned({ SANCTIONS_GEO_CHOICE_COUNTRIES: "VE" });
+    ok(lone.lines.length === 1 && /entry 1 .*does not refuse/.test(lone.lines[0]), "a choice list alone names a country the default set does not refuse: one warning");
+    const mixed = warned({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,RU", SANCTIONS_GEO_CHOICE_COUNTRIES: "ru, ve ,BY" });
+    ok(mixed.lines.length === 1 && /SANCTIONS_GEO_CHOICE_COUNTRIES: entries 2, 3 \(counted from 1\) name countries SANCTIONS_GEO_COUNTRIES does not refuse; they change nothing/.test(mixed.lines[0]), "only the choice entries the list does not refuse are named");
+    ok(/entry 3 .*does not refuse/.test(warned({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,RU,VE", SANCTIONS_GEO_CHOICE_COUNTRIES: "RU,VE,SY" }).lines.join("\n")), "Syria named as a choice while the list does not refuse it is said the same way");
+    ok(warned({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,RU,VE,SY", SANCTIONS_GEO_CHOICE_COUNTRIES: "RU,VE,SY" }).lines.length === 0 && warned({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,RU", SANCTIONS_GEO_CHOICE_COUNTRIES: " ru " }).lines.length === 0, "CONTROL: a choice entry that is on the country list warns of nothing");
+  }
+  // The list REPLACES the default set: one that leaves out a program country
+  // no longer refuses it. The boot names the countries left out (this code's
+  // own constants), and the verdict is unchanged.
+  {
+    const onlySy = warned({ SANCTIONS_GEO_COUNTRIES: "SY" });
+    ok(onlySy.lines.length === 1 && /SANCTIONS_GEO_COUNTRIES replaces the default set and leaves out CU, IR, KP, under a comprehensive US sanctions program: those countries are NOT refused/.test(onlySy.lines[0]) && /name the defaults too, as in CU,IR,KP,SY/.test(onlySy.lines[0]), "a list that drops every program country is warned about at boot, each one named");
+    const noKp = warned({ SANCTIONS_GEO_COUNTRIES: "cu, IR,SY" });
+    ok(noKp.lines.length === 1 && /leaves out KP, under a comprehensive US sanctions program: that country is NOT refused/.test(noKp.lines[0]) && !/CU, |IR, /.test(noKp.lines[0].split(":")[0]), "a list that drops one program country names that one");
+    const droppedToo = warned({ SANCTIONS_GEO_COUNTRIES: "CU,Iran,KP" });
+    ok(droppedToo.lines.length === 2 && /entry 2 .*NOT refused/.test(droppedToo.lines[0]) && /leaves out IR, /.test(droppedToo.lines[1]) && !/Iran/.test(droppedToo.lines.join()), "a program country lost to a malformed entry is named as left out, beside the dropped entry's position");
+    ok([...geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: "SY" })].join() === "SY" && geo.sanctionedLocationOf(req({ "cf-ipcountry": "CU" }), { trusted: true, countries: geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: "SY" }) }) === null, "CONTROL: the warning changes no verdict (the list still replaces the default set)");
+    for (const value of ["CU,IR,KP", "kp,ir,cu", "CU,IR,KP,SY,VE", "Syria"]) ok(!warned({ SANCTIONS_GEO_COUNTRIES: value }).lines.some((l) => /leaves out/.test(l)), `CONTROL: a list that names every program country, or falls back to the default set, is not warned about as leaving one out (${value})`);
+    const offToo = warned({ SANCTIONS_GEO_BLOCK: "off", SANCTIONS_GEO_COUNTRIES: "SY" });
+    ok(offToo.lines.length === 1 && /leaves out CU, IR, KP/.test(offToo.lines[0]), "the same warning with the block off: the checkouts still read the list");
+  }
+  // A two-letter entry no country carries is accepted by the parser and would
+  // refuse nobody while /terms names it: warned about by position.
+  {
+    for (const [value, hidden] of [["CU,IR,KP,UK", /\bUK\b/], ["CU,IR,KP,ZZ", /ZZ/], ["CU,IR,KP,QQ", /QQ/]]) {
+      const w = warned({ SANCTIONS_GEO_COUNTRIES: value });
+      ok(w.lines.length === 1 && /SANCTIONS_GEO_COUNTRIES: entry 4 \(counted from 1\) is two letters but not a country code this server knows/.test(w.lines[0]) && /GB for the United Kingdom/.test(w.lines[0]) && !hidden.test(w.lines[0]), `a two-letter entry no country carries is warned about by position (${value})`);
+      ok([...geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: value })].join() === value, `CONTROL: ${value} still resolves as written (the warning changes nothing)`);
+    }
+    const two = warned({ SANCTIONS_GEO_COUNTRIES: "UK,CU,IR,KP,zz" });
+    ok(two.lines.length === 1 && /entries 1, 5 \(counted from 1\) are two letters/.test(two.lines[0]), "several such entries are named together");
+    for (const value of ["CU,IR,KP,GB", "CU,IR,KP,XK", "CU,IR,KP,VE,SY,RU,UA,BY", "cu,ir,kp,gb"]) ok(warned({ SANCTIONS_GEO_COUNTRIES: value }).lines.length === 0, `CONTROL: real country codes warn of nothing (${value})`);
+  }
+  // With the block off no request is refused by region, so the fallback line does not say the default set is refused.
+  {
+    const off = warned({ SANCTIONS_GEO_BLOCK: "off", SANCTIONS_GEO_COUNTRIES: "Syria" });
+    ok(off.lines.length === 1 && /holds no two-letter country code/.test(off.lines[0]) && !/is refused instead/.test(off.lines[0]) && /the default set CU,IR,KP is read instead \(SANCTIONS_GEO_BLOCK is off, so no request is refused by region/.test(off.lines[0]), "block off: the fallback warning says the default set is read, not refused");
+    ok(/default set CU,IR,KP is refused instead/.test(warned({ SANCTIONS_GEO_BLOCK: "on", SANCTIONS_GEO_COUNTRIES: "Syria" }).lines[0]), "CONTROL: block on, the fallback warning still says the default set is refused instead");
+  }
+  ok(/\bwarnGeoCountryLists\(\);/.test(serverSource()), "server.js warns of a dropped country list entry at boot");
+}
+// An occupied region is read before the whole-country match: with UA or RU on
+// the operator's list its refusal still carries the region code.
+{
+  const withRu = geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,RU" });
+  const withUa = geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,UA" });
+  const at = (h, countries) => geo.sanctionedLocationOf(req(h), { trusted: true, countries });
+  ok(JSON.stringify(at({ "cf-ipcountry": "RU", "cf-region": "Crimea" }, withRu)) === JSON.stringify({ country: "RU", region: "UA-43" }), "RU on the list: Crimea filed under RU is still the region UA-43");
+  ok(JSON.stringify(at({ "cf-ipcountry": "UA", "cf-region-code": "43" }, withUa)) === JSON.stringify({ country: "UA", region: "UA-43" }) && at({ "cf-ipcountry": "UA", "cf-region": "Donetsk Oblast" }, withUa)?.region === "UA-14", "UA on the list: an occupied region is still its code, by code or by name");
+  ok(JSON.stringify(at({ "cf-ipcountry": "RU", "cf-region": "Moscow" }, withRu)) === JSON.stringify({ country: "RU", region: null }) && JSON.stringify(at({ "cf-ipcountry": "UA", "cf-region-code": "30" }, withUa)) === JSON.stringify({ country: "UA", region: null }) && JSON.stringify(at({ "cf-ipcountry": "UA" }, withUa)) === JSON.stringify({ country: "UA", region: null }), "CONTROL: the rest of a listed RU or UA is a whole-country refusal with no region");
+  ok(JSON.stringify(at({ "cf-ipcountry": "UA", "cf-region-code": "43, 30" }, withUa)) === JSON.stringify({ country: "UA", region: null, regionUnreadable: true }), "UA on the list with an unreadable region code is refused as the whole country, and says its region could not be read");
+  ok(JSON.stringify(at({ "cf-ipcountry": "UA", "cf-region": [1, 2] }, withUa)) === JSON.stringify({ country: "UA", region: null, regionUnreadable: true }) && JSON.stringify(at({ "cf-ipcountry": "RU", "cf-region": [1, 2] }, withRu)) === JSON.stringify({ country: "RU", region: null, regionUnreadable: true }), "UA or RU on the list with an unreadable region name: the same refusal, marked");
+  ok(JSON.stringify(at({ "cf-ipcountry": "RU", "cf-region-code": "43, 30", "cf-region": "Moscow" }, withRu)) === JSON.stringify({ country: "RU", region: null }) && JSON.stringify(at({ "cf-ipcountry": "IR", "cf-region-code": "43, 30", "cf-region": [1, 2] }, withRu)) === JSON.stringify({ country: "IR", region: null }), "CONTROL: a subdivision header that could not decide the verdict (a code in Russia, anything in Iran) marks nothing");
+  ok(JSON.stringify(at({ "cf-ipcountry": "UA", "cf-region-code": "43, 30" }, geo.sanctionedCountries({}))) === JSON.stringify({ country: null, region: null, unreadable: true }) && JSON.stringify(at({ "cf-ipcountry": "RU", "cf-region": [1, 2] }, geo.sanctionedCountries({}))) === JSON.stringify({ country: null, region: null, unreadable: true }), "CONTROL: with UA and RU off the list, the same headers are an unreadable location, as before");
+  ok(JSON.stringify(at({ "cf-ipcountry": "IR", "cf-region": "Crimea" }, withRu)) === JSON.stringify({ country: "IR", region: null }), "CONTROL: a region name never changes another country's refusal");
+}
 ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "IR" }), { trusted: false }) === null, "an untrusted CF-IPCountry is never read");
 // A header far longer than any location value is unreadable without being split.
 ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "US" + " ".repeat(100) }), { trusted: true })?.unreadable === true, "an over-long CF-IPCountry is unreadable");
@@ -187,9 +301,28 @@ const run = (mw, r) => new Promise((resolve) => {
     ok(ctl.status === 451 && ctl.body.charged === false && recorded.length === n0 + 3, "control: `Paymentx <credential>` is not a payment: refused as unpaid, nothing recorded");
     recorded.length = n0;
   }
-  const sy = await run(mw, { ...req({ "cf-ipcountry": "SY", authorization: push(`0x${"ef".repeat(32)}`) }), viaCdn: true });
+  // By default Syria is served: the request goes on to the payment gates.
+  const H3 = `0x${"ef".repeat(32)}`;
+  senders[H3] = "0x3333333333333333333333333333333333333333";
+  const syDefault = await run(mw, { ...req({ "cf-ipcountry": "SY", authorization: push(H3) }), viaCdn: true });
   await new Promise((r) => setTimeout(r, 20));
-  ok(sy.status === 451 && sy.body.transferClaimed === false && recorded.length === 3, "a push transfer from a country blocked by choice (SY) is refused the same way and never recorded as a report");
+  ok(syDefault.status === "next" && recorded.length === 3, "a push payment from Syria is served by default and nothing is recorded");
+  // A country an operator added by choice: refused the same way, counted, never a report,
+  // even when the chain shows the sender. A program country beside it is recorded as before.
+  {
+    const choice = [];
+    const choiceMw = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }, record: (e) => choice.push(e), pushSender: async (r) => senders[geo.pushCredentialHashOf(r)] ?? null, log: () => {} });
+    const countedBefore = geo.sanctionedRegionsView({}).countedOnly.nonProgram;
+    const sy = await run(choiceMw, { ...req({ "cf-ipcountry": "SY", authorization: push(H3) }), viaCdn: true });
+    await new Promise((r) => setTimeout(r, 20));
+    ok(sy.status === 451 && sy.body.transferClaimed === false && sy.body.reason === "unavailable_in_region" && choice.length === 0 && geo.sanctionedRegionsView({}).countedOnly.nonProgram === countedBefore + 1, "a push transfer from a country blocked by choice (SY re-added) is refused the same way, counted, and never recorded as a report");
+    const ir = await run(choiceMw, { ...req({ "cf-ipcountry": "IR", authorization: push(H3) }), viaCdn: true });
+    await new Promise((r) => setTimeout(r, 20));
+    ok(ir.status === 451 && choice.length === 1 && choice[0].payer === senders[H3] && choice[0].country === "IR", "control: the same transfer from a program country is still recorded with its sender");
+    const ua = await run(choiceMw, { ...req({ "cf-ipcountry": "UA", "cf-region-code": "43", authorization: push(`0x${"12".repeat(32)}`) }), viaCdn: true });
+    await new Promise((r) => setTimeout(r, 20));
+    ok(ua.status === 451 && choice.length === 2 && choice[1].aggregate === true && choice[1].kind === "unproven-refusal" && choice[1].region === "UA-43" && geo.sanctionedRegionsView({}).countedOnly.nonProgram === countedBefore + 1, "control: a paid refusal from an occupied region of Ukraine is still passed on to the record, never counted as a choice");
+  }
   // The x402 payment's 451 is unchanged.
   const x = await run(mw, { ...req({ "cf-ipcountry": "IR", "payment-signature": "e30=" }), viaCdn: true });
   ok(x.body.charged === false && x.body.error.includes(NOT_CHARGED), "an x402 payment's 451 still says nothing was charged");
@@ -372,17 +505,129 @@ const run = (mw, r) => new Promise((resolve) => {
   for (let i = 0; i < 5; i++) outs.push(await hourGate({ req: { ip: `192.0.2.${i}` }, country: "CU", region: null }));
   ok(outs.slice(0, 3).every((o) => o.payer && !o.aggregate) && outs.slice(3).every((o) => o.aggregate && o.kind === "geo-payment" && o.reason === "hour-bound" && !o.payer), "past the hourly bound, a proven payment is an aggregate count (no address), never dropped");
   rows = await own();
-  // Syria: in the block list by choice, not a program: refused, counted, never reported.
+  // Syria is served by default: nothing refused, counted or recorded.
   const before = rows.length;
-  const sy = await run(mw, { ...req({ "cf-ipcountry": "SY", "payment-signature": await signed(privateKeyToAccount(generatePrivateKey())) }), ip: "203.0.113.12", viaCdn: true });
+  const syServed = await run(mw, { ...req({ "cf-ipcountry": "SY", "payment-signature": await signed(privateKeyToAccount(generatePrivateKey())) }), ip: "203.0.113.12", viaCdn: true });
   await new Promise((r) => setTimeout(r, 50));
-  ok(sy.status === 451 && (await own()).length === before && geo.sanctionedRegionsView({}).countedOnly.nonProgram === 1, "a verified payment from SY is refused and counted, never recorded as a report");
+  ok(syServed.status === "next" && (await own()).length === before && geo.sanctionedRegionsView({}).countedOnly.nonProgram === 0 && !("SY" in geo.sanctionedRegionsView({}).byCountry), "a verified payment from SY is served by default: no refusal, count or record");
+  // A country the operator re-added by choice, not a program: refused, counted, never reported.
+  const choiceMw = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }, log: () => {}, verify: async (r) => proven.get(r.headers?.["payment-signature"]) ?? null, record: recordGeo });
+  const sy = await run(choiceMw, { ...req({ "cf-ipcountry": "SY", "payment-signature": await signed(privateKeyToAccount(generatePrivateKey())) }), ip: "203.0.113.12", viaCdn: true });
+  await new Promise((r) => setTimeout(r, 50));
+  ok(sy.status === 451 && (await own()).length === before && geo.sanctionedRegionsView({}).countedOnly.nonProgram === 1 && geo.sanctionedRegionsView({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }).countries.join() === "CU,IR,KP,SY", "with SY re-added, a verified payment from SY is refused and counted, never recorded as a report");
   // File mode appends one line per event (never rewrites the file for a new one).
   const { readFileSync: rf } = await import("node:fs");
   const fileLines = rf(process.env.SANCTIONS_EVENTS_FILE, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   ok(fileLines.length === (await rowsOf()).length && fileLines.some((l) => l.aggregate && l.count === 501) && fileLines.some((l) => l.attempts === 4), "file mode holds one line per row, with the attempt and aggregate counts");
   process.env.SANCTIONS_EVENTS_FILE = outerFile;
   ev.__resetSanctionsEventsForTests();
+}
+
+// ---- a country an operator adds: recorded unless it is blocked by choice, and an occupied
+// region is recorded whatever list its country is on (the reviewer's two cases).
+{
+  const paid = (h) => ({ ...req({ ...h, "payment-signature": "e30=" }), ip: "203.0.113.9", viaCdn: true });
+  const rig = (env) => { const rows = []; return { rows, mw: geo.sanctionedRegionsMiddleware({ env, record: (e) => rows.push(e), log: () => {} }) }; };
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const counted = () => geo.sanctionedRegionsView({}).countedOnly.nonProgram;
+  for (const [list, headers, label] of [["CU,IR,KP,RU", { "cf-ipcountry": "RU", "cf-region": "Crimea" }, "RU on the list, Crimea filed under RU"], ["CU,IR,KP,UA", { "cf-ipcountry": "UA", "cf-region-code": "43" }, "UA on the list, region code 43"]]) {
+    for (const choice of [undefined, "RU,UA"]) {
+      const { rows, mw } = rig({ SANCTIONS_GEO_COUNTRIES: list, ...(choice ? { SANCTIONS_GEO_CHOICE_COUNTRIES: choice } : {}) });
+      const before = counted();
+      const out = await run(mw, paid(headers));
+      await settle();
+      ok(out.status === 451 && rows.length === 1 && rows[0].aggregate === true && rows[0].kind === "unproven-refusal" && rows[0].region === "UA-43" && counted() === before, `${label}${choice ? ", both named as a choice" : ""}: the paid refusal is recorded with its region, never counted as a choice`);
+    }
+  }
+  {
+    const { rows, mw } = rig({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE" });
+    const before = counted();
+    const out = await run(mw, paid({ "cf-ipcountry": "VE" }));
+    await settle();
+    ok(out.status === 451 && out.body.charged === false && rows.length === 1 && rows[0].country === "VE" && rows[0].region === null && rows[0].kind === "unproven-refusal" && counted() === before, "an added country on no choice list (VE): its paid refusal is recorded, as a program country's is");
+    ok(geo.sanctionedRegionsView({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE" }).countriesByChoice.length === 0 && geo.sanctionedRegionsView({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE,SY" }).countriesByChoice.join() === "SY" && geo.sanctionedRegionsView({}).countriesByChoice.length === 0, "the operator view names which listed countries are counted only");
+  }
+  {
+    const { rows, mw } = rig({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE", SANCTIONS_GEO_CHOICE_COUNTRIES: "VE" });
+    const before = counted();
+    const out = await run(mw, paid({ "cf-ipcountry": "VE" }));
+    await settle();
+    ok(out.status === 451 && out.body.charged === false && rows.length === 0 && counted() === before + 1, "the same country named in SANCTIONS_GEO_CHOICE_COUNTRIES: refused the same way, counted, not recorded");
+    const ir = await run(mw, paid({ "cf-ipcountry": "IR" }));
+    await settle();
+    ok(ir.status === 451 && rows.length === 1 && rows[0].country === "IR" && counted() === before + 1, "CONTROL: a program country beside it is still recorded");
+    const { rows: r2, mw: mw2 } = rig({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP", SANCTIONS_GEO_CHOICE_COUNTRIES: "CU,IR,KP" });
+    for (const c of ["CU", "IR", "KP"]) await run(mw2, paid({ "cf-ipcountry": c }));
+    await settle();
+    ok(r2.length === 3 && counted() === before + 1, "a program country named on the choice list is still recorded");
+    const served = await run(mw, paid({ "cf-ipcountry": "DE" }));
+    ok(served.status === "next", "CONTROL: a country on no list is served, with or without the choice list");
+  }
+  // A listed UA or RU named a choice, whose region header cannot be read: it
+  // may be an occupied region, so the paid refusal is recorded, never counted only.
+  for (const [list, choice, headers, label] of [
+    ["CU,IR,KP,UA", "UA", { "cf-ipcountry": "UA", "cf-region-code": "43, 30" }, "UA a choice, region code sent twice"],
+    ["CU,IR,KP,UA", "UA", { "cf-ipcountry": "UA", "cf-region": [1, 2] }, "UA a choice, region name unreadable"],
+    ["CU,IR,KP,RU", "RU", { "cf-ipcountry": "RU", "cf-region": [1, 2] }, "RU a choice, region name unreadable"],
+  ]) {
+    const { rows, mw } = rig({ SANCTIONS_GEO_COUNTRIES: list, SANCTIONS_GEO_CHOICE_COUNTRIES: choice });
+    const before = counted();
+    const out = await run(mw, paid(headers));
+    await settle();
+    ok(out.status === 451 && out.body.reason === "unavailable_in_region" && out.body.charged === false && rows.length === 1 && rows[0].aggregate === true && rows[0].kind === "unproven-refusal" && rows[0].country === list.slice(-2) && rows[0].region === null && counted() === before, `${label}: the paid refusal is recorded, never counted as a choice`);
+  }
+  {
+    // The held Lightning invoice of the same request is a recorded geo-payment too.
+    const rows = [];
+    const mw = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,UA", SANCTIONS_GEO_CHOICE_COUNTRIES: "UA" }, record: (e) => rows.push(e), log: () => {}, lightningHold: async () => true });
+    const ln = (h) => ({ ...req({ ...h, authorization: `L402 ${"a".repeat(40)}:${"b".repeat(64)}` }), ip: "203.0.113.9", viaCdn: true });
+    const before = counted();
+    const out = await run(mw, ln({ "cf-ipcountry": "UA", "cf-region-code": "43, 30" }));
+    await settle();
+    ok(out.status === 451 && out.body.held === true && rows.length === 1 && rows[0].kind === "geo-payment" && rows[0].reason === "held-invoice" && rows[0].country === "UA" && counted() === before, "a held Lightning invoice from a listed UA with an unreadable region is recorded, never counted as a choice");
+    const rowsBefore = rows.length, countedBefore = counted();
+    const rest = await run(mw, ln({ "cf-ipcountry": "UA", "cf-region-code": "30" }));
+    await settle();
+    ok(rest.status === 451 && rest.body.held === true && rows.length === rowsBefore && counted() === countedBefore + 1, "CONTROL: the same from the rest of a UA named a choice, its region readable, is counted only");
+  }
+  {
+    const { rows, mw } = rig({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,UA,RU", SANCTIONS_GEO_CHOICE_COUNTRIES: "UA,RU" });
+    const before = counted();
+    const a = await run(mw, paid({ "cf-ipcountry": "UA", "cf-region-code": "30" }));
+    const b = await run(mw, paid({ "cf-ipcountry": "RU", "cf-region": "Moscow" }));
+    const c = await run(mw, paid({ "cf-ipcountry": "RU", "cf-region-code": "43, 30", "cf-region": "Moscow" }));
+    await settle();
+    ok([a, b, c].every((o) => o.status === 451) && rows.length === 0 && counted() === before + 3, "CONTROL: the rest of a UA or RU named a choice, its deciding headers readable, is still counted only");
+    const noChoice = rig({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,UA" });
+    await run(noChoice.mw, paid({ "cf-ipcountry": "UA", "cf-region-code": "43, 30" }));
+    await settle();
+    ok(noChoice.rows.length === 1 && noChoice.rows[0].country === "UA" && counted() === before + 3, "CONTROL: a listed UA on no choice list was recorded already, and still is");
+  }
+  // What the configuration reference says of an added country is what the
+  // code does: only a PAID refusal is recorded, and Syria is counted only
+  // without being named in SANCTIONS_GEO_CHOICE_COUNTRIES.
+  {
+    const { rows, mw } = rig({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE,SY" });
+    const before = counted();
+    const unpaid = await run(mw, { ...req({ "cf-ipcountry": "VE" }), ip: "203.0.113.9", viaCdn: true });
+    await settle();
+    ok(unpaid.status === 451 && rows.length === 0 && counted() === before, "an unpaid refusal from an added country is counted by country in memory and never recorded");
+    const sy = await run(mw, paid({ "cf-ipcountry": "SY" }));
+    await settle();
+    ok(sy.status === 451 && rows.length === 0 && counted() === before + 1, "a paid refusal from a re-added Syria is counted only with SANCTIONS_GEO_CHOICE_COUNTRIES unset");
+    const { readFileSync } = await import("node:fs");
+    const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    const reference = JSON.parse(read("docs/configuration.json"));
+    const text = Object.values(reference).map((g) => g?.SANCTIONS_GEO_COUNTRIES).find((v) => typeof v === "string") ?? reference.SANCTIONS_GEO_COUNTRIES ?? "";
+    const WRONG = /A refusal from an added country is recorded unless SANCTIONS_GEO_CHOICE_COUNTRIES names it/;
+    const RIGHT = /A paid request refused from an added country is recorded unless the country is Syria or SANCTIONS_GEO_CHOICE_COUNTRIES names it/;
+    ok(RIGHT.test(text) && !WRONG.test(text), "docs/configuration.json: an added country's record is worded as the code keeps it (paid requests; Syria counted only)");
+    ok(RIGHT.test(read("docs/configuration.md")) && !WRONG.test(read("docs/configuration.md")), "docs/configuration.md carries the same sentence");
+    const choiceText = Object.values(reference).map((g) => g?.SANCTIONS_GEO_CHOICE_COUNTRIES).find((v) => typeof v === "string") ?? reference.SANCTIONS_GEO_CHOICE_COUNTRIES ?? "";
+    ok(/a paid request refused from Cuba, Iran or North Korea is always recorded/.test(choiceText) && !/Cuba, Iran and North Korea are always recorded/.test(choiceText), "docs/configuration.json: the choice variable says a paid refusal is what is recorded");
+    const example = read(".env.example").replace(/\n# ?/g, " ");
+    ok(/A paid request refused from a country you add is recorded/.test(example) && !/A refusal from a country you add is recorded/.test(example) && /leaves out CU, IR or KP/.test(example), ".env.example says the same, and that a list without a default no longer refuses it");
+  }
 }
 
 // ---- the block's provenance: on with no way to prove a request came through the CDN, it never
