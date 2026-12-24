@@ -29,6 +29,7 @@
 import { pathToFileURL } from "node:url";
 import { requestExampleOf, isMultipartOperation } from "../src/openapi-request.js";
 import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.js";
+import { isCreditsOnlyRow } from "./lib/keepalive-plan.js";
 import { walkRegistry, routeKey, originKey, DEFAULT_REGISTRY_URL as PAYAI_REGISTRY_URL } from "./registry-solana-sweep.js";
 
 export const BAZAAR_REGISTRY_URL = "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources";
@@ -69,10 +70,13 @@ export function priceToUsd(s) {
  * Whether a /api/pricing endpoint sells on a chain. identityBound routes are
  * keyed on the signed EIP-3009 payer and are EVM-exact only; a `networks` list
  * restricts the route to those CAIP-2 ids; otherwise the route sells on every
- * rail the host advertises.
+ * rail the host advertises. A credits-only route sells on no chain: its 402
+ * names no wallet payment, so no registry lists it and no pass can buy it or
+ * read a signer from it.
  */
 export function routeSellsOn(endpoint, chain, railsAdvertised) {
   if (!endpoint || !chain) return false;
+  if (isCreditsOnlyRow(endpoint)) return false;
   if (Array.isArray(railsAdvertised) && !railsAdvertised.includes(chain.name)) return false;
   if (endpoint.identityBound === true) return chain.caip2.startsWith("eip155:");
   if (Array.isArray(endpoint.networks)) return endpoint.networks.includes(chain.caip2);

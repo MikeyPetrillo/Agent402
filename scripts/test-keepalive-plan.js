@@ -68,6 +68,8 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(exemptKind(CATALOG[5]) === "quoted" && exemptKind(CATALOG[6]) === "model-priced" && exemptKind(CATALOG[7]) === "route-execute" && exemptKind(CATALOG[0]) === null, "quoted, model-priced and route-execute routes are exempt kinds");
   const lasting = CATALOG.filter((r) => ["seller-payability", "flight-search", "attest", "memory-write", "decide-execute", "flagged-buyer", "flagged-spender"].includes(r.slug));
   ok(lasting.every((r) => exemptKind(r) === "lasting-effect"), `every route that spends our wallet, pays an outside seller or writes something lasting is exempt (${lasting.map((r) => `${r.slug}:${exemptKind(r)}`).join(", ")})`);
+  const creditsRow = row("credits-form", "$0.50", { paymentMethods: ["credits"] });
+  ok(exemptKind(creditsRow) === "credits-only" && aboveCeilingRoutes({ endpoints: [creditsRow, row("pack", "$2.00")] }).map((r) => r.slug).join() === "pack" && exemptKind({ ...creditsRow, paymentMethods: ["credits", "x402"] }) === null, "a credits-only route is an exempt kind: no wallet can pay it");
   ok(LASTING_EFFECT_SLUG_LIST.every((slug) => exemptKind(row(slug, "$5.00")) !== null), `every slug on the server's lasting-effect list is exempt (${LASTING_EFFECT_SLUG_LIST.length})`);
   ok(SERVER_LASTING === LASTING_EFFECT_SLUG_LIST && defHasLastingEffect({ slug: "attest" }) && /from "\.\/lasting-effect-slugs\.js"/.test(read("src/hangup-forgiveness.js")), "the plan reads the server's own list (src/hangup-forgiveness.js re-exports the same frozen array), not a copy");
   ok(!/^import\s/m.test(read("src/lasting-effect-slugs.js")) && (read("scripts/lib/keepalive-plan.js").match(/^import .*$/gm) || []).every((l) => /lasting-effect-slugs\.js/.test(l)), "the plan's only import is the import-free list, so it runs before any install");
@@ -616,7 +618,9 @@ echo "$1 $2 $3" >> "$GH_LOG"
   ok(ex.refused.length === 0 && ex.routes.length === 11, "MODE=slugs takes the eleven, each once");
   const bad = explicitSelection([...cat, row("route-execute", "$0.01"), row("attest", "$0.01")], ["memory-incr", "route-execute", "attest", "no-such"]);
   ok(bad.refused.length === 3 && /route-execute: route-execute/.test(bad.refused.join()) && /attest: lasting-effect/.test(bad.refused.join()) && /no-such: not in the catalog/.test(bad.refused.join()), `MODE=slugs refuses a slug with no cleanup rule or not in the catalog (${bad.refused.join(" | ")})`);
+  ok(/credits-form: credits-only/.test(explicitSelection([row("credits-form", "$0.01", { paymentMethods: ["credits"] })], ["credits-form"]).refused.join()), "MODE=slugs refuses a credits-only route");
   const rb = read("scripts/refresh-bazaar.js");
+  ok(/paymentMethods: t\.paymentMethods,/.test(rb) && /: !isCreditsOnlyRow\(t\),/.test(rb), "the register and sweep selections leave a credits-only route out, with or without a chain filter");
   ok(/if \(MODE === "slugs"\) \{\s*process\.exit\(await runMissingMode\(\{ explicit: true \}\)\);/.test(rb) && /refusing the whole list; nothing is bought/.test(rb), "MODE=slugs runs the explicit selection and refuses the whole list on one bad entry");
 }
 

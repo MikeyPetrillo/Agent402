@@ -415,7 +415,7 @@ export function withoutNodePaths(text, urls) {
 
 /** True when the catalog row says the route is paid from a credits key only:
  *  its 402 offers no x402 payment, so there is nothing for this sweep to buy. */
-export const isCreditsOnlyRow = (row) => Array.isArray(row?.paymentMethods) && row.paymentMethods.length > 0 && row.paymentMethods.every((m) => m === "credits");
+export { isCreditsOnlyRow } from "./lib/keepalive-plan.js";
 /** True when the catalog row says the route's one x402 scheme is `upto` (it
  *  charges what the run read), which is offered on EVM networks alone. */
 export const isUptoOnlyRow = (row) => Array.isArray(row?.x402Schemes) && row.x402Schemes.length > 0 && row.x402Schemes.every((m) => m === "upto");

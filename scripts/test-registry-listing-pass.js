@@ -319,6 +319,30 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
     const noTok = await runLeg(["--registry", "bazaar", "--chain", "solana", "--live", "--include-upstream"], { env: { SOLANA_BURNER_KEY: "solkey" } });
     ok(noTok.code === 2 && noTok.buys.length === 0, "without the operator token the Bazaar Solana check cannot run, so nothing is bought");
   }
+  // A credits-only route, the cheapest in the catalog: its 402 names no wallet
+  // payment, so no leg buys it, quotes it or reads the preflight's signers from it.
+  {
+    const before = legPricing.endpoints;
+    legPricing.endpoints = [{ method: "POST", path: "/api/credits-form", slug: "credits-form", price: "$0.0005", computePayable: true, paymentMethods: ["credits"] }, ...before];
+    try {
+      const creditsHost = () => {
+        const h = hostFetch();
+        const f = async (url, init) => { const r = await h.f(url, init); return new URL(url).pathname === "/api/credits-form" ? new Response("{}", { status: 402 }) : r; };
+        return { f, reads: h.reads };
+      };
+      const touched = (r) => r.reads.some((x) => x.url.includes("/api/credits-form")) || r.buys.some((b) => b.path === "/api/credits-form");
+      for (const [reg, ch] of [["bazaar", "base"], ["bazaar", "solana"], ["payai", "base"], ["payai", "solana"]]) {
+        const r = await runLeg(["--registry", reg, "--chain", ch, "--live", "--include-upstream"], { env: ENV, cov: covWith(), host: creditsHost() });
+        ok(r.code === 0 && r.buys.length === (ch === "base" ? 4 : 3) && !touched(r), `${reg} / ${ch}: the credits-only route is passed over and every wallet route is bought (exit ${r.code}, ${r.buys.length} buys)`);
+      }
+      // The selection holds no Solana route, so the preflight falls back to
+      // the catalog's cheapest one.
+      const fb = await runLeg(["--registry", "payai", "--chain", "base", "--live", "--only", "memory-write"], { env: ENV, cov: covWith(), host: creditsHost() });
+      ok(fb.code === 0 && fb.buys.map((b) => b.path).join() === "/api/memory" && !touched(fb), `the preflight's fallback read is a wallet route too (exit ${fb.code})`);
+      const both = coverageFor({ pricing: { ...legPricing, endpoints: [{ ...legPricing.endpoints[0], paymentMethods: ["credits", "x402"] }] }, origin: T, chains: ["base", "solana"] });
+      ok(candidatesOf(both, { registry: "payai", chain: "solana" }).length === 1, "control: a route that takes credits and a wallet payment stays in the pass");
+    } finally { legPricing.endpoints = before; }
+  }
   // Nothing bought when coverage says listed.
   {
     const all = legPricing.endpoints.map((e) => ({ resource: `${T}${e.path}`, accepts: [{ network: BASE }, { network: SOL }] }));
