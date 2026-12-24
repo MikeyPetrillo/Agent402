@@ -41,6 +41,7 @@
 // directory once. While the directory exists, every row write is also written
 // to the key's file (best effort, never the verdict), so a rollback to the
 // previous build reads current balances.
+import { refusedByStripe, tooSoonToRepeat, liveRefundsOf } from "./stripe-refused.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { chargeWaived } from "./charge-waiver.js";
@@ -3224,6 +3225,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
       return true;
     });
+    let unconfirmed = false; // a send whose outcome is not known, said to the operator's own requests
     for (let i = 0; i < rr.parts.length; i++) {
       const part = rr.parts[i];
       if (part.state === "done") continue;
@@ -3237,6 +3239,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // What the charge shows now: its amount, how much of it was refunded,
       // and the wallet a stablecoin payment came from.
       let charge = null;
+      const readAt = now();
       try {
         const p = await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] });
         const c = p?.latest_charge;
@@ -3288,13 +3291,44 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         try { if (await markApproval(pi, "owed")) log(`[credits] key ${keyId}: refund of ${pi} OWED: the payment was made in stablecoins, so the refund waits for the operator's approval and nothing was sent - approve it on POST /__operator/credits/refund-approve (creditsRefunds on /api/gateway-status)`); } catch { /* owed once pending passes STUCK_MS */ }
         continue;
       }
+      // The try is written on the part before the request, so any later one
+      // knows how old its key is (src/stripe-refused.js).
+      const idem = refundIdemKey(keyId, rr, part, i), tried = part.send?.key === idem ? part.send : null;
+      if (tooSoonToRepeat(tried, readAt)) { unconfirmed = true; log(`[credits] key ${keyId}: the last try to refund ${pi} is less than an hour old and its outcome is not known; nothing sent`); continue; }
+      try {
+        await step((rec) => {
+          const parts = partsOf(rec), p = parts.find((x) => x.pi === pi);
+          if (!p || p.state === "done" || p.refundId) return null;
+          const t = now(), was = p.send?.key === idem ? p.send : null;
+          p.send = { key: idem, first: was?.first ?? t, last: t, ...(was?.unanswered ? { unanswered: true } : {}) };
+          rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
+          return true;
+        });
+      } catch { unconfirmed = true; continue; } // not written: not sent
       if (charge.stablecoin) { try { await markApproval(pi, "approved"); } catch { /* the send below is the approval's own */ } }
       try {
-        const r = await stripe.refunds.create({ payment_intent: pi, amount: part.cents, metadata: { credits_refund_request: keyId, ...(rr.cause === "winddown" ? { credits_winddown: "1" } : {}) } }, { idempotencyKey: refundIdemKey(keyId, rr, part, i) });
+        const r = await stripe.refunds.create({ payment_intent: pi, amount: part.cents, metadata: { credits_refund_request: keyId, ...(rr.cause === "winddown" ? { credits_winddown: "1" } : {}) } }, { idempotencyKey: idem });
         await report(r, pi);
         const st = String(r?.status || "");
         if (st === "failed" || st === "canceled") log(`[credits] key ${keyId}: refund on request ${st} at Stripe; asking again sends it anew, or refund it by hand (creditsRefunds on /api/gateway-status)`);
       } catch (e) {
+        // Only Stripe's own refusal fails the part. After anything else the
+        // refund may have been made: the part stays as it is, and asking
+        // again reads the charge and repeats the same request.
+        if (!refusedByStripe(e)) {
+          unconfirmed = true;
+          try {
+            await step((rec) => { // listed owed at once (refundRequestsOwed)
+              const parts = partsOf(rec), p = parts.find((x) => x.pi === pi);
+              if (p?.send?.key !== idem || p.state === "done" || p.refundId) return null;
+              p.send = { ...p.send, unanswered: true };
+              rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
+              return true;
+            });
+          } catch { /* owed once pending passes STUCK_MS */ }
+          log(`[credits] key ${keyId}: refund on request has no known outcome yet (${String(e?.message || e).slice(0, 120)}); asking again repeats the same request, or read the payment in Stripe first (creditsRefunds on /api/gateway-status)`);
+          continue;
+        }
         try { await failPart(pi, "send_failed"); } catch { /* owed once pending passes STUCK_MS */ }
         log(`[credits] key ${keyId}: refund on request FAILED (${String(e?.message || e).slice(0, 120)}); asking again retries it, or refund it by hand (creditsRefunds on /api/gateway-status)`);
       }
@@ -3313,7 +3347,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const open = partsOf(end).filter((p) => p.state !== "done");
     const sum = (ps) => ps.reduce((a, p) => a + (Number(p.cents) || 0), 0);
     const waiting = sum(open.filter(partAwaitsApproval)), rest = sum(open.filter((p) => !partAwaitsApproval(p)));
-    return { status: "pending", keyId, refundUsd: (Number(rr.cents) || 0) / 100, ...(waiting > 0 ? { awaitingApproval: true, awaitingUsd: waiting / 100, ...(rest > 0 ? { retryUsd: rest / 100 } : {}) } : {}) };
+    return { status: "pending", keyId, refundUsd: (Number(rr.cents) || 0) / 100, ...(approved && unconfirmed ? { unconfirmed: true } : {}), ...(waiting > 0 ? { awaitingApproval: true, awaitingUsd: waiting / 100, ...(rest > 0 ? { retryUsd: rest / 100 } : {}) } : {}) };
   }
   /** Operator: approve a requested refund that waits for approval, by key id
    *  (POST /__operator/credits/refund-approve). The request is sent again
@@ -3375,7 +3409,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (blocked?.status === "in_flight") return { cls: "held", cents: open };
       if (!open && parts.some((p) => p.lostToDispute)) return { cls: "skipped", cents: 0 };
       const failed = parts.filter((p) => p.state === "failed");
-      if (rr.cause === "winddown" && failed.length) return { cls: "needs-other-method", cents: failed.reduce((a, p) => a + (Number(p.cents) || 0), 0), why: failed[0].why || "refund_failed" };
+      if (rr.cause === "winddown" && failed.length) return { cls: "needs-other-method", cents: failed.reduce((a, p) => a + (Number(p.cents) || 0), 0), why: failed[0].why || "refund_failed", payments: failed.map((p) => ({ pi: p.pi || null, cents: Number(p.cents) || 0 })) };
       return { cls: "pending", cents: parts.filter((p) => p.state !== "done").reduce((a, p) => a + (Number(p.cents) || 0), 0) };
     }
     if (!(Number(rec?.balanceMicro) > 0)) return { cls: "none", cents: 0 };
@@ -3383,7 +3417,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if ((Number(rec.heldMicro) || 0) > 0) return { cls: "held", cents: Math.ceil(rec.balanceMicro / 10_000) };
     return { cls: "refund", cents: refundPlan(rec).cents };
   }
-  /** Every key's wind-down class: [{ keyId, cls, cents, why? }]. */
+  /** Every key's wind-down class: [{ keyId, cls, cents, why?, payments? }]. */
   async function windDownPlan() {
     return (await allKeysLite()).map(({ rec }) => (rec?.keyId ? { keyId: rec.keyId, ...windDownClass(rec) } : null)).filter((x) => x && x.cls !== "none");
   }
@@ -3401,12 +3435,30 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   /** A wind-down refund the card refused, settled by another method the
    *  holder agreed (the operator's record): the request is closed as done
    *  with the operator's note. Only a wind-down request with a failed part
-   *  and nothing pending at Stripe. */
+   *  and nothing pending at Stripe. The payment's refunds are read first: one
+   *  of ours that stands settles its part instead (`already_refunded`), and
+   *  so does any that covers a part about to go back to the balance; nothing
+   *  is recorded while they cannot be read (`unread`). */
   async function windDownSettle(keyId, { action, note: why = "" } = {}) {
     const text = typeof why === "string" ? why.trim() : "";
     if (!text || text.length > 300 || (action !== "paid-other" && action !== "return-to-balance")) return { status: "invalid" };
     const hits = await keysByKeyId(String(keyId || ""));
     if (!hits.length) return { status: "not_found" };
+    const asked = hits[0].rec?.refundRequest;
+    let found = [];
+    if (asked?.cause === "winddown" && asked.state === "failed") {
+      for (const p of partsOf(hits[0].rec)) {
+        if (p.state !== "failed" || !p.pi) continue;
+        let live;
+        try { live = (await liveRefundsOf(stripe, p.pi)).filter((x) => !(p.failedIds || []).includes(x.id)); } catch { return { status: "unread", keyId }; }
+        const ours = live.filter((x) => x.metadata?.credits_refund_request === keyId);
+        for (const x of ours) await settleRefund({ ...x, payment_intent: p.pi });
+        const had = Math.max(0, (Number(p.targetCents) || 0) - (Number(p.cents) || 0));
+        if (ours.length) found = found.concat(ours);
+        else if (action === "return-to-balance" && live.reduce((n, x) => n + (Number(x.amount) || 0), 0) > had) found = found.concat(live);
+      }
+      if (found.length) return { status: "already_refunded", keyId, refunds: found.map((x) => ({ id: x.id, status: x.status, usd: (Number(x.amount) || 0) / 100 })) };
+    }
     return mutate(hits[0].hash, (rec) => {
       const rr = rec?.refundRequest;
       if (!rec || rec.keyId !== keyId || !rr || rr.cause !== "winddown" || rr.state === "done" || rr.state === "returned") return { result: { status: "not_listed" } };
@@ -3431,7 +3483,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
 
   /** Keys whose requested refund failed, or never finished: not sent (pending
-   *  past STUCK_MS), or sent and still pending at Stripe past SENT_STUCK_MS. */
+   *  past STUCK_MS, or at once when a send got no answer), or sent and still
+   *  pending at Stripe past SENT_STUCK_MS. */
   async function refundRequestsOwed() {
     const t = now();
     return (await allKeysLite()).filter(({ rec }) => {
@@ -3445,7 +3498,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!rr || rr.state === "done" || rr.state === "returned") return false;
       if (rr.state === "failed") return true;
       // A part that waits for the operator's approval is owed at once.
-      return partsOf(rec).some((p) => p.state === "failed" || partAwaitsApproval(p) || (p.state !== "done" && (p.refundId ? t - Number(p.sentAt || rr.at) > SENT_STUCK_MS : t - Number(rr.at) > STUCK_MS)));
+      return partsOf(rec).some((p) => p.state === "failed" || partAwaitsApproval(p) || (p.state !== "done" && !p.refundId && p.send?.unanswered) || (p.state !== "done" && (p.refundId ? t - Number(p.sentAt || rr.at) > SENT_STUCK_MS : t - Number(rr.at) > STUCK_MS)));
     }).map(({ rec }) => rec.keyId);
   }
 

@@ -77,7 +77,7 @@ const stripe = {
     // result. A full refund of a charge with nothing left is refused.
     create: async (a, o) => {
       if (hang && hang.pi === a.payment_intent && !hang.used) { hang.used = true; await hang.until; throw new Error("socket hang up"); }
-      if (refundFails || a.payment_intent === failPi) throw new Error("this payment cannot be refunded right now");
+      if (refundFails || a.payment_intent === failPi) throw Object.assign(new Error("this payment cannot be refunded right now"), { statusCode: 400 });
       const key = o?.idempotencyKey || null;
       if (key && refundsInFlight.has(key)) throw new Error("idempotency_key_in_use");
       if (key && refundsByKey.has(key)) return refundsByKey.get(key);

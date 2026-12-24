@@ -9,6 +9,9 @@
 //   - a card that refuses the refund lands in needs-other-method and is not
 //     sent again; the operator records it paid another way or hands it back
 //     to the balance, where it follows the unclaimed-property path;
+//   - only a refusal by Stripe lists a row there: a send whose outcome is not
+//     known is repeated under its key, and the list, a settle and a pass read
+//     what Stripe has on the payment;
 //   - a balance disabled for a dispute is skipped, a call in flight waits;
 //   - card monitors: the unused part of the paid period is refunded on that
 //     invoice, the subscription canceled, once; a disputed one is not refunded;
@@ -21,7 +24,7 @@
 //   - the script prints counts and totals only and moves nothing on a dry run.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purchase checks (see the file)
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -63,7 +66,7 @@ const stripe = {
     create: async (a, opts = {}) => {
       createAttempts++;
       if (opts.idempotencyKey && byIdem[opts.idempotencyKey]) return { ...made[byIdem[opts.idempotencyKey]] };
-      if (tooOld.has(a.payment_intent)) { const e = new Error("charge too old"); e.code = "charge_expired_for_refund"; throw e; }
+      if (tooOld.has(a.payment_intent)) { const e = new Error("charge too old"); e.statusCode = 400; e.code = "charge_expired_for_refund"; throw e; }
       const c = charges[a.payment_intent];
       if (c.amount_refunded + a.amount > c.amount) throw new Error("amount exceeds charge");
       const status = refusing.has(a.payment_intent) ? "failed" : "succeeded";
@@ -248,6 +251,128 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
   ok((await docBook.get("meta:start")) === null && (await docBook.putOnce("meta:start", { kind: "meta", at: "2026-12-20T00:00:00.000Z" })).at === "2026-12-20T00:00:00.000Z", "the stored book forgets a cleared start and takes a new one");
   const src = await serverSourceText();
   ok(/const was = windDownOn\(\);[\s\S]{0,400}if \(!st\.on \|\| !was\) startCleared = await windDownRun\(\)\.clearStart\(\)/.test(src), "the switch route clears the start when the wind-down ends or a new one starts");
+}
+
+// ---- 4c. a send whose outcome is not known, and rows listed before one was told apart ----
+{
+  const HOUR = 3_600_000;
+  // As Stripe keeps a key: its first answer, a saved error included, for 24 hours; a request under a key still in hand is a 409.
+  const world = () => {
+    const w = { t: Date.parse("2026-12-05T12:00:00Z"), pay: {}, refunds: [], keys: new Map(), sends: [], faults: [], canceled: [], listDown: false, sessions: {}, subs: {}, invoices: {} };
+    const fail = (statusCode, message, code) => Object.assign(new Error(message), { statusCode, code, type: statusCode === 409 ? "StripeIdempotencyError" : statusCode === 429 ? "StripeRateLimitError" : statusCode >= 500 ? "StripeAPIError" : "StripeInvalidRequestError" });
+    const standing = (pi) => w.refunds.filter((r) => r.payment_intent === pi && r.status !== "failed").reduce((n, r) => n + r.amount, 0);
+    w.standing = standing;
+    w.stripe = {
+      checkout: { sessions: { retrieve: async (id) => w.sessions[id] } },
+      paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: { amount: w.pay[pi], amount_refunded: standing(pi) } }) },
+      invoices: { retrieve: async (id, o) => ({ id, amount_paid: w.invoices[id].amount_paid, ...(o?.expand?.includes("payments") ? { payments: { data: [{ payment: { payment_intent: w.invoices[id].payment_intent } }] } } : {}) }) },
+      subscriptions: {
+        retrieve: async (id) => ({ id, status: w.subs[id].status, latest_invoice: { id: w.subs[id].invoice, ...w.invoices[w.subs[id].invoice] }, ...periodFor(w.subs[id].from, 30) }),
+        cancel: async (id) => { w.canceled.push(id); w.subs[id].status = "canceled"; return { id }; },
+      },
+      refunds: {
+        retrieve: async (id) => structuredClone(w.refunds.find((r) => r.id === id)),
+        list: async ({ payment_intent }) => { if (w.listDown) throw fail(503, "unavailable"); return { data: structuredClone(w.refunds.filter((r) => r.payment_intent === payment_intent)) }; },
+        create: async (a, o) => {
+          const k = o.idempotencyKey, had = w.keys.get(k), fault = w.faults.shift();
+          w.sends.push({ key: k, pi: a.payment_intent, amount: a.amount });
+          if (fault === "never") throw Object.assign(new Error("connection lost"), { type: "StripeConnectionError" });
+          if (fault === 409 || fault === 429 || fault === 401) throw fail(fault, "not now");
+          if (had && w.t - had.at < DAY) { if (had.error) throw had.error; if (had.a.amount !== a.amount) throw fail(400, "other parameters under this key"); return structuredClone(had.r); }
+          const keep = { at: w.t, a }; w.keys.set(k, keep);
+          if (fault === 500) throw keep.error = fail(500, "an error on our side");
+          if (fault === "refused") throw keep.error = fail(400, "too old", "charge_expired_for_refund");
+          if (standing(a.payment_intent) + a.amount > w.pay[a.payment_intent]) throw keep.error = fail(400, "more than is left", "charge_already_refunded");
+          const r = { id: `re_w${w.refunds.length + 1}`, status: "succeeded", amount: a.amount, payment_intent: a.payment_intent, metadata: a.metadata };
+          w.refunds.push(r); keep.r = structuredClone(r);
+          if (fault === "lost") throw Object.assign(new Error("connection lost"), { type: "StripeConnectionError" });
+          return structuredClone(r);
+        },
+      },
+    };
+    const dir = mkdtempSync(join(DIR, "w-"));
+    w.cr = createCredits({ stripe: w.stripe, baseUrl: "https://agent402.tools", storeDir: dir, log: () => {}, now: () => w.t });
+    w.store = new Map(); w.book = memoryWindDownBook();
+    w.make = () => createWindDownRun({ credits: w.cr, subs: { _store: w.store }, stripe: w.stripe, book: w.book, now: () => w.t, log: () => {} });
+    w.run = w.make();
+    w.pass = () => w.make().run({ limit: 50 });
+    w.keysSent = () => new Set(w.sends.map((x) => x.key)).size;
+    w.rec = (K) => JSON.parse(readFileSync(join(dir, `k_${hashKey(K.key)}.json`), "utf8"));
+    w.save = (K, f) => { const file = join(dir, `k_${hashKey(K.key)}.json`), rec = w.rec(K); f(rec); writeFileSync(file, JSON.stringify(rec)); w.cr = createCredits({ stripe: w.stripe, baseUrl: "https://agent402.tools", storeDir: dir, log: () => {}, now: () => w.t }); };
+    // A key with $20 on it, $15 spent: $5 of the payment is owed, so a second refund of it would fit.
+    w.key = async (n = 1) => { w.sessions[`cs_${n}`] = { id: `cs_${n}`, mode: "payment", payment_status: "paid", payment_intent: `pi_k${n}`, customer_details: { email: `k${n}@x.test` }, metadata: { credits_pack: "credits-20" } }; w.pay[`pi_k${n}`] = CREDIT_PACKS["credits-20"].cents; const K = await w.cr.claim(`cs_${n}`); for (let i = 0; i < 3; i++) { const a = w.cr.authorize(K.key, 5); w.cr.settle(a.hash, a.heldMicro, "whois"); } return K; };
+    // A card monitor 20 days into its 30: a third of the period is owed.
+    w.sub = (id = "sub_1") => { w.store.set(id, { subId: id, status: "active" }); w.subs[id] = { status: "active", invoice: `in_${id}`, from: w.t - 20 * DAY }; w.invoices[`in_${id}`] = { amount_paid: 600, payment_intent: `pi_${id}` }; w.pay[`pi_${id}`] = 600; };
+    return w;
+  };
+  const listOf = async (w) => (await w.make().needsOtherMethod());
+  for (const fault of ["lost", "never", 500, 409, 429, 401]) {
+    const w = world(); w.sub(); w.faults = [fault]; const one = await w.pass();
+    ok(one.cardMonitors.errors === 1 && one.cardMonitors.needsOtherMethod === 0 && one.plan.remaining === 1 && (await listOf(w)).length === 0 && w.canceled.length === 0, `card monitor, ${fault}: nothing is listed for another method, and it waits for the next pass`);
+    if (fault === 500) w.t += 25 * HOUR;
+    await w.pass(); await w.pass();
+    ok(w.standing("pi_sub_1") === 200 && w.keysSent() === 1 && w.canceled.length === 1 && (await w.book.get("card:sub_1")).state === "done", `card monitor, ${fault}: a later pass refunds it once, under the same key`);
+    const c = world(), K = await c.key(); c.faults = [fault]; const two = await c.pass();
+    ok(two.credits.errors === 1 && two.credits.needsOtherMethod === 0 && two.plan.credits.pending.count === 1 && (await listOf(c)).length === 0 && c.rec(K).refundRequest.state === "pending", `credits, ${fault}: nothing is listed for another method, and it waits for the next pass`);
+    ok((await c.cr.windDownSettle(K.keyId, { action: "paid-other", note: "x" })).status === "not_listed", `credits, ${fault}: it cannot be recorded as paid another way`);
+    ok((await c.cr.refundRequestsOwed()).includes(K.keyId), `credits, ${fault}: it is on the owed list at once`); if (fault === 500) c.t += 25 * HOUR;
+    await c.pass(); await c.pass();
+    ok(c.standing("pi_k1") === 500 && c.keysSent() === 1 && c.rec(K).refundRequest.state === "done", `credits, ${fault}: a later pass refunds it once, under the same key`);
+  }
+  {
+    const w = world(); w.sub(); const K = await w.key(); w.faults = ["refused", "refused"]; const r = await w.pass(), l = await listOf(w);
+    ok(r.cardMonitors.needsOtherMethod === 1 && r.credits.needsOtherMethod === 1 && l.length === 2 && l.every((x) => x.stripe === "no refund" && x.payments.length === 1 && x.payments[0].refunds.length === 0) && l.some((x) => x.keyId === K.keyId && x.payments[0].payment === "pi_k1" && x.payments[0].owedUsd === 5) && l.some((x) => x.subId === "sub_1" && x.payments[0].payment === "pi_sub_1"), "refused by Stripe: both are listed, each with its payment and no refund on it");
+    const n = w.sends.length; await w.pass(); ok(w.sends.length === n, "and neither is sent again");
+  }
+  // Tries near the end of a key's life.
+  for (const what of ["card", "credits"]) {
+    const w = world(); if (what === "card") w.sub(); else await w.key(); const pi = what === "card" ? "pi_sub_1" : "pi_k1", owed = what === "card" ? 200 : 500;
+    w.faults = ["never", "never"]; await w.pass(); w.t += 22 * HOUR + 50 * 60_000; await w.pass(); w.t += 20 * 60_000; await w.pass();
+    ok(w.sends.length === 2 && w.standing(pi) === 0, `${what}: 23 hours after the first try, with one less than an hour old, nothing is sent`);
+    w.t += HOUR; await w.pass(); ok(w.sends.length === 3 && w.standing(pi) === owed, `${what}: an hour after that try, it is sent once`);
+  }
+  // The subscription is gone, or renewed, before the outcome is known.
+  {
+    const w = world(); w.sub(); w.faults = ["never"]; await w.pass(); w.store.get("sub_1").status = "canceled"; w.subs.sub_1.status = "canceled";
+    ok((await w.run.plan()).remaining === 1, "a monitor canceled meanwhile still counts as remaining"); await w.pass(); ok(w.standing("pi_sub_1") === 200 && (await w.run.plan()).remaining === 0, "and is refunded by the next pass");
+    const x = world(); x.sub(); x.faults = ["lost"]; await x.pass(); x.t += 11 * DAY; Object.assign(x.subs.sub_1, { invoice: "in_next", from: x.t - DAY }); x.invoices.in_next = { amount_paid: 600, payment_intent: "pi_next" }; x.pay.pi_next = 600; await x.pass();
+    ok(x.standing("pi_sub_1") === 200 && x.standing("pi_next") === 600 && (await x.book.get("card:sub_1:in_sub_1")).state === "done" && x.canceled.length === 1, "one renewed meanwhile: the earlier refund is found and kept, and the new period is refunded");
+    const y = world(); y.sub(); y.faults = ["never"]; await y.pass(); await y.make().clearStart(); y.t += 5 * DAY; await y.pass();
+    ok(y.standing("pi_sub_1") === 200, "a start stamped anew does not change an amount already asked for");
+  }
+  // Rows listed by an earlier build, which wrote them after any error.
+  {
+    const w = world(); w.sub("sub_1"); w.sub("sub_2"); const A = await w.key(1), B = await w.key(2);
+    w.faults = ["lost", "lost"]; await w.cr.windDownRefund(A.keyId); await w.cr.windDownRefund(B.keyId); // each made at Stripe
+    w.refunds = w.refunds.filter((r) => r.payment_intent !== "pi_k2");
+    for (const K of [A, B]) w.save(K, (rec) => { rec.refundRequest.state = "failed"; for (const p of rec.refundRequest.parts) { p.state = "failed"; p.why = "send_failed"; delete p.send; } });
+    w.refunds.push({ id: "re_old", status: "succeeded", amount: 200, payment_intent: "pi_sub_1", metadata: { winddown_sub: "sub_1", winddown_invoice: "in_sub_1" } }, { id: "re_hand", status: "pending", amount: 200, payment_intent: "pi_sub_2", metadata: {} });
+    for (const id of ["sub_1", "sub_2"]) { await w.book.put(`card:${id}`, { kind: "card", subId: id, state: "needs-other-method", cents: 200, refundId: null, invoiceId: `in_${id}`, why: "send_failed", at: "2026-12-05T11:00:00.000Z" }); w.store.get(id).status = "canceled"; }
+    await w.book.put("mpp:ms_9", { kind: "mpp", subId: "ms_9", state: "needs-other-method", cents: 100, why: "no_payment_record" });
+    const n = w.sends.length, was = JSON.stringify([w.rec(A), await w.book.all()]), l = await listOf(w), row = (id) => l.find((x) => x.keyId === id || x.subId === id);
+    ok(row(A.keyId).stripe === "refund found" && row(A.keyId).payments[0].refunds[0].ours === true && row(A.keyId).payments[0].refunds[0].usd === 5 && /do not pay it by hand/.test(row(A.keyId).next), "an earlier credits row Stripe did refund: the list says so");
+    ok(row(B.keyId).stripe === "no refund" && row(B.keyId).payments[0].payment === "pi_k2", "one it did not: the list says there is none");
+    ok(row("sub_1").stripe === "refund found" && row("sub_1").payments[0].payment === "pi_sub_1" && row("sub_1").payments[0].refunds[0].ours === true && row("sub_2").stripe === "refund found" && row("sub_2").payments[0].refunds[0].ours === false && row("sub_2").payments[0].refunds[0].status === "pending", "card monitors too, the payment read from the invoice, a refund made by hand included");
+    ok(!("stripe" in row("ms_9")), "a wallet period has no card payment to read");
+    ok(w.sends.length === n && JSON.stringify([w.rec(A), await w.book.all()]) === was, "reading the list sends and changes nothing");
+    w.listDown = true; const down = await listOf(w);
+    ok(down.filter((x) => x.payments).every((x) => x.stripe === "could not be read" && /do not pay it by hand/.test(x.next)), "while Stripe cannot be read, the list says so");
+    ok((await w.cr.windDownSettle(B.keyId, { action: "return-to-balance", note: "x" })).status === "unread" && w.rec(B).refundRequest.state === "failed", "and no row is settled"); w.listDown = false;
+    const st = await w.cr.windDownSettle(A.keyId, { action: "return-to-balance", note: "holder asked" });
+    ok(st.status === "already_refunded" && st.refunds[0].usd === 5 && w.rec(A).refundRequest.state === "done" && w.rec(A).balanceMicro === 0, "settling a row Stripe did refund closes it as refunded, and puts nothing back on the balance");
+    await w.pass(); ok(w.sends.length === n && (await w.book.get("card:sub_1")).state === "done" && (await w.book.get("card:sub_1")).refundId === "re_old" && (await w.book.get("card:sub_2")).state === "needs-other-method" && w.rec(B).refundRequest.state === "failed", "a pass writes the monitor Stripe did refund as done, leaves the others listed, and sends nothing");
+    w.refunds.push({ id: "re_hand2", status: "succeeded", amount: 500, payment_intent: "pi_k2", metadata: {} });
+    ok((await w.cr.windDownSettle(B.keyId, { action: "return-to-balance", note: "x" })).status === "already_refunded" && w.rec(B).balanceMicro === 0, "a balance refunded by hand in the dashboard is not put back either");
+    ok((await w.cr.windDownSettle(B.keyId, { action: "paid-other", note: "refunded in the dashboard" })).status === "paid-other" && w.rec(B).refundRequest.state === "done", "and is recorded as paid another way");
+  }
+  {
+    const w = world(), K = await w.key(); w.faults = ["lost"]; await w.cr.windDownRefund(K.keyId);
+    w.save(K, (rec) => { rec.refundRequest.state = "failed"; rec.refundRequest.parts[0].state = "failed"; rec.refundRequest.parts[0].why = "send_failed"; }); await w.pass();
+    ok(w.sends.length === 1 && w.rec(K).refundRequest.state === "done", "a pass writes the earlier credits row Stripe did refund as done, and sends nothing");
+  }
+  const { refusedByStripe } = await import("../src/stripe-refused.js");
+  ok([400, 402, 404].every((c) => refusedByStripe({ statusCode: c })) && [401, 403, 409, 429, 500, 503, undefined].every((c) => !refusedByStripe({ statusCode: c })) && !refusedByStripe({ statusCode: 400, type: "StripeRateLimitError" }) && !refusedByStripe({ statusCode: 400, type: "StripeIdempotencyError" }), "a 400, 402 or 404 is a refusal; anything else is not");
+  ok(/r\.status === "unread" \? 503 : r\.status === "not_listed" \|\| r\.status === "already_refunded" \? 409 : 200/.test(await serverSourceText()), "the settle route answers 503 while Stripe cannot be read, and 409 for a row already refunded");
 }
 
 // ---- 5. the switch ------------------------------------------------------------

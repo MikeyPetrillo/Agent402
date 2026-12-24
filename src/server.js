@@ -6946,7 +6946,7 @@ app.post("/__operator/wind-down/settle", express.json({ limit: "4kb" }), async (
   if (!_credits) return res.status(404).json({ error: "credits are not configured" });
   const keyId = String(req.body?.keyId || "");
   if (!/^[0-9a-f]{12}$/.test(keyId)) return res.status(400).json({ error: "keyId must be a 12-character key id" });
-  try { const r = await _credits.windDownSettle(keyId, { action: req.body?.action, note: req.body?.note }); res.status(r.status === "invalid" ? 400 : r.status === "not_found" ? 404 : r.status === "not_listed" ? 409 : 200).json(r); }
+  try { const r = await _credits.windDownSettle(keyId, { action: req.body?.action, note: req.body?.note }); res.status(r.status === "invalid" ? 400 : r.status === "not_found" ? 404 : r.status === "unread" ? 503 : r.status === "not_listed" || r.status === "already_refunded" ? 409 : 200).json(r); }
   catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 if (!humanCheckoutEnabled()) {
