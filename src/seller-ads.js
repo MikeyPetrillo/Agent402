@@ -540,12 +540,17 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     return JSON.stringify(r) !== was;
   }
   const usdcRows = (a, pi) => (a.refunds || []).filter((r) => r.method === "usdc" && r.pi === pi);
-  /** Read a payment's refunds and settle what is owed on it. `event`: a refund the processor just told of; a failure it tells is final, whatever the list says yet. Throws while the list cannot be read. */
+  /** Read a payment's refunds and settle what is owed on it. `event`: a refund the processor just told of; a failure it tells is final, whatever the list says yet. Throws while the list cannot be read. Answers the list and each row as the store holds it (another server may have settled it: the copy read here before can be older). */
   async function reconcile(pi, event = null) {
     let list = await refundsAt(pi);
     if (event?.id && GONE.has(event.status)) list = [...list.filter((x) => x?.id !== event.id), event];
-    await update((ads) => { let moved = false; for (const a of Object.values(ads)) for (const r of usdcRows(a, pi)) moved = settleUsdc(a, r, list, now()) || moved; return moved ? true : SKIP_UPDATE; });
-    return list;
+    let rows = new Map();
+    await update((ads) => {
+      let moved = false; rows = new Map();
+      for (const a of Object.values(ads)) for (const r of usdcRows(a, pi)) { moved = settleUsdc(a, r, list, now()) || moved; rows.set(`${a.id}:${r.key}`, structuredClone(r)); }
+      return moved ? true : SKIP_UPDATE;
+    });
+    return { list, rows };
   }
   const approving = new Set();
   /** What an ad owes in USDC, and to whom, with its paying wallet read from the processor (never kept here). */
@@ -568,15 +573,17 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (live && approving.has(id)) throw err(409, "that refund is being sent now");
     if (live) approving.add(id);
     try {
-      for (const { key } of open) {
-        let list = null;
-        try { list = await reconcile(open.find((x) => x.key === key).pi); } catch { /* said as unread */ }
-        const read = () => at(cache.ads, id)?.refunds.find((x) => x.key === key), r = read();
+      for (const first of open) {
+        const key = first.key, tag = `${id}:${key}`;
+        let list = null, r = first;
+        try { const got = await reconcile(first.pi); list = got.list; r = got.rows.get(tag) || first; } catch { /* said as unread */ }
         const { p, row } = await owedOf(ad, r), say = (result, extra = {}) => out.push({ ...row, result, ...extra });
         if (r.state !== "approval") { say(r.state === "done" ? (r.byHand ? "already_refunded" : "sent") : r.state, r.refundId ? { refundId: r.refundId } : {}); continue; }
         if (!live) { say("owed"); continue; }
         // The charge shows more refunded than its list does: one is being made elsewhere, and nothing is added to it.
-        if (!p || !list || p.refunded > centsOf(list)) { say("unread"); continue; }
+        const made = (list || []).filter((x) => x?.metadata?.seller_ad_refund === tag);
+        // Nor is anything sent while the list shows one of ours that stands.
+        if (!p || !list || p.refunded > centsOf(list) || made.some((x) => !GONE.has(x.status))) { say("unread"); continue; }
         if (!p.coin) { say("not_usdc"); continue; }
         if (byHandOf(r, list).length) { say("partly_refunded"); continue; } // finished in the dashboard, by the person who began it there
         if (p.coin.screen === "listed") {
@@ -589,14 +596,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           say("held", { sanctionsEvent: ev ? "recorded" : "not recorded: record it by hand" }); continue;
         }
         if (p.coin.screen !== "clear") { say("unscreened"); continue; }
-        const tag = `${id}:${key}`, made = list.filter((x) => x?.metadata?.seller_ad_refund === tag).length;
         try {
-          // The key moves with each failed try, so two approvals of one refund are one send and a retry is a new one.
-          const got = await stripe().refunds.create({ payment_intent: r.pi, amount: r.cents, metadata: { seller_ad_refund: tag } }, { idempotencyKey: `seller-ad-refund-${tag}-${made}-${r.attempts || 0}` });
+          // The key moves with each failed try, so two approvals of one refund are one send and a retry is a new one. The
+          // tries are those read before the list was: a send another server has made since is in the list, or has this key.
+          const got = await stripe().refunds.create({ payment_intent: r.pi, amount: r.cents, metadata: { seller_ad_refund: tag } }, { idempotencyKey: `seller-ad-refund-${tag}-${made.length}-${first.attempts || 0}` });
           if (!got?.id || GONE.has(got.status)) throw new Error(`the processor answered ${String(got?.status)}`);
           // Settled as any reading is: one whose failure was told before this answer came stays owed.
-          await update((ads) => { const a = at(ads, id), x = a?.refunds.find((y) => y.key === key); if (!x) return SKIP_UPDATE; settleUsdc(a, x, [{ ...got, metadata: { seller_ad_refund: tag } }], now()); x.approvedAt = iso(now()); return x; });
-          const state = read()?.state;
+          const now_ = await update((ads) => { const a = at(ads, id), x = a?.refunds.find((y) => y.key === key); if (!x) return SKIP_UPDATE; settleUsdc(a, x, [{ ...got, metadata: { seller_ad_refund: tag } }], now()); x.approvedAt = iso(now()); return x; });
+          const state = now_?.state;
           log(`[seller-ads] ${id}: the operator approved USDC refund ${key}; ${state === "done" ? "sent" : state === "pending" ? "sent, and the processor has not finished it" : "it did not go through and stays owed"}`);
           say(state === "done" ? "sent" : state === "pending" ? "pending" : "failed", { refundId: got.id });
         } catch (e) {
@@ -760,7 +767,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     let byHand = false, list = null;
     if (type === "charge.refunded" && typeof pi === "string" && pi) {
       byHand = Object.values(cache.ads).some((a) => usdcRows(a, pi).length);
-      if (byHand || ad?.paidWith === "usdc") list = await reconcile(pi);
+      if (byHand || ad?.paidWith === "usdc") ({ list } = await reconcile(pi));
     }
     if (!ad) return byHand;
     const dispute = type === "charge.dispute.created";

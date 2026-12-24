@@ -382,6 +382,10 @@ for (const [what, how, why, cents, currency] of [
   const q = rig(), l = await q.paid(1); await q.ads.decline(l.id, { why: "kind" }); const make = q.stripe.refunds.create;
   q.stripe.refunds.create = async (p, op) => { const r = await make(p, op), answer = structuredClone(r); await q.fail(r); return answer; };
   ok((await q.ads.approveRefund(l.id, { live: true })).refunds[0].result === "failed" && isOwed(await owedOn(q, l.id)), "its failure told before the send is answered: it stays owed");
+  // Another server sends it between this one's reading of the ad and of the payment.
+  const z = rig(), y = await z.paid(1); await z.ads.decline(y.id, { why: "kind" }); const other = z.make(), listed = z.stripe.refunds.list; let turn = true;
+  z.stripe.refunds.list = async (p) => { if (turn) { turn = false; await other.approveRefund(y.id, { live: true }); } return listed(p); };
+  ok((await z.ads.approveRefund(y.id, { live: true })).refunds[0].result === "sent" && z.sends() === 1 && z.refunds.length === 1, "two servers approve it, one after the other's send: one refund");
   // The list cannot be read: nothing is decided, and the event is asked for again.
   const n = rig(), m = await n.paid(1); await n.ads.decline(m.id, { why: "kind" }); n.hand(m.pi); const list = n.stripe.refunds.list; n.stripe.refunds.list = async () => { throw new Error("no answer"); };
   ok((await n.refunded(m.pi)).error === 503 && isOwed(await owedOn(n, m.id)) && (await n.ads.approveRefund(m.id, { live: true })).refunds[0].result === "unread" && n.sends() === 0, "while the payment's refunds cannot be read it stays owed, nothing is sent, and the event is sent again");
