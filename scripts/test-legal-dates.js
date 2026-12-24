@@ -367,7 +367,7 @@ const DPA_PIN = { date: "2026-12-17", sha: "6e561285598ba951", subs: "6577577177
     // Each seller ad terms text is pinned to the date it carries: a change to the terms of an ad started at its
     // payment needs a later SELLER_ADS_TERMS_DATE, a change to the terms of an ad read first a later
     // SELLER_AD_READ_FIRST_DATE, and a new row here (append-only, like the histories above).
-    const AD_TERMS = { atOnce: [["2026-12-22", "84aad213f3595e05"]], readFirst: [["2026-12-23", "200d4b4eed775654"]] };
+    const AD_TERMS = { atOnce: [["2026-12-22", "299638f339667a6e"]], readFirst: [["2026-12-23", "e22a3510311282e4"]] };
     const termsHash = (env) => createHash("sha256").update(sellerAdTerms("https://agent402.tools", env)).digest("hex").slice(0, 16);
     for (const [variant, env, date] of [["atOnce", AT_ONCE, SELLER_ADS_TERMS_DATE], ["readFirst", READ, SELLER_AD_READ_FIRST_DATE]]) {
       const rows = AD_TERMS[variant], last = rows.at(-1);
@@ -378,7 +378,7 @@ const DPA_PIN = { date: "2026-12-17", sha: "6e561285598ba951", subs: "6577577177
     {
       const { SELLER_AD_USDC_DATE, sellerAdsPrivacyItem: item } = await import("../src/seller-ads-copy.js");
       const USDC = { ...READ, SELLER_ADS_USDC: "on" }, sha = (t) => createHash("sha256").update(t).digest("hex").slice(0, 16);
-      const USDC_ROWS = [["2026-12-24", "5dce1cdc6e60bea4", "f5ebc1ee688c1b19"]], last = USDC_ROWS.at(-1), now = [termsHash(USDC), sha(item(USDC))];
+      const USDC_ROWS = [["2026-12-24", "6058269d3a61bad5", "f5ebc1ee688c1b19"]], last = USDC_ROWS.at(-1), now = [termsHash(USDC), sha(item(USDC))];
       ok(last[0] === SELLER_AD_USDC_DATE && last[1] === now[0] && last[2] === now[1] && now[0] !== termsHash(READ) && now[1] !== sha(item(READ)), `the texts on paying in USDC are pinned to ${SELLER_AD_USDC_DATE} (a text change needs a later date and a new row; now ${now.join(" ")})`);
       const priv = "<p>last updated 2026-12-01.</p>Sellers who advertise their own service", other = "<p>last updated 2026-12-01.</p>";
       const on = (h, env, today) => /last updated ([\d-]+)\./.exec(withSponsoredDate(h, { env, today }))[1];

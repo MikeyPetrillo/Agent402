@@ -1,6 +1,6 @@
 // The seller ads' routes (src/seller-ads.js): the order and private pages, the
 // JSON API the pages and an agent use, the ad's counted link, and the operator
-// view (list, approve, decline, pause, refund, end, the approval of a USDC refund, the VAT check). Every
+// view (list, approve, decline, pause, refund, end, the approval of a refund, the VAT check). Every
 // route answers the ordinary not-found while SELLER_ADS is off, but
 // the private page while any record is held (sellerAdTextsServed); the operator's stay, so an ad held by a switched-off server can still be ended.
 import express from "express";
@@ -9,7 +9,7 @@ import { NOT_CHARGED } from "./not-charged.js";
 import { jsSrc } from "./ledger-chrome.js";
 import { adShell } from "./sponsored-listing-copy.js";
 import { sponsoredAddressKey } from "./sponsored-listing.js";
-import { sellerAdsOrderPage, sellerAdManagePage, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE } from "./seller-ads-copy.js";
+import { sellerAdsOrderPage, sellerAdManagePage, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE } from "./seller-ads-copy.js";
 import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsMax, sellerAdsUsdc } from "./sponsored-switch.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { usdcRegionOf } from "./seller-ads-usdc.js";
@@ -39,7 +39,8 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   app.get("/api/seller-ads", sold, (req, res) => {
     res.set("Cache-Control", "no-store").json({
       priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
-      ...(sellerAdsReadFirst() ? { starts: { when: "once we have read the ad, normally within one business day of payment; its days count from then", refundedInFullIfNotReadWithinDays: SELLER_AD_REVIEW_MAX_DAYS, exception: SELLER_AD_SCREEN_WAIT } } : {}),
+      ...(sellerAdsReadFirst() ? { starts: { when: "once we have read the ad, normally within one business day of payment; its days count from then", owedBackInFullIfNotReadWithinDays: SELLER_AD_REVIEW_MAX_DAYS, exception: SELLER_AD_SCREEN_WAIT } } : {}),
+      refunds: SELLER_AD_REFUND_LINE,
       ...(sellerAdsUsdc() ? { usdc: { locationAllowed: usdcRegionOf(saleLocationOf(req)) !== null, where: SELLER_AD_USDC_WHERE, check: "payWith in the checkout's answer names what that checkout takes", refunds: SELLER_AD_USDC_REFUND_LINE } } : {}),
       order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", legalName: "registered business name", country: "US", email: "for the receipt", agree: true } },
       next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix.",
@@ -90,10 +91,10 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
     try { res.json({ ok: true, id, ...(await run(id, req.body)) }); } catch (e) { refuse(res, e); }
   };
   const body = express.json({ limit: "2kb" });
-  const ended = ({ ad, refund, held = null }) => ({ status: ad.status, refundUsd: (refund?.cents || 0) / 100, refunds: ad.refunds.map(({ key, cents, state }) => ({ key, usd: cents / 100, state })), ...(held ? { held: true, sanctionsEvent: held.eventRecorded ? "recorded" : "not recorded: record it by hand" } : {}) });
+  const ended = ({ ad, refund, held = null }) => ({ status: ad.status, refundUsd: (refund?.cents || 0) / 100, refunds: ad.refunds.map(({ key, cents, state }) => ({ key, usd: cents / 100, state })), ...(refund?.cents > 0 && ad.refunds.some((r) => r.state === "approval") ? { next: "nothing was sent: POST /__operator/seller-ads/refund-approve approves and sends the refund" } : {}), ...(held ? { held: true, sanctionsEvent: held.eventRecorded ? "recorded" : "not recorded: record it by hand" } : {}) });
   // {"id"}: a paid ad that waits was read and may run: it starts now, and its days count from now. `showing` false: its address failed our last check, and it is not shown until one passes.
   app.post("/__operator/seller-ads/approve", body, act(async (id) => startAnswer(await ads.approve(id))));
-  // {"id", "reason", "note"?}: a paid ad that waits was read and will not run: the whole price goes back, and the seller is told the reason's sentence.
+  // {"id", "reason", "note"?}: a paid ad that waits was read and will not run: the whole price is owed back, and the seller is told the reason's sentence.
   app.post("/__operator/seller-ads/decline", body, act(async (id, b) => {
     const reasons = Object.keys(SELLER_AD_DECLINE_REASONS), bad = (m) => Object.assign(new Error(m), { statusCode: 400 });
     if (typeof b.reason !== "string" || !Object.hasOwn(SELLER_AD_DECLINE_REASONS, b.reason)) throw bad(`pass {"id", "reason"}: the reason is one of ${reasons.join(", ")}`);
@@ -104,13 +105,13 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   }));
   // {"id", "paused": true|false}: its time stops while it is paused.
   app.post("/__operator/seller-ads/pause", body, act(async (id, b) => { if (typeof b.paused !== "boolean") throw Object.assign(new Error('pass {"id", "paused": true|false}'), { statusCode: 400 }); return { status: (await ads.setPaused(id, b.paused)).status }; }));
-  // {"id", "full": true|false}: end the ad and refund its unused days, or the whole price.
+  // {"id", "full": true|false}: end the ad; its unused days, or the whole price, are owed back. Nothing is sent until refund-approve.
   app.post("/__operator/seller-ads/refund", body, act(async (id, b) => ended(await ads.end(id, { full: b.full === true }))));
-  // {"id", "breach": true}: the seller broke the terms: ended, nothing refunded. Any other end refunds. A waiting ad never ran, so this
+  // {"id", "breach": true}: the seller broke the terms: ended, nothing owed back. Any other end leaves a refund owed. A waiting ad never ran, so this
   // keeps its price only when a screen matched it: its payment is held with a blocked-payment event; any other waiting ad is declined.
   app.post("/__operator/seller-ads/end", body, act(async (id, b) => { if (b.breach !== true) throw Object.assign(new Error('pass {"id", "breach": true} to end an ad with no refund; any other end is /__operator/seller-ads/refund'), { statusCode: 400 }); return ended(await ads.end(id, { breach: true })); }));
-  // {"id", "live"?: true}: the refund owed on an ad paid in USDC. Without `live` it answers what is owed, to whom, the wallet it
-  // goes back to and that wallet's screen, and sends nothing; with it, this request is the approval, and the refund is sent.
+  // {"id", "live"?: true}: the refund owed on an ad, by card or in USDC. Without `live` it answers what is owed, to whom and since when, with
+  // a paying wallet and its screen, and sends nothing; with it, this request is the approval, and the refund is sent.
   app.post("/__operator/seller-ads/refund-approve", body, act(async (id, b) => { const r = await ads.approveRefund(id, { live: b.live === true }); return { ...r, ...(r.live ? {} : { sent: false, next: 'add "live": true to approve and send' }) }; }));
   // {"id"}: the order's VAT number was read as valid in its authority's register.
   app.post("/__operator/seller-ads/vat-verified", body, act(async (id) => ({ vatVerifiedAt: (await ads.verifyVat(id)).vatVerifiedAt })));

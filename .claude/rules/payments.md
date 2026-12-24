@@ -1188,14 +1188,14 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   (`evaluate`: the site proof by TXT record or `adProof` in `/.well-known/agent402-owner`, the endpoint's unpaid 402, the
   listing screen, the router's never-buy rules, sanctions names and payees), holds a place, then opens a Stripe session
   that expires before the hold. `claim` decides a session once in one store update, from any webhook delivery or the
-  private page: kept, or refunded in full (no place, another billing country, a second payment, sales off), or held
+  private page: kept, or owed back in full (no place, another billing country, a second payment, sales off), or held
   with a sanctions event for a blocking-program country. A kept ad is read before it starts (`sellerAdsReadFirst`: the
   default; `SELLER_ADS_REVIEW=off` starts it at its payment, and a checkout keeps what it told its seller): it is
   `waiting`, shown nowhere, on its place, screened each day, its days not begun, and the operator is mailed the two routes.
   `approve` starts it (`startsAt` and `endsAt` count from then; its answer says when the ad is not shown because its
   address failed the last check); `decline` (a reason of `SELLER_AD_DECLINE_REASONS`, an optional plain note) or
-  `SELLER_AD_REVIEW_MAX_DAYS` (3) unread turns it away with its whole price by the same refund path. Those two are the
-  only ways a waiting ad's price goes back: a card network's warning, a dispute and a screen's match send nothing by
+  `SELLER_AD_REVIEW_MAX_DAYS` (3) unread turns it away with its whole price owed back. Those two are the
+  only ways a waiting ad's price is owed back: a card network's warning, a dispute and a screen's match send nothing by
   themselves. A warned ad (`warnedAt`) is never started, and we are mailed at once. A disputed one (`disputedAt`) is
   held off the board with its wait stopped, neither started nor declined; won, it waits to be read again with the time
   it had left; lost, it is turned away. One a list matched is never started and never refunded by the clock: at its
@@ -1212,13 +1212,18 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   runs waits while the ad is paused. A checkout an earlier release opened starts at its payment, as its
   card page said. An order is paid under the terms served when its checkout opens: `termsDate` is read again there,
   and the date of the terms the order was made under stays in `orderTermsDate` when the two differ. Before rolling back to a release without `waiting`, approve or decline every waiting ad: that release
-  neither shows nor refunds one. `end` refunds the unused days (the day in progress counts as
-  unused) unless the reason is a breach. A refund is written before it is sent, found again by its
-  `seller_ad_refund` metadata, retried `REFUND_ATTEMPTS` times, then booked owed in the refund ledger (network `card`,
-  evidence `seller-ad:<id>:<key>`). An unpaid checkout holds a
+  neither shows nor refunds one. `end` leaves the unused days owed back (the day in progress counts as
+  unused) unless the reason is a breach. **No refund is sent by a job, a webhook, a decline or an end, by card or in
+  USDC:** every path writes it as `approval` (`owes`), `refundsOwed` leads the operator's list, oldest first, with the
+  amount, to whom and `since`, we are mailed at once and each day, `sellerAdReview` reads due, and only
+  `POST /__operator/seller-ads/refund-approve {"id", "live": true}` sends it (`approveRefund`; without `live` it shows what
+  is owed). The terms name 5 business days for the refund of an ad we ended: `refundSendBy` is that moment, on the
+  row as `sendBy` and in the note and its subject. A dispute on a payment still owed a refund holds that row
+  (`disputedAt`): won, it is owed again; lost, the bank returned it (`byBank`). A row an earlier release left due, failed
+  or booked waits for the same approval (`fromEarlier`). An unpaid checkout holds a
   place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens
   without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the
-  operator ends meanwhile is refunded once the dispute is won); a pause of ours comes back after a won one. A checked VAT
+  operator ends meanwhile is owed its refund once the dispute is won); a pause of ours comes back after a won one. A checked VAT
   number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the
   private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`),
   and the advertising terms' date also follows `SELLER_ADS_REVIEW`, whose two settings print different terms (`advertisingTermsDate`).
@@ -1236,11 +1241,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   it cannot. An ad paid in USDC (`paidWith: "usdc"`) always waits to be read, the note to us states the order's country, the
   state the checkout was opened from (`usdcFrom`) and the billing country the payment names, and `approve` screens the
   paying wallet again. A checkout completed unpaid keeps the order closed (`payingUntil`, a day at most) until
-  `async_payment_succeeded` claims it or `async_payment_failed` (`onPaymentSessionFailed`) opens it again. No refund of a
-  USDC payment is sent by a job, a webhook or a decline: every path writes it as `approval` (`owes`), `refundsOwed` leads
-  the operator's list with the business, its email and the paying wallet (read from Stripe, never kept), we are mailed each
-  day, `sellerAdReview` reads due, and only `POST /__operator/seller-ads/refund-approve {"id", "live": true}` sends it, after
-  the wallet's screen; without `live` it shows what is owed. A failed send, or a refund Stripe later fails, waits for a new
+  `async_payment_succeeded` claims it or `async_payment_failed` (`onPaymentSessionFailed`) opens it again. A refund of a
+  USDC payment waits for the same approval as a card's, is listed with the paying wallet (read from Stripe, never kept) and
+  is sent only after that wallet's screen. What follows holds for both. A failed send, or a refund Stripe later fails, waits for a new
   approval. `reconcile` settles every such row from Stripe's list of the payment's refunds, read at the event, the approval or
   the minute job, never from an event's amount: a row is done only on `succeeded`, stays in `refundsOwed` while pending, and
   returns to `approval` when the refund it rests on failed, one made by hand in the dashboard included (`handIds`), or to

@@ -4562,7 +4562,6 @@ const sellerAds = createSellerAds({
   recordSanctions: recordSanctionsEvent,
   termsDate: () => advertisingTermsDate(),
   recordSale: ({ priceUsd, tx, billing, email }) => recordSale({ slug: SELLER_AD_SLUG, priceUsd, rail: "card", network: "stripe", payer: null, tx, wire: "stripe-checkout", ...billingLocationOf(billing), buyerEmail: email }),
-  recordOwed: recordRefundOwedVerdict,
   mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: BASE_URL, ...extra }); return m ? faSendEmail(m) : false; },
 });
 // The minute job while ads may run. Switched off, an hourly pass holds and then

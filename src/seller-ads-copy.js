@@ -31,8 +31,23 @@ export const SELLER_AD_SCREEN_WAIT = `If one of our screens matches the ad, thos
 const payPhrase = (env) => (sellerAdsUsdc(env) ? "by card, or in USDC where the checkout offers it" : "by card");
 /** Where the checkout offers USDC, as the order page and /api/seller-ads say it (usdcOfferedAt, src/seller-ads-usdc.js). */
 export const SELLER_AD_USDC_WHERE = "The checkout can offer USDC to businesses based in the United States when they open it from a US state other than New York. If we cannot tell which state you open it from, it takes a card only.";
+/** How any refund of an ad is sent (approveRefund, src/seller-ads.js): the order page, the card page, the offer. */
+export const SELLER_AD_REFUND_LINE = "A person here approves each refund before it is sent.";
 /** What becomes of a USDC payment that goes back (approveRefund, src/seller-ads.js): the order page, the card page, the offer. */
 export const SELLER_AD_USDC_REFUND_LINE = "A refund of a payment made in USDC goes back in USDC to the wallet that paid, once we approve it.";
+/** The time the terms name for the refund of an ad we ended, in business days. */
+const REFUND_BUSINESS_DAYS = 5;
+/**
+ * The moment that time ends for an owed refund (ISO), or null when the terms name none for it: only an ad we ended has
+ * one. Counted from when it was owed, Saturdays and Sundays (UTC) left out; a holiday is counted, so the date we are
+ * told is never later than the one the terms mean.
+ */
+export function refundSendBy(r) {
+  let t = Date.parse(String(r?.at ?? ""));
+  if (r?.why !== "ended_by_us" || !Number.isFinite(t)) return null;
+  for (let left = REFUND_BUSINESS_DAYS; left > 0;) { t += 86_400_000; const d = new Date(t).getUTCDay(); if (d !== 0 && d !== 6) left--; }
+  return new Date(t).toISOString();
+}
 /** Why we declined an ad we read: the operator names one (src/seller-ads-routes.js), and the seller is told its sentence. */
 export const SELLER_AD_DECLINE_REASONS = Object.freeze({
   kind: "It is for a kind of service our advertising terms do not accept.",
@@ -93,9 +108,9 @@ ${both ? `<h2 id="outside-services">Ads for your own service</h2>
   <li><b>Your claims are yours.</b> You answer for your service, your name, your words and every claim in them. They must be true, and yours to use. We check only what item 3 says and our screens; passing them is not our approval of your service.</li>
   <li><b>No endorsement.</b> Every ad is labeled Ad and names your site as the one that paid. You may not present it anywhere as our recommendation, ranking, review or partnership.</li>
   <li><b>Payment and tax.</b> You pay ${SELLER_AD_PRICE} once, by card${usdc ? ", or in USDC where the checkout offers it" : ""}, before the ad starts. Nothing renews. You are asked to pay only after every check has passed and a place is free. Any sales tax we must collect is included in the price. You are responsible for any other tax on your purchase.</li>
-${readFirst ? `  <li><b>When your ad starts.</b> We read your ad before it starts, ${READ_FIRST} of your payment. Until then it is not shown, it keeps its place, and its ${SELLER_AD_DAYS} days have not begun: they count from the moment it starts, and we write to you then. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment, it does not run and the whole payment is refunded to the card. If your payment is disputed before the ad starts, the ad waits and that time stops until the dispute is decided; if the bank returns your payment, the ad does not run. If one of our screens matches your ad before it starts, it does not start and the ${SELLER_AD_REVIEW_MAX_DAYS} days do not apply while a person checks the match: we write to you, and when the check is done the whole payment is refunded to the card, unless the law requires us to hold it.</li>
-` : ""}${usdc ? USDC_TERMS : ""}  <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and the whole payment is refunded to the card. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
-  <li><b>If we pause or end an ad.</b> While we pause an ad its time stops. A pause lasts at most ${SELLER_AD_PAUSE_MAX_DAYS} days: after that the ad ends. A pause for a disputed payment lasts until the dispute is decided; if the bank returns your payment, the ad ends. If we end your ad for a reason that is not your breach of these terms, we refund the unused days to the card, in proportion to the ${SELLER_AD_DAYS} days, with the day in progress counted as unused. We send that refund within 5 business days; your bank may take longer to show it.</li>
+${readFirst ? `  <li><b>When your ad starts.</b> We read your ad before it starts, ${READ_FIRST} of your payment. Until then it is not shown, it keeps its place, and its ${SELLER_AD_DAYS} days have not begun: they count from the moment it starts, and we write to you then. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment, it does not run and we owe you the whole payment. We refund it to the card once a person here has approved the refund. If your payment is disputed before the ad starts, the ad waits and that time stops until the dispute is decided; if the bank returns your payment, the ad does not run. If one of our screens matches your ad before it starts, it does not start and the ${SELLER_AD_REVIEW_MAX_DAYS} days do not apply while a person checks the match: we write to you, and when the check is done we refund the whole payment to the card, once a person here has approved the refund, unless the law requires us to hold it.</li>
+` : ""}${usdc ? USDC_TERMS : ""}  <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and we owe you the whole payment. We refund it to the card once a person here has approved the refund. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
+  <li><b>If we pause or end an ad.</b> While we pause an ad its time stops. A pause lasts at most ${SELLER_AD_PAUSE_MAX_DAYS} days: after that the ad ends. A pause for a disputed payment lasts until the dispute is decided; if the bank returns your payment, the ad ends. If we end your ad for a reason that is not your breach of these terms, we refund the unused days to the card, in proportion to the ${SELLER_AD_DAYS} days, with the day in progress counted as unused. A person here approves that refund before it is sent, and we send it within ${REFUND_BUSINESS_DAYS} business days; your bank may take longer to show it.</li>
   <li><b>When nothing is refunded.</b> If we end your ad because you broke these terms, or you ask us to end it early, the price is not refunded. We check your address again each day. While it fails that check the ad is not shown and its time still runs.</li>
   <li><b>Sanctions and compliance.</b> You state that neither you nor any owner, director or controller of your business is on a U.S. sanctions list or located in a sanctioned country or region, and that you follow anti-bribery and anti-money laundering laws. We screen the names and payment addresses you give before you pay${readFirst ? ", each day while the ad waits to be read" : ""} and each day while the ad runs.</li>
   <li><b>Fair use.</b> You will not open your own ad's link to raise its count, or arrange for others to, or try to change our search results or readings in any way.</li>
@@ -129,7 +144,7 @@ export function sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries, max, en
   <li><b>Where it shows.</b> After the results of a tool search on our API, our search page and our MCP connector, labeled Ad. An answer carries one ad at most, and ads take turns.</li>
   <li><b>When it shows.</b> Only when a search matches the words of your ad and our own search has a good result for it. Callers can turn ads off.</li>
   <li><b>What it never does.</b> It changes no result, no ranking and nothing our router buys. We promise no number of showings, clicks or sales.</li>
-${sellerAdsReadFirst(env) ? `  <li><b>When it starts.</b> After you pay, we read the ad before it starts, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded. ${SELLER_AD_SCREEN_WAIT}</li>
+${sellerAdsReadFirst(env) ? `  <li><b>When it starts.</b> After you pay, we read the ad before it starts, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded. ${SELLER_AD_SCREEN_WAIT} ${SELLER_AD_REFUND_LINE}</li>
 ` : ""}${sellerAdsUsdc(env) ? `  <li><b>Paying in USDC.</b> ${SELLER_AD_USDC_WHERE} ${SELLER_AD_USDC_REFUND_LINE}</li>
 ` : ""}  <li><b>Places.</b> At most ${max} run at once. <span id="sa-board">Your private page says whether one is free before you pay.</span></li>
 </ul>
@@ -204,54 +219,65 @@ const usdcCheckLines = (ad) => [
   `Paid in USDC${ad.coin?.network ? ` on ${ad.coin.network}` : ""}${ad.coin?.token && ad.coin.token !== "usdc" ? ` (the token was ${String(ad.coin.token).toUpperCase()})` : ""}. USDC is only for businesses in the United States, outside New York, so check that too: the order gives the country ${ad.country}, the checkout was opened from ${ad.usdcFrom || "a place we did not record"}, and the payment names ${ad.billing?.country ? `a billing address in ${ad.billing.country}` : "no billing country"}.`,
   ...(ad.billedWithheld ? ["Its billing address is in New York, where USDC is not offered. Decide with that in mind."] : []),
 ];
-/** What we owe on an ad paid in USDC, and to whom. The paying wallet is read by the route, never kept or mailed. */
-const owedLines = (ad, approve) => {
-  const due = (ad.refunds || []).filter((r) => r.state === "approval");
-  return ["A seller ad paid in USDC did not run, or did not run in full, and we owe a refund. Nothing has been sent, and nothing is sent until you approve it.",
-    ...due.map((r) => `Owed: ${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}. Payment: ${r.pi}. Since: ${day(r.at)}.${r.error ? ` The last try was not sent: ${r.error}` : ""}`),
-    `Owed to: ${ad.legalName || "a business whose order had been deleted"}${ad.email ? `, ${ad.email}` : ""}. It goes back ${coinWords(ad)} to the wallet that paid.`,
+/** The refunds of an ad that wait for us (src/seller-ads.js awaiting), and the earliest day the terms name for one of them. */
+const dueOf = (ad) => (ad.refunds || []).filter((r) => r.state === "approval" && !r.disputedAt);
+const sendByOf = (ad) => dueOf(ad).map(refundSendBy).filter(Boolean).sort()[0] ?? null;
+/** Why each is owed, as the note to us says it. */
+const OWED_WHY = {
+  declined: "we declined the ad", not_read: "we did not read the ad in time", ended_by_us: "we ended the ad", second_payment: "the ad had already been paid for", no_place: "no place was free",
+  seller_running: "another ad of this seller was running", country: "the payment was billed in another country", region: "we cannot sell ads in the billing country", not_sold: "we had stopped selling ads",
+  no_order: "the order had expired", amount: "the amount was not the price", wallet: "we cannot take a payment from that wallet", refunded_in_full: "a refund made in the dashboard did not go through",
+};
+/** What we owe on an ad, to whom, and since when. A paying wallet is read by the route, never kept or mailed. */
+const owedLines = (ad, approve, late) => {
+  const due = dueOf(ad), usdc = due.filter((r) => r.method === "usdc").length, by = sendByOf(ad);
+  return ["A seller ad did not run, or did not run in full, and we owe a refund. Nothing is sent until you approve it.",
+    ...(by ? [late ? `The advertising terms said this refund is sent by ${day(by)}. That time has passed: approve it now.` : `The advertising terms say this refund is sent within ${REFUND_BUSINESS_DAYS} business days: approve it before ${day(by)}.`] : []),
+    ...due.map((r) => `Owed: ${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}, ${r.method === "usdc" ? "paid in USDC" : "paid by card"}, because ${OWED_WHY[r.why] || "the ad could not run"}. Payment: ${r.pi}. Since: ${day(r.at)}.${r.error ? ` The last try was not sent: ${r.error}` : ""}`),
+    `Owed to: ${ad.legalName || "a business whose order had been deleted"}${ad.email ? `, ${ad.email}` : ""}. It goes back ${usdc === due.length ? `${coinWords(ad)} to the wallet that paid` : usdc ? "to the card or the wallet that paid" : "to the card that paid"}.`,
     ...(ad.host ? [`Site: ${ad.host}`] : []), `Order: ${ad.id}`,
-    `To see the wallet and its screen, with nothing sent: ${approve}.`,
+    `To see what is owed${usdc ? ", and the wallet and its screen," : ""} with nothing sent: ${approve}.`,
     `To approve and send it: the same request with "live": true added.`,
     "This note is sent again each day until the refund is sent."];
 };
 /** The same for a payment made in USDC, where the sentence above speaks of a card. */
 const REFUSED_WHY_USDC = { country: "Your payment names a billing country other than the one you gave.", region: "We cannot sell ads in the billing country your payment names." };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
-export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, paidWith = ad?.paidWith ?? null } = {}) {
-  const usdc = paidWith === "usdc", inCoin = coinWords(ad);
+export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, now = Date.now(), paidWith = ad?.paidWith ?? null } = {}) {
+  const usdc = paidWith === "usdc", inCoin = coinWords(ad), goesBack = usdc ? `${inCoin} to the wallet that paid` : "to your card";
   // To us: a paid ad that waits to be read (`again`: the daily reminder), one that started unread, one a sanctions list
   // matched after its payment, and a waiting one the card network warned about. Never its private link.
   if (kind === "started" || kind === "match" || kind === "waiting" || kind === "warned" || kind === "owed") {
     const waits = ad.status === "waiting", decline = `POST ${baseUrl}/__operator/seller-ads/decline with {"id": "${ad.id}", "reason": "other"}`;
     const approveRefund = `POST ${baseUrl}/__operator/seller-ads/refund-approve with {"id": "${ad.id}"}`;
-    // A USDC payment is never returned by a clock or a decline alone: each says what it leaves owed.
-    const byItself = usdc ? "its whole price is owed back in USDC, and nothing is sent until you approve that refund" : "its whole price is refunded to the card automatically";
+    // No payment is returned by a clock or a decline alone: each says what it leaves owed.
+    const owedBack = usdc ? "owed back in USDC" : "owed back to the card", byItself = `its whole price is ${owedBack}, and nothing is sent until you approve that refund`;
+    const by = sendByOf(ad), late = Boolean(by) && now > Date.parse(by);
     const lines = kind === "owed"
-      ? owedLines(ad, approveRefund)
+      ? owedLines(ad, approveRefund, late)
       : kind === "waiting"
       ? [`A paid seller ad ${again ? "still waits" : "waits"} to be read. It is not shown, and its ${SELLER_AD_DAYS} days have not begun. Read it: is it one of the kinds the advertising terms refuse?`,
         ...(ad.disputeWonAt ? ["Its payment was disputed, and the bank decided for us. It waits to be read again, with the time it had left."] : []),
         `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`,
         ...(usdc ? usdcCheckLines(ad) : []),
         ad.warnedAt ? "The card network warned that its payment may be fraudulent, so it cannot be started." : `To start it: POST ${baseUrl}/__operator/seller-ads/approve with {"id": "${ad.id}"}. Its ${SELLER_AD_DAYS} days count from then.`,
-        `${usdc ? "To decline it, which leaves its whole price owed back in USDC until you approve that refund" : "To decline it with a full refund"}: ${decline}. The reason is one of ${Object.keys(SELLER_AD_DECLINE_REASONS).join(", ")}, and the seller is told it in plain words; "note" adds a sentence of yours.`,
-        `Not read by ${day(ad.reviewBy)}, ${usdc ? "it does not start: " : ""}${byItself}. This note is sent again each day while it waits.`]
+        `To decline it, which leaves its whole price ${owedBack} until you approve that refund: ${decline}. The reason is one of ${Object.keys(SELLER_AD_DECLINE_REASONS).join(", ")}, and the seller is told it in plain words; "note" adds a sentence of yours.`,
+        `Not read by ${day(ad.reviewBy)}, it does not start: ${byItself}. This note is sent again each day while it waits.`]
       : kind === "warned"
       ? ["The card network warned that the payment for a seller ad that waits to be read may be fraudulent. The ad cannot be started. The warning itself refunded nothing.",
-        usdc ? `To turn it away: ${decline}. Its whole price is then owed back in USDC, and is sent when you approve that refund.` : `To return its whole price now: ${decline}.`,
-        ad.check?.listed === true ? "One of our screens also matched this ad, so nothing is refunded until you decide." : usdc ? `Left as it is until ${day(ad.reviewBy)}, ${byItself}.` : `Left as it is, its whole price is refunded to the card automatically at ${day(ad.reviewBy)}.`,
+        `To turn it away: ${decline}. Its whole price is then ${owedBack}, and is sent when you approve that refund.`,
+        ad.check?.listed === true ? "One of our screens also matched this ad, so nothing is owed back until you decide." : `Left as it is until ${day(ad.reviewBy)}, ${byItself}.`,
         `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`]
       : kind === "match" && waits
-      ? ["A paid seller ad that waits to be read matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It cannot be started, and while the match stands its price goes back only if you decline it. Read its record and the sanctions events.",
-        usdc ? `If the match is false, decline it: ${decline}. Its whole price is then owed back in USDC, and is sent when you approve that refund.` : `If the match is false, decline it with a full refund: ${decline}.`,
+      ? ["A paid seller ad that waits to be read matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It cannot be started, and while the match stands its price is owed back only if you decline it. Read its record and the sanctions events.",
+        `If the match is false, decline it: ${decline}. Its whole price is then ${owedBack}, and is sent when you approve that refund.`,
         `If the match is true, hold its payment: POST ${baseUrl}/__operator/seller-ads/end with {"id": "${ad.id}", "breach": true}. Nothing is refunded, a blocked-payment event is recorded, and the seller is told to write to us.`,
         `${ad.heldAt ? "Its wait has ended: it has left the board, and it still waits for your decision." : `It keeps its place until ${day(ad.reviewBy)}. After that it leaves the board and still waits for your decision.`} This note is sent again each day until you decide.`,
         `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`]
       : kind === "started"
-      ? ["A seller ad started. Look it over: is it one of the kinds the advertising terms refuse?", `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`, `To pause it: POST ${baseUrl}/__operator/seller-ads/pause with {"id": "${ad.id}", "paused": true}. To end it with a refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}"}.`]
-      : ["A running seller ad matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It is no longer shown. Read its record and the sanctions events.", `If the match is false, end it with a full refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}", "full": true}.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
-    return { to: HELP, subject: kind === "owed" ? `Seller ad refund ${again ? "still owed" : "owed"} in USDC: ${ad.id}` : kind === "waiting" ? `Seller ad ${again ? "still waits" : "waits"} to be read: ${ad.host}` : kind === "started" ? `Seller ad started: ${ad.host}` : kind === "warned" ? `Seller ad payment warning: ${ad.id}` : `Seller ad ${again ? "still needs" : "needs"} a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
+      ? ["A seller ad started. Look it over: is it one of the kinds the advertising terms refuse?", `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`, `To pause it: POST ${baseUrl}/__operator/seller-ads/pause with {"id": "${ad.id}", "paused": true}. To end it, which leaves its unused days owed back until you approve that refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}"}.`]
+      : ["A running seller ad matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It is no longer shown. Read its record and the sanctions events.", `If the match is false, end it: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}", "full": true}. Its whole price is then ${owedBack}, and is sent when you approve that refund.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
+    return { to: HELP, subject: kind === "owed" ? `Seller ad refund ${again ? "still owed" : "owed"}${late ? ", past the time the terms name" : by ? `, send by ${by.slice(0, 10)}` : ""}: ${ad.id}` : kind === "waiting" ? `Seller ad ${again ? "still waits" : "waits"} to be read: ${ad.host}` : kind === "started" ? `Seller ad started: ${ad.host}` : kind === "warned" ? `Seller ad payment warning: ${ad.id}` : `Seller ad ${again ? "still needs" : "needs"} a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
   }
   if (!ad?.email) return null;
   const link = `${baseUrl}${SELLER_AD_MANAGE_PATH}#${ad.id}.${ad.token}`, terms = `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`;
@@ -264,18 +290,18 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     lines = [
       `We received ${money(ad.paidCents)} from ${ad.legalName} for one ad on Agent402, for ${SELLER_AD_DAYS} days.`,
       `Service advertised: ${ad.url}`,
-      ...(waits ? [`Your ad starts once we have read it, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts, and we write to you then.`, `If we have not read it by ${day(ad.reviewBy)}, it does not run and your whole payment is ${usdc ? `owed back to you. The same holds if we decline it. A refund goes back ${inCoin} to the wallet that paid, once we approve it` : "refunded to your card automatically. If we decline it, your whole payment is refunded too"}. If one of our screens matches your ad before it starts, that time does not apply while a person checks the match, and we write to you.`] : [`Starts: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`]),
+      ...(waits ? [`Your ad starts once we have read it, ${READ_FIRST}. Its ${SELLER_AD_DAYS} days count from the moment it starts, and we write to you then.`, `If we have not read it by ${day(ad.reviewBy)}, it does not run and your whole payment is owed back to you. The same holds if we decline it. A refund goes back ${goesBack}, once we approve it. If one of our screens matches your ad before it starts, that time does not apply while a person checks the match, and we write to you.`] : [`Starts: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`]),
       `Order: ${ad.id}. Payment: ${ad.pi}.`,
       ad.taxCents > 0 ? `Tax included in the price: ${money(ad.taxCents)}.${ad.vatId ? ` Your VAT number: ${ad.vatId}.` : ""}` : ad.vatId ? `Your VAT number: ${ad.vatId}. VAT: reverse charge, accounted for by the recipient.` : "Any sales tax we must collect is included in the price.",
       "Nothing renews.",
       waits ? `Your private page, with the state of your ad and, once it runs, the counts of times shown and link opened: ${link}` : `Your private page, with the counts of times shown and link opened: ${link}`,
-      `If we end the ad for a reason that is not your breach of the terms, we refund the unused days${usdc ? ` ${inCoin} to the wallet that paid, once we approve the refund` : ""}. Terms: ${terms}`,
+      `If we end the ad for a reason that is not your breach of the terms, we refund the unused days ${goesBack}, once we approve the refund. Terms: ${terms}`,
     ];
   } else if (kind === "running") {
     subject = "Your Agent402 ad is running";
     lines = [`We have read your ad for ${ad.url}, and it is running.`, `Started: ${day(ad.startsAt)}`, `Ends: ${day(ad.endsAt)}`, `Order: ${ad.id}.`, `Your private page, with the counts of times shown and link opened: ${link}`, `Terms: ${terms}`];
   } else if (kind === "checking") {
-    // A screen matched a waiting ad and its wait has ended: the refund its receipt named is not sent while a person decides.
+    // A screen matched a waiting ad and its wait has ended: the refund its receipt named is not owed while a person decides.
     subject = "Your Agent402 ad has not started";
     lines = ["Your ad has not started. We are still checking it, so the refund time in your receipt does not apply. We will write to you when the check is done.", `Order: ${ad.id}.`, `Terms: ${terms}`];
   } else if (kind === "refused") {
@@ -283,10 +309,10 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     // Read and declined: the reason the operator named, and its own sentence when it wrote one.
     const said = why === "declined" ? `We read your ad, and it will not run. ${Object.hasOwn(SELLER_AD_DECLINE_REASONS, ad.declined?.why ?? "") ? SELLER_AD_DECLINE_REASONS[ad.declined.why] : SELLER_AD_DECLINE_REASONS.other}${ad.declined?.note ? ` ${ad.declined.note}` : ""}` : (usdc && REFUSED_WHY_USDC[why]) || REFUSED_WHY[why] || "The ad could not start.";
     subject = "Your Agent402 ad did not start";
-    lines = [held ? "Your ad did not start. Write to us about the payment." : `${said} It did not run, and ${usdc ? `we owe you your whole payment. It goes back ${inCoin} to the wallet that paid, once we approve the refund` : "your whole payment is being refunded to your card"}.`, `Order: ${ad.id}.`];
+    lines = [held ? "Your ad did not start. Write to us about the payment." : `${said} It did not run, and we owe you your whole payment. It goes back ${goesBack}, once we approve the refund.`, `Order: ${ad.id}.`];
   } else {
     subject = "Your Agent402 ad has ended";
-    lines = [breach ? "We ended your ad because it broke the advertising terms. The price is not refunded." : `We ended your ad. We ${usdc ? "owe you" : "are refunding"} ${money(refund?.cents || 0)}${usdc ? "" : " to your card"} for ${refund?.days || 0} unused day${refund?.days === 1 ? "" : "s"} of ${SELLER_AD_DAYS}.${usdc ? ` It goes back ${inCoin} to the wallet that paid, once we approve the refund.` : ""}`, `Order: ${ad.id}.`, `Terms: ${terms}`];
+    lines = [breach ? "We ended your ad because it broke the advertising terms. The price is not refunded." : `We ended your ad. We owe you ${money(refund?.cents || 0)} for ${refund?.days || 0} unused day${refund?.days === 1 ? "" : "s"} of ${SELLER_AD_DAYS}. It goes back ${goesBack}, once we approve the refund.`, `Order: ${ad.id}.`, `Terms: ${terms}`];
   }
   lines.push(`Questions: ${HELP}`);
   return { to: ad.email, subject, text: `${lines.join("\n\n")}\n\nAgent402, Havok Holdings LLC`, html: `${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}<p>Agent402, Havok Holdings LLC</p>` };

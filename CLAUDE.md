@@ -137,9 +137,9 @@ LLC: credit the entity, never a personal name.
 - `src/seller-ads.js` (seller ads, off unless `SELLER_ADS=on`: an outside seller buys one labeled ad for its own service by
   card, at most `SELLER_ADS_MAX` (5) at once, `SELLER_ADS_FILE` without a state database; a paid ad waits until the
   operator has read it and starts on approval, unless `SELLER_ADS_REVIEW=off` starts it at its payment; only a decline or
-  3 days unread returns a waiting ad's price, and `sellerAdReview` on the operator view of `/api/gateway-status` says when one waits; checks in
+  3 days unread makes a waiting ad's price owed back, no refund is sent but by the operator's `refund-approve`, and `sellerAdReview` on the operator view of `/api/gateway-status` says when one waits; checks in
   `src/seller-ads-rules.js`, every text in `src/seller-ads-copy.js`, routes in `src/seller-ads-routes.js`; `SELLER_ADS_USDC=on`
-  offers USDC beside the card to US orders outside New York, `src/seller-ads-usdc.js`, its refunds sent only on the operator's approval;
+  offers USDC beside the card to US orders outside New York, `src/seller-ads-usdc.js`;
   `.claude/rules/payments.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its

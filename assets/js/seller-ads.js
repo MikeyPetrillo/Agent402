@@ -54,7 +54,7 @@
   var waiting = function (j) {
     if (j.waiting.disputed) return "paid. It has not started: its payment is disputed, and it waits until the bank decides.";
     if (j.inReview) return "paid. It has not started, while we check this ad. The refund time in your receipt does not apply during this check. We will write to you when it is done.";
-    return "paid. It starts once we have read it, normally within one business day, and runs for " + j.waiting.days + " days from then." + (j.waiting.readBy ? " If we have not read it by " + when(j.waiting.readBy) + (j.paidWith === "usdc" ? ", it does not start and we owe you your whole payment. It goes back in USDC to the wallet that paid, once we approve it." : ", your whole payment is refunded to your card automatically.") : "");
+    return "paid. It starts once we have read it, normally within one business day, and runs for " + j.waiting.days + " days from then." + (j.waiting.readBy ? " If we have not read it by " + when(j.waiting.readBy) + ", it does not start and we owe you your whole payment. It goes back " + (j.paidWith === "usdc" ? "in USDC to the wallet that paid" : "to your card") + ", once we approve it." : "");
   };
   var render = function (j) {
     var s = $("sa-state");
