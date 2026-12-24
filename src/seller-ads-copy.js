@@ -325,7 +325,7 @@ function owedMail(owed, { baseUrl, now, click, over = [], cleared = [] }) {
 /** The same for a payment made in USDC, where the sentence above speaks of a card. */
 const REFUSED_WHY_USDC = { country: "Your payment names a billing country other than the one you gave.", region: "We cannot sell ads in the billing country your payment names." };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
-export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), owed = null, click = null, over = [], cleared = [], was = null, result = null, error = null, ad: codeAd = null, paidWith = ad?.paidWith ?? null } = {}) {
+export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), owed = null, click = null, over = [], cleared = [], unseen = false, was = null, result = null, error = null, ad: codeAd = null, paidWith = ad?.paidWith ?? null } = {}) {
   if (kind === "owed") return owed?.length || over.length || cleared.length ? owedMail(owed || [], { baseUrl, now, click, over, cleared }) : null;
   if (kind === "refund_code") return codeMail({ ad: codeAd, row, was, result, error, click });
   const usdc = paidWith === "usdc", inCoin = coinWords(ad), goesBack = usdc ? `${inCoin} to the wallet that paid` : "to your card";
@@ -400,14 +400,16 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     // The amount is the refund's as it is written, never the price: a part that already went back is off it.
     const mine = (ad.refunds || []).filter((r) => r.why === why), back = mine.find((r) => r.state !== "done") || mine.at(-1), timed = Object.hasOwn(REFUND_DAYS, why ?? "") && ad.endedAt;
     const whole = back ? ad.books?.[back.pi]?.due ?? back.cents : 0, none = !back && ad.books?.[ad.pi]?.due > 0;
-    const owe = back?.bankUnread ? "a dispute on your payment closed. We are checking what the bank already returned to you, and we owe you the rest." : back && back.cents < whole ? `we owe you ${money(back.cents)}. The other ${money(whole - back.cents)} of your payment already went back to you.` : "we owe you your whole payment.";
+    const owe = back?.bankUnread ? "a dispute on your payment closed. We are checking what the bank already returned to you, and we owe you the rest." : unseen ? "we are checking whether part of your payment already went back to you, and we owe you the rest." : back && back.cents < whole ? `we owe you ${money(back.cents)}. The other ${money(whole - back.cents)} of your payment already went back to you.` : "we owe you your whole payment.";
     const money_ = none || back?.state === "done" ? "your whole payment was refunded." : timed ? `${owe} We send it back ${goesBack} within ${REFUND_DAYS[why]} business days of ${day(ad.endedAt)}. ${SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.` : `${owe} It goes back ${goesBack}, once we approve the refund.`;
     lines = [held ? "Your ad did not start. Write to us about the payment." : `${said} It did not run, and ${money_}`, `Order: ${ad.id}.`];
   } else {
     subject = "Your Agent402 ad has ended";
-    // `refund`: what is owed as it was written (`cents`), of what the end came to (`of`).
+    // `refund`: what is owed as it was written (`cents`), of what the end came to (`of`). `unseen`: the payment's refunds could not be read, so no amount is named as owed.
     const c = refund?.cents || 0, of = refund?.of ?? c, days = `${refund?.days || 0} unused day${refund?.days === 1 ? "" : "s"} of ${SELLER_AD_DAYS}`, sendsBack = `It goes back ${goesBack}, once we approve the refund.`;
     const owe = !of ? "It had no unused days, so no refund is owed." : refund.unread ? `Its ${days} come to ${money(of)}. We are checking what the bank already returned to you in a dispute, and we owe you the rest. ${sendsBack}`
+      : refund.byBank ? `Its ${days} come to ${money(of)}. The bank already returned at least that much of your payment to you in a dispute, so nothing more is owed.`
+      : refund.unseen ? `Its ${days} come to ${money(of)}. We are checking whether part of your payment already went back to you, and we owe you the rest. ${sendsBack}`
       : !c ? `Its ${days} come to ${money(of)}. At least that much of your payment already went back to you, so nothing more is owed.`
         : c < of ? `Its ${days} come to ${money(of)}, and ${money(of - c)} already went back to you. We owe you ${money(c)}. ${sendsBack}` : `We owe you ${money(c)} for ${days}. ${sendsBack}`;
     lines = [breach ? "We ended your ad because it broke the advertising terms. The price is not refunded." : `We ended your ad. ${owe}`, `Order: ${ad.id}.`, `Terms: ${terms}`];

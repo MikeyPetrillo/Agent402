@@ -61,7 +61,7 @@
 // THE STORE is one JSON document (src/json-document.js), changed only through
 // update(). An ad's private token is in it and on no operator answer. Counts
 // are a number per ad and day in the shared store: no query, caller or address.
-import { addDue, bookOf, disputeDecided, disputeOpened, disputeUnheard, GONE, readRefundsInto, recordBounds, recordReturned, recount, rowsAt } from "./seller-ad-owed.js";
+import { addDue, bankCovers, bookOf, disputeDecided, disputeOpened, disputeUnheard, GONE, readRefundsInto, recordBounds, recordReturned, recount, rowsAt } from "./seller-ad-owed.js";
 import { newRefundCode, readRefundCode, refundClickReady, refundClickUrl, sameCode, sameSaid, saidOf } from "./seller-ad-refund-click.js";
 import { randomBytes } from "node:crypto";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -144,8 +144,8 @@ const awaiting = (a) => (a.refunds || []).filter((r) => r.state === "approval" &
 const owedList = (ads) => Object.values(ads).flatMap((ad) => unsettled(ad).map((row) => ({ ad, row }))).sort((x, y) => Number(Boolean(x.row.disputedAt)) - Number(Boolean(y.row.disputedAt)) || (ms(refundSendBy(x.row)) || Infinity) - (ms(refundSendBy(y.row)) || Infinity) || ms(x.row.at) - ms(y.row.at) || 0);
 /** Payments of which more went back than we came to owe, after a send of ours, and we were not told yet (src/seller-ad-owed.js). */
 const overList = (ads) => Object.values(ads).flatMap((ad) => Object.entries(ad.books || {}).filter(([, b]) => b.over && b.over.told !== b.over.cents).map(([pi, b]) => ({ ad, pi, cents: b.over.cents })));
-/** Payments whose debt a person's record cleared, and that we were not told of yet. */
-const clearedList = (ads) => Object.values(ads).flatMap((ad) => Object.entries(ad.books || {}).filter(([, b]) => b.rec?.cleared && !b.rec.told).map(([pi, b]) => ({ ad, pi, key: rowsAt(ad, pi)[0]?.key, cents: b.rec.total })));
+/** Payments whose debt a person's record cleared, and that we were not told of yet: none on which a refund is owed or on its way again. */
+const clearedList = (ads) => Object.values(ads).flatMap((ad) => Object.entries(ad.books || {}).filter(([pi, b]) => b.rec?.cleared && !b.rec.told && !unsettled(ad).some((r) => r.pi === pi)).map(([pi, b]) => ({ ad, pi, key: rowsAt(ad, pi)[0]?.key, cents: b.rec.total })));
 /** May an approval send this refund as it stands? */
 const approvable = (r) => r.state === "approval" && !r.disputedAt && !r.bankUnread;
 /** Give a refund that waits for an approval the code its mail carries; one whose terms have changed gets a new one, and the old are kept to say so. */
@@ -809,13 +809,18 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   // ---- An ad's life ------------------------------------------------------------
   /**
    * What the ad's end leaves owed (`owed`: what it came to), as it was written: what already went back is off it.
-   * `of` is the whole, `unread` that a person has to say first what went back. With nothing left, the mail of the end says so, and none says "sent".
+   * `of` is the whole, `unread` that a person has to say first what went back, `byBank` that the bank returned it, and
+   * `unseen` that the payment's refunds could not be read (`seen`: readBack). With nothing left, the mail of the end says so, and none says "sent".
    */
-  const written = (a, owed) => {
+  const written = (a, owed, seen = true) => {
     if (!owed) return null;
     const rows = rowsAt(a, a.pi), r = rows.find((x) => x.state === "approval");
     if (!r) for (const x of rows) delete x.owedMail;
-    return { ...owed, of: owed.cents, cents: r?.cents ?? 0, ...(r?.bankUnread ? { unread: true } : {}) };
+    return { ...owed, of: owed.cents, cents: r?.cents ?? 0, ...(r?.bankUnread ? { unread: true } : {}), ...(!r && bankCovers(a, a.pi) ? { byBank: true } : {}), ...(seen ? {} : { unseen: true }) };
+  };
+  /** Before an ad's end is written: read its payment's refunds, so that one made by hand whose event has not arrived is off what is owed. False when they could not be read: the ad ends all the same, and its mail names no amount as owed. */
+  const readBack = async (id) => {
+    try { if (!at(cache.ads, id)?.pi) await refresh(); const pi = at(cache.ads, id)?.pi; if (pi) await reconcile(pi); return true; } catch (e) { log(`[seller-ads] ${id}: its payment's refunds could not be read before its end (${String(e?.message || e).slice(0, 120)})`); return false; }
   };
   const close = (a, t, { reason, refund = null }) => {
     if (refund?.cents > 0) owes(a, t, { pi: a.pi, cents: refund.cents, days: refund.days, why: reason });
@@ -885,13 +890,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   /** Turn a waiting ad away with its whole price owed back, and tell its seller why. */
   async function turnAway(id, reason, mark = () => {}) {
     let refund = null;
+    const seen = await readBack(id);
     const ad = await update((ads) => {
       const a = need(ads, id), t = now();
       if (a.status !== "waiting") throw err(409, "that ad does not wait to be read");
       if (a.disputedAt) throw err(409, "that ad's payment is disputed; nothing is sent beside a dispute, so it can be declined only once the bank has decided");
       mark(a);
-      drop(a, t, reason, { refund: true }); refund = written(a, { cents: a.paidCents });
-      return owe(a, t, "refused", { why: reason });
+      drop(a, t, reason, { refund: true }); refund = written(a, { cents: a.paidCents }, seen);
+      return owe(a, t, "refused", { why: reason, ...(seen ? {} : { unseen: true }) });
     });
     await deliver(ad);
     return { ad: at(cache.ads, id) || ad, refund };
@@ -910,6 +916,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   /** End an ad. `breach`: the seller broke the terms, nothing is refunded; `full`: the whole price is owed back; otherwise the unused days are. */
   async function end(id, { breach = false, full = false } = {}) {
     let refund = null, waits = false, held = false;
+    const seen = breach || await readBack(id);
     const ad = await update((ads) => {
       waits = false; held = false;
       const a = need(ads, id), t = now();
@@ -927,7 +934,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       // Nothing is sent beside a dispute: an ad ended for no breach keeps what it is owed, written down only if the dispute is won.
       if (disputed(a)) { const owed = breach ? null : full ? { cents: a.paidCents, days: SELLER_AD_DAYS } : unusedRefund(a, t); close(a, t, { reason: breach ? "breach" : "ended_by_us" }); if (owed?.cents > 0) { a.refundIfWon = owed; waits = true; } return a; }
       refund = breach ? null : full ? { cents: a.paidCents, days: SELLER_AD_DAYS } : unusedRefund(a, t);
-      close(a, t, { reason: breach ? "breach" : "ended_by_us", refund }); refund = written(a, refund);
+      close(a, t, { reason: breach ? "breach" : "ended_by_us", refund }); refund = written(a, refund, seen);
       return a;
     });
     if (held) {
@@ -1012,13 +1019,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const endLost = (a, t) => { const { cents } = unusedRefund(a, t); close(a, t, { reason: "dispute_lost" }); if (cents > 0) owes(a, t, { pi, cents, why: "dispute_part" }); };
     const dropLost = (a, t) => { drop(a, t, "dispute_lost"); if (a.paidCents > 0) owes(a, t, { pi, cents: a.paidCents, why: "dispute_part" }); };
     let refund = null;
+    const seen = !ad?.refundIfWon || await readBack(ad.id);
     // What the decision does to the ad it was paid for. What we come to owe is written whole: its book takes off what went back.
     const decide = (a, t) => {
       const early = disputeId && !(a.closedDisputes || []).includes(disputeId);
       if (early) a.closedDisputes = [...(a.closedDisputes || []), disputeId].slice(-10);
       if (a.refundIfWon) {
         const owed = a.refundIfWon; delete a.refundIfWon;
-        refund = owes(a, t, { pi, ...owed, why: a.reason }) && written(a, owed);
+        owes(a, t, { pi, ...owed, why: a.reason }); refund = written(a, owed, seen);
       } else if (kept && Object.values(bookOf(a, pi).disputes).some((d) => d.state === "open")) {
         // Another dispute on the payment is still open: the ad stays as it is until that one is decided.
       } else if (a.status === "waiting" && a.disputedAt) {
@@ -1042,7 +1050,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     });
     if (!ad) return true;
     const after = at(cache.ads, ad.id) || ad;
-    // An ad we ended under the dispute is told so, with the amount for its unused days.
+    // An ad we ended under the dispute is told so once, with the amount for its unused days, or that the bank returned it.
     if (refund) { await mail("ended", after, { refund, breach: false }).catch(() => false); }
     return true;
   }
@@ -1064,21 +1072,21 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   async function tick() {
     await refresh();
     const t = now(), off = sellerAdsMode(env) === "off", mails = [];
-    const before = JSON.stringify(cache.ads);
+    const before = JSON.stringify(cache.ads), unseen = new Set();
     const plan = (ads, out) => {
       for (const a of Object.values(ads)) {
         fromEarlier(a, t);
         if (a.status === "active" && ms(a.endsAt) <= t) { close(a, t, { reason: "finished" }); a.endedAt = a.endsAt; }
         else if (a.status === "active" && off) pauseOn(a, t, "switch");
         else if (a.status === "paused" && a.pausedBy === "switch" && !off) resumeOn(a, t);
-        else if (a.status === "paused" && a.pausedBy !== "dispute" && t - ms(a.pausedAt) >= SELLER_AD_PAUSE_MAX_DAYS * DAY_MS) { const refund = unusedRefund(a, t); close(a, ms(a.pausedAt) + SELLER_AD_PAUSE_MAX_DAYS * DAY_MS, { reason: "ended_by_us", refund }); out.push(["ended", a, { refund: written(a, refund), breach: false }]); }
+        else if (a.status === "paused" && a.pausedBy !== "dispute" && t - ms(a.pausedAt) >= SELLER_AD_PAUSE_MAX_DAYS * DAY_MS) { const refund = unusedRefund(a, t); close(a, ms(a.pausedAt) + SELLER_AD_PAUSE_MAX_DAYS * DAY_MS, { reason: "ended_by_us", refund }); out.push(["ended", a, { refund: written(a, refund, !unseen.has(a.id)), breach: false }]); }
         // Not read inside the time its receipt named: it does not start, and its whole price is owed back.
         // One a list matched waits for a person instead: nothing is returned on a match without one. It
         // leaves the board, so its place is sold again, and its seller is told the check goes on.
         // One whose payment is disputed is not judged by the clock at all.
         else if (a.status === "waiting" && !a.disputedAt && !(t < waitEnds(a))) {
           // Its end is when its wait ended, however late this job ran: the time we name for its refund counts from there.
-          if (!matched(a)) owe(drop(a, waitEnds(a), "not_read", { refund: true }), t, "refused", { why: "not_read" }, { sending: false });
+          if (!matched(a)) { drop(a, waitEnds(a), "not_read", { refund: true }); written(a, { cents: a.paidCents }); owe(a, t, "refused", { why: "not_read", ...(unseen.has(a.id) ? { unseen: true } : {}) }, { sending: false }); }
           else if (!a.heldAt) { a.heldAt = iso(t); owe(a, t, "checking", null, { sending: false }); }
         }
         if (a.status === "draft" && a.checkoutUntil && !(ms(a.checkoutUntil) > t)) endCheckout(a);
@@ -1094,6 +1102,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     };
     const trial = JSON.parse(before);
     plan(trial, []);
+    // Those this pass ends with a refund owed: their payments are read first, as for an end by hand.
+    for (const a of Object.values(trial)) if (["ended_by_us", "not_read"].includes(a.reason) && a.reason !== cache.ads[a.id]?.reason && !await readBack(a.id)) unseen.add(a.id);
     if (JSON.stringify(trial) !== before) await update((ads) => { mails.length = 0; plan(ads, mails); return true; });
     for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => r.state === "pending" || inDoubt(r))) await readRefunds(a.id);
     for (const a of Object.values(cache.ads)) if (vatTellDue(a)) await tellVatWaits(a.id);

@@ -24,6 +24,8 @@ const ours = (b) => standing(b).filter((x) => x.key);
 const others = (b) => standing(b).filter((x) => !x.key);
 const closed = (b) => Object.entries(b.disputes).map(([id, d]) => ({ id, ...d }));
 const taken = (b) => closed(b).reduce((n, d) => n + (d.took || 0), 0);
+/** Is all we came to owe on a payment known to have gone back by the bank alone? */
+export const bankCovers = (a, pi) => { const b = bookOf(a, pi); return Boolean(b) && b.due > 0 && taken(b) >= b.due; };
 const unread = (b) => closed(b).filter((d) => d.state === "unread");
 const disputeOpen = (b) => closed(b).some((d) => d.state === "open");
 const held = (a, pi) => sum(rowsAt(a, pi).filter((r) => r.state === "held"));
@@ -152,6 +154,7 @@ export function recount(a, pi, t, { key = null, why = null, restart = false } = 
     for (const k of ["byHand", "handIds", "sentCents", "byBank", "unsure", "send", "bankUnread", "ask", "recorded", ...(done ? ["error", "disputedAt"] : [])]) delete r[k];
     if (!done) { if (open) r.disputedAt ??= iso(t); else delete r.disputedAt; }
   }
+  if (rest > 0 && b.rec) delete b.rec.cleared; // owed again: the record did not clear it after all
   // One row holds what is left: one whose send has no answer yet, else the oldest. Another is written off into it, with its codes, and its key is never used again.
   let r = free.find((x) => x.send) ?? free[0] ?? null;
   for (const x of free) if (x !== r) {

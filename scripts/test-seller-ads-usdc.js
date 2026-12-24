@@ -936,6 +936,45 @@ for (const [what, how, why, cents, currency] of [
       const w = rig(), a = await ran(w); await open(w, a, "dp_1"); await w.ads.end(a.id); await close(w, a, "dp_1", 300, unknown);
       ok(/come to \$5\.72\. We are checking what the bank already returned to you in a dispute, and we owe you the rest\./.test(last(w)) && await asks(w, a), "the mail names no amount as owed while a person has to say what went back");
     });
+    // A refund made by hand whose event has not reached us: the payment is read before the amount is written. By card and in USDC.
+    const by = { card: { pay: (w) => paid(w), back: "to your card" }, USDC: { pay: (w) => w.paid(1), back: "in USDC to the wallet that paid" } };
+    const list_ = (w) => { const f = w.stripe.refunds.list; w.stripe.refunds.list = async () => { throw new Error("no answer"); }; return () => { w.stripe.refunds.list = f; }; };
+    const three = async (w, a, days = 3) => { await w.ads.approve(a.id); w.t += days * DAY; };
+    for (const [how, { pay, back }] of Object.entries(by)) await each(`by hand, its event not here, ${how}`, async () => {
+      for (const [usd, says, owes_] of [[3, "come to $5.72, and $3.00 already went back to you. We owe you $2.72.", 272], [6, "At least that much of your payment already went back to you, so nothing more is owed.", 0]]) {
+        const w = rig(), a = await pay(w); await three(w, a); w.hand(a.pi, usd * 100); const r = await w.ads.end(a.id), text = last(w); await w.refunded(a.pi, usd * 100); await w.ads.tick();
+        ok(text.includes(says) && r.refund.cents === owes_ && await total(w) === owes_ && told(w) === 0 && w.mails.filter((m) => m.kind === "ended").length === 1 && w.sends() === 0, `${how}: ended after ${usd} by hand whose event had not arrived: the mail and the answer name the ${owes_ / 100} that is owed, and the event changes nothing`);
+      }
+      const d = rig(), b = await pay(d); d.hand(b.pi, 300); const r = await d.ads.decline(b.id, { why: "words" });
+      ok(last(d).includes(`we owe you $7.00. The other $3.00 of your payment already went back to you. We send it back ${back} within`) && r.refund.cents === 700 && await total(d) === 700, `${how}: declined, the same`);
+      const e = rig(), c = await pay(e); e.hand(c.pi); await e.ads.decline(c.id, { why: "words" }); await e.ads.tick();
+      ok(/your whole payment was refunded\./.test(last(e)) && e.mails.filter((m) => ["refused", "refunded"].includes(m.kind)).length === 1 && await total(e) === 0, `${how}: declined after all of it went back: one mail, and nothing is owed`);
+      const u = rig(), n = await pay(u); u.hand(n.pi, 300); u.t += 3 * DAY + MIN; await u.ads.tick(); ok(/we owe you \$7\.00\. The other \$3\.00/.test(last(u)), `${how}: not read in time, the same`);
+      const p = rig(), m = await pay(p); await three(p, m); await p.ads.setPaused(m.id, true); p.hand(m.pi, 100); p.t += 400 * DAY; await p.ads.tick(); ok(/\$1\.00 already went back to you\. We owe you \$4\.72/.test(p.mails.find((x) => x.kind === "ended")?.text), `${how}: paused past its limit, the same`);
+    });
+    for (const [how, { pay, back }] of Object.entries(by)) await each(`the payment cannot be read, ${how}`, async () => {
+      const owes_ = /[Ww]e owe you (\$|your whole)/;
+      const w = rig(), a = await pay(w); await three(w, a); w.hand(a.pi, 300); const up = list_(w), r = await w.ads.end(a.id); up();
+      ok(last(w).includes(`Its 4 unused days of 7 come to $5.72. We are checking whether part of your payment already went back to you, and we owe you the rest. It goes back ${back}, once we approve the refund.`) && !owes_.test(last(w)) && r.ad.status === "ended" && r.refund.unseen === true, `${how}: its refunds cannot be read: the ad ends, and its mail names no amount as owed`);
+      const first = await res(w, a.id), second = await res(w, a.id); ok(first === "partly_refunded" && second === "sent" && w.refunds.at(-1).amount === 272 && w.sends() === 1, `${how}: ...the approval still reads it first, and only the 2.72 is sent`);
+      const d = rig(), b = await pay(d), on = list_(d); await d.ads.decline(b.id, { why: "words" }); on();
+      ok(/we are checking whether part of your payment already went back to you, and we owe you the rest\./.test(last(d)) && !owes_.test(last(d)) && (await d.get(b.id)).status === "refused" && await total(d) === PRICE, `${how}: a waiting one is declined the same way`);
+      const u = rig(), n = await pay(u), ready = list_(u); u.t += 3 * DAY + MIN; await u.ads.tick(); ready(); ok((await u.get(n.id)).reason === "not_read" && /we are checking whether part/.test(last(u)) && !owes_.test(last(u)), `${how}: nor does one nobody read in time wait for it`);
+      const x = rig(), c = await pay(x); await three(x, c); const go = list_(x); await x.ads.end(c.id, { breach: true }); go(); ok(/The price is not refunded\./.test(last(x)), `${how}: an end for a breach names no refund and reads nothing`);
+    });
+
+    // An ad we ended under a dispute: its seller is told once the bank has decided, whatever it decided.
+    for (const [how, { pay }] of Object.entries(by)) await each(`ended under a dispute, ${how}`, async () => {
+      const ends = (w) => w.mails.filter((m) => m.kind === "ended");
+      for (const amount of [PRICE, 800]) {
+        const w = rig(), a = await pay(w); await three(w, a); await open(w, a, "dp_1"); await w.ads.end(a.id); const before = ends(w).length;
+        await close(w, a, "dp_1", amount); await close(w, a, "dp_1", amount); await w.ads.tick(); w.t += DAY; await w.ads.tick();
+        ok(before === 0 && ends(w).length === 1 && ends(w)[0].text.includes("We ended your ad. Its 4 unused days of 7 come to $5.72. The bank already returned at least that much of your payment to you in a dispute, so nothing more is owed.") && told(w) === 0 && await total(w) === 0 && w.sends() === 0, `${how}: the bank then takes ${amount / 100} of 10: its seller is told once that the ad ended and that nothing more is owed`);
+      }
+      const v = rig(), b = await pay(v); await three(v, b); await open(v, b, "dp_1"); await v.ads.end(b.id); v.hand(b.pi, 300); await close(v, b, "dp_1", PRICE, { status: "won" });
+      ok(ends(v).length === 1 && /We owe you \$2\.72\./.test(last(v)) && await total(v) === 272, `${how}: won, after 3 by hand whose event had not arrived: the mail names the 2.72 that is owed`);
+      const x = rig(), c = await pay(x); await three(x, c); await open(x, c, "dp_1"); await x.ads.end(c.id, { breach: true }); await close(x, c, "dp_1", PRICE); ok(ends(x).length === 1 && /broke the advertising terms/.test(last(x)), `${how}: one ended for a breach is told so at its end, and no more`);
+    });
 
     // The processor says that a payment was disputed, and no event of it reached us.
     await each("a dispute we never heard of", async () => {
@@ -955,6 +994,14 @@ for (const [what, how, why, cents, currency] of [
       const [w, a] = await case_(); await w.ads.tick(); await say(w, a, 10); w.t += DAY; await w.ads.tick(); const n = w.notes.length, m = w.notes.at(-1); w.t += DAY; await w.ads.tick();
       ok(/You recorded that 10\.00 went back in all on this payment, so nothing is owed on it and nothing will be sent\. If that is wrong, correct it: POST/.test(m.text) && m.subject === "Your record cleared a seller ad refund" && !/"live": true/.test(m.text) && w.notes.length === n, "10 recorded of 10: the next daily mail says that nothing will be sent and how to correct it, once");
       const [v, b] = await case_(); await v.ads.tick(); await say(v, b, 10); await say(v, b, 6); v.t += DAY; await v.ads.tick(); ok(!/nothing will be sent/.test(v.notes.at(-1).text), "corrected before that mail: it says no such thing");
+      // Owed again before that mail: the bank's later word, or a refund that failed.
+      const says = (w) => w.notes.some((x) => /nothing is owed on it/.test(x.text));
+      for (const usdc of [false, true]) for (const [what, again, cents] of [["the dispute is then won", (x, c) => close(x, c, "dp_1", 600, { status: "won" }), PRICE], ["a refund then fails", async (x, c, h) => { await say(x, c, 10); await x.fail(h); }, PRICE]]) {
+        const x = rig(), c = await (usdc ? x.paid(1) : paid(x)); await x.ads.decline(c.id, { why: "words" }); await open(x, c, "dp_1"); await close(x, c, "dp_1", 600, unknown); await x.ads.tick();
+        const h = what.includes("fails") ? x.hand(c.pi, 100) : null; if (h) await x.refunded(c.pi, 100); await say(x, c, 10); const none = await total(x); await again(x, c, h); x.t += DAY; await x.ads.tick();
+        ok(none === 0 && await total(x) === cents && !says(x) && x.notes.at(-1).text.includes("10.00 USD back"), `${usdc ? "USDC" : "card"}: 10 recorded, and ${what} before that mail: it lists the 10 and never says that nothing is owed`);
+        if (!h) { await res(x, c.id); x.t += DAY; await x.ads.tick(); ok(x.sends() === 1 && !says(x), "...nor once the 10 was sent"); }
+      }
     });
 
     // "We sent your refund" is never said of a refund that can be the bank's own.
@@ -1006,7 +1053,7 @@ for (const [what, how, why, cents, currency] of [
     let seed = Number(process.env.SELLER_AD_ORDERS_SEED) || 20261224; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pick = (n) => Math.floor(rnd() * n), one = (l) => l[pick(l.length)];
     const rounds = Number(process.env.SELLER_AD_ORDERS) || (process.env.STATE_DATABASE_URL ? 60 : 500);
     for (const disputes of [1, 2]) {
-      const bad = { overpaid: [], hidden: [], mail: [], amount: [], stuck: [], error: [] };
+      const bad = { overpaid: [], hidden: [], mail: [], amount: [], cleared: [], stuck: [], error: [] };
       let sends = 0, asked = 0, blind = 0, runs = 0;
       for (let i = 0; i < rounds; i++) {
         const w = rig(), run = rnd() < 0.5, log = [run ? "ran" : "waits"], a = await paid(w), two = w.other(), ads = () => (rnd() < 0.5 ? w.ads : two);
@@ -1051,16 +1098,21 @@ for (const [what, how, why, cents, currency] of [
         };
         const mails = () => w.mails.filter((m) => m.kind === "refunded").length; let mailed = 0;
         const check = async () => {
-          const owed = really(); await w.ads.tick(); const l = await listed();
+          const owed = really(), n = w.notes.length; await w.ads.tick(); const l = await listed();
+          if (l > 0 && w.notes.slice(n).some((x) => /nothing is owed on it and nothing will be sent/.test(x.text))) bad.cleared.push(`${i} ${l} listed: ${log.join(" ")}`);
           if (l < owed && !wrong && !unseen && plan.every((d) => d.at !== 1)) bad.hidden.push(`${i} ${l} listed of ${owed}: ${log.join(" ")}`);
           if (mails() > mailed && owed > 0 && !ever && !unseen) bad.mail.push(`${i} ${owed} owed: ${log.join(" ")}`); mailed = mails();
         };
         const end = async () => {
-          if (DUE) return; const n = w.mails.length;
-          try { if (run) await w.ads.end(a.id); else await w.ads.decline(a.id, { why: "words" }); } catch (e) { if (e.statusCode !== 409) throw e; return; }
+          if (DUE) return; const n = w.mails.length, list = w.stripe.refunds.list;
+          if (rnd() < 0.15) w.stripe.refunds.list = async () => { throw new Error("no answer"); }; // the payment cannot be read as the ad ends
+          try { if (run) await w.ads.end(a.id); else await w.ads.decline(a.id, { why: "words" }); } catch (e) { if (e.statusCode !== 409) throw e; return; } finally { w.stripe.refunds.list = list; }
           await ended(); const m = w.mails.slice(n).find((x) => ["ended", "refused"].includes(x.kind)); if (!m) return;
           const says = /nothing more is owed/.test(m.text) ? 0 : /whole payment\./.test(m.text) ? PRICE : /We are checking/i.test(m.text) ? null : Math.round(Number(/[Ww]e owe you \$([\d.]+\d)/.exec(m.text)?.[1]) * 100);
-          if (says !== null && says !== await listed()) bad.amount.push(`${i} ${says} mailed, ${await listed()} listed: ${log.join(" ")}`);
+          const still = ((await w.get(a.id)).refunds || []).reduce((n, r) => n + (r.state === "approval" ? r.cents : 0), 0); // not one by hand that is on its way
+          if (says !== null && says !== still) bad.amount.push(`${i} ${says} mailed, ${still} listed: ${log.join(" ")}`);
+          // And what is owed in truth, with no dispute in the way: a refund by hand counts though its event is still to come.
+          if (says !== null && says !== really() && plan.every((d) => !d.at)) bad.amount.push(`${i} ${says} mailed, ${really()} owed: ${log.join(" ")}`);
         };
         try {
           for (let k = 0; k < 12 + 3 * disputes; k++) {
@@ -1069,7 +1121,7 @@ for (const [what, how, why, cents, currency] of [
             else if (o === "record") { if (!unseen) await record(true); } else if (o === "wrong") { if (rnd() < 0.3 && !unseen) await record(false); }
             else if (o === "send") { if (!wrong) await send(); } else if (o === "time") w.t += run && !DUE ? 0 : 5 * HOUR;
             // By hand in the dashboard: the rest, or a part of it, as the owner knows it; before the end, a part of the price.
-            else if (o === "hand") { const m = DUE ? really() : Math.min(300, PRICE - 50 - away() - due()); if (m >= 50 && !wrong && !unseen && plan.every((d) => d.at !== 1)) { const h = w.hand(a.pi, DUE && rnd() < 0.5 ? m : Math.min(m, Math.max(50, Math.round((m * rnd()) / 50) * 50))); if (DUE) await ev(() => w.refunded(a.pi, h.amount)); else await w.refunded(a.pi, h.amount); } }
+            else if (o === "hand") { const m = DUE ? really() : Math.min(300, PRICE - 50 - away() - due()); if (m >= 50 && !wrong && !unseen && plan.every((d) => d.at !== 1)) { const h = w.hand(a.pi, DUE && rnd() < 0.5 ? m : Math.min(m, Math.max(50, Math.round((m * rnd()) / 50) * 50))); const f = () => w.refunded(a.pi, h.amount); if (DUE) await ev(f); else if (rnd() < 0.5) late.push(f); else await f(); } }
             else if (o === "fail") { const r = one(w.refunds.filter((x) => x.status !== "failed")); if (r) await w.fail(r); }
             else if (o === "again") { const d = plan.find((x) => x.again); if (d && !late.length) await d.again(); }
             else if (o === "lost" && !wrong) { w.faults.push(one(["lost", "never", "500"])); await send(); w.faults.length = 0; }
@@ -1084,12 +1136,14 @@ for (const [what, how, why, cents, currency] of [
           for (let k = 0; k < 8 && (k === 0 || await listed() > 0); k++) { if (wrong || await asks_(w, a)) await record(true); await check(); w.t += DAY; await send(); for (const r of w.refunds) if (r.status === "pending") { r.status = "succeeded"; await w.hook("refund.updated", structuredClone(r)); } }
           await check();
           const all = away() + ourSends();
+          // One that we ended is told so once, whatever a dispute on it came to.
+          const told_ = w.mails.filter((m) => m.kind === "ended").length, why = (await w.get(a.id)).reason; if (told_ !== (why === "ended_by_us" ? 1 : 0)) bad.mail.push(`${i} ${told_} mails of its end (${why}): ${log.join(" ")}`);
           if (all < DUE || !DUE) bad.stuck.push(`${i} ${all} of ${DUE}: ${log.join(" ")} ${JSON.stringify(plan.map((d) => [d.how, d.amount]))}`);
           if ((await w.ads.status(a.id, a.token)).refunds?.some((r) => !(r.usd > 0))) bad.amount.push(`${i} a refund of nothing: ${log.join(" ")}`);
         } catch (e) { bad.error.push(`${i} ${e.stack.split("\n").slice(0, 2).join(" ")}: ${log.join(" ")}`); }
       }
       for (const [what, l] of Object.entries(bad)) for (const x of l.slice(0, 4)) console.log(`  ${what}: ${x.slice(0, 460)}`);
-      ok(Object.values(bad).every((l) => !l.length) && sends > rounds / 5 && asked > rounds / 10 && runs > rounds / 4, `${rounds} random orders with ${disputes === 1 ? "one dispute" : "two disputes"}: nothing overpaid, no debt missing from the list, no mail that says "sent" while money is owed or names another amount, and all of it sent in the end (${runs} ran, ${sends} sends, ${asked} records${disputes === 2 ? `, ${blind} beside a second dispute not heard of yet` : ""}; ${Object.entries(bad).map(([k, l]) => `${k} ${l.length}`).join(", ")})`);
+      ok(Object.values(bad).every((l) => !l.length) && sends > rounds / 5 && asked > rounds / 10 && runs > rounds / 4, `${rounds} random orders with ${disputes === 1 ? "one dispute" : "two disputes"}: nothing overpaid, no debt missing from the list, no mail that says "sent" while money is owed or names another amount, one mail of an end, and all of it sent in the end (${runs} ran, ${sends} sends, ${asked} records${disputes === 2 ? `, ${blind} beside a second dispute not heard of yet` : ""}; ${Object.entries(bad).map(([k, l]) => `${k} ${l.length}`).join(", ")})`);
     }
     async function asks_(w, a) { return ((await w.get(a.id)).refunds || []).some((r) => r.state === "approval" && r.bankUnread); }
   }
