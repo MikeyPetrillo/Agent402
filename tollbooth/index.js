@@ -711,12 +711,11 @@ export function createTollbooth(config = {}) {
   return tollbooth;
 }
 
-/** Minimal reverse proxy: forward to `upstream` with the host PINNED (no SSRF via
- *  the request target), client trust/forwarding headers stripped, and the
- *  response STREAMED (no unbounded buffering). */
-/** Express handler that forwards a request to `upstream`. When the upstream's
- *  answer ends early, the client gets a 502 if nothing was sent yet (or a
- *  payment layer still holds the answer: nothing is settled), and a closed
+/** Minimal reverse proxy, an Express handler: forward to `upstream` with the host
+ *  PINNED (no SSRF via the request target), client trust/forwarding headers
+ *  stripped, and the response STREAMED (no unbounded buffering). When the
+ *  upstream's answer ends early, the client gets a 502 if nothing was sent yet
+ *  (or a payment layer still holds the answer: nothing is settled), and a closed
  *  connection if part of it was: never a clean end to a partial answer. */
 export function createProxy(upstream, { maxBody = 10 * 1024 * 1024 } = {}) {
   const base = new URL(upstream);
@@ -752,7 +751,7 @@ export function createProxy(upstream, { maxBody = 10 * 1024 * 1024 } = {}) {
         if (res.headersSent) return void res.destroy();
         for (const key of copied) res.removeHeader(key);
         res.status(502);
-        // Part of the answer is already held by the payment layer around this handler: end it as it is.
+        // Part of the answer is already in the payment layer's own buffer, out of reach here: end it as it is.
         if (wrote) res.end();
         else res.json({ error: `tollbooth proxy failed: ${e.message}` });
       });
