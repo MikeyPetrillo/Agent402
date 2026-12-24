@@ -198,6 +198,14 @@ ok(r3.queued === true && r3.place === 2 && r3.waiting === 2, `cap: the next orig
 {
   const { submissionSlotStatus } = await import("../src/x402-index.js");
   ok(submissionSlotStatus().waiting === 2, `the operator view counts the waiting line (${submissionSlotStatus().waiting})`);
+  // The word on /api/gateway-status, from the same list and line; nothing is read from a seller for it.
+  const { submissionSlotsStatus, submissionSlotsWord, loadSubmittedSeeds } = await import("../src/x402-index.js");
+  ok(submissionSlotsWord({ cap: 8000, free: 800, waiting: 0 }) === "ok" && submissionSlotsWord({ cap: 8000, free: 799, waiting: 0 }) === "low" && submissionSlotsWord({ cap: 8000, free: 0, waiting: 0 }) === "low" && submissionSlotsWord({ cap: 8000, free: 0, waiting: 1 }) === "full" && submissionSlotsWord({ cap: 8000, free: 1, waiting: 1 }) === "low" && submissionSlotsWord({ cap: 8000, free: 3000, waiting: 26 }) === "ok", "the word: low under a tenth of the ceiling free, full only while origins wait and no slot is free, ok once the ceiling is raised");
+  ok(submissionSlotsStatus().status === "unknown", "unknown until the stored list is read, so a restart closes no issue");
+  await loadSubmittedSeeds();
+  ok(JSON.stringify(submissionSlotsStatus()) === JSON.stringify({ status: "full" }), `at the cap with origins in line it reads full, and nothing but the word (${JSON.stringify(submissionSlotsStatus())})`);
+  __testSetSubmittedCap(1000); const raised = submissionSlotsStatus().status; __testSetSubmittedCap(1);
+  ok(raised === "ok" && submissionSlotStatus().waiting === 2, `with the ceiling raised it reads ok, and the line is as it was (${raised})`);
 }
 ok(crawled.length === crawledBefore, "cap: no queued origin was read");
 

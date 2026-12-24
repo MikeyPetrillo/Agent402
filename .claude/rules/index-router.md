@@ -35,14 +35,17 @@ paths:
 Loaded when an index, discovery, router or buyer file is read.
 
 - Self-serve submissions (`POST /api/index/register`) hold at most `INDEX_MAX_SUBMITTED_SEEDS`
-  slots (default 4000; unset or 0 reads as the default; `INDEX_TUNNEL_SUBMISSION_SHARE`, 0.25,
+  slots (default 8000; unset or 0 reads as the default; `INDEX_TUNNEL_SUBMISSION_SHARE`, 0.25,
   of them for quick tunnels); a slot is released after `INDEX_RELEASE_AFTER_DAYS` (30) with no
   successful probe, `INDEX_SETTLED_RELEASE_AFTER_DAYS` (90, never below the plain window) for a
   seller that has settled, `INDEX_TUNNEL_RELEASE_AFTER_DAYS` (3) for a tunnel. MPP submissions
   (2000 slots) free one the same way at the cap: an origin whose latest probe failed and whose
   last good probe (`okAt` in its stored seed row) is past `INDEX_RELEASE_AFTER_DAYS`, never while
   most latest probes fail (`selectReleasableMppSeeds`, `src/mpp-index.js`). The operator
-  seeds past the cap with `POST /__operator/index/seed`. A registration naming one of our own
+  seeds past the cap with `POST /__operator/index/seed`. `submissionSlots` on `/api/gateway-status`
+  (`submissionSlotsStatus`) reads ok, low (free slots under 10% of the cap), full (origins wait in line
+  and no slot is free) or unknown (the stored list is not read yet), one word on every view; low and full
+  page: raise `INDEX_MAX_SUBMITTED_SEEDS`, after a look at the process's memory. A registration naming one of our own
   hosts (the base URL, a www or trailing-dot twin, our Railway domain, or a host listed in
   `SELF_SELLER_HOSTS`) is refused, and no buyer ever pays one of our own wallets
   (`src/own-wallets.js`, checked by route-execute and again by each buyer before it signs).

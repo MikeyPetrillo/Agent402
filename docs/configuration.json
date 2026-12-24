@@ -628,7 +628,7 @@
     "INDEX_INJECTION_OFFLOAD": "off screens every indexed row for injected instructions inline on the main thread; unset, the background drain screens rows in the listing screen's worker pool first.",
     "INDEX_LISTINGS_RECONCILE_GRACE_MS": "Index listings reconcile grace, in milliseconds.",
     "INDEX_LISTINGS_STORE": "Index listings store.",
-    "INDEX_MAX_SUBMITTED_SEEDS": "Index maximum submitted seeds.",
+    "INDEX_MAX_SUBMITTED_SEEDS": "Most sellers that registered themselves the index holds at once (default 8000; unset or 0 reads as the default). Past it a new one waits in line. Check the server's memory before raising it.",
     "INDEX_PARTS_ORPHAN_GRACE_MS": "Index parts orphan grace, in milliseconds.",
     "INDEX_PARTS_RETRY_WAIT_MS": "Index parts retry wait, in milliseconds.",
     "INDEX_PART_TOOLS": "Index part tools (switch).",

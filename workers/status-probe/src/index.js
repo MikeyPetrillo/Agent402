@@ -1098,6 +1098,15 @@ Auto-closes when the word reads ok or off.`,
     body: () => "/api/gateway-status reports sellerEye.status=attention: the seller's-eye check read at least one seller's record (as GET /api/index?seller= serves it) differing from the documents the crawl already holds for that seller, on two checks of it in a row. The sellers, rules and example routes are on the operator endpoint, /__operator/seller-eye.json (operator token). Fix the cause in the index, or name a rule in SELLER_EYE_RULES_OFF if it misreads. Auto-closes when the word is ok or off.",
   },
   {
+    // The slots for sellers that register themselves (submissionSlots,
+    // src/x402-index.js submissionSlotsStatus): low (few are free) and full
+    // (sellers wait in line and none is free) page, ok clears, unknown (the
+    // stored list is not read yet) does neither. Title matches heartbeat.yml's.
+    title: "Scheduled check needs review: submission-slots",
+    verdict: ({ gateway: b }) => wordVerdict(b.submissionSlots?.status, ["low", "full"], ["ok"]),
+    body: () => "/api/gateway-status reports submissionSlots.status=low or full. On low, few slots are free for sellers that register themselves. On full, none is free and working sellers wait in line until we make room. Raise INDEX_MAX_SUBMITTED_SEEDS on Railway, and check the server's memory first: every listing is held in memory and crawled on each cycle. The counts are on the operator endpoint, /__operator/seller-registrations.json (slots, operator token). The waiting sellers are read, oldest first, at the next crawl cycles after the raise. Auto-closes when the word reads ok.",
+  },
+  {
     // A top outside payer's verified paid calls are failing
     // (topBuyerFailures, src/top-buyer-failures.js): alert pages, ok clears,
     // unknown and off do neither. The payer, the tools and our error text are

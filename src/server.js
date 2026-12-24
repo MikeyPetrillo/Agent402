@@ -771,7 +771,7 @@ import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogR
 import { priceToMicroUsd, sellerRouteUrl, isUrlTemplateRoute, indexedRoutesAt } from "./x402-index.js";
 import { priceUsdOf } from "./price-usd.js";
 import { markPaymentRefusal } from "./refusal-mark.js";
-import { submissionSlotStatus, NETWORK_VALUE_MAX } from "./x402-index.js";
+import { submissionSlotStatus, submissionSlotsStatus, NETWORK_VALUE_MAX } from "./x402-index.js";
 import { sellerLoad, sellerLoadStatus, sendRouterProbe } from "./seller-load.js";
 import { ROUTER_UA } from "./user-agents.js";
 import { startRouterPool, routerPoolStatus } from "./router-pool.js";
@@ -6230,6 +6230,11 @@ app.get("/api/gateway-status", async (req, res) => {
     // check, off where it does not run. One word publicly; the counts (never a
     // seller) for the operator, the sellers on /__operator/seller-eye.json.
     sellerEye: statusWord(sellerEyeStatus, { full }),
+    // The slots for sellers that register themselves (src/x402-index.js
+    // submissionSlotsStatus): ok, low (few are free), full (sellers wait in
+    // line and none is free), unknown before the stored list is read. One word
+    // on every view; the counts are on /__operator/seller-registrations.json.
+    submissionSlots: statusWord(submissionSlotsStatus),
     // topBuyerFailures reads alert while one of the top outside payers by
     // paid spend (TOP_BUYERS_COUNT over TOP_BUYERS_DAYS, from the sales
     // ledger) has TOP_BUYER_FAIL_MIN or more non-2xx final answers to

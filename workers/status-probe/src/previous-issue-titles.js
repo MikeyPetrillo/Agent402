@@ -146,6 +146,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "security-advisory": ["Security advisory waiting in triage"],
   "security-advisory-read": ["Security advisory check cannot read"],
   "seller-eye": [],
+  "submission-slots": [],
   "seller-listings": ["brokenListings: seller listings are failing to read across many origins"],
   "served-package-version": ["Served agent402-mcp version is not on npm"],
   "serving-health": ["Serving health DEGRADED"],

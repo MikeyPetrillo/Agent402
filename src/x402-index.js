@@ -1505,10 +1505,16 @@ const submittedSeeds = new GuardedSet();
 // If this fills with LIVE sellers, raise CRAWL_INTERVAL_MS first (it is the
 // multiplier), then this (it is linear). It filled with live sellers at 2,000
 // (2026-11-03: 1,985 held, 1,489 of them seen routable within the day, half
-// settled, none past the idle window), so the ceiling is 4,000 and a
-// variable (INDEX_MAX_SUBMITTED_SEEDS): at most ~15 GB/day if every slot fills.
-const DEFAULT_MAX_SUBMITTED_SEEDS = Math.max(0, Math.floor(Number(process.env.INDEX_MAX_SUBMITTED_SEEDS))) || 4000;
+// settled, none past the idle window), and again at 5,000 on 2026-12-24, with working
+// sellers in the waiting line and nobody told. The ceiling is now 8,000 and a
+// variable (INDEX_MAX_SUBMITTED_SEEDS): at most ~30 GB/day if every slot fills
+// (the byte estimate above is linear in the slots). Each listing is also held
+// in memory, so look at the process's memory before raising it. The
+// submissionSlots word (submissionSlotsStatus) tells us before it is full.
+const DEFAULT_MAX_SUBMITTED_SEEDS = Math.max(0, Math.floor(Number(process.env.INDEX_MAX_SUBMITTED_SEEDS))) || 8000;
 let submittedSeedsCap = DEFAULT_MAX_SUBMITTED_SEEDS;
+// Were the stored submission list and its waiting line read yet (submissionSlotsStatus)?
+let submittedRead = false, waitlistRead = false;
 
 /** Test hook: set (or, with no arg, reset) the submission cap. */
 export function __testSetSubmittedCap(n) {
@@ -1522,6 +1528,7 @@ export function __testSetSubmittedCap(n) {
  *  The cap bounds new growth at the register door; held origins past it
  *  drain through releases. */
 export function applyStoredSubmissions(arr) {
+  submittedRead = true;
   for (const o of Array.isArray(arr) ? arr : []) {
     if (typeof o === "string") { submittedSeeds.add(o); discoveredSeeds.add(o); }
   }
@@ -1534,6 +1541,7 @@ export function loadSubmittedSeeds() {
   const apply = applyStoredSubmissions;
   if (d.backend === "pg") return loadMerging(SUBMITTED_SEEDS_FILE, { apply, persist: persistSubmittedSeeds, keyOf: (o) => o, adapter: SUBMITTED_ADAPTER });
   try { apply(d.loadSync(null)); } catch { /* absent file / no volume — in-memory only */ }
+  submittedRead = true;
   return Promise.resolve();
 }
 
@@ -1630,6 +1638,7 @@ const WAITLIST_ADAPTER = {
   del: (k) => { submissionWaitlist.delete(k); },
 };
 function applyStoredWaitlist(b) {
+  waitlistRead = true;
   for (const [k, v] of WAITLIST_ADAPTER.entries(b)) WAITLIST_ADAPTER.set(k, v);
 }
 /** Read the stored line once (the crawler's boot, or the first door or pass that needs it). */
@@ -1639,6 +1648,7 @@ export function loadSubmissionWaitlist() {
   const d = docFor(SUBMISSION_WAITLIST_FILE);
   if (d.backend === "pg") return loadMerging(SUBMISSION_WAITLIST_FILE, { apply: applyStoredWaitlist, persist: persistSubmissionWaitlist, keyOf: ([k]) => k, adapter: WAITLIST_ADAPTER });
   try { applyStoredWaitlist(d.loadSync(null)); } catch { /* absent file / no volume - in-memory only */ }
+  waitlistRead = true;
   return Promise.resolve();
 }
 /** The line as stored now (another container's joins and admissions folded
@@ -11826,6 +11836,22 @@ export function submissionSlotStatus() {
   let tunnels = 0;
   for (const o of submittedSeeds) if (isEphemeralTunnelOrigin(o)) tunnels++;
   return { submitted: submittedSeeds.size, cap: submittedSeedsCap, tunnels, tunnelCap: tunnelSubmissionCap(submittedSeedsCap), waiting: submissionWaitlist.size, admitting: waitlistAdmitting.size, lastReleaseAt, lastCycle: lastCycleSummary };
+}
+
+/** The share of the ceiling under which free submission slots read low. */
+const SUBMISSION_SLOTS_LOW_SHARE = 0.1;
+/** The word for a ceiling of `cap` slots with `free` of them left and `waiting` origins in line. */
+export function submissionSlotsWord({ cap, free, waiting }) {
+  if (waiting > 0 && free <= 0) return "full";
+  return free < cap * SUBMISSION_SLOTS_LOW_SHARE ? "low" : "ok";
+}
+/** /api/gateway-status `submissionSlots`: ok; low (free slots are under a tenth
+ *  of the ceiling); full (sellers wait in line and no slot is free); unknown
+ *  until the stored list and line are read, so a restart closes no issue. One
+ *  word: the counts are submissionSlotStatus's, on the operator view. */
+export function submissionSlotsStatus() {
+  if (!submittedRead || !waitlistRead) return { status: "unknown" };
+  return { status: submissionSlotsWord({ cap: submittedSeedsCap, free: freeSubmissionSlots(), waiting: submissionWaitlist.size }) };
 }
 
 // Release submission slots held by origins that have been gone for a month.

@@ -63,13 +63,13 @@ ok(run({ registrations: [row("https://paid4.example", { last_routable_seen: NOW 
   ok(inChild({ INDEX_SETTLED_RELEASE_AFTER_DAYS: "0" }, settled60) === "[]" && inChild({ INDEX_SETTLED_RELEASE_AFTER_DAYS: "abc" }, settled60) === "[]" && inChild({ INDEX_SETTLED_RELEASE_AFTER_DAYS: "-5" }, settled60) === "[]", "a zero, unreadable or negative settled window reads as the default");
   ok(inChild({ INDEX_RELEASE_AFTER_DAYS: "0" }, plain10) === "[]" && inChild({ INDEX_RELEASE_AFTER_DAYS: "7" }, plain10) === JSON.stringify(["https://gone.example"]), "a zero plain window reads as the default; a real one is honored");
 }
-// The ceiling: 4,000 slots unless the variable says otherwise, a quarter of
+// The ceiling: 8,000 slots unless the variable says otherwise, a quarter of
 // them for quick tunnels.
 {
   const { submissionSlotStatus, __testSetSubmittedCap } = await import("../src/x402-index.js");
   __testSetSubmittedCap();
   const s = submissionSlotStatus();
-  ok(s.cap === 4000 && s.tunnelCap === 1000, `the default submission ceiling is 4,000 with 1,000 tunnel slots (${s.cap}, ${s.tunnelCap})`);
+  ok(s.cap === 8000 && s.tunnelCap === 2000, `the default submission ceiling is 8,000 with 2,000 tunnel slots (${s.cap}, ${s.tunnelCap})`);
 }
 
 // Not ours to release: a registry-discovered or operator-seeded origin holds no

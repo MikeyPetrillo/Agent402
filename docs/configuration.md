@@ -682,7 +682,7 @@ holds it.
 | `INDEX_INJECTION_OFFLOAD` | off screens every indexed row for injected instructions inline on the main thread; unset, the background drain screens rows in the listing screen's worker pool first. |  | `src/x402-index.js` |
 | `INDEX_LISTINGS_RECONCILE_GRACE_MS` | Index listings reconcile grace, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_LISTINGS_STORE` | Index listings store. |  | `src/index-listings-pg.js` |
-| `INDEX_MAX_SUBMITTED_SEEDS` | Index maximum submitted seeds. |  | `src/x402-index.js` |
+| `INDEX_MAX_SUBMITTED_SEEDS` | Most sellers that registered themselves the index holds at once (default 8000; unset or 0 reads as the default). Past it a new one waits in line. Check the server's memory before raising it. |  | `src/x402-index.js` |
 | `INDEX_PARTS_ORPHAN_GRACE_MS` | Index parts orphan grace, in milliseconds. |  | `src/index-parts.js` |
 | `INDEX_PARTS_RETRY_WAIT_MS` | Index parts retry wait, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_PART_TOOLS` | Index part tools (switch). |  | `src/index-parts.js` |

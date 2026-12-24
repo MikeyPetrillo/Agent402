@@ -420,7 +420,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   counting, so `mppReconcile.status` reads unknown and its mismatch pagers are blind; ok and off
   close, off being `MPP_RECONCILE=off`; unknown, before a first run and from boot until the first
   check has finished, does neither; a run that never ends holds every later one, so the remedy is
-  a restart; one issue, "Scheduled check needs review: payment-reconciliation-run"). `coverageReads` pages like `sharedLimits`, on its
+  a restart; one issue, "Scheduled check needs review: payment-reconciliation-run"), `submissionSlots`
+  low and full (few or no slots left for sellers that register themselves; ok closes; unknown, from boot
+  until the stored list is read, does neither). `coverageReads` pages like `sharedLimits`, on its
   second word only: `alert: sustained` (paid calls started or refused without a balance read made
   for them in 3 or more separate minutes of the last 10, for 3 or more accounts;
   `coverageReadsVerdict` in `src/inflight-cover.js`). `status` ok and off close; `status: degraded`
