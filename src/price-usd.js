@@ -220,6 +220,26 @@ export function isPricedAboveZero(p) {
   return micro != null && micro > 0;
 }
 
+/** What a call to these priced rows can cost: { min, max } over each row's
+ *  price and, on a row whose seller declares one, its declaredPriceRangeUsd (a
+ *  per-request price is only the latest quote). `declared` is true when a
+ *  declared range moved either end. Null with no readable price. For showing:
+ *  the router's caps and choices read the rows' own prices, never this. */
+export function costRangeOf(rows) {
+  let range = null, declared = false;
+  const prices = (rows || []).map((t) => priceUsdOf(t?.price)).filter((v) => v != null);
+  for (const v of prices) range = range ? { min: Math.min(range.min, v), max: Math.max(range.max, v) } : { min: v, max: v };
+  if (range) for (const t of rows) {
+    const lo = t?.declaredPriceRangeUsd?.min, hi = t?.declaredPriceRangeUsd?.max;
+    if (!(Number.isFinite(lo) && Number.isFinite(hi) && lo > 0 && hi >= lo)) continue;
+    if (lo < range.min) { range.min = lo; declared = true; }
+    if (hi > range.max) { range.max = hi; declared = true; }
+  }
+  return { range, declared };
+}
+/** The caveat an answer carries when a declared range moved its priceRangeUsd. */
+export const DECLARED_RANGE_CAVEAT = "priceRangeUsd includes the lowest and highest price the seller's own OpenAPI declares for a request, which can differ from its latest quotes; the router reads the latest quotes";
+
 /** A dollar figure for prose: two decimals ("$0.05", "$5.00"), or up to four
  *  below a cent ("$0.005"). One rule for every sentence that quotes a lane's
  *  ceiling or daily cap, so the same figure never reads two ways. */
