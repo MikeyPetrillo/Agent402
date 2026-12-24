@@ -256,8 +256,9 @@ reading the discovery documents those services publish for that purpose (<code>/
 <code>/openapi.json</code>, <code>/llms.txt</code>) and the HTTP 402 challenge a paid route returns to an
 unpaid request, which may carry example parameters those documents give. We do not authenticate, submit forms, or read anything behind a paywall. Our crawler
 identifies itself by name and honors <code>robots.txt</code>. See <a href="/crawler">/crawler</a> for the
-User-Agent, the cadence, and how to have a service removed (by email, with no reason required). A
-<code>robots.txt</code> rule limits later reads but does not remove a listing.</p>
+User-Agent, the cadence, and how to have a service removed, which takes an email from an address at the
+listed domain or, if no address there can write to us, a note we name in our reply, served on the origin; we need no
+reason, and a <code>robots.txt</code> rule limits later reads but does not remove a listing.</p>
 <p>What the index reports about a service is what that service advertises about itself, plus our own
 observations of it: whether our probe reached it, and what its own 402 challenges named. Settlement
 figures are counts read from public blockchains. <b>The index publishes counts of payments received per
