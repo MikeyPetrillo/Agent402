@@ -149,6 +149,61 @@ ok(!idx.vectors.has("tp"), "changed row text invalidates its old vector");
   ok(got.length === 2 && got[1].b === 2, "NDJSON parsing survives a line split across chunks");
 }
 
+// ---- the boot load's own limits (the real database half is scripts/test-decide-pg.js) ----
+{
+  const { PgToolStore } = await import("../services/decide/tool-store.js");
+  const LIMITS = { statementMs: 25_000, tries: 3, totalMs: 70_000, pageRows: 1000 };
+  // Two pages of one row, then the empty one; `fail` answers a page's nth read with an error.
+  const poolOf = (fail) => {
+    const seen = { reads: 0, set: [], released: [] };
+    const pages = { "": [{ id: "a", row: { id: "a" } }], a: [{ id: "b", row: { id: "b" } }], b: [] };
+    const answer = async (q) => {
+      if (/^SET LOCAL statement_timeout/.test(q.text)) seen.set.push(Number(q.text.split("= ")[1]));
+      if (!/^SELECT/.test(q.text)) return { rows: [] };
+      const e = fail(++seen.reads);
+      if (e) throw e;
+      return { rows: pages[q.values[0]] };
+    };
+    return { seen, connect: async () => ({ query: answer, on() {}, off() {}, release: (dead) => seen.released.push(dead) }) };
+  };
+  const cutOff = () => Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+  const read = async (pool, limits = LIMITS) => { const ids = []; let err = null; try { await new PgToolStore(pool).load((r) => ids.push(r.id), limits); } catch (e) { err = e; } return { ids: ids.join(), err }; };
+
+  const once = poolOf((n) => (n === 2 ? cutOff() : null));
+  const r1 = await read(once);
+  ok(!r1.err && r1.ids === "a,b", `a page cut off once is read again and no row is given twice (${r1.err?.message || r1.ids})`);
+  ok(once.seen.set.every((ms) => ms === LIMITS.statementMs) && once.seen.released.filter(Boolean).length === 1, "each page runs under the load's limit, and only the failed connection is not reused");
+  const always = poolOf(() => cutOff());
+  const r2 = await read(always);
+  ok(r2.err?.code === "57014" && always.seen.reads === 3, `a page that keeps failing ends the load after its tries (${always.seen.reads})`);
+  const wrong = poolOf(() => Object.assign(new Error("relation does not exist"), { code: "42P01" }));
+  const r3 = await read(wrong);
+  ok(r3.err?.code === "42P01" && wrong.seen.reads === 1, "an error in the statement itself is not tried again");
+  for (const code of ["EPIPE", "ECONNRESET", "ETIMEDOUT", "57P01", "08006"]) {
+    const dropped = poolOf((n) => (n === 1 ? Object.assign(new Error("connection failed"), { code }) : null));
+    const r = await read(dropped);
+    ok(!r.err && r.ids === "a,b", `a connection that fails with ${code} is tried again (${r.err?.code || r.ids})`);
+  }
+  const spent = poolOf(() => null);
+  const r4 = await read(spent, { ...LIMITS, totalMs: 0 });
+  ok(/did not finish/.test(r4.err?.message || "") && spent.seen.reads === 0, "the load stops at its total");
+}
+
+// ---- which setup failures are worth another try ----
+{
+  const { connectionFailure, whileConnecting } = await import("../services/decide/migrations.js");
+  const E = (code, message = "x") => Object.assign(new Error(message), code ? { code } : {});
+  const again = [E("EPIPE"), E("ECONNREFUSED"), E("ETIMEDOUT"), E("08006"), E("57P03"), E("53300"), E("57014"), E(null, "Connection terminated unexpectedly"), E(null, "timeout exceeded when trying to connect"), E(null, "Query read timeout")];
+  const once = [E("42601"), E("28P01"), E("3D000"), E("23505"), E("DEPTH_ZERO_SELF_SIGNED_CERT"), E(null, "boom"), new TypeError("x is not a function")];
+  ok(again.every(connectionFailure) && !once.some(connectionFailure), `only a connection failure or a timeout is (${[...again.filter((e) => !connectionFailure(e)), ...once.filter(connectionFailure)].map((e) => e.code || e.message)})`);
+  let runs = 0, err = null;
+  try { await whileConnecting(async () => { runs++; throw E("42601"); }, Date.now() + 10_000); } catch (e) { err = e; }
+  ok(runs === 1 && err?.code === "42601", "any other error is thrown at once");
+  runs = 0;
+  try { await whileConnecting(async () => { runs++; throw E("ECONNREFUSED"); }, Date.now() + 1_500); } catch (e) { err = e; }
+  ok(runs === 2 && err?.code === "ECONNREFUSED", `the tries stop at the boot's end (${runs})`);
+}
+
 // ---- internal export gate ----
 ok(!decideTokenOk({ headers: { authorization: "Bearer x" } }, "") && !decideTokenOk({ headers: { authorization: "Bearer short" } }, "short"), "no token (or a short one) configured: the export is closed");
 const T = "t".repeat(32);

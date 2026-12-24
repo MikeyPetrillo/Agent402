@@ -143,6 +143,12 @@ eq(catalog.filter((r) => tierOf(r) === "weekly").map((r) => r.slug), ["pricey", 
 ok(tierOf({ usd: 0.10 }) === "daily" && tierOf({ usd: 0.101 }) === "weekly", "the daily tier includes exactly $0.10 and excludes $0.101");
 ok(DEFAULT_CONCURRENCY === 1 && DEFAULT_PACE_MS === 1000, "defaults: one paid call in flight, a second apart");
 
+{
+  const rows = (pricing.endpoints || pricing.tools).map((e) => (e.slug === "get-one" ? { ...e, paymentMethods: ["credits"] } : e));
+  const without = catalogFromSurfaces({ endpoints: rows }, spec).map((r) => r.slug);
+  eq(without, catalog.map((r) => r.slug).filter((s) => s !== "get-one"), "a credits-only route, which no wallet can pay, is not in the catalog to buy");
+}
+
 // Quoted tools: the ceiling comes from the price list's row, else from the spec's dynamic range.
 {
   const by = Object.fromEntries(catalog.map((r) => [r.slug, r]));

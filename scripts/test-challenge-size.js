@@ -20,6 +20,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { RAILS, GATED_RAILS } from "../src/rails.js";
 import { createHmac } from "node:crypto";
+import { isCreditsOnlyRow } from "./lib/keepalive-plan.js";
 
 const TARGET = process.env.TARGET_URL || "http://127.0.0.1:3000";
 // This sweep walks every priced route on PRODUCTION on every CI run.
@@ -261,7 +262,7 @@ if (override.length) {
     // 402 with credits instructions and no x402 or MPP challenge: nothing here
     // to measure, so it is not probed.
     return (body.endpoints || [])
-      .filter((e) => !(Array.isArray(e.paymentMethods) && e.paymentMethods.length && e.paymentMethods.every((m) => m === "credits")))
+      .filter((e) => !isCreditsOnlyRow(e))
       .map((e) => ({ path: e.path, method: e.method || "GET", slug: e.slug || e.path }));
   };
   let lastErr = null;

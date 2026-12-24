@@ -4,13 +4,15 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (16 scripts, one process each)
+# @step 1: Offline suites (17 scripts, one process each)
 # /api/skill-packs.json shape (what stdio agent402-mcp consumes at startup)
 t node scripts/test-skill-packs-json.js
 # /api/stats envelope (M2M economy counters — rail breakdown, revenue proof, tools floor)
 t node scripts/test-stats-envelope.js
 # Shared trial counter (a cap of 1 must mean 1 across replicas)
 t node scripts/test-shared-limit.js
+# A Redis that restarts is reached again by the same process: the shared counter, the cache and a store built at boot
+t node scripts/test-redis-restart.js
 # Store deadlines count loop time: an answer that landed while the loop was held is read, not a timeout
 t node scripts/test-loop-deadline.js
 t node scripts/test-loop-deadline-sites.js

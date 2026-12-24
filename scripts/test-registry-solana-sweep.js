@@ -25,11 +25,12 @@ const ORIGIN = "https://agent402.tools";
       { method: "POST", path: "/api/research-report", slug: "research-report", networks: ["eip155:8453", "eip155:137"] },
       { method: "POST", path: "/api/on-solana-too", slug: "on-solana-too", networks: ["eip155:8453", SOL] },
       { method: "POST", path: "/api/metered-chat", slug: "metered-chat", quoted: true },
+      { method: "POST", path: "/api/credits-form", slug: "credits-form", paymentMethods: ["credits"] },
     ],
   };
   const { railOn, routes } = solanaRoutesFromPricing(pricing);
   ok(railOn, "the Solana rail is read from payment.networks");
-  ok(routes.map((r) => r.path).join(",") === "/api/hash,/api/on-solana-too,/api/metered-chat", `an identity-bound route and an EVM-only route are left out, the rest kept (${routes.map((r) => r.path).join(",")})`);
+  ok(routes.map((r) => r.path).join(",") === "/api/hash,/api/on-solana-too,/api/metered-chat", `an identity-bound, an EVM-only and a credits-only route are left out, the rest kept (${routes.map((r) => r.path).join(",")})`);
   ok(!solanaRoutesFromPricing({ payment: { networks: ["base"] }, endpoints: pricing.endpoints }).railOn, "a host without the Solana rail reads railOn: false");
 }
 

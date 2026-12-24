@@ -10971,7 +10971,9 @@ export function computeAliasOrigins(cacheMap) { return runSteps(computeAliasOrig
 // stamped with that version, so a cache that moved meanwhile is walked again
 // by the next reader.
 const ALIAS_YIELD_ENTRIES = 500;
-function* computeAliasOriginsSteps(cacheMap) {
+function* computeAliasOriginsSteps(cacheMap) { return new Set((yield* computeAliasHomesSteps(cacheMap)).keys()); }
+// The same set with where each origin folds: folded origin -> its home's origin.
+function* computeAliasHomesSteps(cacheMap) {
   let base;
   // While a crawl runs, every cache.set bumps the version and would force a
   // full walk per reader; the last set (at most ALIAS_CRAWL_STALE_MS old) is
@@ -10983,20 +10985,42 @@ function* computeAliasOriginsSteps(cacheMap) {
     base = yield* computeAliasOriginsBaseSteps([...cacheMap]);
     if (cacheMap === cache) aliasBaseMemo = { version, base, at: Date.now() };
   }
-  const aliases = new Set(base);
+  const homes = new Map(base);
   // A superseded origin hides for the same reason a redirect alias does: it is
   // the same seller counted twice. Folded in here so the four consumers of this
   // set (index listing, remote pool, route query, seller roster) all honour it
   // without a second exclusion to keep in step.
-  for (const o of supersededOrigins(cacheMap)) aliases.add(o);
+  for (const o of supersededOrigins(cacheMap)) homes.set(o, successions.get(o).to);
   // Two origins that point at each other: a redirect that leads back here folds
   // nothing, so one of them always stays (a recorded succession still holds).
-  if (cacheMap === cache) for (const o of base) {
+  const loops = [];
+  for (const o of base.keys()) {
     if (successions.has(o)) continue;
-    const v = cache.get(o), host = canonicalHostOf(v?.redirectedTo);
-    if (host && redirectComesBack(o, cache.get(`https://${host}`))) aliases.delete(o);
+    const host = cacheMap === cache ? canonicalHostOf(cache.get(o)?.redirectedTo) : null;
+    if (foldComesBack(o, homes) || (host && redirectComesBack(o, entryAtHost(host)))) loops.push(o);
   }
-  return aliases;
+  for (const o of loops) homes.delete(o);
+  return homes;
+}
+// Does the home `origin` folds into fold back into it, a few steps on?
+function foldComesBack(origin, homes) {
+  let at = homes.get(origin);
+  for (let i = 0; i < REDIRECT_CHAIN_MAX && at !== undefined; i++) {
+    if (at === origin) return true;
+    at = homes.get(at);
+  }
+  return false;
+}
+// The seller list's origin for a folded one: its home, or that home's own home
+// when it moved on. Null when the chain does not end at a listed seller.
+function listedHomeOf(origin, homes) {
+  let at = origin;
+  for (let i = 0; i <= REDIRECT_CHAIN_MAX; i++) {
+    const next = homes.get(at);
+    if (next === undefined) return at !== origin && cache.has(at) && !isRemovedOrigin(at) && !isSelfSeller(at, { redirectedTo: cache.get(at)?.redirectedTo }) ? at : null;
+    at = next;
+  }
+  return null;
 }
 function* computeAliasOriginsBaseSteps(entries) {
   const byHost = new Map(); // canonical host -> { origin, v }
@@ -11015,7 +11039,7 @@ function* computeAliasOriginsBaseSteps(entries) {
     if (!m) { m = new Set((v.tools || []).map((t) => t.slug)); slugSetMemo.set(v, m); }
     return m;
   };
-  const aliases = new Set();
+  const aliases = new Map(); // folded origin -> the origin it folds into
   for (const [origin, v] of entries) {
     if (++walked % ALIAS_YIELD_ENTRIES === 0) yield;
     if (sellerPrefixOf(origin)) continue;
@@ -11030,7 +11054,9 @@ function* computeAliasOriginsBaseSteps(entries) {
     const primaryHome = canonicalHostOf(primary.v?.manifest?.homepage);
     if (primaryHome && primaryHome !== homeHost) continue; // primary not self-canonical
     const mine = slugSet(v);
-    if (!mine.size) continue;
+    // An old host with no tools left has nothing to compare: its own recorded
+    // redirect to that home folds it, a homepage field alone does not.
+    if (!mine.size && canonicalHostOf(v?.redirectedTo) !== homeHost) continue;
     const theirs = slugSet(primary.v);
     let subset = true;
     for (const s of mine) if (!theirs.has(s)) { subset = false; break; }
@@ -11040,7 +11066,7 @@ function* computeAliasOriginsBaseSteps(entries) {
     // (named by operationId), and a name mismatch kept both listed. A homepage
     // field alone is a claim, so it still needs the names.
     if (!subset && canonicalHostOf(v?.redirectedTo) === homeHost) subset = toolsAllAt(v.tools, primary.v);
-    if (subset) aliases.add(origin);
+    if (subset) aliases.set(origin, primary.origin);
   }
   // One service on a durable domain and again on a generated deployment host
   // (`*.up.railway.app`): both manifests may call themselves the homepage, so
@@ -11080,13 +11106,14 @@ function onGeneratedDeploymentHost(origin) {
 // generated-host origin among them joins `aliases`.
 function foldGeneratedDeploymentHosts(origins, aliases) {
   const generated = [];
-  let durable = 0;
+  let durable = 0, home = null;
   for (let i = 0; i < origins.length; i++) {
     if (onGeneratedDeploymentHost(origins[i])) generated.push(origins[i]);
     else if (++durable > 1) return;
+    else home = origins[i];
   }
   if (durable !== 1) return;
-  for (let i = 0; i < generated.length; i++) aliases.add(generated[i]);
+  for (let i = 0; i < generated.length; i++) aliases.set(generated[i], home);
 }
 
 // The listing screen lives in src/listing-screen.js (dependency-free, so a
@@ -14117,7 +14144,7 @@ export function __ageRoutableStaleSinceForTest(ms) { if (routableStaleSince) rou
 // seller stored since reads after the next build) and, until the first build
 // ends, `ready: false`.
 const SELLER_LOOKUP_REBUILD_MS = Math.max(1000, Number(process.env.SELLER_LOOKUP_REBUILD_MS) || 60_000);
-let sellerLookupIdx = null; // { index, version, at }
+let sellerLookupIdx = null; // { index, homes, version, at }
 let sellerLookupBuild = null;
 /** Start a sliced rebuild of the seller lookup when one is due; the promise of the build in flight. */
 export function warmSellerLookup({ force = false } = {}) {
@@ -14126,8 +14153,13 @@ export function warmSellerLookup({ force = false } = {}) {
   const version = cacheVersion;
   if (!force && sellerLookupIdx && (sellerLookupIdx.version === version || Date.now() - sellerLookupIdx.at < SELLER_LOOKUP_REBUILD_MS)) return Promise.resolve(sellerLookupIdx);
   const pairs = [...cache.entries()];
-  sellerLookupBuild = runSlicedAsync(sellerLookupBuildSteps(pairs, { skip: (origin, v) => isSelfSeller(origin, { redirectedTo: v?.redirectedTo }) }))
-    .then((index) => { sellerLookupIdx = { index, version, at: Date.now() }; return sellerLookupIdx; })
+  sellerLookupBuild = runSlicedAsync((function* () {
+    // The origins the seller lists fold, and into which, read once per build (its walk is sliced too).
+    const homes = yield* computeAliasHomesSteps(cache);
+    const index = yield* sellerLookupBuildSteps(pairs, { skip: (origin, v) => isSelfSeller(origin, { redirectedTo: v?.redirectedTo }) });
+    return { index, homes };
+  })())
+    .then(({ index, homes }) => { sellerLookupIdx = { index, homes, version, at: Date.now() }; return sellerLookupIdx; })
     .catch((e) => { console.warn(`[x402-index] seller lookup build failed: ${String(e?.message || e).slice(0, 120)}`); return sellerLookupIdx; })
     .finally(() => { sellerLookupBuild = null; });
   return sellerLookupBuild;
@@ -14151,8 +14183,18 @@ export function sellerLookupBlock(query, { baseUrl = "", miss = true } = {}) {
   const found = sellerLookupSlot(sellerLookupIdx.index, shape);
   // A seller removed or dropped since the build is not named (at most
   // ORIGINS_PER_KEY reads): the lookup never shows one ?seller= no longer does.
-  const held = found ? found.origins.filter((o) => cache.has(o) && !isRemovedOrigin(o)) : [];
-  const slot = held.length ? { origins: held, count: Math.max(held.length, found.count - (found.origins.length - held.length)) } : null;
+  const listed = found ? found.origins.filter((o) => cache.has(o) && !isRemovedOrigin(o)) : [];
+  // A folded origin (an old host that moved) keeps its row, with the home it
+  // folds into beside it: that home is never named as a match of its own for a
+  // key it does not carry. When the home matched too, a name or host answers
+  // with the home alone, as every seller list does; an address names every
+  // seller whose routes use it, the old host after the others.
+  const currentHomes = new Map(); // folded origin -> its current home
+  for (const o of listed) { const home = listedHomeOf(o, sellerLookupIdx.homes); if (home) currentHomes.set(o, home); }
+  const covered = (o) => listed.includes(currentHomes.get(o));
+  // The home stands in its first old host's place, unless its own is higher.
+  const held = [...new Set([...listed.map((o) => (covered(o) ? currentHomes.get(o) : o)), ...(shape.kind === "address" ? listed.filter(covered) : [])])];
+  const slot = held.length ? { origins: held, currentHomes, count: Math.max(held.length, found.count - (found.origins.length - held.length)) } : null;
   // A host or address that names no indexed seller (a token contract, a mint,
   // a site) is answered as any other query: no block, so a miss is recorded
   // and the outside-route check runs. Only a match is a seller lookup.
@@ -18238,6 +18280,8 @@ function movedAway(origin, v) {
  *  succession or redirect (or theirs, a few steps on)? Folding each side of
  *  such a loop into the other would list neither. */
 const REDIRECT_CHAIN_MAX = 8;
+/** The entry held for a canonical host, listed with or without www. */
+function entryAtHost(host) { return cache.get(`https://${host}`) || cache.get(`https://www.${host}`); }
 function redirectComesBack(origin, to) {
   const own = canonicalHostOf(origin);
   let at = to, host = canonicalHostOf(cache.get(origin)?.redirectedTo);
@@ -18246,7 +18290,7 @@ function redirectComesBack(origin, to) {
     if (!next || next === host) return false;
     if (next === own) return true;
     host = next;
-    at = cache.get(`https://${host}`);
+    at = entryAtHost(host);
   }
   return Boolean(at && host && (successions.get(`https://${host}`)?.to || at.redirectedTo)); // a chain this long is not one we followed to its end
 }

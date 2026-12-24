@@ -40,6 +40,7 @@
 // a note.
 import { pathToFileURL } from "node:url";
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
+import { isCreditsOnlyRow } from "./lib/keepalive-plan.js";
 import { mcpListingRoutes, mcpOfferProblems, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 const TARGET = (process.env.TARGET_URL || "https://agent402.tools").replace(/\/$/, "");
 const VALIDATE_URL = process.env.BAZAAR_VALIDATE_URL || "https://api.cdp.coinbase.com/platform/v2/x402/validate";
@@ -103,13 +104,20 @@ function args() {
   return out;
 }
 
+/** The endpoints a /api/pricing document lists. A credits-only route is left
+ *  out: it makes no x402 offer, so there is no listing to validate. */
+export function endpointsOf(pricing) {
+  return (Array.isArray(pricing?.endpoints) ? pricing.endpoints : [])
+    .filter((e) => !isCreditsOnlyRow(e))
+    .map((e) => ({ method: String(e.method || "POST").toUpperCase(), path: String(e.path), slug: String(e.slug || e.path), price: e.price, ...(typeof e.mimeType === "string" ? { mimeType: e.mimeType } : {}) }));
+}
+
 async function catalogEndpoints() {
   const res = await fetch(`${TARGET}/api/pricing`, { signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`/api/pricing HTTP ${res.status}`);
-  const j = await res.json();
-  const list = Array.isArray(j.endpoints) ? j.endpoints : [];
+  const list = endpointsOf(await res.json());
   if (!list.length) throw new Error("/api/pricing carried no endpoints[]");
-  return list.map((e) => ({ method: String(e.method || "POST").toUpperCase(), path: String(e.path), slug: String(e.slug || e.path), price: e.price, ...(typeof e.mimeType === "string" ? { mimeType: e.mimeType } : {}) }));
+  return list;
 }
 
 /** One validate call. Returns {ok:true, valid, failed[], index, quality} or

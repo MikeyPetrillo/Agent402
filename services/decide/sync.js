@@ -102,13 +102,13 @@ export async function syncIndex({ index, store, source, embed, now = Date.now(),
   return { complete, mode, cursor: complete ? nextCursor : null, streamed: seen.size, duplicates: dupes, declared: total, changed: changed.length, removed, embedded, embedError, rows: index.size, vectors: index.vectors.count, at: now };
 }
 
-/** Load a persisted index at boot. */
-export async function loadIndex({ index, store }) {
+/** Load a persisted index at boot; `limits` as PgToolStore.load reads them. */
+export async function loadIndex({ index, store, limits = null }) {
   let n = 0;
   await store.load((row, vec) => {
     index.upsert(row);
     if (vec) index.setVector(row.id, vec);
     n++;
-  });
+  }, limits);
   return n;
 }

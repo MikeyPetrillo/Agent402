@@ -177,7 +177,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import {
-  exemptKind, cleanupBuyOf, aboveCeilingRoutes, usdMicros, planMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
+  exemptKind, isCreditsOnlyRow, cleanupBuyOf, aboveCeilingRoutes, usdMicros, planMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
   PRESENCE_MAX_SPEND_USD, PRESENCE_MAX_ROUTES, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_ROUTES,
 } from "./lib/keepalive-plan.js";
 import { validateOne } from "./bazaar-validate.js";
@@ -256,13 +256,14 @@ export function mcpCatalogRows(pricing) {
 }
 
 /** The catalog's rows as { key, slug, path, method, micros }, one per method
- *  and path: a GET and a POST on one path are two routes. */
+ *  and path: a GET and a POST on one path are two routes. A credits-only
+ *  route is left out: it makes no x402 offer, so the Bazaar never lists it. */
 export function catalogRows(pricing) {
   const rows = Array.isArray(pricing?.endpoints) ? pricing.endpoints : Array.isArray(pricing?.tools) ? pricing.tools : [];
   const seen = new Set();
   const out = [];
   for (const r of rows) {
-    if (!r || typeof r !== "object" || typeof r.path !== "string") continue;
+    if (!r || typeof r !== "object" || typeof r.path !== "string" || isCreditsOnlyRow(r)) continue;
     const method = String(r.method || "GET").toUpperCase();
     const key = `${method} ${r.path}`;
     if (seen.has(key)) continue;

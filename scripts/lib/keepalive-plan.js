@@ -54,6 +54,13 @@ export function buyMicros(row) {
 }
 export const buyPriceUsd = (row) => microsToUsd(buyMicros(row));
 
+/** True when a /api/pricing row says the route is paid from a prepaid credits
+ *  key only (paymentMethods ["credits"], e.g. form-inbox): its 402 carries
+ *  credits instructions and no x402 or MPP challenge, so no wallet can buy it
+ *  and nothing about a wallet payment can be read from it. The one rule for
+ *  every script that picks routes from the catalog. */
+export const isCreditsOnlyRow = (row) => Array.isArray(row?.paymentMethods) && row.paymentMethods.length > 0 && row.paymentMethods.every((m) => m === "credits");
+
 /** Why a route is never bought by these passes, or null. A quoted route's list
  *  price is a floor (its 402 asks what the input costs), so one is bought only
  *  with its fromInput, a body quoted inside the list price; a model-priced route's
@@ -63,13 +70,15 @@ export const buyPriceUsd = (row) => microsToUsd(buyMicros(row));
  *  the route-execute tiers, seller-payability, the flight tools, attest and
  *  the memory writers) is never bought by a scheduled pass, unless it has a
  *  cleanup rule (CLEANUP_BUYS below), which the buy holds it to.
- *  A row that carries the server's flags is read by them too. */
+ *  A row that carries the server's flags is read by them too. A credits-only
+ *  route has no wallet payment to make. */
 export function exemptKind(row) {
   if (!row || typeof row !== "object") return "unreadable";
   if (row.quoted === true && !fromInputOf(row)) return "quoted";
   if (row.pricedByModel === true) return "model-priced";
   if (typeof row.slug === "string" && /^route-execute(-|$)/.test(row.slug)) return "route-execute";
   if (hasLastingEffect(row.slug) || row.lastingEffect === true || row.spendsOwnWallet === true || row.paysThirdPartySeller === true) return "lasting-effect";
+  if (isCreditsOnlyRow(row)) return "credits-only";
   return null;
 }
 

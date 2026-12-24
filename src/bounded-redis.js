@@ -1,7 +1,8 @@
-// One bound for every command sent to the shared Redis, and the drop by
-// token the claims share, in a module of its own with no state: importing it
-// fixes nothing (src/shared-limits.js reads its mode once, at import, so a
-// module that only needs the bound imports it from here).
+// One bound for every command sent to the shared Redis, how a client is
+// retired and closed, and the drop by token the claims share, in a module of
+// its own with no state: importing it fixes nothing (src/shared-limits.js reads
+// its mode once, at import, so a module that only needs the bound imports it
+// from here).
 import { withLoopTimeout } from "./loop-deadline.js";
 
 /** A Redis command that neither answers nor fails within this is a failure (SHARED_LIMITS_OP_MS). */
@@ -28,6 +29,26 @@ export function boundedRedisClient(c, ms = OP_MS) {
       };
     },
   });
+}
+
+/**
+ * End a client that is being replaced, now and without waiting: its socket is
+ * dropped, its reconnect loop stops and every command still queued on it
+ * rejects. A client between connections has no server to send QUIT to, so its
+ * quit() is never answered and is not used here.
+ */
+export function retireRedisClient(c) {
+  try { c?.destroy?.(); } catch { /* already gone */ }
+}
+
+/** Close a client: a clean QUIT while it is connected, for at most `ms`, and
+ *  the socket dropped whenever that did not end it. Always settles. */
+export async function closeRedisClient(c, ms = OP_MS()) {
+  if (!c) return;
+  if (c.isReady) {
+    try { await withLoopTimeout(c.quit(), ms, () => new Error("shared-limits: quit timed out")); return; } catch { /* dropped below */ }
+  }
+  retireRedisClient(c);
 }
 
 // Drop one name only while it still holds `value`: one script on a real

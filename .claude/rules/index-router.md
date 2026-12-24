@@ -498,8 +498,11 @@ Loaded when an index, discovery, router or buyer file is read.
   and keeps the miss rule (wish recorded, `routeAcross` offered). The Maps (host, parent host,
   name, payTo) are built over every held seller but our own in event-loop slices (`warmSellerLookup`,
   `src/x402-index.js`) at most once per `SELLER_LOOKUP_REBUILD_MS` (60 s) after the cache changes, keys kept
-  per entry object; a query reads two Map keys. The block carries nothing `?seller=` does not serve: no
-  dispatch word, reason, reputation, settlement or payer figure (`scripts/test-seller-lookup.js`).
+  per entry object; a query reads two Map keys. A folded origin (an old host that moved) keeps
+  its row with `currentHome`, the home it folds into; when that home matched too, a name or host answers
+  with the home alone. A payTo address names every seller whose routes use it, never a home that does not.
+  The block carries nothing `?seller=` does not serve: no dispatch word, reason, reputation, settlement or
+  payer figure (`scripts/test-seller-lookup.js`).
 - **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
   before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
   alone refuses. It reads products (people search, a background check, a skip trace ...; a channel
@@ -724,7 +727,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `SELLER_REPUTATION_INTERVAL_MS`, first after `SELLER_REPUTATION_FIRST_MS`, waiting for the index to
   load) folds each indexed seller's newest crawl, paywall probe (its `ms`, the probe's answer time)
   and live-price reading into a per-day record in the state document `seller-reputation`
-  (`SELLER_REPUTATION_FILE`; 30 days, at most `SELLER_REPUTATION_MAX_SELLERS`, 8000). The router's
+  (`SELLER_REPUTATION_FILE`; 30 days, at most `SELLER_REPUTATION_MAX_SELLERS`, 20000: keep it above the
+  index's seller count, a seller past it has no record; a full store keeps the sellers it
+  holds, a free place goes to one with a remembered re-check first, and `lastPass.dropped` on the operator view counts the rest). The router's
   own purchases add delivery outcomes (`noteSellerDeliveryOutcome`: a settled 200 on the
   `memoizeDelivery` path, or a struck failure after the repeat rule), only for a request whose scope
   is not ours (`scope.isOurs`, set by the paid handler from `callIsOurs`), folded every minute into

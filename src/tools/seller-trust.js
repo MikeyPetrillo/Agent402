@@ -25,7 +25,7 @@
 // the same rule /status follows for uptime gaps.
 
 // A crawled row's price is a label ("$0.01"), a number or an object: one reader.
-import { priceUsdOf, isPricedAboveZero } from "../price-usd.js";
+import { priceUsdOf, isPricedAboveZero, costRangeOf, DECLARED_RANGE_CAVEAT } from "../price-usd.js";
 import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 import { baseUnprovenAllowanceUsd } from "../base-unproven.js";
 // The served display name is cleaned and capped like every agent-read seller
@@ -38,6 +38,7 @@ export function assessSeller({ origin, detail, settledCalls, sorThreshold, sorCa
   const advertisedNetworks = [...new Set((detail?.tools || []).flatMap((t) => t.networks || []))];
   const paidTools = (detail?.tools || []).filter((t) => t.paid !== false && isPricedAboveZero(t.price));
   const prices = paidTools.map((t) => priceUsdOf(t.price)).sort((a, b) => a - b);
+  const cost = costRangeOf(paidTools);
   const advertisesRequired = requireNetwork ? advertisedNetworks.includes(requireNetwork) : true;
   const meetsThreshold = settledCalls >= sorThreshold;
   const withinCap = prices.length > 0 && prices[0] <= sorCap;
@@ -59,7 +60,8 @@ export function assessSeller({ origin, detail, settledCalls, sorThreshold, sorCa
   return {
     advertisedNetworks,
     paidToolCount: paidTools.length,
-    priceRangeUsd: prices.length ? { min: prices[0], max: prices[prices.length - 1] } : null,
+    priceRangeUsd: cost.range,
+    priceRangeDeclared: cost.declared,
     gate,
     routableByOurRouter: blockers.length === 0,
     blockers,
@@ -267,6 +269,7 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
         // does not over-read a number we did not measure.
         caveats: [
           "settledCallsObserved counts on-chain payments we have observed to this seller's payTo; it is a floor, not a total",
+          ...(a.priceRangeDeclared ? [DECLARED_RANGE_CAVEAT] : []),
           "advertisedNetworks is what the seller publishes, which is not proof it settles there",
           "no liveness probe is performed at call time - a listed seller can still be down right now; `paywall` is from the last crawl, and null means not yet probed rather than healthy",
           "healthScore measures whether the manifest parsed, NOT whether paid routes work - read it with `paywall`, never instead of it",

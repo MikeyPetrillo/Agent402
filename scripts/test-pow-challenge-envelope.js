@@ -110,7 +110,11 @@ try {
   // (an outside agent followed the bare one to a 404, 2026-12-21).
   const manifest = await (await fetch(`${BASE}/.well-known/x402`)).json();
   const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
-  for (const [where, o] of [["/api/pow", info], ["/.well-known/x402", manifest.payment?.proofOfWork], ["/api/pricing", pricing.altPayment], ["the 400 itself", noSlugBody]]) {
+  // The ACP manifest carries the same three beside its challenge_url, in its own field style.
+  const tier = (await (await fetch(`${BASE}/acp/manifest`)).json()).free_tier || {};
+  const acp = { challengeUrlTemplate: tier.challenge_url_template, challengeUrlExample: tier.challenge_url_example };
+  ok(/slug/.test(tier.challenge_url_note || ""), "/acp/manifest says the slug is required");
+  for (const [where, o] of [["/acp/manifest", acp], ["/api/pow", info], ["/.well-known/x402", manifest.payment?.proofOfWork], ["/api/pricing", pricing.altPayment], ["the 400 itself", noSlugBody]]) {
     ok(o?.challengeUrlTemplate?.endsWith("/api/pow/challenge?slug={slug}"), `${where} names the slug in challengeUrlTemplate`);
     const u = new URL(o.challengeUrlExample);
     const ex = await fetch(`${BASE}${u.pathname}${u.search}`);

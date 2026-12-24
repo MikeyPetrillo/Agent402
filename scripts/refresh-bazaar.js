@@ -121,7 +121,7 @@ import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { chainOf, routeSellsOn, walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
-import { usdMicros, passMicros, spendCapVerdict, fromInputOf, buyPriceUsd, cleanupBuyOf, exemptKind, batchSignCapMicros, stalestFirst, cleanupSequenceOf, sequenceMicros, cleanupContext, CLEANUP_STEPS, CLEANUP_SEQUENCES } from "./lib/keepalive-plan.js";
+import { usdMicros, passMicros, spendCapVerdict, fromInputOf, buyPriceUsd, cleanupBuyOf, exemptKind, isCreditsOnlyRow, batchSignCapMicros, stalestFirst, cleanupSequenceOf, sequenceMicros, cleanupContext, CLEANUP_STEPS, CLEANUP_SEQUENCES } from "./lib/keepalive-plan.js";
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
@@ -334,8 +334,10 @@ async function loadCatalog() {
     lastingEffect: t.lastingEffect === true,
     spendsOwnWallet: t.spendsOwnWallet === true,
     paysThirdPartySeller: t.paysThirdPartySeller === true,
-    // Whether the route sells on the --chain filter (always true without one).
-    onChain: MISSING_CHAIN ? routeSellsOn(t, MISSING_CHAIN, rails) : true,
+    // Read by exemptKind: a credits-only route has no wallet payment to make.
+    paymentMethods: t.paymentMethods,
+    // Whether the route sells on the --chain filter (without one, on any chain).
+    onChain: MISSING_CHAIN ? routeSellsOn(t, MISSING_CHAIN, rails) : !isCreditsOnlyRow(t),
     // The server's own PoW-eligibility flag. A tool is compute-payable only
     // when it makes NO external call - scripts/test-free-tier-egress.js drives
     // every one of them under an egress-recording preload and requires zero

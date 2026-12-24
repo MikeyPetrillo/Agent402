@@ -293,6 +293,7 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
     { slug: "memory-read", path: "/api/memory", method: "GET", price: "$0.001" },
     row("keep", "$0.001"),
   ] };
+  ok(catalogRows({ endpoints: [row("credits-form", "$0.01", { paymentMethods: ["credits"] }), row("keep", "$0.001")] }).map((r) => r.slug).join() === "keep", "a credits-only route, which the Bazaar never lists, is not counted missing");
   ok(catalogRows(shared).length === 3, "a GET and a POST on one path are two catalog rows");
   const d = decide({ reading: reading([["/api/keep"], ["/api/keep"]], shared), prev: null });
   ok(slugsOf(d.buy).join() === "memory-read", `the GET sharing a path with an exempt POST is bought (${slugsOf(d.buy).join()})`);

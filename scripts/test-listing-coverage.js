@@ -24,6 +24,7 @@ ok(priceToUsd("$0.010") === 0.01 && priceToUsd(null) === 0 && priceToUsd("from $
   ok(routeSellsOn({ path: "/api/hash" }, chainOf("solana"), rails), "an unrestricted route sells on every advertised rail");
   ok(!routeSellsOn({ path: "/api/memory", identityBound: true }, chainOf("solana"), rails) && routeSellsOn({ path: "/api/memory", identityBound: true }, chainOf("base"), rails), "an identity-bound route sells on EVM only");
   ok(!routeSellsOn({ path: "/api/x", networks: [BASE] }, chainOf("solana"), rails) && routeSellsOn({ path: "/api/x", networks: [BASE, SOL] }, chainOf("solana"), rails), "a networks list restricts the route");
+  ok(!routeSellsOn({ path: "/api/form", paymentMethods: ["credits"] }, chainOf("base"), rails) && !routeSellsOn({ path: "/api/form", paymentMethods: ["credits"] }, chainOf("solana"), null) && routeSellsOn({ path: "/api/form", paymentMethods: ["credits", "x402"] }, chainOf("base"), rails), "a credits-only route sells on no chain; one that also takes a wallet payment does");
   ok(!routeSellsOn({ path: "/api/hash" }, chainOf("stellar"), rails), "a rail the host does not advertise sells nothing");
   ok(routeSellsOn({ path: "/api/hash" }, chainOf("stellar"), null), "no rail list at all means every chain is possible");
 }
