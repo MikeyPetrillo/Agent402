@@ -1219,7 +1219,8 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   `POST /__operator/seller-ads/refund-approve {"id", "live": true}` sends it (`approveRefund`; without `live` it shows what
   is owed). We name 2 business days for sending the refund of an ad declined or not read in time (the order page, the terms, its mail, the private page, with
   `SELLER_AD_SEND_EXCEPT` beside it each time) and the terms name 5 for an ad we ended; when the money arrives is never promised: `refundSendBy` is that moment, on the
-  row as `sendBy` and in the note and its subject. A dispute on a payment still owed a refund holds that row
+  row as `sendBy` and first in the daily note, which gives the approval request and is marked OVERDUE once it has passed; one server takes each note
+  (`noting`), and a refund the processor refused or sent back is told by the next pass. A dispute on a payment still owed a refund holds that row
   (`disputedAt`): won, it is owed again; lost, the bank returned it (`byBank`). A row an earlier release left due, failed
   or booked waits for the same approval (`fromEarlier`). An unpaid checkout holds a
   place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens

@@ -96,6 +96,8 @@ export const SEND_KEY_MS = 23 * 60 * MIN_MS;
 /** After that a new key is used only once the last try is this old, so its refund, if it made one, is in the payment's list. */
 export const SEND_QUIET_MS = 60 * MIN_MS;
 const RECHECK_OK_MS = DAY_MS;
+/** A note to us that one server took and never finished is free for another after this long. */
+const NOTE_HELD_MS = 5 * MIN_MS;
 const RECHECK_FAILED_MS = 60 * MIN_MS;
 /** The sale's slug in the sales ledger. */
 export const SELLER_AD_SLUG = "seller-ad";
@@ -517,7 +519,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (ours) { delete r.byHand; delete r.handIds; delete r.send; } else { r.byHand = true; r.handIds = hand.map((x) => x.id); }
       }
     } else if (fell) {
-      Object.assign(r, { state: "approval", refundId: null, doneAt: null }); delete r.byHand; delete r.handIds; delete a.toldOwed;
+      Object.assign(r, { state: "approval", refundId: null, doneAt: null, error: `refund ${(r.failedIds || []).at(-1)} came back` }); delete r.byHand; delete r.handIds; delete a.toldOwed;
       log(`[seller-ads] ${a.id}: refund ${r.key} did not go through; it is owed again and waits for a new approval`);
     }
     return JSON.stringify(r) !== was;
@@ -611,7 +613,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
             if (!x) return SKIP_UPDATE;
             settle(a, x, [{ ...got, metadata: { seller_ad_refund: tag } }], now());
             x.approvedAt = iso(now());
-            if (x.state === "approval") { if (x.send?.key === send) delete x.send; x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = `the processor's refund ${got.id} failed`; }
+            if (x.state === "approval") { if (x.send?.key === send) delete x.send; x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = `the processor's refund ${got.id} failed`; delete a.toldOwed; }
             return x;
           });
           const state = now_?.state;
@@ -620,9 +622,10 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         } catch (e) {
           const error = String(e?.message || e).slice(0, 160), refused = refusedByStripe(e);
           await update((ads) => {
-            const x = at(ads, id)?.refunds.find((y) => y.key === key);
+            const a = at(ads, id), x = a?.refunds.find((y) => y.key === key);
             if (!x || x.state !== "approval") return SKIP_UPDATE;
             if (refused && x.send?.key === send) delete x.send;
+            if (refused) delete a.toldOwed; // we are told by the next pass, with the processor's reason
             x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = error;
             return x;
           }).catch(() => {});
@@ -944,8 +947,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         ["owed", awaiting(a).length > 0 && (!a.toldOwed || again(a.toldOwed)), "toldOwed"],
         ["warned", waits && Boolean(a.warnedAt) && !a.toldWarned, "toldWarned"],
       ]) {
-        if (!due || !(await mail(kind, a, { again: Boolean(a[told]), now: t }).catch(() => false))) continue;
-        await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; x[told] = iso(t); return x; });
+        if (!due) continue;
+        // One server sends a note: it takes it first, and only while the ad still stands as it was read. A note that
+        // was not taken is let go for the next pass; one a stopped server left is free again after NOTE_HELD_MS.
+        const same = (x) => x[told] === a[told] && x.status === a.status && Boolean(x.disputedAt) === Boolean(a.disputedAt) && matched(x) === matched(a) && (kind !== "owed" || awaiting(x).length > 0);
+        const mine = await update((ads) => { const x = at(ads, a.id); if (!x || !same(x) || t - ms(x.noting?.[told]) < NOTE_HELD_MS) return SKIP_UPDATE; x.noting = { ...x.noting, [told]: iso(t) }; return structuredClone(x); });
+        if (!mine) continue;
+        const sent = await mail(kind, mine, { again: Boolean(a[told]), now: t }).catch(() => false);
+        await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; if (x.noting) { delete x.noting[told]; if (!Object.keys(x.noting).length) delete x.noting; } if (sent && same(x)) x[told] = iso(t); return x; });
       }
     }
     // The daily screens: of a running ad, and of a paid one that waits to be read.
