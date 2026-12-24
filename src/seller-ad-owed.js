@@ -13,6 +13,7 @@
 // Where the facts allow more than one reading nothing is guessed: the row is
 // marked (`bankUnread`, `ask`), no approval can send it, and it stays listed
 // until a person records the total that went back. Pure: no clock, no network.
+import { maxOf, pushAll } from "./spread-safe.js";
 export const GONE = new Set(["failed", "canceled"]);
 const iso = (ms) => new Date(ms).toISOString();
 const sum = (list) => list.reduce((n, x) => n + x.cents, 0);
@@ -29,7 +30,7 @@ const held = (a, pi) => sum(rowsAt(a, pi).filter((r) => r.state === "held"));
 const extraOf = (b) => b.rec?.extra || 0;
 /** What went back, all counted, and what the buyer paid: more than that cannot go back. */
 const back = (b) => taken(b) + extraOf(b) + sum(standing(b));
-const paid = (a, pi, b) => Math.max(b.due, ...Object.values(a.sessions || {}).filter((x) => x?.pi === pi).map((x) => Number(x.cents) || 0));
+const paid = (a, pi, b) => Math.max(b.due, maxOf(Object.values(a.sessions || {}).filter((x) => x?.pi === pi).map((x) => Number(x.cents) || 0)));
 const left = (a, pi, b) => b.due - back(b) - held(a, pi);
 
 /** The book of a payment; one is begun from the rows a record already holds. */
@@ -121,7 +122,7 @@ function readRecord(a, pi, b) {
   // A refund that failed and that the record did not know can be the part seen nowhere. One it did know counts for nothing now, which says what is left only if no more than all had gone back.
   if (b.refunds.some((x) => x.gone && !x.key && !b.rec.failed.includes(x.id) && (b.rec.all || !b.rec.ids.includes(x.id)))) askAgain(b, "failed");
   else if (!since.length) return;
-  else if (sum(since) === extra && back(b) > paid(a, pi, b) && !unread(b).length) { b.rec.extra = 0; b.rec.ids.push(...since.map((x) => x.id)); } else askAgain(b, "refund");
+  else if (sum(since) === extra && back(b) > paid(a, pi, b) && !unread(b).length) { b.rec.extra = 0; pushAll(b.rec.ids, since.map((x) => x.id)); } else askAgain(b, "refund");
 }
 /** What we came to owe on a payment grows by `row.cents`; the rows are written again. */
 export function addDue(a, t, row) {

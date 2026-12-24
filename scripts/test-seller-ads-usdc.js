@@ -1031,7 +1031,7 @@ for (const [what, how, why, cents, currency] of [
           if (d.how === "won") await close({ status: "won" }); else if (d.how === "block") await close({ status: "prevented", ...kind("block") });
           else if (d.how === "lost") { took += d.amount; await close({}); } else if (d.how === "unread") { took += d.amount; await close({ amount: null }); }
           else if (d.how === "seen") { took += d.amount; await close({ status: "prevented", balance_transactions: [{ amount: -d.amount, fee: 0, currency: "usd", type: "adjustment" }] }); }
-          else { if (d.how === "withdrawal") took += d.amount; else if (d.how !== "nothing") coming.push(...(d.how === "split" ? [50, d.amount - 50] : [d.how === "near" ? d.amount - 10 : d.amount])); if (rnd() < 0.3) await show(); await close({ status: "prevented", ...kind("resolution") }); }
+          else { if (d.how === "withdrawal") took += d.amount; else if (d.how !== "nothing") for (const x of d.how === "split" ? [50, d.amount - 50] : [d.how === "near" ? d.amount - 10 : d.amount]) coming.push(x); if (rnd() < 0.3) await show(); await close({ status: "prevented", ...kind("resolution") }); }
           await ended();
         };
         const record = async (right) => {
