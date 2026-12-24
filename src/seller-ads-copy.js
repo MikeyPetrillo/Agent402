@@ -252,9 +252,9 @@ const owedLines = (ad, approve, late) => {
 /** The same for a payment made in USDC, where the sentence above speaks of a card. */
 const REFUSED_WHY_USDC = { country: "Your payment names a billing country other than the one you gave.", region: "We cannot sell ads in the billing country your payment names." };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
-export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, now = Date.now(), paidWith = ad?.paidWith ?? null } = {}) {
+export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), paidWith = ad?.paidWith ?? null } = {}) {
   const usdc = paidWith === "usdc", inCoin = coinWords(ad), goesBack = usdc ? `${inCoin} to the wallet that paid` : "to your card";
-  // To us: a paid ad that waits to be read (`again`: the daily reminder), one that started unread, one a sanctions list
+  // To us: a paid ad that waits to be read (`again`: a reminder, `waited` hours into its wait), one that started unread, one a sanctions list
   // matched after its payment, and a waiting one the card network warned about. Never its private link.
   if (kind === "started" || kind === "match" || kind === "waiting" || kind === "warned" || kind === "owed") {
     const waits = ad.status === "waiting", decline = `POST ${baseUrl}/__operator/seller-ads/decline with {"id": "${ad.id}", "reason": "other"}`;
@@ -265,13 +265,13 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     const lines = kind === "owed"
       ? owedLines(ad, approveRefund, late)
       : kind === "waiting"
-      ? [`A paid seller ad ${again ? "still waits" : "waits"} to be read. It is not shown, and its ${SELLER_AD_DAYS} days have not begun. Read it: is it one of the kinds the advertising terms refuse?`,
+      ? [`A paid seller ad ${again ? `still waits to be read${waited ? `, ${waited} hours into its wait` : ""}` : "waits to be read"}. It is not shown, and its ${SELLER_AD_DAYS} days have not begun. Read it: is it one of the kinds the advertising terms refuse?`,
         ...(ad.disputeWonAt ? ["Its payment was disputed, and the bank decided for us. It waits to be read again, with the time it had left."] : []),
         `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`,
         ...(usdc ? usdcCheckLines(ad) : []),
         ad.warnedAt ? "The card network warned that its payment may be fraudulent, so it cannot be started." : `To start it: POST ${baseUrl}/__operator/seller-ads/approve with {"id": "${ad.id}"}. Its ${SELLER_AD_DAYS} days count from then.`,
         `To decline it, which leaves its whole price ${owedBack} until you approve that refund: ${decline}. The reason is one of ${Object.keys(SELLER_AD_DECLINE_REASONS).join(", ")}, and the seller is told it in plain words; "note" adds a sentence of yours.`,
-        `Not read by ${day(ad.reviewBy)}, it does not start: ${byItself}. This note is sent again each day while it waits.`]
+        `Not read by ${day(ad.reviewBy)}, it does not start: ${byItself}. While it is unread we remind you once after 24 hours and once after 48.`]
       : kind === "warned"
       ? ["The card network warned that the payment for a seller ad that waits to be read may be fraudulent. The ad cannot be started. The warning itself refunded nothing.",
         `To turn it away: ${decline}. Its whole price is then ${owedBack}, and is sent when you approve that refund.`,

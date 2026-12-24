@@ -144,6 +144,10 @@ const parked = (ad) => ad.status === "waiting" && Boolean(ad.disputedAt || ad.he
 const onBoard = (ad, now) => ad.status === "active" ? ms(ad.endsAt) > now : (ad.status === "waiting" && !parked(ad)) || (ad.status === "paused" && !disputed(ad)) || heldNow(ad, now);
 /** When a waiting ad's wait ends (ms): the moment its receipt named, else SELLER_AD_REVIEW_MAX_DAYS after its payment. */
 const waitEnds = (ad) => { const by = ms(ad.reviewBy); return Number.isFinite(by) ? by : ms(ad.waitingSince ?? ad.paidAt) + SELLER_AD_REVIEW_MAX_DAYS * DAY_MS; };
+/** The reminders to read a waiting ad, in hours of its wait, one note each; time under a dispute is not counted. */
+const READ_REMINDERS = [24, 48];
+/** How many of them a waiting ad's wait has passed. */
+const readStage = (ad, now) => { const waited = SELLER_AD_REVIEW_MAX_DAYS * DAY_MS - (waitEnds(ad) - now); return READ_REMINDERS.filter((h) => waited >= h * 60 * MIN_MS).length; };
 const sellerBusy = (ad, now) => onBoard(ad, now) || disputed(ad) || ad.status === "waiting";
 /** A seller mail that was not taken is tried again after 1, 4, 9 ... minutes (a day at most), for this many days. */
 export const OWED_MAIL_DAYS = 7;
@@ -865,7 +869,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (a.status === "waiting" && a.disputedAt) {
         if (!won) return drop(a, t, "dispute_lost");
         a.reviewBy = iso(t + (Number(a.waitLeftMs) || 0)); a.disputeWonAt = iso(t);
-        for (const k of ["disputedAt", "waitLeftMs", "toldWaiting"]) delete a[k];
+        for (const k of ["disputedAt", "waitLeftMs", "toldWaiting", "toldReadStage"]) delete a[k];
         return a;
       }
       // Its start has not arrived (or never will): a lost one still ends a running ad.
@@ -941,14 +945,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       const mine = await update((ads) => { const b = at(ads, a.id), x = b && holds(b, key); if (!sameMail(x, m) || (x.owedMail.tries || 0) !== tries) return SKIP_UPDATE; x.owedMail.tried = iso(t); x.owedMail.tries = tries + 1; return true; });
       if (mine) await deliver(at(cache.ads, a.id), key);
     }
-    // To us: each paid ad that waits to be read (again each day while it waits), each that started unread
+    // To us: each paid ad that waits to be read (at once, and a reminder after 24 and after 48 hours of its wait), each that started unread
     // (SELLER_ADS_REVIEW=off), each a list matched after its payment (again each day while it waits for a
     // person), and each waiting ad the card network warned about. Tried every pass until the mail is taken.
     const again = (told) => t - ms(told) >= DAY_MS;
     for (const a of Object.values(cache.ads)) {
       const waits = a.status === "waiting";
       for (const [kind, due, told] of [
-        ["waiting", waits && !a.disputedAt && !matched(a) && (!a.toldWaiting || again(a.toldWaiting)), "toldWaiting"],
+        ["waiting", waits && !a.disputedAt && !matched(a) && t < waitEnds(a) && (!a.toldWaiting || readStage(a, t) > (a.toldReadStage ?? 0)), "toldWaiting"],
         ["started", Boolean(a.paidAt) && !a.waitingSince && !a.toldStarted, "toldStarted"],
         ["match", matched(a) && Boolean(a.paidAt) && (!a.toldMatch || (waits && !a.disputedAt && again(a.toldMatch))), "toldMatch"],
         // A refund that waits for us: told at once, with what is owed and to whom, and again each day until it is sent.
@@ -961,8 +965,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         const same = (x) => x[told] === a[told] && x.status === a.status && Boolean(x.disputedAt) === Boolean(a.disputedAt) && matched(x) === matched(a) && (kind !== "owed" || awaiting(x).length > 0);
         const mine = await update((ads) => { const x = at(ads, a.id); if (!x || !same(x) || t - ms(x.noting?.[told]) < NOTE_HELD_MS) return SKIP_UPDATE; x.noting = { ...x.noting, [told]: iso(t) }; return structuredClone(x); });
         if (!mine) continue;
-        const sent = await mail(kind, mine, { again: Boolean(a[told]), now: t }).catch(() => false);
-        await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; if (x.noting) { delete x.noting[told]; if (!Object.keys(x.noting).length) delete x.noting; } if (sent && same(x)) x[told] = iso(t); return x; });
+        const sent = await mail(kind, mine, { again: Boolean(a[told]), waited: kind === "waiting" ? READ_REMINDERS[readStage(a, t) - 1] : undefined, now: t }).catch(() => false);
+        await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; if (x.noting) { delete x.noting[told]; if (!Object.keys(x.noting).length) delete x.noting; } if (sent && same(x)) { x[told] = iso(t); if (kind === "waiting") x.toldReadStage = readStage(a, t); } return x; });
       }
     }
     // The daily screens: of a running ad, and of a paid one that waits to be read.

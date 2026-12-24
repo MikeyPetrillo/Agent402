@@ -1204,8 +1204,8 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   nothing refunded; refused for a waiting ad no screen matched, and while its payment is disputed: the bank decides
   first, and a payment it returns is not held). The refund time's one exception, an ad a screen matched
   (`SELLER_AD_SCREEN_WAIT`), is said wherever that time is promised: the terms, the order page, the card page, the
-  receipt and `/api/seller-ads`. We are mailed again each day while an ad waits to be
-  read or a matched one waits for a person, and `sellerAdReview` on the operator view of `/api/gateway-status` reads
+  receipt and `/api/seller-ads`. While an ad waits to be read we are mailed at once and reminded after 24 and after 48 hours of its wait, one note each (`toldReadStage`), and each day while
+  a matched one waits for a person, and `sellerAdReview` on the operator view of `/api/gateway-status` reads
   clear, pending or due. A mail its seller is owed for one of these changes (`owedMail`) is tried again by the minute
   job, at growing intervals, for `OWED_MAIL_DAYS`, one server per try, and only while it still says what is true of
   its ad (`mailFits`): one whose ad has since ended or been turned away is dropped unsent, and the mail that an ad

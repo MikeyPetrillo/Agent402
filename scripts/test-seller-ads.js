@@ -810,7 +810,7 @@ const HOUR = 60 * MIN;
   const s = readRig({ SELLER_ADS_REVIEW: "off" }); await s.run(1); ok(s.ads.reviewWord() === "clear", "an ad that started at its payment waits for nobody");
   const again = readRig(), k = await again.run(1); await again.ads.tick(); again.t += DAY; await again.ads.tick(); await again.ads.tick(); again.t += DAY; await again.ads.tick();
   const wn = again.notes.filter((x) => x.kind === "waiting");
-  ok(wn.length === 3 && wn[0].subject === "Seller ad waits to be read: api.seller1.test" && wn[1].subject === "Seller ad still waits to be read: api.seller1.test" && /still waits to be read\. It is not shown/.test(wn[2].text) && wn[2].text.includes("This note is sent again each day while it waits.") && !wn[2].text.includes(k.token), "we are reminded once a day while a paid ad waits to be read");
+  ok(wn.length === 3 && wn[0].subject === "Seller ad waits to be read: api.seller1.test" && wn[1].subject === "Seller ad still waits to be read: api.seller1.test" && /still waits to be read, 24 hours into its wait\. It is not shown/.test(wn[1].text) && /still waits to be read, 48 hours into its wait\. It is not shown/.test(wn[2].text) && wn[2].text.includes("While it is unread we remind you once after 24 hours and once after 48.") && !wn[2].text.includes(k.token), "we are told at once, and reminded after 24 and after 48 hours, while a paid ad waits to be read");
 }
 // ---- The switches ----
 {
