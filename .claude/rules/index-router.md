@@ -525,7 +525,8 @@ Loaded when an index, discovery, router or buyer file is read.
   (`people_data_delivered` in dispatchEligibility, stored in the `router-people-delivery` document)
   only once hits came from `BAR_MIN_PAYERS` (2) distinct payer keys (hashed, bounded) inside
   `BAR_WINDOW_MS` (30 days), so one buyer cannot bar a seller; every hit's event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
-  the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
+  the answer). A role inbox (info@, sales@ ...) passes; so do a job advert's employer and place (an advert by its own
+  evidence, `advertOf`; any other name in it counts) and a product code that holds a job's initials (`codeValue`). The operator lifts a bar with
   `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
   (`scripts/test-router-people-delivery.js`).
 - **Search has two legs (`src/find.js`, `src/find-meaning.js`):** `/api/find`, `/.well-known/search`, `/search`,
