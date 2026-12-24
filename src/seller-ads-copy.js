@@ -252,7 +252,7 @@ const owedLines = (ad, approve, late) => {
 /** The same for a payment made in USDC, where the sentence above speaks of a card. */
 const REFUSED_WHY_USDC = { country: "Your payment names a billing country other than the one you gave.", region: "We cannot sell ads in the billing country your payment names." };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
-export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, now = Date.now(), paidWith = ad?.paidWith ?? null } = {}) {
+export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, now = Date.now(), paidWith = ad?.paidWith ?? null } = {}) {
   const usdc = paidWith === "usdc", inCoin = coinWords(ad), goesBack = usdc ? `${inCoin} to the wallet that paid` : "to your card";
   // To us: a paid ad that waits to be read (`again`: the daily reminder), one that started unread, one a sanctions list
   // matched after its payment, and a waiting one the card network warned about. Never its private link.
@@ -313,14 +313,20 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     // A screen matched a waiting ad and its wait has ended: the refund its receipt named is not owed while a person decides.
     subject = "Your Agent402 ad has not started";
     lines = ["Your ad has not started. We are still checking it, so the refund time in your receipt does not apply. We will write to you when the check is done.", `Order: ${ad.id}.`, `Terms: ${terms}`];
+  } else if (kind === "refunded") {
+    // Sent, and the processor says it succeeded. `row`: the refund. The wallet's address is not mailed: we do not keep it (/privacy).
+    const cents = row?.sentCents ?? row?.cents ?? 0, coin = row?.method === "usdc" ? row.coin || ad.coin : null;
+    const amount = row?.currency ? `${(cents / 100).toFixed(2)} ${row.currency.toUpperCase()}` : money(cents);
+    subject = "Your Agent402 ad refund was sent";
+    lines = [row?.method === "usdc" ? `We sent your refund of ${amount} ${coinWords({ coin })} to the wallet that paid${coin?.network ? `, on ${coin.network}` : ""}.` : `We sent your refund of ${amount} to the card that paid. Your bank can take some days to show it.`, `Order: ${ad.id}.`];
   } else if (kind === "refused") {
     const held = why === "blocked";
     // Read and declined: the reason the operator named, and its own sentence when it wrote one.
     const said = why === "declined" ? `We read your ad, and it will not run. ${Object.hasOwn(SELLER_AD_DECLINE_REASONS, ad.declined?.why ?? "") ? SELLER_AD_DECLINE_REASONS[ad.declined.why] : SELLER_AD_DECLINE_REASONS.other}${ad.declined?.note ? ` ${ad.declined.note}` : ""}` : (usdc && REFUSED_WHY_USDC[why]) || REFUSED_WHY[why] || "The ad could not start.";
     subject = "Your Agent402 ad did not start";
     // Declined, or not read in time: the time we name, and what it does not cover. A mail that went out late says what has become of the refund since.
-    const row = (ad.refunds || []).findLast((r) => r.why === why), timed = Object.hasOwn(REFUND_DAYS, why ?? "") && ad.endedAt;
-    const money_ = row?.state === "done" ? "your whole payment was refunded." : timed ? `we owe you your whole payment. We send it back ${goesBack} within ${REFUND_DAYS[why]} business days of ${day(ad.endedAt)}. ${SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.` : `we owe you your whole payment. It goes back ${goesBack}, once we approve the refund.`;
+    const back = (ad.refunds || []).findLast((r) => r.why === why), timed = Object.hasOwn(REFUND_DAYS, why ?? "") && ad.endedAt;
+    const money_ = back?.state === "done" ? "your whole payment was refunded." : timed ? `we owe you your whole payment. We send it back ${goesBack} within ${REFUND_DAYS[why]} business days of ${day(ad.endedAt)}. ${SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.` : `we owe you your whole payment. It goes back ${goesBack}, once we approve the refund.`;
     lines = [held ? "Your ad did not start. Write to us about the payment." : `${said} It did not run, and ${money_}`, `Order: ${ad.id}.`];
   } else {
     subject = "Your Agent402 ad has ended";

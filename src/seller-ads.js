@@ -46,7 +46,8 @@
 // sends it, inside the operator's own request. It stays on the operator's list
 // until the processor's own list of the payment's refunds shows it succeeded
 // (`reconcile`), whatever order the events come in; one that comes back is owed
-// again and waits for a new approval. While a dispute is open on the payment
+// again and waits for a new approval. Its seller is mailed that it was sent only
+// once it has succeeded. While a dispute is open on the payment
 // nothing is sent beside it; one the bank decides against us returned the money.
 //
 // USDC (src/seller-ads-usdc.js; off unless SELLER_ADS_USDC=on). The same
@@ -430,7 +431,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (withheld && (method || why)) a.billedWithheld = withheld;
         if (method && !a.coin) a.coin = { network: coin.network, token: coin.token };
         if (why) {
-          if (why !== "blocked" && cents > 0) owes(a, t, { key: `s${Object.keys(a.sessions).length}`, pi, cents: sent, why, ...(method && s.currency !== "usd" ? { currency: String(s.currency).slice(0, 3) } : {}) }, method ?? null);
+          if (why !== "blocked" && cents > 0) owes(a, t, { key: `s${Object.keys(a.sessions).length}`, pi, cents: sent, why, ...(method ? { coin: { network: coin.network, token: coin.token } } : {}), ...(method && s.currency !== "usd" ? { currency: String(s.currency).slice(0, 3) } : {}) }, method ?? null);
           if (a.status === "draft") { a.status = "refused"; a.endedAt = iso(t); a.reason = why; if (method) a.paidWith = method; }
         } else {
           a.paidAt = iso(t); a.pi = pi; a.paidCents = cents; a.taxCents = Math.max(0, Number(s.total_details?.amount_tax) || 0);
@@ -505,7 +506,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
    */
   function settle(a, r, list, t) {
     if (r.state === "held") return false;
-    const was = JSON.stringify(r), tag = `${a.id}:${r.key}`;
+    const was = JSON.stringify(r), before = r.state, tag = `${a.id}:${r.key}`;
     const failed = list.filter((x) => x?.id && GONE.has(x.status) && (x.metadata?.seller_ad_refund || tag) === tag).map((x) => x.id);
     if (r.send && list.some((x) => GONE.has(x?.status) && x.metadata?.seller_ad_send === r.send.key)) delete r.send; // that send is over: the next is a new one
     if (failed.length) r.failedIds = [...new Set([...(r.failedIds || []), ...failed])].slice(-50);
@@ -516,12 +517,16 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (done || fell || r.state !== "done") {
         Object.assign(r, { state: done ? "done" : "pending", refundId: ours?.id ?? null });
         if (done) r.doneAt ??= iso(t); else r.doneAt = null;
-        if (ours) { delete r.byHand; delete r.handIds; delete r.send; } else { r.byHand = true; r.handIds = hand.map((x) => x.id); }
+        if (ours) { delete r.byHand; delete r.handIds; delete r.send; } else { r.byHand = true; r.handIds = hand.map((x) => x.id); if (done) r.sentCents = centsOf(hand.filter((x) => x.status === "succeeded")); }
       }
     } else if (fell) {
       Object.assign(r, { state: "approval", refundId: null, doneAt: null, error: `refund ${(r.failedIds || []).at(-1)} came back` }); delete r.byHand; delete r.handIds; delete a.toldOwed;
       log(`[seller-ads] ${a.id}: refund ${r.key} did not go through; it is owed again and waits for a new approval`);
     }
+    // Its seller is told that it was sent once the processor says it succeeded, once for each refund. The minute job sends the mail; one the refund no longer bears out is dropped.
+    const ref = r.refundId || (r.handIds || []).join();
+    if (r.state !== "done") delete r.owedMail;
+    else if (before !== "done") { delete r.error; if (a.email && r.mailed !== ref) r.owedMail = { kind: "refunded", ref, at: iso(t), tries: 0 }; }
     return JSON.stringify(r) !== was;
   }
   const rowsAt = (a, pi) => (a.refunds || []).filter((r) => r.pi === pi);
@@ -674,14 +679,17 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   // match, past its wait; "refused": it was turned away for the reason the mail gives. One that no longer does (an
   // ad ended, or whose payment came back, since the mail was written) is never sent: `deliver` reads the ad as it
   // is when the mail would go, and the minute job takes the mail off the record.
-  const mailFits = (a, m) => (m.kind === "running" ? a.status === "active" : m.kind === "checking" ? a.status === "waiting" && matched(a) && Boolean(a.heldAt) : m.kind === "refused" ? a.status === "refused" && a.reason === (m.extra?.why ?? null) : false);
+  const mailFits = (a, m, at_ = null) => (m.kind === "running" ? a.status === "active" : m.kind === "checking" ? a.status === "waiting" && matched(a) && Boolean(a.heldAt) : m.kind === "refused" ? a.status === "refused" && a.reason === (m.extra?.why ?? null) : m.kind === "refunded" ? at_?.state === "done" && !at_.byBank : false);
+  /** Where an owed mail is kept: on the ad, or on the refund it tells of (`key`). */
+  const holds = (a, key) => (key === null ? a : a.refunds?.find((r) => r.key === key));
+  const sameMail = (x, m) => Boolean(x?.owedMail) && x.owedMail.at === m.at && x.owedMail.kind === m.kind;
   /** The mail that an ad runs is kept while the ad is paused, and sent with its dates once it runs on. */
   const mailWaits = (a, m) => m.kind === "running" && a.status === "paused";
-  async function deliver(ad) {
-    const m = ad?.owedMail;
-    if (!m || !mailFits(ad, m)) return false;
-    const sent = await mail(m.kind, ad, m.extra || {}).catch(() => false);
-    if (sent) await update((ads) => { const x = at(ads, ad.id); if (!x?.owedMail || x.owedMail.at !== m.at || x.owedMail.kind !== m.kind) return SKIP_UPDATE; delete x.owedMail; return x; }).catch(() => {});
+  async function deliver(ad, key = null) {
+    const h = ad && holds(ad, key), m = h?.owedMail;
+    if (!m || !mailFits(ad, m, h)) return false;
+    const sent = await mail(m.kind, ad, key === null ? m.extra || {} : { row: h }).catch(() => false);
+    if (sent) await update((ads) => { const a = at(ads, ad.id), x = a && holds(a, key); if (!sameMail(x, m)) return SKIP_UPDATE; delete x.owedMail; if (key !== null) x.mailed = m.ref; return a; }).catch(() => {});
     return Boolean(sent);
   }
   /** The wallet that paid a waiting ad in USDC, screened again before the ad may start: listed, the ad is marked as one a screen matched; unread, it does not start yet. */
@@ -922,16 +930,16 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => r.state === "pending" || inDoubt(r))) await readRefunds(a.id);
     for (const [kind, a, extra] of mails) await mail(kind, a, extra).catch(() => false);
     // To its seller: a mail owed and not taken yet. One server takes each try; the others read it as tried.
-    for (const a of Object.values(cache.ads)) {
-      const m = a.owedMail;
-      if (!m) continue;
+    const owedMails = Object.values(cache.ads).flatMap((a) => [[a, null], ...(a.refunds || []).map((r) => [a, r.key])].filter(([x, key]) => holds(x, key).owedMail));
+    for (const [a, key] of owedMails) {
+      const h = holds(a, key), m = h.owedMail;
       const tries = Math.max(0, Number(m.tries) || 0);
-      const stale = !mailFits(a, m) && !mailWaits(a, m);
-      if (stale || !a.email || t - ms(m.at) > OWED_MAIL_DAYS * DAY_MS) { log(`[seller-ads] ${a.id}: its ${m.kind} mail ${stale ? "no longer says what is true of the ad; not sent" : "was not taken; no longer tried"}`); await update((ads) => { const x = at(ads, a.id); if (!x?.owedMail || x.owedMail.at !== m.at || x.owedMail.kind !== m.kind) return SKIP_UPDATE; delete x.owedMail; return x; }).catch(() => {}); continue; }
+      const stale = !mailFits(a, m, h) && !mailWaits(a, m);
+      if (stale || !a.email || t - ms(m.at) > OWED_MAIL_DAYS * DAY_MS) { log(`[seller-ads] ${a.id}: its ${m.kind} mail ${stale ? "no longer says what is true of the ad; not sent" : "was not taken; no longer tried"}`); await update((ads) => { const b = at(ads, a.id), x = b && holds(b, key); if (!sameMail(x, m)) return SKIP_UPDATE; delete x.owedMail; return b; }).catch(() => {}); continue; }
       if (mailWaits(a, m)) continue;
       if (tries && t - ms(m.tried) < Math.min(DAY_MS, tries ** 2 * MIN_MS)) continue; // tried again after 1, 4, 9 ... minutes
-      const mine = await update((ads) => { const x = at(ads, a.id); if (!x?.owedMail || x.owedMail.at !== m.at || x.owedMail.kind !== m.kind || (x.owedMail.tries || 0) !== tries) return SKIP_UPDATE; x.owedMail.tried = iso(t); x.owedMail.tries = tries + 1; return true; });
-      if (mine) await deliver(at(cache.ads, a.id));
+      const mine = await update((ads) => { const b = at(ads, a.id), x = b && holds(b, key); if (!sameMail(x, m) || (x.owedMail.tries || 0) !== tries) return SKIP_UPDATE; x.owedMail.tried = iso(t); x.owedMail.tries = tries + 1; return true; });
+      if (mine) await deliver(at(cache.ads, a.id), key);
     }
     // To us: each paid ad that waits to be read (again each day while it waits), each that started unread
     // (SELLER_ADS_REVIEW=off), each a list matched after its payment (again each day while it waits for a

@@ -278,6 +278,23 @@ const offers = (p) => p.allowed_payment_method_types.join();
     ok(said.length === 3 && said[2].subject.startsWith("OVERDUE: "), "the mail away at the time it fell due: sent once it is back, by one server, and marked overdue");
     w.refundFails = 1; await res(w, a.id); w.t += MIN; await pass(); ok(said.length === 4 && said[3].text.includes("The last try did not go through: insufficient balance"), "a refund the processor refuses: we are told by the next pass, with its reason");
     await res(w, a.id); for (let d = 0; d < 3; d++) { w.t += DAY; await pass(); } ok(said.length === 4 && w.refunds.length === 1, "sent, the notes stop"); }
+  // Its seller is told that a refund was sent, once Stripe says it succeeded, once.
+  { const of = (w) => w.mails.filter((m) => m.kind === "refunded"), ticks = async (w, n) => { for (let i = 0; i < n; i++) { w.t += MIN; await Promise.all([w.ads.tick(), w.make().tick(), w.make().tick()]); } };
+    const w = rig(), a = await ways.declined(w); await ticks(w, 2); ok(of(w).length === 0, "owed: its seller is not told that anything was sent");
+    await res(w, a.id); await w.hook("refund.updated", structuredClone(w.refunds[0])); await w.refunded(a.pi); await ticks(w, 3); await days(w, 2);
+    ok(of(w).length === 1 && of(w)[0].to === "pay@seller1.test" && of(w)[0].subject === "Your Agent402 ad refund was sent" && of(w)[0].text.startsWith("We sent your refund of $10.00 to the card that paid. Your bank can take some days to show it.\n\n") && !/USDC|wallet/.test(of(w)[0].text), "sent to a card: its seller is told the amount and the card, once, over three servers and later events");
+    const u = rig(), b = await u.paid(1); await u.ads.decline(b.id, { why: "other" }); await res(u, b.id); await ticks(u, 3);
+    ok(of(u).length === 1 && of(u)[0].text.startsWith("We sent your refund of $10.00 in USDC to the wallet that paid, on base.\n\n") && !of(u)[0].text.includes(WALLET) && !/card|bank/i.test(of(u)[0].text), "sent in USDC: the wallet that paid and its network, with no address and no word of a card");
+    const p = rig(), c = await ways.declined(p); p.refundStatus = "pending"; await res(p, c.id); await ticks(p, 3); const early = of(p).length;
+    p.refunds[0].status = "succeeded"; await p.hook("refund.updated", structuredClone(p.refunds[0])); await ticks(p, 3);
+    ok(early === 0 && of(p).length === 1, "pending: nothing is said until it has succeeded");
+    const f = rig(), d = await ways.declined(f); f.refundStatus = "pending"; await res(f, d.id); await ticks(f, 2); const n = f.notes.filter((x) => x.kind === "owed").length; await f.fail(f.refunds[0]); await ticks(f, 2);
+    ok(of(f).length === 0 && f.notes.filter((x) => x.kind === "owed").length === n + 1 && /The last try did not go through: refund re_1 came back/.test(f.notes.at(-1).text), "failed: its seller is told nothing, and we are told");
+    f.refundStatus = "succeeded"; await res(f, d.id); await ticks(f, 2); ok(of(f).length === 1, "sent anew and succeeded: then its seller is told");
+    const h = rig(), e = await ways.declined(h); h.hand(e.pi); await h.refunded(e.pi); await ticks(h, 2); ok(of(h).length === 1, "made in the dashboard: told the same way");
+    let down = true; const got = []; const o = rig({}, { mail: async (kind, ad, extra) => { if (down) return false; got.push([kind, C.sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra })]); return true; } }), g = await ways.declined(o); await res(o, g.id); await ticks(o, 3); down = false; await ticks(o, 12);
+    ok(got.filter(([k]) => k === "refused").length === 1 && got.filter(([k]) => k === "refunded").length === 1 && /It did not run, and your whole payment was refunded\./.test(got.find(([k]) => k === "refused")[1].text), "the mail away through both: each goes once when it is back, and the late one says that the payment was refunded");
+    const z = rig(), y = await ways.declined(z); await z.ads.disputeClosed(y.pi, { won: false, disputeId: "dp_z" }); await ticks(z, 2); ok(of(z).length === 0, "returned by the bank in a dispute: we sent nothing, and say nothing of it"); }
   // A second refund owed inside the day of a note is told at once.
   { const w = rig(), a = await ways.declined(w); await w.ads.tick(); const n = w.notes.filter((x) => x.kind === "owed").length;
     w.sessions.set("cs_more", { ...structuredClone(w.sessions.get(a.sid)), id: "cs_more", payment_intent: "pi_more" }); w.charges.set("pi_more", { ...structuredClone(w.charges.get(a.pi)), amount_refunded: 0 }); await w.event("completed", "cs_more"); await w.ads.tick();
