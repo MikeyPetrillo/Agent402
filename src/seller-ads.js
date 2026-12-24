@@ -76,7 +76,7 @@ import { createWithConsent } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields } from "./checkout-tax.js";
 import { euVatRegisterOn } from "./eu-vat-register.js";
 import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdsShown, sellerAdsForSale, sellerAdsMax, noteSellerAdRecords } from "./sponsored-switch.js";
-import { SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, SELLER_AD_TURNED_AWAY_DAYS, SELLER_AD_SEND_EXCEPT, refundSendBy } from "./seller-ads-copy.js";
+import { SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, SELLER_AD_TURNED_AWAY_DAYS, SELLER_AD_SEND_EXCEPT, refundSendBy, bankUnreadSaid } from "./seller-ads-copy.js";
 import { usdcOfferedAt, sessionOffersUsdc, readPayment } from "./seller-ads-usdc.js";
 import { cryptoWithheldRegionOfBilling } from "./credits-crypto-region.js";
 import { adEnvelope, adWordsOf, adMatches, parseAdOrder, newProofRecord, ownsSite, checkEndpoint, nameListed, OWNER_PROOF_PATH, AD_PROOF_FIELD } from "./seller-ads-rules.js";
@@ -151,6 +151,8 @@ function takeBank(a, r, t) {
     if (r.send) r.send.at = iso(0); // another amount is another request: a new key, once the last try is an hour old and not in the list
   }
 }
+/** What the bank returned of it is known now. */
+const readBank = (r) => { delete r.bankUnread; delete r.mayReturn; };
 /** A dispute first lost and then won, or a refund of it that failed: what the bank had returned is owed again. */
 function undoBank(a, r, part, t) {
   r.bank = r.bank.filter((x) => x !== part);
@@ -600,8 +602,12 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     for (const part of [...(r.bank || [])]) if (part.refunds?.some((id) => list.some((x) => x?.id === id && GONE.has(x.status)))) undoBank(a, r, part, t);
     if (failed.length) r.failedIds = [...new Set([...(r.failedIds || []), ...failed])].slice(-50);
     const ours = list.find((x) => x?.metadata?.seller_ad_refund === tag && !GONE.has(x.status) && !(r.failedIds || []).includes(x.id));
+    // A dispute closed as prevented whose money was not to be seen then: a refund of exactly the disputed amount is what went back.
+    const back = r.mayReturn && r.state !== "done" ? byHandOf(r, list).find((x) => x.amount === r.mayReturn.cents) : null;
+    if (back) { (r.bank ||= []).push({ dispute: r.bankUnread, cents: Math.min(back.amount, r.cents), refunds: [back.id] }); readBank(r); takeBank(a, r, t); }
     const hand = byHandOf(r, list), fell = [r.refundId, ...(r.handIds || [])].some((x) => x && (r.failedIds || []).includes(x));
-    const covers = (l) => (r.bankUnread ? l.length > 0 : centsOf(l) >= r.cents); // the bank's part not known: a person read the payment and refunded the rest
+    // The bank's part not known: a person read the payment and refunded the rest. After a prevented dispute a refund can be the bank's own, so only one of the whole amount says that.
+    const covers = (l) => (r.bankUnread && !r.mayReturn ? l.length > 0 : centsOf(l) >= r.cents);
     if (ours || covers(hand)) {
       const done = ours ? ours.status === "succeeded" : covers(hand.filter((x) => x.status === "succeeded"));
       if (done || fell || r.state !== "done") {
@@ -616,7 +622,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     // Its seller is told that it was sent once the processor says it succeeded, once for each refund. The minute job sends the mail; one the refund no longer bears out is dropped.
     const ref = r.refundId || (r.handIds || []).join();
     if (r.state !== "done") delete r.owedMail;
-    else if (before !== "done") { delete r.error; if (a.email && r.mailed !== ref) r.owedMail = { kind: "refunded", ref, at: iso(t), tries: 0 }; }
+    else if (before !== "done" && !r.byBank) { delete r.error; if (a.email && r.mailed !== ref) r.owedMail = { kind: "refunded", ref, at: iso(t), tries: 0 }; }
     return JSON.stringify(r) !== was;
   }
   const rowsAt = (a, pi) => (a.refunds || []).filter((r) => r.pi === pi);
@@ -627,7 +633,11 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     let rows = new Map();
     await update((ads) => {
       let moved = false; rows = new Map();
-      for (const a of Object.values(ads)) for (const r of rowsAt(a, pi)) { moved = settle(a, r, list, now()) || moved; rows.set(`${a.id}:${r.key}`, structuredClone(r)); }
+      for (const a of Object.values(ads)) {
+        // The refund that a dispute rested on when it ended the ad failed: what it had returned is owed.
+        if (a.pi === pi && a.bankTook?.refunds?.some((id) => list.some((x) => x?.id === id && GONE.has(x.status)))) { owes(a, now(), { key: `e${a.refunds.length + 1}`, pi, cents: a.bankTook.cents, why: "refunded_in_full" }); delete a.bankTook; moved = true; }
+        for (const r of rowsAt(a, pi)) { moved = settle(a, r, list, now()) || moved; rows.set(`${a.id}:${r.key}`, structuredClone(r)); }
+      }
       return moved ? true : SKIP_UPDATE;
     });
     return { list, rows };
@@ -639,7 +649,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   async function owedOf(ad, r) {
     let p = null;
     try { p = await readPayment(stripe(), r.pi, coinOf); } catch { /* said as unread */ }
-    return { p, row: { id: ad.id, key: r.key, state: r.state === "approval" ? (r.disputedAt ? "its payment is disputed: nothing is sent until the bank decides" : r.bankUnread ? "a dispute closed and what the bank returned is not known: refund the rest in the processor's dashboard" : r.send ? "approved, and the processor's answer is not known: approve it again" : "waits for your approval") : r.state === "pending" ? "sent, not finished" : r.state, amount: r.cents / 100, currency: r.currency || "usd", why: r.why, since: r.at, ...(bankOf(r) ? { returnedByTheBank: bankOf(r) / 100 } : {}), ...(refundSendBy(r) ? { sendBy: refundSendBy(r), overdue: now() > ms(refundSendBy(r)) } : {}), payment: r.pi, ...(r.method === "usdc" || p?.coin ? { to: { business: ad.legalName || null, email: ad.email || null, wallet: p?.coin?.wallet ?? null, network: p?.coin?.network ?? null, token: p?.coin?.token ?? null }, walletScreen: p?.coin?.screen ?? "unread" } : { to: { business: ad.legalName || null, email: ad.email || null, method: "the card that paid" } }), ...(r.attempts ? { attempts: r.attempts, lastError: r.error || null } : {}) } };
+    return { p, row: { id: ad.id, key: r.key, state: r.state === "approval" ? (r.disputedAt ? "its payment is disputed: nothing is sent until the bank decides" : r.bankUnread ? bankUnreadSaid(r) : r.send ? "approved, and the processor's answer is not known: approve it again" : "waits for your approval") : r.state === "pending" ? "sent, not finished" : r.state, amount: r.cents / 100, currency: r.currency || "usd", why: r.why, since: r.at, ...(bankOf(r) ? { returnedByTheBank: bankOf(r) / 100 } : {}), ...(refundSendBy(r) ? { sendBy: refundSendBy(r), overdue: now() > ms(refundSendBy(r)) } : {}), payment: r.pi, ...(r.method === "usdc" || p?.coin ? { to: { business: ad.legalName || null, email: ad.email || null, wallet: p?.coin?.wallet ?? null, network: p?.coin?.network ?? null, token: p?.coin?.token ?? null }, walletScreen: p?.coin?.screen ?? "unread" } : { to: { business: ad.legalName || null, email: ad.email || null, method: "the card that paid" } }), ...(r.attempts ? { attempts: r.attempts, lastError: r.error || null } : {}) } };
   }
   /**
    * The operator approves the refund of an ad, and it is sent here and nowhere else. Without `live` it answers what
@@ -670,7 +680,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (r.state !== "approval") { say(r.state === "done" ? (r.byHand ? "already_refunded" : "sent") : r.state, r.refundId ? { refundId: r.refundId } : {}); continue; }
         if (!live) { say("owed"); continue; }
         if (held(r)) { say("disputed"); continue; }
-        if (r.bankUnread) { say("bank_amount_unread", { error: "a dispute on this payment closed and the amount the bank returned could not be read; open the payment in the processor's dashboard and refund the rest there" }); continue; }
+        if (r.bankUnread) { say("bank_amount_unread", { error: bankUnreadSaid(r) }); continue; }
         // The charge shows more refunded than its list does: one is being made elsewhere, and nothing is added to it.
         const made = (list || []).filter((x) => x?.metadata?.seller_ad_refund === tag);
         // Nor is anything sent while the list shows one of ours that stands.
@@ -737,6 +747,27 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     } finally { if (live) approving.delete(id); }
     return { live, refunds: out };
   }
+  /**
+   * A person read the payment and says what a closed dispute already returned of a refund we owe (`cents`, 0 for
+   * nothing). That comes off it, and the rest waits for an approval as any refund does. Sends nothing.
+   */
+  async function refundReturned(id, { key = null, cents } = {}) {
+    if (!Number.isSafeInteger(cents) || cents < 0) throw err(400, "say what the bank returned: an amount in whole cents, 0 for nothing");
+    const row = await update((ads) => {
+      const a = need(ads, id), t = now(), open = unsettled(a).filter((r) => r.bankUnread && !r.disputedAt && (key === null || r.key === key));
+      if (!open.length) throw err(409, "no refund of that ad waits to hear what a bank returned");
+      if (open.length > 1) throw err(409, `more than one does; name it with "key": ${open.map((r) => r.key).join(", ")}`);
+      const r = open[0], dispute = r.bankUnread;
+      readBank(r); r.bankRead = [...(r.bankRead || []), dispute].slice(-10); r.from = iso(t);
+      if (cents > 0) { (r.bank ||= []).push({ dispute, cents: Math.min(cents, r.cents), byPerson: true }); takeBank(a, r, t); }
+      return structuredClone(r);
+    });
+    // A refund made by hand meanwhile settles it now; unread, the next look at the payment does.
+    const { rows } = await reconcile(row.pi).catch(() => ({ rows: new Map() }));
+    const r = rows.get(`${id}:${row.key}`) || row;
+    log(`[seller-ads] ${id}: a person read what the bank returned of refund ${r.key}; ${r.state === "done" ? "nothing is left to send" : "the rest waits for an approval"}`);
+    return { key: r.key, state: r.state, returnedUsd: Math.min(cents, row.cents + bankOf(row)) / 100, owedUsd: r.state === "done" ? 0 : r.cents / 100 };
+  }
   // ---- The owner's click (src/seller-ad-refund-click.js) -------------------------
   /** The refund a code was given for, or null for none, or more than one. `stands`: all its mail said of it is still true, and it waits for an approval. */
   function byCode(code) {
@@ -786,7 +817,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const pi = typeof refund?.payment_intent === "object" ? refund?.payment_intent?.id : refund?.payment_intent;
     if (typeof pi === "string" && pi) {
       await refresh();
-      if (Object.values(cache.ads).some((a) => rowsAt(a, pi).length)) { await reconcile(pi, refund); return true; }
+      if (Object.values(cache.ads).some((a) => rowsAt(a, pi).length || (a.pi === pi && a.bankTook?.refunds))) { await reconcile(pi, refund); return true; }
     }
     const m = /^(ad_[0-9a-f]{12}):/.exec(String(refund?.metadata?.seller_ad_refund || ""));
     if (!m) return false;
@@ -936,7 +967,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
    * amount could not be read, so it stays owed and listed, and a person reads the payment before it is approved.
    * Another payment's dispute than the ad's own is kept as closed here.
    */
-  const rowsDecided = async (pi, back, disputeId = null, refunds = null) => {
+  const rowsDecided = async (pi, back, disputeId = null, refunds = null, mayReturn = null) => {
     if (!pi || !Object.values(cache.ads).some((a) => rowsAt(a, pi).length)) return false;
     await update((ads) => {
       let moved = false;
@@ -951,8 +982,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           if (part && back === 0) { undoBank(a, r, part, t); moved = true; }
           if (r.state !== "approval" && r.state !== "pending") continue;
           if (r.disputedAt) { delete r.disputedAt; r.from = iso(t); moved = true; } // the time we name for sending it starts again
-          if (back === null) { if (!r.bankUnread) { r.bankUnread = dispute; moved = true; } continue; }
-          if (r.bankUnread === dispute) { delete r.bankUnread; moved = true; }
+          // Not known, and not already answered by a person (refundReturned).
+          if (back === null) { if (!r.bankUnread && !(r.bankRead || []).includes(dispute)) { r.bankUnread = dispute; if (mayReturn) r.mayReturn = mayReturn; moved = true; } continue; }
+          if (r.bankUnread === dispute) { readBank(r); moved = true; }
           const cents = Math.min(left, r.cents);
           if (counted || !(cents > 0)) continue;
           left -= cents; moved = true;
@@ -1006,34 +1038,38 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
    * What a closed dispute returned to the buyer, in cents of the payment's currency (null: not known). Won, or an
    * inquiry closed: nothing. Lost: the disputed amount, which can be less than the payment. "Prevented": it never
    * became a chargeback, and the payment says what went back, a refund of exactly that amount (`refunds`) or a
-   * withdrawal, never more than was disputed. Throws while the payment's refunds cannot be read.
+   * withdrawal, never more than was disputed. With neither to be seen, nothing went back only when the card network
+   * stopped the case (`block`); any other kind may have been settled by paying the buyer, so it is not known, and
+   * `mayReturn` keeps the disputed amount for a refund that shows later. Throws while the payment's refunds cannot be read.
    */
-  async function returnedBy(pi, { won, status, amountCents, currency, withdrawnCents }) {
+  async function returnedBy(pi, { won, status, amountCents, currency, withdrawnCents, caseType }) {
     if (won) return { back: 0 };
     const n = (v) => (Number.isFinite(v) && v > 0 && (!currency || String(currency).toLowerCase() === "usd") ? v : null);
     if (status !== "prevented") return { back: n(amountCents) };
     const list = (await reconcile(pi)).list, own = byHandOf({}, list).filter((x) => x.amount === amountCents);
     if (own.length) return { back: n(amountCents), refunds: [own.at(-1).id] };
-    return { back: withdrawnCents > 0 ? n(Math.min(withdrawnCents, amountCents ?? withdrawnCents)) : 0 };
+    if (withdrawnCents > 0) return { back: n(Math.min(withdrawnCents, amountCents ?? withdrawnCents)) };
+    return caseType === "block" ? { back: 0 } : { back: null, mayReturn: { cents: n(amountCents) } };
   }
   /**
    * A dispute closed. Nothing returned: the ad runs on. The payment returned, or part of it: the ad ends, and what
    * we would owe on it beyond that part (its unused days, or its whole price if it never ran) is owed.
    */
-  async function disputeClosed(pi, { won = false, status = null, amountCents = null, currency = null, withdrawnCents = null, disputeId = null } = {}) {
+  async function disputeClosed(pi, { won = false, status = null, amountCents = null, currency = null, withdrawnCents = null, disputeId = null, caseType = null } = {}) {
     const ad = await byPayment(pi);
     if (!ad && !(typeof pi === "string" && pi && Object.values(cache.ads).some((a) => rowsAt(a, pi).length))) return false;
-    const { back, refunds = null } = await returnedBy(pi, { won, status, amountCents, currency, withdrawnCents });
-    const owedOn = await rowsDecided(pi, back, disputeId, refunds);
+    const { back, refunds = null, mayReturn = null } = await returnedBy(pi, { won, status, amountCents, currency, withdrawnCents, caseType });
+    const owedOn = await rowsDecided(pi, back, disputeId, refunds, mayReturn);
+    const itsRefund = refunds?.length ? { refunds } : {}; // the refund that returned it, so that it is not counted again, and is owed again if it fails
     if (!ad) return owedOn;
     const kept = back === 0; // nothing went back: decided for us
     // What is still owed of `owed`, once the bank's part is off it; not known, all of it, for a person to read.
-    const rest = (owed) => { const cents = Math.max(0, owed.cents - (back ?? 0)); return cents ? { ...owed, cents, ...(cents < owed.cents ? { bank: [{ dispute: disputeId || "unnamed", cents: owed.cents - cents, on: true }] } : {}), ...(back === null ? { bankUnread: disputeId || "unnamed" } : {}) } : null; };
+    const rest = (owed) => { const cents = Math.max(0, owed.cents - (back ?? 0)); return cents ? { ...owed, cents, ...(cents < owed.cents ? { bank: [{ dispute: disputeId || "unnamed", cents: owed.cents - cents, on: true, ...itsRefund }] } : {}), ...(back === null ? { bankUnread: disputeId || "unnamed", ...(mayReturn ? { mayReturn } : {}) } : {}) } : null; };
     const lost = (a, t, owed, end_) => {
       const row = rest(owed);
       end_();
       if (row) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, ...row, why: "dispute_part" });
-      else if (owed.cents > 0) a.bankTook = { dispute: disputeId || "unnamed", cents: owed.cents };
+      else if (owed.cents > 0) a.bankTook = { dispute: disputeId || "unnamed", cents: owed.cents, ...itsRefund };
       return a;
     };
     const endLost = (a, t) => lost(a, t, unusedRefund(a, t), () => close(a, t, { reason: "dispute_lost" }));
@@ -1047,7 +1083,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       // A dispute that ended the ad and is won after all: what the bank had returned is owed.
       if (kept && a.bankTook && a.bankTook.dispute === (disputeId || "unnamed")) { owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, cents: a.bankTook.cents, why: "dispute_won_late" }); delete a.bankTook; return a; }
       if (a.refundIfWon) {
-        refund = rest(a.refundIfWon); if (!refund) a.bankTook = { dispute: disputeId || "unnamed", cents: a.refundIfWon.cents };
+        refund = rest(a.refundIfWon); if (!refund) a.bankTook = { dispute: disputeId || "unnamed", cents: a.refundIfWon.cents, ...itsRefund };
         delete a.refundIfWon;
         if (refund) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, ...refund, why: a.reason });
         return a;
@@ -1237,6 +1273,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   const owedSaid = (r) => {
     const to = r.method === "usdc" ? "in USDC to the wallet that paid" : "to the card that paid", by = refundSendBy(r);
     if (r.disputedAt) return "waiting for the bank to decide the dispute on your payment";
+    if (r.bankUnread) return "being checked: a dispute on your payment closed, and a person here reads what the bank already returned to you";
     if (r.error || r.send) return "still owed to you. The card processor has not confirmed it, and a person here will try it again";
     if (by && now() > ms(by)) return "still owed to you, and later than the time we named. Write to us about it";
     return ["declined", "not_read"].includes(r.why) ? `owed to you. A person here approves it, and we send it ${to} within ${SELLER_AD_TURNED_AWAY_DAYS} business days of ${String(r.from ?? r.at).slice(0, 10)}. ${SELLER_AD_SEND_EXCEPT.slice(0, -1)}` : `waiting for our approval, then sent ${to}`;
@@ -1291,7 +1328,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     return ours.length ? "pending" : Object.values(cache.ads).some((a) => a.refunds?.some((r) => r.state === "pending")) ? "refund-pending" : "clear";
   }
   const board = () => boardOf(cache.ads, now(), sellerAdsMax(env));
-  return { create, checkout, claim, paymentFailed, status, approve, decline, approveRefund, checkCode, sendByCode, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board, reviewWord };
+  return { create, checkout, claim, paymentFailed, status, approve, decline, approveRefund, refundReturned, checkCode, sendByCode, setPaused, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, follow, report, board, reviewWord };
 }
 
 /** The disclosure sentence of a seller ad; the connector's adds one for the agent. */

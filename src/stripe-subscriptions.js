@@ -597,6 +597,8 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     }
   }
 
+  // What the card network says kind of case a dispute was, or null (docs.stripe.com/api/disputes/object, payment_method_details.card.case_type).
+  const caseTypeOf = (o) => (typeof o?.payment_method_details?.card?.case_type === "string" ? o.payment_method_details.card.case_type.slice(0, 40) : null);
   // A payment refunded, disputed, or its dispute closed: the hooks, and the
   // monitor it paid for. Resolves false when the event must be sent again.
   // While its invoices cannot be read, what the event said is kept (noteUnread)
@@ -647,7 +649,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
       if (again) stored = false;
       why = unread;
       const ids = { pi, charge: idOf(obj?.charge), invoiceIds };
-      if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, currency: typeof obj?.currency === "string" ? obj.currency : null, withdrawnCents, disputeId: typeof obj?.id === "string" ? obj.id : null, invoiceIds }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
+      if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, currency: typeof obj?.currency === "string" ? obj.currency : null, withdrawnCents, caseType: caseTypeOf(obj), disputeId: typeof obj?.id === "string" ? obj.id : null, invoiceIds }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
       for (const [subId, rec] of [...store]) {
         if (!rec?.disputed || !paidWith(rec, ids)) continue;
         stored = stored && await upsert(subId, (cur) => (!cur?.disputed || !paidWith(cur, ids) ? null
@@ -656,7 +658,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     }
     return { stored, why };
   }
-  const slim = (o) => ({ id: idOf(o), payment_intent: idOf(o?.payment_intent), charge: idOf(o?.charge), invoice: idOf(o?.invoice), amount: o?.amount ?? null, amount_refunded: o?.amount_refunded ?? null, refunded: o?.refunded === true, status: typeof o?.status === "string" ? o.status : null, currency: o?.currency ?? null, ...(Array.isArray(o?.balance_transactions) ? { balance_transactions: o.balance_transactions.map((b) => ({ amount: b?.amount ?? null })) } : {}) });
+  const slim = (o) => ({ id: idOf(o), payment_intent: idOf(o?.payment_intent), charge: idOf(o?.charge), invoice: idOf(o?.invoice), amount: o?.amount ?? null, amount_refunded: o?.amount_refunded ?? null, refunded: o?.refunded === true, status: typeof o?.status === "string" ? o.status : null, currency: o?.currency ?? null, ...(caseTypeOf(o) ? { payment_method_details: { card: { case_type: caseTypeOf(o) } } } : {}), ...(Array.isArray(o?.balance_transactions) ? { balance_transactions: o.balance_transactions.map((b) => ({ amount: b?.amount ?? null })) } : {}) });
   async function reversed(type, obj) {
     const id = idOf(obj);
     if (!id) return (await reversedNow(type, obj)).stored;

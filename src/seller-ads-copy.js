@@ -249,8 +249,12 @@ function vatWaitsEmail(ad, baseUrl) {
     `If it is valid and belongs to this business, approve it: POST ${baseUrl}/__operator/seller-ads/vat-verified with {"id": "${ad.id}"}. The seller can then pay. If not, do nothing: an unpaid order is deleted by itself.`,
   ] };
 }
+/** Why a refund cannot be approved after a dispute closed, and what a person does then. */
+export const bankUnreadSaid = (r) => (r.mayReturn
+  ? "A dispute on this payment closed as prevented, and the payment shows no refund or withdrawal, so it is not known whether the buyer already has the money. Nothing can be approved until you read the payment in the card processor's dashboard and record what went back."
+  : "A dispute on this payment closed, and what the bank returned could not be read. Open the payment in the card processor's dashboard, and refund the rest there or record what went back.");
 /** What became of an owed refund, as our mail says it after its amount. */
-const rowState = (r) => (r.disputedAt ? "Its payment is disputed: nothing is sent until the bank decides." : r.bankUnread ? "A dispute on this payment closed, and what the bank returned could not be read. Open the payment in the card processor's dashboard and refund the rest there."
+const rowState = (r, ad = null, baseUrl = null) => (r.disputedAt ? "Its payment is disputed: nothing is sent until the bank decides." : r.bankUnread ? `${bankUnreadSaid(r)}${ad && baseUrl ? ` Record it: POST ${baseUrl}/__operator/seller-ads/refund-returned with {"id": "${ad.id}", "key": "${r.key}", "returnedUsd": 0}, with the amount that went back in place of 0.` : ""}`
   : r.state === "pending" ? "Approved and sent: the card processor has not finished it. Nothing for you to do yet. If it fails, it is owed again and this mail says so."
   : `Waits for your approval.${r.send ? ` The answer to the last try is not known${r.error ? ` (${r.error})` : ""}: approving it again repeats the same request.` : r.error ? ` The last try did not go through: ${r.error}` : ""}`);
 const clickSteps = (url) => `To send one: open ${url} , tap Run workflow, paste its code, and run it. When the check has passed, GitHub asks you to approve; the refund is sent after that.`;
@@ -259,7 +263,7 @@ const CODE_RESULT = {
   failed: "The card processor refused it.", unconfirmed: "The card processor did not answer, so it is not known yet whether the refund was made. Run it again with the same code: it repeats the same request and never makes a second refund.",
   unread: "The payment could not be read whole from the card processor, or it shows another refund being made. Try again later.", partly_refunded: "Part of this payment was already refunded in the card processor's dashboard. Finish it there.",
   not_usdc: "The payment does not read as one made in USDC. Look at it in the card processor's dashboard.", held: "The paying wallet is on a sanctions list. The payment is held, and nothing is sent.",
-  unscreened: "The paying wallet could not be checked against the sanctions lists. Try again in a few minutes.", bank_amount_unread: "What the bank returned in a dispute could not be read. Refund the rest in the card processor's dashboard.",
+  unscreened: "The paying wallet could not be checked against the sanctions lists. Try again in a few minutes.", bank_amount_unread: "What the bank returned in a dispute is not known. Today's or tomorrow's mail of owed refunds says what to do.",
 };
 const cents2 = (c, cur) => `${(c / 100).toFixed(2)} ${String(cur || "usd").toUpperCase()}`;
 /** What is no longer as a code's mail said it. */
@@ -268,7 +272,7 @@ const changedSince = (was, r) => [
   ...(r.state === "pending" ? ["It was already approved and sent. The card processor has not finished it."] : []),
   ...(r.state === "held" ? ["The payment is held, because the paying wallet is on a sanctions list."] : []),
   ...(r.disputedAt ? ["The payment is disputed now. Nothing is sent until the bank decides."] : []),
-  ...(r.bankUnread ? [CODE_RESULT.bank_amount_unread] : []),
+  ...(r.bankUnread ? [bankUnreadSaid(r)] : []),
   ...(was.cents !== r.cents ? [`The amount was ${cents2(was.cents, was.currency)}. It is ${cents2(r.cents, r.currency)} now.`] : []),
   ...((r.failedIds || []).length !== was.failed && r.state === "approval" ? ["The refund sent before did not go through, so it is owed again."] : []),
   ...(was.why !== (r.why || null) ? ["The reason it is owed has changed."] : []),
@@ -287,20 +291,21 @@ function codeMail({ ad, row: r, was, result, error, click }) {
 /** The daily mail of every refund owed or on its way (`owed`: { ad, row }, the first due first). A paying wallet's address is read by the route, never kept or mailed. */
 function owedMail(owed, { baseUrl, now, click }) {
   const usd = (r) => `${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}`, isLate = (r) => !r.disputedAt && Boolean(refundSendBy(r)) && now > Date.parse(refundSendBy(r));
-  const waits = owed.filter(({ row: r }) => r.state === "approval" && !r.disputedAt), late = owed.filter(({ row }) => isLate(row)), open = owed.filter(({ row }) => !row.disputedAt);
+  const waits = owed.filter(({ row: r }) => r.state === "approval" && !r.disputedAt), read = waits.filter(({ row }) => row.bankUnread), ready = waits.length - read.length, late = owed.filter(({ row }) => isLate(row)), open = owed.filter(({ row }) => !row.disputedAt);
   const by = open.map(({ row }) => refundSendBy(row)).filter(Boolean).sort()[0] ?? null, n = (k) => `${k} seller ad refund${k === 1 ? "" : "s"}`;
   const subject = late.length ? `OVERDUE: ${n(late.length)} past the time we named${owed.length > late.length ? `, ${owed.length} in all` : ""}` : waits.length ? `${n(waits.length)} owed${by ? `, send by ${by.slice(0, 10)}` : ""}` : `${n(open.length)} on the way`;
   const lines = [
-    waits.length ? `${n(waits.length)} wait${waits.length === 1 ? "s" : ""} for your approval. Nothing is sent until you approve it.` : "No refund waits for your approval.",
-    ...(waits.length && click?.ready ? [clickSteps(click.url)] : []),
+    ready ? `${n(ready)} wait${ready === 1 ? "s" : ""} for your approval. Nothing is sent until you approve it.` : "No refund waits for your approval.",
+    ...(read.length ? [`${n(read.length)} cannot be approved yet: a dispute closed, and you have to read the payment first.`] : []),
+    ...(ready && click?.ready ? [clickSteps(click.url)] : []),
     ...owed.map(({ ad, row: r }, i) => {
       const due = refundSendBy(r), coin = r.method === "usdc" ? r.coin || ad.coin : null;
       return [`${i + 1}. ${isLate(r) ? `OVERDUE, due by ${day(due)}` : due ? `Due by ${day(due)}` : `No time named, owed since ${day(r.at)}`}: ${usd(r)} back ${r.method === "usdc" ? `${coinWords({ coin })} to the wallet that paid${coin?.network ? ` on ${coin.network}` : ""}` : "to the card that paid"}, because ${OWED_WHY[r.why] || "the ad could not run"}.`,
-        rowState(r),
+        rowState(r, ad, baseUrl),
         ...(click?.ready && r.code && r.state === "approval" && !r.disputedAt && !r.bankUnread ? [`Code: ${r.code.v}`] : []),
         `Owed to: ${ad.legalName || "a business whose order had been deleted"}${ad.email ? `, ${ad.email}` : ""}.${ad.host ? ` Site: ${ad.host}.` : ""} Order: ${ad.id}. Payment: ${r.pi}. Since: ${day(r.at)}.`].join("\n");
     }),
-    ...(waits.length && !click?.ready ? [`Approving from your phone is not set up yet${click?.missing?.length ? `. Missing: ${click.missing.join("; ")}` : ""}.`, `To approve and send with your operator token: POST ${baseUrl}/__operator/seller-ads/refund-approve with {"id": "<the order>", "live": true}. Without "live" it shows what is owed, and a paying wallet and its screen, and sends nothing.`] : []),
+    ...(ready && !click?.ready ? [`Approving from your phone is not set up yet${click?.missing?.length ? `. Missing: ${click.missing.join("; ")}` : ""}.`, `To approve and send with your operator token: POST ${baseUrl}/__operator/seller-ads/refund-approve with {"id": "<the order>", "live": true}. Without "live" it shows what is owed, and a paying wallet and its screen, and sends nothing.`] : []),
     "This mail comes once a day while a refund is owed or on its way.",
   ];
   return { to: HELP, subject, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l).replace(/\n/g, "<br>")}</p>`).join("") };
