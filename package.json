@@ -118,12 +118,12 @@
     "form-data": "4.0.6",
     "ws": "8.23.1",
     "tar": "7.5.22",
-    "axios": "1.21.1",
+    "axios": "1.22.0",
     "fast-uri": "3.1.9",
     "brace-expansion": "5.0.12",
     "body-parser": "2.4.0",
     "smol-toml": "1.9.0",
-    "hono": "4.13.16",
+    "hono": "4.13.26",
     "@hono/node-server": "2.1.6",
     "pptxgenjs": {
       "image-size": "2.0.4"
