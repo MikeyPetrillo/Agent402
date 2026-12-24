@@ -50,11 +50,13 @@
   var WHY_USDC = { country: "The payment names a billing country other than the one you gave.", region: "We cannot sell ads in the billing country the payment names." };
   // Why we declined an ad we read (SELLER_AD_DECLINE_REASONS, src/seller-ads-copy.js).
   var DECLINED = { kind: "It is for a kind of service our advertising terms do not accept.", words: "Its words do not meet our advertising terms.", service: "We could not confirm that the service does what the ad says.", other: "We may refuse any ad under our advertising terms, and we refused this one." };
+  // What the time for sending a refund does not cover (SELLER_AD_SEND_EXCEPT, src/seller-ads-copy.js).
+  var EXCEPT = "That time does not apply while the payment is disputed, while a sanctions check holds the refund, or if the card processor refuses it.";
   // Paid, and not started: it starts once we have read it.
   var waiting = function (j) {
     if (j.waiting.disputed) return "paid. It has not started: its payment is disputed, and it waits until the bank decides.";
     if (j.inReview) return "paid. It has not started, while we check this ad. The refund time in your receipt does not apply during this check. We will write to you when it is done.";
-    return "paid. It starts once we have read it, normally within one business day, and runs for " + j.waiting.days + " days from then." + (j.waiting.readBy ? " If we have not read it by " + when(j.waiting.readBy) + ", it does not start and we owe you your whole payment. It goes back " + (j.paidWith === "usdc" ? "in USDC to the wallet that paid" : "to your card") + ", once we approve it." : "");
+    return "paid. It starts once we have read it, normally within one business day, and runs for " + j.waiting.days + " days from then." + (j.waiting.readBy ? " If we have not read it by " + when(j.waiting.readBy) + ", it does not start and we owe you your whole payment. A person here approves the refund, and we send it back " + (j.paidWith === "usdc" ? "in USDC to the wallet that paid" : "to your card") + " within 2 business days of that moment. " + EXCEPT : "");
   };
   var render = function (j) {
     var s = $("sa-state");

@@ -73,7 +73,7 @@ import { usdFigure } from "./price-usd.js";
 import { createWithConsent } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields } from "./checkout-tax.js";
 import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdsShown, sellerAdsForSale, sellerAdsMax, noteSellerAdRecords } from "./sponsored-switch.js";
-import { SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, refundSendBy } from "./seller-ads-copy.js";
+import { SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, SELLER_AD_TURNED_AWAY_DAYS, SELLER_AD_SEND_EXCEPT, refundSendBy } from "./seller-ads-copy.js";
 import { usdcOfferedAt, sessionOffersUsdc, readPayment } from "./seller-ads-usdc.js";
 import { cryptoWithheldRegionOfBilling } from "./credits-crypto-region.js";
 import { adEnvelope, adWordsOf, adMatches, parseAdOrder, newProofRecord, ownsSite, checkEndpoint, nameListed, OWNER_PROOF_PATH, AD_PROOF_FIELD } from "./seller-ads-rules.js";
@@ -790,7 +790,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (disputeId && a.pi !== pi && !(a.closedDisputes || []).includes(disputeId)) { a.closedDisputes = [...(a.closedDisputes || []), disputeId].slice(-10); moved = true; }
         for (const r of rows) if (r.state === "approval") {
           if (!won) { Object.assign(r, { state: "done", byBank: true, doneAt: iso(now()) }); delete r.disputedAt; delete r.send; moved = true; }
-          else if (r.disputedAt) { delete r.disputedAt; delete a.toldOwed; moved = true; }
+          else if (r.disputedAt) { delete r.disputedAt; r.from = iso(now()); delete a.toldOwed; moved = true; } // the time we name for sending it starts again
         }
       }
       return moved ? true : SKIP_UPDATE;
@@ -1013,7 +1013,15 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   }
 
   // ---- What each reader sees --------------------------------------------------------
-  const refundsOf = (a) => (a.refunds || []).map((r) => ({ usd: r.cents / 100, ...(r.days ? { unusedDays: r.days } : {}), state: r.state === "done" ? (r.byBank ? "returned by the bank" : "sent") : r.state === "approval" ? (r.disputedAt ? "waiting for the bank to decide the dispute on your payment" : `waiting for our approval, then sent ${r.method === "usdc" ? "in USDC to the wallet that paid" : "to the card that paid"}`) : r.state === "held" ? "held. Write to us about it" : "on its way" }));
+  /** An owed refund, as its seller reads it: where it goes and the time we named, while that is still true of it. */
+  const owedSaid = (r) => {
+    const to = r.method === "usdc" ? "in USDC to the wallet that paid" : "to the card that paid", by = refundSendBy(r);
+    if (r.disputedAt) return "waiting for the bank to decide the dispute on your payment";
+    if (r.error || r.send) return "still owed to you. The card processor has not confirmed it, and a person here will try it again";
+    if (by && now() > ms(by)) return "still owed to you, and later than the time we named. Write to us about it";
+    return ["declined", "not_read"].includes(r.why) ? `owed to you. A person here approves it, and we send it ${to} within ${SELLER_AD_TURNED_AWAY_DAYS} business days of ${String(r.from ?? r.at).slice(0, 10)}. ${SELLER_AD_SEND_EXCEPT.slice(0, -1)}` : `waiting for our approval, then sent ${to}`;
+  };
+  const refundsOf = (a) => (a.refunds || []).map((r) => ({ usd: r.cents / 100, ...(r.days ? { unusedDays: r.days } : {}), state: r.state === "done" ? (r.byBank ? "returned by the bank" : "sent") : r.state === "approval" ? owedSaid(r) : r.state === "held" ? "held. Write to us about it" : "on its way" }));
   /** The seller's private page. A checkout just paid is claimed here too, when the webhook has not arrived. */
   async function status(id, token) {
     let ad = await opened(id, token);

@@ -1217,7 +1217,8 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   USDC:** every path writes it as `approval` (`owes`), `refundsOwed` leads the operator's list, oldest first, with the
   amount, to whom and `since`, we are mailed at once and each day, `sellerAdReview` reads due, and only
   `POST /__operator/seller-ads/refund-approve {"id", "live": true}` sends it (`approveRefund`; without `live` it shows what
-  is owed). The terms name 5 business days for the refund of an ad we ended: `refundSendBy` is that moment, on the
+  is owed). We name 2 business days for sending the refund of an ad declined or not read in time (the order page, the terms, its mail, the private page, with
+  `SELLER_AD_SEND_EXCEPT` beside it each time) and the terms name 5 for an ad we ended; when the money arrives is never promised: `refundSendBy` is that moment, on the
   row as `sendBy` and in the note and its subject. A dispute on a payment still owed a refund holds that row
   (`disputedAt`): won, it is owed again; lost, the bank returned it (`byBank`). A row an earlier release left due, failed
   or booked waits for the same approval (`fromEarlier`). An unpaid checkout holds a

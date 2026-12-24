@@ -9,7 +9,7 @@ import { NOT_CHARGED } from "./not-charged.js";
 import { jsSrc } from "./ledger-chrome.js";
 import { adShell } from "./sponsored-listing-copy.js";
 import { sponsoredAddressKey } from "./sponsored-listing.js";
-import { sellerAdsOrderPage, sellerAdManagePage, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE } from "./seller-ads-copy.js";
+import { sellerAdsOrderPage, sellerAdManagePage, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, sellerAdSendLine } from "./seller-ads-copy.js";
 import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsMax, sellerAdsUsdc } from "./sponsored-switch.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { usdcRegionOf } from "./seller-ads-usdc.js";
@@ -40,7 +40,7 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
     res.set("Cache-Control", "no-store").json({
       priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
       ...(sellerAdsReadFirst() ? { starts: { when: "once we have read the ad, normally within one business day of payment; its days count from then", owedBackInFullIfNotReadWithinDays: SELLER_AD_REVIEW_MAX_DAYS, exception: SELLER_AD_SCREEN_WAIT } } : {}),
-      refunds: SELLER_AD_REFUND_LINE,
+      refunds: sellerAdsReadFirst() ? `${SELLER_AD_REFUND_LINE} ${sellerAdSendLine()}` : SELLER_AD_REFUND_LINE,
       ...(sellerAdsUsdc() ? { usdc: { locationAllowed: usdcRegionOf(saleLocationOf(req)) !== null, where: SELLER_AD_USDC_WHERE, check: "payWith in the checkout's answer names what that checkout takes", refunds: SELLER_AD_USDC_REFUND_LINE } } : {}),
       order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", legalName: "registered business name", country: "US", email: "for the receipt", agree: true } },
       next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix.",
