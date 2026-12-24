@@ -88,6 +88,10 @@ export const HOLDS_PER_SELLER_DAY = 4;
 /** A checkout completed while its payment is still being confirmed keeps the order closed, and its place, this long at most. */
 export const PAYING_MS = DAY_MS;
 const DRAFTS_MAX = 1000;
+/** Stripe keeps an idempotency key at least 24 hours (docs.stripe.com/api/idempotent_requests, read 2026-12-24): a send is repeated under its key this long. */
+export const SEND_KEY_MS = 23 * 60 * MIN_MS;
+/** After that a new key is used only once the last try is this old, so its refund, if it made one, is in the payment's list. */
+export const SEND_QUIET_MS = 60 * MIN_MS;
 const RECHECK_OK_MS = DAY_MS;
 const RECHECK_FAILED_MS = 60 * MIN_MS;
 export const REFUND_ATTEMPTS = 5;
@@ -117,6 +121,8 @@ const usdcRecord = (a) => Boolean(a.usdcFrom) || a.paidWith === "usdc" || Boolea
 const owes = (a, t, row, method = a.paidWith) => a.refunds.push({ ...row, ...(method === "usdc" ? { method, state: "approval" } : { state: "due" }), at: iso(t), attempts: 0 });
 /** The refunds of USDC payments not known to have succeeded: they wait for the operator, or for the processor. */
 const unsettled = (a) => (a.refunds || []).filter((r) => r.method === "usdc" && (r.state === "approval" || r.state === "pending"));
+/** Did Stripe refuse the request itself, so nothing was made and nothing will be under its key? A timeout, a lost connection, a 409, a 429 or a 5xx does not say so. */
+const refusedByStripe = (e) => [400, 402, 404].includes(e?.statusCode) && !["StripeIdempotencyError", "StripeRateLimitError"].includes(e?.type);
 /** Those that wait for the operator. */
 const awaiting = (a) => (a.refunds || []).filter((r) => r.state === "approval");
 const heldNow = (ad, now) => ad.status === "draft" && ms(ad.heldUntil) > now;
@@ -477,10 +483,12 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   const LIVE = new Set(["succeeded", "pending", "requires_action"]);
   const stateOf = (status) => (status === "succeeded" ? "done" : LIVE.has(status) ? "pending" : "failed");
   const note = (id, key, fields) => update((ads) => { const r = at(ads, id)?.refunds.find((x) => x.key === key); if (!r) return SKIP_UPDATE; Object.assign(r, fields); return r; });
+  /** An approved USDC send whose answer is not known: the payment's refunds are read for a day after its last try. */
+  const inDoubt = (r) => r.state === "approval" && Boolean(r.send) && now() - ms(r.send.last) < DAY_MS;
   /** Send an ad's refunds that are due. Safe to run twice: each has its own Stripe key, and one Stripe already holds is taken as it is. */
   async function sendRefunds(id) {
     for (const r of at(cache.ads, id)?.refunds || []) {
-      if (r.method === "usdc") { if (r.state === "pending") await reconcile(r.pi).catch((e) => log(`[seller-ads] ${id}: USDC refund ${r.key} could not be read (${String(e?.message || e).slice(0, 120)})`)); continue; } // sent only by approveRefund
+      if (r.method === "usdc") { if (r.state === "pending" || inDoubt(r)) await reconcile(r.pi).catch((e) => log(`[seller-ads] ${id}: USDC refund ${r.key} could not be read (${String(e?.message || e).slice(0, 120)})`)); continue; } // sent only by approveRefund
       if (r.state !== "due" && r.state !== "pending" && r.state !== "failed") continue;
       if (r.state === "failed" && now() - ms(r.triedAt) < r.attempts ** 2 * 2 * MIN_MS) continue; // tried again after 2, 8, 18 and 32 minutes
       const tag = `${id}:${r.key}`;
@@ -517,23 +525,24 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   /**
    * Settle one owed USDC refund from that list: ours (by its metadata), or those made by hand in the dashboard once
    * they cover it. It is done only when they have succeeded, pending while they have not, and waits for an approval
-   * again when one it rested on failed. An id that failed is remembered, so an older reading never revives it.
+   * again when one it rested on failed; done is taken back too, to pending, when another covers it but has not succeeded. An id that failed is remembered, so an older reading never revives it.
    */
   function settleUsdc(a, r, list, t) {
     if (r.state === "held") return false;
     const was = JSON.stringify(r), tag = `${a.id}:${r.key}`;
     const failed = list.filter((x) => x?.id && GONE.has(x.status) && (x.metadata?.seller_ad_refund || tag) === tag).map((x) => x.id);
+    if (r.send && list.some((x) => GONE.has(x?.status) && x.metadata?.seller_ad_send === r.send.key)) delete r.send; // that send is over: the next is a new one
     if (failed.length) r.failedIds = [...new Set([...(r.failedIds || []), ...failed])].slice(-50);
     const ours = list.find((x) => x?.metadata?.seller_ad_refund === tag && !GONE.has(x.status) && !(r.failedIds || []).includes(x.id));
-    const hand = byHandOf(r, list), rests = [r.refundId, ...(r.handIds || [])].filter(Boolean);
+    const hand = byHandOf(r, list), fell = [r.refundId, ...(r.handIds || [])].some((x) => x && (r.failedIds || []).includes(x));
     if (ours || centsOf(hand) >= r.cents) {
       const done = ours ? ours.status === "succeeded" : centsOf(hand.filter((x) => x.status === "succeeded")) >= r.cents;
-      if (done || r.state !== "done") {
+      if (done || fell || r.state !== "done") {
         Object.assign(r, { state: done ? "done" : "pending", refundId: ours?.id ?? null });
-        if (done) r.doneAt ??= iso(t);
-        if (ours) { delete r.byHand; delete r.handIds; } else { r.byHand = true; r.handIds = hand.map((x) => x.id); }
+        if (done) r.doneAt ??= iso(t); else r.doneAt = null;
+        if (ours) { delete r.byHand; delete r.handIds; delete r.send; } else { r.byHand = true; r.handIds = hand.map((x) => x.id); }
       }
-    } else if (rests.some((x) => (r.failedIds || []).includes(x))) {
+    } else if (fell) {
       Object.assign(r, { state: "approval", refundId: null, doneAt: null }); delete r.byHand; delete r.handIds; delete a.toldOwed;
       log(`[seller-ads] ${a.id}: USDC refund ${r.key} did not go through; it is owed again and waits for a new approval`);
     }
@@ -557,13 +566,18 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   async function owedOf(ad, r) {
     let p = null;
     try { p = await readPayment(stripe(), r.pi, coinOf); } catch { /* said as unread */ }
-    return { p, row: { id: ad.id, key: r.key, state: r.state === "approval" ? "waits for your approval" : r.state === "pending" ? "sent, not finished" : r.state, amount: r.cents / 100, currency: r.currency || "usd", why: r.why, since: r.at, payment: r.pi, to: { business: ad.legalName || null, email: ad.email || null, wallet: p?.coin?.wallet ?? null, network: p?.coin?.network ?? null, token: p?.coin?.token ?? null }, walletScreen: p?.coin?.screen ?? "unread", ...(r.attempts ? { attempts: r.attempts, lastError: r.error || null } : {}) } };
+    return { p, row: { id: ad.id, key: r.key, state: r.state === "approval" ? (r.send ? "approved, and the processor's answer is not known: approve it again" : "waits for your approval") : r.state === "pending" ? "sent, not finished" : r.state, amount: r.cents / 100, currency: r.currency || "usd", why: r.why, since: r.at, payment: r.pi, to: { business: ad.legalName || null, email: ad.email || null, wallet: p?.coin?.wallet ?? null, network: p?.coin?.network ?? null, token: p?.coin?.token ?? null }, walletScreen: p?.coin?.screen ?? "unread", ...(r.attempts ? { attempts: r.attempts, lastError: r.error || null } : {}) } };
   }
   /**
    * The operator approves the refund of an ad paid in USDC, and it is sent here and nowhere else. Without `live`
    * it answers what is owed and to whom, and sends nothing. The processor returns it to the wallet that paid, so
    * the wallet is screened again: listed, the payment is held and recorded; unreadable, nothing is sent. A refund
    * made by hand in the processor's dashboard is only marked, with its id, once it has succeeded. A send that fails stays owed for another approval.
+   *
+   * Each send has a key, written on the row before the request, so every server and every repeated approval makes
+   * the same request until its outcome is known: a refund, or the processor's own refusal. Any other error leaves
+   * the key as it is ("unconfirmed"). Past the time the processor keeps a key, the payment's refunds decide: ours in
+   * the list settles the row, and only a list without it, read an hour or more after the last try, opens a new key.
    */
   async function approveRefund(id, { live = false } = {}) {
     await refresh();
@@ -574,7 +588,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (live) approving.add(id);
     try {
       for (const first of open) {
-        const key = first.key, tag = `${id}:${key}`;
+        const key = first.key, tag = `${id}:${key}`, readAt = now();
         let list = null, r = first;
         try { const got = await reconcile(first.pi); list = got.list; r = got.rows.get(tag) || first; } catch { /* said as unread */ }
         const { p, row } = await owedOf(ad, r), say = (result, extra = {}) => out.push({ ...row, result, ...extra });
@@ -596,21 +610,49 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           say("held", { sanctionsEvent: ev ? "recorded" : "not recorded: record it by hand" }); continue;
         }
         if (p.coin.screen !== "clear") { say("unscreened"); continue; }
+        let send = null, found = null, recent = false;
+        await update((ads) => {
+          send = null; recent = false;
+          const x = at(ads, id)?.refunds.find((y) => y.key === key), t = now();
+          found = x?.state;
+          if (x?.state !== "approval") return SKIP_UPDATE;
+          if (x.send && t - ms(x.send.at) >= SEND_KEY_MS) {
+            if (readAt - ms(x.send.last) < SEND_QUIET_MS) { recent = true; return SKIP_UPDATE; }
+            delete x.send;
+          }
+          if (x.send) x.send.last = iso(t);
+          else { x.sends = (Number(x.sends) || 0) + 1; x.send = { key: `seller-ad-refund-${tag}-${x.sends}`, at: iso(t), last: iso(t) }; }
+          send = x.send.key;
+          return x;
+        });
+        if (recent) { say("unconfirmed", { error: "the last try is less than an hour old and its outcome is not known; approve it again later" }); continue; }
+        if (!send) { say(found === "done" ? "sent" : found || "unread"); continue; }
         try {
-          // The key moves with each failed try, so two approvals of one refund are one send and a retry is a new one. The
-          // tries are those read before the list was: a send another server has made since is in the list, or has this key.
-          const got = await stripe().refunds.create({ payment_intent: r.pi, amount: r.cents, metadata: { seller_ad_refund: tag } }, { idempotencyKey: `seller-ad-refund-${tag}-${made.length}-${first.attempts || 0}` });
-          if (!got?.id || GONE.has(got.status)) throw new Error(`the processor answered ${String(got?.status)}`);
-          // Settled as any reading is: one whose failure was told before this answer came stays owed.
-          const now_ = await update((ads) => { const a = at(ads, id), x = a?.refunds.find((y) => y.key === key); if (!x) return SKIP_UPDATE; settleUsdc(a, x, [{ ...got, metadata: { seller_ad_refund: tag } }], now()); x.approvedAt = iso(now()); return x; });
+          const got = await stripe().refunds.create({ payment_intent: r.pi, amount: r.cents, metadata: { seller_ad_refund: tag, seller_ad_send: send } }, { idempotencyKey: send });
+          if (!got?.id) throw new Error("the processor's answer names no refund");
+          // Settled as any reading is: one that failed, or whose failure was told before this answer came, stays owed.
+          const now_ = await update((ads) => {
+            const a = at(ads, id), x = a?.refunds.find((y) => y.key === key);
+            if (!x) return SKIP_UPDATE;
+            settleUsdc(a, x, [{ ...got, metadata: { seller_ad_refund: tag } }], now());
+            x.approvedAt = iso(now());
+            if (x.state === "approval") { if (x.send?.key === send) delete x.send; x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = `the processor's refund ${got.id} failed`; }
+            return x;
+          });
           const state = now_?.state;
           log(`[seller-ads] ${id}: the operator approved USDC refund ${key}; ${state === "done" ? "sent" : state === "pending" ? "sent, and the processor has not finished it" : "it did not go through and stays owed"}`);
           say(state === "done" ? "sent" : state === "pending" ? "pending" : "failed", { refundId: got.id });
         } catch (e) {
-          const error = String(e?.message || e).slice(0, 160);
-          await update((ads) => { const x = at(ads, id)?.refunds.find((y) => y.key === key); if (!x || x.state !== "approval") return SKIP_UPDATE; x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = error; return x; }).catch(() => {});
-          log(`[seller-ads] ${id}: the approved USDC refund ${key} was not sent (${error}); it stays owed`);
-          say("failed", { error });
+          const error = String(e?.message || e).slice(0, 160), refused = refusedByStripe(e);
+          await update((ads) => {
+            const x = at(ads, id)?.refunds.find((y) => y.key === key);
+            if (!x || x.state !== "approval") return SKIP_UPDATE;
+            if (refused && x.send?.key === send) delete x.send;
+            x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = error;
+            return x;
+          }).catch(() => {});
+          log(`[seller-ads] ${id}: the approved USDC refund ${key} ${refused ? "was refused" : "has no known outcome yet; approving it again repeats the same request"} (${error}); it stays owed`);
+          say(refused ? "failed" : "unconfirmed", { error });
         }
       }
     } finally { if (live) approving.delete(id); }
@@ -879,7 +921,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const trial = JSON.parse(before);
     plan(trial, []);
     if (JSON.stringify(trial) !== before) await update((ads) => { mails.length = 0; plan(ads, mails); return true; });
-    for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => ["due", "pending", "failed"].includes(r.state))) await sendRefunds(a.id);
+    for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => ["due", "pending", "failed"].includes(r.state) || inDoubt(r))) await sendRefunds(a.id);
     for (const [kind, a, extra] of mails) await mail(kind, a, extra).catch(() => false);
     // To its seller: a mail owed and not taken yet. One server takes each try; the others read it as tried.
     for (const a of Object.values(cache.ads)) {

@@ -8,6 +8,7 @@
 //   - an ad starts only once it is both paid and approved;
 //   - a refund of a USDC payment is owed and shown with whom it goes to, and
 //     is sent only inside the operator's own request;
+//   - an approved request is repeated under one key until its outcome is known;
 //   - the card's path, and every text with the switch off, as before;
 //   - what the pages, the terms and the mails say.
 //
@@ -43,9 +44,11 @@ const order = (n = 1, over = {}) => ({ url: `https://api.seller${n}.test/v1/quot
 const answer402 = () => new Response(JSON.stringify({ x402Version: 2, resource: { url: "https://x.test", description: "Shipping quote" }, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x1111111111111111111111111111111111111111", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] }), { status: 402, headers: { "content-type": "application/json" } });
 
 let rigs = 0;
+const stripeError = (statusCode, message) => Object.assign(new Error(message), { statusCode, type: statusCode === 400 ? "StripeInvalidRequestError" : statusCode === 429 ? "StripeRateLimitError" : "StripeAPIError" });
+const noAnswer = () => Object.assign(new Error("the connection was lost"), { type: "StripeConnectionError" });
 function rig(set = {}, over = {}) {
   const env = { ...process.env, ...set };
-  const w = { t: Date.parse("2027-01-04T12:00:00Z"), dns: new Set(), sessions: new Map(), charges: new Map(), refunds: [], keys: new Map(), calls: [], mails: [], notes: [], events: [], sales: [], owed: [], names: [{ id: "1", name: "BLOCKED TRADING COMPANY LTD" }], refundStatus: "succeeded", refundFails: 0, screen: null, unread: false, env };
+  const w = { t: Date.parse("2027-01-04T12:00:00Z"), dns: new Set(), sessions: new Map(), charges: new Map(), refunds: [], keys: new Map(), calls: [], mails: [], notes: [], events: [], sales: [], owed: [], names: [{ id: "1", name: "BLOCKED TRADING COMPANY LTD" }], refundStatus: "succeeded", refundFails: 0, faults: [], screen: null, unread: false, env };
   const stripe = {
     webhooks: { constructEvent: (raw) => JSON.parse(String(raw)) },
     checkout: { sessions: {
@@ -56,7 +59,25 @@ function rig(set = {}, over = {}) {
     paymentIntents: { retrieve: async (id) => { w.calls.push(["pi", id]); if (w.unread) throw new Error("no answer"); return { id, latest_charge: structuredClone(w.charges.get(id) ?? null) }; } },
     refunds: {
       list: async ({ payment_intent }) => ({ data: w.refunds.filter((r) => r.payment_intent === payment_intent) }),
-      create: async (p, o) => { w.calls.push(["refund", p, o]); if (w.refundFails > 0) { w.refundFails--; throw new Error("insufficient balance"); } if (w.keys.has(o.idempotencyKey)) return w.keys.get(o.idempotencyKey); const r = { id: `re_${w.refunds.length + 1}`, status: w.refundStatus, ...p }; w.refunds.push(r); w.keys.set(o.idempotencyKey, r); const c = w.charges.get(p.payment_intent); if (c && r.status !== "failed") c.amount_refunded += p.amount; return r; },
+// As the processor keeps a key: its first answer, a saved error included, for 24 hours; a request under a key still in hand is a 409.
+      create: async (p, o) => {
+        w.calls.push(["refund", p, o]);
+        const k = o.idempotencyKey, had = w.keys.get(k), fault = w.faults.shift();
+        if (fault === "never") throw noAnswer();
+        if (had?.busy) throw stripeError(409, "a request with this key is in progress");
+        if (had && w.t - had.at < DAY) { if (had.error) throw had.error; return structuredClone(had.answer); }
+        const kept = { at: w.t, busy: true }; w.keys.set(k, kept);
+        if (typeof fault === "object") await fault;
+        kept.busy = false;
+        if (w.refundFails > 0) { w.refundFails--; throw kept.error = stripeError(400, "insufficient balance"); }
+        if (fault === "500") throw kept.error = stripeError(500, "an error on our side");
+        const c = w.charges.get(p.payment_intent), standing = w.refunds.filter((r) => r.payment_intent === p.payment_intent && r.status !== "failed").reduce((n, r) => n + r.amount, 0);
+        if (standing + p.amount > c.amount) throw kept.error = stripeError(400, "more than the payment has left");
+        const r = { id: `re_${w.refunds.length + 1}`, status: w.refundStatus, ...p }; w.refunds.push(r); kept.answer = structuredClone(r);
+        if (r.status !== "failed") c.amount_refunded += p.amount;
+        if (fault === "lost") throw noAnswer();
+        return structuredClone(r);
+      },
     },
   };
   w.stripe = stripe;
@@ -392,6 +413,75 @@ for (const [what, how, why, cents, currency] of [
   // The charge says more was refunded than its list shows.
   n.stripe.refunds.list = async (p) => ({ data: (await list(p)).data.filter((r) => !r.id.startsWith("re_hand")) });
   ok((await n.ads.approveRefund(m.id, { live: true })).refunds[0].result === "unread" && n.sends() === 0, "a charge that shows a refund its list does not yet: nothing is added to it");
+}
+// ---- One approval's request is repeated under its key until its outcome is known ----
+{
+  // Ended with days unused: a part of the price is owed, so a second refund of it would fit in the payment.
+  const cents = Math.ceil(PRICE * 3 / 7);
+  const part = async (w) => { const a = await w.paid(1); await w.ads.approve(a.id); w.t += 4 * DAY; await w.ads.end(a.id); return a; };
+  const go = (w, id, ads = w.ads) => ads.approveRefund(id, { live: true }).then((r) => r.refunds[0].result, (e) => String(e.statusCode || e.message));
+  const keysOf = (w) => new Set(w.calls.filter((c) => c[0] === "refund").map((c) => c[2].idempotencyKey)).size;
+  const stands = (w) => w.refunds.filter((r) => r.status !== "failed").map((r) => r.amount).join();
+  const seen = async (w, id) => { const r = (await w.get(id)).refunds[0], l = (await w.ads.report()).refundsOwed?.length || 0; return `${r.state} ${l} ${w.ads.reviewWord()}`; };
+  const OWED = "approval 1 due", DONE = "done 0 clear";
+  {
+    const w = rig(), a = await part(w), other = w.make(); let free; w.faults = [new Promise((r) => { free = r; })];
+    const slow = go(w, a.id); await new Promise((r) => setTimeout(r, 20));
+    const two = [await go(w, a.id, other), await go(w, a.id, other)];
+    ok(two.join() === "unconfirmed,unconfirmed" && await seen(w, a.id) === OWED && /answer is not known/.test((await w.ads.report()).refundsOwed[0].state), "approved twice on another server while the first request is under way: it stays owed, and the list says its answer is not known");
+    free(); ok(await slow === "sent" && stands(w) === String(cents) && keysOf(w) === 1 && await seen(w, a.id) === DONE, "the first request is then answered: one refund of what is owed, under one key");
+  }
+  for (const [what, fault, made] of [["the answer was lost after the refund was made", "lost", 1], ["the request never arrived", "never", 0]]) {
+    const w = rig(), a = await part(w), list = w.stripe.refunds.list; w.faults = [fault];
+    w.stripe.refunds.list = async () => ({ data: [] }); const charge = w.charges.get(a.pi), hide = () => { charge.amount_refunded = 0; }; // the list and the charge lag
+    ok(await go(w, a.id) === "unconfirmed" && w.refunds.length === made && await seen(w, a.id) === OWED, `${what}: it stays owed`);
+    hide(); ok(await go(w, a.id, w.make()) === "sent" && stands(w) === String(cents) && keysOf(w) === 1, `${what}: approved again before the list shows anything, it is the same request`);
+    w.stripe.refunds.list = list; w.refunded(a.pi, cents); await w.ads.tick(); ok(await seen(w, a.id) === DONE, `${what}: and then nothing is owed`);
+  }
+  {
+    const w = rig(), a = await part(w); w.faults = ["lost"]; await go(w, a.id); w.t += MIN; await w.ads.tick();
+    ok(await seen(w, a.id) === DONE && w.sends() === 1, "a refund whose answer was lost is found by the minute job, which sends nothing");
+  }
+  for (const [code, message] of [[429, "too many requests"], [401, "the key was turned down"], [409, "in progress"], [503, "unavailable"]]) {
+    const w = rig(), a = await part(w), create = w.stripe.refunds.create; let first = true;
+    w.stripe.refunds.create = async (p, o) => { if (first) { first = false; w.calls.push(["refund", p, o]); throw stripeError(code, message); } return create(p, o); };
+    ok(await go(w, a.id) === "unconfirmed" && await go(w, a.id) === "sent" && keysOf(w) === 1 && stands(w) === String(cents), `a ${code}: the next approval keeps the key`);
+  }
+  {
+    const w = rig(), a = await part(w); w.refundFails = 1;
+    ok(await go(w, a.id) === "failed" && await seen(w, a.id) === OWED && await go(w, a.id) === "sent" && keysOf(w) === 2 && stands(w) === String(cents), "refused by the processor: it stays owed, and the next approval is a new request");
+    const x = rig(), b = await part(x); x.refundStatus = "failed"; const no = await go(x, b.id), said = (await x.ads.report()).refundsOwed[0].state; x.refundStatus = "succeeded";
+    ok(no === "failed" && said === "waits for your approval" && await seen(x, b.id) === OWED && await go(x, b.id) === "sent" && keysOf(x) === 2 && stands(x) === String(cents), "a refund made and failed at once: so is the approval after it");
+    const y = rig(), c = await part(y); y.faults = ["lost"]; await go(y, c.id); await y.fail(y.refunds[0]);
+    ok(await seen(y, c.id) === OWED && await go(y, c.id) === "sent" && keysOf(y) === 2 && stands(y) === String(cents), "a refund whose answer was lost and that then failed: so is the approval after it");
+  }
+  // Past the time a key is kept.
+  {
+    const w = rig(), a = await part(w); w.faults = ["500"]; const one = [await go(w, a.id), await go(w, a.id)]; w.t += 22 * HOUR; one.push(await go(w, a.id));
+    ok(one.join() === "unconfirmed,unconfirmed,unconfirmed" && keysOf(w) === 1 && await seen(w, a.id) === OWED, "a saved error of the processor's own: the same request for as long as its key is kept");
+    w.t += 90 * MIN; w.unread = true; const blind = await go(w, a.id); w.unread = false;
+    ok(blind === "unread" && w.sends() === 3 && await go(w, a.id) === "sent" && keysOf(w) === 2 && stands(w) === String(cents), "past that, the payment is read first: unread, nothing is sent; with no refund of ours on it, a new request is made");
+    const x = rig(), b = await part(x); x.faults = ["lost"]; await go(x, b.id); x.t += 30 * HOUR;
+    ok(await go(x, b.id) === "sent" && x.sends() === 1 && stands(x) === String(cents) && await seen(x, b.id) === DONE, "past that, with ours in the payment's list: it is marked sent, and nothing more is");
+    const y = rig(), c = await part(y); y.faults = ["never", "never"]; await go(y, c.id); y.t += 22 * HOUR + 50 * MIN; await go(y, c.id); y.t += 20 * MIN; const wait = await go(y, c.id);
+    ok(wait === "unconfirmed" && y.sends() === 2 && await seen(y, c.id) === OWED, "past that, with a try less than an hour old: nothing is sent yet, and it stays owed");
+    y.t += HOUR; ok(await go(y, c.id) === "sent" && stands(y) === String(cents) && y.sends() === 3, "an hour after that try it is sent, once");
+  }
+  // The request is on the record before it is made.
+  {
+    const w = rig(), a = await part(w), create = w.stripe.refunds.create; let kept = null;
+    w.stripe.refunds.create = async (p, o) => { kept = (await w.make().report()).ads.find((x) => x.id === a.id).refunds[0].send?.key === o.idempotencyKey; return create(p, o); };
+    await go(w, a.id); ok(kept === true, "its key is on the ad's record before the request is made");
+  }
+  // Ours fails while a dashboard refund covers it and has not finished.
+  for (const full of [true, false]) {
+    const w = rig(), a = full ? await w.paid(1) : await part(w), n = full ? PRICE : cents; if (full) await w.ads.decline(a.id, { why: "kind" });
+    await go(w, a.id); w.refunds[0].status = "failed"; w.charges.get(a.pi).amount_refunded = 0; const h = w.hand(a.pi, n, "pending"); await w.hook("refund.failed", structuredClone(w.refunds[0]));
+    const s = await seen(w, a.id); w.t += 5 * DAY; await w.ads.tick();
+    ok(s.startsWith("pending 1") && (await seen(w, a.id)).startsWith("pending 1"), `ours failed while a dashboard refund of ${n} is pending: it stays on the operator's list`);
+    if (full) { h.status = "failed"; await w.ads.tick(); ok(await seen(w, a.id) === OWED, "the dashboard refund fails and no event says so: it is owed again"); }
+    else { h.status = "succeeded"; await w.ads.tick(); ok(await seen(w, a.id) === DONE && w.sends() === 1, "the dashboard refund succeeds: then it is done"); }
+  }
 }
 // ---- A New York billing address on a payment we did not keep ----
 {

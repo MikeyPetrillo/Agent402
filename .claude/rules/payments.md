@@ -1236,7 +1236,12 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   the wallet's screen; without `live` it shows what is owed. A failed send, or a refund Stripe later fails, waits for a new
   approval. `reconcile` settles every such row from Stripe's list of the payment's refunds, read at the event, the approval or
   the minute job, never from an event's amount: a row is done only on `succeeded`, stays in `refundsOwed` while pending, and
-  returns to `approval` when the refund it rests on failed, one made by hand in the dashboard included (`handIds`). A billing
+  returns to `approval` when the refund it rests on failed, one made by hand in the dashboard included (`handIds`), or to
+  `pending` when a dashboard refund that has not succeeded covers it. `approveRefund` writes the send's idempotency key on the
+  row (`send`) before the request, and every server repeats that request until its outcome is known: a refund, or Stripe's own
+  400, 402 or 404. A timeout, a lost connection, a 409, a 429 or a 5xx keeps the key and answers `unconfirmed`; the minute job
+  reads such a row for a day. Stripe keeps a key 24 hours at least: from `SEND_KEY_MS` a new key is used only when the
+  payment's refunds, read `SEND_QUIET_MS` or more after the last try, show none of ours. A billing
   address where USDC is withheld is kept on a refused payment too (`billedWithheld`). The terms, /privacy and
   their date follow the switch and `SELLER_AD_USDC_DATE`, and stay while a USDC order is on record. Before rolling back to a
   release without this, settle every row in `refundsOwed` and approve or decline every waiting USDC ad.
