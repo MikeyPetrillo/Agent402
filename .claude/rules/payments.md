@@ -1273,7 +1273,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   row as `sendBy` and first in the daily mail, the first due first, marked OVERDUE once it has passed. The first debt is mailed at once, one owed inside the day of a mail is in the next,
   and one server sends it (`owedMail.noting`). The owner approves from a phone (`src/seller-ad-refund-click.js`): each refund that waits has a random 12-character code in that mail
   (`code` on its row, with what the mail said, `said`), pasted alone into the public, dispatch-only `seller-ad-refund.yml`. Its first job asks `POST /__operator/seller-ads/refund-check`
-  (true or false, sends nothing), its second, behind the `refund-approval` environment, `/refund-send`. A code stands only while `said` is still true and the refund waits; it is checked again
+  (true or false, sends nothing), its second, behind the `refund-approval` environment, `/refund-send`. A code stands only while `said` is still true (compared field by field: a jsonb column gives the fields back in another order) and the refund waits; it is checked again
   inside the write before the send. Never print or answer an ad, a seller, an amount or the code there: why a code sent nothing is mailed (`tellCode`). `refundClick` on the operator's
   list and a boot line say when its two tokens are not set up. A refund
   that Stripe shows succeeded leaves its seller one mail (`refunded`, kept as `owedMail` on the refund's own row, so the mail of a decline

@@ -34,7 +34,9 @@ export const sameCode = (a, b) => secretEqual(a, b);
 
 /** What a code covers: the refund, its payment, amount, reason and the way it goes back, and how many of its refunds have failed. */
 export const saidOf = (ad, r) => ({ ad: ad.id, key: r.key, pi: r.pi, cents: r.cents, currency: r.currency || "usd", why: r.why || null, method: r.method === "usdc" ? "usdc" : "card", failed: (r.failedIds || []).length });
-export const sameSaid = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const SAID = ["ad", "key", "pi", "cents", "currency", "why", "method", "failed"];
+/** Do two records of what a code covers say the same? By name: a store may give the fields back in another order. */
+export const sameSaid = (a, b) => Boolean(a && b) && SAID.every((k) => Object.hasOwn(a, k) && a[k] === b[k]);
 
 /**
  * Is the click set up on this server? `missing` names what is not. Two actors

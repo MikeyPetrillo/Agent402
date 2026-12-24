@@ -809,7 +809,7 @@ for (const [what, how, why, cents, currency] of [
   const cardPaid = async (w, n = 1) => { const a = await w.open(n); w.pay(a.sid, { card: true }); await w.event("completed", a.sid); return a; };
   const world = async (n = 1) => {
     const w = rig({ OPERATOR_ACTOR_TOKENS: TOKENS }); w.list = [];
-    for (let i = 1; i <= n; i++) { const a = await cardPaid(w, i); await w.ads.decline(a.id, { why: "words" }); w.list.push(a); }
+    for (let i = 1; i <= n; i++) { const a = await cardPaid(w, i); await w.ads.decline(a.id, { why: "words" }); w.list.push(a); w.t += MIN; }
     await w.ads.tick();
     w.codes = () => [...(w.notes.filter((x) => x.kind === "owed").at(-1)?.text || "").matchAll(/^Code: (.+)$/gm)].map((x) => x[1]);
     w.told = () => w.notes.filter((x) => x.kind === "refund_code");
@@ -820,6 +820,11 @@ for (const [what, how, why, cents, currency] of [
     w.job = async (mode, raw, token = mode === "check" ? CHECK : SEND) => { const r = await refundClick({ mode, token, raw, fetchImpl: async (u, o) => { const res = await fetch(`http://127.0.0.1:${srv.address().port}${new URL(u).pathname}`, o); const t = await res.text(); w.asked.push([u, o.body, t]); return new Response(t, { status: res.status }); } }); w.printed = `${w.printed || ""}${r.says}\n`; return r; };
     return w;
   };
+  { // The store may give the fields back in another order (a jsonb column does): the same terms are the same terms.
+    const said = K.saidOf({ id: "ad_0123456789ab" }, { key: "e1", pi: "pi_1", cents: PRICE, why: "words" }), turned = Object.fromEntries(Object.entries(said).reverse());
+    ok(K.sameSaid(said, turned) && K.sameSaid(turned, said), "the same terms in another order are the same");
+    ok(Object.keys(said).every((k) => !K.sameSaid(said, { ...turned, [k]: "other" }) && !K.sameSaid(Object.fromEntries(Object.entries(said).filter(([x]) => x !== k)), said)) && !K.sameSaid(null, said) && !K.sameSaid(said, undefined), "a difference in any one of them, or a missing one, is not");
+  }
   // The whole path, from the mail to the refund.
   {
     const w = await world(2), [one, two] = w.codes(), mail = w.notes.find((x) => x.kind === "owed");
