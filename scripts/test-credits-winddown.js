@@ -498,6 +498,13 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
     b.store.get("sub_1").disputed = false; ok((await b.run.plan()).remaining === 1, "the dispute decided for us: it is open again"); await b.pass();
     ok((await row(b)).state === "done" && b.standing("pi_sub_1") === 200, "and is refunded, once");
   }
+  // A wallet monitor whose record holds no price.
+  for (const priceUsd of [0, null, undefined, NaN, -1]) {
+    const book7 = memoryWindDownBook(), owed = [], over = [];
+    const run7 = createWindDownRun({ mppSubs: { windDownPeriods: () => (over.length ? [] : [{ subId: "ms_7", product: "domain-monitor", payer: "0x" + "ab".repeat(20), tx: "0x" + "cd".repeat(32), network: "eip155:4217", priceUsd, fraction: 0.5 }]), endForWindDown: async (id) => { over.push(id); return true; } }, recordOwed: async (r) => { owed.push(r); return "minted"; }, book: book7, now: () => clock, log: () => {} });
+    const r = await run7.run({ limit: 5 }), l = await run7.needsOtherMethod();
+    ok(r.walletMonitors.booked === 0 && r.walletMonitors.needsOtherMethod === 1 && owed.length === 0 && l.length === 1 && l[0].why === "unknown_price" && l[0].usd === null && l[0].tx.startsWith("0x") && /holds no price/.test(l[0].next), `a wallet monitor with the price ${priceUsd}: not known, listed for a person, never done`);
+  }
   // One that cannot be settled never keeps a pass from the others.
   {
     const w = world(); for (const id of ["sub_1", "sub_2", "sub_3"]) w.sub(id); w.invoices.in_sub_1.payments = [];

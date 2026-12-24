@@ -255,9 +255,12 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       await mppSubs.endForWindDown(x.subId).catch(() => false);
       return done.state;
     }
-    const cents = Math.floor((Number(x.priceUsd) || 0) * 100 * x.fraction);
+    const priced = Number(x.priceUsd) > 0 && Number.isFinite(Number(x.fraction));
+    const cents = priced ? Math.floor(Number(x.priceUsd) * 100 * x.fraction) : 0;
     let state = "done", why = null;
-    if (cents > 0) {
+    // With no price on its record, what is owed is not known: a person finds what the wallet paid.
+    if (!priced) { state = "needs-other-method"; why = "unknown_price"; }
+    else if (cents > 0) {
       if (!x.tx || !x.payer || !recordOwed) { state = "needs-other-method"; why = "no_payment_record"; }
       else {
         let v;
@@ -266,7 +269,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
         if (v === "failed") return "error";
       }
     }
-    await book.put(`mpp:${x.subId}`, { kind: "mpp", subId: x.subId, state, cents, ...(why ? { why } : {}), at: new Date(now()).toISOString() });
+    await book.put(`mpp:${x.subId}`, { kind: "mpp", subId: x.subId, state, cents: priced ? cents : null, ...(priced && !cents ? { proof: "under_one_cent" } : {}), ...(why ? { why } : {}), ...(state === "needs-other-method" ? { product: x.product || null, payer: x.payer || null, tx: x.tx || null, network: x.network || null, fraction: x.fraction } : {}), at: new Date(now()).toISOString() });
     await mppSubs.endForWindDown(x.subId).catch(() => false);
     return state;
   }
@@ -415,7 +418,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   /** Every row needing another method, each with what Stripe has on its payments, five read at a time. */
   async function listed(skip = () => false) {
     const keys = credits ? (await credits.windDownPlan()).filter((k) => k.cls === "needs-other-method").map((k) => ({ row: { kind: "credits", keyId: k.keyId, usd: usd(k.cents), why: k.why || null }, read: () => Promise.all((k.payments || []).map((p) => refundsRead(async () => p.pi, p.cents, (x) => x.metadata?.credits_refund_request === k.keyId))) })) : [];
-    const mons = (await book.all()).filter((b) => b.state === "needs-other-method").map((b) => ({ row: { kind: b.kind === "card" ? "card-monitor" : "wallet-monitor", subId: b.subId, usd: usd(b.kind === "card" ? centsIn(b, "needs-other-method") : b.cents), why: b.why || null }, book: b, ...(b.kind === "card" ? { read: () => monitorRead(b) } : {}) }));
+    const mons = (await book.all()).filter((b) => b.state === "needs-other-method").map((b) => ({ row: { kind: b.kind === "card" ? "card-monitor" : "wallet-monitor", subId: b.subId, usd: b.why === "unknown_price" ? null : usd(b.kind === "card" ? centsIn(b, "needs-other-method") : b.cents), why: b.why || null, ...(b.kind === "mpp" && b.why ? { next: b.why === "unknown_price" ? "its record holds no price: read what the wallet paid from its last payment, then pay back the unused part" : "its record names no payment: find what the wallet paid before you pay it back", product: b.product ?? null, payer: b.payer ?? null, tx: b.tx ?? null, network: b.network ?? null, unusedFraction: b.fraction ?? null } : {}) }, book: b, ...(b.kind === "card" ? { read: () => monitorRead(b) } : {}) }));
     const todo = [...keys, ...mons].filter((x) => !skip(x));
     let out = [];
     for (let i = 0; i < todo.length; i += 5) {
