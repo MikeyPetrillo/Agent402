@@ -18,8 +18,8 @@
 // matters. A buyer paying is a worse experience; unbounded free calls are a
 // worse failure.
 import { loadRedis } from "./lazy-redis.js";
-import { withLoopDeadline } from "./loop-deadline.js";
-import { retireRedisClient, closeRedisClient } from "./bounded-redis.js";
+import { withLoopDeadline, withLoopTimeout } from "./loop-deadline.js";
+import { retireRedisClient, closeRedisClient, OP_MS } from "./bounded-redis.js";
 
 // Mirror src/db-ssl.js for Redis: a plaintext redis:// URL is only acceptable
 // on Railway's private mesh; a public host must use rediss:// or the password,
@@ -236,19 +236,26 @@ export function windowKey(name, key, windowSeconds) {
   return `rl:${prefix ? `${prefix}:` : ""}${name}:${key}:${bucket}`;
 }
 
+/** Wait for a counter operation at most OP_MS (SHARED_LIMITS_OP_MS, loop time):
+ *  a connected Redis that stops answering is one we cannot count on. The
+ *  operation is not cancelled, so its later steps still run if Redis answers. */
+const answered = (op) => withLoopTimeout(op, OP_MS(), () => new Error("no answer from redis in time"));
+
 /**
  * Spend one unit if the budget allows. ATOMIC: INCR is a single round trip, so
  * two replicas racing the same key cannot both see "1 left".
  *
  * Returns { limited, count, degraded, key }: `key` (a unit taken) is the window
- * it was taken in, for a refund made after that window. `degraded` marks a Redis failure, where
- * we report limited:true — see the fail-closed note above.
+ * it was taken in, for a refund made after that window. `degraded` marks a Redis failure
+ * (an answer that did not come in time included), where we report limited:true —
+ * see the fail-closed note above. A unit taken after its caller was refused that
+ * way is given back.
  */
 export async function spend(name, key, limit, windowSeconds) {
   const c = await getClient();
   if (!c) return degradedResult();
   const k = windowKey(name, key, windowSeconds);
-  try {
+  const op = (async () => {
     const n = await c.incr(k);
     // Set the TTL only on creation. Refreshing it on every hit would slide the
     // window forever under sustained traffic and the budget would never reset.
@@ -260,7 +267,11 @@ export async function spend(name, key, limit, windowSeconds) {
       return { limited: true, count: limit, degraded: false };
     }
     return { limited: false, count: n, degraded: false, key: k };
+  })();
+  try {
+    return await answered(op);
   } catch (e) {
+    op.then((late) => (late.limited ? null : c.decr(k))).catch(() => {});
     console.error("[shared-limit] spend failed:", e.message);
     return degradedResult();
   }
@@ -271,7 +282,7 @@ export async function peek(name, key, limit, windowSeconds) {
   const c = await getClient();
   if (!c) return degradedResult();
   try {
-    const raw = await c.get(windowKey(name, key, windowSeconds));
+    const raw = await answered(c.get(windowKey(name, key, windowSeconds)));
     const n = Number(raw || 0);
     return { limited: n >= limit, count: n, degraded: false };
   } catch (e) {
@@ -297,8 +308,10 @@ export async function refund(name, key, windowSeconds, { takenKey = null } = {})
   if (!c) return;
   const k = takenKey || windowKey(name, key, windowSeconds);
   try {
-    const n = await c.decr(k);
-    if (n < 0) await (takenKey ? c.del(k) : c.set(k, "0", { KEEPTTL: true }));
+    await answered((async () => {
+      const n = await c.decr(k);
+      if (n < 0) await (takenKey ? c.del(k) : c.set(k, "0", { KEEPTTL: true }));
+    })());
   } catch (e) {
     console.error("[shared-limit] refund failed:", e.message);
   }

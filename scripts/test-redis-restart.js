@@ -17,12 +17,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- a RESP server that can stop and return on its port ---------------------
 const data = new Map();
+const expiring = new Set(); // keys given a TTL
 const COMMANDS = {
   INCR: ([k]) => { const n = Number(data.get(k) || 0) + 1; data.set(k, String(n)); return `:${n}\r\n`; },
   DECR: ([k]) => { const n = Number(data.get(k) || 0) - 1; data.set(k, String(n)); return `:${n}\r\n`; },
-  EXPIRE: () => ":1\r\n",
+  EXPIRE: ([k]) => { expiring.add(k); return ":1\r\n"; },
   GET: ([k]) => (data.has(k) ? `$${Buffer.byteLength(data.get(k))}\r\n${data.get(k)}\r\n` : "$-1\r\n"),
   SCAN: () => "*2\r\n$1\r\n0\r\n*0\r\n",
+  EVAL: ([, , k, v]) => { if (data.get(k) !== v) return ":0\r\n"; data.delete(k); return ":1\r\n"; }, // delete if it holds v
   SET: ([k, v]) => { data.set(k, v); return "+OK\r\n"; },
 };
 function readCommand(buf) { // [args, bytes read] or null
@@ -41,6 +43,10 @@ function readCommand(buf) { // [args, bytes read] or null
   }
   return [args, at];
 }
+// Stalled: the sockets stay open and take commands, which run only on resume.
+let stalled = false;
+const waiting = [];
+function resume() { stalled = false; for (const run of waiting.splice(0)) run(); }
 const sockets = new Set();
 let server = null, port = 0;
 async function up() {
@@ -55,8 +61,8 @@ async function up() {
         buf = buf.subarray(c[1]);
         const [name, ...args] = c[0];
         const word = name.toUpperCase();
-        if (word === "QUIT") { s.end("+OK\r\n"); continue; }
-        s.write(COMMANDS[word] ? COMMANDS[word](args) : "+OK\r\n");
+        const run = () => { if (word === "QUIT") s.end("+OK\r\n"); else s.write(COMMANDS[word] ? COMMANDS[word](args) : "+OK\r\n"); };
+        if (stalled) waiting.push(run); else run();
       }
     });
   });
@@ -71,7 +77,8 @@ async function down() {
 
 await up();
 process.env.REDIS_URL = `redis://127.0.0.1:${port}`;
-const { spend, connectionState, closeSharedRedis } = await import("../src/shared-limit.js");
+process.env.REPLAY_CLAIM_OP_MS = "1000"; // no limit of another store reaches the ones read below
+const { spend, peek, refund, connectionState, closeSharedRedis } = await import("../src/shared-limit.js");
 const { cacheGet, cacheSet, cacheEnabled } = await import("../src/cache.js");
 const { makeBatchStores } = await import("../src/batch-settlement.js");
 
@@ -123,6 +130,46 @@ ok(await heldAnswers() === "read" && (await held.list()).length === 0, "CONTROL:
   await sleep(2_500); // longer than any reconnect delay of a client left behind
   ok(sockets.size === 2, `one connection for the counter and one for the cache, none left behind (${sockets.size})`);
   Date.now = now;
+}
+
+// ---- a server that keeps its sockets open and stops answering ---------------
+{
+  ok(await until(counted, 10_000), "CONTROL: the counter counts before the server stalls");
+  const { createCredits } = await import("../src/credits.js");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const session = { id: "cs_stall", mode: "payment", payment_status: "paid", payment_intent: "pi_stall", customer: "cus_stall", customer_details: { email: "stall@buyer.example", address: { country: "US" } }, metadata: { credits_pack: "credits-20" } };
+  const stripe = {
+    checkout: { sessions: { retrieve: async () => session } },
+    paymentIntents: { retrieve: async () => ({ id: "pi_stall", latest_charge: { amount: 2000, amount_refunded: 0, payment_method_details: { card: { fingerprint: "fp_stall" } } } }) },
+    customers: { listTaxIds: async () => ({ data: [] }) },
+    refunds: { create: async () => ({ id: "re_stall", status: "succeeded" }) },
+  };
+  const credits = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: mkdtempSync(join(tmpdir(), "a402-stall-")), log: () => {} });
+
+  stalled = true;
+  const t0 = performance.now();
+  const spent = await within(spend("stall", "k", 1, HOUR), 6_000);
+  ok(spent !== "late" && spent.limited === true && spent.degraded === true, `a spend the server never answers is refused, not held (${spent === "late" ? "late" : JSON.stringify(spent)}, ${Math.round(performance.now() - t0)} ms)`);
+  const seen = await within(peek("stall", "k", 1, HOUR), 6_000);
+  ok(seen !== "late" && seen.degraded === true, "a peek is answered the same way");
+  ok(await within(refund("restart", "k", HOUR).then(() => "done"), 6_000) === "done", "a refund ends");
+  // The voucher store and a credits purchase wait for the store: neither
+  // decides without it, whatever the counters' own limit is.
+  let settled = 0;
+  const waits = [heldAnswers(), credits.claim("cs_stall")].map((p) => p.finally(() => { settled++; }));
+  await sleep(4_000);
+  ok(settled === 0, `the voucher store and a credits purchase wait out a pause (${settled} answered during it)`);
+  resume();
+  const [voucher, claimed] = await within(Promise.all(waits), 6_000);
+  ok(voucher === "read" && claimed?.status === "minted", `and both finish once it answers (${voucher}, ${claimed?.status})`);
+  ok(![...data.keys()].some((k) => k.includes("credits-buyer")), "the purchase's lock is released");
+  await sleep(300);
+  const after = await spend("stall", "k", 1, HOUR);
+  ok(after.limited === false && after.count === 1, `a unit taken after its caller was refused is given back (${JSON.stringify(after)})`);
+  const key = [...data.keys()].find((k) => k.includes("stall:k"));
+  ok(Boolean(key) && expiring.has(key), "and its key still expires");
 }
 
 // ---- closing while the server is away ---------------------------------------
