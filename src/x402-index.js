@@ -11030,7 +11030,9 @@ function* computeAliasOriginsBaseSteps(entries) {
     const primaryHome = canonicalHostOf(primary.v?.manifest?.homepage);
     if (primaryHome && primaryHome !== homeHost) continue; // primary not self-canonical
     const mine = slugSet(v);
-    if (!mine.size) continue;
+    // An old host with no tools left has nothing to compare: its own recorded
+    // redirect to that home folds it, a homepage field alone does not.
+    if (!mine.size && canonicalHostOf(v?.redirectedTo) !== homeHost) continue;
     const theirs = slugSet(primary.v);
     let subset = true;
     for (const s of mine) if (!theirs.has(s)) { subset = false; break; }
@@ -14117,7 +14119,7 @@ export function __ageRoutableStaleSinceForTest(ms) { if (routableStaleSince) rou
 // seller stored since reads after the next build) and, until the first build
 // ends, `ready: false`.
 const SELLER_LOOKUP_REBUILD_MS = Math.max(1000, Number(process.env.SELLER_LOOKUP_REBUILD_MS) || 60_000);
-let sellerLookupIdx = null; // { index, version, at }
+let sellerLookupIdx = null; // { index, folded, version, at }
 let sellerLookupBuild = null;
 /** Start a sliced rebuild of the seller lookup when one is due; the promise of the build in flight. */
 export function warmSellerLookup({ force = false } = {}) {
@@ -14126,8 +14128,13 @@ export function warmSellerLookup({ force = false } = {}) {
   const version = cacheVersion;
   if (!force && sellerLookupIdx && (sellerLookupIdx.version === version || Date.now() - sellerLookupIdx.at < SELLER_LOOKUP_REBUILD_MS)) return Promise.resolve(sellerLookupIdx);
   const pairs = [...cache.entries()];
-  sellerLookupBuild = runSlicedAsync(sellerLookupBuildSteps(pairs, { skip: (origin, v) => isSelfSeller(origin, { redirectedTo: v?.redirectedTo }) }))
-    .then((index) => { sellerLookupIdx = { index, version, at: Date.now() }; return sellerLookupIdx; })
+  sellerLookupBuild = runSlicedAsync((function* () {
+    // The origins the seller lists fold, read once per build (its walk is sliced too).
+    const folded = yield* computeAliasOriginsSteps(cache);
+    const index = yield* sellerLookupBuildSteps(pairs, { skip: (origin, v) => isSelfSeller(origin, { redirectedTo: v?.redirectedTo }) });
+    return { index, folded };
+  })())
+    .then(({ index, folded }) => { sellerLookupIdx = { index, folded, version, at: Date.now() }; return sellerLookupIdx; })
     .catch((e) => { console.warn(`[x402-index] seller lookup build failed: ${String(e?.message || e).slice(0, 120)}`); return sellerLookupIdx; })
     .finally(() => { sellerLookupBuild = null; });
   return sellerLookupBuild;
@@ -14151,7 +14158,12 @@ export function sellerLookupBlock(query, { baseUrl = "", miss = true } = {}) {
   const found = sellerLookupSlot(sellerLookupIdx.index, shape);
   // A seller removed or dropped since the build is not named (at most
   // ORIGINS_PER_KEY reads): the lookup never shows one ?seller= no longer does.
-  const held = found ? found.origins.filter((o) => cache.has(o) && !isRemovedOrigin(o)) : [];
+  const listed = found ? found.origins.filter((o) => cache.has(o) && !isRemovedOrigin(o)) : [];
+  // A folded origin (an old host that moved) is left out beside a current
+  // seller, as every seller list leaves it out, and still answers a query that
+  // only it matches.
+  const current = listed.filter((o) => !sellerLookupIdx.folded.has(o));
+  const held = current.length ? current : listed;
   const slot = held.length ? { origins: held, count: Math.max(held.length, found.count - (found.origins.length - held.length)) } : null;
   // A host or address that names no indexed seller (a token contract, a mint,
   // a site) is answered as any other query: no block, so a miss is recorded

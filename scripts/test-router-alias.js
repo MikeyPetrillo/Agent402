@@ -9,7 +9,8 @@
 //
 // Offline, no server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { computeAliasOrigins, routeQuery, allIndexedTools, recordSuccession, _cacheForTests, _resetFlatCacheForTest, _resetIndexRowsForTest } from "../src/x402-index.js";
+import { findRelatedSellers } from "../src/find.js";
+import { indexSnapshot, routableSellerSummaries, __resetRoutableSummaryMemoForTest, warmSellerLookup, sellerLookupBlock, sellerEntry, computeAliasOrigins, routeQuery, allIndexedTools, recordSuccession, _cacheForTests, _resetFlatCacheForTest, _resetIndexRowsForTest } from "../src/x402-index.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 const ok = (c, m) => { if (!c) fail(m); };
@@ -104,6 +105,51 @@ seed("https://rival.example", "https://rival.example", ["url-to-markdown-fast"])
   for (const x of r.results) perSeller[x.seller] = (perSeller[x.seller] || 0) + 1;
   ok(!perSeller["https://old-host.example"], "alias takes zero shortlist slots");
   ok(perSeller["https://rival.example"] >= 1, "rival gets a slot instead of the operator's duplicate");
+}
+
+// ---- 7a. an old host that moved and has no tools left ----
+// The old host answers a permanent redirect to the new home, which is listed
+// with the tools; the old host's own entry holds none. Only the old host's own
+// recorded redirect folds it.
+{
+  const OLD = "https://zantoro.old-platform.example", HOME = "https://api.zantoro.example";
+  const listedHosts = () => { __resetRoutableSummaryMemoForTest(); return routableSellerSummaries().map((s) => s.origin); };
+  const indexed = () => indexSnapshot(ctx).sellers.map((s) => s.origin);
+  const related = () => { __resetRoutableSummaryMemoForTest(); return findRelatedSellers("zantoro", routableSellerSummaries()).map((s) => s.origin); };
+  const lookup = async (q) => { await warmSellerLookup({ force: true }); return sellerLookupBlock(q, { baseUrl: "https://b.example" })?.matches.map((m) => m.origin) ?? null; };
+  const entry = (over) => ({ manifest: { name: "seller" }, tools: [], fetchedAt: Date.now(), error: null, history: [1, 1, 1], ...over });
+  const start = (over) => { cache.clear(); seed(HOME, HOME, ["invoice-parse"]); cache.set(OLD, entry(over)); };
+
+  start({});
+  ok(!computeAliasOrigins(cache).has(OLD) && indexed().includes(OLD) && listedHosts().includes(OLD) && related().length === 2, "control: with no redirect, a host with no tools stays listed");
+  ok((await lookup("zantoro"))?.length === 2, "control: and the name lookup names both");
+  start({ redirectedTo: HOME });
+  ok(computeAliasOrigins(cache).has(OLD) && !computeAliasOrigins(cache).has(HOME), "an old host with no tools that redirects to its listed home is folded, and the home is not");
+  ok(!indexed().includes(OLD) && indexed().includes(HOME), "/api/index lists the home alone");
+  ok(!listedHosts().includes(OLD) && related().join() === HOME, "/api/find's relatedSellers name the home alone");
+  ok((await lookup("zantoro"))?.join() === HOME, "/api/find's seller block names the home alone");
+  ok((await lookup("zantoro.old-platform.example"))?.join() === OLD, "a query for the old host itself is still answered");
+  ok(sellerEntry(OLD)?.origin === OLD, "and its own record is still read");
+
+  // Nobody else's word folds a host.
+  start({ manifest: { name: "seller", homepage: HOME } });
+  ok(!computeAliasOrigins(cache).has(OLD), "a homepage field alone folds no host that has no tools");
+  start({});
+  cache.set(HOME, { ...cache.get(HOME), redirectedTo: OLD });
+  ok(!computeAliasOrigins(cache).has(OLD), "another host's redirect to it folds nothing of its own");
+  start({});
+  cache.set(HOME, { ...cache.get(HOME), manifest: { name: "seller", homepage: OLD } });
+  ok(!computeAliasOrigins(cache).has(OLD), "nor does another host's homepage field");
+  start({ redirectedTo: "https://unlisted.example" });
+  ok(!computeAliasOrigins(cache).has(OLD), "a redirect to a host we do not list folds nothing");
+  start({ redirectedTo: HOME });
+  cache.set(HOME, { ...cache.get(HOME), error: "HTTP 500" });
+  ok(!computeAliasOrigins(cache).has(OLD), "nor does a redirect to a home in error");
+  start({ redirectedTo: HOME });
+  cache.set(HOME, { ...cache.get(HOME), redirectedTo: OLD });
+  ok(!computeAliasOrigins(cache).has(OLD) && !computeAliasOrigins(cache).has(HOME), "two hosts that redirect to each other both stay");
+  cache.clear();
+  __resetRoutableSummaryMemoForTest();
 }
 
 // ---- 7b. a permanent redirect folds by address, whatever the tools are called ----
