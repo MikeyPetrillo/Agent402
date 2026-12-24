@@ -57,12 +57,13 @@ export function createCutRuns({ max = CUT_RUNS_MAX, windowMs = CUT_RUN_WINDOW_MS
     /** A run settled after its work. */
     paid: (key, price) => add(PAID, key, price),
     /** Should a run priced `price` settle first? `atRisk`: what the account's
-     *  runs still going on payments about to end come to. `alone`: those runs
+     *  runs still going on payments about to end come to (or a promise of it,
+     *  read beside the account's sums). `alone`: those runs
      *  count with no cut run yet (a wallet that has never paid here). */
     async due(key, price, atRisk = 0, { alone = true } = {}) {
-      if (alone && atRisk >= max * price) return true;
-      const sum = await owing(key);
-      return sum > 0 && sum + atRisk >= max * price;
+      const [going, sum] = await Promise.all([atRisk, owing(key)]);
+      if (alone && going >= max * price) return true;
+      return sum > 0 && sum + going >= max * price;
     },
   };
 }
