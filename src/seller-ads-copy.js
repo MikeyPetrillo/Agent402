@@ -250,7 +250,9 @@ function vatWaitsEmail(ad, baseUrl) {
   ] };
 }
 /** Why a refund cannot be approved after a dispute closed, and what a person does then. */
-export const bankUnreadSaid = (r) => (r.mayReturn
+export const bankUnreadSaid = (r) => (r.askAgain != null
+  ? `You recorded that ${(r.askAgain / 100).toFixed(2)} went back on this payment, and it now shows a refund that does not match. Nothing can be approved until you read the payment in the card processor's dashboard again and record all that went back.`
+  : r.mayReturn
   ? "A dispute on this payment closed as prevented, and the payment shows no refund or withdrawal, so it is not known whether the buyer already has the money. Nothing can be approved until you read the payment in the card processor's dashboard and record what went back."
   : "A dispute on this payment closed, and what the bank returned could not be read. Open the payment in the card processor's dashboard, and refund the rest there or record what went back.");
 /** What became of an owed refund, as our mail says it after its amount. */

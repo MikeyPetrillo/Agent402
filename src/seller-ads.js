@@ -152,14 +152,24 @@ function takeBank(a, r, t) {
   }
 }
 /** What the bank returned of it is known now. */
-const readBank = (r) => { delete r.bankUnread; delete r.mayReturn; };
+const readBank = (r) => { delete r.bankUnread; delete r.mayReturn; delete r.askAgain; };
 /** A dispute first lost and then won, or a refund of it that failed: what the bank had returned is owed again. */
 function undoBank(a, r, part, t) {
-  r.bank = r.bank.filter((x) => x !== part);
+  const was = r.bank;
+  r.bank = was.filter((x) => x !== part);
+  if (r.recorded && part.byPerson) r.recorded.cents -= part.cents;
   if (!part.on) return;
-  if (r.byBank) { Object.assign(r, { state: "approval", from: iso(t), doneAt: null }); delete r.byBank; }
+  // The last part taken off is the one that covered what was left (its amount is still the row's); an earlier one is owed by itself.
+  if (r.byBank) { if (r.bank.some((x) => x.on && was.indexOf(x) > was.indexOf(part))) r.cents = part.cents; Object.assign(r, { state: "approval", from: iso(t), doneAt: null }); delete r.byBank; }
   else if (r.state === "approval" && !r.send) Object.assign(r, { cents: r.cents + part.cents, from: iso(t) });
   else owes(a, t, { key: `e${a.refunds.length + 1}`, pi: r.pi, cents: part.cents, why: r.why, ...(r.currency ? { currency: r.currency } : {}) }, r.method);
+}
+/** The part of what a person recorded (`recorded`) that no refund of the payment is matched to. */
+const unmatchedPart = (r) => (r.recorded ? (r.bank || []).find((b) => b.byPerson && b.dispute === r.recorded.dispute && !b.refunds) : null);
+/** Take a person's record off a refund again. */
+function unrecord(a, r, t) {
+  for (const part of (r.bank || []).filter((b) => b.byPerson && b.dispute === r.recorded.dispute).reverse()) undoBank(a, r, part, t);
+  delete r.recorded;
 }
 /** Every refund owed or on its way, with its ad: the first due first, then the longest owed; what waits for a bank last. */
 const owedList = (ads) => Object.values(ads).flatMap((ad) => unsettled(ad).map((row) => ({ ad, row }))).sort((x, y) => Number(Boolean(x.row.disputedAt)) - Number(Boolean(y.row.disputedAt)) || (ms(refundSendBy(x.row)) || Infinity) - (ms(refundSendBy(y.row)) || Infinity) || ms(x.row.at) - ms(y.row.at) || 0);
@@ -587,8 +597,31 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   // from the amount an event carries: events come late and out of order, and a refund can fail after it was made.
   const GONE = new Set(["failed", "canceled"]);
   const refundsAt = async (pi) => { if (!pi) throw new Error("the session named no payment"); return (await stripe().refunds.list({ payment_intent: pi, limit: 100 }))?.data || []; };
-  const byHandOf = (r, list) => list.filter((x) => x?.id && !x.metadata?.seller_ad_refund && !GONE.has(x.status) && !(r.failedIds || []).includes(x.id) && !(r.bank || []).some((b) => b.refunds?.includes(x.id)));
+  // Not one that a dispute's part already counts, of this refund or (`a`) of another the ad owes on the payment.
+  const byHandOf = (r, list, a = null) => list.filter((x) => x?.id && !x.metadata?.seller_ad_refund && !GONE.has(x.status) && !(r.failedIds || []).includes(x.id) && ![r, ...(a ? rowsAt(a, r.pi) : [])].some((y) => (y.bank || []).some((b) => b.refunds?.includes(x.id))));
   const centsOf = (list) => list.reduce((n, x) => n + (Number(x?.amount) || 0), 0);
+  /**
+   * A person recorded what a closed dispute returned (refundReturned), and the payment shows a refund the record did
+   * not know. One of exactly the recorded amount is the one recorded, and is kept with it. One of exactly what is left
+   * is the rest, made by hand. Any other says that the record may be wrong: it is taken back and the person is asked
+   * again. True while such a refund stands and nothing may be read from it yet.
+   */
+  function matchRecord(a, r, list, t) {
+    if (!r.recorded) return false;
+    const fresh = byHandOf(r, list, a).filter((x) => !r.handIds?.includes(x.id)), part = unmatchedPart(r);
+    if (!fresh.length || (!part && r.recorded.cents > 0)) return false;
+    const same = part && (fresh.find((x) => x.amount === part.cents) || (centsOf(fresh) === part.cents ? fresh : null));
+    if (same) { part.refunds = [same].flat().map((x) => x.id); return false; }
+    if (!r.byBank && r.state === "approval" && centsOf(fresh) === r.cents) return false;
+    if (!r.byBank && r.state !== "approval") return true;
+    if (r.send && t - ms(r.send.last) < SEND_QUIET_MS) return true; // our own send may still show
+    delete r.send;
+    const { dispute, cents, mayReturn } = r.recorded;
+    unrecord(a, r, t);
+    Object.assign(r, { bankUnread: dispute, mayReturn: mayReturn || { cents: null }, askAgain: cents, bankRead: (r.bankRead || []).filter((d) => d !== dispute) });
+    log(`[seller-ads] ${a.id}: a refund of its payment does not match what was recorded for refund ${r.key}; a person reads it again`);
+    return false;
+  }
   /**
    * Settle one owed refund from that list: ours (by its metadata), or those made by hand in the dashboard once
    * they cover it. It is done only when they have succeeded, pending while they have not, and waits for an approval
@@ -601,11 +634,12 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (r.send && list.some((x) => GONE.has(x?.status) && x.metadata?.seller_ad_send === r.send.key)) delete r.send; // that send is over: the next is a new one
     for (const part of [...(r.bank || [])]) if (part.refunds?.some((id) => list.some((x) => x?.id === id && GONE.has(x.status)))) undoBank(a, r, part, t);
     if (failed.length) r.failedIds = [...new Set([...(r.failedIds || []), ...failed])].slice(-50);
+    const odd = matchRecord(a, r, list, t);
     const ours = list.find((x) => x?.metadata?.seller_ad_refund === tag && !GONE.has(x.status) && !(r.failedIds || []).includes(x.id));
     // A dispute closed as prevented whose money was not to be seen then: a refund of exactly the disputed amount is what went back.
-    const back = r.mayReturn && r.state !== "done" ? byHandOf(r, list).find((x) => x.amount === r.mayReturn.cents) : null;
+    const back = r.mayReturn && r.state !== "done" ? byHandOf(r, list, a).find((x) => x.amount === r.mayReturn.cents) : null;
     if (back) { (r.bank ||= []).push({ dispute: r.bankUnread, cents: Math.min(back.amount, r.cents), refunds: [back.id] }); readBank(r); takeBank(a, r, t); }
-    const hand = byHandOf(r, list), fell = [r.refundId, ...(r.handIds || [])].some((x) => x && (r.failedIds || []).includes(x));
+    const hand = byHandOf(r, list, a).filter((x) => !odd || r.handIds?.includes(x.id)), fell = [r.refundId, ...(r.handIds || [])].some((x) => x && (r.failedIds || []).includes(x));
     // The bank's part not known: a person read the payment and refunded the rest. After a prevented dispute a refund can be the bank's own, so only one of the whole amount says that.
     const covers = (l) => (r.bankUnread && !r.mayReturn ? l.length > 0 : centsOf(l) >= r.cents);
     if (ours || covers(hand)) {
@@ -686,7 +720,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         // Nor is anything sent while the list shows one of ours that stands.
         if (!p || !list || p.refunded > centsOf(list) || made.some((x) => !GONE.has(x.status))) { say("unread"); continue; }
         if (!p.coin && r.method === "usdc") { say("not_usdc"); continue; }
-        if (byHandOf(r, list).length) { say("partly_refunded"); continue; } // finished in the dashboard, by the person who began it there
+        if (byHandOf(r, list, ad).length) { say("partly_refunded"); continue; } // finished in the dashboard, by the person who began it there
         if (p.coin?.screen === "listed") {
           // Two approvals at once: the one that moves the refund records it.
           let mine = false, found = null;
@@ -747,26 +781,38 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     } finally { if (live) approving.delete(id); }
     return { live, refunds: out };
   }
+  /** Write what a person says went back of a refund (`cents`): the refunds the payment shows (`list`) each with its id, and what is beyond them. */
+  function record(a, r, list, cents, t) {
+    const dispute = r.bankUnread, mayReturn = r.mayReturn;
+    readBank(r);
+    const shown = byHandOf(r, list, a), rest = cents - centsOf(shown);
+    if (rest < 0) throw err(409, `the payment shows ${(centsOf(shown) / 100).toFixed(2)} already refunded, so no less than that went back; nothing was recorded`);
+    r.bankRead = [...(r.bankRead || []).filter((d) => d !== dispute), dispute].slice(-10); r.from = iso(t);
+    r.recorded = { dispute, cents, at: iso(t), ...(mayReturn ? { mayReturn } : {}) };
+    r.bank = [...(r.bank || []), ...shown.map((x) => ({ dispute, cents: x.amount, refunds: [x.id], byPerson: true })), ...(rest ? [{ dispute, cents: rest, byPerson: true }] : [])];
+    takeBank(a, r, t);
+  }
   /**
    * A person read the payment and says what a closed dispute already returned of a refund we owe (`cents`, 0 for
-   * nothing). That comes off it, and the rest waits for an approval as any refund does. Sends nothing.
+   * nothing). That comes off it, and the rest waits for an approval as any refund does. The payment's refunds are
+   * read first, and their ids kept with the record, so none counts twice; unread, nothing is recorded. Sends nothing.
    */
   async function refundReturned(id, { key = null, cents } = {}) {
     if (!Number.isSafeInteger(cents) || cents < 0) throw err(400, "say what the bank returned: an amount in whole cents, 0 for nothing");
-    const row = await update((ads) => {
-      const a = need(ads, id), t = now(), open = unsettled(a).filter((r) => r.bankUnread && !r.disputedAt && (key === null || r.key === key));
+    await refresh();
+    const pick = (a) => {
+      const open = unsettled(a).filter((r) => r.bankUnread && !r.disputedAt && (key === null || r.key === key));
       if (!open.length) throw err(409, "no refund of that ad waits to hear what a bank returned");
       if (open.length > 1) throw err(409, `more than one does; name it with "key": ${open.map((r) => r.key).join(", ")}`);
-      const r = open[0], dispute = r.bankUnread;
-      readBank(r); r.bankRead = [...(r.bankRead || []), dispute].slice(-10); r.from = iso(t);
-      if (cents > 0) { (r.bank ||= []).push({ dispute, cents: Math.min(cents, r.cents), byPerson: true }); takeBank(a, r, t); }
-      return structuredClone(r);
-    });
-    // A refund made by hand meanwhile settles it now; unread, the next look at the payment does.
-    const { rows } = await reconcile(row.pi).catch(() => ({ rows: new Map() }));
-    const r = rows.get(`${id}:${row.key}`) || row;
+      return open[0];
+    };
+    const first = pick(need(cache.ads, id));
+    const { list, rows } = await reconcile(first.pi).catch(() => { throw err(503, "the payment's refunds could not be read, so nothing was recorded; try again"); });
+    const seen = rows.get(`${id}:${first.key}`) || first;
+    if (!seen.bankUnread || !unsettled({ refunds: [seen] }).length) throw err(409, `the payment itself says what went back; ${seen.state === "done" ? "nothing" : (seen.cents / 100).toFixed(2)} is still owed`);
+    const r = await update((ads) => { const a = need(ads, id), x = pick(a); record(a, x, list, Math.min(cents, x.cents), now()); return structuredClone(x); });
     log(`[seller-ads] ${id}: a person read what the bank returned of refund ${r.key}; ${r.state === "done" ? "nothing is left to send" : "the rest waits for an approval"}`);
-    return { key: r.key, state: r.state, returnedUsd: Math.min(cents, row.cents + bankOf(row)) / 100, owedUsd: r.state === "done" ? 0 : r.cents / 100 };
+    return { key: r.key, state: r.state, returnedUsd: r.recorded.cents / 100, owedUsd: r.state === "done" ? 0 : r.cents / 100 };
   }
   // ---- The owner's click (src/seller-ad-refund-click.js) -------------------------
   /** The refund a code was given for, or null for none, or more than one. `stands`: all its mail said of it is still true, and it waits for an approval. */
@@ -978,8 +1024,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         const t = now(), dispute = disputeId || "unnamed", counted = rows.some((r) => (r.bank || []).some((b) => b.dispute === dispute));
         let left = back ?? 0;
         for (const r of rows) {
-          const part = (r.bank || []).find((b) => b.dispute === dispute);
-          if (part && back === 0) { undoBank(a, r, part, t); moved = true; }
+          if (back === 0) for (const part of (r.bank || []).filter((b) => b.dispute === dispute).reverse()) { undoBank(a, r, part, t); moved = true; }
+          if (back === 0 && r.recorded) { delete r.recorded; moved = true; }
           if (r.state !== "approval" && r.state !== "pending") continue;
           if (r.disputedAt) { delete r.disputedAt; r.from = iso(t); moved = true; } // the time we name for sending it starts again
           // Not known, and not already answered by a person (refundReturned).
@@ -987,7 +1033,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           if (r.bankUnread === dispute) { readBank(r); moved = true; }
           const cents = Math.min(left, r.cents);
           if (counted || !(cents > 0)) continue;
-          left -= cents; moved = true;
+          left -= cents; moved = true; delete r.recorded;
           (r.bank ||= []).push({ dispute, cents, ...(refunds?.length ? { refunds } : {}) });
           takeBank(a, r, t);
         }
