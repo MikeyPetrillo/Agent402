@@ -714,9 +714,14 @@ export function createTollbooth(config = {}) {
 /** Minimal reverse proxy: forward to `upstream` with the host PINNED (no SSRF via
  *  the request target), client trust/forwarding headers stripped, and the
  *  response STREAMED (no unbounded buffering). */
+/** Express handler that forwards a request to `upstream`. When the upstream's
+ *  answer ends early, the client gets a 502 if nothing was sent yet (or a
+ *  payment layer still holds the answer: nothing is settled), and a closed
+ *  connection if part of it was: never a clean end to a partial answer. */
 export function createProxy(upstream, { maxBody = 10 * 1024 * 1024 } = {}) {
   const base = new URL(upstream);
   return async (req, res) => {
+    const copied = []; // the upstream's headers set on our answer
     try {
       // Take ONLY the path+query from the (possibly hostile) target; the
       // authority is always the operator's upstream, protocol-relative or
@@ -737,9 +742,23 @@ export function createProxy(upstream, { maxBody = 10 * 1024 * 1024 } = {}) {
         // fetch already decoded the body; drop hop-by-hop / length/encoding headers.
         if (["content-encoding", "content-length", "transfer-encoding", "connection"].includes(lk)) return;
         res.setHeader(key, val);
+        copied.push(key);
       });
-      if (up.body) Readable.fromWeb(up.body).pipe(res);
-      else res.end();
+      if (!up.body) return void res.end();
+      const answer = Readable.fromWeb(up.body);
+      let wrote = false;
+      answer.once("data", () => { wrote = true; });
+      answer.on("error", (e) => {
+        if (res.headersSent) return void res.destroy();
+        for (const key of copied) res.removeHeader(key);
+        res.status(502);
+        // Part of the answer is already held by the payment layer around this handler: end it as it is.
+        if (wrote) res.end();
+        else res.json({ error: `tollbooth proxy failed: ${e.message}` });
+      });
+      // A client that left part way through ends the read of the upstream (an answer a payment layer holds is read on, as ever).
+      res.once("close", () => { if (res.headersSent && !res.writableFinished) answer.destroy(); });
+      answer.pipe(res);
     } catch (e) {
       if (!res.headersSent) res.status(502).json({ error: `tollbooth proxy failed: ${e.message}` });
       else res.end();

@@ -517,6 +517,9 @@ ok(html.includes("initProbes") && html.includes("navigator.clipboard"), "probes 
   const blocks = [...readme.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => b.includes("paymentMiddleware("));
   ok(blocks.length >= 1, "README: an x402 middleware example exists");
   ok(blocks.every((b) => !/"(GET|HEAD) \/\*"/.test(b)), "README: the x402 example does not price GET alone");
+  // A stock client's User-Agent is no crawler's, and proof-of-work opens the gate unpaid: the dry run turns on a payment only so.
+  const dry = blocks.filter((b) => b.includes("x402.org/facilitator"));
+  ok(dry.length >= 1 && dry.every((b) => /createTollbooth\(\{[^}]*mode: "all"[^}]*pow: false/.test(b)), "README: the middleware dry run charges every client and takes a payment only");
   ok(/^## Upgrading from 0\.10\.8 or earlier$/m.test(readme) && /gets the\s+gate's 402/.test(readme), "README: the upgrade note names the 402 on an unpriced method");
 }
 

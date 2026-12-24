@@ -167,6 +167,13 @@ list (`base` default); other assets and rails use the library API below.
 `TOLLBOOTH_PAYTO` alone still only *advertises* a quote (nothing can verify or
 settle it, every paid request is refused) and now says so loudly at boot.
 
+In your own Express app the same proxy is `createProxy(upstream)`, mounted after
+the gate. When your site cannot be reached, or its answer ends early while the
+gate holds it for a payment, the client gets a 502 and the payment (x402, MPP evm
+or a native Tempo credential) is not settled.
+An answer that ends early after part of it was sent closes the connection, so
+the client sees that it is incomplete.
+
 ## Run on the edge (Cloudflare Workers, Next.js, Deno, Bun)
 
 The same gate is also built on the Web Crypto + Fetch APIs (`edge.js`), so it runs
@@ -248,7 +255,10 @@ const x402 = paymentMiddleware(
   server,
 );
 
-app.use(createTollbooth({ payTo: "0xYourWallet", x402 }));
+// For the dry run every client is charged and only a payment opens the gate, so
+// your own test client is asked to pay. For real traffic drop `mode` and `pow`:
+// AI crawlers are charged, people browse free, and proof-of-work stays on offer.
+app.use(createTollbooth({ mode: "all", pow: false, payTo: "0xYourWallet", x402 }));
 ```
 
 What you get on every charged request:
@@ -268,7 +278,8 @@ What you get on every charged request:
   codec is dependency-free (no mppx on the server side) and byte-compatible
   with the reference client - proven in the parent repo's CI by a real mppx
   purchase through this package.
-- **Proof-of-work first**, unchanged: a walletless agent always has a free path.
+- **Proof-of-work first**, unchanged: a walletless agent always has a free path
+  (unless you set `pow: false`, as the dry run above does).
 - **Only a taken payment opens the gate.** The middleware calls `next()` for a
   request it does not price (a method or path outside its routes, OPTIONS on a
   wildcard). A charged request passes only when it carries a payment and the
