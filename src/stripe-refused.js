@@ -16,7 +16,19 @@ export const refusedByStripe = (e) => [400, 402, 404].includes(e?.statusCode) &&
  *  `readAt`) an hour or more after the last try, so one it made is in them. */
 export const tooSoonToRepeat = (tried, readAt) => Boolean(tried) && readAt - Number(tried.first) >= 23 * HOUR_MS && readAt - Number(tried.last) < HOUR_MS;
 
+/** Every refund on a payment, page after page. Throws when Stripe cannot be read whole. */
+export async function refundsOf(stripe, pi) {
+  let rows = [];
+  for (let i = 0; i < 50; i++) {
+    const page = await stripe.refunds.list({ payment_intent: pi, limit: 100, ...(rows.length ? { starting_after: rows.at(-1)?.id } : {}) });
+    if (!Array.isArray(page?.data)) break;
+    rows = rows.concat(page.data);
+    if (page.has_more !== true) return rows;
+    if (!page.data.length) break;
+  }
+  throw new Error("a payment's refunds could not be read whole");
+}
 /** The refunds that stand on a payment (neither failed nor canceled). Throws when Stripe cannot be read. */
 export async function liveRefundsOf(stripe, pi) {
-  return ((await stripe.refunds.list({ payment_intent: pi, limit: 100 }))?.data || []).filter((x) => x?.id && !GONE.has(x.status));
+  return (await refundsOf(stripe, pi)).filter((x) => x?.id && !GONE.has(x.status));
 }

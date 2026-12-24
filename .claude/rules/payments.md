@@ -307,12 +307,18 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   records it `paid-other` or `return-to-balance` (the disabled key's balance again, so the unclaimed-property
   path takes it). Only a refusal by Stripe (`refusedByStripe`, `src/stripe-refused.js`: a 400, 402 or 404) or a refund that
   failed sets it. After any other error the outcome is not known: a card monitor keeps its subscription and an `error` row in
-  the book (payment, invoice, amount, first and last try), a credits part stays pending with `send` and is
+  the book (invoice, and per payment the amount, key, first and last try), a credits part stays pending with `send` and is
   on the owed list at once, and a later pass reads the
   payment and repeats the same request under the same key; 23 hours after the first try, only an hour or more after the last
   one (`tooSoonToRepeat`). The list says what refunds Stripe has on each card payment (`stripe`, `payments`, `next`), read at
   the request and changing nothing. A settle reads them too: one of ours closes the part (`already_refunded`), and unread
   answers 503. A live pass writes a listed row done when Stripe holds our refund for it, and sends nothing for that row. The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
+  What a card monitor's invoice was paid with is read by `readInvoicePayments` (`src/stripe-invoice-payments.js`): an invoice
+  returns its payments only when asked (`expand`, or `/v1/invoice_payments` page by page) and can have several, so they must add
+  up to `amount_paid` or the answer is "not known yet". Never read `invoice.payment_intent`, `invoice.charge` or a charge's
+  `invoice` (gone since 2025-03-31), and never read a missing payment as nothing paid. A monitor's row is done only with a
+  succeeded refund or a `proof` that nothing was owed; `waiting` beside the list names each one tried and not settled. A dispute
+  or refund event names only its payment: the webhook looks its invoice up (`invoicesOfPayment`) when the records do not know it.
   Stores without a state database: the stored switch in `WIND_DOWN_FILE` and the run's book in
   `WIND_DOWN_BOOK_FILE` (defaults `/data/wind-down.json` and `/data/wind-down-book.json` when a /data
   volume exists, else none: the operator switch then answers 503 and `SERVICE_WIND_DOWN` is the switch).

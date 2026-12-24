@@ -6907,7 +6907,7 @@ app.get("/__operator/wind-down.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "no-store");
   const list = req.query?.list === "needs-other-method";
-  try { res.json({ ...windDownState(), plan: await windDownRun().plan(), ...(list ? { needsOtherMethod: await windDownRun().needsOtherMethod() } : {}) }); }
+  try { res.json({ ...windDownState(), plan: await windDownRun().plan(), ...(list ? { needsOtherMethod: await windDownRun().needsOtherMethod(), waiting: await windDownRun().waiting() } : {}) }); }
   catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 // {"on": true|false, "note": "..."}: the stored switch (SERVICE_WIND_DOWN, when set, still wins).

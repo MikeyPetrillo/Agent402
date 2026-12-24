@@ -26,10 +26,19 @@
 //     pass, so every pass and replica computes the same amount for the same
 //     idempotency key; cleared when the switch is turned off or a new
 //     wind-down starts, so a later wind-down never reads an old start), is
-//     refunded on that invoice's payment (rounded down
-//     to the cent, never more than paid, one
-//     idempotency key per subscription and invoice, a refund already on the
-//     charge is found and not sent again), then the subscription is canceled.
+//     refunded (rounded down to the cent), then the subscription is canceled.
+//     What was paid is read from Stripe: the invoice's own amount_paid and
+//     every payment behind it, which must add up
+//     (src/stripe-invoice-payments.js). An answer that is missing, cut short
+//     or does not add up is "not known yet": the monitor keeps its
+//     subscription and an `error` row, and a later pass reads again.
+//   - A refund is split over the invoice's payments, one idempotency key per
+//     subscription, invoice and payment, each amount fixed in the book before
+//     it is sent. Refunds already on a payment lower what it has left, and
+//     those made since the wind-down's start count toward what is owed.
+//   - A card monitor is done when Stripe says every refund succeeded, or when
+//     nothing is owed and the row says why (`proof`). While Stripe holds a
+//     refund as pending the row stays open and is read again.
 //   - Wallet (MPP) monitors: the unused part of the period paid, measured
 //     from the same start, is booked as
 //     owed in the refund ledger, keyed on the period's own transaction (so a
@@ -45,17 +54,27 @@
 // Counts and totals only in anything a log or a workflow prints; key ids and
 // subscription ids only in the operator's needs-other-method view.
 import { SKIP_UPDATE } from "./json-document.js";
-import { refusedByStripe, tooSoonToRepeat, liveRefundsOf } from "./stripe-refused.js";
+import { refusedByStripe, tooSoonToRepeat, liveRefundsOf, refundsOf } from "./stripe-refused.js";
+import { readInvoicePayments, unread } from "./stripe-invoice-payments.js";
 
-const LIVE_REFUND = new Set(["succeeded", "pending", "requires_action"]);
+const GONE_REFUND = new Set(["failed", "canceled"]);
 const MANAGED_CARD = new Set(["active", "trialing", "past_due", "unpaid", "incomplete"]);
 const idOf = (x) => (typeof x === "string" ? x : x?.id || null);
-const invoicePaymentIntentOf = (inv) => {
-  const direct = inv?.payment_intent;
-  if (direct) return idOf(direct);
-  const p = inv?.payments?.data?.[0]?.payment?.payment_intent;
-  return p ? idOf(p) : null;
-};
+// The invoices that bill a period: any other (a change of plan, one made by
+// hand) does not say what the period cost.
+const PERIOD_REASONS = new Set(["subscription_create", "subscription_cycle"]);
+const word = (e) => String(e?.unread || (e?.statusCode ? `stripe_${e.statusCode}` : "stripe_unread")).slice(0, 60);
+// ---- a card monitor's row in the book: { state, invoiceId, cents, parts }.
+// A part is one payment's share: { pi, cents, key, state, refundId, first, last }.
+// Rows written before parts existed name one payment, or none.
+const oldKey = (b) => `winddown-sub-${b.subId}-${b.invoiceId}`;
+const partsOf = (b) => (Array.isArray(b?.parts) ? b.parts : b?.pi ? [{ pi: b.pi, cents: b.cents, key: oldKey(b), state: b.state, refundId: b.refundId || null, ...(b.first ? { first: b.first, last: b.last } : {}) }] : []);
+const STATE_ORDER = ["error", "pending", "needs-other-method"];
+const stateOf = (parts) => STATE_ORDER.find((x) => parts.some((p) => (p.state || "error") === x)) || "done";
+const centsIn = (b, state) => (Array.isArray(b.parts) ? b.parts.filter((p) => p.state === state).reduce((n, p) => n + p.cents, 0) : b.state === state ? Number(b.cents) || 0 : 0);
+// Nothing more to do for it: a done row names its refund, or the proof that
+// nothing was owed. Any other done row is read again.
+const settled = (b) => b?.state === "skipped" || b?.state === "needs-other-method" || (b?.state === "done" && Boolean(b.refundId || b.proof));
 // The billing period lives on the subscription item (older API versions put
 // it on the subscription itself).
 const periodOf = (sub) => {
@@ -89,74 +108,130 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       if (!rec || !MANAGED_CARD.has(rec.status)) continue;
       out.push({ subId, disputed: rec.disputed === true });
     }
-    for (const b of await book.all()) {
-      if (b.kind === "card" && b.state === "error" && !out.some((c) => c.subId === b.subId)) out.push({ subId: b.subId, disputed: subs._store.get(b.subId)?.disputed === true });
-    }
-    return out;
+    const rows = (await book.all()).filter((b) => b.kind === "card" && !b.earlier);
+    const listed = new Set(out.map((c) => c.subId));
+    for (const b of rows) if (!settled(b) && !listed.has(b.subId)) out.push({ subId: b.subId, disputed: subs._store.get(b.subId)?.disputed === true });
+    // Those never tried come first, then the longest waiting, so a monitor
+    // that cannot be settled yet never keeps a pass from the others.
+    const at = new Map(rows.map((b) => [b.subId, String(b.at || "")]));
+    return out.sort((a, b) => { const x = at.get(a.subId) || "", y = at.get(b.subId) || ""; return x < y ? -1 : x > y ? 1 : 0; });
   }
-  async function cardPlanOne(subId, startMs) {
-    const sub = await stripe.subscriptions.retrieve(subId, { expand: ["latest_invoice"] });
-    const inv = sub?.latest_invoice && typeof sub.latest_invoice === "object" ? sub.latest_invoice : (sub?.latest_invoice ? await stripe.invoices.retrieve(idOf(sub.latest_invoice)) : null);
+  // What is owed on one invoice: { parts } to refund, or { proof } that
+  // nothing is. Throws (`unread`) whenever Stripe's answers do not say.
+  async function cardOwed(subId, sub, startMs) {
     const period = periodOf(sub);
-    const paid = Math.max(0, Number(inv?.amount_paid) || 0);
-    const pi = invoicePaymentIntentOf(inv);
-    const t = Number.isFinite(startMs) ? startMs : now();
-    const fraction = period ? Math.min(1, Math.max(0, (period.end - t) / (period.end - period.start))) : 0;
-    const cents = pi && paid > 0 ? Math.min(paid, Math.floor(paid * fraction)) : 0;
-    return { sub, invoiceId: inv?.id || null, pi, cents, status: sub?.status || null };
-  }
-  const cardKey = (subId, invoiceId) => `winddown-sub-${subId}-${invoiceId}`;
-  // One invoice's refund: found on the payment, or sent. The try is written in
-  // the book first (`error`, with its payment, amount and times), so a pass
-  // that never learns the outcome leaves what the next one repeats. Null
-  // while the outcome is not known.
-  async function refundInvoice(subId, { pi, invoiceId, cents }, tried) {
-    const meta = { winddown_sub: subId, winddown_invoice: String(invoiceId || "") };
-    const readAt = now();
-    let r = null;
-    try {
-      const list = await stripe.refunds.list({ payment_intent: pi, limit: 100 });
-      const ours = (list?.data || []).filter((x) => x?.metadata?.winddown_sub === subId && x?.metadata?.winddown_invoice === meta.winddown_invoice);
-      r = ours.find((x) => LIVE_REFUND.has(x.status)) || ours[0] || null;
-    } catch { return null; }
-    if (!r) {
-      if (tooSoonToRepeat(tried, readAt)) return null;
-      const t = now();
-      await book.put(`card:${subId}`, { kind: "card", subId, state: "error", cents, refundId: null, pi, invoiceId, why: "not_confirmed", first: tried?.first ?? t, last: t, at: new Date(t).toISOString() });
-      try { r = await stripe.refunds.create({ payment_intent: pi, amount: cents, metadata: meta }, { idempotencyKey: cardKey(subId, invoiceId) }); }
-      catch (e) { return refusedByStripe(e) ? { state: "needs-other-method", refundId: null, why: String(e?.code || e?.raw?.code || "refused").slice(0, 60) } : null; }
-      if (!r?.id) return null;
+    if (!period) throw unread("no_period");
+    const fraction = Math.min(1, Math.max(0, (period.end - startMs) / (period.end - period.start)));
+    if (fraction === 0) return { parts: [], proof: "period_used" };
+    const invoiceId = idOf(sub.latest_invoice);
+    const { invoice, paid, open } = await readInvoicePayments(stripe, invoiceId);
+    if (!["open", "paid", "uncollectible", "void"].includes(invoice.status)) throw unread("invoice_not_final");
+    if (invoice.billing_reason && !PERIOD_REASONS.has(invoice.billing_reason)) throw unread("invoice_for_something_else");
+    // A payment still on its way is not "nothing paid".
+    if (invoice.status === "open") {
+      for (const o of open) {
+        const pi = idOf(o.payment?.payment_intent);
+        const st = pi ? (await stripe.paymentIntents.retrieve(pi))?.status : null;
+        if (!st || st === "processing" || st === "succeeded" || st === "requires_capture") throw unread("payment_on_its_way");
+      }
     }
-    return LIVE_REFUND.has(String(r.status || "")) ? { state: "done", refundId: r.id } : { state: "needs-other-method", refundId: r.id, why: `refund_${String(r.status || "failed")}` };
+    if (!paid.length) return { parts: [], proof: "nothing_paid" };
+    let owed = Math.floor(invoice.amount_paid * fraction);
+    if (owed === 0) return { parts: [], proof: "under_one_cent" };
+    const shares = [];
+    for (const p of paid) {
+      // Ours are found again when the part is settled.
+      const others = p.pi ? (await refundsOf(stripe, p.pi)).filter((x) => !GONE_REFUND.has(x?.status) && !oursOn(x, subId, invoiceId)) : [];
+      if (others.some((x) => x?.status !== "succeeded" || !Number.isSafeInteger(x.amount))) throw unread("earlier_refund_open");
+      const back = (xs) => xs.reduce((n, x) => n + x.amount, 0);
+      owed -= back(others.filter((x) => Number(x.created) * 1000 >= startMs));
+      shares.push({ pi: p.pi, left: Math.max(0, p.cents - back(others)) });
+    }
+    const parts = [];
+    for (const { pi, left } of shares) {
+      const cents = Math.min(left, owed);
+      if (!(cents > 0)) continue;
+      owed -= cents;
+      parts.push(pi ? { pi, cents, key: `winddown-sub-${subId}-${invoiceId}-${pi}` } : { pi: null, cents, state: "needs-other-method", why: "paid_outside_stripe" });
+    }
+    return parts.length ? { parts } : { parts, proof: "already_refunded" };
+  }
+  const oursOn = (x, subId, invoiceId) => x?.metadata?.winddown_sub === subId && x?.metadata?.winddown_invoice === String(invoiceId || "");
+  // One part's refund: found on its payment, or sent. `save` writes the try in
+  // the book first, so a pass that never learns the outcome leaves what the
+  // next one repeats: the same amount under the same key.
+  async function settlePart(subId, invoiceId, part, save) {
+    if (part.state === "done" || part.state === "needs-other-method") return part;
+    const readAt = now();
+    let all;
+    try { all = await refundsOf(stripe, part.pi); } catch (e) { return { ...part, state: "error", why: word(e) }; }
+    const ours = all.filter((x) => oursOn(x, subId, invoiceId));
+    let r = ours.find((x) => x.status === "succeeded") || ours.find((x) => !GONE_REFUND.has(x.status)) || ours[0] || null;
+    if (!r) {
+      if (part.refundId || tooSoonToRepeat(part.first ? part : null, readAt)) return { ...part, state: "error", why: "not_confirmed" };
+      // Someone refunded this payment since our first try: a person decides.
+      if (part.first && all.some((x) => !GONE_REFUND.has(x?.status) && Number(x.created) * 1000 >= part.first)) return { ...part, state: "needs-other-method", why: "refunded_by_hand" };
+      const t = now();
+      part = { ...part, state: "error", why: "not_confirmed", first: part.first ?? t, last: t };
+      await save(part);
+      try { r = await stripe.refunds.create({ payment_intent: part.pi, amount: part.cents, metadata: { winddown_sub: subId, winddown_invoice: String(invoiceId || "") } }, { idempotencyKey: part.key }); }
+      catch (e) { return refusedByStripe(e) ? { ...part, state: "needs-other-method", why: String(e?.code || e?.raw?.code || "refused").slice(0, 60) } : part; }
+      if (!r?.id) return part;
+    }
+    const { why: _why, ...rest } = part;
+    const got = { ...rest, refundId: r.id, cents: Number.isSafeInteger(r.amount) && r.amount > 0 ? r.amount : part.cents };
+    if (r.status === "succeeded") return { ...got, state: "done" };
+    return GONE_REFUND.has(r.status) ? { ...got, state: "needs-other-method", why: `refund_${r.status}` } : { ...got, state: "pending" };
+  }
+  const cardRow = (subId, invoiceId, parts, more = {}) => {
+    const why = parts.find((p) => p.why)?.why;
+    return { kind: "card", subId, state: stateOf(parts), invoiceId: invoiceId || null, cents: parts.reduce((n, p) => n + p.cents, 0), refundId: parts.find((p) => p.refundId)?.refundId || null, pi: parts[0]?.pi || null, parts, ...(why ? { why } : {}), at: new Date(now()).toISOString(), ...more };
+  };
+  // Every part of one invoice, one after the other. Resolves the row.
+  async function settleParts(subId, invoiceId, from) {
+    const parts = [...from];
+    for (let i = 0; i < parts.length; i++) {
+      parts[i] = await settlePart(subId, invoiceId, parts[i], (p) => book.put(`card:${subId}`, cardRow(subId, invoiceId, parts.map((x, j) => (j === i ? p : x)), { state: "error" })));
+    }
+    return cardRow(subId, invoiceId, parts);
   }
   async function cardRun(subId, { disputed }, startMs) {
-    const done = await book.get(`card:${subId}`);
-    if (done?.state === "done" || done?.state === "needs-other-method" || done?.state === "skipped") return done.state;
-    const tried = done?.state === "error" && done.pi ? done : null;
-    const p = await cardPlanOne(subId, startMs);
-    const finished = (x, r) => ({ kind: "card", subId, state: r.state, cents: x.cents, refundId: r.refundId || null, pi: x.pi, invoiceId: x.invoiceId, ...(r.why ? { why: r.why } : {}), at: new Date(now()).toISOString() });
-    // The subscription renewed since that try: the earlier invoice's refund is
-    // settled first, on a record of its own.
-    if (!disputed && tried && tried.invoiceId !== p.invoiceId) {
-      const r = await refundInvoice(subId, tried, tried);
-      if (!r) return "error";
-      await book.put(`card:${subId}:${tried.invoiceId}`, { ...finished(tried, r), earlier: true });
+    const id = `card:${subId}`, prior = await book.get(id);
+    if (settled(prior)) return prior.state;
+    const tried = partsOf(prior).length && prior.state !== "done" ? prior : null;
+    let row, sub;
+    try {
+      sub = await stripe.subscriptions.retrieve(subId);
+      if (!sub?.status) throw unread("subscription_shape");
+      const invoiceId = idOf(sub.latest_invoice);
+      if (disputed) row = cardRow(subId, invoiceId, [], { state: "skipped" });
+      else {
+        // The subscription renewed since that try: the earlier invoice's
+        // refund is settled first, on a record of its own.
+        if (tried && tried.invoiceId !== invoiceId) {
+          const r = await settleParts(subId, tried.invoiceId, partsOf(tried));
+          if (r.state === "error" || r.state === "pending") { await book.put(id, r); return r.state; }
+          await book.put(`${id}:${tried.invoiceId}`, { ...r, earlier: true });
+        }
+        // The same invoice is asked for the same amounts as before.
+        const { parts, proof } = tried?.invoiceId === invoiceId ? { parts: partsOf(tried) } : await cardOwed(subId, sub, startMs);
+        row = parts.length ? await settleParts(subId, invoiceId, parts) : cardRow(subId, invoiceId, [], { proof });
+      }
+    } catch (e) {
+      // Not known yet: nothing is sent, canceled or done. A try already in the
+      // book keeps its amounts.
+      const now1 = await book.get(id);
+      await book.put(id, partsOf(now1).length && now1.state !== "done" ? { ...now1, at: new Date(now()).toISOString() } : cardRow(subId, idOf(sub?.latest_invoice), [], { state: "error", why: word(e) }));
+      return "error";
     }
-    // The same invoice is asked for the same amount as before.
-    const same = tried && tried.invoiceId === p.invoiceId ? tried : null;
-    const item = { pi: same?.pi ?? p.pi, invoiceId: p.invoiceId, cents: same?.cents ?? p.cents };
-    let r = { state: "done" };
-    if (disputed) r = { state: "skipped" };
-    else if (item.cents > 0) {
-      r = await refundInvoice(subId, item, same);
-      if (!r) return "error"; // before the cancel, so a later pass still finds it
-    }
-    if (p.status && MANAGED_CARD.has(p.status)) {
+    // Before the cancel, so a later pass still finds what is not settled.
+    if (row.state === "error") { await book.put(id, row); return "error"; }
+    if (MANAGED_CARD.has(sub.status)) {
       try { await stripe.subscriptions.cancel(subId, { invoice_now: false, prorate: false }); }
-      catch { return "error"; }
+      catch { await book.put(id, { ...row, state: "error", why: "not_canceled" }); return "error"; }
     }
-    await book.put(`card:${subId}`, finished(item, r));
-    return r.state;
+    await book.put(id, row);
+    return row.state;
   }
 
   // ---- wallet (MPP) monitors ----------------------------------------------
@@ -196,14 +271,18 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     const booked = await book.all();
     const card = await cardCandidates();
     const cardDone = booked.filter((b) => b.kind === "card");
-    const cardOpen = card.filter((c) => !cardDone.some((b) => b.subId === c.subId && !b.earlier && (b.state === "done" || b.state === "needs-other-method" || b.state === "skipped")));
+    const cardOpen = card.filter((c) => !cardDone.some((b) => b.subId === c.subId && !b.earlier && settled(b)));
+    // Those a pass has tried and not settled, with the reasons.
+    const waits = cardDone.filter((b) => !b.earlier && !settled(b)), why = {};
+    for (const b of waits) { const k = b.state === "pending" ? "refund_pending" : b.why || "not_confirmed"; why[k] = (why[k] || 0) + 1; }
+    const refunded = cardDone.filter((b) => b.state === "done" && settled(b));
     const wallet = walletCandidates(startMs ?? now());
     const walletDone = booked.filter((b) => b.kind === "mpp");
     const walletOpen = wallet.filter((w) => !walletDone.some((b) => b.subId === w.subId && (b.state === "done" || b.state === "needs-other-method")));
-    const needs = [...by("needs-other-method").map((k) => usd(k.cents)), ...booked.filter((b) => b.state === "needs-other-method").map((b) => usd(b.cents))];
+    const needs = [...by("needs-other-method").map((k) => usd(k.cents)), ...booked.filter((b) => b.state === "needs-other-method").map((b) => usd(b.kind === "card" ? centsIn(b, "needs-other-method") : b.cents))];
     return {
       credits: { refund: bucket(by("refund")), pending: bucket(by("pending")), held: bucket(by("held")), skipped: bucket(by("skipped")), needsOtherMethod: bucket(by("needs-other-method")), done: bucket(by("done")) },
-      cardMonitors: { toRefund: cardOpen.filter((c) => !c.disputed).length, disputedSkipped: cardOpen.filter((c) => c.disputed).length, refunded: { count: cardDone.filter((b) => b.state === "done").length, usd: sumUsd(cardDone.filter((b) => b.state === "done").map((b) => usd(b.cents))) }, needsOtherMethod: cardDone.filter((b) => b.state === "needs-other-method").length },
+      cardMonitors: { toRefund: cardOpen.filter((c) => !c.disputed).length, disputedSkipped: cardOpen.filter((c) => c.disputed).length, refunded: { count: refunded.length, usd: sumUsd(cardDone.map((b) => usd(centsIn(b, "done")))) }, waiting: { count: waits.length, why }, needsOtherMethod: cardDone.filter((b) => b.state === "needs-other-method").length },
       walletMonitors: { toBook: walletOpen.length, usd: sumUsd(walletOpen.map((w) => Math.floor((Number(w.priceUsd) || 0) * 100 * w.fraction) / 100)), booked: walletDone.filter((b) => b.state === "done").length, needsOtherMethod: walletDone.filter((b) => b.state === "needs-other-method").length },
       needsOtherMethod: { count: needs.length, usd: sumUsd(needs) },
       remaining: by("refund").length + by("pending").length + by("held").length + cardOpen.length + walletOpen.length,
@@ -238,7 +317,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   }
   async function runPass({ limit = 20 } = {}) {
     const startMs = await startedAt();
-    const out = { credits: { refunded: 0, pending: 0, skipped: 0, inFlight: 0, needsOtherMethod: 0, errors: 0, usd: 0 }, cardMonitors: { done: 0, skipped: 0, needsOtherMethod: 0, errors: 0 }, walletMonitors: { booked: 0, needsOtherMethod: 0, errors: 0 } };
+    const out = { credits: { refunded: 0, pending: 0, skipped: 0, inFlight: 0, needsOtherMethod: 0, errors: 0, usd: 0 }, cardMonitors: { done: 0, sent: 0, pending: 0, skipped: 0, needsOtherMethod: 0, errors: 0 }, walletMonitors: { booked: 0, needsOtherMethod: 0, errors: 0 } };
     await correctListed();
     let n = 0;
     const keys = credits ? (await credits.windDownPlan()).filter((k) => k.cls === "refund" || k.cls === "pending") : [];
@@ -269,11 +348,12 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       for (const c of await cardCandidates()) {
         if (n >= limit) break;
         const prior = await book.get(`card:${c.subId}`);
-        if (prior && prior.state !== "error") continue;
+        if (settled(prior)) continue;
         n++;
         let st;
         try { st = await cardRun(c.subId, c, startMs); } catch { st = "error"; }
         if (st === "done") out.cardMonitors.done++;
+        else if (st === "pending") { out.cardMonitors.pending++; if (prior?.state !== "pending") out.cardMonitors.sent++; }
         else if (st === "skipped") out.cardMonitors.skipped++;
         else if (st === "needs-other-method") out.cardMonitors.needsOtherMethod++;
         else out.cardMonitors.errors++;
@@ -291,12 +371,18 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     log(`[wind-down] pass: credits refunded ${out.credits.refunded} ($${out.credits.usd.toFixed(2)}), pending ${out.credits.pending}, needs another method ${out.credits.needsOtherMethod}; card monitors ${out.cardMonitors.done}; wallet monitors booked ${out.walletMonitors.booked}`);
     return { ...out, plan: await plan() };
   }
-  // The payment of a card monitor's row; one written before rows named it is
-  // read from its invoice.
-  async function paymentOf(b) {
-    if (b.pi) return b.pi;
-    if (!b.invoiceId) return null;
-    return invoicePaymentIntentOf(await stripe.invoices.retrieve(b.invoiceId, { expand: ["payments"] }));
+  // The payments of a card monitor's row that need another method; those of a
+  // row written before rows named them are read from its invoice.
+  async function paymentsOf(b) {
+    const parts = partsOf(b);
+    if (parts.length || !b.invoiceId) return parts.length ? parts.filter((p) => p.state === "needs-other-method") : [{ pi: null, cents: b.cents }];
+    const { paid } = await readInvoicePayments(stripe, b.invoiceId);
+    return paid.length ? paid.map((p) => ({ pi: p.pi, cents: Math.min(p.cents, b.cents) })) : [{ pi: null, cents: b.cents }];
+  }
+  async function monitorRead(b) {
+    let payments;
+    try { payments = await paymentsOf(b); } catch { return [{ payment: null, owedUsd: usd(b.cents), stripe: "could not be read", refunds: [] }]; }
+    return Promise.all(payments.map((p) => refundsRead(async () => p.pi, p.cents, (x) => oursOn(x, b.subId, b.invoiceId))));
   }
   // The refunds Stripe has on one payment now. Reads only.
   async function refundsRead(getPi, owedCents, isOurs) {
@@ -308,6 +394,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       return { payment, owedUsd: usd(owedCents), stripe: live.length ? "refund found" : "no refund", refunds: live.map((x) => ({ id: x.id, status: x.status, usd: usd(x.amount), ours: isOurs(x) })), live };
     } catch { return { payment, owedUsd: usd(owedCents), stripe: "could not be read", refunds: [] }; }
   }
+  const DISPUTED_NEXT = "the buyer disputes this payment, so Stripe refuses a refund: do not pay it by hand while the dispute is open or if the bank returned the money";
   const NEXT = {
     "refund found": "Stripe already has a refund on this payment: do not pay it by hand before you have checked it there",
     "could not be read": "Stripe could not be read: do not pay it by hand until this list says what Stripe has",
@@ -317,7 +404,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   /** Every row needing another method, each with what Stripe has on its payments, five read at a time. */
   async function listed(skip = () => false) {
     const keys = credits ? (await credits.windDownPlan()).filter((k) => k.cls === "needs-other-method").map((k) => ({ row: { kind: "credits", keyId: k.keyId, usd: usd(k.cents), why: k.why || null }, read: () => Promise.all((k.payments || []).map((p) => refundsRead(async () => p.pi, p.cents, (x) => x.metadata?.credits_refund_request === k.keyId))) })) : [];
-    const mons = (await book.all()).filter((b) => b.state === "needs-other-method").map((b) => ({ row: { kind: b.kind === "card" ? "card-monitor" : "wallet-monitor", subId: b.subId, usd: usd(b.cents), why: b.why || null }, book: b, ...(b.kind === "card" ? { read: async () => [await refundsRead(() => paymentOf(b), b.cents, (x) => x.metadata?.winddown_sub === b.subId && x.metadata?.winddown_invoice === String(b.invoiceId || ""))] } : {}) }));
+    const mons = (await book.all()).filter((b) => b.state === "needs-other-method").map((b) => ({ row: { kind: b.kind === "card" ? "card-monitor" : "wallet-monitor", subId: b.subId, usd: usd(b.kind === "card" ? centsIn(b, "needs-other-method") : b.cents), why: b.why || null }, book: b, ...(b.kind === "card" ? { read: () => monitorRead(b) } : {}) }));
     const todo = [...keys, ...mons].filter((x) => !skip(x));
     let out = [];
     for (let i = 0; i < todo.length; i += 5) {
@@ -339,11 +426,25 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     const rows = await listed((x) => !x.read || now() - (readRows.get(idOfRow(x)) ?? -Infinity) < 3_600_000);
     for (const x of rows) {
       readRows.set(idOfRow(x), now());
-      for (const p of x.payments) for (const r of (p.live || []).filter((y, i) => p.refunds[i].ours)) {
-        if (x.book) await book.put(x.book.earlier ? `card:${x.book.subId}:${x.book.invoiceId}` : `card:${x.book.subId}`, { ...x.book, state: "done", refundId: r.id, pi: p.payment, why: "found_at_stripe", at: new Date(now()).toISOString() });
-        else await credits.settleRefund({ ...r, payment_intent: p.payment });
-      }
+      if (x.book) { await correctMonitor(x.book, x.payments); continue; }
+      for (const p of x.payments) for (const r of (p.live || []).filter((y, i) => p.refunds[i].ours)) await credits.settleRefund({ ...r, payment_intent: p.payment });
     }
+  }
+  async function correctMonitor(b, payments) {
+    const found = new Map();
+    for (const p of payments) { const mine = (p.live || []).filter((_, i) => p.refunds[i].ours); const r = mine.find((y) => y.status === "succeeded") || mine[0]; if (r) found.set(p.payment, r); }
+    if (!found.size) return;
+    const have = partsOf(b).length ? partsOf(b) : [...found.keys()].map((pi) => ({ pi, cents: b.cents, key: oldKey(b), state: b.state }));
+    const parts = have.map((p) => { const r = p.state === "needs-other-method" ? found.get(p.pi) : null; return r ? { ...p, state: r.status === "succeeded" ? "done" : "pending", refundId: r.id, cents: r.amount, why: "found_at_stripe" } : p; });
+    // One still pending is read again by the next passes; an earlier invoice's
+    // row is not, so it stays listed until Stripe has settled its refund.
+    if (b.earlier && stateOf(parts) === "pending") return;
+    await book.put(b.earlier ? `card:${b.subId}:${b.invoiceId}` : `card:${b.subId}`, cardRow(b.subId, b.invoiceId, parts, b.earlier ? { earlier: true } : {}));
+  }
+  /** The card monitors a pass tried and did not settle: ids, amounts and the
+   *  reason. Reads the book only; the operator's view, never printed. */
+  async function waiting() {
+    return (await book.all()).filter((b) => b.kind === "card" && !b.earlier && !settled(b)).map((b) => ({ subId: b.subId, invoiceId: b.invoiceId || null, state: b.state === "pending" ? "refund pending at Stripe" : "not known yet, tried again by the next pass", why: b.state === "pending" ? "refund_pending" : b.why || "not_confirmed", ...(partsOf(b).length ? { usd: usd(b.cents), payments: partsOf(b).map((p) => ({ payment: p.pi, usd: usd(p.cents), refundId: p.refundId || null, state: p.state || "error" })) } : { usd: null }) }));
   }
   /** The operator's list: every balance and period that could not be
    *  refunded to its card or wallet, with ids and amounts, and for a card
@@ -351,9 +452,9 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
    *  `payments`, `next`), to read before anyone pays a row by hand. Reads
    *  only. Never printed by the script or a workflow. */
   async function needsOtherMethod() {
-    return (await listed()).map(({ row, payments, word }) => (payments ? { ...row, stripe: word, next: NEXT[word], payments: payments.map(({ live: _live, ...p }) => p) } : row));
+    return (await listed()).map(({ row, payments, word }) => (payments ? { ...row, stripe: word, next: word === "no refund" && row.why === "charge_disputed" ? DISPUTED_NEXT : NEXT[word], payments: payments.map(({ live: _live, ...p }) => p) } : row));
   }
-  return { plan, run, needsOtherMethod, clearStart };
+  return { plan, run, needsOtherMethod, waiting, clearStart };
 }
 
 /** The run's book in a json-document (src/json-document.js): one body,

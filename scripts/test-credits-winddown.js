@@ -24,6 +24,7 @@
 //   - the script prints counts and totals only and moves nothing on a dry run.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purchase checks (see the file)
+import { stripeInvoices } from "./lib/stripe-invoices.js";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,10 +80,10 @@ const stripe = {
     list: async ({ payment_intent }) => ({ data: Object.values(made).filter((r) => r.payment_intent === payment_intent).map((r) => ({ ...r })) }),
   },
   subscriptions: {
-    retrieve: async (id) => { const s = subsStripe.subs[id]; if (!s) throw new Error("no sub"); return { ...s, latest_invoice: subsStripe.invoices[s.latest_invoice] }; },
+    retrieve: async (id) => { const s = subsStripe.subs[id]; if (!s) throw new Error("no sub"); return { ...s }; },
     cancel: async (id) => { subsStripe.canceled.push(id); subsStripe.subs[id].status = "canceled"; return { id, status: "canceled" }; },
   },
-  invoices: { retrieve: async (id) => subsStripe.invoices[id] },
+  ...stripeInvoices(subsStripe.invoices),
 };
 const refundsOn = (pi) => Object.values(made).filter((r) => r.payment_intent === pi && r.status === "succeeded").reduce((a, r) => a + r.amount, 0);
 const cr = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: join(DIR, "credits"), log: () => {}, now: () => clock });
@@ -264,15 +265,19 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
     w.standing = standing;
     w.stripe = {
       checkout: { sessions: { retrieve: async (id) => w.sessions[id] } },
-      paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: { amount: w.pay[pi], amount_refunded: standing(pi) } }) },
-      invoices: { retrieve: async (id, o) => ({ id, amount_paid: w.invoices[id].amount_paid, ...(o?.expand?.includes("payments") ? { payments: { data: [{ payment: { payment_intent: w.invoices[id].payment_intent } }] } } : {}) }) },
+      paymentIntents: { retrieve: async (pi) => ({ id: pi, status: w.intents?.[pi] || "succeeded", latest_charge: { amount: w.pay[pi], amount_refunded: standing(pi) } }) },
+      ...stripeInvoices(w.invoices),
       subscriptions: {
-        retrieve: async (id) => ({ id, status: w.subs[id].status, latest_invoice: { id: w.subs[id].invoice, ...w.invoices[w.subs[id].invoice] }, ...periodFor(w.subs[id].from, 30) }),
+        retrieve: async (id) => ({ id, status: w.subs[id].status, latest_invoice: w.subs[id].invoice, ...periodFor(w.subs[id].from, 30) }),
         cancel: async (id) => { w.canceled.push(id); w.subs[id].status = "canceled"; return { id }; },
       },
       refunds: {
         retrieve: async (id) => structuredClone(w.refunds.find((r) => r.id === id)),
-        list: async ({ payment_intent }) => { if (w.listDown) throw fail(503, "unavailable"); return { data: structuredClone(w.refunds.filter((r) => r.payment_intent === payment_intent)) }; },
+        list: async ({ payment_intent, limit = 10, starting_after }) => {
+          if (w.listDown) throw fail(503, "unavailable");
+          const all = w.refunds.filter((r) => r.payment_intent === payment_intent), from = starting_after ? all.findIndex((r) => r.id === starting_after) + 1 : 0, n = w.refundPage || limit;
+          return { object: "list", data: structuredClone(all.slice(from, from + n)), has_more: from + n < all.length };
+        },
         create: async (a, o) => {
           const k = o.idempotencyKey, had = w.keys.get(k), fault = w.faults.shift();
           w.sends.push({ key: k, pi: a.payment_intent, amount: a.amount });
@@ -283,7 +288,7 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
           if (fault === 500) throw keep.error = fail(500, "an error on our side");
           if (fault === "refused") throw keep.error = fail(400, "too old", "charge_expired_for_refund");
           if (standing(a.payment_intent) + a.amount > w.pay[a.payment_intent]) throw keep.error = fail(400, "more than is left", "charge_already_refunded");
-          const r = { id: `re_w${w.refunds.length + 1}`, status: "succeeded", amount: a.amount, payment_intent: a.payment_intent, metadata: a.metadata };
+          const r = { id: `re_w${w.refunds.length + 1}`, object: "refund", created: Math.floor(w.t / 1000), status: fault === "pending" ? "pending" : "succeeded", amount: a.amount, payment_intent: a.payment_intent, metadata: a.metadata };
           w.refunds.push(r); keep.r = structuredClone(r);
           if (fault === "lost") throw Object.assign(new Error("connection lost"), { type: "StripeConnectionError" });
           return structuredClone(r);
@@ -370,6 +375,114 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
     w.save(K, (rec) => { rec.refundRequest.state = "failed"; rec.refundRequest.parts[0].state = "failed"; rec.refundRequest.parts[0].why = "send_failed"; }); await w.pass();
     ok(w.sends.length === 1 && w.rec(K).refundRequest.state === "done", "a pass writes the earlier credits row Stripe did refund as done, and sends nothing");
   }
+  // ---- what the invoice was really paid with ----
+  // A third of the period is left in each: a $6.00 invoice owes $2.00.
+  const row = (w, id = "sub_1") => w.book.get(`card:${id}`);
+  const quiet = async (w, what) => { const r = await w.pass(), b = await row(w); ok(r.cardMonitors.errors === 1 && r.cardMonitors.done === 0 && r.plan.remaining === 1 && b.state === "error" && w.sends.length === 0 && w.canceled.length === 0, `${what}: not known, so nothing is sent, canceled or done (${b.why})`); return r; };
+  {
+    const w = world(); w.sub(); const read = await w.stripe.invoices.retrieve("in_sub_1"), asked = await w.stripe.invoices.retrieve("in_sub_1", { expand: ["payments"] });
+    ok(!("payment_intent" in read) && !("payments" in read) && read.amount_paid === 600 && asked.payments.data[0].payment.payment_intent === "pi_sub_1", "control: an invoice names its payments only when asked");
+    await w.pass(); const b = await row(w); ok(w.standing("pi_sub_1") === 200 && b.state === "done" && b.refundId === "re_w1" && w.sends[0].key === "winddown-sub-sub_1-in_sub_1-pi_sub_1", "a monitor paid by card is refunded its unused third, under a key of its subscription, invoice and payment");
+  }
+  const spoil = {
+    "the invoice cannot be read": (w) => { w.stripe.invoices.retrieve = async () => { throw Object.assign(new Error("x"), { statusCode: 500 }); }; },
+    "the payments are not in the answer": (w) => { w.stripe.invoices.retrieve = async (id) => ({ id, status: "paid", amount_paid: 600 }); w.stripe.invoicePayments.list = async () => { throw Object.assign(new Error("x"), { statusCode: 403 }); }; },
+    "the list of payments is empty": (w) => { w.invoices.in_sub_1.payments = []; },
+    "the list has no shape": (w) => { w.stripe.invoices.retrieve = async (id) => ({ id, status: "paid", amount_paid: 600 }); w.stripe.invoicePayments.list = async () => ({}); },
+    "the payments add up to less than was paid": (w) => { w.invoices.in_sub_1.payments = [{ pi: "pi_sub_1", cents: 400 }]; },
+    "a payment has no amount": (w) => { const get = w.stripe.invoices.retrieve; w.stripe.invoices.retrieve = async (id, o) => { const inv = await get(id, o); inv.payments.data[0].amount_paid = null; return inv; }; },
+    "the invoice has no amount": (w) => { const get = w.stripe.invoices.retrieve; w.stripe.invoices.retrieve = async (id, o) => { const { amount_paid: _a, ...inv } = await get(id, o); return inv; }; },
+    "the subscription names no invoice": (w) => { w.subs.sub_1.invoice = null; },
+    "the subscription names no period": (w) => { const get = w.stripe.subscriptions.retrieve; w.stripe.subscriptions.retrieve = async (id) => ({ ...(await get(id)), items: { data: [] } }); },
+    "the invoice is still a draft": (w) => { Object.assign(w.invoices.in_sub_1, { status: "draft", amount_paid: 0 }); },
+    "a payment is on its way": (w) => { Object.assign(w.invoices.in_sub_1, { status: "open", amount_paid: 0, payments: [{ pi: "pi_sub_1", cents: 600, status: "open" }] }); w.intents = { pi_sub_1: "processing" }; },
+    "the refunds already made cannot be read": (w) => { w.listDown = true; },
+    "a refund made by hand is still pending": (w) => { w.refunds.push({ id: "re_h", status: "pending", amount: 100, created: 1, payment_intent: "pi_sub_1", metadata: {} }); },
+  };
+  for (const [what, f] of Object.entries(spoil)) {
+    const w = world(); w.sub(); const keep = structuredClone(w.invoices.in_sub_1), was = { ...w.subs.sub_1 }, stripeWas = { inv: w.stripe.invoices.retrieve, list: w.stripe.invoicePayments.list, sub: w.stripe.subscriptions.retrieve };
+    f(w); await quiet(w, what);
+    ok((await w.run.waiting()).length === 1 && (await w.run.waiting())[0].subId === "sub_1" && (await w.run.plan()).cardMonitors.waiting.count === 1 && (await listOf(w)).length === 0, `${what}: the operator sees it waiting, and it is not on the list to pay by hand`);
+    w.stripe.invoices.retrieve = stripeWas.inv; w.stripe.invoicePayments.list = stripeWas.list; w.stripe.subscriptions.retrieve = stripeWas.sub; w.listDown = false; w.refunds = []; w.intents = null;
+    for (const k of Object.keys(w.invoices.in_sub_1)) delete w.invoices.in_sub_1[k]; Object.assign(w.invoices.in_sub_1, keep); Object.assign(w.subs.sub_1, was);
+    await w.pass(); await w.pass(); ok(w.standing("pi_sub_1") === 200 && w.sends.length === 1 && w.canceled.length === 1 && (await row(w)).state === "done", `${what}: once Stripe answers, it is refunded once`);
+  }
+  // Nothing owed, with the proof.
+  for (const [what, f, proof] of [
+    ["nothing was paid", (w) => { Object.assign(w.invoices.in_sub_1, { amount_paid: 0 }); }, "nothing_paid"],
+    ["the renewal was never paid", (w) => { w.subs.sub_1.status = "past_due"; Object.assign(w.invoices.in_sub_1, { amount_paid: 0, status: "open", payments: [{ pi: "pi_sub_1", cents: 600, status: "open" }] }); w.intents = { pi_sub_1: "requires_payment_method" }; }, "nothing_paid"],
+    ["the period is used up", (w) => { w.subs.sub_1.from = w.t - 30 * DAY; }, "period_used"],
+    ["the payment was refunded in full by hand", (w) => { w.refunds.push({ id: "re_h", status: "succeeded", amount: 600, created: 1, payment_intent: "pi_sub_1", metadata: {} }); }, "already_refunded"],
+  ]) {
+    const w = world(); w.sub(); f(w); await w.pass(); const b = await row(w);
+    ok(b.state === "done" && b.proof === proof && b.cents === 0 && w.sends.length === 0 && w.canceled.length === 1 && (await w.run.plan()).remaining === 0, `${what}: done with its proof (${b.proof}), and the subscription is canceled`);
+  }
+  // Refunds already on the payment.
+  for (const [what, refund, sent] of [
+    ["$1.00 refunded last week", { amount: 100, created: "before" }, 200],
+    ["$5.00 refunded last week", { amount: 500, created: "before" }, 100],
+    ["$0.50 of it refunded by hand since the start", { amount: 50, created: "since" }, 150],
+    ["$5.00 refund that failed", { amount: 500, created: "before", status: "failed" }, 200],
+  ]) {
+    const w = world(); w.sub(); w.refunds.push({ id: "re_h", status: "succeeded", payment_intent: "pi_sub_1", metadata: {}, ...refund, created: Math.floor((w.t - (refund.created === "before" ? 7 * DAY : 0)) / 1000) });
+    await w.pass(); await w.pass(); ok(w.sends.length === 1 && w.sends[0].amount === sent && w.standing("pi_sub_1") <= 600, `${what}: ${sent} cents are sent, never more than is left`);
+  }
+  {
+    const w = world(); w.sub(); w.refundPage = 1; for (let i = 0; i < 3; i++) w.refunds.push({ id: `re_h${i}`, status: "succeeded", amount: 180, created: 1, payment_intent: "pi_sub_1", metadata: {} });
+    await w.pass(); ok(w.sends.length === 1 && w.sends[0].amount === 60, "refunds are read page after page: with $5.40 back over three pages, $0.60 is left to send");
+  }
+  // Several payments on one invoice.
+  const two = (w, pays = [["pi_x", 450], ["pi_y", 150]]) => { w.sub(); w.invoices.in_sub_1 = { amount_paid: pays.reduce((n, p) => n + p[1], 0), payments: [{ pi: "pi_never", cents: 600, status: "canceled" }, ...pays.map(([pi, cents]) => ({ pi, cents }))] }; for (const [pi, cents] of pays) w.pay[pi] = cents; };
+  {
+    const w = world(); two(w); await w.pass(); ok(w.standing("pi_x") === 200 && w.standing("pi_y") === 0 && w.standing("pi_never") === 0 && (await row(w)).state === "done", "two payments: the first covers what is owed, and a canceled one is not used");
+    const v = world(); two(v); v.subs.sub_1.from = v.t - 3 * DAY; await v.pass(); await v.pass(); // 27 of 30 days left: $5.40
+    ok(v.standing("pi_x") === 450 && v.standing("pi_y") === 90 && v.sends.length === 2 && v.keysSent() === 2 && (await v.run.plan()).cardMonitors.refunded.usd === 5.4, "more than one payment holds: split over both, each under its own key");
+    for (const fault of ["lost", "never"]) {
+      const u = world(); two(u); u.subs.sub_1.from = u.t - 3 * DAY; u.faults = [null, fault]; await u.pass();
+      ok((await row(u)).state === "error" && u.canceled.length === 0, `the second refund's answer ${fault}: the monitor is not done`);
+      await u.pass(); ok(u.standing("pi_x") === 450 && u.standing("pi_y") === 90 && u.keysSent() === 2 && u.sends.filter((x) => x.pi === "pi_x").length === 1 && (await row(u)).state === "done", "the next pass finishes the second under the same key and leaves the first alone");
+    }
+    const n = world(); two(n); n.subs.sub_1.from = n.t - 3 * DAY; n.faults = [null, "refused"]; await n.pass(); const l = await listOf(n), p = await n.run.plan();
+    ok((await row(n)).state === "needs-other-method" && l.length === 1 && l[0].usd === 0.9 && l[0].payments.length === 1 && l[0].payments[0].payment === "pi_y" && p.cardMonitors.refunded.usd === 4.5 && p.needsOtherMethod.usd === 0.9, "one of two refused: only its share is listed for another method, and the other counts as refunded");
+    const many = world(); two(many, Array.from({ length: 130 }, (_, i) => [`pi_m${i}`, 10])); many.subs.sub_1.from = many.t; await many.pass();
+    ok(many.refunds.length === 130 && many.refunds.reduce((a, r) => a + r.amount, 0) === 1300 && (await row(many)).state === "done", "130 payments are read page after page, and each is refunded");
+    const o = world(); o.sub(); o.invoices.in_sub_1 = { amount_paid: 600, payments: [{ type: "payment_record", cents: 600 }] }; await o.pass(); const lo = await listOf(o);
+    ok((await row(o)).state === "needs-other-method" && lo[0].usd === 2 && lo[0].stripe === "no payment named" && o.sends.length === 0, "paid outside Stripe: what is owed is listed for another method, never read as nothing");
+  }
+  // Pending at Stripe is not done.
+  {
+    const w = world(); w.sub(); w.faults = ["pending"]; const r = await w.pass(); const b = await row(w), wait = await w.run.waiting();
+    ok(b.state === "pending" && r.cardMonitors.pending === 1 && r.cardMonitors.sent === 1 && r.cardMonitors.done === 0 && r.plan.remaining === 1 && r.plan.cardMonitors.refunded.count === 0 && w.canceled.length === 1 && wait[0].why === "refund_pending", "a refund Stripe holds as pending: the subscription is canceled, and the monitor is not done");
+    ok((await w.pass()).cardMonitors.sent === 0 && w.sends.length === 1, "it is read again, never sent again"); w.refunds[0].status = "succeeded"; await w.pass();
+    ok((await row(w)).state === "done" && w.sends.length === 1 && (await w.run.plan()).remaining === 0, "succeeded, it is done");
+    const v = world(); v.sub(); v.faults = ["pending"]; await v.pass(); v.refunds[0].status = "failed"; await v.pass();
+    ok((await row(v)).state === "needs-other-method" && (await row(v)).why === "refund_failed" && v.sends.length === 1, "failed, it needs another method and is not sent again");
+  }
+  // A person refunded it by hand after a try whose outcome was lost.
+  {
+    const w = world(); w.sub(); w.faults = ["never"]; await w.pass(); w.t += HOUR; w.refunds.push({ id: "re_h", status: "succeeded", amount: 200, created: Math.floor(w.t / 1000), payment_intent: "pi_sub_1", metadata: {} }); await w.pass();
+    ok(w.sends.length === 1 && w.standing("pi_sub_1") === 200 && (await listOf(w))[0].stripe === "refund found", "refunded by hand since our try: nothing more is sent, and a person decides");
+  }
+  {
+    const w = world(); w.sub(); w.stripe.refunds.create = async () => { throw Object.assign(new Error("x"), { statusCode: 400, code: "charge_disputed", type: "StripeInvalidRequestError" }); }; await w.pass();
+    ok(/do not pay it by hand while the dispute is open/.test((await listOf(w))[0].next), "refused because the payment is disputed: the list says not to pay it by hand");
+  }
+  // Rows of the earlier build.
+  {
+    const w = world(); w.sub("sub_1"); w.sub("sub_2"); w.sub("sub_3");
+    await w.book.put("card:sub_1", { kind: "card", subId: "sub_1", state: "done", cents: 0, refundId: null, pi: null, invoiceId: "in_sub_1", at: "2026-12-05T11:00:00.000Z" }); w.store.get("sub_1").status = "canceled"; w.subs.sub_1.status = "canceled";
+    await w.book.put("card:sub_2", { kind: "card", subId: "sub_2", state: "error", cents: 200, refundId: null, pi: "pi_sub_2", invoiceId: "in_sub_2", why: "not_confirmed", first: w.t - HOUR, last: w.t - HOUR, at: "2026-12-05T11:00:00.000Z" });
+    await w.book.put("card:sub_3", { kind: "card", subId: "sub_3", state: "done", cents: 200, refundId: "re_z", pi: "pi_sub_3", invoiceId: "in_sub_3", at: "2026-12-05T11:00:00.000Z" });
+    ok((await w.run.plan()).cardMonitors.toRefund === 2, "a done row with no refund and no proof is open again"); await w.pass();
+    ok(w.standing("pi_sub_1") === 200 && (await row(w)).state === "done" && w.standing("pi_sub_2") === 200 && w.sends.find((x) => x.pi === "pi_sub_2").key === "winddown-sub-sub_2-in_sub_2" && w.standing("pi_sub_3") === 0, "it is refunded; a try in the book repeats under the key it was made with; a refunded one is left alone");
+  }
+  // One that cannot be settled never keeps a pass from the others.
+  {
+    const w = world(); for (const id of ["sub_1", "sub_2", "sub_3"]) w.sub(id); w.invoices.in_sub_1.payments = [];
+    for (let i = 0; i < 3; i++) { await w.make().run({ limit: 1 }); w.t += 60_000; }
+    ok(w.standing("pi_sub_2") > 0 && w.standing("pi_sub_3") > 0 && (await row(w)).state === "error", "with room for one monitor a pass, one that is not settled does not hold up the rest");
+  }
+  ok(planLines({ cardMonitors: { waiting: { count: 2, why: { refund_pending: 1, no_period: 1 } } } }).some((l) => l === "card monitors tried and not settled yet: 2 (refund_pending 1, no_period 1)") && !planLines({}).some((l) => /not settled/.test(l)), "the script says how many monitors wait, and why");
   const { refusedByStripe } = await import("../src/stripe-refused.js");
   ok([400, 402, 404].every((c) => refusedByStripe({ statusCode: c })) && [401, 403, 409, 429, 500, 503, undefined].every((c) => !refusedByStripe({ statusCode: c })) && !refusedByStripe({ statusCode: 400, type: "StripeRateLimitError" }) && !refusedByStripe({ statusCode: 400, type: "StripeIdempotencyError" }), "a 400, 402 or 404 is a refusal; anything else is not");
   ok(/r\.status === "unread" \? 503 : r\.status === "not_listed" \|\| r\.status === "already_refunded" \? 409 : 200/.test(await serverSourceText()), "the settle route answers 503 while Stripe cannot be read, and 409 for a row already refunded");
