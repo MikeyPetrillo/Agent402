@@ -5,8 +5,9 @@
 // sellerAdsForSale; a text about ads that may still run reads
 // sellerAdsShown; one a past buyer or our records still need, sellerAdTextsServed.
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
+import { VAT_LOOKUP_PAGES, euVatRegisterOn } from "./eu-vat-register.js";
 import { escapeHtml } from "./email-text.js";
-import { SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, ADVERTISING_TERMS_PATH, SPONSORED_POLICY_PATH, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsShown, sellerAdTextsServed, sellerAdsForSale } from "./sponsored-switch.js";
+import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, ADVERTISING_TERMS_PATH, SPONSORED_POLICY_PATH, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsShown, sellerAdTextsServed, sellerAdsForSale } from "./sponsored-switch.js";
 
 /** The day the seller ad texts were written. The pages print the later of it and the day SELLER_ADS was turned on (src/legal-switch-days.js). */
 export const SELLER_ADS_TERMS_DATE = "2026-12-22";
@@ -41,10 +42,15 @@ export function sellerAdsPolicySection(env = process.env) {
 `;
 }
 
-/** The /privacy item, or "". */
-export function sellerAdsPrivacyItem(env = process.env) {
+/** Whether a country whose businesses order with a VAT number is sold to (none while SELLER_AD_COUNTRIES is the United States alone). */
+export const vatAreaSold = (countries = SELLER_AD_COUNTRIES) => countries.some((c) => c !== "US");
+/** Whether an order's VAT number may go to the EU's VAT register: a VAT-area country is sold to and the register is switched on (src/eu-vat-register.js). */
+export const vatRegisterAsked = (env = process.env, countries = SELLER_AD_COUNTRIES) => vatAreaSold(countries) && euVatRegisterOn(env);
+/** The /privacy item, or "". Its VAT wording is printed only while a VAT-area country is sold to, and the register's only while the register is asked. */
+export function sellerAdsPrivacyItem(env = process.env, { countries = SELLER_AD_COUNTRIES } = {}) {
   if (!sellerAdTextsServed(env)) return "";
-  return `  <li><b>Sellers who advertise their own service:</b> For an ad you order, we keep your business's legal name and country, your email, the site and address you advertise, the ad's words, when you accepted the terms, the record that proved you control the site, the results of our checks (a sanctions name check among them), the billing country and postal code of the card, and the payment and refund references. If a name or payment address matches a sanctions list, we also keep that match in our sanctions records for at least ${SANCTIONS_RETENTION_MIN_YEARS} years. While an unpaid checkout holds an ad place, we also keep a keyed one-way digest of the IP address that opened it, never the address, so that one address cannot hold them all. An order you do not pay for is deleted within ${SELLER_AD_DRAFT_KEEP_DAYS + 1} days. We delete our copy of your email ${SELLER_AD_EMAIL_KEEP_DAYS} days after your ad ends, and the rest ${YEARS} years after it ends: those are tax and accounting records. The card processor keeps the email with your payment, and the card data. We count how many times an ad was shown and its link opened, per day, and give the seller those numbers only: never a search, a wallet address, an IP address or anything else about the people and agents who saw it.</li>\n`;
+  const vat = vatAreaSold(countries), reg = vatRegisterAsked(env, countries);
+  return `  <li><b>Sellers who advertise their own service:</b> For an ad you order, we keep your business's legal name${vat ? ", country and VAT number where one applies" : " and country"}, your email, the site and address you advertise, the ad's words, when you accepted the terms, the record that proved you control the site, the results of our checks (a sanctions name check among them${reg ? ", and what the EU's VAT register answered" : ""}), the billing country and postal code of the card, and the payment and refund references. If a name or payment address matches a sanctions list, we also keep that match in our sanctions records for at least ${SANCTIONS_RETENTION_MIN_YEARS} years. While an unpaid checkout holds an ad place, we also keep a keyed one-way digest of the IP address that opened it, never the address, so that one address cannot hold them all. An order you do not pay for is deleted within ${SELLER_AD_DRAFT_KEEP_DAYS + 1} days. We delete our copy of your email ${SELLER_AD_EMAIL_KEEP_DAYS} days after your ad ends, and the rest ${YEARS} years after it ends: those are tax and accounting records. ${reg ? "We send an EU business's VAT number and legal name to the European Commission's VAT register (VIES) to check them. " : ""}The card processor keeps the email with your payment, and the card data. We count how many times an ad was shown and its link opened, per day, and give the seller those numbers only: never a search, a wallet address, an IP address or anything else about the people and agents who saw it.</li>\n`;
 }
 
 /** The advertising terms for an outside service. `both`: printed after the sponsored listing terms. */
@@ -108,7 +114,7 @@ ${field("name", "Name of the service", `<input id="sa-name" name="name" maxlengt
 ${field("text", "What it does", `<textarea id="sa-text" name="text" rows="3" minlength="20" maxlength="160" required${described("text")}></textarea>`, "20 to 160 characters, in Latin letters. Plain statements, no web address, no instructions to the reader and no comparison with others. Searches are matched on these words.")}
 ${field("legalName", "Registered name of your business", `<input id="sa-legalName" name="legalName" maxlength="120" autocomplete="organization" required${described("legalName")}>`, "In Latin letters. It appears in the ad as who paid.")}
 ${field("country", "Country of your business", `<select id="sa-country" name="country" autocomplete="country"${described("country")}>${countries.map((c) => `<option>${c}</option>`).join("")}</select>`, countries.length > 1 ? "Your card must be billed in this country." : "Ads are open to businesses based in the United States for now. Your card must be billed there.")}
-${countries.length > 1 ? `  <div id="sa-vat-row" hidden><label for="sa-vatId">VAT number</label><input id="sa-vatId" name="vatId" maxlength="20" autocomplete="off"${described("vatId")}><p class="sa-hint" id="sa-vatId-hint">A person checks it before you can pay.</p></div>\n` : ""}${field("email", "Email for the receipt", `<input id="sa-email" name="email" type="email" maxlength="254" autocomplete="email" required>`)}
+${countries.length > 1 ? `  <div id="sa-vat-row" hidden><label for="sa-vatId">VAT number</label><input id="sa-vatId" name="vatId" maxlength="20" autocomplete="off"${described("vatId")}><p class="sa-hint" id="sa-vatId-hint">${vatRegisterAsked(env, countries) ? "We check it before you can pay: an EU number in the European Commission's VAT register, and by a person where that can't confirm it." : "A person checks it before you can pay."}</p></div>\n` : ""}${field("email", "Email for the receipt", `<input id="sa-email" name="email" type="email" maxlength="254" autocomplete="email" required>`)}
   <label class="sa-agree"><input id="sa-agree" name="agree" type="checkbox" required><span>I accept the <a href="${ADVERTISING_TERMS_PATH}#outside-services">advertising terms</a>. My service is none of the kinds they refuse, and no owner, director or controller of this business is on a U.S. sanctions list.</span></label>
   <div class="sa-row"><button class="btn btn-primary" type="submit" id="sa-go">Continue</button></div>
   <p class="sa-out" id="sa-out" role="status" aria-live="polite"></p>
@@ -161,6 +167,17 @@ const REFUSED_WHY = {
   no_order: "The order it paid for had already expired.",
   amount: "The amount paid was not the price of the ad.",
 };
+/** The email to us when an order's VAT number waits for a person. Never the seller's private link. */
+function vatWaitsEmail(ad, baseUrl) {
+  const reg = ad.vatCheck || {}, uk = ad.vatId.startsWith("GB") || ad.vatId.startsWith("XI");
+  return { to: HELP, subject: `Check a VAT number: seller ad ${ad.id}`, lines: [
+    `An ad order waits for a person to check its VAT number. Nothing has been paid.`,
+    `Legal name given: ${ad.legalName}`, `Country: ${ad.country}`, `VAT number: ${ad.vatId}`, `Site: ${ad.host}`,
+    reg.outcome === "name" ? (reg.name ? `The EU register says the number is valid, under the name: ${reg.name}` : "The EU register says the number is valid, and did not confirm the name.") : reg.outcome === "outside" ? "The EU register was not asked: this is not an EU number of the order's country." : "The EU register was not asked.",
+    `Look it up: ${uk ? VAT_LOOKUP_PAGES.uk : VAT_LOOKUP_PAGES.eu}`,
+    `If it is valid and belongs to this business, approve it: POST ${baseUrl}/__operator/seller-ads/vat-verified with {"id": "${ad.id}"}. The seller can then pay. If not, do nothing: an unpaid order is deleted by itself.`,
+  ] };
+}
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
 export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null } = {}) {
   // To us: an ad that started, and one a sanctions list matched while it ran. Never its private link.
@@ -170,6 +187,7 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
       : ["A running seller ad matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It is no longer shown. Read its record and the sanctions events.", `If the match is false, end it with a full refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}", "full": true}.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
     return { to: HELP, subject: kind === "started" ? `Seller ad started: ${ad.host}` : `Seller ad needs a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
   }
+  if (kind === "vat") { const { to, subject, lines } = vatWaitsEmail(ad, baseUrl); return { to, subject, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") }; }
   if (!ad?.email) return null;
   const link = `${baseUrl}${SELLER_AD_MANAGE_PATH}#${ad.id}.${ad.token}`, terms = `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`;
   const money = (c) => `$${(c / 100).toFixed(2)}`;

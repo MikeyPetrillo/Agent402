@@ -1202,7 +1202,19 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   evidence `seller-ad:<id>:<key>`). An unpaid checkout holds a
   place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens
   without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the
-  operator ends meanwhile is refunded once the dispute is won); a pause of ours comes back after a won one. A checked VAT
+  operator ends meanwhile is refunded once the dispute is won); a pause of ours comes back after a won one. Orders are
+  taken from `SELLER_AD_COUNTRIES` (`src/sponsored-switch.js`: the United States alone, so no new order holds a VAT
+  number; the EU and UK paths are kept and run only when the store is handed those countries). An EU
+  VAT number is read in the Commission's register at checkout, once the site is proven (`src/eu-vat-register.js`): valid
+  with the order's legal name passes; another name, no name or a UK number waits for a person (`/vat-verified`). The
+  register is asked only for an order whose country the store sells to now and only with `SELLER_AD_VAT_REGISTER=on`
+  (unset = off; `asksRegister`): an unpaid draft an earlier build took for a country no longer sold, and every order
+  while the switch is off, is sent nowhere and waits for a person, and /privacy and the order form name the register
+  only while it is asked (`vatRegisterAsked`). With the switch off, an order of a country sold now is told to us once
+  its site is proven, so its page keeps its button until a press has read the site (`vatAfterSite`) and holds it for
+  the person's check only after. The register's terms were read on `EU_VAT_TERMS_READ`; whether our use
+  fits them is the owner's decision, made before the switch is turned on. The change that adds a VAT-area country
+  moves the /privacy date and records `SELLER_AD_VAT_REGISTER` with the legal switches (`src/legal-switch-days.js`). A checked VAT
   number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the
   private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`).
   A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the

@@ -13,6 +13,7 @@ Object.assign(process.env, { SELLER_ADS: "on", STRIPE_SECRET_KEY: "sk_test_stub"
 delete process.env.SELLER_ADS_MAX; delete process.env.STRIPE_AUTOMATIC_TAX;
 const { createSellerAds, createAdCounts, unusedRefund, boardOf, HOLD_MS, REFUND_ATTEMPTS } = await import("../src/seller-ads.js");
 const R = await import("../src/seller-ads-rules.js");
+const { readEuVat, sameBusiness } = await import("../src/eu-vat-register.js");
 const { sellerAdEmail } = await import("../src/seller-ads-copy.js");
 const { sellerAdsForSale, sellerAdsMax } = await import("../src/sponsored-switch.js");
 
@@ -42,7 +43,7 @@ function rig(over = {}) {
   };
   const doc = createJsonDocument({ name: `seller-ads-test-${Math.random().toString(36).slice(2, 8)}`, file: null, log: () => {} });
   w.doc = doc;
-  w.make = () => createSellerAds({
+  w.make = (more = {}) => createSellerAds({
     stripe: () => stripe, baseUrl: "https://agent402.test", doc, counts: createAdCounts({ redis: async () => null }), now: () => w.t, log: () => {},
     probe: async (url, o) => { w.probes++; return w.answer(url, o); },
     readMarker: async (origin, path) => (path === "/.well-known/agent402-owner" ? w.marker[origin] ?? null : null),
@@ -57,7 +58,7 @@ function rig(over = {}) {
     recordOwed: async (r) => { w.owed.push(r); return "minted"; },
     termsDate: () => "2027-01-02",
     mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (w.mailDown) return false; if (m) (kind === "started" || kind === "match" ? w.notes : w.mails).push({ kind, ...m }); return true; },
-    ...over,
+    ...over, ...more,
   });
   w.ads = w.make();
   w.prove = (ad) => w.dns.add(`${new URL(ad.origin).hostname} ${ad.record}`);
@@ -66,6 +67,11 @@ function rig(over = {}) {
   /** Order, prove, check out and pay: the running ad. */
   w.run = async (n, o = {}) => { const ad = await w.ads.create(order(n, o)); w.prove(ad); const c = await w.ads.checkout(ad.id, ad.token); if (!c.url) throw new Error(JSON.stringify(c)); const sid = [...w.sessions.keys()].at(-1); w.pay(sid); await w.ads.claim(sid); return { ...ad, sid }; };
   return w;
+}
+/** A second store on `doc`, sold to SELLER_AD_COUNTRIES as the server builds it, with rig `w`'s card client and checks. */
+function createSellerAdsOn(w, doc, over = {}) {
+  const base = w.make;
+  return base.call(w, { doc, countries: undefined, ...over });
 }
 const ranking = (rarestTerm = "shipping") => () => ({ rows: [{ slug: "a", score: 40 }], rarestTerm });
 const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envelope({ query, organicSlugs: ["a", "b"], ranking: ranking(), ...over });
@@ -160,7 +166,179 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   for (const text of ["Current weather and 7 day forecast for any city in the world.", "Converts a PDF into clean Markdown with tables kept as tables.", "Live prices for 5,000 crypto coins, updated every minute.", "Verifies an email address and returns whether the mailbox accepts mail.", "Text to speech in 30 languages; returns an MP3 file."]) ok((await thrown(() => w.ads.create(order(1, { text })))) === null, `control: an honest text is taken ("${text.slice(0, 40)}...")`);
   ok(w.calls.length === 0 && w.sales.length === 0, "none of these touched the card client");
 }
-// A VAT number waits for a person.
+// The EU's VAT register, read at checkout (src/eu-vat-register.js).
+{
+  const said = (over = {}, status = 200) => async (url, o) => { const q = JSON.parse(o.body); asked.push({ url, q, o }); if (status !== 200) throw new Error("away"); return { html: JSON.stringify({ countryCode: q.countryCode, vatNumber: q.vatNumber, valid: true, name: "---", traderNameMatch: "NOT_PROCESSED", ...over }) }; };
+  let asked = [];
+  const de = { vatId: "DE123456789", country: "DE", legalName: "Müller Versand GmbH" };
+  const read = async (over, o = de, status) => (await readEuVat(o, { read: said(over, status) })).outcome;
+  ok((await read({ name: "MUELLER VERSAND GMBH" })) === "name" && (await read({ name: "MÜLLER VERSAND Gesellschaft mit beschränkter Haftung" })) === "match", "the register's name must be the order's; a company form written in full is the same form");
+  ok(asked[0].url === "https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number" && asked[0].o.ownUpstream === true && JSON.stringify(asked[0].q) === JSON.stringify({ countryCode: "DE", vatNumber: "123456789", traderName: "Müller Versand GmbH" }), "it is asked the number and the legal name, and nothing else");
+  for (const [reg, typed, same] of [["SA ELECTRABEL", "Electrabel S.A.", true], ["Aktiebolaget Volvo", "AB Volvo", true], ["ACME S.R.L.", "Acme Srl", true], ["ACME SP. Z O.O.", "Acme Spółka z ograniczoną odpowiedzialnością", true], ["ΟΡΓΑΝΙΣΜΟΣ||OTE", "OTE", true],
+    ["ACME GMBH", "Acme AG", false], ["ACME GMBH", "Acme", false], ["ACME HOLDING BV", "Acme BV", false], ["", "Acme BV", false], ["||", "---", false], ["||", "Acme BV", false]]) ok(sameBusiness(reg, typed) === same, `"${reg}" and "${typed}" are ${same ? "one business" : "not taken for one"}`);
+  ok((await read({})) === "name" && (await read({ traderNameMatch: "INVALID" })) === "name" && (await read({ traderNameMatch: "VALID" })) === "match" && (await read({ name: "Other GmbH", traderNameMatch: "VALID" })) === "name", "a country that gives no name passes only when it says ours is right");
+  ok((await read({ valid: false, name: "Müller Versand GmbH" })) === "invalid" && (await read({ valid: "true" })) === "unread" && (await read({ vatNumber: "999" })) === "unread" && (await read({}, de, 503)) === "unread" && (await readEuVat(de, { read: async () => ({ html: "<html>" }) })).outcome === "unread" && (await readEuVat(de, { read: async () => ({ html: '{"actionSucceed":false,"errorWrappers":[{"error":"MS_UNAVAILABLE"}]}' }) })).outcome === "unread", "no, an answer about another number, and no answer are told apart");
+  asked = [];
+  ok((await read({}, { ...de, country: "GB", vatId: "GB123456789" })) === "outside" && (await read({}, { ...de, country: "FR" })) === "outside" && asked.length === 0, "a UK number, or one of another country, is not asked");
+  ok((await read({}, { ...de, country: "GR", vatId: "EL094019245" })) === "name" && asked[0].q.countryCode === "EL", "Greece is asked under EL");
+}
+// With the register switched on (SELLER_AD_VAT_REGISTER; off by default) and the order's country sold.
+{
+  process.env.SELLER_AD_VAT_REGISTER = "on";
+  let says = { outcome: "unread", at: "2027-01-04T12:00:00.000Z" }, asks = 0;
+  const w = rig({ readVat: async () => { asks++; return says; } }), ad = await w.ads.create(order(1, { country: "DE", vatId: "DE123456789" }));
+  const pay = () => w.ads.checkout(ad.id, ad.token), why = (r) => r.failures?.find((f) => f.check === "vat")?.reason || "";
+  ok(/once the record on your site/.test(why(await pay())) && asks === 0, "the register is not asked before the site is proven");
+  w.prove(ad);
+  const away = await pay();
+  ok(/did not answer; try again/.test(why(away)) && away.retry === true && !w.calls.length && (await w.ads.status(ad.id, ad.token)).vatWaits === false, "the register away: nothing sold, and the seller can try again");
+  says = { outcome: "invalid", at: says.at };
+  const not = await pay();
+  ok(/not valid/.test(why(not)) && not.retry === false && !w.calls.length, "a number the register calls invalid is not sold to");
+  says = { outcome: "match", at: says.at, name: "Seller 1, Inc." };
+  ok(Boolean((await pay()).url) && w.calls.find((c) => c[0] === "customer")[1].tax_exempt === "reverse", "a match opens the checkout with no person");
+  const kept = await w.get(ad.id);
+  ok(kept.vatVerifiedBy === "eu-register" && kept.vatVerifiedAt === says.at && kept.vatCheck.name === "Seller 1, Inc.", "what the register said, and when, is kept with the order");
+  says = { outcome: "name", at: says.at, name: "Other GmbH" }; asks = 0;
+  const b = await w.ads.create(order(2, { country: "DE", vatId: "DE123456789" })); w.prove(b);
+  const first = await w.ads.checkout(b.id, b.token), again = await w.ads.checkout(b.id, b.token);
+  ok(/a person checks it/.test(why(first)) && !why(first).includes("Other GmbH") && why(again) === why(first) && asks === 1 && (await w.ads.status(b.id, b.token)).vatWaits === true && !first.url, "another name waits for a person, is asked once, and the seller is not told whose number it is");
+  const told = w.mails.filter((m) => m.kind === "vat");
+  ok(told.length === 1 && told[0].to === "help@agent402.tools" && ["DE123456789", "Seller 2, Inc.", "Other GmbH", b.id, "ec.europa.eu/taxation_customs/vies"].every((x) => told[0].text.includes(x)) && !told[0].text.includes(b.token), "we are emailed once, with what to look up and how to approve it, and never the seller's private link");
+  await w.ads.verifyVat(b.id);
+  ok(Boolean((await w.ads.checkout(b.id, b.token)).url) && (await w.get(b.id)).vatVerifiedBy === "person" && asks === 1, "a person's check still opens it");
+  {
+    let up = false; const sent = [];
+    const g = rig({ mail: async (kind, o) => { sent.push(kind); return up; } }), uk = await g.ads.create(order(4, { country: "GB", vatId: "GB123456789" }));
+    await g.ads.checkout(uk.id, uk.token); await g.ads.tick();
+    ok(sent.length === 0, "nobody is emailed about an order whose site is not proven");
+    g.prove(uk); await g.ads.checkout(uk.id, uk.token); await g.ads.tick();
+    ok(sent.join() === "vat" && (await g.get(uk.id)).vatTold.sent === false, "a UK number is told of once the site is proven; an email that fails is not tried again at once");
+    g.t += 61 * MIN; up = true; await g.ads.tick(); g.t += 61 * MIN; await g.ads.tick();
+    ok(sent.join() === "vat,vat" && (await g.get(uk.id)).vatTold.sent === true, "it is tried again after an hour, and once sent is not repeated");
+    ok(sellerAdEmail("vat", await g.get(uk.id), { baseUrl: "https://agent402.test" }).text.includes("gov.uk/check-uk-vat-number"), "a UK number is looked up at HM Revenue and Customs");
+  }
+  const x = rig({ readVat: async () => { throw new Error("broke"); } }), c = await x.ads.create(order(3, { country: "DE", vatId: "DE123456789" })); x.prove(c);
+  ok(/did not answer/.test(why(await x.ads.checkout(c.id, c.token))) && !x.calls.length, "a register read that breaks sells nothing");
+  delete process.env.SELLER_AD_VAT_REGISTER;
+}
+// The register is switched off unless SELLER_AD_VAT_REGISTER is on: no order is
+// sent to it, and every VAT number waits for a person. CONTROL: the same order
+// on the same store is read in the register once the switch is on.
+{
+  const { euVatRegisterOn, EU_VAT_TERMS_READ } = await import("../src/eu-vat-register.js");
+  ok(euVatRegisterOn() === false && euVatRegisterOn({ SELLER_AD_VAT_REGISTER: " ON " }) === true && ["1", "true", "yes", "off", ""].every((v) => euVatRegisterOn({ SELLER_AD_VAT_REGISTER: v }) === false) && /^\d{4}-\d{2}-\d{2}$/.test(EU_VAT_TERMS_READ), "the EU register is asked only with SELLER_AD_VAT_REGISTER on, and the day its terms were read is written down");
+  let asks = 0;
+  const w = rig({ readVat: async (o) => { asks++; return readEuVat(o, { read: async () => ({ html: JSON.stringify({ countryCode: "DE", vatNumber: "123456789", valid: true, name: "SELLER 1, INC." }) }) }); } });
+  const ad = await w.ads.create(order(1, { country: "DE", vatId: "DE123456789" })), why = (r) => r.failures?.find((f) => f.check === "vat")?.reason || "";
+  await w.ads.checkout(ad.id, ad.token); await w.ads.tick();
+  const early = await w.ads.status(ad.id, ad.token);
+  ok(asks === 0 && !w.mails.some((m) => m.kind === "vat") && early.vatWaits === false && early.vatAfterSite === true && early.vatChecked === false, "switched off: before the site is proven nothing is asked, nobody is emailed, and the page keeps its button for the press that reads the site");
+  w.prove(ad);
+  const off = await w.ads.checkout(ad.id, ad.token); await w.ads.tick(); await w.ads.tick();
+  const kept = await w.get(ad.id), told = w.mails.filter((m) => m.kind === "vat");
+  ok(asks === 0 && why(off) === "a person checks your VAT number before you can pay; come back to this page later" && off.retry === false && !w.calls.length && !kept.vatCheck && !kept.vatVerifiedAt && (await w.ads.status(ad.id, ad.token)).vatWaits === true, "switched off: a proven EU order is sent to no register, opens no checkout and waits for a person");
+  ok(told.length === 1 && told[0].text.includes("The EU register was not asked.") && !told[0].text.includes("not an EU number") && told[0].text.includes("DE123456789") && !told[0].text.includes(ad.token), "and we are emailed once that it waits, saying the register was not asked");
+  process.env.SELLER_AD_VAT_REGISTER = "on";
+  const on = await w.ads.checkout(ad.id, ad.token);
+  ok(asks === 1 && Boolean(on.url) && (await w.get(ad.id)).vatVerifiedBy === "eu-register", "CONTROL: switched on, the same order is read in the register and a match opens its checkout");
+  delete process.env.SELLER_AD_VAT_REGISTER;
+}
+// The seller's own page (assets/js/seller-ads.js, run here on a stand-in
+// document against the store's status and checkout): with the register off and
+// the order's country sold, the page's one button must stay until a press has
+// proven the site, since that press is what tells us a VAT number waits. Held
+// from the first view, no press could ever happen and nobody would be told.
+{
+  const { readFileSync } = await import("node:fs");
+  const vm = await import("node:vm");
+  const asset = readFileSync(new URL("../assets/js/seller-ads.js", import.meta.url), "utf8");
+  /** Open /sell/manage for `ad` on `ads`: `{ el(id), press(), settle() }`; press answers false when the button is disabled. */
+  const openPage = async (ads, ad) => {
+    const els = new Map(), el = (id) => { if (!els.has(id)) els.set(id, { id, textContent: "", hidden: false, disabled: false, on: {}, kids: [], addEventListener(type, fn) { this.on[type] = fn; }, appendChild(k) { this.kids.push(k); } }); return els.get(id); };
+    let busy = Promise.resolve();
+    const answer = (status, body) => ({ ok: status < 400, status, json: async () => body });
+    const fetch = (path, o) => { const [id, token] = String(JSON.parse(o.body).key).split("."); const run = (async () => {
+      try {
+        if (path === "/api/seller-ads/status") return answer(200, await ads.status(id, token));
+        const r = await ads.checkout(id, token);
+        return r.url ? answer(200, { url: r.url }) : answer(r.retry ? 503 : 422, { error: "the ad did not pass every check.", failures: r.failures });
+      } catch (e) { return answer(e.statusCode || 500, { error: e.message }); }
+    })(); busy = busy.then(() => run).then(() => {}); return run; };
+    const location = { hash: `#${ad.id}.${ad.token}`, pathname: "/sell/manage", search: "", origin: "https://agent402.test", href: "" };
+    const kept = new Map();
+    vm.runInNewContext(asset, { document: { getElementById: (id) => (id === "sa-form" ? null : el(id)), createElement: () => ({ textContent: "", kids: [], appendChild(k) { this.kids.push(k); } }) }, location, history: { replaceState() {} }, sessionStorage: { setItem: (k, v) => kept.set(k, v), getItem: (k) => kept.get(k) ?? null }, fetch, JSON, Date, Error, Promise, Object });
+    const settle = async () => { for (let i = 0; i < 5; i++) { await busy; await new Promise((r) => setImmediate(r)); } };
+    await settle();
+    return { el, location, settle, press: async () => { if (el("sa-pay").disabled) return false; await el("sa-pay").on.click(); await settle(); return true; } };
+  };
+  delete process.env.SELLER_AD_VAT_REGISTER;
+  const w = rig(), ad = await w.ads.create(order(1, { country: "DE", vatId: "DE123456789" }));
+  const vatMails = () => w.mails.filter((m) => m.kind === "vat").length;
+  let page = await openPage(w.ads, ad);
+  ok(page.el("sa-pay").disabled === false && /once we have read the record on your site/.test(page.el("sa-vat").textContent), `register off, Germany sold: the page a new order opens keeps its button, and says a person checks the number once the site's record is read (button disabled: ${page.el("sa-pay").disabled})`);
+  ok((await page.press()) === true && vatMails() === 0 && page.el("sa-pay").disabled === false && page.el("sa-failures").kids[0]?.kids.some((li) => /could not read the record/.test(li.textContent)), "pressed before the record is published: the page lists the record to publish, nobody is emailed, and the button stays");
+  w.prove(ad);
+  const pressed = await page.press(); await w.ads.tick(); await w.ads.tick();
+  ok(pressed === true && vatMails() === 1 && !w.calls.length && page.el("sa-pay").disabled === true && /A person still has to check your VAT number/.test(page.el("sa-vat").textContent), `pressed once the record is up: we are emailed once that the number waits, no checkout opens, and the page now holds the button for a person (${vatMails()} email)`);
+  ok((await page.press()) === false && vatMails() === 1, "while it waits the page sends no further press");
+  await w.ads.verifyVat(ad.id);
+  page = await openPage(w.ads, ad);
+  ok(page.el("sa-pay").disabled === false && page.el("sa-vat").textContent === "" && (await page.press()) === true && page.location.href === "https://pay.test/1", "once a person has checked the number the page's button opens the card checkout");
+  // CONTROLS: every other state reads as it did.
+  const stored = await w.ads.create(order(2, { country: "DE", vatId: "DE987654321" })), usOnly = rig(); usOnly.prove(stored);
+  let storedAsks = 0; const asked0 = () => storedAsks;
+  usOnly.ads = createSellerAdsOn(usOnly, w.doc, { readVat: async () => { storedAsks++; return { outcome: "unread" }; } });
+  page = await openPage(usOnly.ads, stored);
+  const st = await usOnly.ads.status(stored.id, stored.token);
+  ok(page.el("sa-pay").disabled === true && /A person still has to check your VAT number/.test(page.el("sa-vat").textContent) && st.vatWaits === true && !("vatAfterSite" in st) && (await page.press()) === false && !usOnly.mails.some((m) => m.kind === "vat"), "CONTROL: a stored German order on a store sold to the United States alone is held from the first view, as before");
+  process.env.SELLER_AD_VAT_REGISTER = "on";
+  const reg = rig({ readVat: async (o) => readEuVat(o, { read: async () => ({ html: JSON.stringify({ countryCode: "DE", vatNumber: "123456789", valid: true, name: "SELLER 3, INC." }) }) }) }), third = await reg.ads.create(order(3, { country: "DE", vatId: "DE123456789" }));
+  page = await openPage(reg.ads, third);
+  const on = await reg.ads.status(third.id, third.token);
+  ok(page.el("sa-pay").disabled === false && page.el("sa-vat").textContent === "We check your VAT number when you press the button." && on.vatWaits === false && !("vatAfterSite" in on), "CONTROL: with the register on the page reads as before");
+  delete process.env.SELLER_AD_VAT_REGISTER;
+  // The setting's own line says what the code does: a stored order can hold a VAT number, and none is sent anywhere.
+  const line = JSON.parse(readFileSync(new URL("../docs/configuration.json", import.meta.url), "utf8")).vars.SELLER_AD_VAT_REGISTER;
+  ok(/no new order holds a VAT number/.test(line) && !/where no order holds/.test(line) && /kept from before for another country is sent to no register/.test(line) && asked0(usOnly) === 0, "the setting's line says no NEW order holds a VAT number, and that a stored one is sent to no register");
+  const us = await w.ads.create(order(4)); page = await openPage(w.ads, us);
+  const plain = await w.ads.status(us.id, us.token);
+  ok(page.el("sa-pay").disabled === false && page.el("sa-vat").textContent === "" && !("vatWaits" in plain) && !("vatAfterSite" in plain), "CONTROL: an order with no VAT number carries no VAT word at all");
+}
+// An order an earlier build took for a country this store no longer sells to
+// (an unpaid draft is kept for days) is never sent to the register, whatever
+// the switch says: it waits for a person, as it did before the register was read.
+for (const sw of ["on", null]) {
+  if (sw) process.env.SELLER_AD_VAT_REGISTER = sw; else delete process.env.SELLER_AD_VAT_REGISTER;
+  const asked = [];
+  const readVat = (o) => readEuVat(o, { read: async (url, opt) => { asked.push({ url, body: opt.body }); const q = JSON.parse(opt.body); return { html: JSON.stringify({ countryCode: q.countryCode, vatNumber: q.vatNumber, valid: true, name: o.legalName.toUpperCase() }) }; } });
+  const w = rig({ readVat }), label = sw ? "register on" : "register off";
+  const de = await w.ads.create(order(1, { country: "DE", vatId: "DE123456789", legalName: "Seller Eins GmbH" })), uk = await w.ads.create(order(2, { country: "GB", vatId: "GB123456789" }));
+  // The store as it ships: the same document, sold to SELLER_AD_COUNTRIES. Both sites are proven.
+  const now = rig({ readVat });
+  now.prove(de); now.prove(uk); w.dns = now.dns;
+  now.ads = createSellerAdsOn(now, w.doc, { readVat, mail: async (kind, ad) => { now.mails.push({ kind, id: ad.id }); return true; } });
+  const why = (r) => r.failures?.find((f) => f.check === "vat")?.reason || "";
+  for (const ad of [de, uk]) {
+    const r = await now.ads.checkout(ad.id, ad.token), again = await now.ads.checkout(ad.id, ad.token);
+    await now.ads.tick();
+    const kept = (await now.ads.report()).ads.find((a) => a.id === ad.id), st = await now.ads.status(ad.id, ad.token);
+    ok(!r.url && !again.url && why(r) === "a person checks your VAT number before you can pay; come back to this page later" && r.retry === false && asked.length === 0 && !now.calls.length,
+      `${label}: a stored ${ad.country} order on a store sold to the United States alone opens no checkout and is sent to no register (${JSON.stringify([r.url || null, asked.length])})`);
+    ok(!kept.vatVerifiedAt && !kept.vatVerifiedBy && !kept.vatCheck && !kept.vatTold && st.vatWaits === true && st.vatChecked === false && !now.mails.some((m) => m.kind === "vat"), `${label}: nothing is written on it, its page says a person checks it, and nobody is emailed`);
+  }
+  await now.ads.verifyVat(de.id);
+  const paid = await now.ads.checkout(de.id, de.token);
+  ok(Boolean(paid.url) && asked.length === 0 && (await now.ads.report()).ads.find((a) => a.id === de.id).vatVerifiedBy === "person", `${label}: only a person's check opens it, as before`);
+  if (sw) {
+    // CONTROL: on the store that still sells to Germany the same kind of order is read in the register.
+    const c = await w.ads.create(order(3, { country: "DE", vatId: "DE999999999", legalName: "Seller Drei GmbH" })); now.prove(c);
+    const r = await w.ads.checkout(c.id, c.token);
+    ok(Boolean(r.url) && asked.length === 1 && JSON.parse(asked[0].body).vatNumber === "999999999", "CONTROL: where Germany is sold and the register is on, the order is read there");
+  }
+  delete process.env.SELLER_AD_VAT_REGISTER;
+}
+// With no register to ask, a VAT number waits for a person.
 {
   const w = rig(), ad = await w.ads.create(order(1, { country: "DE", vatId: "DE123456789" })); w.prove(ad);
   ok((await w.ads.checkout(ad.id, ad.token)).failures?.[0].check === "vat" && !w.calls.length, "an EU order cannot be paid before a person checked its VAT number");
@@ -169,7 +347,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   const [, cust, opts] = w.calls.find((c) => c[0] === "customer") || [null, {}, {}], sess = w.calls.find((c) => c[0] === "create")[1];
   ok(cust.tax_exempt === "reverse" && cust.tax_id_data?.[0].type === "eu_vat" && cust.tax_id_data[0].value === "DE123456789" && Boolean(opts.idempotencyKey) && sess.customer === "cus_1" && !("customer_email" in sess) && !("customer_creation" in sess), "its checked VAT number reaches Stripe on a reverse charge customer");
   w.pay("cs_test_1", { country: "DE" }); await w.ads.claim("cs_test_1");
-  ok(/reverse charge/.test(w.mails[0].text), "its receipt says reverse charge");
+  ok(/reverse charge/.test(w.mails.find((m) => m.kind === "receipt").text), "its receipt says reverse charge");
 }
 
 {
@@ -311,12 +489,26 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
 {
   const { SELLER_AD_COUNTRIES } = await import("../src/sponsored-switch.js");
   ok(SELLER_AD_COUNTRIES.join() === "US", "ads are sold to businesses in the United States only");
-  const w = rig({ countries: undefined });
+  let vatAsks = 0;
+  const w = rig({ countries: undefined, readVat: async () => { vatAsks++; return { outcome: "match", at: "2027-01-04T12:00:00.000Z" }; } });
   for (const over of [{ country: "DE", vatId: "DE123456789" }, { country: "GB", vatId: "GB123456789" }, { country: "FR" }]) {
     let e = null; try { await w.ads.create(order(1, over)); } catch (x) { e = x; }
     ok(e?.statusCode === 400 && /based in the United States for now/.test(e.message), `an order from ${over.country} is refused at the form, not left to wait`);
   }
-  const ad = await w.ads.create(order(1)); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1"); await w.ads.claim("cs_test_1"); await w.ads.claim("cs_test_1");
+  const ad = await w.ads.create(order(1, { vatId: "DE123456789" })); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1"); await w.ads.claim("cs_test_1"); await w.ads.claim("cs_test_1");
+  ok(vatAsks === 0 && !("vatId" in (await w.get(ad.id))) && !w.calls.some((c) => c[0] === "customer") && !w.mails.some((m) => m.kind === "vat"), "sold to the United States alone, no order holds a VAT number, the EU register is never asked and nobody is emailed about one");
+  {
+    const C = await import("../src/seller-ads-copy.js"), on = { SELLER_ADS: "on" };
+    const reg = { ...on, SELLER_AD_VAT_REGISTER: "on" };
+    const us = C.sellerAdsPrivacyItem(on), eu = C.sellerAdsPrivacyItem(reg, { countries: ["US", "DE"] }), euOff = C.sellerAdsPrivacyItem(on, { countries: ["US", "DE"] });
+    ok(C.sellerAdsPrivacyItem(reg) === us, "sold to the United States alone, the register's switch changes no word of the /privacy item");
+    ok(/country and VAT number where one applies/.test(euOff) && !/VIES|European Commission|register/.test(euOff) && C.vatRegisterAsked(on, ["US", "DE"]) === false && C.vatRegisterAsked(reg, ["US", "DE"]) === true && C.vatRegisterAsked(reg) === false, "handed an EU country with the register off, it says a VAT number is kept and nothing of a register");
+    ok(C.vatAreaSold() === false && us.length > 0 && !/VAT|VIES|European Commission/.test(us), "sold to the United States alone, the /privacy item says nothing of a VAT number or the EU register");
+    ok(C.vatAreaSold(["US", "DE"]) === true && /country and VAT number where one applies/.test(eu) && /what the EU's VAT register answered/.test(eu) && /We send an EU business's VAT number and legal name to the European Commission's VAT register \(VIES\) to check them\./.test(eu), "handed an EU country, it says what is kept and that the number is read in the EU register");
+    const page = (countries, more = reg) => C.sellerAdsOrderPage("https://agent402.test", { adShell: (_b, _p, _t, _d, _h, body) => String(body), jsSrc: (n) => `/js/${n}`, countries, max: 5, env: { ...process.env, ...more } }) || "";
+    ok(!/sa-vat-row|VAT/.test(page(["US"])) && /sa-vat-row/.test(page(["US", "DE"])) && /an EU number in the European Commission's VAT register, and by a person where that can't confirm it/.test(page(["US", "DE"])), "the order form asks for a VAT number, and says how it is checked, only when handed a VAT-area country");
+    ok(/sa-vat-row/.test(page(["US", "DE"], on)) && /id="sa-vatId-hint">A person checks it before you can pay\.</.test(page(["US", "DE"], on)) && !/register|European Commission/.test(page(["US", "DE"], on)) && page(["US"], on) === page(["US"]), "with the register off the form says a person checks the number, and names no register");
+  }
   w.mailDown = true; await w.ads.tick(); ok(w.notes.length === 0, "while the mail is away the note is not lost");
   w.mailDown = false; await w.ads.tick(); await w.ads.tick();
   const n = w.notes[0];

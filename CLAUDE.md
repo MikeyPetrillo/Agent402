@@ -136,8 +136,9 @@ LLC: credit the entity, never a personal name.
   video decoder, optional voiceover and captions; `.claude/rules/media.md`).
 - `src/seller-ads.js` (seller ads, off unless `SELLER_ADS=on`: an outside seller buys one labeled ad for its own service by
   card, at most `SELLER_ADS_MAX` (5) at once, `SELLER_ADS_FILE` without a state database; checks in
-  `src/seller-ads-rules.js`, every text in `src/seller-ads-copy.js`, routes in `src/seller-ads-routes.js`;
-  `.claude/rules/payments.md`).
+  `src/seller-ads-rules.js`, every text in `src/seller-ads-copy.js`, routes in `src/seller-ads-routes.js`,
+  an EU VAT number read in the Commission's register by `src/eu-vat-register.js`, only for a country sold now and with
+  `SELLER_AD_VAT_REGISTER=on`; `.claude/rules/payments.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
   own per-address count, `LINK_IDENTITY_IP_PER_DAY` (default 10); taken off the request before any payment gate, used

@@ -56,8 +56,8 @@
       $("sa-host").textContent = j.proof.host; $("sa-record").textContent = j.proof.record;
       $("sa-path").textContent = j.proof.path; $("sa-doc").textContent = JSON.stringify(j.proof.document);
       $("sa-board").textContent = !j.board.full ? "A place is free now." : j.board.opensAt ? "Every place is taken. The next one opens " + when(j.board.opensAt) + "." : "Every place is taken, and we can't say yet when one opens.";
-      $("sa-vat").textContent = j.vatChecked === false ? "A person still has to check your VAT number. Come back later." : "";
-      $("sa-pay").disabled = j.board.full || j.vatChecked === false;
+      $("sa-vat").textContent = j.vatWaits ? "A person still has to check your VAT number. Come back later." : j.vatAfterSite ? "A person checks your VAT number once we have read the record on your site. Press the button to have it read." : j.vatChecked === false ? "We check your VAT number when you press the button." : "";
+      $("sa-pay").disabled = j.board.full || j.vatWaits === true;
     }
     show("sa-run", typeof j.shown === "number");
     if (typeof j.shown === "number") {
@@ -82,5 +82,7 @@
       out.appendChild(ul);
     } catch (e) { out.textContent = e.message; }
     b.disabled = false;
+    // What the press changed is read again: a VAT number that now waits for a person holds the button.
+    load();
   });
 })();
