@@ -1,10 +1,11 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
-import { legalSwitchDate } from "./legal-switch-days.js";
+import { legalSwitchDate, legalSwitchDay, legalSwitchMoment } from "./legal-switch-days.js";
 import { formInboxDataServed, FORM_INBOX_TERMS_DATE } from "./form-inbox-switch.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { windDownOn } from "./wind-down.js";
 import { sanctionedCountries } from "./sanctioned-regions.js";
 import { MALFORMED_KEY_MESSAGE } from "./credits-key-intake.js";
+import { stateDbEnabled } from "./state-db.js";
 
 // The sentence every surface that says credits never expire carries beside it
 // (scripts/test-credits-inactive-copy.js). The years and the state depend on
@@ -81,13 +82,19 @@ export const STARTER_NO_CASH_SENTENCE = "A starter balance is promotional credit
 /** POST /api/credits/refund's answer for a refund request's outcome (src/credits.js
  *  requestRefund): its HTTP status and body. Every status the request can
  *  answer is mapped; anything else is a 500. */
-const KEY_REFUND_HTTP = Object.freeze({ refunded: 200, nothing_to_refund: 200, promotional: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 401, malformed: 401 });
+const KEY_REFUND_HTTP = Object.freeze({ refunded: 200, nothing_to_refund: 200, promotional: 200, wallet_final: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 401, malformed: 401 });
+/** What a refund answer says of the share of a balance bought from a wallet. */
+export const walletFinalStays = (usd) => `$${Number(usd || 0).toFixed(2)} of this key's balance was bought from a wallet and is final, so it stays on the key and the key keeps working.`;
 export function keyRefundAnswer(r) {
   const said = {
-    refunded: () => `The unspent balance was refunded to the payment method that bought this key ($${Number(r.refundedUsd || 0).toFixed(2)}); the key is disabled.`,
+    // A key that also holds credit bought from a wallet (finalUsd): that share is final and stays on the key (src/credits.js requestRefundOf).
+    refunded: () => (r.finalUsd > 0 ? `$${Number(r.refundedUsd || 0).toFixed(2)} was refunded to the payment method that paid. ${walletFinalStays(r.finalUsd)}` : `The unspent balance was refunded to the payment method that bought this key ($${Number(r.refundedUsd || 0).toFixed(2)}); the key is disabled.`),
+    wallet_final: () => `${walletFinalStays(r.finalUsd)} Nothing was refunded.`,
     nothing_to_refund: () => "This key holds no unspent balance; nothing was refunded.",
     promotional: () => `${STARTER_NO_CASH_SENTENCE} Nothing was refunded, and the key keeps working.`,
-    pending: () => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`,
+    pending: () => (r.finalUsd > 0
+      ? `The refund of $${Number(r.refundUsd || 0).toFixed(2)} to the payment method that paid is recorded, but it has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand. ${walletFinalStays(r.finalUsd)}`
+      : `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`),
     in_flight: () => "A call on this key is still running; send the request again when it ends. Nothing moved.",
     disputed: () => "The payment that bought this key is under a dispute, so the dispute settles what goes back to the card; no refund can be requested with the key while it is open.",
     blocked: () => REFUND_HELD_SENTENCE,
@@ -217,7 +224,75 @@ export function withCreditsSalesDate(html) {
   return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${creditsLegalDate(own)}.`);
 }
 /** The terms version a credits checkout records: the date /terms prints now. */
-export const creditsTermsVersion = () => legalSwitchDate(legalSwitchDate(creditsLegalDate(TERMS_VERSION), "FORM_INBOX", { on: formInboxDataServed(), textDate: FORM_INBOX_TERMS_DATE }), "SELLER_ADS", { on: false });
+export const creditsTermsVersion = () => legalSwitchDate(legalSwitchDate(legalSwitchDate(creditsLegalDate(TERMS_VERSION), "FORM_INBOX", { on: formInboxDataServed(), textDate: FORM_INBOX_TERMS_DATE }), "SELLER_ADS", { on: false }), "CREDITS_MPP_PURCHASE", { on: creditsApiPurchaseOn(), textDate: CREDITS_PURCHASE_TERMS_DATE });
+
+// AGENT TOP-UPS PAID FROM A WALLET. Off unless CREDITS_MPP_PURCHASE=on exactly,
+// and then only while credits are on sale and everything the route rests on is
+// set: the MPP secret that binds a challenge, a state database (the purchase
+// rows), the shared store (the replay claim) and the Tempo method. Off, the
+// route answers 404, no page or answer names it, and the terms read as a build
+// without it prints them. One existing key takes one fixed pack per request,
+// paid in stablecoins on Tempo (src/credits-purchase.js); nothing here sells a
+// first key.
+export const creditsApiPurchaseSwitch = (env = process.env) => String(env.CREDITS_MPP_PURCHASE || "").trim() === "on";
+/** What the switch still waits for, by name (empty = ready). The Tempo half
+ *  is tempoConfigured's own rule (src/mpp-tempo.js), read from the same
+ *  variables so this module stays a leaf (scripts/test-credits-purchase-key.js
+ *  holds the two equal). */
+export function creditsApiPurchaseMissing(env = process.env) {
+  const missing = [];
+  if (!String(env.MPP_SECRET_KEY || "").trim()) missing.push("MPP_SECRET_KEY");
+  if (!stateDbEnabled(env)) missing.push("state database");
+  if (!String(env.REDIS_URL || "").trim() || /^(0|false|off|no)$/i.test(String(env.SHARED_LIMITS ?? "").trim())) missing.push("shared store");
+  const relayOff = String(env.TEMPO_RELAY || "").trim().toLowerCase() === "off";
+  if (!((env.TEMPO_API_KEY || relayOff) && (env.TEMPO_RECIPIENT_ADDRESS || env.WALLET_ADDRESS))) missing.push("Tempo method");
+  return missing;
+}
+export const creditsApiPurchaseOn = (env = process.env) => creditsApiPurchaseSwitch(env) && creditsSalesEnabled() && creditsApiPurchaseMissing(env).length === 0;
+/** The route's address, and the header an agent may send its key in there. */
+export const CREDITS_PURCHASE_PATH = "/api/credits/purchases";
+export const CREDITS_PURCHASE_KEY_HEADER = "X-Api-Key";
+/** The day the terms text shown only while the route is on was written: the
+ *  first terms version that says software presenting a key acts for its
+ *  holder and that a top-up paid from a wallet is final. A key takes a wallet
+ *  top-up only once its holder accepted this version or a later one. */
+export const CREDITS_PURCHASE_TERMS_DATE = "2026-12-23";
+/**
+ * The earliest terms version whose acceptance covers a wallet top-up: the
+ * version /terms carried once the route's text was on the page. That is the
+ * day the switch was turned on (src/legal-switch-days.js records it at the
+ * boot that saw it move), never earlier than the day the text was written. A
+ * key whose holder accepted the terms before that day never saw the text,
+ * whatever date its version carries. While the route sells and no day is
+ * recorded yet (the store has not answered), null: no key is taken as covered.
+ */
+export function creditsPurchaseTermsFloor(env = process.env) {
+  const day = legalSwitchDay("CREDITS_MPP_PURCHASE");
+  if (day) return day > CREDITS_PURCHASE_TERMS_DATE ? day : CREDITS_PURCHASE_TERMS_DATE;
+  return creditsApiPurchaseOn(env) ? null : CREDITS_PURCHASE_TERMS_DATE;
+}
+/**
+ * The floor is a day, and the route goes on at a moment inside one. A version
+ * dated the very day the switch went on was on /terms both before that moment
+ * (without the route's text) and after it, so its date alone does not say
+ * which text the holder accepted. Such an acceptance covers a wallet top-up
+ * only when it was made at or after the moment the switch went on
+ * (`consent.termsAt`, the start of the checkout that took it). One with no
+ * moment on record, on the key or for the switch, is not taken as covering.
+ * Any other version is judged by the floor alone.
+ */
+export function creditsPurchaseTermsCoveredAt(consent) {
+  const day = legalSwitchDay("CREDITS_MPP_PURCHASE");
+  if (!day || consent?.terms !== day) return true;
+  const at = legalSwitchMoment("CREDITS_MPP_PURCHASE");
+  return at != null && Number(consent?.termsAt) >= at;
+}
+/** How long the record of a top-up paid from a wallet is kept (src/credits-purchase.js). */
+export const CREDITS_PURCHASE_RETENTION_YEARS = 10;
+/** A rendered legal page with its "last updated" date moved for the route's text. */
+export function withCreditsPurchaseDate(html, { today = new Date().toISOString().slice(0, 10) } = {}) {
+  return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${legalSwitchDate(own, "CREDITS_MPP_PURCHASE", { on: creditsApiPurchaseOn(), textDate: CREDITS_PURCHASE_TERMS_DATE, today })}.`);
+}
 
 // How every page describes a credits balance: a prepayment for Agent402's own
 // services, spent per call, not a deposit or money held for withdrawal.
@@ -244,6 +319,7 @@ export function noAccountsSentence(off) {
 // top-up page; while they are not, that page sells nothing, so the answer
 // says so and names the paths that do take payment.
 export function creditsTopupFields(baseUrl) {
-  if (creditsSalesEnabled()) return { topup: `${baseUrl}/credits` };
+  // While a key can be topped up from a wallet, the answer also names where an agent reads how.
+  if (creditsSalesEnabled()) return { topup: `${baseUrl}/credits`, ...(creditsApiPurchaseOn() ? { topupFromWallet: `${baseUrl}${CREDITS_PURCHASE_PATH}/setup` } : {}) };
   return { topup: null, topupNote: "New credits are not on sale; a key already issued keeps working. Pay per call with a wallet over x402 or MPP instead.", pay: `${baseUrl}/api/pricing` };
 }

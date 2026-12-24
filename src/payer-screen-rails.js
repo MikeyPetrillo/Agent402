@@ -38,6 +38,11 @@
 //     exists on these rails (a card, or a key bought by card), so this server
 //     runs no screen of its own; the card network's processor screens the
 //     cardholder. The conformance cells say so.
+//   - A credits top-up paid from a wallet (src/credits-purchase.js, off by
+//     default): the paying wallet and every address that signed for it, on
+//     its own stricter screen (src/credits-purchase-screen.js: both lists,
+//     neither older than a day, and no list loaded means no sale), before
+//     the broadcast and again before credit.
 import { screenAddresses, sanctionsScreenStatus, maskAddress } from "./sanctions-screen.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 
@@ -59,6 +64,10 @@ export const PAYER_SCREEN_RAILS = Object.freeze({
   // limited to our own tools, and the region block runs before every gate.
   lightning: { identifier: null, source: null },
   credits: { identifier: null, source: null },
+  // A credits key topped up from a wallet (src/credits-purchase.js): the one
+  // credits purchase that names a payer address. Read by the credits row's
+  // cell only while that route sells.
+  "credits-wallet-top-up": { identifier: "the paying wallet of a top-up and every address that signed for it", source: "src/credits-purchase-screen.js" },
   "card-checkout": { identifier: null, source: null },
   "card-subscription": { identifier: null, source: null },
   "mpp-session": { identifier: "the channel's payer and authorized voucher signer, and the credential's did:pkh source, before the voucher is validated and again after the hold", source: "src/mpp-sessions.js" },

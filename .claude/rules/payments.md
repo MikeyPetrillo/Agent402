@@ -176,6 +176,45 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `CREDITS_CRYPTO=on` (default off; read only while credits are on sale, `creditsCryptoOn`) is what offers that method: off, the pack
   and top-up checkouts send `excluded_payment_method_types: ["crypto"]`; every surface that says how credits are bought reads
   `creditsPayPhrase()` ("card", or "card or crypto (USDC)" while on), never a typed method (`scripts/test-credits-promo.js`).
+- **Credits top-up from a wallet:** `CREDITS_MPP_PURCHASE=on` (default off; `creditsApiPurchaseOn` also needs credits on sale,
+  `MPP_SECRET_KEY`, the state database, the shared store and the Tempo method) serves `POST /api/credits/purchases`,
+  `GET .../{id}` and `GET .../setup` (`src/credits-purchase-route.js`): one fixed pack added to an existing key bought for
+  business use, paid with a signed Tempo transaction (a pull; a transfer already sent is never credited). Off, the routes answer
+  404 and no page, document or answer names them. A boot that finds the route closed and purchase records on file builds the
+  same service selling nothing (`keptCreditsPurchase`): its sweeps still settle open rows and screen again, `GET .../{id}`
+  still answers a purchase that exists to its own key, and the status word reads `attention` while an alarm stands. The key travels in `X-Api-Key` (or `Authorization: Bearer`, and then the
+  challenge names `Payment-Authorization` for the credential). One purchase is one row in `credit_purchases`
+  (`src/credits-purchase.js`): `settling` before anything is sent, then `credited`, `failed`, `refund_owed` or `blocked`; the row
+  is written and the balance reserved before the broadcast, and the same `Idempotency-Key` returns the same purchase.
+  A row ends `failed` only on what the chain says (`tempoPullOutcome`, `src/tempo-confirm.js`: `reverted`, or `absent` with the
+  head block past the transaction's `validBefore`, read twice); an unread chain leaves it `settling` for the sweep. A transaction
+  with no `validBefore`, or one later than the challenge's expiry plus a minute, is refused before it is sent. A payment that
+  lands and cannot be credited is booked owed in the refund ledger at the amount the chain shows, wire `mpp-tempo-credits`,
+  and repaid by hand (`scripts/refund-run.js` class `credits-wallet-top-up`, one a payer a run). A transfer already sent against
+  a purchase challenge is owed only when the chain shows it reached us and neither ledger already holds it, and it is read
+  under the purchase's own claim (`refusedPush`), so the same transfer is never credited as a pull and owed as a push. The two
+  records also meet in the purchase store: before credit the resolver reads the transaction's side record (one that is `watching`
+  or `refund_owed` makes the purchase `refund_owed already_owed`), a side record is booked only after the purchase's own record
+  and the sales ledger are read again (`sideClaim`: credited from it or sold by it closes the record, a purchase still settling
+  makes it wait), and a side record or refund ledger that cannot be read credits nothing until the sweep can read it. The paying wallet
+  and every signer are screened on both lists before the broadcast and before credit (`src/credits-purchase-screen.js`: a list
+  missing or older than a day means no sale), and the wallets of keys that still hold wallet-bought credit are screened again
+  when a list is refreshed (`blocked-credit` event, the key frozen `wallet-listed`). Wallet-bought credit is final: a refund
+  request leaves it on the key, and a card refund or dispute never takes it, also once the card's own money is spent
+  (`walletFinalMicro`). A revoke waits while a top-up settles and holds new top-ups off the key for 15 minutes
+  (`REVOKE_HOLD_MS`). Under the wind-down every paying wallet of a key is screened before anything leaves it
+  (`windDownWalletScreen`): one listed freezes the key and nothing is sent to the card or owed to a wallet, and an unread list
+  sends nothing (`waiting`). Otherwise the unspent share of each wallet payment is booked owed under `<tx>:credits-refund` and
+  its part closes once the ledger row is paid; a request handed back to the balance keeps a booked share on the ledger and
+  returns an unbooked one. The route refuses a
+  personal-use key, a key with no billing place, a key billed in New York (by code, name or ZIP) and a key whose holder has not
+  accepted a terms version dated on or after the day the switch went on (a version dated that very day counts only when
+  accepted at or after the moment it went on, `creditsPurchaseTermsCoveredAt`). It never answers a buyer 429 for paying: the paid
+  retry of a purchase challenge passes the limiter. Counts, the 12-month totals by billing place, the cover view and the alarms
+  are on `/__operator/credits-purchases.json`; `/api/gateway-status` carries `creditsPurchases` while the switch is on, and with it off only as `attention`; the
+  paid canary's `credits-topup` leg buys the $2 pack onto `CANARY_CREDITS_KEY` (`scripts/canary-credits-topup-leg.js`)
+  and the status Worker pages on `attention` or `missing`
+  (`scripts/test-credits-purchase.js`, `-key.js`, `-chain.js`, `-refunds.js`, `-wiring.js`, `-surfaces.js`, `-pg.js`).
 - **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
   `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US
@@ -280,7 +319,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   fraud review; a key with a call in flight waits. A refused card is `needs-other-method`
   (`/__operator/wind-down.json?list=needs-other-method`), never re-sent; `POST /__operator/wind-down/settle`
   records it `paid-other` or `return-to-balance` (the disabled key's balance again, so the unclaimed-property
-  path takes it). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
+  path takes it; refused 409 `part_pending` while any share of the request is still to be sent). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
   Stores without a state database: the stored switch in `WIND_DOWN_FILE` and the run's book in
   `WIND_DOWN_BOOK_FILE` (defaults `/data/wind-down.json` and `/data/wind-down-book.json` when a /data
   volume exists, else none: the operator switch then answers 503 and `SERVICE_WIND_DOWN` is the switch).

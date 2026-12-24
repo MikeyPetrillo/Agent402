@@ -828,6 +828,25 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
 Auto-closes when nothing is owed.`,
   },
   {
+    // A credits top-up paid from a wallet (CREDITS_MPP_PURCHASE; the word is
+    // absent while the switch is off). attention: a payment settled and its
+    // credit is not written, an amount to repay by hand is not yet in the
+    // refund ledger, a purchase is still settling long after its payment
+    // could last land, the sanctions lists cannot be read, or the 12-month
+    // total for California passed its mark. missing: the switch is on and
+    // the route lacks something it needs, so it sells nothing. Both page; ok
+    // and off clear; unknown or absent does neither.
+    title: "Scheduled check needs review: credits-top-up",
+    verdict: ({ gateway: b }) => {
+      const w = b.creditsPurchases?.status;
+      if (w === "attention" || w === "missing") return "bad";
+      return w === "ok" || w === "off" ? "good" : "quiet";
+    },
+    body: () => `/api/gateway-status reports creditsPurchases.status=attention or missing: the credits top-up paid from a wallet needs a person. Read /__operator/credits-purchases.json. Its alarms name what stands: settled-not-credited (a payment settled and the credit is not on the key yet; the sweep retries each minute), owed-not-booked (an amount to repay by hand is not yet in the refund ledger), settling-past-validity (a purchase still settling long after its payment could last land: read the chain for its transaction), screen-unavailable (the sanctions lists cannot be read, so no top-up is sold), california-12-month-total (the rolling total for keys billed in California passed its mark). missing lists what the route needs before it sells (the challenge secret, the state database, the shared store, the Tempo method). Repayments are sent by hand with the refund job, never automatically.
+
+Auto-closes when the word reads ok or off.`,
+  },
+  {
     // Money writes (sales, refund debts, checkout finals, subscription and
     // decide records) kept on the container's local disk because the
     // state database has not taken them (ledgerDeadLetter on

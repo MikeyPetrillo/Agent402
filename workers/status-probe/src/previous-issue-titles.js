@@ -41,6 +41,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "crawl-parse": [],
   "credits-guards": [],
   "credits-refund": ["A refused credits purchase was not refunded"],
+  "credits-top-up": [],
   "dataset": ["Dataset record UNHEALTHY"],
   "date-rot": [],
   "dependency-alert": [],

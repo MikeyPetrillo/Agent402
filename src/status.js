@@ -34,6 +34,8 @@ import { batchOfferedNetworks } from "./batch-settlement.js";
 import { mppLightningEnabled } from "./lightning-config.js";
 import { mppSessionsConfigured, mppSessionCurrencyLabels } from "./mpp-sessions.js";
 import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
+import { creditsApiPurchaseOn } from "./credits-sales.js";
+import { resolveTempoCurrency, tempoTokenLabel, TEMPO_PATH_USD_ADDRESS } from "./tempo-currencies.js";
 
 import { REPO_URL } from "./repo-link.js";
 import { proseHtml } from "./prose-html.js";
@@ -174,6 +176,22 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
     get asset() { return mppSessionCurrencyLabels().join(", "); },
     staleAfterMs: DAILY,
     on: () => mppSessionsConfigured(),
+  }),
+  Object.freeze({
+    // A credits key topped up from a wallet (src/credits-purchase.js), keyed
+    // to the canary's top-up leg (scripts/canary-credits-topup-leg.js), shown
+    // while that route sells.
+    key: "rail_credits-topup",
+    label: "Tempo (credits top-up)",
+    blurb: "Real stablecoin settlement of a credits top-up on Tempo over MPP, proven daily by the paid canary.",
+    // The tokens the route's challenges name, read at render: TEMPO_CURRENCY,
+    // or the Tempo method's default when it is unset (src/mpp-tempo.js envCurrencies).
+    get asset() {
+      const listed = String(process.env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
+      return [...new Set((listed.length ? listed : [TEMPO_PATH_USD_ADDRESS]).map((c) => { const a = resolveTempoCurrency(c); return tempoTokenLabel(a) || a; }))].join(", ");
+    },
+    staleAfterMs: DAILY,
+    on: () => creditsApiPurchaseOn(),
   }),
 ]);
 /** Keys of the switched rows whose switch reads on now. */

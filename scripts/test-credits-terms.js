@@ -82,7 +82,9 @@ const src = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
 const loadedWrites = src.match(/loadedMicro\s*(\+=|=[^=])/g) || [];
 ok(loadedWrites.length === 2 && /const loadedMicro = p\.cents \* 10_000;/.test(src) && /rec\.loadedMicro = \(Number\(rec\.loadedMicro\) \|\| 0\) \+ p\.cents \* 10_000;/.test(src), "loadedMicro is set at mint and raised only by a top-up of a whole pack");
 const api = Object.keys(cr);
-ok(api.filter((k) => /top.?up|add|credit(?!s)|load(?!ed)/i.test(k)).join() === "createTopupCheckout", `the only way the credits API adds to an issued key is a paid top-up checkout (${api.length} methods)`);
+ok(api.filter((k) => /top.?up|add|credit(?!s)|load(?!ed)/i.test(k)).join() === "createTopupCheckout,walletTopup", `the only ways the credits API adds to an issued key are a paid top-up checkout and a top-up paid from a wallet (${api.length} methods)`);
+// The wallet top-up adds a whole pack through the same one write (addPackLoaded), and only once its purchase id is new to the key.
+ok(/const addPackLoaded = \(rec, p\) => \{\s*rec\.loadedMicro = /.test(src) && (src.match(/addPackLoaded\(rec, /g) || []).length === 2 && /if \(Array\.isArray\(rec\.sessions\) && rec\.sessions\.includes\(id\)\) return \{ result: \{ ok: true, dup: true/.test(src), "a card top-up and a wallet top-up raise loadedMicro through one write, the wallet one once per purchase id");
 
 // ---- no expiry -----------------------------------------------------------------
 ok(!/expir/i.test(src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "").replace(/never expire/g, "")), "nothing in credits.js expires a key or a balance");

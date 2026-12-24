@@ -31,7 +31,7 @@ export function planLines(p) {
   const c = p?.credits || {};
   const b = (x) => `${Number(x?.count) || 0} (${money(x?.usd)})`;
   return [
-    `credits: to refund ${b(c.refund)}, unfinished requests ${b(c.pending)}, in flight ${b(c.held)}, skipped (refund, dispute or review) ${b(c.skipped)}, needs another method ${b(c.needsOtherMethod)}, done ${b(c.done)}`,
+    `credits: to refund ${b(c.refund)}, unfinished requests ${b(c.pending)}, in flight ${b(c.held)}, skipped (refund, dispute or review) ${b(c.skipped)}, needs another method ${b(c.needsOtherMethod)}, done ${b(c.done)}, owed by hand to the wallet that paid ${b(c.owedByHand)}`,
     `card monitors: to refund ${Number(p?.cardMonitors?.toRefund) || 0}, disputed skipped ${Number(p?.cardMonitors?.disputedSkipped) || 0}, refunded ${b(p?.cardMonitors?.refunded)}, needs another method ${Number(p?.cardMonitors?.needsOtherMethod) || 0}`,
     `wallet monitors: to book ${Number(p?.walletMonitors?.toBook) || 0} (${money(p?.walletMonitors?.usd)}), booked owed ${Number(p?.walletMonitors?.booked) || 0}, needs another method ${Number(p?.walletMonitors?.needsOtherMethod) || 0}`,
     `needs another method in all: ${b(p?.needsOtherMethod)}; remaining: ${Number(p?.remaining) || 0}`,
@@ -59,11 +59,11 @@ export async function windDownMain({ target, token, live = false, limit = 20, ma
     const body = await r.json().catch(() => ({}));
     if (!r.ok) { log(`pass ${pass} refused (HTTP ${r.status}): ${String(body?.error || "").slice(0, 200)}`); return 1; }
     const c = body.credits || {}, m = body.cardMonitors || {}, w = body.walletMonitors || {};
-    log(`pass ${pass}: credits refunded ${Number(c.refunded) || 0} (${money(c.usd)}), sent and pending ${Number(c.pending) || 0}, skipped ${Number(c.skipped) || 0}, in flight ${Number(c.inFlight) || 0}, errors ${Number(c.errors) || 0}; card monitors ${Number(m.done) || 0}, wallet periods booked ${Number(w.booked) || 0}, needs another method ${(Number(m.needsOtherMethod) || 0) + (Number(w.needsOtherMethod) || 0)}`);
-    const moved = (Number(c.refunded) || 0) + (Number(c.pending) || 0) + (Number(c.skipped) || 0) + (Number(m.done) || 0) + (Number(m.skipped) || 0) + (Number(m.needsOtherMethod) || 0) + (Number(w.booked) || 0) + (Number(w.needsOtherMethod) || 0);
+    log(`pass ${pass}: credits refunded ${Number(c.refunded) || 0} (${money(c.usd)}), sent and pending ${Number(c.pending) || 0}, skipped ${Number(c.skipped) || 0}, in flight ${Number(c.inFlight) || 0}, waiting on the sanctions screen ${Number(c.waiting) || 0}, errors ${Number(c.errors) || 0}; card monitors ${Number(m.done) || 0}, wallet periods booked ${Number(w.booked) || 0}, needs another method ${(Number(m.needsOtherMethod) || 0) + (Number(w.needsOtherMethod) || 0)}`);
+    const moved = (Number(c.refunded) || 0) + (Number(c.pending) || 0) + (Number(c.bookedOwed) || 0) + (Number(c.skipped) || 0) + (Number(m.done) || 0) + (Number(m.skipped) || 0) + (Number(m.needsOtherMethod) || 0) + (Number(w.booked) || 0) + (Number(w.needsOtherMethod) || 0);
     if (!(Number(body.plan?.remaining) > 0) || moved === 0) {
       for (const l of planLines(body.plan)) log(l);
-      log(Number(body.plan?.remaining) > 0 ? "stopped: a pass moved nothing (calls in flight or errors); run again later." : "done: nothing left to refund.");
+      log(Number(body.plan?.remaining) > 0 ? "stopped: a pass moved nothing (calls in flight, a wallet not yet screened, or errors); run again later." : "done: nothing left to refund.");
       return 0;
     }
   }

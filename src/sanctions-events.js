@@ -100,6 +100,7 @@ export const SANCTIONS_EVENT_KINDS = Object.freeze({
   "payout-refused": "rejected",    // a payout (router purchase, refund) to a listed address not sent
   "blocked-refund": "blocked",     // a refund owed to a wallet listed later: held as blocked property
   "blocked-payment": "blocked",    // a credits checkout payment held as blocked property, never refunded: from a listed wallet, or billed in or started from a country under a blocking program
+  "blocked-credit": "blocked",     // credit a wallet paid for on a key, held once that wallet is found listed later (the key is frozen; `dueFrom` is the list's publication date)
   "geo-payment": "rejected",       // a paid request from a sanctioned region, refused before verification
   "region-checkout": "rejected",   // a personal credits purchase billed in or started from a sanctioned region: refused and returned
   "split-leg-listed": "review",    // a share of a settled referral sale that the network's split contract paid to a listed address (found after settlement)
@@ -571,7 +572,9 @@ export async function recordSanctionsEvent(ev = {}, { now = Date.now() } = {}) {
       detail: clip(ev.detail, 300),
       // The payment (or session) the event is about, when the caller names one.
       ...(ev.paymentRef != null ? { paymentRef: clip(ev.paymentRef, 200) } : {}),
-      dueBy: SANCTIONS_EVENT_KINDS[kind] ? new Date(addBusinessDays(now)).toISOString() : null,
+      // `dueFrom` (ms, never after now): the day the property became blocked when
+      // that is earlier than the day it was found (a list's publication date).
+      dueBy: SANCTIONS_EVENT_KINDS[kind] ? new Date(addBusinessDays(Number.isFinite(Number(ev.dueFrom)) && Number(ev.dueFrom) > 0 && Number(ev.dueFrom) <= now ? Number(ev.dueFrom) : now)).toISOString() : null,
       filedAt: null,
       filedRef: null,
       attempts: 1,

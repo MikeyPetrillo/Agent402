@@ -138,6 +138,8 @@ t node scripts/test-stores-pg.js
 t node scripts/test-mpp-sessions-pg.js
 # Form inbox creates on a REAL postgres: the per-owner and server caps hold under concurrent creates from two stores.
 t node scripts/test-form-inbox-pg.js
+# The purchase records of a credits top-up paid from a wallet on a REAL postgres: one writer per purchase, the conditional move, the sweep's open rows, counts, the totals by billing place and the retention delete, each compared with the memory store.
+t node scripts/test-credits-purchase-pg.js
 # The Solana activity scans' stored state: one row a wallet, written in chunks under a lease, read one wallet at a time, bounded.
 t node scripts/test-solana-activity-store-pg.js
 # The stock token swap reader on the database: one replica walks under the lease, a restart resumes from the row, a tick saves nothing over a newer row.

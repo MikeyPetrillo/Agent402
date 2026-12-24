@@ -2170,6 +2170,36 @@ jobs:
               ;;
           esac
 
+      # A credits top-up paid from a wallet (src/credits-purchase-wiring.js): one
+      # word on /api/gateway-status, there only while CREDITS_MPP_PURCHASE is
+      # on. attention and missing page; ok and off close; unknown or absent
+      # does neither. What stands is on /__operator/credits-purchases.json.
+      - name: Credits top-up check (alarm when a wallet top-up needs a person)
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
+        run: |
+          GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
+          WORD=$(printf '%s' "$GW" | jq -r '.creditsPurchases.status // "unknown"' 2>/dev/null || echo unknown)
+          case "$WORD" in attention|missing|ok|off|unknown) ;; *) WORD=unknown ;; esac
+          echo "credits top-up: $WORD"
+          TITLE="Scheduled check needs review: credits-top-up"
+          OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          case "$WORD" in
+            attention|missing)
+              if [ -z "$OPEN" ]; then
+                node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
+              fi
+              ;;
+            ok|off)
+              if [ -n "$OPEN" ]; then
+                gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+          esac
+
       # CDN-range peers reaching the origin without the shared origin secret
       # (src/cdn-client-ip.js): one word on /api/gateway-status. unauthenticated
       # pages; ok and off close; unknown does neither. The count and whether a

@@ -10,7 +10,8 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { REPO_URL } from "./repo-link.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { starterTermsText } from "./credits-starter.js";
-import { STARTER_NO_CASH_SENTENCE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
+import { STARTER_NO_CASH_SENTENCE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, withCreditsPurchaseDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
+import { creditsPurchaseTermsParagraph, creditsRefundRequestAside, creditsDailyLimitOutcome, creditsWindDownRefundPhrase } from "./credits-purchase-copy.js";
 import { answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
 import { publicIndexTermsText, withPublicIndexDate } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
@@ -363,7 +364,7 @@ A machine-readable copy of these refund terms is published at <a href="${CONFORM
 <a href="https://stripe.com" rel="noopener">Stripe</a> under Stripe's terms; we never see card numbers. ${clause("card-report")} A report that was delivered is final. ${creditsHeld ? `Prepaid credits are consumed as you
 call tools, and the unspent balance on a key is refundable on request, with no fee: send
 <code>POST /api/credits/refund</code> with the key as <code>Authorization: Bearer a402_…</code>, and the
-unspent balance, rounded up to the cent, is refunded to the payment method that bought the key, and the key is disabled.
+unspent balance, rounded up to the cent, is refunded to the payment method that bought the key, and the key is disabled.${creditsRefundRequestAside()}
 ${PROMO_REFUND_SENTENCE} ${STARTER_NO_CASH_SENTENCE}
 The same request can be made from the balance page without the key. A balance topped up by more than one
 payment is refunded to the payment methods that paid, newest payment first, never more than a payment has left.
@@ -381,7 +382,7 @@ under $10 on a key is refunded to the payment method that paid, on a request sen
 ${PROMO_REFUND_SENTENCE} A refunded or
 disputed purchase disables the key that purchase issued. A disputed card purchase freezes the key it loaded until
 the dispute's outcome, decided by the card network and reported by Stripe. ${FRAUD_WARNING_RULE}`} One buyer may buy at most $${creditsLimitUsd} of
-credits in any 24 hours; a purchase past that is refunded in full and issues no key. A business
+credits in any 24 hours; ${creditsDailyLimitOutcome()}. A business
 billed in the European Union or the United Kingdom may enter its VAT number at checkout; once the tax
 authority confirms it, the sale is treated as a sale to that business. Card prices include
 payment processing and are shown before you pay. Prices are the same everywhere and include North Carolina
@@ -397,11 +398,10 @@ delivers a report, and a monitor's welcome email, confirm that choice. A monitor
 <a href="#subscriptions">Subscriptions and automatic renewal</a>.</p>
 <p><b>If the service stops.</b> A prepaid credits balance is a prepayment for services we have not yet
 delivered, and it should not depend on us being here forever. If we decide to stop operating the hosted
-service, any unspent prepaid balance is refunded to the payment method that bought it, or, where that method can no
-longer be credited, in the way the law requires, and any amount we owe you is repaid as the
+service, ${creditsWindDownRefundPhrase()}, and any amount we owe you is repaid as the
 <a href="#refunds">refund terms</a> describe. The same applies to an unused monitor period. Nothing here waives a right you have by law,
 and it does not apply to a balance disabled for a refund or dispute.</p>
-<p><b>Free email alerts.</b> A free alert watches one subject with the same daily check a monitor uses and emails you when something changes, at most once a day. It is free, best-effort and not a monitor: no report is generated, delivery is not guaranteed, and we may pause or discontinue alerts at any time. It starts only after you confirm by email and ends the moment you use the unsubscribe link in any alert.</p>
+${creditsPurchaseTermsParagraph()}<p><b>Free email alerts.</b> A free alert watches one subject with the same daily check a monitor uses and emails you when something changes, at most once a day. It is free, best-effort and not a monitor: no report is generated, delivery is not guaranteed, and we may pause or discontinue alerts at any time. It starts only after you confirm by email and ends the moment you use the unsubscribe link in any alert.</p>
 <h2 id="subscriptions">Subscriptions and automatic renewal</h2>
 <p><b>Monitors renew automatically.</b> A monitor is a subscription that bills in advance, by card through Stripe each
 month, or over MPP on Tempo each 30 days from an authorization you sign, and <b>renews automatically at the price shown
@@ -515,5 +515,5 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page))))) });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page)))))) });
 }

@@ -90,6 +90,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   unclaimedReport: { status: ["ok", "due", "overdue", "unknown"] },
   outboundDestinations: { status: ["ok", "new", "burst", "unknown"] },
   creditsRefunds: { status: ["ok", "owed", "unknown"] },
+  creditsPurchases: { status: ["ok", "attention", "missing", "off", "unknown"] },
   cdnOrigin: { status: ["ok", "unauthenticated", "off", "unknown"] },
   settleFailures: { status: ["ok", "burst", "unknown"] },
   coverageReads: { status: ["ok", "degraded", "off", "unknown"], alert: SUSTAINED },
@@ -227,6 +228,10 @@ export const FIELD_WORD_LEGEND = Object.freeze({
   }),
   sellerEye: Object.freeze({
     attention: "A seller's listing here differs from the documents that seller published, on two checks of it in a row; we review it.",
+  }),
+  creditsPurchases: Object.freeze({
+    attention: "A top-up of a credits key paid from a wallet is waiting on a step we finish by hand, or a check it depends on could not be read; we review it.",
+    missing: "Top-ups of a credits key paid from a wallet are switched on, and something they need is not set up on this server, so none is sold.",
   }),
   railWatch: Object.freeze({
     ok: "Every configured payment network is offered, and its settlers are checked again on a schedule.",

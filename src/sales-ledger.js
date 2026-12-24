@@ -66,7 +66,7 @@ import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
 import { x402SalesSql } from "./payer-origin.js";
-import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES, saleSourceOf } from "./revenue-sources.js";
+import { buildSourceBreakdown, PACK_RAIL, WALLET_PACK_RAIL, MPP_WIRES, saleSourceOf } from "./revenue-sources.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isOwnCreditsKey, isOwnCardEmail, ownCreditsKeyIds } from "./own-sales.js";
 import { partialFields } from "./partial-answer.js";
@@ -692,7 +692,7 @@ export function txFromPaymentResponse(headerValue) {
 // Our own card-side purchases (src/own-sales.js): a credits call or pack load
 // on one of our credits keys, or a card checkout whose buyer email is ours.
 // `buyerEmail` is only compared here (by digest), never stored.
-const OWN_KEY_RAILS = new Set(["credits", "card-prepaid"]);
+const OWN_KEY_RAILS = new Set(["credits", "card-prepaid", WALLET_PACK_RAIL]);
 function isOwnCardSideSale({ rail, creditsKey, buyerEmail }) {
   if (OWN_KEY_RAILS.has(rail)) return isOwnCreditsKey(creditsKey);
   if (rail === "card") return isOwnCardEmail(buyerEmail);
@@ -993,11 +993,11 @@ export const OWN_SALE_MAX_ROWS = 200;
 export const OWN_SALE_MAX_PAYMENT_IDS = 50;
 const ownSaleSelectSql = (nKeys, nIds) => {
   const parts = [];
-  if (nKeys) { const h = Array(nKeys).fill("?").join(","); parts.push(`(rail IN ('credits', 'card-prepaid') AND credits_key IN (${h}))`); }
+  if (nKeys) { const h = Array(nKeys).fill("?").join(","); parts.push(`(rail IN ('credits', 'card-prepaid', '${WALLET_PACK_RAIL}') AND credits_key IN (${h}))`); }
   if (nIds) parts.push(`(rail = 'card' AND tx IN (${Array(nIds).fill("?").join(",")}))`);
   return `SELECT id, ts, slug, price_usd, rail, tx, credits_key FROM sales /* private-rail */ WHERE internal = 0 AND (${parts.join(" OR ")}) ORDER BY ts LIMIT ${OWN_SALE_MAX_ROWS + 1}`;
 };
-const markOwnInternal = db.prepare("UPDATE sales /* private-rail */ SET internal = 1 WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', 'card') AND id = ?");
+const markOwnInternal = db.prepare(`UPDATE sales /* private-rail */ SET internal = 1 WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', '${WALLET_PACK_RAIL}', 'card') AND id = ?`);
 /**
  * Mark our own credits and card sales internal. Returns { confirm, keys,
  * paymentIds, matched: [{ ts, slug, rail, priceUsd, idTail }], changed, limit,
@@ -1023,7 +1023,7 @@ export async function markOwnSalesInternal({ paymentIds = [], confirm = false, k
   const rowIds = rows.map((r) => Number(r.id));
   if (USE_PG) {
     const changed = await pgWrite("mark-own-internal", async () => {
-      const r = await stateQuery(`UPDATE ${T("sales")} SET internal = 1, updated_at = ${PG_NOW_MS} WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', 'card') AND id = ANY($1::bigint[]) RETURNING *`, [rowIds]);
+      const r = await stateQuery(`UPDATE ${T("sales")} SET internal = 1, updated_at = ${PG_NOW_MS} WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', '${WALLET_PACK_RAIL}', 'card') AND id = ANY($1::bigint[]) RETURNING *`, [rowIds]);
       for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
       return r.rows.length;
     }, 0);
@@ -1182,24 +1182,26 @@ export async function saleByTxFresh(tx, { force = false } = {}) {
  *  decided by `UPDATE ... WHERE attest_uid IS NULL RETURNING` in Postgres. */
 /**
  * A credits key's VAT number was confirmed: the credits it was loaded with
- * (the pack and top-up sales, rail card-prepaid, by their PaymentIntents)
+ * (the pack and top-up sales, rail card-prepaid, by their PaymentIntents, and
+ * the packs a wallet paid for, rail wallet-prepaid, by their transfers)
  * recorded as consumer-unverified are relabeled reverse-charge. A debit
  * carries the key's status when it is booked (the ledger keeps no key id on
  * it). Amounts never change. Answers the rows changed (database mode: a
  * Promise of it).
  */
-export function relabelCreditsTax(paymentIntents, status = "reverse-charge") {
-  const pis = (Array.isArray(paymentIntents) ? paymentIntents : []).filter((x) => typeof x === "string" && /^pi_[A-Za-z0-9_]{1,200}$/.test(x));
+export function relabelCreditsTax(paymentIntents, status = "reverse-charge", { walletTxs = [] } = {}) {
+  // A pack a wallet paid for (rail wallet-prepaid) is keyed by its transfer's hash.
+  const pis = [...(Array.isArray(paymentIntents) ? paymentIntents : []).filter((x) => typeof x === "string" && /^pi_[A-Za-z0-9_]{1,200}$/.test(x)), ...(Array.isArray(walletTxs) ? walletTxs : []).filter((x) => typeof x === "string" && /^0x[0-9a-f]{64}$/.test(x))];
   const st = cleanTaxStatus(status);
   if (!pis.length || !st) return USE_PG ? Promise.resolve(0) : 0;
   if (USE_PG) {
     return pgWrite("relabel-credits-tax", async () => {
-      const r = await stateQuery(`UPDATE ${T("sales")} SET tax_status = $1, updated_at = ${PG_NOW_MS} WHERE tx = ANY($2::text[]) AND rail = 'card-prepaid' AND tax_status = 'consumer-unverified' RETURNING *`, [st, pis]);
+      const r = await stateQuery(`UPDATE ${T("sales")} SET tax_status = $1, updated_at = ${PG_NOW_MS} WHERE tx = ANY($2::text[]) AND rail IN ('card-prepaid', 'wallet-prepaid') AND tax_status = 'consumer-unverified' RETURNING *`, [st, pis]);
       for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
       return r.rows.length;
     }, 0);
   }
-  try { return db.prepare(`UPDATE sales SET tax_status = ? WHERE tx IN (${pis.map(() => "?").join(",")}) AND rail = 'card-prepaid' AND tax_status = 'consumer-unverified'`).run(st, ...pis).changes; }
+  try { return db.prepare(`UPDATE sales SET tax_status = ? WHERE tx IN (${pis.map(() => "?").join(",")}) AND rail IN ('card-prepaid', 'wallet-prepaid') AND tax_status = 'consumer-unverified'`).run(st, ...pis).changes; }
   catch { return 0; }
 }
 
@@ -1450,7 +1452,7 @@ const NANO_PER_USD = 1e9;
 // alike (the /revenue card payments line, cardSales, counts it as money).
 const qTotalsPage = db.prepare(`
   SELECT internal, rail, COUNT(*) AS n, SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
-  ${WINDOW_PAGE} AND (${PUBLIC_RAIL_SQL} OR rail IN ${COUNTED_RAILS_SQL}) AND rail <> 'card-prepaid' GROUP BY internal, rail`);
+  ${WINDOW_PAGE} AND (${PUBLIC_RAIL_SQL} OR rail IN ${COUNTED_RAILS_SQL}) AND rail <> 'card-prepaid' AND rail <> '${WALLET_PACK_RAIL}' GROUP BY internal, rail`);
 // Exact nano-dollars to dollars at 4 decimals, half up, in integers (no float
 // rounding of the total itself). Exact while |nano| < 2^53 ($9M).
 function nanoToUsd4(nano) {
@@ -1843,16 +1845,18 @@ export function externalSalesForSlugs(slugs, sinceMs, untilMs) {
 /**
  * Prepaid credits by US state and calendar year (UTC), from the key's billing
  * address: packs sold (dollars and count) and the calls paid from them, the two
- * figures a state's sales tax threshold counts. Private, like the reader below.
+ * figures a state's sales tax threshold counts. A pack is counted however it
+ * was paid: by card (card-prepaid) or from a wallet (wallet-prepaid). Private,
+ * like the reader below.
  */
 export function creditsSalesByState() {
   try {
     return db.prepare(
       `SELECT strftime('%Y', ts / 1000, 'unixepoch') AS year, substr(buyer_region, 4) AS state,
-              SUM(rail = 'card-prepaid') AS packs, ROUND(SUM(CASE WHEN rail = 'card-prepaid' THEN price_usd ELSE 0 END), 2) AS packsUsd,
+              SUM(rail IN ('card-prepaid', '${WALLET_PACK_RAIL}')) AS packs, ROUND(SUM(CASE WHEN rail IN ('card-prepaid', '${WALLET_PACK_RAIL}') THEN price_usd ELSE 0 END), 2) AS packsUsd,
               SUM(rail = 'credits') AS calls, ROUND(SUM(CASE WHEN rail = 'credits' THEN price_usd ELSE 0 END), 4) AS callsUsd
          FROM sales
-        WHERE internal = 0 AND rail IN ('card-prepaid', 'credits') AND ${ONCE_SQL} AND buyer_region LIKE 'US-%'
+        WHERE internal = 0 AND rail IN ('card-prepaid', 'credits', '${WALLET_PACK_RAIL}') AND ${ONCE_SQL} AND buyer_region LIKE 'US-%'
         GROUP BY year, state ORDER BY year DESC, state`
     ).all();
   } catch { return []; }
@@ -2261,13 +2265,14 @@ export function mppTxHashes() {
 }
 
 // Every MPP-wire row in a time window, for the daily reconciliation job
-// (src/mpp-reconcile.js). Includes the Tempo subscription charges, which pay
-// the same recipient. The payer rides along ONLY because the EVM leg's
+// (src/mpp-reconcile.js). Includes the Tempo subscription charges and the
+// credits packs a wallet paid for (wire mpp-tempo-credits), which pay the
+// same recipient. The payer rides along ONLY because the EVM leg's
 // on-chain check needs it (from == payer); the reconciler never copies it
 // into its summary. Bounded by `limit`.
 const qMppWindow = db.prepare(`
   SELECT id, ts, slug, price_usd, quote_usd, rail, network, payer, tx, internal, wire
-  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning', 'mpp-tempo-subscription', 'mpp-session') AND ts >= ? AND ts < ?
+  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning', 'mpp-tempo-subscription', 'mpp-session', 'mpp-tempo-credits') AND ts >= ? AND ts < ?
   ORDER BY id ASC LIMIT ?`);
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function mppLedgerRows(sinceMs, untilMs = Date.now(), { limit = 50_000 } = {}) {
@@ -2592,7 +2597,7 @@ function* salesSummarySteps({ days = 30, detailed = false } = {}) {
 const qSourcePage = db.prepare(`
   SELECT rail, network, wire, asset, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
          SUM(CAST(ROUND((CASE WHEN rail = '${PACK_RAIL}' THEN ${CARD_KEPT_USD_SQL} ELSE ${SALE_AMOUNT_SQL} END) * ${NANO_PER_USD}) AS INTEGER)) AS nano
-  ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR (rail = '${PACK_RAIL}' AND ${CARD_KEPT_SQL}))
+  ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR (rail = '${PACK_RAIL}' AND ${CARD_KEPT_SQL}) OR rail = '${WALLET_PACK_RAIL}')
   GROUP BY rail, network, wire, asset, recent`);
 // The token amounts of the external sales paid in a non-dollar token
 // (CASHCAT), summed in BigInt: an 18-decimal amount does not fit a SQL sum.
