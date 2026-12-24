@@ -56,7 +56,8 @@
 //                    wherever they sit (one record, a delimited line, an
 //                    array of values, a record keyed by the person's name,
 //                    sibling nodes, first and last columns; see
-//                    personStructure below);
+//                    personStructure below); weak for a job advert that gives
+//                    a line or an inbox beside a person-shaped employer;
 //   person_contact   a person's name beside an address that carries that
 //                    name (jdoe@, jane.doe@), with or without a job;
 //   person_role_record  (weak) one record holding a person-shaped name (two to four
@@ -272,7 +273,7 @@ const KEY_MARKS = new Int32Array(4096), KEY_MARK_READ = 24;
 let keyWalks = 0;
 // `titled`: whether the walk met a key that may be a job title's (AD_TITLE_RE finds no other), whatever parts its letters.
 const TITLED_KEY_RE = /t[ _-]*i[ _-]*t[ _-]*l[ _-]*e|p[ _-]*o[ _-]*s[ _-]*i[ _-]*t[ _-]*i[ _-]*o[ _-]*n|r[ _-]*o[ _-]*l[ _-]*e|j[ _-]*o[ _-]*b[ _-]*n[ _-]*a[ _-]*m[ _-]*e/i;
-const keyMemo = () => ({ kept: null, titled: false, walk: (keyWalks = (keyWalks + 8) | 0) });
+const keyMemo = () => ({ kept: null, titled: false, advert: null, walk: (keyWalks = (keyWalks + 8) | 0) });
 function keyMet(key, asked) {
   const n = key.length;
   let h = Math.imul(n ^ asked, 0x9e3779b1);
@@ -992,15 +993,19 @@ function codeValue(x, keyed = false) {
   return keyed ? figures > 0 || (other && x.indexOf(" ") < 0 && x === x.toUpperCase()) : figures > 1;
 }
 // Whether a value holds a job word of its own, its codes set aside. `core`: its letters core; `value`: the
-// whole of it, the figures at its ends too; `key`: the key or heading it stands under. Under a job's own key
+// whole of it, the figures at its ends too; `key`: the key or heading it stands under, or `holder`, the key of the
+// list or the record it is an item or the name of. Under a job's own key
 // (role, job_title; a bare "title" may be a product's) a value holding a job word is a job, figures or not.
-function jobWord(core, value, key = null) {
+function jobWord(core, value, key = null, holder = null) {
   if (!JOB_VALUE_RE.test(core)) return false;
   const v = normValue(value).trim();
   if (key != null && key.length <= KEY_MEMO_LEN && CODE_KEY_RE.test(joinedKey(key)) && codeValue(v, true)) return false;
   if (!/[0-9]/.test(v) || (key != null && key.length <= KEY_MEMO_LEN && !/^title$/i.test(keyCore(key)) && roleKey(ROLE_JOB_KEY_RE, key) && !thingTitle(key))) return true;
-  return JOB_VALUE_RE.test(v.split(" ").filter((w) => !codeValue(w)).join(" "));
+  return (holder !== null && postKey(holder)) || JOB_VALUE_RE.test(v.split(" ").filter((w) => !codeValue(w)).join(" "));
 }
+// A key or heading that holds people's jobs and no product's code: role, roles, job_title. (An order has positions too.)
+const POST_KEY_RE = /(?:job[ _-]?title|role|designation)s?$/i;
+const postKey = (k) => k.length <= KEY_MEMO_LEN && POST_KEY_RE.test(keyCore(k)) && roleKey(ROLE_JOB_KEY_RE, keyCore(k).replace(/s$/i, ""));
 // A record's job value: a job word in a value of at most 80 characters once
 // padding is dropped (a page or product title longer than that is not a job).
 const jobValue = (x, key = null) => { const core = lettersCore(normValue(x)); return core.length <= 80 && (jobWord(core, x, key) || (JOB_SCRIPT_RE.test(core) && UNCASED_JOB_RE.test(core))); };
@@ -1360,6 +1365,17 @@ function headings(row, budget) {
   const heads = row.map((x) => { const t = headText(x); return t.length <= 60 ? unquoted(t) : ""; });
   return heads.some((h) => roleKey(ROLE_NAME_KEY_RE, h)) ? heads : null;
 }
+/** The first row of a table none of whose headings names a person: its job headings alone (null for any other), or null. */
+function jobHeadings(row, budget) {
+  if (row.length < 2 || row.length > HEADINGS_MAX) return null;
+  budget.spend(row.length * NODE_UNITS);
+  let found = null;
+  for (let i = 0; i < row.length; i++) {
+    if (typeof row[i] !== "string" || row[i].length > KEY_MEMO_LEN || !POST_KEY_RE.test(keyCore(unquoted(row[i])))) continue;
+    if (postKey(unquoted(row[i]))) (found ??= row.map(() => null))[i] = unquoted(row[i]);
+  }
+  return found;
+}
 
 // A job advert names a job and an employer, and no person: "Bright Harbor" under its company key is no more a
 // person than "Salt Lake City" under its location. A record or a table's row is an advert on its own evidence only
@@ -1418,6 +1434,34 @@ function advertOf(bits, list = 0) {
 }
 /** Whether an advert's `bits` name its employer: a name under its title, role or category is then a post's. */
 const advertOrg = (bits) => (bits & (AD_ORG | AD_POSTING)) !== 0;
+// An advert is delivered with its employer's name, and one that also gives a line or an inbox to reach is withheld when
+// that name could be a person's: a weak match, since "Bright Harbor" and "Jane Doe" have one shape. A line is a phone
+// under a phone's key or written as one (a date, a number or a pay range is none), never the company's own; an inbox
+// is an address that is no role's.
+const AD_INBOX = new Set("apply application applications applicants hire hiring talent recruit recruitment recruiter recruiters resume resumes cv employment staffing vacancy vacancies people work join joinus".split(" "));
+const AD_LINE_KEY_RE = /phone|telefon|mobile|whatsapp|(?:^|[ _-])(?:tel|cell)$/i;
+const AD_LINE_RE = /(?<![\d+(.-])(?:\+\d(?:[ ().-]{0,2}\d){8,14}|\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|\d{3}([ .-])\d{3}\1\d{4})(?![\d-])/;
+const advertInbox = (local) => !AD_INBOX.has(local.split(/[._-]/)[0]);
+const advertLine = (s, key, keyed) => keyed || (key == null ? AD_LINE_RE.test(s) : !businessKey(key) && (phoneKey(key) || AD_LINE_KEY_RE.test(key) || AD_LINE_RE.test(s)));
+// A day under a key that says when a job was posted or closes, as a date or in seconds: no phone, whatever its digits.
+const DAY_RE = /^\s*(?:(?:19|20)\d\d([-/.])\d\d?\1\d\d?(?:[T ][\d:.]+ ?(?:Z|[+-]\d\d:?\d\d)?)?|\d\d?([-/.])\d\d?\2(?:19|20)\d\d|1\d{9}(?:\d{3})?)\s*$/, AD_DAYS = AD_MARKS * 6;
+const AD_DAY_KEY_RE = /post|clos|dead|valid|apply/i;
+// Whether a place's own field holds a job and a line or an inbox beside its names ("Jane Doe, CEO, +1 ..."), as 1 or 0: a person's.
+function leadField(cells, budget) {
+  let held = 0;
+  for (const c of cells) {
+    if (typeof c !== "string") continue;
+    budget.spend(c.length * 2 + 1);
+    const core = lettersCore(normValue(c));
+    if (core.length <= 80 && jobWord(core, c)) held |= 1; else if (AD_LINE_RE.test(c) || contactIn(c)?.kind === "email") held |= 2;
+  }
+  return held === 3 ? 1 : 0;
+}
+// Whether an advert gives a person-shaped employer (one of `names`), its job and a line or an inbox, all its own.
+const advertReached = (direct, job, names) => job !== null && names.some((n) => n.employer && !(n.sent && job.sent)
+  && (n.advert === null ? n.group === direct.group && n.group === job.group : inAdvert(direct.within, n.advert) && inAdvert(job.within, n.advert)));
+// Whether a container stands in the advert `ad`, or is it.
+const inAdvert = (c, ad) => { for (let i = 0; i < 5 && c !== null; i++, c = c.up) if (c === ad) return true; return false; };
 // Whether a field says anything: not empty, false, zero, or a word for nothing.
 const BLANK_RE = /^(?:n\/?a|none|null|nil|unknown|undefined|not (?:available|specified|provided)|tb[acd]|false|0+(?:\.0+)?|[-\u2013\u2014_.?\s]*)$/i;
 function filled(x, deep = 2) {
@@ -1454,18 +1498,18 @@ function advertField(key, c, budget, memo) {
     if (kind === 3) return i === 0 && advert(c, budget, memo) && c.org ? 3 : 0;
     // A bare name is the employer's only inside the employer's own record, one that gives it no job.
     if (kind === 0 || (kind === 4 && (i > 0 || c.key == null || (advertKey(memo, c.key) & AD_KIND) !== 1 || !advertRead(c, budget, memo) || c.job))) return 0;
-    if (kind !== 4 && advert(c, budget, memo)) return kind;
+    if (kind !== 4 && advert(c, budget, memo)) { memo.advert = c; return kind; }
     key = c.key; c = c.up;
   }
   return 0;
 }
-/** The first line of a table as its columns, when they are an advert's or one holds product codes; else null. */
+/** The first line of a table as its columns, when they are an advert's or one holds a job's days or product codes; else null. */
 function tableColumns(row, budget) {
   if (row.length < 2 || row.length > HEADINGS_MAX || row.includes(SENTENCE)) return null;
   budget.spend(row.length * ATOM_UNITS);
   const names = row.map((x) => (x.length <= KEY_MEMO_LEN ? unquoted(x) : "")), bits = names.map(advertBits);
   const adverts = advertOf(bits.reduce((a, b) => a | b, 0));
-  return adverts || names.some((k) => CODE_KEY_RE.test(joinedKey(k))) ? { names, bits, adverts, ad: false, org: false } : null;
+  return adverts || bits.some((b) => (b & AD_DAYS) !== 0) || names.some((k) => CODE_KEY_RE.test(joinedKey(k))) ? { names, bits, adverts, ad: false, org: false } : null;
 }
 /** Whether a row (`cells` from `from` to `to`) of a table with an advert's columns is one, on what it fills in. */
 function advertRow(columns, cells, from, to, budget) {
@@ -1507,9 +1551,9 @@ function columnsAsRows(v, keys, budget) {
  *  bound leaves any unread) and by the work budget (throws ScanBudgetSpent,
  *  or ends at the weak match already found). */
 export function personStructure(body, echoed = () => false, { onOverflow = null, budget = workBudget(), readBody = null, reads = null, keys = null } = {}) {
-  const out = { row: false, record: false, pattern: null };
+  const out = { row: false, record: false, advert: false, pattern: null };
   try { return readStructure(body, echoed, out, onOverflow, budget, readBody, reads, keys); }
-  catch (e) { if (out.row && e instanceof ScanBudgetSpent) return out; throw e; }
+  catch (e) { if ((out.row || out.advert) && e instanceof ScanBudgetSpent) return out; throw e; }
 }
 // What a key is, read once in a scan for each key met again: 1 a business's, 2 a phone's, 4 a byline's.
 function keyKind(memo, k) {
@@ -1586,7 +1630,9 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
   let boxed = -1, boxer = null, box = null, keyOf = null, colKey = null, byline = 0, marks = 0;
   // The container being read (see advert), the columns of the table being read and the cell's own, and whether
   // the value being read is the whole of its field.
-  let within = null, columns = null, column = null, wholeField = true, fieldKind = -1;
+  let within = null, columns = null, column = null, wholeField = true, fieldKind = -1, fieldCells = null, fieldLead = -1;
+  // The newest line or inbox an advert gives (advertLine).
+  let direct = null;
   // Whether the value being read is an advert's employer, place or posting field (read once a value).
   // An answer whose keys the text walk has met, none of them like a job title's, holds no advert's record.
   const titles = keys === null || keys.titled;
@@ -1594,7 +1640,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
     if (columns !== null) { const kind = columns.ad && column !== null ? advertKey(memo ??= keyMemo(), column) & AD_KIND : 0; return kind === 3 ? columns.org : kind === 1 || kind === 2; }
     if (!titles) return false;
     if (fieldKind < 0) fieldKind = advertField(keyOf, within, budget, memo ??= keyMemo());
-    return fieldKind === 2 || (fieldKind > 0 && wholeField);
+    return (fieldKind === 2 && (wholeField || !(fieldLead < 0 ? (fieldLead = leadField(fieldCells, budget)) : fieldLead))) || (fieldKind > 0 && wholeField);
   };
   // Read once per key (one value may hold a job in every cell).
   let titledKey = null, titledIs = false;
@@ -1607,6 +1653,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
   // be a job and nothing else, and the name under no byline.
   const jobOf = (n, j) => n.plain && !n.by && n.group === j.group && titled(j) && !ofThing(j.key) && wholeJob(j);
   const check = () => {
+    if (direct !== null && !out.advert) out.advert = advertReached(direct, job, names);
     if (!near(name)) {
       // An advert's employer is no person beside a job, but an address that carries its name is still a contact.
       const org = near(contact) && contact.kind === "email" ? names.findLast((n) => n.org && near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words)) : null;
@@ -1643,7 +1690,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
     if (singleWords && ofAdvert()) {
       const words = core.split(/,? /).filter((w) => !w.endsWith("."));
       if (words.length < 2) return false;
-      names.push({ at, group, src, words, sent: sent(), org: true }); if (names.length > LEAD_WINDOW) names.shift();
+      names.push({ at, group, src, words, sent: sent(), org: true, employer: (columns !== null ? advertKey(memo, column) & AD_KIND : fieldKind) === 1, advert: columns !== null ? null : memo.advert }); if (names.length > LEAD_WINDOW) names.shift();
       return true;
     }
     if (full) { setName({ at, group, src, words: core.split(" ").filter((w) => !w.endsWith(".")), sent: sent() }); return true; }
@@ -1673,11 +1720,19 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
       const bareName = colKey == null ? s : unquoted(s);
       if (uncasedNameValue(bareName) && namesPerson(memo ??= keyMemo(), nameKey)) { setName({ at, group, src, words: normValue(bareName).split(/[ \u3000\u30fb\u00b7]/), sent: sentOf(), uncased: true }); check(); return strong(); }
     }
-    if (core.length <= 80 && (jobWord(core, column === null ? s : unquoted(s), column ?? colKey ?? keyOf) || (JOB_SCRIPT_RE.test(core) && UNCASED_JOB_RE.test(core)))) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
+    if (core.length <= 80 && ((JOB_VALUE_RE.test(core) && jobWord(core, column === null ? s : unquoted(s), column ?? colKey ?? keyOf, within !== null && colKey === null && (keyOf === null || keyOf === "name") ? within.key : null)) || (JOB_SCRIPT_RE.test(core) && UNCASED_JOB_RE.test(core)))) { job = { at, group, src, within, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey || colKey != null) {
-      const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
+      let c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
+      if (c !== null && c.kind === "phone" && s.length <= 40 && AD_DAY_KEY_RE.test(column ?? colKey ?? keyOf ?? "") && DAY_RE.test(s) && (advertKey(memo ??= keyMemo(), column ?? colKey ?? keyOf) & AD_DAYS) !== 0) c = null;
       const held = contact;
-      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, soft: !!c.soft, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
+      if (c) {
+        contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, soft: !!c.soft, sent: c.address ? echoed(c.address) : sentOf() };
+        if (columns !== null ? columns.ad : titles && within !== null) {
+          budget.spend(s.length);
+          if (c.kind === "email" ? advertInbox(c.local) : advertLine(s, column ?? colKey ?? keyOf, !!hint?.keyed)) direct = { group, within: columns !== null ? null : within };
+        }
+        check();
+      }
       // A typeset phone that matches nothing yet never hides an address before it.
       if (c?.typeset && contact && held && near(held)) contact = held;
     }
@@ -1717,11 +1772,14 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
       const lineSrc = (to) => (table || to - from < 2 || rowShaped(cells, from, to) ? 0 : to - from === 2 && shortCells(cells, from, to) ? -(++srcs) : ++srcs);
       let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
       src = lineSrc(to);
-      if (table) heads = headings(cells.slice(0, to), budget);
+      const first = table ? cells.slice(0, to) : null;
+      if (table) heads = headings(first, budget);
+      const jobHeads = table && !heads ? jobHeadings(first, budget) : null;
       let line = 0, headLine = heads ? 0 : -1;
       const outerCol = colKey;
-      columns = table ? tableColumns(cells.slice(0, to), budget) : null;
+      columns = table ? tableColumns(first, budget) : null;
       wholeField = cells.length === 1 || (cells.length === 2 && typeof cells[1] === "string" && COMPANY_WORD_RE.test(cells[1]));
+      fieldCells = cells;
       for (let i = 0; i < cells.length; i++) {
         const c = cells[i];
         if (c === SENTENCE) continue;
@@ -1734,7 +1792,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
           if (table && !heads && line < HEADING_ROWS && (heads = headings(cells.slice(from, to), budget))) headLine = line;
           continue;
         }
-        colKey = heads && line > headLine && to - from === heads.length ? heads[i - from] : outerCol;
+        colKey = heads && line > headLine && to - from === heads.length ? heads[i - from] : jobHeads !== null && line > 0 && to - from === jobHeads.length ? jobHeads[i - from] ?? outerCol : outerCol;
         column = columns !== null && line > 0 && to - from === columns.names.length ? columns.names[i - from] : null;
         const prev = i > from && typeof cells[i - 1] === "string" ? cells[i - 1] : "";
         const hint = { keyed: underPhone, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
@@ -1765,7 +1823,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
     // A node's fixed cost here and in the text walk before it.
     budget.spend(NODE_UNITS);
     const [key, v, biz, g, tel, by, cols, inside] = stack.pop();
-    within = inside; fieldKind = -1;
+    within = inside; fieldKind = fieldLead = -1;
     colKey = typeof cols === "string" ? cols : null;
     group = g;
     keyOf = key;
@@ -1779,7 +1837,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
       const own = ++groups;
       // Rows given as arrays: the first row's headings, or the ones beside them.
       const isRow = Array.isArray(cols) && !Array.isArray(v[0]);
-      const heads = isRow ? null : headingRowOf(v, budget) || (Array.isArray(cols) ? cols : null);
+      const heads = isRow ? null : headingRowOf(v, budget) || (Array.isArray(cols) ? cols : v.length > 1 && Array.isArray(v[0]) ? jobHeadings(v[0], budget) : null);
       for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own, tel, by, isRow ? (v.length === cols.length ? cols[i] : null) : Array.isArray(v[i]) ? heads : null, here]);
       continue;
     }
@@ -1863,6 +1921,7 @@ function scanned(body, { sent = null, workMax = SCAN_WORK_MAX, onWork = null } =
   // withheld but weak: it excludes the payer and never bars the seller. The
   // field patterns are still read after it: a strong one beside it wins.
   const weakRow = structure.row && structure.prose ? { pattern: structure.pattern, weak: true, prose: true } : null;
+  const advertRow = structure.advert ? { pattern: "person_role_row", weak: true } : null;
   if (structure.row && !weakRow) return done({ pattern: structure.pattern || "person_role_row" });
   // Beside a weak row, an address or a profile URL is a match of its own only
   // as a whole value (a record's field), not as a part of that running text.
@@ -1903,8 +1962,8 @@ function scanned(body, { sent = null, workMax = SCAN_WORK_MAX, onWork = null } =
       if (/@v?[0-9]+(?:\.[0-9]+){1,2}$/.test(m[0])) continue; // a package and its version (lodash.merge@4.6.2), not a domain
       if (personalLocalPart(m[0].split("@")[0]) && wholeValue(m) && !echoed(m[0])) return done({ pattern: "personal_email" });
     }
-  } catch (e) { return done(weakRow || unscannedBy(e)); }
-  if (weakRow) return done(weakRow);
+  } catch (e) { return done(weakRow || advertRow || unscannedBy(e)); }
+  if (weakRow || advertRow) return done(weakRow || advertRow);
   // A name beside a job and nothing else a company record cannot carry: the
   // answer is withheld, and the hit is weak (it never bars a seller).
   if (structure.record) return done({ pattern: "person_role_record", weak: true });
