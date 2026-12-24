@@ -52,6 +52,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   sanctionsScreen: { status: ["fresh", "stale", "missing", "unknown"] },
   sanctionsReport: { status: ["clear", "due", "attention", "unknown"] },
   childSafetyReport: { status: ["clear", "pending", "due", "unknown"] },
+  sellerAdReview: { status: ["clear", "pending", "due", "refund-pending", "unknown"] },
   privacyRepresentatives: { status: ["ok", "attention"] },
   operatorLegacyToken: { status: ["off", "in-use", "attention", "unknown"] },
   formInboxSweep: { status: ["ok", "stale", "unknown"] },
@@ -160,6 +161,7 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   pending: "An item is waiting to finish; it is retried until it does.",
   mismatch: "Our records and the chain disagree on at least one item; we review it.",
   charged_failed: "At least one call was charged and then failed; it is recorded for a refund.",
+  "refund-pending": "A refund we approved was sent, and the card processor has not finished it.",
   "registry-kept": "A listing source kept its last good read because a new one could not be used.",
   paused: "Paused for now; it resumes on its own.",
   no_credentials: "Posting has no credentials, so nothing is posted.",
@@ -225,6 +227,10 @@ export const STATUS_WORD_LEGEND = Object.freeze({
 export const FIELD_WORD_LEGEND = Object.freeze({
   capDropped: Object.freeze({
     none: "Every route's 402 carries every payment option the route offers.",
+  }),
+  sellerAdReview: Object.freeze({
+    pending: "A paid seller ad waits for us to read it before it starts.",
+    due: "A paid seller ad needs a person's decision now: a screen matched it, its payment drew a warning, its wait is about to end, or a refund waits for approval.",
   }),
   sellerEye: Object.freeze({
     attention: "A seller's listing here differs from the documents that seller published, on two checks of it in a row; we review it.",

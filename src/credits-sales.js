@@ -81,6 +81,37 @@ export const REFUND_HELD_SENTENCE = `This refund cannot be sent from here, so no
  *  sentence every surface that names one carries. Kept here, a leaf module,
  *  so the refund answers below read it. */
 export const STARTER_NO_CASH_SENTENCE = "A starter balance is promotional credit: it has no cash value and is never refunded, paid out, transferred or exchanged for money. Credits you buy are refundable as our terms describe.";
+/** What a refund request answers while a payment it draws on was made in
+ *  stablecoins (src/credits.js `awaitingApproval`), on the key route and the
+ *  balance page: that payment goes back in USDC to the wallet that paid, and
+ *  only once we approve it. For that share the holder has nothing more to
+ *  send. A balance loaded by more than one payment can also hold a share
+ *  that is not done for another reason (`retryUsd`: a card refund that did
+ *  not go through): asking again is what retries that one, so the sentence
+ *  says so instead of "you do not need to ask again". */
+export const refundAwaitingApprovalSentence = (r) => {
+  const usd = (v) => `$${Number(v || 0).toFixed(2)}`;
+  // A key that also holds credit bought from a wallet is not closed: that share is final and stays on it.
+  const stays = Number(r?.finalUsd) > 0 ? ` ${walletFinalStays(r.finalUsd)}` : "";
+  const lead = `The refund of ${usd(r?.refundUsd)} is recorded${stays ? "" : " and the balance is closed"}. A payment made in USDC is refunded in USDC to the wallet that paid, once we approve it; ${usd(r?.awaitingUsd)} is waiting for that approval`;
+  return Number(r?.retryUsd) > 0
+    ? `${lead}. The other ${usd(r.retryUsd)} has not gone through yet: ask again to retry it; if it still cannot be sent, we refund it by hand.${stays}`
+    : `${lead}, and you do not need to ask again.${stays}`;
+};
+/** What a refused purchase's email says of a payment made in USDC whose
+ *  refund waits for our approval (src/credits.js refuseAndRefund): the same
+ *  rule as USDC_REFUND_SENTENCE below, as the rest of "your payment ...". */
+export const REFUSED_USDC_REFUND_PHRASE = "will be refunded in full in USDC to the wallet that paid, once we approve the refund";
+/** What a page says of the payment of a refused purchase, from its claim
+ *  answer (src/credits.js refusedAnswer): refunded, still to come, in USDC
+ *  once we approve it (`awaitingApproval`), or nothing for a payment that is
+ *  held (`held`: no refund is on its way, so none is promised). Leads with a
+ *  space, or is empty. */
+export const refusedPaymentSentence = (c) => (c?.refunded ? " Your payment was refunded in full." : c?.held === true ? "" : c?.awaitingApproval === true ? ` Your payment ${REFUSED_USDC_REFUND_PHRASE}.` : " Your payment will be refunded in full.");
+/** The /terms sentence for the same rule (the refund terms, "By card."). It
+ *  is printed with the refund terms a balance carries, whatever CREDITS_CRYPTO
+ *  reads now: a balance bought in USDC keeps this rule after the switch moves. */
+export const USDC_REFUND_SENTENCE = "A purchase or top-up paid in USDC is refunded in USDC to the wallet that paid, once we approve the refund.";
 /** POST /api/credits/refund's answer for a refund request's outcome (src/credits.js
  *  requestRefund): its HTTP status and body. Every status the request can
  *  answer is mapped; anything else is a 500. */
@@ -94,9 +125,10 @@ export function keyRefundAnswer(r) {
     wallet_final: () => `${walletFinalStays(r.finalUsd)} Nothing was refunded.`,
     nothing_to_refund: () => "This key holds no unspent balance; nothing was refunded.",
     promotional: () => `${STARTER_NO_CASH_SENTENCE} Nothing was refunded, and the key keeps working.`,
-    pending: () => (r.finalUsd > 0
-      ? `The refund of $${Number(r.refundUsd || 0).toFixed(2)} to the payment method that paid is recorded, but it has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand. ${walletFinalStays(r.finalUsd)}`
-      : `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`),
+    pending: () => (r.awaitingApproval === true ? refundAwaitingApprovalSentence(r)
+      : r.finalUsd > 0
+        ? `The refund of $${Number(r.refundUsd || 0).toFixed(2)} to the payment method that paid is recorded, but it has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand. ${walletFinalStays(r.finalUsd)}`
+        : `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`),
     in_flight: () => "A call on this key is still running; send the request again when it ends. Nothing moved.",
     disputed: () => "The payment that bought this key is under a dispute, so the dispute settles what goes back to the card; no refund can be requested with the key while it is open.",
     blocked: () => REFUND_HELD_SENTENCE,
@@ -224,7 +256,7 @@ export const creditsBalanceMaxCents = () => {
 // and this one (never a day after today, UTC), and a credits checkout records
 // that printed date as the terms version the buyer accepted. With sales off
 // the pages keep their own dates.
-export const CREDITS_SALES_TERMS_DATE = "2026-12-15";
+export const CREDITS_SALES_TERMS_DATE = "2026-12-23";
 export function creditsLegalDate(own, today = new Date().toISOString().slice(0, 10)) {
   if (!creditsSalesEnabled()) return own;
   return CREDITS_SALES_TERMS_DATE > own && CREDITS_SALES_TERMS_DATE <= today ? CREDITS_SALES_TERMS_DATE : own;

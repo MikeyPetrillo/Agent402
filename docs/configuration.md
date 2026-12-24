@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1376 variables in 133 groups.
+1382 variables in 133 groups.
 
 ## Contents
 
@@ -337,7 +337,7 @@ holds it.
 | --- | --- | --- | --- |
 | `CREDITS_ABANDONED_HOLD_MS` | Credits abandoned hold, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_BALANCE_MAX_USD` | The most one credits key's balance may hold, in USD; a pack or top-up above it is not offered. Never above the code ceiling CREDITS_BALANCE_CEILING_USD (1000): a larger value reads as the ceiling. | `100` | `src/changelog.js`, `src/credits-sales.js` |
-| `CREDITS_CRYPTO` | on lets the credits checkouts and top-up checkouts offer the Stripe account's stablecoin payment method (USDC), while CREDITS_SALES is on, and every surface that says how credits are bought says card or crypto (USDC). Unset, those checkouts exclude it and every surface says card. |  | `src/credits-sales.js` |
+| `CREDITS_CRYPTO` | on lets the credits checkouts and top-up checkouts offer the Stripe account's stablecoin payment method (USDC), while CREDITS_SALES is on, and every surface that says how credits are bought says card or crypto (USDC). Unset, those checkouts exclude it and every surface says card. On, the method is still withheld on a checkout the CDN places in New York and on a checkout for a signed-in account with a balance billed there (src/credits-crypto-region.js). A refund of a payment made with it is sent only when the operator approves it, whatever this switch reads then, and a top-up billed in New York leaves that state's code on its balance's record either way. |  | `src/credits-sales.js` |
 | `CREDITS_DAILY_MAX_USD` | The most one buyer may buy in prepaid credits in any 24 hours, in USD; a pack above it is not offered. Never above the code ceiling CREDITS_DAILY_CEILING_USD (5000): a larger value reads as the ceiling. | `50` | `src/credits-sales.js` |
 | `CREDITS_DEBIT_WAIT_MS` | Credits debit wait, in milliseconds. | `3000` | `src/credits.js` |
 | `CREDITS_DIR` | Card store directories when no state database is set (default <data root>/credits and <data root>/human-checkout). |  | `src/credits.js` |
@@ -1004,7 +1004,7 @@ holds it.
 | --- | --- | --- | --- |
 | `OPERATOR_ACCESS_FILE` | Operator access record file path when the server runs without a state database. |  | `src/operator-access-record.js` |
 | `OPERATOR_ACCESS_FLUSH_MS` | How often, in milliseconds, the operator access record's counted rows are folded into its document. |  | `src/operator-access-record.js` |
-| `OPERATOR_ACTOR_TOKENS` | Per-actor operator tokens as JSON: actor name to the SHA-256 digest of its token and the routes it is honored on (docs/operator-actors.md). Digests only, never a token. |  | `src/changelog.js`, `src/operator-actors.js` |
+| `OPERATOR_ACTOR_TOKENS` | Per-actor operator tokens as JSON: actor name to the SHA-256 digest of its token and the routes it is honored on (docs/operator-actors.md). Digests only, never a token. |  | `src/changelog.js`, `src/operator-actors.js`, `src/seller-ad-refund-click.js` |
 | `OPERATOR_AUTH_FAIL_ALERT` | Failed operator-token attempts per hour before the guessing alarm pages. | `100` | `src/server/operator-auth.js` |
 | `OPERATOR_LEGACY_TOKEN` | Set to off to refuse the shared operator token (AGENT402_OPERATOR_TOKEN) once every caller has an actor token; unset, it is accepted. |  | `src/operator-actors.js` |
 | `OPERATOR_PASSKEYS_FILE` | Operator passkey store file path when the server runs without a state database. |  | `src/operator-passkeys.js` |
@@ -1407,9 +1407,11 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `SELLER_ADS` | on sells an outside seller one labeled ad for its own service (a flat price for 7 days, by card) and shows it on the search surfaces; closing shows the ads already paid for and sells none; anything else: off, and an ad still running is held, then ended with its unused days refunded after 7 days. Selling also needs the Stripe key, its webhook secret and the mail sender. |  | `src/credits-sales.js`, `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
+| `SELLER_ADS` | on sells an outside seller one labeled ad for its own service (a flat price for 7 days, by card) and shows it on the search surfaces; closing shows the ads already paid for and sells none; anything else: off, and an ad still running is held, then ended after 7 days with its unused days owed back. A refund, by card or in USDC, is sent only by the operator's approval: a code from the daily mail pasted into seller-ad-refund.yml, or POST /__operator/seller-ads/refund-approve. Selling also needs the Stripe key, its webhook secret and the mail sender. |  | `src/credits-sales.js`, `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
 | `SELLER_ADS_FILE` | Seller ads store file path, used when no state database is set. |  | `src/seller-ads.js` |
 | `SELLER_ADS_MAX` | Seller ads that may run at once (a whole number of at least 1, anything else reads as the default). With every place taken no checkout opens and the order page says when the next one opens. | `5` | `src/sponsored-switch.js` |
+| `SELLER_ADS_REVIEW` | Unset or any value but off: a paid seller ad waits until we have read it, shown nowhere and on its place, and starts when the operator approves it (its 7 days count from then); one declined, or not read within 3 days, does not start and its whole price is owed back until the operator approves the refund; one a screen matched, or whose payment is disputed, waits for a person or the bank instead. off: an ad starts at its payment. |  | `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
+| `SELLER_ADS_USDC` | on lets a seller ad's checkout take USDC beside the card, while SELLER_ADS is on and SELLER_ADS_REVIEW is not off: offered to an order from a US business opened from a US state other than New York, as the CDN places the request (no proven state: card only). An ad paid in USDC waits to be read, and a refund of one is sent only by the operator's approval: a code from the daily mail pasted into seller-ad-refund.yml, or POST /__operator/seller-ads/refund-approve. Anything else: off, card only; a refund still owed on an ad paid in USDC waits for that approval either way. The Stripe account needs its stablecoin payment method active. |  | `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
 | `SELLER_AD_VAT_REGISTER` | on = a seller ad order's EU VAT number and legal name are sent to the European Commission's VAT register at checkout, for an order whose country ads are sold to, once its site is proven. Unset = no order is sent to the register and every VAT number waits for a person. Ads are sold to the United States alone, where no new order holds a VAT number, and an order kept from before for another country is sent to no register, so it changes nothing today. |  | `src/eu-vat-register.js` |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
 | `SELLER_EYE` | The seller's-eye check (each seller's record against the documents the crawl holds); off turns it off. |  | `src/server.js` |

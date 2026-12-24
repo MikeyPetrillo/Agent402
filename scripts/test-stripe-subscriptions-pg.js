@@ -12,6 +12,7 @@
 //     subscription keeps the record's product and target.
 // Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
+import { stripeInvoices } from "./lib/stripe-invoices.js";
 import { mkdtempSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -46,6 +47,7 @@ const stripe = {
   checkout: { sessions: { retrieve: async (id) => ({ id, mode: "subscription", payment_status: "paid", subscription: `sub_${id}`, customer: "cus_1", metadata: { product: "domain-monitor", target: "example.com" }, customer_details: { email: "a@example.test" } }) } },
   subscriptions: { retrieve: async () => ({ status: "active" }) },
 };
+Object.assign(stripe, stripeInvoices({ in_disp: { amount_paid: 900, payment_intent: "pi_disp" }, in_ov: { amount_paid: 900, payment_intent: "pi_ov" } }));
 const make = () => createStripeSubscriptions({ stripe, baseUrl: "https://example.test", storePath: STORE });
 
 // Container A in its own process: it loads, then records on command, then is killed.
@@ -177,7 +179,7 @@ try {
     const dA = mkD(), dB = mkD({ onDisputeClosed: (pi, o) => closedHook.push({ pi, ...o }) });
     await wait(300);
     await Promise.all([dA.reload(), dB.reload()]);
-    await sendTo(dA, { id: "evt_d_inv", type: "invoice.paid", data: { object: { id: "in_disp", subscription: "sub_cs_three", amount_paid: 900, customer: "cus_1", payments: { data: [{ payment: { payment_intent: "pi_disp" } }] } } } });
+    await sendTo(dA, { id: "evt_d_inv", type: "invoice.paid", data: { object: { id: "in_disp", subscription: "sub_cs_three", amount_paid: 900, customer: "cus_1" } } });
     await sendTo(dA, { id: "evt_d_open", type: "charge.dispute.created", data: { object: { id: "dp_pg", payment_intent: "pi_disp", amount: 900 } } });
     ok(dA.get("sub_cs_three")?.disputed === true && dA.listDisputed().some((d) => d.subId === "sub_cs_three" && d.lastPaymentIntent === "pi_disp"), "a dispute marks the record on the container that received it");
     await dB.reload();
@@ -195,7 +197,7 @@ try {
     const oA = mkD(), oB = mkD();
     await wait(300);
     await Promise.all([oA.reload(), oB.reload()]);
-    await sendTo(oA, { id: "evt_ov_inv", type: "invoice.paid", data: { object: { id: "in_ov", subscription: "sub_cs_three", amount_paid: 900, customer: "cus_1", payment_intent: "pi_ov" } } });
+    await sendTo(oA, { id: "evt_ov_inv", type: "invoice.paid", data: { object: { id: "in_ov", subscription: "sub_cs_three", amount_paid: 900, customer: "cus_1" } } });
     await oB.reload();
     await sendTo(oA, { id: "evt_ov_disp", type: "charge.dispute.created", data: { object: { id: "dp_ov", payment_intent: "pi_ov", amount: 900 } } });
     ok(oB.get("sub_cs_three")?.disputed !== true, "B's copy predates the dispute (the overlap under test)");

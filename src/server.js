@@ -594,7 +594,7 @@ import { monitorsPage, monitorThanksPage } from "./monitors-page.js";
 import { createManageLinkHandler, createManageOpenHandler, createFreshLinkHandler, subManageMessage, reportManageMessage, manageExpiryAt } from "./monitor-manage-link.js";
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicker, normalizeManagerSlug, isSeededTicker, seededManager, programmaticThinReady } from "./programmatic-pages.js";
 import { createMonitorScheduler } from "./monitor-scheduler.js";
-import { createCredits, sellablePacks, CREDIT_PACKS, sanctionedRegionTreatment, EU_UK as CREDITS_EU_UK } from "./credits.js";
+import { createCredits, sellablePacks, CREDIT_PACKS, sanctionedRegionTreatment, stablecoinOf, EU_UK as CREDITS_EU_UK } from "./credits.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { callsLeft as creditsCallsLeft, offeredPackCoverage, setCoverageReadiness } from "./credits-coverage.js";
 import { openAiRoutes } from "./tools/openai-upstream.js";
@@ -753,11 +753,12 @@ import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponso
 import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisputedBudgetOwed } from "./sponsored-budget.js";
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
-import { sponsoredPolicyPage, advertisingTermsPage, adTextsDate } from "./sponsored-listing-copy.js";
-import { anyAdsShown, sellerAdsMode, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
+import { sponsoredPolicyPage, advertisingTermsPage, advertisingTermsDate } from "./sponsored-listing-copy.js";
+import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdUsdcTextsServed, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
 import { readEuVat } from "./eu-vat-register.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
+import { refundClickReady } from "./seller-ad-refund-click.js";
 import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
@@ -4262,7 +4263,7 @@ const _xReplyWatch = createXReplyWatch({ isDraining: () => draining });
 _xReplyWatch.start();
 // The switches whose text the legal pages print: the day one moves is the day
 // those pages were last updated (src/legal-switch-days.js).
-void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off", CREDITS_MPP_PURCHASE: creditsApiPurchaseOn() });
+void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst(), SELLER_ADS_USDC: sellerAdsUsdc(), CREDITS_MPP_PURCHASE: creditsApiPurchaseOn() });
 app.get("/__operator/x-replies.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   try { res.set("Cache-Control", "private, no-store").json(await _xReplyWatch.view()); }
@@ -4476,13 +4477,17 @@ try {
     // _humanCheckout are wired below.
     onPaymentSession: (session) => (session?.metadata?.seller_ad ? sellerAds.claim(session.id) : session?.metadata?.credits_pack && _credits ? _credits.claim(session.id)
       : session?.metadata?.product && _humanCheckout ? _humanCheckout.fulfill(session.id, { fresh: true }) : null),
+    // A delayed payment that failed: a seller ad's order is open to be paid again.
+    onPaymentSessionFailed: (session) => (session?.metadata?.seller_ad ? sellerAds.paymentFailed(session.id) : null),
     // A refunded or disputed payment marks its card sale in the ledger (the
     // /revenue card payments line counts only what was kept), then a pack's
     // balance follows it; a closed dispute counts a won sale again
     // (src/card-reversal-hooks.js).
     ...createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits: () => _credits, sellerAds: () => sellerAds }),
     // A refund sent on request settles by its own status (src/credits.js settleRefund).
-    onRefundUpdated: (refund) => (refund?.metadata?.seller_ad_refund ? sellerAds.refundUpdated(refund) : _credits ? _credits.settleRefund(refund) : null),
+    // A refund made by hand carries no mark of ours: a seller ad knows it by its payment.
+    // One of a card monitor in a wind-down that fails later is owed again (src/credits-winddown.js).
+    onRefundUpdated: async (refund) => (refund?.metadata?.winddown_sub ? windDownRun().refundUpdated(refund) : (await sellerAds.refundUpdated(refund)) || refund?.metadata?.seller_ad_refund || !_credits ? null : _credits.settleRefund(refund)),
     // An early fraud warning freezes the key that payment loaded and refunds its unspent balance.
     // On a seller ad's payment it ends the ad and returns the whole price.
     onFraudWarning: async (paymentIntent, o) => (await sellerAds.fraudWarning(paymentIntent) ? null : _credits ? _credits.fraudWarning(paymentIntent, o) : null),
@@ -4590,8 +4595,16 @@ async function creditsPurchasesField() {
   const word = await creditsPurchasesWord();
   return word === "attention" ? { creditsPurchases: { status: word } } : {};
 }
+// A wallet that pays for a seller ad in USDC is screened against the same list
+// before the ad starts and before a refund: this covers a server on which
+// nothing above or below starts it, after they have had their turn. With the
+// switch off again it still starts while a record of one is held: a refund owed
+// on it waits for this screen.
+let _payerScreenTurn = false;
+const startPayerScreen = () => { if (_payerScreenTurn && sellerAdUsdcTextsServed() && !sanctionsScreenStarted()) startSanctionsScreen(); };
+{ const s = setTimeout(contained("sanctions-screen-start", () => { _payerScreenTurn = true; startPayerScreen(); }), 30_000); s.unref?.(); }
 // Seller ads (src/seller-ads.js), off unless SELLER_ADS: an outside seller buys
-// one labeled ad for its own service by card. Made without reading its store.
+// one labeled ad for its own service by card, or in USDC with SELLER_ADS_USDC. Made without reading its store.
 let _sellerAdsStripe = null;
 const sellerAds = createSellerAds({
   baseUrl: BASE_URL,
@@ -4606,11 +4619,11 @@ const sellerAds = createSellerAds({
   walletBlocked: blockedWalletAmong,
   removed: isRemovedOrigin,
   selfCheck: (origin) => validateOriginInput(origin, { selfOrigin: BASE_URL }).error || null,
+  coinOf: stablecoinOf,
   regionTreatment: (cc) => (sanctionedCountry(cc) ? sanctionedRegionTreatment(cc) : null),
   recordSanctions: recordSanctionsEvent,
-  termsDate: () => adTextsDate(),
+  termsDate: () => advertisingTermsDate(),
   recordSale: ({ priceUsd, tx, billing, email }) => recordSale({ slug: SELLER_AD_SLUG, priceUsd, rail: "card", network: "stripe", payer: null, tx, wire: "stripe-checkout", ...billingLocationOf(billing), buyerEmail: email }),
-  recordOwed: recordRefundOwedVerdict,
   mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: BASE_URL, ...extra }); return m ? faSendEmail(m) : false; },
 });
 // The minute job while ads may run. Switched off, an hourly pass holds and then
@@ -4618,8 +4631,10 @@ const sellerAds = createSellerAds({
 // is read at boot in either state: while it holds a record, /privacy, the
 // advertising terms and the private page stay.
 {
+  // Ads sold while the owner's phone approval of a refund is not set up: said at boot, and on the operator's list (refundClick).
+  if (sellerAdsForSale() && !refundClickReady().ready) console.warn(`[seller-ads] refund approval from the mail's code is NOT READY: missing ${refundClickReady().missing.join("; ")}. Refunds can only be approved with an operator token until it is (docs/operator-actors.md)`);
   sellerAds.refresh().catch((e) => console.warn(`[seller-ads] store read failed (${String(e?.message || e).slice(0, 80)})`));
-  const pass = contained("seller-ads", () => { sellerAds.tick().catch((e) => console.warn(`[seller-ads] pass failed (${String(e?.message || e).slice(0, 120)})`)); });
+  const pass = contained("seller-ads", () => { sellerAds.tick().then(startPayerScreen).catch((e) => console.warn(`[seller-ads] pass failed (${String(e?.message || e).slice(0, 120)})`)); });
   setTimeout(pass, sellerAdsMode() === "off" ? 5 * 60_000 : 1_000).unref();
   setInterval(pass, sellerAdsMode() === "off" ? 3_600_000 : 60_000).unref();
 }
@@ -5868,6 +5883,12 @@ app.get("/api/gateway-status", async (req, res) => {
     // public answer, so nobody outside learns that such an event exists. The
     // status Worker and the heartbeat read it with their tokens.
     ...(full || probeRead ? { childSafetyReport: { status: (() => { try { return childSafetyReportStatus(); } catch { return "unknown"; } })() } } : {}),
+    // Paid seller ads that wait for us (src/seller-ads.js reviewWord): clear while
+    // none waits, pending while one waits to be read, due while one needs a
+    // person now (a screen matched it, the card network warned about its
+    // payment, its wait ends within a day, or a USDC refund waits for approval). OPERATOR-ONLY, and only with the
+    // operator token: nobody outside learns that an ad waits or was matched.
+    ...(full ? { sellerAdReview: { status: (() => { try { return sellerAds.reviewWord(); } catch { return "unknown"; } })() } } : {}),
     // An operator credential used as it was not before, in the last 24 hours
     // (src/operator-sign-in-watch.js), and a burst of wrong ones from one
     // address inside the hour (src/server/operator-auth.js). OPERATOR-ONLY,
@@ -7006,7 +7027,7 @@ app.get("/__operator/wind-down.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "no-store");
   const list = req.query?.list === "needs-other-method";
-  try { res.json({ ...windDownState(), plan: await windDownRun().plan(), ...(list ? { needsOtherMethod: await windDownRun().needsOtherMethod() } : {}) }); }
+  try { res.json({ ...windDownState(), plan: await windDownRun().plan(), ...(list ? { needsOtherMethod: await windDownRun().needsOtherMethod(), waiting: await windDownRun().waiting() } : {}) }); }
   catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 // {"on": true|false, "note": "..."}: the stored switch (SERVICE_WIND_DOWN, when set, still wins).
@@ -7044,7 +7065,7 @@ app.post("/__operator/wind-down/settle", express.json({ limit: "4kb" }), async (
   if (!_credits) return res.status(404).json({ error: "credits are not configured" });
   const keyId = String(req.body?.keyId || "");
   if (!/^[0-9a-f]{12}$/.test(keyId)) return res.status(400).json({ error: "keyId must be a 12-character key id" });
-  try { const r = await _credits.windDownSettle(keyId, { action: req.body?.action, note: req.body?.note }); res.status(r.status === "invalid" ? 400 : r.status === "not_found" ? 404 : r.status === "not_listed" ? 409 : 200).json(r); }
+  try { const r = await _credits.windDownSettle(keyId, { action: req.body?.action, note: req.body?.note }); res.status(r.status === "invalid" ? 400 : r.status === "not_found" ? 404 : r.status === "unread" ? 503 : r.status === "not_listed" || r.status === "already_refunded" ? 409 : 200).json(r); }
   catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 if (!humanCheckoutEnabled()) {

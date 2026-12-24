@@ -391,7 +391,7 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
   delete process.env.CREDITS_EFW_AUTO_REFUND;
   // Through the webhook, wired as the server wires it (src/server.js onDisputeClosed).
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
-  const wh = createStripeSubscriptions({ stripe: { ...stripe, webhooks: { constructEvent: (body, sig) => { if (sig !== "goodsig") throw new Error("bad signature"); return JSON.parse(body.toString()); } } }, baseUrl: "https://agent402.tools", storePath: join(DIR, "subs-dl.json"),
+  const wh = createStripeSubscriptions({ stripe: { ...stripe, invoicePayments: { list: async () => ({ object: "list", data: [], has_more: false }) }, webhooks: { constructEvent: (body, sig) => { if (sig !== "goodsig") throw new Error("bad signature"); return JSON.parse(body.toString()); } } }, baseUrl: "https://agent402.tools", storePath: join(DIR, "subs-dl.json"),
     onChargeReversed: (pi, type, reversal) => cr.disableByPaymentIntent(pi, type === "charge.dispute.created" ? "disputed" : "refunded", reversal), onDisputeClosed: (pi, o) => cr.disputeClosed(pi, o) });
   const ev = (id, type, object) => Buffer.from(JSON.stringify({ id, type, data: { object } }));
   paid("cs_hA", "credits-10", "pi_hA", "ha@x.com");
@@ -496,7 +496,7 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
 
   // Through the webhook, wired as the server wires it, with each dispute's id.
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
-  const wh = createStripeSubscriptions({ stripe: { ...stripe, webhooks: { constructEvent: (body, sig) => { if (sig !== "goodsig") throw new Error("bad signature"); return JSON.parse(body.toString()); } } }, baseUrl: "https://agent402.tools", storePath: join(DIR, "subs-two.json"),
+  const wh = createStripeSubscriptions({ stripe: { ...stripe, invoicePayments: { list: async () => ({ object: "list", data: [], has_more: false }) }, webhooks: { constructEvent: (body, sig) => { if (sig !== "goodsig") throw new Error("bad signature"); return JSON.parse(body.toString()); } } }, baseUrl: "https://agent402.tools", storePath: join(DIR, "subs-two.json"),
     onChargeReversed: (pi, type, reversal) => cr.disableByPaymentIntent(pi, type === "charge.dispute.created" ? "disputed" : "refunded", reversal), onDisputeClosed: (pi, o) => cr.disputeClosed(pi, o) });
   const ev = (id, type, object) => Buffer.from(JSON.stringify({ id, type, data: { object } }));
   const pair = async (tag) => {
@@ -601,7 +601,7 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
 // ---- the webhook: signed, once per event, fixture events --------------------------------------------
 {
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
-  const wstripe = { ...stripe, webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } }, subscriptions: { retrieve: async (id) => ({ id, status: "active" }) } };
+  const wstripe = { ...stripe, invoicePayments: { list: async () => ({ object: "list", data: [], has_more: false }) }, webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } }, subscriptions: { retrieve: async (id) => ({ id, status: "active" }) } };
   const warned = [], failed = [], reversed = [];
   const subs = createStripeSubscriptions({ stripe: wstripe, baseUrl: "https://agent402.tools", storePath: join(DIR, "subs.json"),
     onChargeReversed: (pi, type) => reversed.push([pi, type]), onFraudWarning: async (pi, o) => { warned.push([pi, o.warningId]); return { status: "frozen" }; }, onPaymentFailed: (f) => failed.push(f) });

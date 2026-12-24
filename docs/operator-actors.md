@@ -36,12 +36,17 @@ credential by the guessing budget and the operator access record
   boot log names the reason, never a digest.
 
 Each workflow reads its own Actions secret, `OPERATOR_TOKEN_<ACTOR>` (the
-actor name in upper case, hyphens as underscores).
+actor name in upper case, hyphens as underscores). `seller-ad-refund.yml` reads
+two, one a job, with no fallback to the shared token: `ad-refund-check` can
+only ask whether a code still stands, and `ad-refund-send`, kept in the
+`refund-approval` environment alone, sends that one refund.
 
 ## Actors and their rules
 
 | Actor | Workflow | Rules |
 |---|---|---|
+| ad-refund-check | seller-ad-refund.yml | POST /__operator/seller-ads/refund-check |
+| ad-refund-send | seller-ad-refund.yml | POST /__operator/seller-ads/refund-send |
 | brave-reconcile | brave-reconcile.yml | GET /__operator/stats |
 | charged-failure-alert | charged-failure-alert.yml | GET /__operator/stats |
 | credits-winddown | credits-winddown.yml | GET /__operator/wind-down.json; POST /__operator/wind-down/refunds |

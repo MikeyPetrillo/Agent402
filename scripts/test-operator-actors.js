@@ -152,7 +152,10 @@ const table = new Map(); // actor -> { workflow, rules }
     const uses = [...text.matchAll(/\$\{\{\s*([^}]*secrets\.AGENT402_OPERATOR_TOKEN[^}]*)\}\}/g)].map((m) => m[1].trim());
     ok(Boolean(row) && uses.length > 0 && uses.every((u) => u === `secrets.${secret} || secrets.AGENT402_OPERATOR_TOKEN`), `${f}: reads its own secret ${secret || "(no row)"} first, the shared one only as the fallback (${uses.length})`);
   }
-  ok(readers.length === table.size, `every workflow that reads the operator token has one row, and every row a workflow (${readers.length} workflows, ${table.size} rows)`);
+  // A workflow whose jobs hold their own tokens and never the shared one: each of its rows names one it reads.
+  const own = [...table].filter(([, t]) => !readers.includes(t.workflow));
+  ok(own.map(([a]) => a).sort().join() === "ad-refund-check,ad-refund-send" && own.every(([a, t]) => { const text = readFileSync(new URL(t.workflow, dir), "utf8"); return text.includes(`${"$"}{{ secrets.OPERATOR_TOKEN_${a.toUpperCase().replace(/-/g, "_")} }}`) && !text.includes("AGENT402_OPERATOR_TOKEN"); }), `a workflow with no shared token has a row for each token it reads (${own.map(([a]) => a).join(", ")})`);
+  ok(readers.length + own.length === table.size, `every workflow that reads the operator token has one row, and every row a workflow (${readers.length} workflows, ${table.size} rows)`);
 }
 
 // ---- booted ------------------------------------------------------------------------------

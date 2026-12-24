@@ -25,7 +25,9 @@ app.get("/__operator/monitors.json", async (req, res) => {
   // Card subscriptions a dispute holds out of fulfillment: Stripe may still
   // bill one whose dispute ended, so the operator sees each with its outcome.
   const disputed = _subs ? _subs.listDisputed() : [];
-  res.set("Cache-Control", "no-store").json({ ...(_monitors ? _monitors.status() : { enabled: false }), disputedSubscriptions: disputed, mppSubscriptions: mpp });
+  // Refunds and disputes whose monitor could not be read from Stripe yet (null: the list itself could not be).
+  const unread = _subs ? await _subs.listUnread().catch(() => null) : [];
+  res.set("Cache-Control", "no-store").json({ ...(_monitors ? _monitors.status() : { enabled: false }), disputedSubscriptions: disputed, reversalsNotMatched: unread, mppSubscriptions: mpp });
 });
 // Close stale rail-canary subscriptions now (the boot sweep's lever). Canary
 // product only; a real subscriber is never touched. Status writes only.

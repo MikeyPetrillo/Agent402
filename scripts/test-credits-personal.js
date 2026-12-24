@@ -89,6 +89,16 @@ const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), l
   const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(sdn, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
   if (!loaded.ok || !(await waitUntil(() => K.sanctionsStatus().payoutScreen.loaded))) throw new Error("the sanctions list fixture did not load");
 }
+// A refused purchase paid in stablecoins is not refunded by the server
+// itself (src/credits.js chargeIsStablecoin): it is owed, awaiting the
+// operator's approval, and the approval sends it. `heldThenApproved` reads
+// both halves: nothing sent and listed as awaiting approval, then sent.
+const heldThenApproved = async (id) => {
+  const pi = `pi_${id}`;
+  const held = !refunds.some((r) => r.payment_intent === pi) && (await cr.refusalsAwaitingApproval()).includes(id);
+  const ap = await cr.approveRefusalRefund(id);
+  return held && ap.status === "refunded" && refunds.filter((r) => r.payment_intent === pi).length === 1 && !(await cr.refusalsToRefund()).includes(id);
+};
 const checkout = async (country) => { await cr.createCheckout(PACK, { email: "a@x.com", country }); return creates.pop(); };
 const usesOf = (c) => c.custom_fields.find((f) => f.key === "use").dropdown.options.map((o) => o.label);
 
@@ -327,9 +337,9 @@ personal(true);
   const SZ = await cr.claim(at("cs_sc_zero", { card: "crypto", extra: { amount_total: 0, amount_subtotal: CENTS, total_details: { amount_discount: CENTS } } }));
   ok(SZ.status !== "not_completed", `...and so does one a promotion code paid in full, which carries no card either (${SZ.status})`);
   const SW = await cr.claim(at("cs_sc_where", { card: "crypto", meta: { credits_where: "CA" } }));
-  ok(SW.reason === "personal_us_only" && SW.refunded && !SW.key, "a stablecoin purchase started from outside the US is refunded and issues nothing");
+  ok(SW.reason === "personal_us_only" && SW.refunded === false && !SW.key && await heldThenApproved("cs_sc_where"), "a stablecoin purchase started from outside the US issues nothing; its refund waits for approval, then is sent");
   const SB = await cr.claim(at("cs_sc_bill", { card: "crypto", country: "CA" }));
-  ok(SB.reason === "personal_us_only" && SB.refunded, "...and so is one billed outside the US");
+  ok(SB.reason === "personal_us_only" && SB.refunded === false && await heldThenApproved("cs_sc_bill"), "...and so does one billed outside the US");
   const SN = await cr.claim(at("cs_sc_none", { card: "crypto", meta: { credits_where: "none" } }));
   ok(SN.reason === "personal_us_only", "...and one whose start had no proven country");
   const K = await cr.claim(at("cs_card_us", {}));
@@ -345,8 +355,17 @@ personal(true);
   ok(tco.metadata?.credits_where === "US", "a personal top-up checkout keeps the country it was started from");
   const TS = await cr.claim(paid("cs_sc_top", { card: "crypto", email: "cs_sc_us@x.com", meta: { credits_topup: S.keyId, credits_account: "cs_sc_us@x.com", credits_where: "US" } }));
   ok(TS.status === "topped_up", `a personal top-up paid in stablecoins from the US lands (${TS.status} ${TS.reason || ""})`);
+  const mailsBefore = mails.length;
   const TW = await cr.claim(paid("cs_sc_top2", { card: "crypto", email: "cs_sc_us@x.com", meta: { credits_topup: S.keyId, credits_account: "cs_sc_us@x.com", credits_where: "DE" } }));
-  ok(TW.reason === "personal_us_only" && TW.refunded, "...and one started from outside the US is refunded");
+  // The email for a refusal whose refund waits for approval says so; it never says the refund was made.
+  {
+    const { REFUSED_USDC_REFUND_PHRASE } = await import("../src/credits-sales.js");
+    const { waitUntil } = await import("./lib/wait-until.js");
+    await waitUntil(() => mails.length > mailsBefore);
+    const m = JSON.stringify(mails.slice(mailsBefore));
+    ok(mails.length === mailsBefore + 1 && [].concat(mails.at(-1).to).join() === "cs_sc_us@x.com" && m.includes(`your payment ${REFUSED_USDC_REFUND_PHRASE}.`) && /in USDC to the wallet that paid, once we approve the refund/.test(m) && !/was refunded in full/.test(m), `the email for a refused stablecoin top-up says the payment is refunded in USDC once we approve it (${m.slice(0, 400)})`);
+  }
+  ok(TW.reason === "personal_us_only" && TW.refunded === false && await heldThenApproved("cs_sc_top2"), "...and one started from outside the US adds nothing; its refund waits for approval, then is sent");
 }
 
 // ---- everywhere: CREDITS_PERSONAL_ALL -------------------------------------------------
@@ -375,8 +394,8 @@ personal(true);
   ok(AC.status === "minted", "a stablecoin purchase billed in Brazil issues its key");
   ok(loads[loads.length - 1]?.taxStatus === null, "control: a sale Stripe computed no tax on is not booked as taxed");
   const AR = await cr.claim(at("cs_all_ir", { country: "IR", card: "crypto", where: "DE" }));
-  ok(AR.status === "not_completed" && AR.reason === "personal_region" && AR.refunded && !AR.key && /sanctions/.test(AR.error), "a personal purchase billed in a sanctioned region is refunded and says why");
-  ok(refunds.some((r) => r.payment_intent === "pi_cs_all_ir"), "...its payment is returned (Iran: a rejected transaction, 31 CFR part 560)");
+  ok(AR.status === "not_completed" && AR.reason === "personal_region" && AR.refunded === false && !AR.key && /sanctions/.test(AR.error), "a personal purchase billed in a sanctioned region is refused and says why");
+  ok(await heldThenApproved("cs_all_ir"), "...its payment, made in stablecoins, is returned once the operator approves it (Iran: a rejected transaction, 31 CFR part 560)");
   // North Korea and Cuba run blocking programs: the payment is held, never returned.
   const refundsBeforeBlocked = refunds.length;
   const AW = await cr.claim(at("cs_all_kp", { country: "US", card: "crypto", where: "KP" }));
@@ -385,7 +404,7 @@ personal(true);
   ok(ACU.status === "not_completed" && ACU.refunded === false && !ACU.key && refunds.length === refundsBeforeBlocked, `a business purchase billed in Cuba issues nothing and is held, not refunded (${ACU.status}, ${ACU.refunded})`);
   ok(!(await cr.refusalsToRefund()).some((x) => ["cs_all_kp", "cs_biz_cu"].includes(String(x?.sessionId || x))), "...and neither held payment is listed as a refund owed");
   const AIRB = await cr.claim(paid("cs_biz_ir", { country: "IR", card: "crypto", address: { country: "IR" } }));
-  ok(AIRB.status === "not_completed" && AIRB.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_ir"), `a business purchase billed in Iran is refused and returned (${AIRB.status})`);
+  ok(AIRB.status === "not_completed" && AIRB.refunded === false && await heldThenApproved("cs_biz_ir"), `a business purchase billed in Iran is refused, and returned once the operator approves it (${AIRB.status})`);
   // Syria is not in the default refused set: a purchase billed there is treated like any other country's.
   const ASYD = await cr.claim(paid("cs_biz_sy_default", { country: "SY", card: "crypto", address: { country: "SY" } }));
   const ADE = await cr.claim(paid("cs_biz_de_like", { country: "DE", card: "crypto", address: { country: "DE" } }));
@@ -409,9 +428,9 @@ personal(true);
     if (geoBefore === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = geoBefore;
     if (choiceBefore === undefined) delete process.env.SANCTIONS_GEO_CHOICE_COUNTRIES; else process.env.SANCTIONS_GEO_CHOICE_COUNTRIES = choiceBefore;
   }
-  ok(ASY.status === "not_completed" && ASY.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_sy"), `a purchase billed in a country the operator added by choice is refused and returned (${ASY.status})`);
-  ok(AVE.status === "not_completed" && AVE.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_ve"), `a purchase billed in an added country on no choice list is refused and returned (${AVE.status})`);
-  ok(AVE2.status === "not_completed" && AVE2.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_ve2"), `...and the same once SANCTIONS_GEO_CHOICE_COUNTRIES names it (${AVE2.status})`);
+  ok(ASY.status === "not_completed" && ASY.refunded === false && ASY.awaitingApproval === true && await heldThenApproved("cs_biz_sy"), `a purchase billed in a country the operator added by choice is refused, and returned once the operator approves it (${ASY.status})`);
+  ok(AVE.status === "not_completed" && AVE.refunded === false && AVE.awaitingApproval === true && await heldThenApproved("cs_biz_ve"), `a purchase billed in an added country on no choice list is refused, and returned once the operator approves it (${AVE.status})`);
+  ok(AVE2.status === "not_completed" && AVE2.refunded === false && AVE2.awaitingApproval === true && await heldThenApproved("cs_biz_ve2"), `...and the same once SANCTIONS_GEO_CHOICE_COUNTRIES names it (${AVE2.status})`);
   ok([ASY, AVE, AVE2, AIR3].every((a) => a.error === "Credits are not sold in your region." && !/sanction/i.test(a.error)) && AIR3.reason === "personal_region", "with a country outside the programs on the list, no refused buyer is told its region is under sanctions");
   ok((await cr.claim("cs_all_ir")).reason === "personal_region" && (await cr.claim("cs_all_kp")).refunded === false, "...and a second claim answers the same");
   const AUS = await cr.claim(paid("cs_biz_us", { country: "US", card: "US" }));

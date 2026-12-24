@@ -135,10 +135,14 @@ LLC: credit the entity, never a personal name.
   `.claude/rules/payments.md`), `src/tools/video-join-kit.js` (`video-join`: clips joined by stream copy with no
   video decoder, optional voiceover and captions; `.claude/rules/media.md`).
 - `src/seller-ads.js` (seller ads, off unless `SELLER_ADS=on`: an outside seller buys one labeled ad for its own service by
-  card, at most `SELLER_ADS_MAX` (5) at once, `SELLER_ADS_FILE` without a state database; checks in
+  card, at most `SELLER_ADS_MAX` (5) at once, `SELLER_ADS_FILE` without a state database; a paid ad waits until the
+  operator has read it and starts on approval, unless `SELLER_ADS_REVIEW=off` starts it at its payment; only a decline or
+  3 days unread makes a waiting ad's price owed back, no refund is sent but by the operator's `refund-approve`, and `sellerAdReview` on the operator view of `/api/gateway-status` says when one waits; checks in
   `src/seller-ads-rules.js`, every text in `src/seller-ads-copy.js`, routes in `src/seller-ads-routes.js`,
   an EU VAT number read in the Commission's register by `src/eu-vat-register.js`, only for a country sold now and with
-  `SELLER_AD_VAT_REGISTER=on`; `.claude/rules/payments.md`).
+  `SELLER_AD_VAT_REGISTER=on`; `SELLER_ADS_USDC=on`
+  offers USDC beside the card to US orders outside New York, `src/seller-ads-usdc.js`;
+  `.claude/rules/payments.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
   own per-address count, `LINK_IDENTITY_IP_PER_DAY` (default 10); taken off the request before any payment gate, used
@@ -453,7 +457,8 @@ SHA-256 digest and rules `<METHODS> <path>`, exact or `/*` prefix, or the `settl
 capability); outside its rules a token is answered as no credential and counted as a wrong one
 (`fail-scope`). One actor per workflow, reading `secrets.OPERATOR_TOKEN_<ACTOR>` before the shared
 secret; the table is `docs/operator-actors.md` (held to the workflows and routes by
-`scripts/test-operator-actors.js`): brave-reconcile and charged-failure-alert GET /__operator/stats;
+`scripts/test-operator-actors.js`): ad-refund-check POST seller-ads/refund-check and ad-refund-send POST
+seller-ads/refund-send (both `seller-ad-refund.yml`, no shared fallback); brave-reconcile and charged-failure-alert GET /__operator/stats;
 credits-winddown GET wind-down.json, POST wind-down/refunds; dataset-health GET dataset.json;
 heartbeat POST /api/status/probe, GET /api/gateway-status, GET referral.json, serving-health.json,
 mpp-reconcile.json; paid-canary POST /api/status/probe; ref-check GET referral-routes.json;
@@ -832,7 +837,7 @@ of promotional credit at a first email sign-in on the credits connector, while c
 once per mailbox ever, per client address and per network within windows, and a $2 service-wide day total, in one shared
 document; never at `/mcp/claude` or to an email holding a key. Its debits book no sale (no `onDebit`; stats `starter`),
 and it is never refunded, topped up, wound down or moved to a campaign. `CREDITS_PROMO_CODES=on`
-(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `CREDITS_CRYPTO=on` (`src/credits-sales.js`) lets those checkouts offer the Stripe account's stablecoin method and every surface that says how credits are bought says card or crypto (USDC); unset, the checkouts exclude it and the copy says card. `CREDITS_MPP_PURCHASE=on` (default off; `creditsApiPurchaseOn`, `src/credits-sales.js`) serves `POST /api/credits/purchases`: one fixed pack added to an existing business credits key, paid in stablecoins on Tempo over MPP (`src/credits-purchase.js` and its `-route`, `-wiring`, `-screen`, `-copy` modules; rules in `.claude/rules/payments.md`). `AWS_MARKETPLACE_LISTING_URL`
+(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `CREDITS_CRYPTO=on` (`src/credits-sales.js`) lets those checkouts offer the Stripe account's stablecoin method and every surface that says how credits are bought says card or crypto (USDC); unset, the checkouts exclude it and the copy says card; on, it is withheld on a checkout the CDN places in New York and on one for an account with a balance billed there (`src/credits-crypto-region.js`), and a refund of a payment made with it waits for the operator's approval (`.claude/rules/payments.md`). `CREDITS_MPP_PURCHASE=on` (default off; `creditsApiPurchaseOn`, `src/credits-sales.js`) serves `POST /api/credits/purchases`: one fixed pack added to an existing business credits key, paid in stablecoins on Tempo over MPP (`src/credits-purchase.js` and its `-route`, `-wiring`, `-screen`, `-copy` modules; rules in `.claude/rules/payments.md`). `AWS_MARKETPLACE_LISTING_URL`
 (`src/aws-presence.js`; an https address on aws.amazon.com under `/marketplace/`) names the public AWS Marketplace listing: set, while the /aws gate is on, `/aws/start` is indexed and links it, and the pay surfaces link `/aws/start`; unset or unusable, none of them names it. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`
 (`src/paid-answer-contract.js`) states and enforces the listed tools' answer contracts; unset, no 402, connector answer or handler changes. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko

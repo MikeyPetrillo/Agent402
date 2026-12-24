@@ -43,7 +43,7 @@ function world({ refundStatus = "succeeded", webhookInsideCreate = false, wallet
   const w = { DIR, sessions, charges, made, cr: null };
   const stripe = {
     checkout: { sessions: { retrieve: async (id) => { if (!sessions[id]) throw new Error("no"); return sessions[id]; } } },
-    paymentIntents: { retrieve: async (pi) => { const c = charges[pi]; return { id: pi, latest_charge: c ? { amount: c.amount, amount_refunded: c.amount_refunded, payment_method_details: { card: { fingerprint: `fp_${pi}` } } } : null }; } },
+    paymentIntents: { retrieve: async (pi) => { const c = charges[pi]; return { id: pi, latest_charge: c ? { amount: c.amount, amount_refunded: c.amount_refunded, payment_method_details: c.details || { card: { fingerprint: `fp_${pi}` } } } : null }; } },
     refunds: {
       create: async (a) => {
         const r = { id: `re_${++seq}`, amount: a.amount, status: refundStatus, payment_intent: a.payment_intent, metadata: a.metadata || {} };
@@ -374,6 +374,129 @@ for (const mode of ["dashboard-refund", "dispute-lost"]) {
   const s6 = await w6.cr.windDownSettle(K6.keyId, { action: "paid-other", note: "paid by bank transfer" });
   const rec6 = w6.recOf(K6.key);
   ok(s6.status === "paid-other" && s6.owedUsd === 5 && state4(rec6, "pi_1") === "pending" && rec6.refundRequest.state !== "done" && rec6.refundRequest.state !== "returned", `control: paid by another method closes the failed share only, and the request stays open for the pending one (${JSON.stringify(s6)}, ${rec6.refundRequest.state})`);
+}
+
+// ---- a card share, a USDC share at Stripe and a wallet share on one key ----------
+// The USDC share waits for approval; the wallet's share is final on a holder's
+// request and owed by hand under the wind-down; a top-up still settling is on
+// no balance and is counted until it is decided.
+{
+  const Scr = await import("../src/sanctions-screen.js"), Kit = await import("../src/tools/sanctions-kit.js");
+  const { waitUntil } = await import("./lib/wait-until.js");
+  const list = readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8");
+  const loaded = await Scr.refreshSanctionsScreen({ fetchImpl: async () => new Response(list, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
+  ok(loaded.ok === true && await waitUntil(() => Kit.sanctionsStatus().payoutScreen.loaded), "the sanctions list fixture loads");
+  const USDC = { type: "crypto", crypto: { buyer_address: "0x4444444444444444444444444444444444444444", network: "base", token_currency: "usdc" } };
+  const mixed = async (o, n, { cardToo = true } = {}) => {
+    const w = world(o), K = await w.buy("cs_1", "credits-20", "pi_1", `mix${n}@x.com`);
+    if (!cardToo) w.charges.pi_1.details = USDC;
+    else { w.sessions.cs_2 = { ...w.sessions.cs_1, id: "cs_2", payment_intent: "pi_2", metadata: { credits_pack: "credits-5", terms: TERMS, credits_topup: K.keyId, credits_account: `mix${n}@x.com` } }; w.charges.pi_2 = { amount: 500, amount_refunded: 0, details: USDC }; await w.cr.claim("cs_2"); }
+    await w.topup(K, "cp_a", 1000, TX(11));
+    return { w, K };
+  };
+  const part = (w, K, pi) => w.recOf(K.key).refundRequest.parts.find((p) => p.pi === pi);
+
+  // The holder asks: the card at once, the USDC share once approved, the wallet's credit stays.
+  {
+    const { w, K } = await mixed({}, 1);
+    ok(w.usd(K) === 35, `one key holds $20 by card, $5 in USDC at Stripe and $10 from a wallet ($${w.usd(K)})`);
+    const r = await w.cr.requestRefund(K.key), said = S.refundAwaitingApprovalSentence(r);
+    ok(r.status === "pending" && r.awaitingApproval === true && r.awaitingUsd === 5 && r.finalUsd === 10 && w.charges.pi_1.amount_refunded === 2000 && w.charges.pi_2.amount_refunded === 0, `a holder's request: the card's $20 is sent, the $5 waits for approval, the wallet's $10 is named as final (${JSON.stringify({ ...r, key: undefined })})`);
+    ok(!/balance is closed/.test(said) && said.includes(S.walletFinalStays(10)) && /approve/.test(said), `the answer says what waits and that the $10 stays, never that the balance is closed (${said})`);
+    ok(/balance is closed/.test(S.refundAwaitingApprovalSentence({ ...r, finalUsd: undefined })), "control: with no wallet credit the balance is said to be closed");
+    ok(w.usd(K) === 10 && w.recOf(K.key).disabled !== true, "the $10 stays on the key, which keeps working");
+    ok(JSON.stringify((await w.cr.refundApprovalsOwed()).map((x) => [x.keyId, x.usd])) === JSON.stringify([[K.keyId, 5]]), "what waits for the operator is the $5 only");
+    await w.cr.approveRefundRequest(K.keyId);
+    ok(w.charges.pi_2.amount_refunded === 500 && w.usd(K) === 10 && (await w.cr.refundApprovalsOwed()).length === 0 && w.recOf(K.key).disabled !== true, "approved: the $5 goes back, nothing waits, and the wallet's $10 is untouched");
+  }
+  // The wind-down: the pass is the approval; the wallet's share is booked once.
+  {
+    const booked = [], { w, K } = await mixed({ walletRefundOwed: async (p) => { if (!p.screenOnly) booked.push([p.purchase, p.cents]); return p.screenOnly ? "clear" : "minted"; } }, 2);
+    await w.cr.windDownRefund(K.keyId); await w.cr.windDownRefund(K.keyId);
+    ok(w.charges.pi_1.amount_refunded === 2000 && w.charges.pi_2.amount_refunded === 500 && JSON.stringify(booked) === JSON.stringify([["cp_a", 1000]]) && w.usd(K) === 0, `under the wind-down the card and the USDC payment are refunded, and the wallet's $10 is booked as owed once in two passes (${JSON.stringify(booked)})`);
+    const plan = (await w.cr.windDownPlan()).find((k) => k.keyId === K.keyId);
+    ok(plan.cls === "owed-by-hand" && plan.cents === 1000 && (await w.cr.refundApprovalsOwed()).length === 0, `the plan reads the key as owed by hand, for $10 (${JSON.stringify(plan)})`);
+    ok(!(await w.cr.refundRequestsOwed()).some((x) => (x?.keyId || x) === K.keyId), "and a share the refund ledger holds is not listed a second time as a refund request");
+  }
+  // A wallet that cannot be screened holds the USDC share too; approving by key does not pass it.
+  {
+    let word = "unavailable";
+    const { w, K } = await mixed({ walletRefundOwed: async (p) => (p.screenOnly ? word : "minted") }, 3);
+    const first = await w.cr.windDownRefund(K.keyId);
+    ok(first.status === "waiting" && w.charges.pi_1.amount_refunded === 0 && w.charges.pi_2.amount_refunded === 0 && w.usd(K) === 35, `while the paying wallet cannot be screened the pass sends nothing from the key, the USDC share included (${first.status})`);
+    word = "blocked"; await w.cr.windDownRefund(K.keyId); await w.cr.approveRefundRequest(K.keyId);
+    ok(w.charges.pi_1.amount_refunded === 0 && w.charges.pi_2.amount_refunded === 0 && w.recOf(K.key).disabledReason === "wallet-listed" && w.usd(K) === 35, "found listed, the key is frozen with its balance, and no approval sends any of it (" + JSON.stringify([w.charges.pi_1.amount_refunded, w.charges.pi_2.amount_refunded, w.recOf(K.key).disabledReason, w.usd(K)]) + ")");
+  }
+  // A wallet found listed after the holder asked: the USDC share waiting for approval is not sent either, and the preview says so.
+  {
+    const { w, K } = await mixed({ walletRefundOwed: async (p) => (p.screenOnly ? "blocked" : "minted") }, 5);
+    await w.cr.requestRefund(K.key); await w.cr.walletTopup.freezeListed(K.keyId);
+    const seen = await w.cr.refundApprovalPreview(K.keyId), r = await w.cr.approveRefundRequest(K.keyId);
+    ok(w.charges.pi_2.amount_refunded === 0 && w.usd(K) === 10 && r.status === "blocked" && seen.status === "blocked", `a frozen key's waiting share is held at the approval, and the preview gives the same answer (${JSON.stringify([seen, r])})`);
+  }
+  // A failed wallet share beside a failed card share: only the card's is read at Stripe.
+  {
+    const asked = [], { w, K } = await mixed({ refundStatus: "failed", walletRefundOwed: async (p) => (p.screenOnly ? "clear" : "no_record") }, 4);
+    const run = createWindDownRun({ credits: w.cr, book: memoryWindDownBook(), log: () => {}, stripe: { refunds: { list: async ({ payment_intent }) => { asked.push(payment_intent); return { data: [], has_more: false }; } } } });
+    await w.cr.windDownRefund(K.keyId);
+    ok(part(w, K, "wallet:cp_a").state === "failed" && part(w, K, "pi_1").state === "failed", "a card share and a wallet share both need another method");
+    const row = (await run.needsOtherMethod()).find((k) => k.keyId === K.keyId), wp = row?.payments.find((p) => /wallet/.test(p.stripe));
+    ok(asked.length > 0 && !asked.some((p) => String(p).startsWith("wallet:")) && wp?.payment === TX(11) && wp?.owedUsd === 10, `the operator's list names the wallet's transaction and amount, and Stripe is asked about card payments only (${JSON.stringify(row)})`);
+    ok(/refund ledger/.test(JSON.stringify(row)), "and says to read the refund ledger before paying it");
+    const s = await w.cr.windDownSettle(K.keyId, { action: "paid-other", note: "paid by bank transfer" });
+    ok(s.status === "paid-other" && s.owedUsd === 35 && w.recOf(K.key).refundRequest.state === "done", `both are then settled by another method (${JSON.stringify(s)})`);
+  }
+  // A top-up still settling when the pass runs.
+  {
+    const booked = [], w = world({ walletRefundOwed: async (p) => { if (!p.screenOnly) booked.push([p.purchase, p.cents]); return p.screenOnly ? "clear" : "minted"; } });
+    const run = createWindDownRun({ credits: w.cr, book: memoryWindDownBook(), log: () => {} });
+    const K = await w.buy("cs_1", "credits-20", "pi_1", "settle@x.com");
+    await w.cr.walletTopup.reserve(K.keyId, { id: "cp_s", cents: 1000, wallet: WALLET_A });
+    let p = await run.plan();
+    ok(p.credits.settling.count === 1 && p.credits.settling.usd === 10 && p.credits.held.usd === 20 && p.credits.refund.count === 0 && p.remaining === 2, `the plan holds the $20 for the next pass and counts the $10 still settling apart from it (${JSON.stringify([p.credits.settling, p.credits.held, p.remaining])})`);
+    const out = await w.cr.windDownRefund(K.keyId);
+    ok(out.status === "in_flight" && w.charges.pi_1.amount_refunded === 0 && booked.length === 0 && w.usd(K) === 20 && (await run.plan()).remaining === 2, `the pass sends nothing from the key while its top-up settles, books nothing for money not received, and the run is not over (${out.status})`);
+    await w.cr.walletTopup.release(K.keyId, "cp_s");
+    ok((await run.plan()).credits.refund.usd === 20 && (await run.plan()).remaining === 1, "a top-up that fails to settle leaves the $20 to refund, and nothing of its $10");
+    await w.cr.windDownRefund(K.keyId);
+    ok(w.charges.pi_1.amount_refunded === 2000 && booked.length === 0 && w.usd(K) === 0, "the next pass refunds the card's $20 and owes the wallet nothing");
+    const late = await w.cr.walletTopup.paid(K.keyId, { id: "cp_s", cents: 1000, pack: "credits-10", tx: TX(12), token: "USDC.e", wallet: WALLET_A, terms: TERMS });
+    ok(late.ok !== true && w.usd(K) === 0 && !(w.recOf(K.key).payments || []).some((x) => x.session === "cp_s"), `one proven only after the refund is not added to the closed balance: its purchase is owed in full (${JSON.stringify(late)})`);
+    // Settled between two passes on a key that also holds card money: both shares are then paid back, each its own way.
+    const K3 = await w.buy("cs_3", "credits-20", "pi_3", "settle3@x.com");
+    await w.cr.walletTopup.reserve(K3.keyId, { id: "cp_u", cents: 1000, wallet: WALLET_A });
+    await w.cr.windDownRefund(K3.keyId);
+    await w.cr.walletTopup.paid(K3.keyId, { id: "cp_u", cents: 1000, pack: "credits-10", tx: TX(14), token: "USDC.e", wallet: WALLET_A, terms: TERMS });
+    await w.cr.windDownRefund(K3.keyId); await w.cr.windDownRefund(K3.keyId);
+    ok(w.charges.pi_3.amount_refunded === 2000 && JSON.stringify(booked) === JSON.stringify([["cp_u", 1000]]) && w.usd(K3) === 0, `one that settles between two passes is not missed: the card's $20 is refunded and the wallet's $10 is owed once (${JSON.stringify(booked)})`);
+    booked.length = 0;
+    // Settled before its key had anything to refund: credited, then booked by the next pass.
+    const K2 = await w.buy("cs_2", "credits-5", "pi_2", "settle2@x.com");
+    await w.cr.charge(hashKey(K2.key), 5, "whois");
+    await w.cr.walletTopup.reserve(K2.keyId, { id: "cp_t", cents: 1000, wallet: WALLET_A });
+    await w.cr.windDownRefund(K2.keyId);
+    await w.cr.walletTopup.paid(K2.keyId, { id: "cp_t", cents: 1000, pack: "credits-10", tx: TX(13), token: "USDC.e", wallet: WALLET_A, terms: TERMS });
+    const held = w.usd(K2);
+    p = await run.plan();
+    await w.cr.windDownRefund(K2.keyId); await w.cr.windDownRefund(K2.keyId);
+    ok(held === 10 && p.credits.settling.count === 0 && p.credits.refund.usd === 10 && JSON.stringify(booked) === JSON.stringify([["cp_t", 1000]]) && w.charges.pi_2.amount_refunded === 0, `one that settles onto an empty key is planned at $10 and booked as owed to its wallet once (${JSON.stringify([held, p.credits, booked])})`);
+  }
+  Scr.__resetSanctionsScreenForTests(); Kit.__resetSanctionsForTests();
+}
+
+// ---- the refused country set in the wallet top-up's refusal ----------------------
+{
+  const was = process.env.SANCTIONS_GEO_COUNTRIES;
+  const set = (v) => { if (v === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = v; };
+  const ask = async (country, env) => {
+    const w = world();
+    set("CU"); // the purchase is made while its country was not on the list
+    try { const K = await w.buy("cs_1", "credits-20", "pi_1", "r@x.com", { country, state: null, postal: null }); set(env); return await w.cr.walletTopup.eligibility(K.keyId, { cents: 1000, id: "cp_r" }); } finally { set(was); }
+  };
+  const ir = await ask("IR"), sy = await ask("SY"), added = await ask("SY", "CU,IR,KP,SY");
+  ok(ir.code === "region" && ir.http === 451 && /sanctions/.test(JSON.stringify(ir)), `a balance billed in Iran takes no wallet top-up, and the default set is named as sanctions (${ir.code})`);
+  ok(sy.code !== "region", `a balance billed in Syria is not refused for its region by default (${sy.code || "eligible"})`);
+  ok(added.code === "region" && JSON.stringify(added).includes(S.REGION_NOT_SERVED) && !/sanctions/i.test(JSON.stringify(added)), `added by choice, it is refused as a region we do not serve, with no word of sanctions (${JSON.stringify(added)})`);
 }
 
 // ---- New York: by code, by name, by ZIP -------------------------------------------

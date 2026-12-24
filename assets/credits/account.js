@@ -336,6 +336,19 @@
     var b = open.filter(function (x) { return justAdded && x.keyId === justAdded; })[0] || open.filter(function (x) { return (x.calls || 0) < S.few(); })[0] || (S.asked() ? open[0] : null);
     return b ? { keyId: b.keyId, open: S.asked(), many: open.length > 1, name: balanceName(b) } : null;
   }
+  // What the page says of a top-up that added nothing. The claim's
+  // `refunded` is true only once the refund was sent; false or null means it
+  // is still to come (a refund that failed is made by hand), so the page
+  // never says "was refunded" of money that has not gone back. Two answers
+  // say more: `awaitingApproval` (a payment made in USDC goes back in USDC
+  // once we approve the refund) and `held` (the payment is held and no
+  // refund is on its way, so the page promises none).
+  function topupNotAdded(c) {
+    var why = c.status === "over_balance_cap" ? "The top-up did not fit under the cap" : c.status === "topup_refused" ? "This balance could not take the top-up" : c.status === "over_limit" ? "The daily purchase limit was reached" : c.status === "not_completed" ? String(c.error || "This purchase can't be completed right now.").replace(/\.\s*$/, "") : "";
+    if (!why) return "The top-up has not been confirmed yet. Reload in a moment.";
+    if (c.held === true) return why + ". The top-up was not added.";
+    return why + ". " + (c.refunded === true ? "The top-up was not added and was refunded in full." : c.awaitingApproval === true ? "The top-up was not added and will be refunded in full in USDC to the wallet that paid, once we approve the refund." : "The top-up was not added and will be refunded in full to the payment method that paid.");
+  }
   function render(s) {
     root.textContent = "";
     var head = h("div", { class: "acct-head" }, [
@@ -350,7 +363,7 @@
       fetch("/api/credits/claim?session=" + encodeURIComponent(topup)).then(function (r) { return r.json(); }).then(function (c) {
         if (c.status === "topped_up") { justAdded = c.keyId || ""; note.textContent = usd(c.addedUsd) + " added. Balance now " + usdFine(c.balanceUsd) + "."; history.replaceState(null, "", location.pathname); load(); return; }
         note.className = "acct-msg bad";
-        note.textContent = c.status === "over_balance_cap" ? "The top-up did not fit under the cap and was refunded in full." : c.status === "topup_refused" ? "This balance could not take the top-up, so it was refunded in full." : c.status === "over_limit" ? "The daily purchase limit was reached, so the top-up was refunded in full." : c.status === "not_completed" ? (c.error || "This purchase can't be completed right now.") + " The top-up was refunded in full." : "The top-up has not been confirmed yet. Reload in a moment.";
+        note.textContent = topupNotAdded(c);
       }).catch(function () {});
     }
     allBalances = s.balances || [];

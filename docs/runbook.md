@@ -108,6 +108,17 @@ on-chain proof of the payment (`src/payment-verify.js`).
 2. The live run, which sends money, is started by the owner after reading the dry run.
 3. Confirm `refundsOwed` returns to `ok` on `/api/gateway-status`; the page then closes.
 
+A seller ad's refund is approved from the daily mail: open its link, tap
+Run workflow, paste the refund's 12-character code, run it, and approve the
+second job. The run is public and prints no ad, seller or amount; if nothing
+was sent, a mail says why. It needs two operator actors, `ad-refund-check` and
+`ad-refund-send` (`docs/operator-actors.md`): the secret
+`OPERATOR_TOKEN_AD_REFUND_CHECK` in the repository, and
+`OPERATOR_TOKEN_AD_REFUND_SEND` in the `refund-approval` environment alone,
+which must require a reviewer and allow the `main` branch only. Until both
+exist the workflow stops, and `refundClick` on
+`GET /__operator/seller-ads.json` says what the server is missing.
+
 ## Drain and restarts
 
 - A deploy overlaps the old and new containers, so there is no gap. On SIGTERM the server stops

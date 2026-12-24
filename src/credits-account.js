@@ -47,8 +47,9 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
-import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref, creditsPayPhrase, REFUND_HELD_SENTENCE, STARTER_NO_CASH_SENTENCE } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref, creditsPayPhrase, REFUND_HELD_SENTENCE, STARTER_NO_CASH_SENTENCE, refundAwaitingApprovalSentence, walletFinalStays } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
+import { cryptoWithheldForRequest } from "./credits-crypto-region.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
@@ -755,7 +756,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const email = await who(req, res);
     if (!email) return;
     if (limited(req, res)) return;
-    try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req), country: saleLocationOf(req).buyerCountry })).url }); }
+    try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req), country: saleLocationOf(req).buyerCountry, noCrypto: cryptoWithheldForRequest(req) })).url }); }
     catch (e) {
       if (e?.buyerSafe) return retryAfterFromError(res, e).status(e.statusCode || 400).json({ error: String(e.message).slice(0, 300), ...(e.roomUsd != null ? { roomUsd: e.roomUsd, capUsd: e.capUsd } : {}) });
       log(`[credits-account] top-up checkout failed: ${String(e?.message || e).slice(0, 160)}`);
@@ -781,7 +782,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       // The source in the request (the page's own address), else the one the
       // sign-in carried: the emailed link opens the page with no tag.
       const source = cleanSaleSource(req.body?.source) || await account.sessionSource(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
-      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry, door: "account" });
+      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry, door: "account", noCrypto: cryptoWithheldForRequest(req) });
       res.setHeader("Set-Cookie", revealCookie(nonce));
       res.json({ url: co.url });
     }
@@ -822,16 +823,18 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     res.json({ ...r, message: "The key is revoked and no longer works. The unspent balance stays refundable to the payment method that paid, from this page." });
   });
   const REFUND_SAID = {
-    refunded: (r) => `The unspent balance was refunded to the payment method that paid ($${Number(r.refundedUsd || 0).toFixed(2)}); the balance is closed.`,
+    // A balance that also holds credit bought from a wallet (finalUsd): that share is final and stays (src/credits.js requestRefundOf).
+    refunded: (r) => (r.finalUsd > 0 ? `$${Number(r.refundedUsd || 0).toFixed(2)} was refunded to the payment method that paid. ${walletFinalStays(r.finalUsd)}` : `The unspent balance was refunded to the payment method that paid ($${Number(r.refundedUsd || 0).toFixed(2)}); the balance is closed.`),
+    wallet_final: (r) => `${walletFinalStays(r.finalUsd)} Nothing was refunded.`,
     nothing_to_refund: () => "This balance holds nothing unspent; nothing was refunded.",
     promotional: () => `${STARTER_NO_CASH_SENTENCE} Nothing was refunded, and the balance keeps working.`,
-    pending: (r) => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the balance is closed, but the refund has not gone through yet. Ask again to retry; if it still cannot be sent, we refund it by hand.`,
-    in_flight: () => "A call on this balance is still running; ask again when it ends. Nothing moved.",
+    pending: (r) => (r.awaitingApproval === true ? refundAwaitingApprovalSentence(r) : `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded${r.finalUsd > 0 ? "" : " and the balance is closed"}, but the refund has not gone through yet. Ask again to retry; if it still cannot be sent, we refund it by hand.${r.finalUsd > 0 ? ` ${walletFinalStays(r.finalUsd)}` : ""}`),
+    in_flight: () => "A call or a top-up on this balance is still being completed; ask again when it ends. Nothing moved.",
     disputed: () => "The payment for this balance is under a dispute, so the dispute settles what goes back to the card.",
     blocked: () => REFUND_HELD_SENTENCE,
     unknown: () => "No balance with that id is on this account.",
   };
-  const REFUND_HTTP = { refunded: 200, nothing_to_refund: 200, promotional: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 404 };
+  const REFUND_HTTP = { refunded: 200, nothing_to_refund: 200, promotional: 200, wallet_final: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 404 };
   app.post(`${ACCOUNT_PATH}/refund`, async (req, res, next) => {
     if (!salesOn()) return next();
     noStore(res);
