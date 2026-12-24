@@ -376,9 +376,26 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
   v.fault = null;
   ok(await v.send("evt_ip_v1", "charge.dispute.created", dispute("dp_v", "pi_b1")) === 200 && v.held("b"), "sent again, it holds the monitor");
   v.fault = Object.assign(new Error("no permission"), { statusCode: 403 });
-  ok(await v.send("evt_ip_v2", "charge.dispute.created", dispute("dp_v2", "pi_a1")) === 200 && v.hooks.length === 3 && !v.held("a"), "a read our key may not make is acknowledged (and logged): the hooks are never kept from an event by it");
+  ok(await v.send("evt_ip_v2", "charge.dispute.created", dispute("dp_v2", "pi_a1")) === 200 && v.hooks.length === 3 && !v.held("a"), "a read our key may not make is acknowledged: the hooks are never kept from an event by it");
+  const kept = await v.subs.listUnread();
+  ok(kept.length === 1 && kept[0].id === "dp_v2" && kept[0].payment === "pi_a1" && kept[0].why === "stripe_403" && kept[0].tries === 1, "and it is kept as not known, never taken as a payment for no monitor");
+  await v.subs.rereadUnread(); ok((await v.subs.listUnread())[0]?.tries === 2 && !v.held("a"), "read again, still refused: it stays on the list");
+  v.fault = null; await v.subs.rereadUnread(); await v.subs.rereadUnread();
+  ok(v.held("a") && (await v.subs.listUnread()).length === 0, "once the read goes through, the monitor is held and the list is empty");
+  // The start and the close of a dispute, both told while the read is refused.
+  for (const [status, held] of [["lost", true], ["won", false]]) {
+    const u = world(`${P2}.u${status}`); await u.paid(`u${status}`); u.fault = Object.assign(new Error("no permission"), { statusCode: 403 });
+    await u.send(`evt_ip_u1${status}`, "charge.dispute.created", dispute("dp_u", "pi_a2")); await u.send(`evt_ip_u2${status}`, "charge.dispute.closed", dispute("dp_u", "pi_a2", { status }));
+    const n = (await u.subs.listUnread()).length; u.fault = null; await u.subs.rereadUnread();
+    ok(n === 1 && u.held("a") === held && u.subs.get("sub_a").disputeOutcome === status && (await u.subs.listUnread()).length === 0, `both events of a dispute that was ${status} are applied in order once it can be read`);
+    // Another payment's answer, a dropped line, an empty shape: none reads as "no monitor".
+    u.fault = Object.assign(new Error("socket hang up"), { type: "StripeConnectionError" });
+    ok(await u.send(`evt_ip_u3${status}`, "charge.dispute.created", dispute("dp_u3", "pi_b1")) === 503 && (await u.subs.listUnread())[0]?.payment === "pi_b1", "a lost connection: sent again by Stripe, and on the list meanwhile");
+    u.fault = null; ok(await u.send(`evt_ip_u3${status}`, "charge.dispute.created", dispute("dp_u3", "pi_b1")) === 200 && u.held("b") && (await u.subs.listUnread()).length === 0, "delivered again, it is matched and leaves the list");
+    for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(`${P2}.u${status}${x}`); } catch { /* ignore */ }
+  }
   console.error = quiet;
-  for (const f of [P2, `${P2}.v`]) for (const x of ["", ".webhooks.json"]) try { rmSync(f + x); } catch { /* ignore */ }
+  for (const f of [P2, `${P2}.v`]) for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(f + x); } catch { /* ignore */ }
 }
 
 // Signed receipts per paid period: the first invoice and each renewal, signed
