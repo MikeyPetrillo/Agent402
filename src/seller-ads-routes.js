@@ -114,12 +114,14 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   // {"id", "live"?: true}: the refund owed on an ad, by card or in USDC. Without `live` it answers what is owed, to whom and since when, with
   // a paying wallet and its screen, and sends nothing; with it, this request is the approval, and the refund is sent.
   app.post("/__operator/seller-ads/refund-approve", body, act(async (id, b) => { const r = await ads.approveRefund(id, { live: b.live === true }); return { ...r, ...(r.live ? {} : { sent: false, next: 'add "live": true to approve and send' }) }; }));
-  // {"id", "returnedUsd", "key"?}: a person read a payment whose dispute closed with the returned amount not known. That amount (0 for none)
-  // comes off what is owed; the rest then waits for refund-approve. Sends nothing.
+  // {"id", "returnedUsd", "key"?, "live"?: true}: a person read a payment whose dispute closed with the returned amount not known. That amount
+  // (0 for none, never more than is owed) comes off what is owed; the rest then waits for refund-approve. Without `live` it answers what would
+  // be owed and records nothing. Said again, it corrects the record until the refund is sent. Sends nothing.
   app.post("/__operator/seller-ads/refund-returned", body, act(async (id, b) => {
-    const cents = typeof b.returnedUsd === "number" && b.returnedUsd >= 0 && b.returnedUsd <= 100_000 ? Math.round(b.returnedUsd * 100) : NaN;
+    const cents = typeof b.returnedUsd === "number" && b.returnedUsd >= 0 && b.returnedUsd <= 1e6 ? Math.round(b.returnedUsd * 100) : NaN;
     if (!(Math.abs(cents - b.returnedUsd * 100) < 1e-6) || !(b.key == null || typeof b.key === "string")) throw Object.assign(new Error('pass {"id", "returnedUsd"}: the dollars that already went back to the buyer, 0 for none; "key" names the refund when the ad has more than one'), { statusCode: 400 });
-    return { ...(await ads.refundReturned(id, { key: b.key ?? null, cents })), sent: false };
+    const r = await ads.refundReturned(id, { key: b.key ?? null, cents, live: b.live === true });
+    return { ...r, sent: false, next: r.live ? "recorded; to correct it, send the right amount before the refund is sent" : 'nothing was recorded: add "live": true to record it' };
   }));
   // {"code"}: the owner's click (src/seller-ad-refund-click.js), asked by a workflow whose run is public. Each answers one
   // word: whether the code still stands (sends nothing), and what became of the send. Why not is mailed to us, never answered.

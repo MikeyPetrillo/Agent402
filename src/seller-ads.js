@@ -794,25 +794,38 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   }
   /**
    * A person read the payment and says what a closed dispute already returned of a refund we owe (`cents`, 0 for
-   * nothing). That comes off it, and the rest waits for an approval as any refund does. The payment's refunds are
-   * read first, and their ids kept with the record, so none counts twice; unread, nothing is recorded. Sends nothing.
+   * nothing, never more than is owed). That comes off it, and the rest waits for an approval as any refund does.
+   * Without `live` it answers what would then be owed, and records nothing. Said again, it corrects what was
+   * recorded, until the refund is sent. The payment's refunds are read first, and their ids kept with the record,
+   * so none counts twice; unread, nothing is recorded. Sends nothing.
    */
-  async function refundReturned(id, { key = null, cents } = {}) {
+  async function refundReturned(id, { key = null, cents, live = false } = {}) {
     if (!Number.isSafeInteger(cents) || cents < 0) throw err(400, "say what the bank returned: an amount in whole cents, 0 for nothing");
     await refresh();
+    const waits = (r) => r.state === "approval" && !r.disputedAt && Boolean(r.bankUnread), sending = (r) => Boolean(r.send) && now() - ms(r.send.last) < SEND_QUIET_MS;
+    const corrects = (r) => Boolean(r.recorded) && !r.bankUnread && (r.byBank === true || (r.state === "approval" && !r.disputedAt && !sending(r)));
     const pick = (a) => {
-      const open = unsettled(a).filter((r) => r.bankUnread && !r.disputedAt && (key === null || r.key === key));
-      if (!open.length) throw err(409, "no refund of that ad waits to hear what a bank returned");
+      const named = (a.refunds || []).filter((r) => key === null || r.key === key), asked = named.filter(waits), open = asked.length ? asked : named.filter(corrects);
+      if (!open.length) throw err(409, named.some((r) => r.recorded && r.state === "approval" && sending(r)) ? "that refund was approved and the processor's answer is not known, so what was recorded stands; try again in an hour" : "no refund of that ad waits to hear what a bank returned, or can still be corrected");
       if (open.length > 1) throw err(409, `more than one does; name it with "key": ${open.map((r) => r.key).join(", ")}`);
       return open[0];
     };
     const first = pick(need(cache.ads, id));
     const { list, rows } = await reconcile(first.pi).catch(() => { throw err(503, "the payment's refunds could not be read, so nothing was recorded; try again"); });
     const seen = rows.get(`${id}:${first.key}`) || first;
-    if (!seen.bankUnread || !unsettled({ refunds: [seen] }).length) throw err(409, `the payment itself says what went back; ${seen.state === "done" ? "nothing" : (seen.cents / 100).toFixed(2)} is still owed`);
-    const r = await update((ads) => { const a = need(ads, id), x = pick(a); record(a, x, list, Math.min(cents, x.cents), now()); return structuredClone(x); });
-    log(`[seller-ads] ${id}: a person read what the bank returned of refund ${r.key}; ${r.state === "done" ? "nothing is left to send" : "the rest waits for an approval"}`);
-    return { key: r.key, state: r.state, returnedUsd: r.recorded.cents / 100, owedUsd: r.state === "done" ? 0 : r.cents / 100 };
+    if (!waits(seen) && !corrects(seen)) throw err(409, `the payment itself says what went back; ${unsettled({ refunds: [seen] }).length ? (seen.cents / 100).toFixed(2) : "nothing"} is still owed`);
+    const same = (x) => x.state === seen.state && x.cents === seen.cents && x.bankUnread === seen.bankUnread && x.recorded?.at === seen.recorded?.at && x.recorded?.cents === seen.recorded?.cents;
+    const write = (a) => {
+      const r = (a.refunds || []).find((x) => x.key === seen.key), t = now();
+      if (!r || !same(r) || !(waits(r) || corrects(r))) throw err(409, "that refund changed meanwhile, and nothing was recorded; look at it again");
+      if (r.recorded) { const { dispute, mayReturn } = r.recorded; delete r.send; unrecord(a, r, t); Object.assign(r, { bankUnread: dispute, ...(mayReturn ? { mayReturn } : {}) }); }
+      if (cents > r.cents) throw err(400, `${(r.cents / 100).toFixed(2)} was owed, and ${(cents / 100).toFixed(2)} is more than that; nothing was recorded. The amount is in dollars; if more than was owed went back, record ${(r.cents / 100).toFixed(2)}`);
+      record(a, r, list, cents, t);
+      return structuredClone(r);
+    };
+    const r = live ? await update((ads) => write(need(ads, id))) : write(structuredClone(need(cache.ads, id)));
+    if (live) log(`[seller-ads] ${id}: a person read what the bank returned of refund ${r.key}; ${r.state === "done" ? "nothing is left to send" : "the rest waits for an approval"}`);
+    return { key: r.key, live, state: r.state, returnedUsd: r.recorded.cents / 100, owedUsd: r.state === "done" ? 0 : r.cents / 100, ...(seen.recorded ? { recordedBeforeUsd: seen.recorded.cents / 100 } : {}) };
   }
   // ---- The owner's click (src/seller-ad-refund-click.js) -------------------------
   /** The refund a code was given for, or null for none, or more than one. `stands`: all its mail said of it is still true, and it waits for an approval. */

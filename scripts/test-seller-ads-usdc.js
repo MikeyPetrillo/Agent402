@@ -730,6 +730,16 @@ for (const [what, how, why, cents, currency] of [
     ok((await call("POST", "/__operator/seller-ads/refund-approve", { id: b.id, live: true }, op)).status === 409, "an ad that owes nothing answers so");
     for (const b_ of [{}, { returnedUsd: "0" }, { returnedUsd: -1 }, { returnedUsd: 1.005 }, { returnedUsd: 0, key: 1 }]) ok((await call("POST", "/__operator/seller-ads/refund-returned", { id: a.id, ...b_ }, op)).status === 400, `what a bank returned is recorded in dollars and cents, 0 for nothing (${JSON.stringify(b_)})`);
     ok((await call("POST", "/__operator/seller-ads/refund-returned", { id: a.id, returnedUsd: 0 })).status === 404 && (await call("POST", "/__operator/seller-ads/refund-returned", { id: a.id, returnedUsd: 0 }, op)).status === 409, "only the operator may record it, and only for a refund that waits to hear it");
+    {
+      const c = await mk(4, ny), sid4 = w.last(), pi4 = w.pay(sid4, { card: true }); await w.event("completed", sid4); await w.ads.decline(c.id, { why: "words" });
+      const dp = { id: "dp_route", object: "dispute", payment_intent: pi4, charge: "ch_route", amount: 600, currency: "usd", balance_transactions: [] };
+      await w.hook("charge.dispute.created", { ...dp, status: "needs_response" }); await w.hook("charge.dispute.closed", { ...dp, status: "prevented" });
+      const say = (more) => call("POST", "/__operator/seller-ads/refund-returned", { id: c.id, ...more }, op), owed = async () => (await w.ads.report()).refundsOwed.find((r) => r.id === c.id).amount;
+      for (const live of [undefined, false, "true", 1]) { const r = await say({ returnedUsd: 6, live }); ok(r.status === 200 && r.j.live === false && r.j.owedUsd === (PRICE - 600) / 100 && /nothing was recorded/.test(r.j.next) && await owed() === PRICE / 100, `refund-returned, live ${JSON.stringify(live)}: shows what would be owed, and records nothing`); }
+      const typo = await say({ returnedUsd: 1000, live: true }); ok(typo.status === 400 && /in dollars/.test(typo.j.error) && await owed() === PRICE / 100, "cents typed as dollars are refused, and the debt stands");
+      const did = await say({ returnedUsd: 5, live: true }), fixed = await say({ returnedUsd: 6, live: true });
+      ok(did.j.live === true && did.j.sent === false && fixed.j.recordedBeforeUsd === 5 && await owed() === (PRICE - 600) / 100, "live true records it, and the right amount sent again corrects it");
+    }
     process.env.SELLER_ADS_USDC = "";
     const off = (await call("GET", "/api/seller-ads", null, nc)).j; ok(off.paidBy === "card" && !("usdc" in off) && !/USDC/.test((await call("GET", "/sell/ads")).t), "switch off: the offer and the order page say card only");
     process.env.SELLER_ADS_USDC = "on";
@@ -774,18 +784,20 @@ for (const [what, how, why, cents, currency] of [
     const w = rig(), a = await declined(w); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi, { status: "prevented", ...more })); await w.ads.tick();
     const mail = w.notes.at(-1).text, row = (await w.ads.report()).refundsOwed[0];
     ok((await owedCents(w)).join() === String(PRICE) && await res(w, a.id) === "bank_amount_unread" && w.sends() === 0 && w.ads.reviewWord() === "due", `prevented, ${label}, nothing to be seen: it stays listed, and an approval sends nothing`);
-    ok(/closed as prevented/.test(row.state) && /closed as prevented/.test(mail) && /cannot be approved yet/.test(mail) && mail.includes(`refund-returned with {"id": "${a.id}", "key": "${row.key}", "returnedUsd": 0}`) && !/^Code: /m.test(mail) && /being checked/.test((await w.ads.status(a.id, a.token)).refunds[0].state), `...with the reason and how to record it on the list and in the mail, no code to approve it, and its seller told that it is being checked`);
-    const said = await w.ads.refundReturned(a.id, { cents: PART });
+    ok(/closed as prevented/.test(row.state) && /closed as prevented/.test(mail) && /cannot be approved yet/.test(mail) && mail.includes(`refund-returned with {"id": "${a.id}", "key": "${row.key}", "returnedUsd": 0}, with the dollars that went back in place of 0, ${(PRICE / 100).toFixed(2)} at most. It answers what would then be owed and records nothing; the same request with "live": true records it.`) && !/^Code: /m.test(mail) && /being checked/.test((await w.ads.status(a.id, a.token)).refunds[0].state), `...with the reason and how to record it on the list and in the mail, no code to approve it, and its seller told that it is being checked`);
+    const said = await w.ads.refundReturned(a.id, { cents: PART, live: true });
     ok(said.owedUsd === REST / 100 && said.returnedUsd === PART / 100 && (await owedCents(w)).join() === String(REST) && w.sends() === 0, "a person records what went back: that much comes off, and nothing is sent by it");
     await w.hook("charge.dispute.closed", dispute(w, a.pi, { status: "prevented", ...more }));
     ok((await owedCents(w)).join() === String(REST) && await res(w, a.id) === "sent" && w.refunds[0].amount === REST, "the event again does not ask a second time, and the rest is approved and sent");
   }
   {
     const w = rig(), a = await declined(w); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi, { status: "prevented" }));
-    ok((await w.ads.refundReturned(a.id, { cents: 0 })).owedUsd === PRICE / 100 && await res(w, a.id) === "sent" && w.refunds[0].amount === PRICE, "a person read that nothing went back: the whole refund can be approved");
-    ok((await thrown(() => w.ads.refundReturned(a.id, { cents: 0 })))?.statusCode === 409 && (await thrown(() => w.ads.refundReturned(a.id, { cents: -1 })))?.statusCode === 400 && (await thrown(() => w.ads.refundReturned(a.id, { cents: 1.5 })))?.statusCode === 400 && (await thrown(() => w.ads.refundReturned("ad_000000000000", { cents: 0 })))?.statusCode === 404, "only a refund that waits to hear it takes an answer, and only whole cents");
+    ok((await w.ads.refundReturned(a.id, { cents: 0, live: true })).owedUsd === PRICE / 100 && await res(w, a.id) === "sent" && w.refunds[0].amount === PRICE, "a person read that nothing went back: the whole refund can be approved");
+    ok((await thrown(() => w.ads.refundReturned(a.id, { cents: 0, live: true })))?.statusCode === 409 && (await thrown(() => w.ads.refundReturned(a.id, { cents: -1, live: true })))?.statusCode === 400 && (await thrown(() => w.ads.refundReturned(a.id, { cents: 1.5, live: true })))?.statusCode === 400 && (await thrown(() => w.ads.refundReturned("ad_000000000000", { cents: 0 })))?.statusCode === 404, "only a refund that waits to hear it takes an answer, and only whole cents");
     const v = rig(), b = await declined(v); await opened(v, b); await v.hook("charge.dispute.closed", dispute(v, b.pi, { status: "prevented" }));
-    ok((await v.ads.refundReturned(b.id, { cents: PRICE * 3 })).state === "done" && !(await owedCents(v)).length && v.sends() === 0 && v.mails.filter((m) => m.kind === "refunded").length === 0, "all of it went back, and more: nothing is left to send");
+    const over = await thrown(() => v.ads.refundReturned(b.id, { cents: PRICE + 1, live: true }));
+    ok(over?.statusCode === 400 && over.message.includes((PRICE / 100).toFixed(2)) && (await owedCents(v)).join() === String(PRICE) && await res(v, b.id) === "bank_amount_unread", "more than is owed is refused with what is owed, and nothing is recorded");
+    ok((await v.ads.refundReturned(b.id, { cents: PRICE, live: true })).state === "done" && !(await owedCents(v)).length && v.sends() === 0 && v.mails.filter((m) => m.kind === "refunded").length === 0, "all of it went back: nothing is left to send");
   }
   // The refund that settled it shows only later: it is counted as what went back, and never as the whole of what we owe.
   {
@@ -806,7 +818,7 @@ for (const [what, how, why, cents, currency] of [
     const back = (w) => w.refunds.filter((r) => r.status !== "failed").reduce((n, r) => n + r.amount, 0);
     {
       const w = rig(), a = await unknown(w), two = w.other();
-      const said = await w.ads.refundReturned(a.id, { cents: PART });
+      const said = await w.ads.refundReturned(a.id, { cents: PART, live: true });
       const h = w.hand(a.pi, PART); await two.refundUpdated(structuredClone(h)); await w.refunded(a.pi, PART); await w.ads.tick();
       ok(said.owedUsd === REST / 100 && (await owedCents(w)).join() === String(REST) && (await two.report()).refundsOwed[0].amount === REST / 100 && told(w) === 0, "recorded, and then its refund shows, read by another server: the rest is still owed, and its seller is told of no refund");
       ok(await res(w, a.id) === "sent" && w.refunds.at(-1).amount === REST && back(w) === PRICE, "the rest is approved and sent: the whole price went back, once");
@@ -814,52 +826,86 @@ for (const [what, how, why, cents, currency] of [
     }
     {
       const w = rig(), a = await unknown(w), near = PART - 10; w.hand(a.pi, near); // its event never came, and it is not the disputed amount
-      const said = await w.ads.refundReturned(a.id, { cents: near }); await w.ads.tick();
+      const said = await w.ads.refundReturned(a.id, { cents: near, live: true }); await w.ads.tick();
       ok(said.owedUsd === (PRICE - near) / 100 && said.state === "approval" && (await owedCents(w)).join() === String(PRICE - near) && told(w) === 0, "recorded while its refund already shows: the rest stays owed, and no mail says that the refund was sent");
       await w.refunded(a.pi, near); await w.ads.tick();
       ok((await owedCents(w)).join() === String(PRICE - near) && await res(w, a.id) === "sent" && back(w) === PRICE && w.refunds.at(-1).amount === PRICE - near, "its event comes later and changes nothing, and the rest is approved and sent");
     }
     {
-      const w = rig(), a = await unknown(w); const h = w.hand(a.pi, 100); await w.ads.refundReturned(a.id, { cents: PART }); // one part by a refund, one by a withdrawal
+      const w = rig(), a = await unknown(w); const h = w.hand(a.pi, 100); await w.ads.refundReturned(a.id, { cents: PART, live: true }); // one part by a refund, one by a withdrawal
       ok((await owedCents(w)).join() === String(REST), "part of it shows as a refund and part does not: both come off");
       await w.fail(h); ok(await total(w) === REST + 100, "that refund fails: its part alone is owed again");
       w.hand(a.pi, PART - 100); await w.refunded(a.pi, PART - 100); ok(await total(w) === REST + 100, "and the other part shows: it is matched, and nothing more comes off");
     }
     {
-      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: PART }); w.hand(a.pi, REST); await w.refunded(a.pi, REST); await w.ads.tick();
+      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: PART, live: true }); w.hand(a.pi, REST); await w.refunded(a.pi, REST); await w.ads.tick();
       ok(!(await owedCents(w)).length && told(w) === 1, "a refund of exactly the rest, made by hand: nothing is owed, and its seller is told once");
     }
     for (const [label, said_, shows] of [["less than was recorded", PART, PART - 50], ["more", PART, REST + 50], ["all was recorded, and part shows", PRICE, REST], ["nothing was recorded, and part shows", 0, REST]]) {
-      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: said_ }); w.hand(a.pi, shows); await w.refunded(a.pi, shows); await w.ads.tick();
+      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: said_, live: true }); w.hand(a.pi, shows); await w.refunded(a.pi, shows); await w.ads.tick();
       const row = (await w.ads.report()).refundsOwed?.[0];
       ok(row?.amount === PRICE / 100 && /does not match/.test(row.state) && /does not match/.test(w.notes.at(-1).text) && await res(w, a.id) === "bank_amount_unread" && w.sends() === 0 && told(w) === 0, `a refund that fits neither (${label}): it is listed with that reason, and nothing can be approved until a person reads it again`);
-      const again = await w.ads.refundReturned(a.id, { cents: shows });
+      const again = await w.ads.refundReturned(a.id, { cents: shows, live: true });
       ok(again.owedUsd === (PRICE - shows) / 100 && await res(w, a.id) === "sent" && back(w) === PRICE, "...recorded again: the rest is owed, approved and sent, and the whole price went back once");
     }
     {
-      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: 0 }); w.hand(a.pi, PART); await w.refunded(a.pi, PART);
+      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: 0, live: true }); w.hand(a.pi, PART); await w.refunded(a.pi, PART);
       ok((await owedCents(w)).join() === String(REST) && await res(w, a.id) === "sent" && back(w) === PRICE, "nothing was recorded, and a refund of the disputed amount shows: it is what went back, and the rest is owed");
     }
     {
-      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: 300 }); w.hand(a.pi, 100); w.hand(a.pi, 200); await w.refunded(a.pi, 300);
+      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: 300, live: true }); w.hand(a.pi, 100); w.hand(a.pi, 200); await w.refunded(a.pi, 300);
       ok((await owedCents(w)).join() === String(PRICE - 300) && await res(w, a.id) === "sent" && back(w) === PRICE, "two refunds that make the recorded amount together are the recorded ones");
     }
     {
-      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: PART }); w.faults.push("lost"); w.t += HOUR;
+      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: PART, live: true }); w.faults.push("lost"); w.t += HOUR;
       const sent = await res(w, a.id); w.hand(a.pi, PART); await w.refunded(a.pi, PART); await w.ads.tick();
       ok(sent === "unconfirmed" && !(await owedCents(w)).length && back(w) === PRICE && w.sends() === 1, "the recorded refund shows while our own send has no answer: ours settles the rest, and the other is the one recorded");
     }
     {
       const w = rig(), a = await unknown(w), list = w.stripe.refunds.list; w.stripe.refunds.list = async () => { throw new Error("no answer"); };
-      const e = await thrown(() => w.ads.refundReturned(a.id, { cents: PART })); w.stripe.refunds.list = list;
+      const e = await thrown(() => w.ads.refundReturned(a.id, { cents: PART, live: true })); w.stripe.refunds.list = list;
       ok(e?.statusCode === 503 && /nothing was recorded/.test(e.message) && (await owedCents(w)).join() === String(PRICE) && await res(w, a.id) === "bank_amount_unread", "the payment's refunds cannot be read: nothing is recorded, and it still waits for a person");
-      w.hand(a.pi, 200); const low = await thrown(() => w.ads.refundReturned(a.id, { cents: 100 }));
+      w.hand(a.pi, 200); const low = await thrown(() => w.ads.refundReturned(a.id, { cents: 100, live: true }));
       ok(low?.statusCode === 409 && /shows 2\.00/.test(low.message) && (await owedCents(w)).join() === String(PRICE), "less than the payment shows is refused, with what it shows");
-      w.hand(a.pi, PART); const known = await thrown(() => w.ads.refundReturned(a.id, { cents: PART + 200 }));
+      w.hand(a.pi, PART); const known = await thrown(() => w.ads.refundReturned(a.id, { cents: PART + 200, live: true }));
       ok(known?.statusCode === 409 && /itself says/.test(known.message) && (await owedCents(w)).join() === String(REST), "the refund of the disputed amount is there already: the payment answers, and nothing is recorded over it");
     }
+    // Shown first, recorded with `live`, and corrected until the refund is sent.
     {
-      const w = rig(), a = await unknown(w); w.hand(a.pi, 100); await w.ads.refundReturned(a.id, { cents: PRICE });
+      const w = rig(), a = await unknown(w), two = w.other(), say = (cents, live, ads = w.ads) => ads.refundReturned(a.id, { cents, ...(live ? { live } : {}) });
+      const saw = await say(PART), still = await res(w, a.id);
+      ok(saw.live === false && saw.owedUsd === REST / 100 && saw.returnedUsd === PART / 100 && still === "bank_amount_unread" && (await two.report()).refundsOwed[0].amount === PRICE / 100, "without live it answers what would be owed, and records nothing on any server");
+      await say(PRICE, true); const none = !(await owedCents(w)).length;
+      const seen = await say(PART), kept = !(await owedCents(w)).length, right = await say(PART, true, two); await w.ads.tick();
+      ok(none && kept && seen.recordedBeforeUsd === PRICE / 100 && right.owedUsd === REST / 100 && (await owedCents(w)).join() === String(REST), "all of it recorded by mistake: another server shows and then records the right amount, and the rest is owed again");
+      ok(new RegExp(`You recorded that ${(PART / 100).toFixed(2)} went back`).test(w.notes.at(-1).text) && w.notes.at(-1).text.includes(`{"id": "${a.id}", "key": "${saw.key}", "returnedUsd": 0, "live": true}`), "the mail says what was recorded, and how to correct it before the approval");
+      ok((await say(100, true)).owedUsd === (PRICE - 100) / 100 && (await say(0, true)).owedUsd === PRICE / 100 && (await say(PART, true)).owedUsd === REST / 100 && (await owedCents(w)).join() === String(REST), "corrected down, to nothing and up again: always from the whole that was owed");
+      const over = await thrown(() => say(PRICE + 1, true)); ok(over?.statusCode === 400 && (await owedCents(w)).join() === String(REST), "a correction to more than was owed is refused, and the record stands");
+      await w.hook("charge.dispute.closed", dispute(w, a.pi, { amount: PART, status: "prevented", ...kind("resolution") })); ok((await owedCents(w)).join() === String(REST), "the event again changes nothing");
+      const done = await res(w, a.id), late = await thrown(() => say(0, true, two)); await w.ads.tick();
+      ok(done === "sent" && late?.statusCode === 409 && back(w) === REST && !(await owedCents(w)).length, "once the refund is sent, the record is corrected no more");
+    }
+    {
+      const w = rig(), a = await unknown(w), two = w.other(); await two.report();
+      const r = await Promise.allSettled([w.ads.refundReturned(a.id, { cents: PART, live: true }), two.refundReturned(a.id, { cents: 100, live: true })]), won = r.filter((x) => x.status === "fulfilled");
+      ok(won.length === 1 && r.find((x) => x.status === "rejected").reason.statusCode === 409 && (await owedCents(w)).join() === String(Math.round(won[0].value.owedUsd * 100)), "two servers record at once: one is taken, and the other is told that it changed");
+    }
+    {
+      const w = rig(), a = await unknown(w); await w.ads.refundReturned(a.id, { cents: 100, live: true }); w.faults.push("lost"); w.t += HOUR;
+      const sent = await res(w, a.id), e = await thrown(() => w.ads.refundReturned(a.id, { cents: PART, live: true })); await w.ads.tick();
+      ok(sent === "unconfirmed" && e?.statusCode === 409 && w.sends() === 1 && !(await owedCents(w)).length, "a send whose answer is not known: what was recorded stands, and the payment settles it");
+      const x = rig(), b = await unknown(x); await x.ads.refundReturned(b.id, { cents: 100, live: true }); x.faults.push("never"); x.t += HOUR;
+      const lost = await res(x, b.id), no = await thrown(() => x.ads.refundReturned(b.id, { cents: PART, live: true })); x.t += HOUR;
+      ok(lost === "unconfirmed" && /not known/.test(no?.message) && (await x.ads.refundReturned(b.id, { cents: PART, live: true })).owedUsd === REST / 100 && await res(x, b.id) === "sent" && back(x) === REST, "one that never arrived can be corrected an hour later, and the right amount is sent");
+    }
+    {
+      const w = rig(), a = await unknown(w), h = w.hand(a.pi, 200); await w.ads.refundReturned(a.id, { cents: PRICE, live: true });
+      const low = await thrown(() => w.ads.refundReturned(a.id, { cents: 100, live: true })), fix = await w.ads.refundReturned(a.id, { cents: 200, live: true });
+      ok(low?.statusCode === 409 && fix.owedUsd === (PRICE - 200) / 100, "a correction counts the refunds the payment shows, and never goes under them");
+      await w.fail(h); ok(await total(w) === PRICE, "and one of those that fails is owed again");
+    }
+    {
+      const w = rig(), a = await unknown(w); w.hand(a.pi, 100); await w.ads.refundReturned(a.id, { cents: PRICE, live: true });
       const all = !(await owedCents(w)).length; await w.hook("charge.dispute.closed", dispute(w, a.pi, { status: "won" }));
       ok(all && await total(w) === PRICE && await res(w, a.id) === "partly_refunded", "all of it recorded, and the dispute is won after all: every part is owed again, and one made in the dashboard is finished there");
     }
