@@ -149,6 +149,24 @@ seed("https://rival.example", "https://rival.example", ["url-to-markdown-fast"])
     ok(row(await matches("zantoro.old-platform.example"), OLD)?.currentHome === HOME, "the old host's own name is answered with it and its home");
     cache.set(OTHER, priced(PAY)); cache.set(HOME, priced(PAY));
     ok(named(await matches(PAY)) === [OLD, HOME, OTHER].sort().join() && (await matches(PAY)).matches.at(-1).origin === OLD, "a home that uses the address too is named before its old host");
+    // The home takes its old host's place in the order, once; the answer shows
+    // five rows, and no other seller loses its own.
+    {
+      const OLD2 = "https://older.example", others = [0, 1, 2, 3, 4].map((i) => `https://other-${i}.example`);
+      const order = async (list, q = PAY) => {
+        cache.clear();
+        for (const o of list) cache.set(o, priced(PAY, o === OLD || o === OLD2 ? { redirectedTo: HOME } : {}));
+        const b = await matches(q);
+        return { rows: b.matches.map((m) => m.origin).join(), host: b.host, total: b.matched ?? b.matches.length };
+      };
+      const late = await order([OLD, ...others, HOME]);
+      ok(late.rows === [HOME, ...others.slice(0, 4)].join() && late.host === "api.zantoro.example" && late.total === 7, `a home listed after five others is shown in its old host's place (${late.rows}; of ${late.total})`);
+      ok((await order([OLD, others[0], HOME])).rows === [HOME, others[0], OLD].join(), "once, and its old host after the others");
+      ok((await order([others[0], HOME, others[1], OLD])).rows === [others[0], HOME, others[1], OLD].join(), "a home already above its old host keeps its own place");
+      ok((await order([HOME, ...others, OLD])).rows === [HOME, ...others.slice(0, 4)].join(), "with five others between them too");
+      ok((await order([others[0], OLD, others[1], OLD2, others[2], HOME])).rows === [others[0], HOME, others[1], others[2], OLD].join(), "two old hosts with one home give it the first one's place, once");
+      ok((await order([OLD, OLD2, HOME])).rows === [HOME, OLD, OLD2].join(), "and both are still named when there is room");
+    }
     // A homepage field folds a seller too: the address still names its user.
     cache.clear(); cache.set(OLD, priced(PAY, { manifest: { name: "seller", homepage: HOME } })); cache.set(HOME, priced(NEW_PAY));
     ok(computeAliasOrigins(cache).has(OLD) && (await matches(PAY)).host === "zantoro.old-platform.example" && named(await matches(PAY)) === OLD, "a seller folded by its homepage is the one its address names");

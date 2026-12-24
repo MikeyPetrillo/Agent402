@@ -14188,11 +14188,12 @@ export function sellerLookupBlock(query, { baseUrl = "", miss = true } = {}) {
   // folds into beside it: that home is never named as a match of its own for a
   // key it does not carry. When the home matched too, a name or host answers
   // with the home alone, as every seller list does; an address names every
-  // seller whose routes use it, the home before its old host.
+  // seller whose routes use it, the old host after the others.
   const currentHomes = new Map(); // folded origin -> its current home
   for (const o of listed) { const home = listedHomeOf(o, sellerLookupIdx.homes); if (home) currentHomes.set(o, home); }
   const covered = (o) => listed.includes(currentHomes.get(o));
-  const held = [...listed.filter((o) => !covered(o)), ...(shape.kind === "address" ? listed.filter(covered) : [])];
+  // The home stands in its first old host's place, unless its own is higher.
+  const held = [...new Set([...listed.map((o) => (covered(o) ? currentHomes.get(o) : o)), ...(shape.kind === "address" ? listed.filter(covered) : [])])];
   const slot = held.length ? { origins: held, currentHomes, count: Math.max(held.length, found.count - (found.origins.length - held.length)) } : null;
   // A host or address that names no indexed seller (a token contract, a mint,
   // a site) is answered as any other query: no block, so a miss is recorded
