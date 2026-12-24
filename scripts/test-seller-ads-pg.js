@@ -19,7 +19,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // Reads and drops the schema a suite used, in a process of its own (the state database's schema is fixed per process).
 const COUNT = 'const d = await import("../src/state-db.js"); const n = await d.stateQuery("SELECT count(*)::int AS n FROM " + d.stateDbSchema() + ".documents").then((r) => r.rows[0].n, () => 0); await d.__dropStateSchema(); await d.closeStateDb(); console.log("documents " + n); process.exit(0);';
 const cwd = fileURLToPath(new URL(".", import.meta.url));
-for (const [file, least, docs] of [["test-seller-ads-usdc.js", 340, 50], ["test-seller-ads.js", 480, 50], ["test-legal-dates.js", 250, 1]]) {
+for (const [file, least, docs] of [["test-seller-ads-usdc.js", 430, 50], ["test-seller-ads.js", 480, 50], ["test-legal-dates.js", 250, 1]]) {
   const env = { ...process.env, STATE_DATABASE_URL: url, STATE_DB_SCHEMA: `t_${randomBytes(5).toString("hex")}`, OFFLINE_STORES_KEEP: "STATE_DATABASE_URL", AGENT402_DATA_DIR: "" };
   const r = spawnSync(process.execPath, [file], { cwd, env, encoding: "utf8", timeout: 420_000, maxBuffer: 1 << 26 });
   const out = `${r.stdout || ""}\n${r.stderr || ""}`, passed = Number(/(\d+) passed, 0 failed/.exec(out)?.[1] || 0);

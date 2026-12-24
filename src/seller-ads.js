@@ -47,7 +47,9 @@
 // until the processor's own list of the payment's refunds shows it succeeded
 // (`reconcile`), whatever order the events come in; one that comes back is owed
 // again and waits for a new approval. Its seller is mailed that it was sent only
-// once it has succeeded. While a dispute is open on the payment
+// once it has succeeded and nothing else is owed on the payment. What is owed is
+// counted for each payment from the start each time (src/seller-ad-owed.js).
+// While a dispute is open on the payment
 // nothing is sent beside it; one the bank decides against us returned the money.
 //
 // USDC (src/seller-ads-usdc.js; off unless SELLER_ADS_USDC=on). The same
@@ -59,6 +61,7 @@
 // THE STORE is one JSON document (src/json-document.js), changed only through
 // update(). An ad's private token is in it and on no operator answer. Counts
 // are a number per ad and day in the shared store: no query, caller or address.
+import { addDue, bookOf, disputeDecided, disputeOpened, GONE, readRefundsInto, recordBounds, recordReturned, recount, rowsAt } from "./seller-ad-owed.js";
 import { newRefundCode, readRefundCode, refundClickReady, refundClickUrl, sameCode, sameSaid, saidOf } from "./seller-ad-refund-click.js";
 import { randomBytes } from "node:crypto";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -127,7 +130,7 @@ export function unusedRefund(ad, now) {
 /** Did a payment made in USDC touch this record, or a checkout that offered it? */
 const usdcRecord = (a) => Boolean(a.usdcFrom) || a.paidWith === "usdc" || Boolean(a.refunds?.some((r) => r.method === "usdc"));
 /** A refund an ad owes, written down before anything is sent: it waits for the operator's approval, and the daily mail lists it. */
-const owes = (a, t, row, method = a.paidWith) => a.refunds.push({ ...row, ...(method === "usdc" ? { method } : {}), state: "approval", at: iso(t), attempts: 0 });
+const owes = (a, t, row, method = a.paidWith) => addDue(a, t, { ...row, ...(method === "usdc" ? { method } : {}) });
 /** The refunds not known to have succeeded: they wait for the operator, for the bank's word on a dispute, or for the processor. */
 const unsettled = (a) => (a.refunds || []).filter((r) => r.state === "approval" || r.state === "pending");
 /** States of a record an earlier release wrote. Each waits for the operator now; its last try may still show in the payment's refunds, so a new one is held back for SEND_QUIET_MS after it. */
@@ -137,42 +140,10 @@ const fromEarlier = (a, t) => { for (const r of a.refunds || []) if (EARLIER.has
 const refusedByStripe = (e) => [400, 402, 404].includes(e?.statusCode) && !["StripeIdempotencyError", "StripeRateLimitError"].includes(e?.type);
 /** Those that wait for the operator: not one whose payment is disputed, which waits for the bank. */
 const awaiting = (a) => (a.refunds || []).filter((r) => r.state === "approval" && !r.disputedAt);
-/**
- * What a bank returned in a dispute comes off what we owe on that payment, once for each dispute, and the rest stays
- * owed. `bank` keeps each part ({ dispute, cents, on }); `on` says that it was taken off. A refund already sent keeps
- * its amount: a part noted meanwhile is taken off only if that refund fails.
- */
-function takeBank(a, r, t) {
-  for (const part of r.bank || []) {
-    if (part.on || r.state !== "approval") continue;
-    part.on = true;
-    if (part.cents >= r.cents) { Object.assign(r, { state: "done", byBank: true, doneAt: iso(t) }); delete r.disputedAt; delete r.send; delete r.error; continue; }
-    r.cents -= part.cents; r.from = iso(t);
-    if (r.send) r.send.at = iso(0); // another amount is another request: a new key, once the last try is an hour old and not in the list
-  }
-}
-/** What the bank returned of it is known now. */
-const readBank = (r) => { delete r.bankUnread; delete r.mayReturn; delete r.askAgain; };
-/** A dispute first lost and then won, or a refund of it that failed: what the bank had returned is owed again. */
-function undoBank(a, r, part, t) {
-  const was = r.bank;
-  r.bank = was.filter((x) => x !== part);
-  if (r.recorded && part.byPerson) r.recorded.cents -= part.cents;
-  if (!part.on) return;
-  // The last part taken off is the one that covered what was left (its amount is still the row's); an earlier one is owed by itself.
-  if (r.byBank) { if (r.bank.some((x) => x.on && was.indexOf(x) > was.indexOf(part))) r.cents = part.cents; Object.assign(r, { state: "approval", from: iso(t), doneAt: null }); delete r.byBank; }
-  else if (r.state === "approval" && !r.send) Object.assign(r, { cents: r.cents + part.cents, from: iso(t) });
-  else owes(a, t, { key: `e${a.refunds.length + 1}`, pi: r.pi, cents: part.cents, why: r.why, ...(r.currency ? { currency: r.currency } : {}) }, r.method);
-}
-/** The part of what a person recorded (`recorded`) that no refund of the payment is matched to. */
-const unmatchedPart = (r) => (r.recorded ? (r.bank || []).find((b) => b.byPerson && b.dispute === r.recorded.dispute && !b.refunds) : null);
-/** Take a person's record off a refund again. */
-function unrecord(a, r, t) {
-  for (const part of (r.bank || []).filter((b) => b.byPerson && b.dispute === r.recorded.dispute).reverse()) undoBank(a, r, part, t);
-  delete r.recorded;
-}
 /** Every refund owed or on its way, with its ad: the first due first, then the longest owed; what waits for a bank last. */
 const owedList = (ads) => Object.values(ads).flatMap((ad) => unsettled(ad).map((row) => ({ ad, row }))).sort((x, y) => Number(Boolean(x.row.disputedAt)) - Number(Boolean(y.row.disputedAt)) || (ms(refundSendBy(x.row)) || Infinity) - (ms(refundSendBy(y.row)) || Infinity) || ms(x.row.at) - ms(y.row.at) || 0);
+/** Payments of which more went back than we came to owe, after a send of ours, and we were not told yet (src/seller-ad-owed.js). */
+const overList = (ads) => Object.values(ads).flatMap((ad) => Object.entries(ad.books || {}).filter(([, b]) => b.over && b.over.told !== b.over.cents).map(([pi, b]) => ({ ad, pi, cents: b.over.cents })));
 /** May an approval send this refund as it stands? */
 const approvable = (r) => r.state === "approval" && !r.disputedAt && !r.bankUnread;
 /** Give a refund that waits for an approval the code its mail carries; one whose terms have changed gets a new one, and the old are kept to say so. */
@@ -595,89 +566,35 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   }
   // What becomes of a refund is read from the processor's own list of the payment's refunds, now, and never
   // from the amount an event carries: events come late and out of order, and a refund can fail after it was made.
-  const GONE = new Set(["failed", "canceled"]);
   const refundsAt = async (pi) => { if (!pi) throw new Error("the session named no payment"); return (await stripe().refunds.list({ payment_intent: pi, limit: 100 }))?.data || []; };
-  // Not one that a dispute's part already counts, of this refund or (`a`) of another the ad owes on the payment.
-  const byHandOf = (r, list, a = null) => list.filter((x) => x?.id && !x.metadata?.seller_ad_refund && !GONE.has(x.status) && !(r.failedIds || []).includes(x.id) && ![r, ...(a ? rowsAt(a, r.pi) : [])].some((y) => (y.bank || []).some((b) => b.refunds?.includes(x.id))));
   const centsOf = (list) => list.reduce((n, x) => n + (Number(x?.amount) || 0), 0);
-  /**
-   * A person recorded what a closed dispute returned (refundReturned), and the payment shows a refund the record did
-   * not know. One of exactly the recorded amount is the one recorded, and is kept with it. One of exactly what is left
-   * is the rest, made by hand. Any other says that the record may be wrong: it is taken back and the person is asked
-   * again. True while such a refund stands and nothing may be read from it yet.
-   */
-  function matchRecord(a, r, list, t) {
-    if (!r.recorded) return false;
-    const fresh = byHandOf(r, list, a).filter((x) => !r.handIds?.includes(x.id)), part = unmatchedPart(r);
-    if (!fresh.length || (!part && r.recorded.cents > 0)) return false;
-    const same = part && (fresh.find((x) => x.amount === part.cents) || (centsOf(fresh) === part.cents ? fresh : null));
-    if (same) { part.refunds = [same].flat().map((x) => x.id); return false; }
-    if (!r.byBank && r.state === "approval" && centsOf(fresh) === r.cents) return false;
-    if (!r.byBank && r.state !== "approval") return true;
-    if (r.send && t - ms(r.send.last) < SEND_QUIET_MS) return true; // our own send may still show
-    delete r.send;
-    const { dispute, cents, mayReturn } = r.recorded;
-    unrecord(a, r, t);
-    Object.assign(r, { bankUnread: dispute, mayReturn: mayReturn || { cents: null }, askAgain: cents, bankRead: (r.bankRead || []).filter((d) => d !== dispute) });
-    log(`[seller-ads] ${a.id}: a refund of its payment does not match what was recorded for refund ${r.key}; a person reads it again`);
-    return false;
-  }
-  /**
-   * Settle one owed refund from that list: ours (by its metadata), or those made by hand in the dashboard once
-   * they cover it. It is done only when they have succeeded, pending while they have not, and waits for an approval
-   * again when one it rested on failed; done is taken back too, to pending, when another covers it but has not succeeded. An id that failed is remembered, so an older reading never revives it.
-   */
-  function settle(a, r, list, t) {
-    if (r.state === "held") return false;
-    const was = JSON.stringify(r), before = r.state, tag = `${a.id}:${r.key}`;
-    const failed = list.filter((x) => x?.id && GONE.has(x.status) && (x.metadata?.seller_ad_refund || tag) === tag).map((x) => x.id);
-    if (r.send && list.some((x) => GONE.has(x?.status) && x.metadata?.seller_ad_send === r.send.key)) delete r.send; // that send is over: the next is a new one
-    for (const part of [...(r.bank || [])]) if (part.refunds?.some((id) => list.some((x) => x?.id === id && GONE.has(x.status)))) undoBank(a, r, part, t);
-    if (failed.length) r.failedIds = [...new Set([...(r.failedIds || []), ...failed])].slice(-50);
-    const odd = matchRecord(a, r, list, t);
-    const ours = list.find((x) => x?.metadata?.seller_ad_refund === tag && !GONE.has(x.status) && !(r.failedIds || []).includes(x.id));
-    // A dispute closed as prevented whose money was not to be seen then: a refund of exactly the disputed amount is what went back.
-    const back = r.mayReturn && r.state !== "done" ? byHandOf(r, list, a).find((x) => x.amount === r.mayReturn.cents) : null;
-    if (back) { (r.bank ||= []).push({ dispute: r.bankUnread, cents: Math.min(back.amount, r.cents), refunds: [back.id] }); readBank(r); takeBank(a, r, t); }
-    const hand = byHandOf(r, list, a).filter((x) => !odd || r.handIds?.includes(x.id)), fell = [r.refundId, ...(r.handIds || [])].some((x) => x && (r.failedIds || []).includes(x));
-    // The bank's part not known: a person read the payment and refunded the rest. After a prevented dispute a refund can be the bank's own, so only one of the whole amount says that.
-    const covers = (l) => (r.bankUnread && !r.mayReturn ? l.length > 0 : centsOf(l) >= r.cents);
-    if (ours || covers(hand)) {
-      const done = ours ? ours.status === "succeeded" : covers(hand.filter((x) => x.status === "succeeded"));
-      if (done || fell || r.state !== "done") {
-        Object.assign(r, { state: done ? "done" : "pending", refundId: ours?.id ?? null });
-        if (done) r.doneAt ??= iso(t); else r.doneAt = null;
-        if (ours) { delete r.byHand; delete r.handIds; delete r.send; } else { r.byHand = true; r.handIds = hand.map((x) => x.id); if (done) r.sentCents = centsOf(hand.filter((x) => x.status === "succeeded")); }
-      }
-    } else if (fell) {
-      Object.assign(r, { state: "approval", refundId: null, doneAt: null, error: `refund ${(r.failedIds || []).at(-1)} came back` }); delete r.byHand; delete r.handIds; takeBank(a, r, t);
-      log(`[seller-ads] ${a.id}: refund ${r.key} did not go through; it is owed again and waits for a new approval`);
+  /** Those that stand and were not sent from here. */
+  const byHandOf = (list) => list.filter((x) => x?.id && !x.metadata?.seller_ad_refund && !GONE.has(x.status));
+  const onPayment = (a, pi) => a.pi === pi || rowsAt(a, pi).length > 0;
+  /** Change what the ads owe on a payment, and say whether anything moved. `run` learns something; its book is counted again after (src/seller-ad-owed.js). */
+  const countAgain = (ads, pi, t, run, how = {}) => {
+    let moved = false;
+    for (const a of Object.values(ads)) if (onPayment(a, pi)) {
+      const was = JSON.stringify(a);
+      fromEarlier(a, t); run(a); recount(a, pi, t, how);
+      moved = JSON.stringify(a) !== was || moved;
     }
-    // Its seller is told that it was sent once the processor says it succeeded, once for each refund. The minute job sends the mail; one the refund no longer bears out is dropped.
-    const ref = r.refundId || (r.handIds || []).join();
-    if (r.state !== "done") delete r.owedMail;
-    else if (before !== "done" && !r.byBank) { delete r.error; if (a.email && r.mailed !== ref) r.owedMail = { kind: "refunded", ref, at: iso(t), tries: 0 }; }
-    return JSON.stringify(r) !== was;
-  }
-  const rowsAt = (a, pi) => (a.refunds || []).filter((r) => r.pi === pi);
+    return moved;
+  };
   /** Read a payment's refunds and settle what is owed on it. `event`: a refund the processor just told of; a failure it tells is final, whatever the list says yet. Throws while the list cannot be read. Answers the list and each row as the store holds it (another server may have settled it: the copy read here before can be older). */
   async function reconcile(pi, event = null) {
     let list = await refundsAt(pi);
     if (event?.id && GONE.has(event.status)) list = [...list.filter((x) => x?.id !== event.id), event];
     let rows = new Map();
     await update((ads) => {
-      let moved = false; rows = new Map();
-      for (const a of Object.values(ads)) {
-        // The refund that a dispute rested on when it ended the ad failed: what it had returned is owed.
-        if (a.pi === pi && a.bankTook?.refunds?.some((id) => list.some((x) => x?.id === id && GONE.has(x.status)))) { owes(a, now(), { key: `e${a.refunds.length + 1}`, pi, cents: a.bankTook.cents, why: "refunded_in_full" }); delete a.bankTook; moved = true; }
-        for (const r of rowsAt(a, pi)) { moved = settle(a, r, list, now()) || moved; rows.set(`${a.id}:${r.key}`, structuredClone(r)); }
-      }
+      const t = now(), moved = countAgain(ads, pi, t, (a) => readRefundsInto(a, pi, list));
+      rows = new Map(Object.values(ads).flatMap((a) => rowsAt(a, pi).map((r) => [`${a.id}:${r.key}`, structuredClone(r)])));
       return moved ? true : SKIP_UPDATE;
     });
     return { list, rows };
   }
   /** What a bank already returned of a refund we owe, in cents. */
-  const bankOf = (r) => (r.byBank ? 0 : (r.bank || []).reduce((n, b) => n + (b.on ? b.cents : 0), 0));
+  const bankOf = (r) => r.returnedCents || 0;
   const approving = new Set();
   /** What an ad owes, to whom and since when; a USDC payment's wallet is read from the processor (never kept here). `sendBy`: the day the terms name, when they name one. */
   async function owedOf(ad, r) {
@@ -715,12 +632,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         if (!live) { say("owed"); continue; }
         if (held(r)) { say("disputed"); continue; }
         if (r.bankUnread) { say("bank_amount_unread", { error: bankUnreadSaid(r) }); continue; }
+        // The payment shows other refunds than the list the approval was given on: what is left is another amount, to be approved as such.
+        if (r.cents !== first.cents) { say("partly_refunded"); continue; }
         // The charge shows more refunded than its list does: one is being made elsewhere, and nothing is added to it.
         const made = (list || []).filter((x) => x?.metadata?.seller_ad_refund === tag);
         // Nor is anything sent while the list shows one of ours that stands.
         if (!p || !list || p.refunded > centsOf(list) || made.some((x) => !GONE.has(x.status))) { say("unread"); continue; }
         if (!p.coin && r.method === "usdc") { say("not_usdc"); continue; }
-        if (byHandOf(r, list, ad).length) { say("partly_refunded"); continue; } // finished in the dashboard, by the person who began it there
         if (p.coin?.screen === "listed") {
           // Two approvals at once: the one that moves the refund records it.
           let mine = false, found = null;
@@ -757,7 +675,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           const now_ = await update((ads) => {
             const a = at(ads, id), x = a?.refunds.find((y) => y.key === key);
             if (!x) return SKIP_UPDATE;
-            settle(a, x, [{ ...got, metadata: { seller_ad_refund: tag } }], now());
+            readRefundsInto(a, r.pi, [{ ...got, metadata: { seller_ad_refund: tag, seller_ad_send: send } }]); recount(a, r.pi, now());
             x.approvedAt = iso(now());
             if (x.state === "approval") { if (x.send?.key === send) delete x.send; x.attempts = (Number(x.attempts) || 0) + 1; x.triedAt = iso(now()); x.error = `the processor's refund ${got.id} failed`; }
             return x;
@@ -781,51 +699,42 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     } finally { if (live) approving.delete(id); }
     return { live, refunds: out };
   }
-  /** Write what a person says went back of a refund (`cents`): the refunds the payment shows (`list`) each with its id, and what is beyond them. */
-  function record(a, r, list, cents, t) {
-    const dispute = r.bankUnread, mayReturn = r.mayReturn;
-    readBank(r);
-    const shown = byHandOf(r, list, a), rest = cents - centsOf(shown);
-    if (rest < 0) throw err(409, `the payment shows ${(centsOf(shown) / 100).toFixed(2)} already refunded, so no less than that went back; nothing was recorded`);
-    r.bankRead = [...(r.bankRead || []).filter((d) => d !== dispute), dispute].slice(-10); r.from = iso(t);
-    r.recorded = { dispute, cents, at: iso(t), ...(mayReturn ? { mayReturn } : {}) };
-    r.bank = [...(r.bank || []), ...shown.map((x) => ({ dispute, cents: x.amount, refunds: [x.id], byPerson: true })), ...(rest ? [{ dispute, cents: rest, byPerson: true }] : [])];
-    takeBank(a, r, t);
-  }
   /**
-   * A person read the payment and says what a closed dispute already returned of a refund we owe (`cents`, 0 for
-   * nothing, never more than is owed). That comes off it, and the rest waits for an approval as any refund does.
-   * Without `live` it answers what would then be owed, and records nothing. Said again, it corrects what was
-   * recorded, until the refund is sent. The payment's refunds are read first, and their ids kept with the record,
-   * so none counts twice; unread, nothing is recorded. Sends nothing.
+   * A person read the payment and says what went back of it in all (`cents`): every refund and dispute together, the
+   * refunds approved here not counted; 0 for nothing. What is then left waits for an approval as any refund does.
+   * Without `live` it answers what would be owed, and records nothing. Said again, it replaces what was recorded,
+   * also after a send. The payment's refunds are read first; unread, nothing is recorded. Sends nothing.
    */
   async function refundReturned(id, { key = null, cents, live = false } = {}) {
-    if (!Number.isSafeInteger(cents) || cents < 0) throw err(400, "say what the bank returned: an amount in whole cents, 0 for nothing");
+    if (!Number.isSafeInteger(cents) || cents < 0) throw err(400, "say what went back in all: an amount in whole cents, 0 for nothing");
     await refresh();
-    const waits = (r) => r.state === "approval" && !r.disputedAt && Boolean(r.bankUnread), sending = (r) => Boolean(r.send) && now() - ms(r.send.last) < SEND_QUIET_MS;
-    const corrects = (r) => Boolean(r.recorded) && !r.bankUnread && (r.byBank === true || (r.state === "approval" && !r.disputedAt && !sending(r)));
+    const asked = (a, pi) => rowsAt(a, pi).some((r) => r.state === "approval" && r.bankUnread), has = (a, pi) => Boolean(bookOf(a, pi)?.rec);
     const pick = (a) => {
-      const named = (a.refunds || []).filter((r) => key === null || r.key === key), asked = named.filter(waits), open = asked.length ? asked : named.filter(corrects);
-      if (!open.length) throw err(409, named.some((r) => r.recorded && r.state === "approval" && sending(r)) ? "that refund was approved and the processor's answer is not known, so what was recorded stands; try again in an hour" : "no refund of that ad waits to hear what a bank returned, or can still be corrected");
-      if (open.length > 1) throw err(409, `more than one does; name it with "key": ${open.map((r) => r.key).join(", ")}`);
-      return open[0];
+      const named = (a.refunds || []).filter((r) => key === null || r.key === key), pis = [...new Set(named.map((r) => r.pi))];
+      const open = pis.filter((pi) => asked(a, pi)), one = open.length ? open : pis.filter((pi) => has(a, pi));
+      if (!one.length) throw err(409, "no refund of that ad waits to hear what went back, or has a record to correct");
+      if (one.length > 1) throw err(409, `more than one does; name it with "key": ${one.map((pi) => rowsAt(a, pi)[0].key).join(", ")}`);
+      if (rowsAt(a, one[0]).some((r) => r.disputedAt)) throw err(409, "that payment is disputed; record what went back once the bank has decided");
+      if (rowsAt(a, one[0]).some((r) => r.send && now() - ms(r.send.last) < SEND_QUIET_MS)) throw err(409, "that refund was approved and the processor's answer is not known, so nothing was recorded; try again in an hour");
+      return one[0];
     };
-    const first = pick(need(cache.ads, id));
-    const { list, rows } = await reconcile(first.pi).catch(() => { throw err(503, "the payment's refunds could not be read, so nothing was recorded; try again"); });
-    const seen = rows.get(`${id}:${first.key}`) || first;
-    if (!waits(seen) && !corrects(seen)) throw err(409, `the payment itself says what went back; ${unsettled({ refunds: [seen] }).length ? (seen.cents / 100).toFixed(2) : "nothing"} is still owed`);
-    const same = (x) => x.state === seen.state && x.cents === seen.cents && x.bankUnread === seen.bankUnread && x.recorded?.at === seen.recorded?.at && x.recorded?.cents === seen.recorded?.cents;
+    const pi = pick(need(cache.ads, id)), recOf = (a) => { const r = bookOf(a, pi)?.rec; return r ? `${r.at} ${r.total}` : null; }, had = recOf(need(cache.ads, id));
+    const { list } = await reconcile(pi).catch(() => { throw err(503, "the payment's refunds could not be read, so nothing was recorded; try again"); });
+    const usd = (c) => (c / 100).toFixed(2), openOf = (a) => rowsAt(a, pi).find((r) => r.state === "approval"), stamp = (a) => { const b = bookOf(a, pi); return JSON.stringify([b.rec?.at, b.rec?.total, b.asked?.why, Object.values(b.disputes).map((d) => d.state).sort(), openOf(a)?.cents]); };
+    const seen = need(cache.ads, id), was = stamp(seen), before = bookOf(seen, pi).rec?.total ?? bookOf(seen, pi).asked?.said ?? null;
+    if (!asked(seen, pi) && !has(seen, pi)) throw err(409, `the payment itself says what went back; ${openOf(seen) ? usd(openOf(seen).cents) : "nothing"} is still owed`);
     const write = (a) => {
-      const r = (a.refunds || []).find((x) => x.key === seen.key), t = now();
-      if (!r || !same(r) || !(waits(r) || corrects(r))) throw err(409, "that refund changed meanwhile, and nothing was recorded; look at it again");
-      if (r.recorded) { const { dispute, mayReturn } = r.recorded; delete r.send; unrecord(a, r, t); Object.assign(r, { bankUnread: dispute, ...(mayReturn ? { mayReturn } : {}) }); }
-      if (cents > r.cents) throw err(400, `${(r.cents / 100).toFixed(2)} was owed, and ${(cents / 100).toFixed(2)} is more than that; nothing was recorded. The amount is in dollars; if more than was owed went back, record ${(r.cents / 100).toFixed(2)}`);
-      record(a, r, list, cents, t);
-      return structuredClone(r);
+      // Another record written since this request began is not one its sender has seen.
+      if (stamp(a) !== was || (recOf(a) !== null && recOf(a) !== had)) throw err(409, "that refund changed meanwhile, and nothing was recorded; look at it again");
+      const t = now(), { least, most } = recordBounds(a, pi, readRefundsInto(a, pi, list));
+      if (cents < least) throw err(409, `the payment shows that ${usd(least)} already went back, so the total is no less than that; nothing was recorded`);
+      if (cents > most) throw err(400, `${usd(most)} is the most that can be recorded, and ${usd(cents)} is more than that; nothing was recorded. The amount is in dollars; if more than was owed went back, record ${usd(most)}`);
+      recordReturned(a, pi, cents, t); recount(a, pi, t, { restart: true });
+      return structuredClone({ row: openOf(a) || rowsAt(a, pi).at(-1), owed: openOf(a)?.cents ?? 0 });
     };
-    const r = live ? await update((ads) => write(need(ads, id))) : write(structuredClone(need(cache.ads, id)));
-    if (live) log(`[seller-ads] ${id}: a person read what the bank returned of refund ${r.key}; ${r.state === "done" ? "nothing is left to send" : "the rest waits for an approval"}`);
-    return { key: r.key, live, state: r.state, returnedUsd: r.recorded.cents / 100, owedUsd: r.state === "done" ? 0 : r.cents / 100, ...(seen.recorded ? { recordedBeforeUsd: seen.recorded.cents / 100 } : {}) };
+    const { row, owed } = live ? await update((ads) => write(need(ads, id))) : write(structuredClone(seen));
+    if (live) log(`[seller-ads] ${id}: a person recorded what went back of the payment of refund ${row.key}; ${owed ? "the rest waits for an approval" : "nothing is left to send"}`);
+    return { key: row.key, live, state: row.state, returnedUsd: cents / 100, owedUsd: owed / 100, ...(before !== null ? { recordedBeforeUsd: before / 100 } : {}) };
   }
   // ---- The owner's click (src/seller-ad-refund-click.js) -------------------------
   /** The refund a code was given for, or null for none, or more than one. `stands`: all its mail said of it is still true, and it waits for an approval. */
@@ -876,7 +785,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const pi = typeof refund?.payment_intent === "object" ? refund?.payment_intent?.id : refund?.payment_intent;
     if (typeof pi === "string" && pi) {
       await refresh();
-      if (Object.values(cache.ads).some((a) => rowsAt(a, pi).length || (a.pi === pi && a.bankTook?.refunds))) { await reconcile(pi, refund); return true; }
+      if (Object.values(cache.ads).some((a) => rowsAt(a, pi).length || (a.pi === pi && bookOf(a, pi)))) { await reconcile(pi, refund); return true; }
     }
     const m = /^(ad_[0-9a-f]{12}):/.exec(String(refund?.metadata?.seller_ad_refund || ""));
     if (!m) return false;
@@ -889,14 +798,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
 
   // ---- An ad's life ------------------------------------------------------------
   const close = (a, t, { reason, refund = null }) => {
-    if (refund?.cents > 0) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, cents: refund.cents, days: refund.days, why: reason });
+    if (refund?.cents > 0) owes(a, t, { pi: a.pi, cents: refund.cents, days: refund.days, why: reason });
     a.status = "ended"; a.endedAt = iso(t); a.reason = reason;
     delete a.remainingMs; delete a.pausedBy; delete a.pausedAt; delete a.pausedBefore;
     return a;
   };
   // A paid ad that never started is turned away: with `refund`, its whole price goes back.
   const drop = (a, t, reason, { refund = false } = {}) => {
-    if (refund && a.paidCents > 0) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, cents: a.paidCents, why: reason });
+    if (refund && a.paidCents > 0) owes(a, t, { pi: a.pi, cents: a.paidCents, why: reason });
     a.status = "refused"; a.endedAt = iso(t); a.reason = reason;
     for (const k of ["disputedAt", "waitLeftMs", "heldAt"]) delete a[k];
     return a;
@@ -1012,48 +921,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   const byPayment = async (pi) => { if (typeof pi !== "string" || !pi) return null; await refresh(); return Object.values(cache.ads).find((a) => a.pi === pi) || null; };
   /** A dispute on a payment we still owe a refund on: that refund waits for the bank, and nothing is sent beside the dispute. True when there is one. */
   const rowsDisputed = async (pi, disputeId = null) => {
-    if (!pi || !Object.values(cache.ads).some((a) => rowsAt(a, pi).length)) return false;
-    await update((ads) => {
-      let moved = false;
-      for (const a of Object.values(ads)) for (const r of rowsAt(a, pi)) if ((r.state === "approval" || r.state === "pending") && !r.disputedAt && !(disputeId && (a.closedDisputes || []).includes(disputeId))) { r.disputedAt = iso(now()); moved = true; }
-      return moved ? true : SKIP_UPDATE;
-    });
-    return true;
-  };
-  /**
-   * That dispute closed. Whatever the bank returned (`back`, in cents) comes off what we owe on the payment, never
-   * more than that, and the rest is owed again and we are told. Nothing returned: all of it is. `back` null: the
-   * amount could not be read, so it stays owed and listed, and a person reads the payment before it is approved.
-   * Another payment's dispute than the ad's own is kept as closed here.
-   */
-  const rowsDecided = async (pi, back, disputeId = null, refunds = null, mayReturn = null) => {
-    if (!pi || !Object.values(cache.ads).some((a) => rowsAt(a, pi).length)) return false;
-    await update((ads) => {
-      let moved = false;
-      for (const a of Object.values(ads)) {
-        const rows = rowsAt(a, pi);
-        if (!rows.length) continue;
-        if (disputeId && a.pi !== pi && !(a.closedDisputes || []).includes(disputeId)) { a.closedDisputes = [...(a.closedDisputes || []), disputeId].slice(-10); moved = true; }
-        const t = now(), dispute = disputeId || "unnamed", counted = rows.some((r) => (r.bank || []).some((b) => b.dispute === dispute));
-        let left = back ?? 0;
-        for (const r of rows) {
-          if (back === 0) for (const part of (r.bank || []).filter((b) => b.dispute === dispute).reverse()) { undoBank(a, r, part, t); moved = true; }
-          if (back === 0 && r.recorded) { delete r.recorded; moved = true; }
-          if (r.state !== "approval" && r.state !== "pending") continue;
-          if (r.disputedAt) { delete r.disputedAt; r.from = iso(t); moved = true; } // the time we name for sending it starts again
-          // Not known, and not already answered by a person (refundReturned).
-          if (back === null) { if (!r.bankUnread && !(r.bankRead || []).includes(dispute)) { r.bankUnread = dispute; if (mayReturn) r.mayReturn = mayReturn; moved = true; } continue; }
-          if (r.bankUnread === dispute) { readBank(r); moved = true; }
-          const cents = Math.min(left, r.cents);
-          if (counted || !(cents > 0)) continue;
-          left -= cents; moved = true; delete r.recorded;
-          (r.bank ||= []).push({ dispute, cents, ...(refunds?.length ? { refunds } : {}) });
-          takeBank(a, r, t);
-        }
-      }
-      return moved ? true : SKIP_UPDATE;
-    });
-    return true;
+    if (!pi || !Object.values(cache.ads).some((a) => onPayment(a, pi))) return false;
+    await update((ads) => (countAgain(ads, pi, now(), (a) => disputeOpened(a, pi, disputeId || "unnamed")) ? true : SKIP_UPDATE));
+    return Object.values(cache.ads).some((a) => rowsAt(a, pi).length);
   };
   /** The card payment was disputed, or refunded outside this module. */
   async function paymentReversed(pi, type, reversal) {
@@ -1067,7 +937,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (!ad) return byHand || owedOn;
     if (!dispute && reversal?.fullyRefunded !== true) return byHand; // a part refund ends nothing
     // The event may be an old one: the ad ends only if its refunds stand now.
-    if (!dispute && centsOf(byHandOf({}, list)) < ad.paidCents) {
+    if (!dispute && centsOf(byHandOf(list)) < ad.paidCents) {
       // One that failed since is in the list; without one, the list does not show the refund yet: the event is asked for again.
       if (["active", "paused", "waiting"].includes(ad.status) && !list.some((x) => GONE.has(x?.status))) throw err(503, "the payment's refunds do not show what its charge says was refunded; asked for again");
       return true;
@@ -1078,7 +948,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (!dispute) {
         // Its refund is kept with the ad, so that one the processor later fails is owed again. Nothing is sent beside it.
         if (a.status === "waiting") drop(a, t, "refunded_in_full", { refund: true }); else close(a, t, { reason: "refunded_in_full", refund: { cents: a.paidCents } });
-        settle(a, a.refunds.at(-1), list, t); return a;
+        readRefundsInto(a, pi, list); recount(a, pi, t); return a;
       }
       // Stripe can send a dispute's close before its start: one already decided pauses nothing.
       if (reversal?.disputeId && (a.closedDisputes || []).includes(reversal.disputeId)) return SKIP_UPDATE;
@@ -1094,21 +964,19 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     return true;
   }
   /**
-   * What a closed dispute returned to the buyer, in cents of the payment's currency (null: not known). Won, or an
-   * inquiry closed: nothing. Lost: the disputed amount, which can be less than the payment. "Prevented": it never
-   * became a chargeback, and the payment says what went back, a refund of exactly that amount (`refunds`) or a
-   * withdrawal, never more than was disputed. With neither to be seen, nothing went back only when the card network
-   * stopped the case (`block`); any other kind may have been settled by paying the buyer, so it is not known, and
-   * `mayReturn` keeps the disputed amount for a refund that shows later. Throws while the payment's refunds cannot be read.
+   * What a closed dispute returned to the buyer. `took`: the cents the bank took, 0 for none, null for not known. Won,
+   * or an inquiry closed: none. Lost: the disputed amount, which can be less than the payment. "Prevented": it never
+   * became a chargeback, and what went back is a withdrawal, or a refund of the payment, which its book counts by
+   * itself. With neither to be seen, nothing went back only when the card network stopped the case (`block`); any
+   * other kind may have been settled by paying the buyer, so it is not known (`why`), and a person says. `kept`: nothing went back. Throws while the payment's refunds cannot be read.
    */
   async function returnedBy(pi, { won, status, amountCents, currency, withdrawnCents, caseType }) {
-    if (won) return { back: 0 };
     const n = (v) => (Number.isFinite(v) && v > 0 && (!currency || String(currency).toLowerCase() === "usd") ? v : null);
-    if (status !== "prevented") return { back: n(amountCents) };
-    const list = (await reconcile(pi)).list, own = byHandOf({}, list).filter((x) => x.amount === amountCents);
-    if (own.length) return { back: n(amountCents), refunds: [own.at(-1).id] };
-    if (withdrawnCents > 0) return { back: n(Math.min(withdrawnCents, amountCents ?? withdrawnCents)) };
-    return caseType === "block" ? { back: 0 } : { back: null, mayReturn: { cents: n(amountCents) } };
+    if (won) return { took: 0, kept: true };
+    if (status !== "prevented") return { took: n(amountCents), kept: false };
+    const shown = byHandOf((await reconcile(pi)).list).some((x) => x.amount === amountCents);
+    if (withdrawnCents > 0) return { took: n(Math.min(withdrawnCents, amountCents ?? withdrawnCents)), kept: false };
+    return caseType === "block" ? { took: 0, kept: !shown } : { took: null, why: "prevented", kept: false };
   }
   /**
    * A dispute closed. Nothing returned: the ad runs on. The payment returned, or part of it: the ad ends, and what
@@ -1117,51 +985,41 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   async function disputeClosed(pi, { won = false, status = null, amountCents = null, currency = null, withdrawnCents = null, disputeId = null, caseType = null } = {}) {
     const ad = await byPayment(pi);
     if (!ad && !(typeof pi === "string" && pi && Object.values(cache.ads).some((a) => rowsAt(a, pi).length))) return false;
-    const { back, refunds = null, mayReturn = null } = await returnedBy(pi, { won, status, amountCents, currency, withdrawnCents, caseType });
-    const owedOn = await rowsDecided(pi, back, disputeId, refunds, mayReturn);
-    const itsRefund = refunds?.length ? { refunds } : {}; // the refund that returned it, so that it is not counted again, and is owed again if it fails
-    if (!ad) return owedOn;
-    const kept = back === 0; // nothing went back: decided for us
-    // What is still owed of `owed`, once the bank's part is off it; not known, all of it, for a person to read.
-    const rest = (owed) => { const cents = Math.max(0, owed.cents - (back ?? 0)); return cents ? { ...owed, cents, ...(cents < owed.cents ? { bank: [{ dispute: disputeId || "unnamed", cents: owed.cents - cents, on: true, ...itsRefund }] } : {}), ...(back === null ? { bankUnread: disputeId || "unnamed", ...(mayReturn ? { mayReturn } : {}) } : {}) } : null; };
-    const lost = (a, t, owed, end_) => {
-      const row = rest(owed);
-      end_();
-      if (row) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, ...row, why: "dispute_part" });
-      else if (owed.cents > 0) a.bankTook = { dispute: disputeId || "unnamed", cents: owed.cents, ...itsRefund };
-      return a;
-    };
-    const endLost = (a, t) => lost(a, t, unusedRefund(a, t), () => close(a, t, { reason: "dispute_lost" }));
-    const dropLost = (a, t) => lost(a, t, { cents: a.paidCents }, () => drop(a, t, "dispute_lost"));
+    const { took, why, kept } = await returnedBy(pi, { won, status, amountCents, currency, withdrawnCents, caseType }), dispute = disputeId || "unnamed";
+    const endLost = (a, t) => { const { cents } = unusedRefund(a, t); close(a, t, { reason: "dispute_lost" }); if (cents > 0) owes(a, t, { pi, cents, why: "dispute_part" }); };
+    const dropLost = (a, t) => { drop(a, t, "dispute_lost"); if (a.paidCents > 0) owes(a, t, { pi, cents: a.paidCents, why: "dispute_part" }); };
     let refund = null;
-    const after = await update((ads) => {
-      refund = null;
-      const a = need(ads, ad.id), t = now();
+    // What the decision does to the ad it was paid for. What we come to owe is written whole: its book takes off what went back.
+    const decide = (a, t) => {
       const early = disputeId && !(a.closedDisputes || []).includes(disputeId);
       if (early) a.closedDisputes = [...(a.closedDisputes || []), disputeId].slice(-10);
-      // A dispute that ended the ad and is won after all: what the bank had returned is owed.
-      if (kept && a.bankTook && a.bankTook.dispute === (disputeId || "unnamed")) { owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, cents: a.bankTook.cents, why: "dispute_won_late" }); delete a.bankTook; return a; }
       if (a.refundIfWon) {
-        refund = rest(a.refundIfWon); if (!refund) a.bankTook = { dispute: disputeId || "unnamed", cents: a.refundIfWon.cents, ...itsRefund };
-        delete a.refundIfWon;
-        if (refund) owes(a, t, { key: `e${a.refunds.length + 1}`, pi: a.pi, ...refund, why: a.reason });
-        return a;
-      }
-      // A waiting ad held under the dispute. Lost: the bank returned the money, and it does not start. Won: it
-      // waits to be read again with the time it had left, and we are told again; nothing is sent by the decision.
-      if (a.status === "waiting" && a.disputedAt) {
+        const owed = a.refundIfWon; delete a.refundIfWon;
+        const row = owes(a, t, { pi, ...owed, why: a.reason });
+        refund = row && { ...owed, cents: row.cents };
+      } else if (kept && Object.values(bookOf(a, pi).disputes).some((d) => d.state === "open")) {
+        // Another dispute on the payment is still open: the ad stays as it is until that one is decided.
+      } else if (a.status === "waiting" && a.disputedAt) {
+        // A waiting ad held under the dispute. Lost: the bank returned the money, and it does not start. Won: it
+        // waits to be read again with the time it had left, and we are told again; nothing is sent by the decision.
         if (!kept) return dropLost(a, t);
         a.reviewBy = iso(t + (Number(a.waitLeftMs) || 0)); a.disputeWonAt = iso(t);
         for (const k of ["disputedAt", "waitLeftMs", "toldWaiting", "toldReadStage"]) delete a[k];
-        return a;
-      }
-      // Its start has not arrived (or never will): a lost one still ends a running ad.
-      if (!disputed(a)) return !early ? SKIP_UPDATE : !kept && (a.status === "active" || a.status === "paused") ? endLost(a, t) : !kept && a.status === "waiting" ? dropLost(a, t) : a;
-      if (!kept) return endLost(a, t);
-      if (!a.pausedBefore) return resumeOn(a, t);
-      a.pausedBy = a.pausedBefore; a.pausedAt = iso(t); delete a.pausedBefore;
-      return a;
+      } else if (!disputed(a)) {
+        // Its start has not arrived (or never will): a lost one still ends a running ad.
+        if (!early || kept) return;
+        if (a.status === "active" || a.status === "paused") endLost(a, t); else if (a.status === "waiting") dropLost(a, t);
+      } else if (!kept) endLost(a, t);
+      else if (!a.pausedBefore) resumeOn(a, t);
+      else { a.pausedBy = a.pausedBefore; a.pausedAt = iso(t); delete a.pausedBefore; }
+    };
+    await update((ads) => {
+      refund = null;
+      const t = now();
+      return countAgain(ads, pi, t, (a) => { disputeDecided(a, pi, dispute, { took, why }); if (a.id === ad?.id) decide(a, t); }, kept ? { why: "dispute_won_late" } : {}) ? true : SKIP_UPDATE;
     });
+    if (!ad) return true;
+    const after = at(cache.ads, ad.id) || ad;
     // An ad we ended under the dispute is told so, with the amount for its unused days.
     if (refund) { await mail("ended", after, { refund, breach: false }).catch(() => false); }
     return true;
@@ -1255,12 +1113,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     // One mail a day in all, while any refund waits for us or is on its way: every one, the first due first. The
     // first goes at once; one owed inside the day of a mail is in the next. One server sends it, as above.
     const open = (ads) => Object.values(ads).some((a) => unsettled(a).some((r) => !r.disputedAt));
-    const due = (b) => open(b.ads) && (!b.owedMail?.at || again(b.owedMail.at)) && !(t - ms(b.owedMail?.noting) < NOTE_HELD_MS);
+    // So is a payment of which more went back than we came to owe, after a send of ours: said once.
+    const due = (b) => (open(b.ads) || overList(b.ads).length > 0) && (!b.owedMail?.at || again(b.owedMail.at)) && !(t - ms(b.owedMail?.noting) < NOTE_HELD_MS);
     if (due(cache)) {
-      const owed = await update((ads, b) => { if (!due(b)) return SKIP_UPDATE; b.owedMail = { ...b.owedMail, noting: iso(t) }; for (const a of Object.values(ads)) for (const r of a.refunds || []) giveCode(a, r, t); return structuredClone(owedList(ads)); });
+      const owed = await update((ads, b) => { if (!due(b)) return SKIP_UPDATE; b.owedMail = { ...b.owedMail, noting: iso(t) }; for (const a of Object.values(ads)) for (const r of a.refunds || []) giveCode(a, r, t); return structuredClone({ owed: owedList(ads), over: overList(ads) }); });
       if (owed) {
-        const sent = await mail("owed", {}, { owed, now: t, click: { ...refundClickReady(env), url: refundClickUrl() } }).catch(() => false);
-        await update((_ads, b) => { b.owedMail = { ...(b.owedMail?.at ? { at: b.owedMail.at } : {}), ...(sent ? { at: iso(t) } : {}) }; return true; });
+        const sent = await mail("owed", {}, { ...owed, now: t, click: { ...refundClickReady(env), url: refundClickUrl() } }).catch(() => false);
+        await update((ads, b) => { if (sent) for (const { ad, pi, cents } of owed.over) { const x = at(ads, ad.id) && bookOf(at(ads, ad.id), pi); if (x?.over) x.over.told = cents; } b.owedMail = { ...(b.owedMail?.at ? { at: b.owedMail.at } : {}), ...(sent ? { at: iso(t) } : {}) }; return true; });
       }
     }
     // The daily screens: of a running ad, and of a paid one that waits to be read.

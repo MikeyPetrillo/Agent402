@@ -1278,12 +1278,13 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   list and a boot line say when its two tokens are not set up. A refund
   that Stripe shows succeeded leaves its seller one mail (`refunded`, kept as `owedMail` on the refund's own row, so the mail of a decline
   is never overwritten): the amount and the card, or the wallet that paid and its network, never the address. A dispute on a payment still owed a refund holds that row
-  (`disputedAt`): won, it is owed again; lost, only the disputed amount comes off it (`bank`, once per dispute; `byBank` when that is all of it), and the rest
-  stays owed. A dispute closed as `prevented` takes off what the payment shows went back (`returnedBy`), the refund's id kept with it so its own event counts nothing twice; with nothing to be
-  seen, nothing went back only when the dispute's `case_type` is `block`, and any other kind is not known. An amount not known is `bankUnread`: listed with the reason, never approvable; a person records what went
-  back (`POST /__operator/seller-ads/refund-returned {"id", "returnedUsd"}`, sends nothing; it records only with `"live": true`, never more than is owed, and a second one corrects the first until the refund is sent) and the rest can then be approved, or it is
-  finished by a person in the dashboard. The payment's refunds are read before that record is written and their ids kept in it (`bank` parts `byPerson`, `recorded`; unread, nothing is recorded), and a refund
-  that shows later is matched to it before it can count as one by hand (`matchRecord`): of exactly the recorded amount it is the one recorded, of exactly the rest it is by hand, and any other asks the person again (`askAgain`). An ad a lost dispute ends owes what is left of its unused days (its price, if it never ran). A row an earlier release left due, failed
+  (`disputedAt`): won, it is owed again; lost, the disputed amount comes off it (`byBank` when that is all of it). What is owed is counted per payment, from the start each time (`src/seller-ad-owed.js`, `books` on the ad;
+  the rows of `refunds` are written from it): what we came to owe, less every refund that stands at Stripe (each id once, whichever row or dispute it came from; a failed one counts for nothing), less what closed disputes
+  are known to have taken, less what a person recorded that neither shows. Never settle one row by itself, and never guess: a dispute closed as `prevented` with no withdrawal and a `case_type` other than `block`, or an amount
+  not known, makes the row `bankUnread` (listed with the reason, never approvable) while anything is left, and a person records the TOTAL that went back, refunds approved here not counted
+  (`POST /__operator/seller-ads/refund-returned {"id", "returnedUsd"}`; sends nothing, records only with `"live": true`, never more than is owed, and a later one replaces it, also after a send). The payment's refunds are
+  read before that is written; unread, nothing is recorded. A refund the record did not know is taken for the recorded money only when it is exactly that amount and both together would be more than the buyer paid; otherwise, or when one
+  failed that could be it, the person is asked again. More back than was owed after a send of ours is said once in the daily mail (`over`). "Refund sent" is mailed only while nothing is owed on the payment. An ad a lost dispute ends owes what is left of its unused days (its price, if it never ran). A row an earlier release left due, failed
   or booked waits for the same approval (`fromEarlier`). An unpaid checkout holds a
   place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens
   without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the

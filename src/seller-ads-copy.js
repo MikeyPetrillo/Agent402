@@ -249,21 +249,28 @@ function vatWaitsEmail(ad, baseUrl) {
     `If it is valid and belongs to this business, approve it: POST ${baseUrl}/__operator/seller-ads/vat-verified with {"id": "${ad.id}"}. The seller can then pay. If not, do nothing: an unpaid order is deleted by itself.`,
   ] };
 }
-/** Why a refund cannot be approved after a dispute closed, and what a person does then. */
-export const bankUnreadSaid = (r) => (r.askAgain != null
-  ? `You recorded that ${(r.askAgain / 100).toFixed(2)} went back on this payment, and it now shows a refund that does not match. Nothing can be approved until you read the payment in the card processor's dashboard again and record all that went back.`
-  : r.mayReturn
-  ? "A dispute on this payment closed as prevented, and the payment shows no refund or withdrawal, so it is not known whether the buyer already has the money. Nothing can be approved until you read the payment in the card processor's dashboard and record what went back."
-  : "A dispute on this payment closed, and what the bank returned could not be read. Open the payment in the card processor's dashboard, and refund the rest there or record what went back.");
+/** Why a refund cannot be approved until a person has read its payment (`ask`: src/seller-ad-owed.js), and what the person does then. */
+const usd2 = (c) => (c / 100).toFixed(2);
+const ASK_WHY = {
+  prevented: () => "A dispute on this payment closed as prevented, and no withdrawal or refund that settled it can be told for certain, so it is not known whether the buyer already has the money.",
+  lost: () => "A dispute on this payment closed, and what the bank returned could not be read.",
+  refund: (r) => `You recorded that ${usd2(r.ask.said || 0)} went back in all, and the payment has shown another refund since. It can be part of what you recorded or come on top of it.`,
+  failed: (r) => `You recorded that ${usd2(r.ask.said || 0)} went back in all, and a refund on this payment has failed since.`,
+  dispute: (r) => `You recorded that ${usd2(r.ask.said || 0)} went back in all, and a dispute was decided since in a way that does not fit it.`,
+};
+export const bankUnreadSaid = (r) => `${(ASK_WHY[r.ask?.why] || ASK_WHY.lost)(r)} Nothing can be approved until you read the payment in the card processor's dashboard and record the total that went back.`;
+/** The request that records it, as the mail gives it: it shows the result and records nothing as printed. */
+const recordRequest = (r, ad, baseUrl) => `POST ${baseUrl}/__operator/seller-ads/refund-returned with {"id": "${ad.id}", "key": "${r.key}", "returnedUsd": 0}`;
+const TOTAL = "the dollars that went back to the buyer in all in place of 0: every refund and every dispute on this payment together, but not refunds you approved here";
 /** What became of an owed refund, as our mail says it after its amount. */
-const rowState = (r, ad = null, baseUrl = null) => (r.disputedAt ? "Its payment is disputed: nothing is sent until the bank decides." : r.bankUnread ? `${bankUnreadSaid(r)}${ad && baseUrl ? ` Record it: POST ${baseUrl}/__operator/seller-ads/refund-returned with {"id": "${ad.id}", "key": "${r.key}", "returnedUsd": 0}, with the dollars that went back in place of 0, ${(r.cents / 100).toFixed(2)} at most. It answers what would then be owed and records nothing; the same request with "live": true records it.` : ""}`
+const rowState = (r, ad = null, baseUrl = null) => (r.disputedAt ? "Its payment is disputed: nothing is sent until the bank decides." : r.bankUnread ? `${bankUnreadSaid(r)}${ad && baseUrl && r.ask ? ` Record it: ${recordRequest(r, ad, baseUrl)}, with ${TOTAL}. At least ${usd2(r.ask.least)}, which the payment shows, and ${usd2(r.ask.most)} at most.${r.ask.said != null ? ` It replaces the ${usd2(r.ask.said)} you recorded before.` : ""} It answers what would then be owed and records nothing; the same request with "live": true records it.` : ""}`
   : r.state === "pending" ? "Approved and sent: the card processor has not finished it. Nothing for you to do yet. If it fails, it is owed again and this mail says so."
-  : `Waits for your approval.${r.send ? ` The answer to the last try is not known${r.error ? ` (${r.error})` : ""}: approving it again repeats the same request.` : r.error ? ` The last try did not go through: ${r.error}` : ""}${r.recorded && !r.send && ad && baseUrl ? ` You recorded that ${(r.recorded.cents / 100).toFixed(2)} went back in a dispute. If that is wrong, do not approve this: send the right amount to ${baseUrl}/__operator/seller-ads/refund-returned with {"id": "${ad.id}", "key": "${r.key}", "returnedUsd": 0, "live": true}, in place of 0.` : ""}`);
+  : `Waits for your approval.${r.send ? ` The answer to the last try is not known${r.error ? ` (${r.error})` : ""}: approving it again repeats the same request.` : r.error ? ` The last try did not go through: ${r.error}` : ""}${r.recorded && !r.send && ad && baseUrl ? ` You recorded that ${usd2(r.recorded.cents)} went back in all. If that is wrong, do not approve this. Correct it first: ${recordRequest(r, ad, baseUrl)}, with ${TOTAL}. As written it only shows the result.` : ""}`);
 const clickSteps = (url) => `To send one: open ${url} , tap Run workflow, paste its code, and run it. When the check has passed, GitHub asks you to approve; the refund is sent after that.`;
 /** Why a code sent nothing, as the mail to us says it (`result`: approveRefund's word in src/seller-ads.js). */
 const CODE_RESULT = {
   failed: "The card processor refused it.", unconfirmed: "The card processor did not answer, so it is not known yet whether the refund was made. Run it again with the same code: it repeats the same request and never makes a second refund.",
-  unread: "The payment could not be read whole from the card processor, or it shows another refund being made. Try again later.", partly_refunded: "Part of this payment was already refunded in the card processor's dashboard. Finish it there.",
+  unread: "The payment could not be read whole from the card processor, or it shows another refund being made. Try again later.", partly_refunded: "The payment shows another refund than when you were asked, so another amount is owed now. Approve that one.",
   not_usdc: "The payment does not read as one made in USDC. Look at it in the card processor's dashboard.", held: "The paying wallet is on a sanctions list. The payment is held, and nothing is sent.",
   unscreened: "The paying wallet could not be checked against the sanctions lists. Try again in a few minutes.", bank_amount_unread: "What the bank returned in a dispute is not known. Today's or tomorrow's mail of owed refunds says what to do.",
 };
@@ -291,14 +298,15 @@ function codeMail({ ad, row: r, was, result, error, click }) {
   return { to: HELP, subject: result === "unconfirmed" ? "Ad refund: no answer yet" : "Ad refund: nothing was sent", text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
 }
 /** The daily mail of every refund owed or on its way (`owed`: { ad, row }, the first due first). A paying wallet's address is read by the route, never kept or mailed. */
-function owedMail(owed, { baseUrl, now, click }) {
+function owedMail(owed, { baseUrl, now, click, over = [] }) {
   const usd = (r) => `${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}`, isLate = (r) => !r.disputedAt && Boolean(refundSendBy(r)) && now > Date.parse(refundSendBy(r));
   const waits = owed.filter(({ row: r }) => r.state === "approval" && !r.disputedAt), read = waits.filter(({ row }) => row.bankUnread), ready = waits.length - read.length, late = owed.filter(({ row }) => isLate(row)), open = owed.filter(({ row }) => !row.disputedAt);
   const by = open.map(({ row }) => refundSendBy(row)).filter(Boolean).sort()[0] ?? null, n = (k) => `${k} seller ad refund${k === 1 ? "" : "s"}`;
-  const subject = late.length ? `OVERDUE: ${n(late.length)} past the time we named${owed.length > late.length ? `, ${owed.length} in all` : ""}` : waits.length ? `${n(waits.length)} owed${by ? `, send by ${by.slice(0, 10)}` : ""}` : `${n(open.length)} on the way`;
+  const subject = late.length ? `OVERDUE: ${n(late.length)} past the time we named${owed.length > late.length ? `, ${owed.length} in all` : ""}` : waits.length ? `${n(waits.length)} owed${by ? `, send by ${by.slice(0, 10)}` : ""}` : open.length || !over.length ? `${n(open.length)} on the way` : "More went back than we owed on a seller ad";
   const lines = [
     ready ? `${n(ready)} wait${ready === 1 ? "s" : ""} for your approval. Nothing is sent until you approve it.` : "No refund waits for your approval.",
-    ...(read.length ? [`${n(read.length)} cannot be approved yet: a dispute closed, and you have to read the payment first.`] : []),
+    ...(read.length ? [`${n(read.length)} cannot be approved yet: you have to read the payment first.`] : []),
+    ...over.map(({ ad, pi, cents }) => `Look at this payment: more went back than we came to owe on it, by ${usd2(cents)}, counting a refund you approved here. Nothing is owed on it, and nothing is taken back by itself. Order: ${ad.id}. Payment: ${pi}.`),
     ...(ready && click?.ready ? [clickSteps(click.url)] : []),
     ...owed.map(({ ad, row: r }, i) => {
       const due = refundSendBy(r), coin = r.method === "usdc" ? r.coin || ad.coin : null;
@@ -315,8 +323,8 @@ function owedMail(owed, { baseUrl, now, click }) {
 /** The same for a payment made in USDC, where the sentence above speaks of a card. */
 const REFUSED_WHY_USDC = { country: "Your payment names a billing country other than the one you gave.", region: "We cannot sell ads in the billing country your payment names." };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
-export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), owed = null, click = null, was = null, result = null, error = null, ad: codeAd = null, paidWith = ad?.paidWith ?? null } = {}) {
-  if (kind === "owed") return owed?.length ? owedMail(owed, { baseUrl, now, click }) : null;
+export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), owed = null, click = null, over = [], was = null, result = null, error = null, ad: codeAd = null, paidWith = ad?.paidWith ?? null } = {}) {
+  if (kind === "owed") return owed?.length || over.length ? owedMail(owed || [], { baseUrl, now, click, over }) : null;
   if (kind === "refund_code") return codeMail({ ad: codeAd, row, was, result, error, click });
   const usdc = paidWith === "usdc", inCoin = coinWords(ad), goesBack = usdc ? `${inCoin} to the wallet that paid` : "to your card";
   // To us: a paid ad that waits to be read (`again`: a reminder, `waited` hours into its wait), one that started unread, one a sanctions list
