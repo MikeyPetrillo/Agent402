@@ -170,6 +170,25 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
   ok(preferenceHonored(pr("A"), { accepts: [] }, SOL).honored === false && preferenceHonored(null, pr("B"), SOL).honored === false, "a missing accept or envelope: not honored");
 }
 
+// --- the Algorand sweep, dry, against a stub ----------------------------------
+{
+  const seen = [];
+  const srv = createServer((req, res) => {
+    seen.push(req.url);
+    const rows = [{ method: "POST", path: "/api/credits-form", slug: "credits-form", price: "$0.01", paymentMethods: ["credits"] }, { method: "POST", path: "/api/hash", slug: "hash", price: "$0.001" }];
+    res.writeHead(req.url === "/api/pricing" ? 200 : 402, { "content-type": "application/json" });
+    res.end(req.url === "/api/pricing" ? JSON.stringify({ endpoints: rows }) : "{}");
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  // The outside registry it also reads answers an empty page, in the child itself.
+  const preload = "data:text/javascript," + encodeURIComponent('const f = globalThis.fetch; globalThis.fetch = (u, o) => (new URL(u).hostname === "127.0.0.1" ? f(u, o) : Promise.resolve(new Response(JSON.stringify({ items: [] }))));');
+  const child = spawn(process.execPath, ["--import", preload, fileURLToPath(new URL("./challenge-sweep.js", import.meta.url)), "--dry"], { env: { ...process.env, TARGET_URL: `http://127.0.0.1:${srv.address().port}`, ALLOW_EXTERNAL_PAID_TARGET: "1", SWEEP_DELAY_MS: "0", POW_DB_PATH: join(mkdtempSync(join(tmpdir(), "sweep-pow-")), "pow.db") }, stdio: ["ignore", "pipe", "pipe"] });
+  let out = ""; child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+  await new Promise((r) => child.once("exit", r));
+  srv.close();
+  ok(seen.includes("/api/hash") && !seen.includes("/api/credits-form"), `the Algorand sweep asks a wallet route and not the credits-only one (${seen.join()}${seen.length ? "" : `: ${out.slice(0, 200)}`})`);
+}
+
 // --- receipt -----------------------------------------------------------------
 {
   const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64");

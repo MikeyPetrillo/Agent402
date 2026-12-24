@@ -21,6 +21,7 @@
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { writeFileSync } from "node:fs";
 import { openapiReader, resolveReplayableInput } from "./lib/replayable-example.js";
+import { isCreditsOnlyRow } from "./lib/keepalive-plan.js";
 import { assertOwnPaidTarget, guardCappedSigning } from "./lib/buyer-guard.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2 } from "../src/avm-network.js";
 import { installPublicLog, forPublicFile } from "./lib/public-log.js";
@@ -90,7 +91,8 @@ function walkTools(o) {
 }
 
 const pricing = await (await fetch(`${TARGET}/api/pricing`)).json();
-let tools = walkTools(pricing).map((t) => ({
+// A credits-only route takes no wallet payment, so it is not in the sweep.
+let tools = walkTools(pricing).filter((t) => !isCreditsOnlyRow(t)).map((t) => ({
   method: String(t.method).toUpperCase(),
   path: t.path || (t.route || "").replace(/^[A-Z]+\s+/, ""),
   slug: t.slug,

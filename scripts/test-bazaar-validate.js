@@ -2,7 +2,7 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { validateOne, FLAGSHIP_PATHS, defaultEndpoints, NON_JSON_LISTING_MAX, runDeadlineMs } from "./bazaar-validate.js";
+import { validateOne, FLAGSHIP_PATHS, defaultEndpoints, endpointsOf, NON_JSON_LISTING_MAX, runDeadlineMs } from "./bazaar-validate.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -47,6 +47,13 @@ r = await validateOne(ep, { fetchImpl: fetchWith([resp(502, "<html>bad gateway</
 ok(!r.ok && /502/.test(r.error), "validator 5xx/non-JSON -> unreadable, never valid");
 r = await validateOne(ep, { fetchImpl: async () => { throw new Error("ECONNRESET"); } });
 ok(!r.ok && /unreachable/.test(r.error), "network error -> unreadable");
+
+// Every run, --all and --sample included, picks from endpointsOf: a credits-only
+// route makes no x402 offer, so it has no listing to validate.
+{
+  const list = endpointsOf({ endpoints: [{ method: "get", path: "/api/keep", slug: "keep", price: "$0.001" }, { method: "POST", path: "/api/credits-form", slug: "credits-form", price: "$0.01", paymentMethods: ["credits"] }, { path: "/api/both", paymentMethods: ["credits", "x402"] }] });
+  ok(list.map((e) => `${e.method} ${e.path}`).join() === "GET /api/keep,POST /api/both", `a credits-only route is left out of the validated set (${list.map((e) => e.path).join()})`);
+}
 
 // The default run covers every non-JSON listing on /api/pricing beside the
 // flagship set, derived from the rows (mimeType), capped.

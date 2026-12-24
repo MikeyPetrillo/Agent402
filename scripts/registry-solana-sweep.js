@@ -40,6 +40,7 @@
 // knows us by; default TARGET_URL).
 import { pushAll } from "./lib/spread-safe.js";
 import { pathToFileURL } from "node:url";
+import { isCreditsOnlyRow } from "./lib/keepalive-plan.js";
 
 export const SOLANA_MAINNET_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 export const DEFAULT_REGISTRY_URL = "https://facilitator.payai.network/discovery/resources";
@@ -66,7 +67,7 @@ export function solanaRoutesFromPricing(pricing, { caip2 = SOLANA_MAINNET_CAIP2 
   const out = [];
   for (const e of Array.isArray(pricing?.endpoints) ? pricing.endpoints : []) {
     if (!e || typeof e.path !== "string") continue;
-    if (e.identityBound === true) continue;
+    if (e.identityBound === true || isCreditsOnlyRow(e)) continue;
     if (Array.isArray(e.networks) && !e.networks.includes(caip2)) continue;
     out.push({ path: e.path, slug: e.slug || null, method: e.method || "POST" });
   }
