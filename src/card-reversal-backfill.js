@@ -13,6 +13,7 @@
 // Its answer is counts and dollars per kind and outcome only: no payment id,
 // customer or email is ever returned, logged or thrown (a failed read is
 // counted by its HTTP status alone).
+import { readInvoicePayments } from "./stripe-invoice-payments.js";
 import { cardSaleReversalRows, markCardChargeReversed, markCardDisputeClosed } from "./sales-ledger.js";
 
 /** A dispute that keeps the money away from us: open (any stage) or lost. A
@@ -22,20 +23,8 @@ export const disputeHolds = (status) => !DISPUTE_KEPT_STATUSES.includes(String(s
 
 const KINDS = Object.freeze(["reports", "invoices", "packs"]);
 const kindOf = (row) => (row.rail === "card-prepaid" ? "packs" : row.wire === "stripe-subscription" ? "invoices" : "reports");
-const idOf = (v) => (typeof v === "string" ? v : v?.id || null);
 const cents = (usd) => Math.round(Number(usd || 0) * 100);
 const usd2 = (c) => Math.round(c) / 100;
-
-/** The PaymentIntent an invoice was paid with (every API release of the train). */
-function invoicePaymentIntentOf(inv) {
-  const direct = idOf(inv?.payment_intent);
-  if (direct) return direct;
-  for (const p of inv?.payments?.data || []) {
-    const pi = idOf(p?.payment?.payment_intent);
-    if (pi) return pi;
-  }
-  return null;
-}
 
 /**
  * What the card processor says of one payment: { refundedCents, fullyRefunded,
@@ -43,12 +32,15 @@ function invoicePaymentIntentOf(inv) {
  * newStripeClient (src/stripe-api-version.js), or a stub with the same calls.
  */
 export async function readPaymentReversal(stripe, paymentId) {
-  let pi = paymentId;
-  if (paymentId.startsWith("in_")) {
-    const inv = await stripe.invoices.retrieve(paymentId, { expand: ["payments"] });
-    pi = invoicePaymentIntentOf(inv);
-    if (!pi) return null;
-  }
+  if (!paymentId.startsWith("in_")) return readIntentReversal(stripe, paymentId);
+  // Every payment that paid the invoice (src/stripe-invoice-payments.js).
+  const { paid } = await readInvoicePayments(stripe, paymentId);
+  const each = [];
+  for (const p of paid) each.push(p.pi ? await readIntentReversal(stripe, p.pi) : null);
+  if (!each.length || each.some((x) => !x)) return null;
+  return { refundedCents: each.reduce((n, x) => n + x.refundedCents, 0), fullyRefunded: each.every((x) => x.fullyRefunded), disputed: each.some((x) => x.disputed) };
+}
+async function readIntentReversal(stripe, pi) {
   const intent = await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] });
   const charge = intent?.latest_charge && typeof intent.latest_charge === "object" ? intent.latest_charge : null;
   if (!charge) return null;

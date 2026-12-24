@@ -40,6 +40,7 @@ function rig(label, { failRefundOnce = false } = {}) {
   const stripe = {
     webhooks: real.webhooks,
     subscriptions: { retrieve: async (id) => ({ id, status: "active" }) },
+    invoicePayments: { list: async ({ payment }) => ({ object: "list", has_more: false, data: payment.payment_intent === "pi_inv" ? [{ id: "inpay_v", object: "invoice_payment", invoice: "in_v", status: "paid", amount_paid: 500, amount_requested: 500, payment }] : [] }) },
     invoices: { createPreview: async () => ({ total_excluding_tax: 500, total: 500 }) },
     checkout: { sessions: { retrieve: async () => { throw new Error("not read here"); } } },
   };
@@ -70,7 +71,7 @@ const EVENTS = [
   { type: "checkout.session.async_payment_failed", base: { id: "cs_pay_f", object: "checkout.session", mode: "payment", payment_status: "unpaid", payment_intent: "pi_pay_f", metadata: {} }, added: {} },
   { type: "customer.subscription.created", base: { id: "sub_v", object: "subscription", customer: "cus_v", status: "active", cancel_at_period_end: false, metadata: { product: "domain-monitor", target: "example.com" }, items: { data: [{ id: "si_v", current_period_end: 1893456000 }] } }, added: {} },
   { type: "customer.subscription.updated", base: { id: "sub_v", object: "subscription", customer: "cus_v", status: "past_due", cancel_at_period_end: true, metadata: { product: "domain-monitor", target: "example.com" }, items: { data: [{ id: "si_v", current_period_end: 1893459999 }] } }, added: {} },
-  { type: "invoice.paid", base: { id: "in_v", object: "invoice", customer: "cus_v", amount_paid: 500, parent: { subscription_details: { subscription: "sub_v", metadata: {} } }, payments: { data: [{ payment: { payment_intent: "pi_inv" } }] } }, added: {} },
+  { type: "invoice.paid", base: { id: "in_v", object: "invoice", customer: "cus_v", amount_paid: 500, parent: { subscription_details: { subscription: "sub_v", metadata: {} } } }, added: {} },
   { type: "charge.refunded", base: { id: "ch_v", object: "charge", payment_intent: "pi_pay", amount_refunded: 250, refunded: false, payment_method_details: { type: "card", card: { fingerprint: "fp_v", wallet: { type: "link", link: {} } } } },
     added: { payment_method_details: { type: "card", card: { fingerprint: "fp_v", wallet: { type: "link", link: { funding_sources: [{ type: "card", card: { brand: "visa", last4: "4242" } }] } } } } } },
   { type: "refund.updated", base: { id: "re_v", object: "refund", status: "succeeded", payment_intent: "pi_pay", amount: 250, metadata: { credits_refund: "1" } },

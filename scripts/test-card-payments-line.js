@@ -19,6 +19,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripeInvoices } from "./lib/stripe-invoices.js";
 import { createCardReversalHooks } from "../src/card-reversal-hooks.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-cardline-"));
@@ -130,7 +131,7 @@ try {
     const reversed = [], closed = [];
     const creditsCalls = [];
     const creditsSeen = { disableByPaymentIntent: (...a) => { creditsCalls.push(["reversed", ...a]); return null; }, disputeClosed: (...a) => { creditsCalls.push(["closed", ...a]); return null; } };
-    const stripe = { webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } }, subscriptions: { retrieve: async (id) => ({ id, status: "active" }) } };
+    const stripe = { webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } }, subscriptions: { retrieve: async (id) => ({ id, status: "active" }) }, ...stripeInvoices({ in_web1: { amount_paid: 900, payment_intent: "pi_inv1" }, in_web2: { amount_paid: 900, payment_intent: "pi_inv2" } }) };
     process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
     const subs = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: join(dir, "subs.json"),
       onInvoicePaid: ({ invoiceId, product, amountUsd }) => sl.recordSale({ slug: product || "monitor", priceUsd: amountUsd, rail: "card", network: "stripe", payer: null, tx: invoiceId, wire: "stripe-subscription" }),
@@ -142,8 +143,8 @@ try {
     });
     const send = (ev) => subs.handleWebhook(Buffer.from(JSON.stringify(ev)), "goodsig");
     const c0 = card();
-    await send({ id: "evt_i1", type: "invoice.paid", data: { object: { id: "in_web1", subscription: "sub_w", customer: "cus_w", amount_paid: 900, payment_intent: "pi_inv1" } } });
-    await send({ id: "evt_i2", type: "invoice.paid", data: { object: { id: "in_web2", subscription: "sub_w", customer: "cus_w", amount_paid: 900, payment_intent: "pi_inv2" } } });
+    await send({ id: "evt_i1", type: "invoice.paid", data: { object: { id: "in_web1", subscription: "sub_w", customer: "cus_w", amount_paid: 900 } } });
+    await send({ id: "evt_i2", type: "invoice.paid", data: { object: { id: "in_web2", subscription: "sub_w", customer: "cus_w", amount_paid: 900 } } });
     ok(card().allTimeCount === c0.allTimeCount + 2 && near(card().allTimeUsd, c0.allTimeUsd + 18), "two paid invoices are two card payments");
     // The first month's charge is refunded: the charge names only its payment.
     await send({ id: "evt_r1", type: "charge.refunded", data: { object: { id: "ch_1", payment_intent: "pi_inv1", amount: 900, amount_refunded: 900, refunded: true } } });
@@ -198,7 +199,11 @@ try {
     const disputes = { pi_old_lost: [{ status: "lost" }], pi_inv_won: [{ status: "won" }], pi_packdispute: [{ status: "needs_response" }] };
     const calls = [];
     const stub = {
-      invoices: { retrieve: async (id) => { calls.push("invoice"); return id === "in_old_won" ? { id, payments: { data: [{ payment: { payment_intent: "pi_inv_won" } }] } } : { id, payment_intent: `pi_for_${id}` }; } },
+      ...stripeInvoices({
+        // Two payments, a tried one that was canceled first.
+        in_old_won: { amount_paid: 400, payments: [{ pi: "pi_inv_never", cents: 400, status: "canceled" }, { pi: "pi_inv_won", cents: 300 }, { pi: "pi_inv_part", cents: 100 }] },
+        in_sub1: { amount_paid: 400, payment_intent: "pi_for_in_sub1" }, in_web1: { amount_paid: 900, payment_intent: "pi_for_in_web1" }, in_web2: { amount_paid: 900, payment_intent: "pi_for_in_web2" },
+      }),
       paymentIntents: { retrieve: async (id, o) => { calls.push("pi"); if (id === "pi_old_gone") throw Object.assign(new Error(`No such payment_intent: '${id}'`), { statusCode: 404 }); ok(o?.expand?.includes("latest_charge"), "the charge is expanded on the read"); return { id, latest_charge: { id: "ch_x", amount: 0, amount_refunded: 0, refunded: false, ...(charges[id] || {}) } }; } },
       disputes: { list: async ({ payment_intent }) => ({ data: disputes[payment_intent] || [] }) },
     };
@@ -226,6 +231,14 @@ try {
     const c3 = card();
     const fix = await backfillCardReversals({ stripe: stub, write: true });
     ok(fix.kinds.invoices.disputeCleared.rows === 1 && card().allTimeCount === c3.allTimeCount + 1, "a stored dispute the processor reads as won is cleared, and the invoice counts again");
+    // An invoice paid by two payments: a dispute on the second is found, a refund of one of them is a part, and a list cut short is unread.
+    const { readPaymentReversal } = await import("../src/card-reversal-backfill.js");
+    disputes.pi_inv_part = [{ status: "needs_response" }]; charges.pi_inv_won.amount_refunded = 300; charges.pi_inv_won.refunded = true;
+    const two = await readPaymentReversal(stub, "in_old_won");
+    ok(two?.disputed === true && two.refundedCents === 300 && two.fullyRefunded === false, `an invoice paid by two payments is read from both (${JSON.stringify(two)})`);
+    const cut = await readPaymentReversal({ ...stub, invoices: { retrieve: async (id) => ({ id, amount_paid: 400 }) }, invoicePayments: { list: async () => ({ data: [] , has_more: false }) } }, "in_old_won").then(() => "answered", (e) => e.unread);
+    ok(cut === "payments_do_not_add_up", "an invoice paid with no payment listed is unread, never clean");
+    delete disputes.pi_inv_part; charges.pi_inv_won.amount_refunded = 0; charges.pi_inv_won.refunded = false;
     const by = sl.cardSalesBySource({ days: 30 });
     const packsOp = [by.noSource, ...Object.values(by.sources)].reduce((t, e) => ({ n: t.n + e.creditPacks, usd: t.usd + e.creditPacksUsd }), { n: 0, usd: 0 });
     ok(packsOp.n === card().creditPacks && near(packsOp.usd, 15 + 12), `after the backfill the operator pack figures still agree with the line (${JSON.stringify(packsOp)})`);

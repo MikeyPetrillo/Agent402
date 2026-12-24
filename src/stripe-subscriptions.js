@@ -17,6 +17,7 @@
 //   requests send (src/stripe-api-version.js), and the two move at
 //   different moments.
 // Rollout switch = STRIPE_SECRET_KEY (same key as the one-shot checkout).
+import { invoicesOfPayment } from "./stripe-invoice-payments.js";
 import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -104,8 +105,9 @@ const MANAGEABLE = new Set(["active", "trialing", "past_due", "unpaid"]);
 // The billing period lives on the subscription item (older API versions put
 // it on the subscription itself).
 const periodEndOf = (sub) => sub?.items?.data?.[0]?.current_period_end ?? sub?.current_period_end ?? null;
-// The PaymentIntent an invoice was paid with (on the invoice, or under its
-// payments list on newer API versions).
+// The PaymentIntent an invoice event names. Events of the current versions
+// name none (src/stripe-invoice-payments.js): a refund or dispute then looks
+// its invoice up (invoicesOf below).
 const invoicePaymentIntentOf = (inv) => {
   const direct = inv?.payment_intent;
   if (direct) return typeof direct === "string" ? direct : direct.id || null;
@@ -171,12 +173,18 @@ function invoicesPaidBy(records, pi) {
   }
   return [...out];
 }
+// The payment a dispute named, kept on the record of the invoice it paid, so
+// the dispute's later events find the record without another read.
+const learnedPayment = (rec, pi, invoiceIds) => {
+  const inv = pi ? invoiceIds.find((id) => rec?.lastInvoiceId === id || rec?.paidInvoiceIds?.includes(id)) : null;
+  return inv ? { paidPaymentIntents: pushId(rec.paidPaymentIntents, pi), invoiceOfPayment: pushInvoiceOf(rec.invoiceOfPayment, pi, inv), ...(rec.lastInvoiceId === inv ? { lastPaymentIntent: pi } : {}) } : {};
+};
 // Whether a record was paid with this charge, payment or invoice.
-function paidWith(rec, { pi, charge, invoiceId }) {
+function paidWith(rec, { pi, charge, invoiceIds = [] }) {
   if (!isRec(rec)) return false;
   return Boolean((pi && (rec.lastPaymentIntent === pi || rec.paidPaymentIntents?.includes(pi)))
     || (charge && (rec.lastCharge === charge || rec.paidCharges?.includes(charge)))
-    || (invoiceId && (rec.lastInvoiceId === invoiceId || rec.paidInvoiceIds?.includes(invoiceId))));
+    || invoiceIds.some((id) => rec.lastInvoiceId === id || rec.paidInvoiceIds?.includes(id)));
 }
 // Stripe delivers status events in no fixed order. A status event older than
 // the status on the record (its event time, or a live read's time) is not
@@ -568,6 +576,22 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     } catch { return {}; }
   }
 
+  // The invoices a refunded or disputed payment paid: those the event or our
+  // records name, else read from Stripe, since neither the payment nor its
+  // charge names one. `again`: the read did not go through, so the event is
+  // asked for again. A read Stripe refuses outright (a key without the
+  // permission) is logged and not asked for again.
+  async function invoicesOf(pi, named) {
+    const known = [...new Set([...(named ? [named] : []), ...(pi ? invoicesPaidBy(store.values(), pi) : [])])];
+    if (known.length || !pi) return { ids: known, again: false };
+    try { return { ids: await invoicesOfPayment(stripe, pi, { timeout: 8000, maxNetworkRetries: 1 }), again: false }; }
+    catch (e) {
+      const refused = [400, 401, 403, 404].includes(e?.statusCode);
+      console.error(`[stripe] the invoices of a refunded or disputed payment could not be read (${e?.statusCode || e?.unread || e?.type || "error"})${refused ? "; its monitor, if it paid one, is not marked" : "; the event is asked for again"}`);
+      return { ids: [], again: !refused };
+    }
+  }
+
   // Signature-verified webhook. Never trusts an unverified body: without the
   // secret it refuses (401), and a bad signature 400s.
   const seenEvents = new Map();
@@ -743,21 +767,19 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             : { amountRefundedCents: null, fullyRefunded: true, disputeId: typeof obj?.id === "string" ? obj.id : null };
           // The subscription invoices this payment paid (the charge's own
           // invoice when it names one), so the sale ledger finds an invoice sale.
-          if (pi) {
-            await reload().catch(() => 0);
-            const inv = idOf(obj?.invoice);
-            reversal.invoiceIds = [...new Set([...(inv ? [inv] : []), ...invoicesPaidBy(store.values(), pi)])];
-          }
+          await reload().catch(() => 0);
+          const paid = await invoicesOf(pi, idOf(obj?.invoice));
+          if (paid.again) stored = false; // the hooks still run now: each is the same on a repeat
+          if (pi) reversal.invoiceIds = paid.ids;
           if (pi && typeof onChargeReversed === "function") { try { await onChargeReversed(pi, event.type, reversal); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
           // A disputed subscription payment stops its fulfillment: the record
           // is marked (its status still follows Stripe) and listActive drops it.
           // Any month's payment matches (its payment, charge or invoice id).
           if (event.type === "charge.dispute.created") {
-            const ids = { pi, charge: idOf(obj?.charge), invoiceId: idOf(obj?.invoice) };
-            await reload().catch(() => 0);
+            const ids = { pi, charge: idOf(obj?.charge), invoiceIds: paid.ids };
             for (const [subId, rec] of [...store]) {
               if (rec?.disputed || !paidWith(rec, ids)) continue;
-              stored = stored && await upsert(subId, (cur) => (cur?.disputed || !paidWith(cur, ids) ? null : { disputed: true, disputedAt: new Date().toISOString(), disputeOutcome: null }));
+              stored = stored && await upsert(subId, (cur) => (cur?.disputed || !paidWith(cur, ids) ? null : { ...learnedPayment(cur, pi, paid.ids), disputed: true, disputedAt: new Date().toISOString(), disputeOutcome: null }));
             }
           }
           break;
@@ -832,9 +854,10 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           const outcome = typeof obj?.status === "string" ? obj.status.slice(0, 40) : "unknown";
           const won = outcome === "won" || outcome === "warning_closed";
           const amountCents = Number.isFinite(Number(obj?.amount)) ? Number(obj.amount) : null;
-          const ids = { pi, charge: idOf(obj?.charge), invoiceId: idOf(obj?.invoice) };
           await reload().catch(() => 0);
-          const invoiceIds = pi ? [...new Set([...(ids.invoiceId ? [ids.invoiceId] : []), ...invoicesPaidBy(store.values(), pi)])] : [];
+          const { ids: invoiceIds, again } = await invoicesOf(pi, idOf(obj?.invoice));
+          if (again) stored = false;
+          const ids = { pi, charge: idOf(obj?.charge), invoiceIds };
           if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, disputeId: typeof obj?.id === "string" ? obj.id : null, invoiceIds }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
           for (const [subId, rec] of [...store]) {
             if (!rec?.disputed || !paidWith(rec, ids)) continue;

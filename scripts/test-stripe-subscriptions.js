@@ -33,6 +33,8 @@ const stripe = {
   subscriptions: { retrieve: async (id) => ({ id, status: stripe._subStatus?.[id] || "active" }) },
   // Stripe's preview of the next invoice: the renewal amount after a promotion.
   invoices: { createPreview: async ({ subscription }) => { stripe._previews = (stripe._previews || 0) + 1; if (subscription === "sub_promo2") throw new Error("preview down"); return { total_excluding_tax: 500, total: 530 }; } },
+  // Payments that paid no invoice of ours, as Stripe answers for a credit pack.
+  invoicePayments: { list: async () => ({ object: "list", data: [], has_more: false }) },
   webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } },
 };
 
@@ -331,6 +333,52 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
   await send("evt_p5", "charge.dispute.created", { id: "dp_m2", charge: "ch_m1" });
   ok(lb.get("sub_old")?.disputed === true, "a dispute naming only the earlier charge holds it too");
   try { rmSync(P); } catch { /* ignore */ }
+}
+
+// Events as the pinned version sends them: a paid invoice names no payment, a
+// dispute and a refund name no invoice. The webhook reads which invoice the
+// payment paid (GET /v1/invoice_payments), so the monitor and its sale are found.
+{
+  const { stripeInvoices } = await import("./lib/stripe-invoices.js");
+  const P2 = join("/tmp", `test-subs-invpay-${process.pid}.json`);
+  const world = (file) => {
+    const w = { reads: [], hooks: [], fault: null };
+    const paid = stripeInvoices({ in_a1: { amount_paid: 500, payment_intent: "pi_a1" }, in_a2: { amount_paid: 500, payments: [{ pi: "pi_a2_never", cents: 500, status: "canceled" }, { pi: "pi_a2", cents: 500 }] }, in_b1: { amount_paid: 500, payment_intent: "pi_b1" } }, { reads: w.reads });
+    const list = paid.invoicePayments.list;
+    paid.invoicePayments.list = async (q) => { if (w.fault) { w.reads.push({ list: q }); throw w.fault; } return list(q); };
+    w.subs = createStripeSubscriptions({ stripe: { ...stripe, ...paid }, baseUrl: "https://agent402.tools", storePath: file, onChargeReversed: async (pi, type, r) => { w.hooks.push([type, pi, r.invoiceIds]); }, onDisputeClosed: async (pi, o) => { w.hooks.push(["closed", pi, o.invoiceIds]); } });
+    w.send = (id, type, object) => w.subs.handleWebhook(Buffer.from(JSON.stringify({ id, object: "event", type, data: { object } })), "goodsig").then(() => 200, (e) => e.statusCode);
+    w.paid = async (tag) => {
+      for (const s of ["a", "b"]) await w.send(`evt_ip_${tag}_s${s}`, "customer.subscription.created", { id: `sub_${s}`, object: "subscription", customer: `cus_${s}`, status: "active", metadata: { product: "domain-monitor", target: `${s}.example` }, items: { data: [{ current_period_end: 1893456000 }] } });
+      for (const id of ["in_a1", "in_a2", "in_b1"]) await w.send(`evt_ip_${tag}_${id}`, "invoice.paid", { id, object: "invoice", customer: "cus_x", amount_paid: 500, status: "paid", billing_reason: "subscription_cycle", parent: { type: "subscription_details", subscription_details: { subscription: `sub_${id[3]}`, metadata: {} } } });
+    };
+    w.held = (s) => w.subs.get(`sub_${s}`)?.disputed === true && !w.subs.listActive("domain").some((r) => r.subId === `sub_${s}`) && w.subs.listDisputed().some((r) => r.subId === `sub_${s}`);
+    return w;
+  };
+  const dispute = (id, pi, more = {}) => ({ id, object: "dispute", amount: 500, charge: "ch_x", payment_intent: pi, status: "needs_response", ...more });
+  const w = world(P2); await w.paid("1");
+  ok(!w.subs.get("sub_a").lastPaymentIntent && w.reads.length === 0, "control: a paid invoice's event names no payment, and none is read for it");
+  ok(await w.send("evt_ip_d1", "charge.dispute.created", dispute("dp_a", "pi_a2")) === 200 && w.held("a") && !w.held("b"), "a dispute on a monitor's payment holds that monitor, and only that one");
+  ok(JSON.stringify(w.hooks.at(-1)) === JSON.stringify(["charge.dispute.created", "pi_a2", ["in_a2"]]), "the sale ledger's hook is told which invoice it paid");
+  ok(w.reads.length === 1 && w.reads[0].list.payment.type === "payment_intent" && w.reads[0].list.payment.payment_intent === "pi_a2", "one read, by the payment");
+  ok(w.subs.listDisputed()[0]?.lastPaymentIntent === "pi_a2", "the operator's list names the payment");
+  ok(await w.send("evt_ip_d2", "charge.dispute.closed", dispute("dp_a", "pi_a2", { status: "won" })) === 200 && w.subs.get("sub_a").disputed === false && w.subs.listActive("domain").length === 2 && w.reads.length === 1 && w.hooks.at(-1)[2][0] === "in_a2", "won: the monitor runs again, without another read");
+  ok(await w.send("evt_ip_d3", "charge.dispute.created", dispute("dp_a1", "pi_a1")) === 200 && w.held("a"), "a dispute on an earlier month's payment finds the monitor too");
+  await w.send("evt_ip_r1", "charge.refunded", { id: "ch_b", object: "charge", payment_intent: "pi_b1", amount: 500, amount_refunded: 500, refunded: true });
+  ok(JSON.stringify(w.hooks.at(-1)) === JSON.stringify(["charge.refunded", "pi_b1", ["in_b1"]]), "a refund names its invoice to the sale ledger");
+  await w.send("evt_ip_r2", "charge.refunded", { id: "ch_p", object: "charge", payment_intent: "pi_pack9", amount: 2000, amount_refunded: 500, refunded: false });
+  ok(JSON.stringify(w.hooks.at(-1)) === JSON.stringify(["charge.refunded", "pi_pack9", []]), "a credit pack's refund names none");
+
+  // Stripe cannot be read: the hooks run, and the event is asked for again.
+  const v = world(`${P2}.v`); await v.paid("2"); v.fault = Object.assign(new Error("unavailable"), { statusCode: 503 });
+  const quiet = console.error; console.error = () => {};
+  ok(await v.send("evt_ip_v1", "charge.dispute.created", dispute("dp_v", "pi_b1")) === 503 && v.hooks.length === 1 && !v.held("b"), "the read failed: the credits hook still ran, and the event is not acknowledged");
+  v.fault = null;
+  ok(await v.send("evt_ip_v1", "charge.dispute.created", dispute("dp_v", "pi_b1")) === 200 && v.held("b"), "sent again, it holds the monitor");
+  v.fault = Object.assign(new Error("no permission"), { statusCode: 403 });
+  ok(await v.send("evt_ip_v2", "charge.dispute.created", dispute("dp_v2", "pi_a1")) === 200 && v.hooks.length === 3 && !v.held("a"), "a read our key may not make is acknowledged (and logged): the hooks are never kept from an event by it");
+  console.error = quiet;
+  for (const f of [P2, `${P2}.v`]) for (const x of ["", ".webhooks.json"]) try { rmSync(f + x); } catch { /* ignore */ }
 }
 
 // Signed receipts per paid period: the first invoice and each renewal, signed
