@@ -155,7 +155,6 @@ function takeBank(a, r, t) {
 function undoBank(a, r, part, t) {
   r.bank = r.bank.filter((x) => x !== part);
   if (!part.on) return;
- 
   if (r.byBank) { Object.assign(r, { state: "approval", from: iso(t), doneAt: null }); delete r.byBank; }
   else if (r.state === "approval" && !r.send) Object.assign(r, { cents: r.cents + part.cents, from: iso(t) });
   else owes(a, t, { key: `e${a.refunds.length + 1}`, pi: r.pi, cents: part.cents, why: r.why, ...(r.currency ? { currency: r.currency } : {}) }, r.method);
