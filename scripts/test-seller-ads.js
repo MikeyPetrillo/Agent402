@@ -372,7 +372,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   ok((await w.get(c.id)).status === "active", "a part refund of its payment changes nothing");
   await w.ads.paymentReversed(pi, "charge.dispute.created", {}); w.t += 9 * DAY; await w.ads.tick();
   ok((await w.get(c.id)).pausedBy === "dispute" && w.owing.length === refunds, "a disputed payment pauses the ad and is never owed back beside the dispute");
-  await w.ads.disputeClosed(pi, { won: false });
+  await w.ads.disputeClosed(pi, { won: false, status: "lost", amountCents: PRICE, currency: "usd" });
   ok((await w.get(c.id)).reason === "dispute_lost" && w.owing.length === refunds, "a lost dispute ends it with nothing more sent");
   const d = await w.run(4); await w.ads.fraudWarning((await w.get(d.id)).pi);
   ok(w.owing.at(-1).amount === PRICE && (await w.ads.paymentReversed("pi_other", "charge.dispute.created", {})) === false, "a fraud warning leaves the whole price owed back; another payment is not this store's");
@@ -464,7 +464,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   ok((await w.get(a.id)).status === "ended" && w.owing.length === 0 && w.mails.length === mails, "the operator can end it, and nothing is sent beside the dispute");
   await w.ads.disputeClosed(pi, { won: true }); await w.ads.disputeClosed(pi, { won: true });
   ok(w.owing.length === 1 && w.owing[0].amount === PRICE && /We owe you/.test(w.mails.at(-1).text), "the dispute won, the unused days are owed back once");
-  const b = await w.run(3), pb = (await w.get(b.id)).pi; await w.ads.paymentReversed(pb, "charge.dispute.created", {}); await w.ads.end(b.id); await w.ads.disputeClosed(pb, { won: false });
+  const b = await w.run(3), pb = (await w.get(b.id)).pi; await w.ads.paymentReversed(pb, "charge.dispute.created", {}); await w.ads.end(b.id); await w.ads.disputeClosed(pb, { won: false, status: "lost", amountCents: PRICE, currency: "usd" });
   ok(w.owing.length === 1, "lost, nothing more is sent");
   const c = await w.run(4), pc = (await w.get(c.id)).pi; await w.ads.setPaused(c.id, true);
   for (let i = 0; i < 2; i++) await w.ads.paymentReversed(pc, "charge.dispute.created", {});
@@ -480,7 +480,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   ok((await w.get(a.id)).status === "active" && ask(w) !== null, "a dispute won before its start arrived pauses nothing");
   await w.ads.paymentReversed(pi, "charge.dispute.created", { disputeId: "dp_2" });
   ok((await w.get(a.id)).pausedBy === "dispute", "control: another dispute still does");
-  const b = await w.run(2), pb = (await w.get(b.id)).pi; await w.ads.disputeClosed(pb, { won: false, disputeId: "dp_3" }); await w.ads.paymentReversed(pb, "charge.dispute.created", { disputeId: "dp_3" });
+  const b = await w.run(2), pb = (await w.get(b.id)).pi; await w.ads.disputeClosed(pb, { won: false, status: "lost", amountCents: PRICE, currency: "usd", disputeId: "dp_3" }); await w.ads.paymentReversed(pb, "charge.dispute.created", { disputeId: "dp_3" });
   const n = await w.ads.create(order(2)); w.prove(n);
   ok((await w.get(b.id)).reason === "dispute_lost" && Boolean((await w.ads.checkout(n.id, n.token)).url), "one lost before its start ends the ad, and its seller can order again");
 }
@@ -726,10 +726,10 @@ const HOUR = 60 * MIN;
   await w.ads.approve(a.id);
   ok((await w.get(a.id)).status === "active" && ask(w) !== null && w.owing.length === 0, "a person then starts it, as any waiting ad");
 
-  const l = readRig(), b = await l.run(1), pb = (await l.get(b.id)).pi; await l.ads.paymentReversed(pb, "charge.dispute.created", { disputeId: "dp_2" }); await l.ads.disputeClosed(pb, { won: false, disputeId: "dp_2" }); await l.ads.tick();
+  const l = readRig(), b = await l.run(1), pb = (await l.get(b.id)).pi; await l.ads.paymentReversed(pb, "charge.dispute.created", { disputeId: "dp_2" }); await l.ads.disputeClosed(pb, { won: false, status: "lost", amountCents: PRICE, currency: "usd", disputeId: "dp_2" }); await l.ads.tick();
   got = await l.get(b.id);
   ok(got.status === "refused" && got.reason === "dispute_lost" && got.refunds.length === 0 && l.owing.length === 0 && l.ads.board().taken === 0, "lost, the ad does not start and nothing is sent: the bank returned the money");
-  const c = await l.run(3), pc = (await l.get(c.id)).pi; await l.ads.disputeClosed(pc, { won: false, disputeId: "dp_3" }); await l.ads.paymentReversed(pc, "charge.dispute.created", { disputeId: "dp_3" });
+  const c = await l.run(3), pc = (await l.get(c.id)).pi; await l.ads.disputeClosed(pc, { won: false, status: "lost", amountCents: PRICE, currency: "usd", disputeId: "dp_3" }); await l.ads.paymentReversed(pc, "charge.dispute.created", { disputeId: "dp_3" });
   got = await l.get(c.id);
   ok(got.status === "refused" && got.reason === "dispute_lost" && !("disputedAt" in got) && l.owing.length === 0 && l.ads.board().taken === 0, "a dispute lost before its start arrived: the ad does not start, and nothing is sent");
   const d = await l.run(4), pd = (await l.get(d.id)).pi; await l.ads.paymentReversed(pd, "charge.refunded", { fullyRefunded: false });
@@ -887,7 +887,7 @@ const HOUR = 60 * MIN;
   const mails = w.mails.length, e = await thrown(() => w.ads.end(a.id, { breach: true }));
   let got = await w.get(a.id);
   ok(e?.statusCode === 409 && /payment is disputed; it can be held only once the bank has decided/.test(e.message) && got.status === "waiting" && Boolean(got.disputedAt) && !("owedMail" in got) && blocked(w).length === 0 && w.mails.length === mails && w.owing.length === 0, "while its payment is disputed a matched ad's payment is not held: the breach end is refused, and nothing is recorded or mailed");
-  await w.ads.disputeClosed(pi, { won: false, disputeId: "dp_h" }); await w.ads.tick(); await w.ads.tick();
+  await w.ads.disputeClosed(pi, { won: false, status: "lost", amountCents: PRICE, currency: "usd", disputeId: "dp_h" }); await w.ads.tick(); await w.ads.tick();
   got = await w.get(a.id);
   ok(got.status === "refused" && got.reason === "dispute_lost" && blocked(w).length === 0 && w.owing.length === 0 && (await thrown(() => w.ads.end(a.id, { breach: true })))?.statusCode === 409, "the bank returns the money: the ad is turned away as a lost dispute, and no record says the payment is held");
   const v = readRig(), b = await v.run(1), pb = (await v.get(b.id)).pi; await match(v);

@@ -233,7 +233,7 @@ const sendByOf = (ad) => dueOf(ad).map(refundSendBy).filter(Boolean).sort()[0] ?
 const OWED_WHY = {
   declined: "we declined the ad", not_read: "we did not read the ad in time", ended_by_us: "we ended the ad", second_payment: "the ad had already been paid for", no_place: "no place was free",
   seller_running: "another ad of this seller was running", country: "the payment was billed in another country", region: "we cannot sell ads in the billing country", not_sold: "we had stopped selling ads",
-  no_order: "the order had expired", amount: "the amount was not the price", wallet: "we cannot take a payment from that wallet", refunded_in_full: "a refund made in the dashboard did not go through",
+  no_order: "the order had expired", dispute_part: "a dispute returned only part of the payment", dispute_won_late: "a dispute first decided against us was then decided for us", amount: "the amount was not the price", wallet: "we cannot take a payment from that wallet", refunded_in_full: "a refund made in the dashboard did not go through",
 };
 /** What we owe on an ad, to whom, and since when. A paying wallet is read by the route, never kept or mailed. */
 const owedLines = (ad, approve, late) => {
@@ -244,7 +244,7 @@ const owedLines = (ad, approve, late) => {
     `To approve and send it: ${approve.replace(/}$/, ', "live": true}')}, with your operator token.`,
     `To see what is owed${usdc ? ", and the wallet and its screen," : ""} with nothing sent: ${approve}.`,
     "Nothing is sent until you approve it.",
-    ...due.map((r) => `Owed: ${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}, ${r.method === "usdc" ? "paid in USDC" : "paid by card"}, because ${OWED_WHY[r.why] || "the ad could not run"}. Payment: ${r.pi}. Since: ${day(r.at)}.${r.send ? ` The answer to the last try is not known${r.error ? ` (${r.error})` : ""}: approving it again repeats the same request.` : r.error ? ` The last try did not go through: ${r.error}` : ""}`),
+    ...due.map((r) => `Owed: ${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}, ${r.method === "usdc" ? "paid in USDC" : "paid by card"}, because ${OWED_WHY[r.why] || "the ad could not run"}. Payment: ${r.pi}. Since: ${day(r.at)}.${r.send ? ` The answer to the last try is not known${r.error ? ` (${r.error})` : ""}: approving it again repeats the same request.` : r.error ? ` The last try did not go through: ${r.error}` : ""}${r.bankUnread ? " A dispute on this payment closed, and what the bank returned could not be read. Open the payment in the card processor's dashboard and refund the rest there." : ""}`),
     `Owed to: ${ad.legalName || "a business whose order had been deleted"}${ad.email ? `, ${ad.email}` : ""}. It goes back ${usdc === due.length ? `${coinWords(ad)} to the wallet that paid` : usdc ? "to the card or the wallet that paid" : "to the card that paid"}.`,
     ...(ad.host ? [`Site: ${ad.host}`] : []), `Order: ${ad.id}`,
     "This note is sent again each day until the refund is sent."];

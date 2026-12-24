@@ -77,7 +77,7 @@
       var ul = $("sa-days"); ul.textContent = "";
       Object.keys(j.days).forEach(function (d) { var li = document.createElement("li"); li.textContent = d + " (UTC): shown " + j.days[d].shown + ", opened " + j.days[d].opened; ul.appendChild(li); });
     }
-    $("sa-refunds").textContent = (j.refunds || []).map(function (r) { return "Refund of $" + r.usd.toFixed(2) + ": " + r.state + "."; }).join(" ");
+    $("sa-refunds").textContent = (j.refunds || []).map(function (r) { return "Refund of $" + r.usd.toFixed(2) + ": " + r.state + "." + (r.returnedByBankUsd ? " The bank already returned $" + r.returnedByBankUsd.toFixed(2) + " in a dispute." : ""); }).join(" ");
   };
   var load = function () { return post("/api/seller-ads/status", { key: key }).then(render).catch(function (e) { $("sa-state").textContent = e.message; }); };
   load();

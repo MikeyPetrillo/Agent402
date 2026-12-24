@@ -1229,7 +1229,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   (`noting`), and a refund the processor refused or sent back is told by the next pass. A refund
   that Stripe shows succeeded leaves its seller one mail (`refunded`, kept as `owedMail` on the refund's own row, so the mail of a decline
   is never overwritten): the amount and the card, or the wallet that paid and its network, never the address. A dispute on a payment still owed a refund holds that row
-  (`disputedAt`): won, it is owed again; lost, the bank returned it (`byBank`). A row an earlier release left due, failed
+  (`disputedAt`): won, it is owed again; lost, only the disputed amount comes off it (`bank`, once per dispute; `byBank` when that is all of it), and the rest
+  stays owed. A dispute closed as `prevented` takes off what the payment shows went back (`returnedBy`). An amount that cannot be read is `bankUnread`: listed, never approvable,
+  finished by a person in the dashboard. An ad a lost dispute ends owes what is left of its unused days (its price, if it never ran). A row an earlier release left due, failed
   or booked waits for the same approval (`fromEarlier`). An unpaid checkout holds a
   place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens
   without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the

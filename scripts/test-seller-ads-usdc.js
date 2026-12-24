@@ -239,7 +239,7 @@ const offers = (p) => p.allowed_payment_method_types.join();
     await w.ads.disputeClosed(a.pi, { won: true, disputeId: "dp_2" }); await w.ads.paymentReversed(a.pi, "charge.dispute.created", { disputeId: "dp_2" }); await w.ads.tick();
     ok(w.notes.filter((n) => n.kind === "owed").length === told + 1 && await res(w, a.id) === "sent" && w.refunds.length === 1, "decided for us: owed again, we are told at once, and an approval sends it");
     { const v = rig(), c = await ways.declined(v); await v.ads.paymentReversed(c.pi, "charge.dispute.created", { disputeId: "dp_9" }); v.t = Date.parse("2027-01-20T12:00:00Z"); await v.ads.disputeClosed(c.pi, { won: true, disputeId: "dp_9" }); const r = (await v.ads.report()).refundsOwed[0]; ok(r.sendBy === "2027-01-22T12:00:00.000Z" && r.since.startsWith("2027-01-04") && r.overdue === false, "the time we name does not run while the payment is disputed: it is counted from the bank's decision, and the list still says since when it is owed"); }
-    const l = rig(), b = await ways.declined(l); await l.ads.disputeClosed(b.pi, { won: false, disputeId: "dp_3" }); await l.ads.paymentReversed(b.pi, "charge.dispute.created", { disputeId: "dp_3" }); await l.ads.tick();
+    const l = rig(), b = await ways.declined(l); await l.ads.disputeClosed(b.pi, { won: false, status: "lost", amountCents: PRICE, currency: "usd", disputeId: "dp_3" }); await l.ads.paymentReversed(b.pi, "charge.dispute.created", { disputeId: "dp_3" }); await l.ads.tick();
     ok(!("refundsOwed" in (await l.ads.report())) && l.sends() === 0 && (await l.ads.status(b.id, b.token)).refunds[0].state === "returned by the bank" && (await thrown(() => l.ads.approveRefund(b.id, live)))?.statusCode === 409, "decided against us: the bank returned it, and nothing more is owed or sent"); }
   // What the seller's page says of an owed refund stays true: refused by the processor, and past the time we named.
   { const w = rig(), a = await ways.declined(w), said = async () => (await w.ads.status(a.id, a.token)).refunds[0].state;
@@ -294,7 +294,7 @@ const offers = (p) => p.allowed_payment_method_types.join();
     const h = rig(), e = await ways.declined(h); h.hand(e.pi); await h.refunded(e.pi); await ticks(h, 2); ok(of(h).length === 1, "made in the dashboard: told the same way");
     let down = true; const got = []; const o = rig({}, { mail: async (kind, ad, extra) => { if (down) return false; got.push([kind, C.sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra })]); return true; } }), g = await ways.declined(o); await res(o, g.id); await ticks(o, 3); down = false; await ticks(o, 12);
     ok(got.filter(([k]) => k === "refused").length === 1 && got.filter(([k]) => k === "refunded").length === 1 && /It did not run, and your whole payment was refunded\./.test(got.find(([k]) => k === "refused")[1].text), "the mail away through both: each goes once when it is back, and the late one says that the payment was refunded");
-    const z = rig(), y = await ways.declined(z); await z.ads.disputeClosed(y.pi, { won: false, disputeId: "dp_z" }); await ticks(z, 2); ok(of(z).length === 0, "returned by the bank in a dispute: we sent nothing, and say nothing of it"); }
+    const z = rig(), y = await ways.declined(z); await z.ads.disputeClosed(y.pi, { won: false, status: "lost", amountCents: PRICE, currency: "usd", disputeId: "dp_z" }); await ticks(z, 2); ok(of(z).length === 0, "returned by the bank in a dispute: we sent nothing, and say nothing of it"); }
   // The reminders to read an ad: after 24 and after 48 hours, one each, whichever servers run or start again.
   { const reads = (w) => w.notes.filter((n) => n.kind === "waiting"), hours = async (w, n) => { for (let i = 0; i < n; i++) { w.t += HOUR; await Promise.all([w.make().tick(), w.make().tick(), w.ads.tick()]); } };
     const w = rig(), a = await cardPaid(w); await Promise.all([w.ads.tick(), w.make().tick()]); await hours(w, 23); const first = reads(w).length; await hours(w, 1); const day1 = reads(w).length; await hours(w, 23); const before2 = reads(w).length; await hours(w, 1); const day2 = reads(w).length; await hours(w, 23);
@@ -674,6 +674,63 @@ for (const [what, how, why, cents, currency] of [
     const off = (await call("GET", "/api/seller-ads", null, nc)).j; ok(off.paidBy === "card" && !("usdc" in off) && !/USDC/.test((await call("GET", "/sell/ads")).t), "switch off: the offer and the order page say card only");
     process.env.SELLER_ADS_USDC = "on";
   } finally { await new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); }); }
+}
+// ---- A dispute that closes takes only what the bank returned off what we owe ----
+{
+  const live = { live: true }, res = async (w, id) => (await w.ads.approveRefund(id, live)).refunds.map((r) => r.result).join();
+  const owedCents = async (w) => ((await w.ads.report()).refundsOwed || []).map((r) => Math.round(r.amount * 100));
+  // A dispute as Stripe sends it closed, through the webhook: what it took is in its balance transactions.
+  const dispute = (w, pi, over = {}) => ({ id: "dp_part", object: "dispute", payment_intent: pi, charge: `ch_${pi}`, amount: PART, currency: "usd", status: "lost", balance_transactions: over.status === "prevented" ? [] : [{ amount: -(over.amount ?? PART), fee: 1500, currency: "usd", type: "adjustment" }], ...over });
+  const PART = Math.round(PRICE * 0.4), REST = PRICE - PART;
+  const paid = async (w, n = 1) => { const a = await w.open(n); w.pay(a.sid, { card: true }); await w.event("completed", a.sid); return a; };
+  const declined = async (w) => { const a = await paid(w); await w.ads.decline(a.id, { why: "words" }); return a; };
+  const opened = async (w, a, id = "dp_part") => w.hook("charge.dispute.created", dispute(w, a.pi, { id, status: "needs_response" }));
+  {
+    const w = rig(), a = await declined(w); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi)); await w.hook("charge.dispute.closed", dispute(w, a.pi)); await w.ads.tick();
+    ok((await owedCents(w)).join() === String(REST) && w.ads.reviewWord() === "due" && w.sends() === 0 && (await w.ads.report()).refundsOwed[0].returnedByTheBank === PART / 100, "a dispute for part of the payment is lost: the rest is owed and listed, once over two deliveries, and nothing is sent");
+    ok(w.notes.at(-1).text.includes(`${(REST / 100).toFixed(2)} USD`) && (await w.ads.status(a.id, a.token)).refunds[0].returnedByBankUsd === PART / 100, "we are told the amount that is left, and its seller's page says what the bank returned");
+    ok(await res(w, a.id) === "sent" && w.refunds[0].amount === REST && !(await owedCents(w)).length, "approved, the rest is sent, and no more");
+  }
+  {
+    const w = rig(), a = await declined(w); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi, { amount: PRICE + 300 })); await w.ads.tick();
+    ok(!(await owedCents(w)).length && (await w.ads.status(a.id, a.token)).refunds[0].state === "returned by the bank" && w.sends() === 0, "a dispute for more than we owe: nothing is left to send");
+    await w.hook("charge.dispute.closed", dispute(w, a.pi, { amount: PRICE + 300, status: "won" })); await w.ads.tick();
+    ok((await owedCents(w)).join() === String(PRICE) && await res(w, a.id) === "sent" && w.refunds[0].amount === PRICE, "lost and then won after all: it is owed again");
+  }
+  // Closed as "prevented": the payment says what went back.
+  {
+    const w = rig(), a = await declined(w); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi, { status: "prevented" }));
+    ok((await owedCents(w)).join() === String(PRICE) && await res(w, a.id) === "sent" && w.refunds[0].amount === PRICE, "prevented, with nothing returned: the whole refund is still owed and can be approved");
+    const v = rig(), b = await declined(v); await opened(v, b); const h = v.hand(b.pi, PART); await v.hook("charge.dispute.closed", dispute(v, b.pi, { status: "prevented" }));
+    ok((await owedCents(v)).join() === String(REST), "prevented by a refund of the disputed amount: the rest is still owed");
+    const u = rig(), c = await declined(u); await opened(u, c); await u.hook("charge.dispute.closed", dispute(u, c.pi, { status: "prevented", balance_transactions: [{ amount: -PART, fee: 0, currency: "usd", type: "adjustment" }] }));
+    ok((await owedCents(u)).join() === String(REST), "prevented, with the amount taken from our balance: the rest is still owed");
+    await v.fail(h); ok((await owedCents(v)).reduce((n, x) => n + x, 0) === PRICE, "that refund fails later: all of it is owed again");
+    ok(await res(v, b.id) === "sent" && v.refunds.filter((r) => r.status !== "failed").reduce((n, r) => n + r.amount, 0) === PRICE, "and an approval sends the whole of it");
+  }
+  // An ad that had not finished: what the bank left of what we would owe is owed.
+  {
+    const w = rig(), a = await paid(w); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi)); await w.ads.tick();
+    ok((await w.get(a.id)).reason === "dispute_lost" && (await owedCents(w)).join() === String(REST), "an ad that waits to be read, its dispute for part of the payment lost: it does not start, and the rest is owed");
+    const v = rig(), b = await paid(v); await v.ads.approve(b.id); await opened(v, b); await v.ads.end(b.id); await v.hook("charge.dispute.closed", dispute(v, b.pi, { amount: 100 }));
+    ok((await owedCents(v)).join() === String(PRICE - 100), "an ad we ended under a dispute for part of the payment, lost: its unused days less that part are owed");
+    const u = rig(), c = await paid(u); await u.ads.approve(c.id); await opened(u, c); await u.hook("charge.dispute.closed", dispute(u, c.pi, { amount: PRICE })); await u.ads.tick();
+    ok((await u.get(c.id)).reason === "dispute_lost" && !(await owedCents(u)).length, "a running ad whose whole payment the bank returned: ended, nothing owed");
+    await u.hook("charge.dispute.closed", dispute(u, c.pi, { amount: PRICE, status: "won" })); await u.hook("charge.dispute.closed", dispute(u, c.pi, { amount: PRICE, status: "won" }));
+    ok((await owedCents(u)).join() === String(PRICE), "and won after all: its unused days are owed, once");
+  }
+  // The amount cannot be read: still owed, and never sent by an approval.
+  {
+    const w = rig(), a = await declined(w); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi, { amount: null })); await w.ads.tick();
+    ok((await owedCents(w)).join() === String(PRICE) && await res(w, a.id) === "bank_amount_unread" && w.sends() === 0 && /could not be read/.test(w.notes.at(-1).text), "an amount that could not be read is not taken as nothing owed: it stays listed, for a person to finish");
+    w.hand(a.pi, REST); await w.refunded(a.pi, REST); ok(!(await owedCents(w)).length, "the rest refunded in the dashboard: no longer owed");
+  }
+  // A refund on its way when the dispute opens, then failed.
+  {
+    const w = rig(), a = await declined(w); w.refundStatus = "pending"; await res(w, a.id); await opened(w, a); await w.hook("charge.dispute.closed", dispute(w, a.pi)); await w.fail(w.refunds[0]);
+    ok((await owedCents(w)).join() === String(REST), "a refund that was on its way, a dispute lost for part, and then the refund fails: only the rest is owed");
+    w.refundStatus = "succeeded"; ok(await res(w, a.id) === "sent" && w.refunds.at(-1).amount === REST, "and an approval sends the rest");
+  }
 }
 // ---- What the texts say ----
 {

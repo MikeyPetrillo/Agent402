@@ -854,11 +854,13 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           const outcome = typeof obj?.status === "string" ? obj.status.slice(0, 40) : "unknown";
           const won = outcome === "won" || outcome === "warning_closed";
           const amountCents = Number.isFinite(Number(obj?.amount)) ? Number(obj.amount) : null;
+          // What the dispute took off our balance, less anything it gave back (its balance_transactions).
+          const withdrawnCents = Array.isArray(obj?.balance_transactions) ? Math.max(0, -obj.balance_transactions.reduce((n, b) => n + (Number(b?.amount) || 0), 0)) : null;
           await reload().catch(() => 0);
           const { ids: invoiceIds, again } = await invoicesOf(pi, idOf(obj?.invoice));
           if (again) stored = false;
           const ids = { pi, charge: idOf(obj?.charge), invoiceIds };
-          if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, disputeId: typeof obj?.id === "string" ? obj.id : null, invoiceIds }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
+          if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, currency: typeof obj?.currency === "string" ? obj.currency : null, withdrawnCents, disputeId: typeof obj?.id === "string" ? obj.id : null, invoiceIds }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
           for (const [subId, rec] of [...store]) {
             if (!rec?.disputed || !paidWith(rec, ids)) continue;
             stored = stored && await upsert(subId, (cur) => (!cur?.disputed || !paidWith(cur, ids) ? null
