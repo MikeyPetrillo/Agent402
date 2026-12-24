@@ -13,7 +13,7 @@
 import { limiterKey } from "../rate-limit.js";
 import { minOf } from "../spread-safe.js";
 import { runInAbortableScope, drainSignal, clientGoneSignal } from "../drain-abort.js";
-import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
+import { setActualCharge, chargesActualSpend, noteKeptCharge } from "../actual-charge.js";
 import { payerFromPaymentResponse, paymentHeaderOf } from "../payer.js";
 import { decideConfig, priceForDepth, DEPTHS } from "../decide/config.js";
 import { recordWish } from "../wish.js";
@@ -1092,6 +1092,12 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     // price of the call itself, never unspent budget.
     const chargedUsd = roundUsd(Math.min(quoted, Math.max(SETTLE_FLOOR_USD, (replanned?.ran ? planCharge : 0) + Math.max(0, billable - redeemed))));
     const unspentUsd = roundUsd(Math.max(0, quoted - chargedUsd));
+    // What this run keeps of the payment is `chargedUsd`: the unspent rest is
+    // never charged on `upto` and owed back on `exact`. Noted on the request
+    // for the rule that lets a covered outside purchase leave the spending
+    // wallet's daily ceiling (src/spend-paid-back.js), so budget on its way
+    // back to the buyer covers no purchase.
+    noteKeptCharge(req, chargedUsd);
     let unspent = null;
     if (unspentUsd >= 0.001) {
       const upto = chargesActualSpend(req);

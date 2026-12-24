@@ -515,6 +515,10 @@ function recordHangupDebt(req, res, { reason = null } = {}) {
   // after the route's settled 200 finished) is restated as charged, so its
   // resend voids this debt before it is served.
   noteChargedAfterServe(req, row);
+  // What this call paid an outside seller is covered by no payment now: it
+  // stays under the chain wallet's daily ceiling, and counts again if the
+  // outcome hook had already cleared it (src/spend-paid-back.js).
+  try { owedBackSpends(req); } catch { /* bookkeeping only */ }
   // Why it was not forgiven, when a ticket was refused ("lasting effect",
   // "payer budget", ...); nothing for the residual window, where it was.
   // Stored on the row, ahead of the booking's own reason (a connector that
@@ -606,6 +610,7 @@ import { sendMonitorEmail, emailSendStatus, emailEnabled, subscriptionPriceText 
 import { probeDomain, normDomain } from "./tools/domain-audit-kit.js";
 import { latest13fFiling, resolveManager as edgarResolveManager } from "./tools/edgar-kit.js";
 import { resolveSpend as resolveExternalSpend, globalUnsettledStatus } from "./external-spend-guard.js";
+import { callSpendsPaidBack, owedBackSpends } from "./spend-paid-back.js";
 import { registerWellKnown, removeWellKnown, getWellKnownShared, listWellKnown } from "./well-known-store.js";
 import { MCP_REGISTRY_AUTH_PATH, registryAuthProof, registryAuthHandler } from "./mcp-registry-auth.js";
 import { backupGatewayStatus, backupPlan, backupStatus, runBackup, startBackupScheduler } from "./backup.js";
@@ -13612,6 +13617,24 @@ app.use((req, res, next) => {
       // X-PAYMENT-RESPONSE was the v1 name (kept for old middleware versions).
       // getHeader is case-insensitive but NOT prefix-insensitive, so check both.
       const settleReceipt = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
+      // What an outside seller was paid for this call leaves the chain wallet's
+      // daily ceiling once the buyer's payment for it is kept: settled on a
+      // chain, the answer written in full, nothing of it owed back (the rule is
+      // src/spend-paid-back.js, off unless SOR_WALLET_DAILY_PAID_BACK=on). A
+      // hang-up before the first byte (`outcome.via`), a credits debit, a
+      // per-call card and a call of our own stay counted.
+      if (Array.isArray(req.__externalSpends) && req.__externalSpends.length) {
+        try {
+          callSpendsPaidBack(req, res, outcome, {
+            freeMode: FREE_MODE, settleReceipt,
+            ours: callIsOurs(req) || isOwnWallet(payerFromPaymentResponse(settleReceipt)),
+            cut: loopbackCallCut(req),
+            paidUsd: () => (mppSettledMethod(req)
+              ? lightningPaymentOf(req)?.usdQuote ?? settledPriceUsd(def, req, res)
+              : paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network)),
+          });
+        } catch { /* still counted */ }
+      }
       // A router call's record for the operator's report (src/router-calls.js):
       // what the run did (noted by the handler), what was charged and by whom.
       // Off the response path; a paywall 402 (the handler never ran) is none.

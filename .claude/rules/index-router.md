@@ -592,7 +592,14 @@ Loaded when an index, discovery, router or buyer file is read.
   separated names or CAIP-2 ids; unset = Base only), and payX402 refuses an unlisted one whoever
   calls it. Each enabled chain gets Base's domain check, split-price refusal, evidence wallets,
   capped validity, signed-amount assert and chain-truth refusal read (`EVM_RPC_<id>` overrides the
-  RPC), its own rolling 24 h ceiling (`SOR_WALLET_DAILY_MAX_USD_<CHAIN>`, default $25), and a
+  RPC), its own rolling 24 h ceiling (`SOR_WALLET_DAILY_MAX_USD_<CHAIN>`, default $25; with
+  `SOR_WALLET_DAILY_PAID_BACK=on`, unset = off, on spend no buyer's kept payment has covered:
+  the rule for a call's outcome is `src/spend-paid-back.js`, a payment settled on a chain for a 200
+  written in full, covering with the part of it the service keeps (a decide-execute run names it,
+  `noteKeptCharge`: its unspent budget, owed back on the same 200, covers nothing); a hang-up before the first byte, an answer the connector stopped waiting for, a
+  charge booked as owed back (`spendOwedBack` counts a cleared spend again), a credits debit, a
+  per-call card and a call of our own stay counted; and then a ceiling on
+  everything paid out, `SOR_WALLET_DAILY_GROSS_USD[_<CHAIN>]`, default 10 times it), and a
   low-balance refusal on its own reading of the same address (`UPSTREAM_BUYER_LOW_USD_<CHAIN>`,
   else `UPSTREAM_BUYER_LOW_USD`), one word per chain under `upstreamBuyerEvm` on
   `/api/gateway-status` ("off" with none enabled). The unproven tier is Base only unless
