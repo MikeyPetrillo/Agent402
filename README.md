@@ -20,7 +20,7 @@ Start with the weather: current conditions anywhere, and a risk brief that ranks
 
 Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent402.tools) · [Why pay here](https://agent402.tools/docs#why) · [Receipts](https://agent402.tools/proof) · [Status](https://agent402.tools/status) · [Security](https://agent402.tools/security) · [Company](https://agent402.tools/company)
 
-**Try it in 30 seconds:** `npx -y agent402-mcp@0.23.9 init` (sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode), `claude mcp add agent402 -- npx -y agent402-mcp@0.23.9`, or paste `https://agent402.tools/mcp` into any MCP client. The free tier needs no wallet. Verified setup blocks for Grok Build, VS Code, Windsurf, Cline, Roo Code, Codex CLI, Gemini CLI, Continue, ElizaOS, Paperclip, HarnessRouter and AgentCore: [agent402.tools/guides/agent-hosts](https://agent402.tools/guides/agent-hosts) (shortlinks `agent402.sh/<host>`, e.g. `agent402.sh/cursor`).
+**Try it in 30 seconds:** `npx -y agent402-mcp@0.23.10 init` (sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode), `claude mcp add agent402 -- npx -y agent402-mcp@0.23.10`, or paste `https://agent402.tools/mcp` into any MCP client. The free tier needs no wallet. Verified setup blocks for Grok Build, VS Code, Windsurf, Cline, Roo Code, Codex CLI, Gemini CLI, Continue, ElizaOS, Paperclip, HarnessRouter and AgentCore: [agent402.tools/guides/agent-hosts](https://agent402.tools/guides/agent-hosts) (shortlinks `agent402.sh/<host>`, e.g. `agent402.sh/cursor`).
 
 **Who pays:** people pay per call by card from a prepaid credits key, in Claude through the `/mcp/credits` connector ([/credits](https://agent402.tools/credits) has the current terms); agents pay per call from a wallet (from $0.001; models quoted per request, an upto payment settling actual usage plus the per-request fixed part the quote carries); people buy finished reports ($2 to $5) and monitors ($5 a month) by card; sites charge crawlers with the tollbooth.
 
@@ -143,6 +143,8 @@ https://agent402.tools/mcp
 
 Codex: `codex mcp add agent402 --url https://agent402.tools/mcp`. OpenCode: `{ "mcp": { "agent402": { "type": "remote", "url": "https://agent402.tools/mcp", "enabled": true } } }` in `~/.config/opencode/opencode.json`.
 
+If your app refuses a dot in a tool name, use `https://agent402.tools/mcp?tool_names=underscore` as the address (in quotes in a terminal): it lists the same tools with underscores (`catalog_search` for `catalog.search`), and either spelling runs.
+
 The pure-CPU tools run free there. A wallet-only tool is payable in the same call over x402 or MPP, from an MCP client that holds a wallet ([MCP Connector](https://github.com/MikeyPetrillo/Agent402/wiki/MCP-Connector)).
 
 **Paying by card in Claude:** with a credits key issued to you, add this address instead and sign in with the email the key was issued to. Paid tools are then paid from the key's balance under a daily cap you set, with no wallet:
@@ -154,22 +156,22 @@ https://agent402.tools/mcp/credits
 **2. One command - run the MCP server locally** (the pure-CPU tools work with no key; it pays the tiny proof-of-work for you):
 
 ```bash
-npx -y agent402-mcp@0.23.9 init   # sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode, then makes one free check call
+npx -y agent402-mcp@0.23.10 init   # sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode, then makes one free check call
 ```
 
 `init` shows each config change before it makes it (`--yes` skips the questions), backs up any file it edits, and makes a new spending wallet on your computer only with `--wallet` or when you answer yes at the terminal. Or add it by hand:
 
 ```bash
 # Claude Code
-claude mcp add agent402 -- npx -y agent402-mcp@0.23.9
+claude mcp add agent402 -- npx -y agent402-mcp@0.23.10
 # Codex
-codex mcp add agent402 -- npx -y agent402-mcp@0.23.9
+codex mcp add agent402 -- npx -y agent402-mcp@0.23.10
 ```
 
 OpenCode, in `~/.config/opencode/opencode.json`:
 
 ```json
-{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.23.9"], "enabled": true } } }
+{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.23.10"], "enabled": true } } }
 ```
 
 **3. Clone and host the whole thing** (all 500+ tools as an HTTP API + MCP, free mode, no payments; Node.js 24.24.0 or later, the `engines` field in `package.json`):

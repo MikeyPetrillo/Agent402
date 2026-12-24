@@ -13,7 +13,7 @@
 // read from the allowance config and the catalog. The recovery lines state
 // each rule only where it holds; scripts/test-front-door.js reads every
 // surface in both switch states.
-import { FLAGSHIP_MCP_NAMES, FLAGSHIP_SLUGS, AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { FLAGSHIP_MCP_NAMES, FLAGSHIP_SLUGS, AGENT402_MCP_VERSION, PLAIN_TOOL_NAMES_VALUE, plainToolName } from "./mcp-flagship.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
 import { JOB_PUSH_EXCEPTION } from "./tempo-push-debts.js";
@@ -257,7 +257,7 @@ ${recoveryMarkdown(catalog, baseUrl)}
 ## Connect
 
 - **Plain HTTP:** call any route. An unpaid call answers HTTP 402 with the price and ${offers}${mpp && mppOfferGateSentence() ? " (some clients get the x402 offer alone; see Pay)" : ""}; pay from your wallet and send the call again with the payment.
-- **MCP, hosted (streamable HTTP, nothing to install):** \`${baseUrl}/mcp\`. The proof-of-work tools run free there with no wallet. ${connectorPayText({ code: (s) => `\`${s}\`` })}
+- **MCP, hosted (streamable HTTP, nothing to install):** \`${baseUrl}/mcp\`. The proof-of-work tools run free there with no wallet. ${connectorPayText({ code: (s) => `\`${s}\`` })} If your app refuses a dot in a tool name, use \`${baseUrl}/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}\` as the address (in quotes in a terminal): it lists the same tools with underscores (\`${plainToolName("catalog.search")}\` for \`catalog.search\`), and either spelling runs.
 - **MCP over stdio, with a wallet for paid tools:** \`npx -y agent402-mcp@${AGENT402_MCP_VERSION}\` with \`AGENT_KEY\` set to a new wallet holding a few dollars of USDC, never your main wallet.
 - **Buyer SDK:** \`npm install agent402-client\` resolves a task to a tool and calls it: proof-of-work is solved for you on the free tools, and paid tools use the payment-aware fetch you pass in.
 

@@ -31,7 +31,7 @@ import { creditsSalesEnabled } from "./credits-sales.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatBuyerSentence } from "./cashcat-accept.js";
 import { markdownAlternate } from "./markdown-negotiation.js";
-import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { AGENT402_MCP_VERSION, PLAIN_TOOL_NAMES_VALUE, plainToolName } from "./mcp-flagship.js";
 
 // A link in the docs page's own style (the get-a-wallet step).
 const DOC_LINK = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">${esc(label)}</a>`;
@@ -176,7 +176,7 @@ claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
 <span style="color:var(--on-panel-faint);"># any host, one-shot install
 </span>curl -fsSL agent402.sh/install | sh`, { name: "the MCP setup", html: true, wrap: true, style: "margin-bottom:var(--sp-5)" })}
       <p class="doc-wallet" style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:-12px 0 var(--sp-5);">${getWalletHtml({ link: DOC_LINK })}</p>
-      <p style="font-size:var(--fs-md);color:var(--muted);margin:-12px 0 var(--sp-5);">Other hosts: ${DOC_LINK("/start", "Start here")} and ${DOC_LINK("/guides/agent-hosts", "the host guide")}. ${DOC_LINK(OFFICIAL_PAGE_PATH, "Official packages")}.</p>
+      <p style="font-size:var(--fs-md);color:var(--muted);margin:-12px 0 var(--sp-5);">Other hosts: ${DOC_LINK("/start", "Start here")} and ${DOC_LINK("/guides/agent-hosts", "the host guide")}. ${DOC_LINK(OFFICIAL_PAGE_PATH, "Official packages")}. If your app refuses a dot in a tool name, use <code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">https://agent402.tools/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}</code> as the address (in quotes in a terminal): it lists the same tools with underscores (<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${plainToolName("catalog.search")}</code> for <code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">catalog.search</code>), and either spelling runs.</p>
 
       <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 var(--sp-2);"><span>B / x402 client</span><span>pay in code</span></div>
       ${codeBlock(`<span style="color:var(--on-panel-faint);">// npm i @x402/core @x402/evm @x402/fetch viem

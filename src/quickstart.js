@@ -1,6 +1,6 @@
 import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
 import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
-import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { AGENT402_MCP_VERSION, PLAIN_TOOL_NAMES_VALUE, plainToolName } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
 
 export function quickstartPage(baseUrl) {
@@ -69,6 +69,7 @@ export function quickstartPage(baseUrl) {
 
 <span class="qs-label">1. Hosted connector (no install)</span>
 <div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>claude mcp add --transport http -s user agent402 https://agent402.tools/mcp</code></pre></div>
+<p class="qs-oneliner">If your app refuses a dot in a tool name, use <code>https://agent402.tools/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}</code> as the address (in quotes in a terminal): it lists the same tools with underscores (<code>${plainToolName("catalog.search")}</code> for <code>catalog.search</code>), and either spelling runs.</p>
 
 <span class="qs-label">2. Free npm install</span>
 <div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code></pre></div>
