@@ -749,7 +749,7 @@ import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisput
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
 import { sponsoredPolicyPage, advertisingTermsPage, advertisingTermsDate } from "./sponsored-listing-copy.js";
-import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
+import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdUsdcTextsServed, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
 import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
@@ -4469,7 +4469,8 @@ try {
     // (src/card-reversal-hooks.js).
     ...createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits: () => _credits, sellerAds: () => sellerAds }),
     // A refund sent on request settles by its own status (src/credits.js settleRefund).
-    onRefundUpdated: (refund) => (refund?.metadata?.seller_ad_refund ? sellerAds.refundUpdated(refund) : _credits ? _credits.settleRefund(refund) : null),
+    // A refund made by hand carries no mark of ours: a seller ad knows it by its payment.
+    onRefundUpdated: async (refund) => ((await sellerAds.refundUpdated(refund)) || refund?.metadata?.seller_ad_refund || !_credits ? null : _credits.settleRefund(refund)),
     // An early fraud warning freezes the key that payment loaded and refunds its unspent balance.
     // On a seller ad's payment it ends the ad and returns the whole price.
     onFraudWarning: async (paymentIntent, o) => (await sellerAds.fraudWarning(paymentIntent) ? null : _credits ? _credits.fraudWarning(paymentIntent, o) : null),
@@ -4535,8 +4536,12 @@ let _credits = null;
 let _creditsAccount = null;
 // A wallet that pays for a seller ad in USDC is screened against the same list
 // before the ad starts and before a refund: this covers a server on which
-// nothing above or below starts it, after they have had their turn.
-if (sellerAdsUsdc()) { const s = setTimeout(contained("sanctions-screen-start", () => { if (!sanctionsScreenStarted()) startSanctionsScreen(); }), 30_000); s.unref?.(); }
+// nothing above or below starts it, after they have had their turn. With the
+// switch off again it still starts while a record of one is held: a refund owed
+// on it waits for this screen.
+let _payerScreenTurn = false;
+const startPayerScreen = () => { if (_payerScreenTurn && sellerAdUsdcTextsServed() && !sanctionsScreenStarted()) startSanctionsScreen(); };
+{ const s = setTimeout(contained("sanctions-screen-start", () => { _payerScreenTurn = true; startPayerScreen(); }), 30_000); s.unref?.(); }
 // Seller ads (src/seller-ads.js), off unless SELLER_ADS: an outside seller buys
 // one labeled ad for its own service by card, or in USDC with SELLER_ADS_USDC. Made without reading its store.
 let _sellerAdsStripe = null;
@@ -4566,7 +4571,7 @@ const sellerAds = createSellerAds({
 // advertising terms and the private page stay.
 {
   sellerAds.refresh().catch((e) => console.warn(`[seller-ads] store read failed (${String(e?.message || e).slice(0, 80)})`));
-  const pass = contained("seller-ads", () => { sellerAds.tick().catch((e) => console.warn(`[seller-ads] pass failed (${String(e?.message || e).slice(0, 120)})`)); });
+  const pass = contained("seller-ads", () => { sellerAds.tick().then(startPayerScreen).catch((e) => console.warn(`[seller-ads] pass failed (${String(e?.message || e).slice(0, 120)})`)); });
   setTimeout(pass, sellerAdsMode() === "off" ? 5 * 60_000 : 1_000).unref();
   setInterval(pass, sellerAdsMode() === "off" ? 3_600_000 : 60_000).unref();
 }

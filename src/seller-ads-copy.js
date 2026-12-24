@@ -30,7 +30,7 @@ export const SELLER_AD_SCREEN_WAIT = `If one of our screens matches the ad, thos
 /** How an ad is paid for, wherever a text says it: USDC is named only while a checkout may offer it. */
 const payPhrase = (env) => (sellerAdsUsdc(env) ? "by card, or in USDC where the checkout offers it" : "by card");
 /** Where the checkout offers USDC, as the order page and /api/seller-ads say it (usdcOfferedAt, src/seller-ads-usdc.js). */
-export const SELLER_AD_USDC_WHERE = "The checkout offers USDC to businesses based in the United States when they open it from a US state other than New York. If we cannot tell which state you open it from, it takes a card only.";
+export const SELLER_AD_USDC_WHERE = "The checkout can offer USDC to businesses based in the United States when they open it from a US state other than New York. If we cannot tell which state you open it from, it takes a card only.";
 /** What becomes of a USDC payment that goes back (approveRefund, src/seller-ads.js): the order page, the card page, the offer. */
 export const SELLER_AD_USDC_REFUND_LINE = "A refund of a payment made in USDC goes back in USDC to the wallet that paid, once we approve it.";
 /** Why we declined an ad we read: the operator names one (src/seller-ads-routes.js), and the seller is told its sentence. */
@@ -68,7 +68,7 @@ export function sellerAdsPolicySection(env = process.env) {
 }
 
 // The /privacy item's part on USDC: what decides whether it is offered, and what is read of the wallet that paid.
-const PRIVACY_USDC = " When you open the checkout, we read the country and US state your connection comes from to decide whether to offer USDC, and we keep the state with an order that was offered it, unless you pay by card. If you pay in USDC, we keep the network and the token you paid with, and we note it if the billing address is in New York. We read the address of the wallet that paid from the card processor to check it against sanctions lists and our own blocked addresses, and to show the person here who approves a refund where it goes. We do not keep that address with your ad.";
+const PRIVACY_USDC = " When you open the checkout, we read the country and US state your connection comes from to decide whether to offer USDC, and we keep the state with an order that was offered it, unless you pay by card. If you pay in USDC, we keep the network and the token you paid with. We note it if the billing address of a payment is in New York, which also decides whether we offer USDC on your next order. We read the address of the wallet that paid from the card processor to check it against sanctions lists and our own blocked addresses, and to show the person here who approves a refund where it goes. We do not keep that address with your ad.";
 /** The /privacy item, or "". */
 export function sellerAdsPrivacyItem(env = process.env) {
   if (!sellerAdTextsServed(env)) return "";

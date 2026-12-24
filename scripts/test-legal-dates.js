@@ -378,7 +378,7 @@ const DPA_PIN = { date: "2026-12-17", sha: "6e561285598ba951", subs: "6577577177
     {
       const { SELLER_AD_USDC_DATE, sellerAdsPrivacyItem: item } = await import("../src/seller-ads-copy.js");
       const USDC = { ...READ, SELLER_ADS_USDC: "on" }, sha = (t) => createHash("sha256").update(t).digest("hex").slice(0, 16);
-      const USDC_ROWS = [["2026-12-24", "f1f04854c77329d4", "10e1ce031ec5630a"]], last = USDC_ROWS.at(-1), now = [termsHash(USDC), sha(item(USDC))];
+      const USDC_ROWS = [["2026-12-24", "5dce1cdc6e60bea4", "f5ebc1ee688c1b19"]], last = USDC_ROWS.at(-1), now = [termsHash(USDC), sha(item(USDC))];
       ok(last[0] === SELLER_AD_USDC_DATE && last[1] === now[0] && last[2] === now[1] && now[0] !== termsHash(READ) && now[1] !== sha(item(READ)), `the texts on paying in USDC are pinned to ${SELLER_AD_USDC_DATE} (a text change needs a later date and a new row; now ${now.join(" ")})`);
       const priv = "<p>last updated 2026-12-01.</p>Sellers who advertise their own service", other = "<p>last updated 2026-12-01.</p>";
       const on = (h, env, today) => /last updated ([\d-]+)\./.exec(withSponsoredDate(h, { env, today }))[1];

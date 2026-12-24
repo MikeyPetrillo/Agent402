@@ -40,7 +40,7 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
     res.set("Cache-Control", "no-store").json({
       priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
       ...(sellerAdsReadFirst() ? { starts: { when: "once we have read the ad, normally within one business day of payment; its days count from then", refundedInFullIfNotReadWithinDays: SELLER_AD_REVIEW_MAX_DAYS, exception: SELLER_AD_SCREEN_WAIT } } : {}),
-      ...(sellerAdsUsdc() ? { usdc: { offeredFromHere: usdcRegionOf(saleLocationOf(req)) !== null, where: SELLER_AD_USDC_WHERE, refunds: SELLER_AD_USDC_REFUND_LINE } } : {}),
+      ...(sellerAdsUsdc() ? { usdc: { locationAllowed: usdcRegionOf(saleLocationOf(req)) !== null, where: SELLER_AD_USDC_WHERE, check: "payWith in the checkout's answer names what that checkout takes", refunds: SELLER_AD_USDC_REFUND_LINE } } : {}),
       order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", legalName: "registered business name", country: "US", email: "for the receipt", agree: true } },
       next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix.",
     });

@@ -49,7 +49,7 @@ function rig(set = {}, over = {}) {
   const stripe = {
     webhooks: { constructEvent: (raw) => JSON.parse(String(raw)) },
     checkout: { sessions: {
-      create: async (p) => { w.calls.push(["create", p]); if (w.noCrypto && p.allowed_payment_method_types.includes("crypto")) throw Object.assign(new Error("the payment method type is invalid"), { type: "StripeInvalidRequestError" }); if (w.createDown) throw new Error("no answer"); const n = w.sessions.size + 1, s = { id: `cs_test_${n}`, url: `https://pay.test/${n}`, mode: "payment", status: "open", metadata: p.metadata, allowed_payment_method_types: p.allowed_payment_method_types, payment_status: "unpaid", amount_total: PRICE, currency: "usd", payment_intent: null, customer_details: null }; w.sessions.set(s.id, s); return s; },
+      create: async (p) => { w.calls.push(["create", p]); if (w.noCrypto && p.allowed_payment_method_types.includes("crypto")) throw Object.assign(new Error("the payment method type is invalid"), { type: "StripeInvalidRequestError" }); if (w.createDown) throw new Error("no answer"); const n = w.sessions.size + 1, s = { id: `cs_test_${n}`, url: `https://pay.test/${n}`, mode: "payment", status: "open", metadata: p.metadata, allowed_payment_method_types: p.allowed_payment_method_types, payment_method_types: p.allowed_payment_method_types.filter((m) => m !== "crypto" || !w.inactive), payment_status: "unpaid", amount_total: PRICE, currency: "usd", payment_intent: null, customer_details: null }; w.sessions.set(s.id, s); return s; },
       retrieve: async (id) => { if (!w.sessions.has(id)) throw new Error("no such session"); return structuredClone(w.sessions.get(id)); },
       expire: async (id) => { w.calls.push(["expire", id]); const s = w.sessions.get(id); if (s.status !== "open" || w.expireFails) throw new Error("only an open session can be expired"); s.status = "expired"; return s; },
     } },
@@ -86,6 +86,10 @@ function rig(set = {}, over = {}) {
     w.charges.set(pi, { amount: charged, currency, amount_refunded: 0, payment_method_details: card ? { type: "card", card: {} } : { type: "crypto", crypto: { buyer_address: wallet, network: "base", token_currency: token } } });
     return pi;
   };
+  /** A refund made by hand in the processor's dashboard, and its later word. */
+  w.hand = (pi, cents = PRICE, status = "succeeded") => { const r = { id: `re_hand_${w.refunds.length + 1}`, payment_intent: pi, amount: cents, status, metadata: {} }; w.refunds.push(r); w.charges.get(pi).amount_refunded += cents; return r; };
+  w.fail = (r) => { r.status = "failed"; w.charges.get(r.payment_intent).amount_refunded -= r.amount; return w.hook("refund.failed", structuredClone(r)); };
+  w.refunded = (pi, cents = PRICE) => w.hook("charge.refunded", { payment_intent: pi, amount_refunded: cents, refunded: cents >= PRICE });
   // The webhook, as src/server.js wires it.
   const subs = createStripeSubscriptions({
     stripe, baseUrl: "https://agent402.test", storePath: join(TMP, `subs-${rigs}.json`),
@@ -303,7 +307,7 @@ for (const [what, how, why, cents, currency] of [
   const w = rig(), a = await w.paid(1); await w.ads.decline(a.id, { why: "other" }); w.refundStatus = "pending";
   ok((await w.ads.approveRefund(a.id, { live: true })).refunds[0].result === "pending" && (await w.get(a.id)).refunds[0].state === "pending", "sent and not finished: it reads pending");
   await w.ads.tick(); ok(w.sends() === 1, "and is only read again, never sent again");
-  w.charges.get(a.pi).amount_refunded = 0; w.refunds[0].status = "failed"; await w.hook("refund.failed", w.refunds[0]); await w.hook("refund.updated", w.refunds[0]); await w.ads.tick();
+  await w.fail(w.refunds[0]); await w.hook("refund.updated", w.refunds[0]); await w.ads.tick();
   ok((await w.get(a.id)).refunds[0].state === "approval" && w.sends() === 1 && w.ads.reviewWord() === "due" && w.notes.some((x) => x.kind === "owed"), "it failed: it is owed again, we are told, and nothing is sent without a new approval");
   w.refundStatus = "succeeded"; await w.ads.approveRefund(a.id, { live: true });
   ok(w.refunds.length === 2 && w.refunds[1].status === "succeeded" && (await w.get(a.id)).refunds[0].state === "done", "a new approval is a new refund");
@@ -315,14 +319,100 @@ for (const [what, how, why, cents, currency] of [
 // ---- Refunded by hand in the processor's dashboard ----
 {
   const w = rig(), a = await w.paid(1); await w.ads.decline(a.id, { why: "other" });
-  w.charges.get(a.pi).amount_refunded = PRICE; await w.hook("charge.refunded", { payment_intent: a.pi, amount_refunded: PRICE, refunded: true });
+  w.hand(a.pi); await w.refunded(a.pi);
   ok((await w.get(a.id)).refunds[0].state === "done" && (await w.get(a.id)).refunds[0].byHand === true && w.sends() === 0, "refunded by hand: no longer owed");
-  const x = rig(), b = await x.paid(1, { address: { country: "DE" } }); x.charges.get(b.pi).amount_refunded = PRICE;
+  const x = rig(), b = await x.paid(1, { address: { country: "DE" } }); x.hand(b.pi);
   ok((await x.ads.approveRefund(b.id, { live: true })).refunds[0].result === "already_refunded" && x.sends() === 0 && (await x.get(b.id)).refunds[0].state === "done", "its event never came: an approval reads the payment first, and sends nothing twice");
-  const y = rig(), c = await y.paid(1); await y.ads.decline(c.id, { why: "other" }); y.charges.get(c.pi).amount_refunded = 300; await y.hook("charge.refunded", { payment_intent: c.pi, amount_refunded: 300, refunded: false });
+  const y = rig(), c = await y.paid(1); await y.ads.decline(c.id, { why: "other" }); y.hand(c.pi, 300); await y.refunded(c.pi, 300);
   ok((await y.ads.approveRefund(c.id, { live: true })).refunds[0].result === "partly_refunded" && y.sends() === 0 && (await y.get(c.id)).refunds[0].state === "approval", "refunded in part by hand: it stays owed, and nothing is added to it");
-  const z = rig(), d = await z.paid(1); await z.hook("charge.refunded", { payment_intent: d.pi, amount_refunded: PRICE, refunded: true });
-  ok((await z.get(d.id)).reason === "refunded_in_full" && (await z.get(d.id)).refunds.length === 0, "a waiting ad refunded in full by hand does not start, and owes nothing");
+  const z = rig(), d = await z.paid(1); z.hand(d.pi); await z.refunded(d.pi);
+  ok((await z.get(d.id)).reason === "refunded_in_full" && (await z.get(d.id)).refunds[0]?.state === "done" && !("refundsOwed" in await z.ads.report()) && z.sends() === 0, "a waiting ad refunded in full by hand does not start, and owes nothing");
+}
+// ---- A refund is owed until the processor shows it succeeded, whatever order its events come in ----
+{
+  const owedOn = async (w, id) => { const g = await w.get(id), rep = await w.ads.report(); return { state: g.refunds[0]?.state, listed: rep.refundsOwed?.length || 0, word: w.ads.reviewWord() }; };
+  const isOwed = (s) => s.state === "approval" && s.listed === 1 && s.word === "due";
+  // Approved, failed, and the older event told last.
+  const w = rig(), a = await w.paid(1); await w.ads.decline(a.id, { why: "kind" }); w.refundStatus = "pending"; await w.ads.approveRefund(a.id, { live: true });
+  let s = await owedOn(w, a.id);
+  ok(s.state === "pending" && s.listed === 1 && (await w.ads.report()).refundsOwed[0].state === "sent, not finished" && (await w.ads.approveRefund(a.id, { live: true })).refunds[0].result === "pending" && w.sends() === 1, "approved and not finished: it stays on the operator's list, and another approval sends nothing");
+  await w.fail(w.refunds[0]); await w.refunded(a.pi);
+  ok(isOwed(await owedOn(w, a.id)), "failed, then the older charge.refunded told late: it is still owed, listed and due");
+  for (let i = 0; i < 10; i++) { w.t += DAY; await w.ads.tick(); }
+  ok(isOwed(await owedOn(w, a.id)) && w.sends() === 1, "ten days on it is still owed, and nothing was sent by itself");
+  w.refundStatus = "succeeded"; const again = await w.ads.approveRefund(a.id, { live: true });
+  await w.refunded(a.pi); await w.hook("refund.failed", structuredClone(w.refunds[0]));
+  ok(again.refunds[0].result === "sent" && w.refunds.filter((r) => r.status === "succeeded").length === 1 && (await owedOn(w, a.id)).state === "done" && (await owedOn(w, a.id)).listed === 0, "approved again: one refund succeeds, and the earlier one's failure told again changes nothing");
+
+  // By hand: pending, then failed, in each order of the two events.
+  for (const [what, first] of [["charge.refunded first", true], ["refund.failed first", false]]) {
+    const x = rig(), b = await x.paid(1); await x.ads.decline(b.id, { why: "kind" }); const r = x.hand(b.pi, PRICE, "pending");
+    if (first) { await x.refunded(b.pi); const p = await owedOn(x, b.id); ok(p.state === "pending" && p.listed === 1, "refunded by hand and not finished: still on the operator's list"); }
+    await x.fail(r); if (!first) await x.refunded(b.pi);
+    ok(isOwed(await owedOn(x, b.id)), `a dashboard refund that failed, ${what}: it is owed again`);
+    const y = await x.ads.approveRefund(b.id, { live: true });
+    ok(y.refunds[0].result === "sent" && x.sends() === 1 && (await owedOn(x, b.id)).state === "done", `${what}: and it can be approved, once`);
+  }
+  // By hand, called succeeded, then sent back; first seen by an approval.
+  const h = rig(), c = await h.paid(1); await h.ads.decline(c.id, { why: "kind" }); const hr = h.hand(c.pi);
+  ok((await h.ads.approveRefund(c.id, { live: true })).refunds[0].result === "already_refunded" && h.sends() === 0 && (await h.get(c.id)).refunds[0].handIds[0] === hr.id, "a dashboard refund an approval finds: nothing is sent, and its id is kept");
+  await h.fail(hr);
+  ok(isOwed(await owedOn(h, c.id)), "it is sent back later: owed again");
+  // By hand in two parts, one of which fails.
+  const t = rig(), d = await t.paid(1); await t.ads.decline(d.id, { why: "kind" }); t.hand(d.pi, 400); await t.refunded(d.pi, 400); const part = t.hand(d.pi, 600); await t.refunded(d.pi);
+  ok((await owedOn(t, d.id)).state === "done", "two parts by hand that make the whole: done");
+  await t.fail(part);
+  ok(isOwed(await owedOn(t, d.id)) && (await t.ads.approveRefund(d.id, { live: true })).refunds[0].result === "partly_refunded" && t.sends() === 0, "one part fails: owed again, and nothing is sent beside the part that stands");
+  // An ad that still waited when it was refunded by hand.
+  const v = rig(), e = await v.paid(1), er = v.hand(e.pi, PRICE, "pending"); await v.refunded(e.pi);
+  ok((await v.get(e.id)).status === "refused" && (await owedOn(v, e.id)).state === "pending", "a waiting ad refunded by hand does not start, and its refund is followed");
+  await v.fail(er); ok(isOwed(await owedOn(v, e.id)), "that refund fails: its price is owed");
+  const o = rig(), f = await o.paid(1), fr = o.hand(f.pi, PRICE, "pending"); await o.fail(fr); await o.refunded(f.pi);
+  ok((await o.get(f.id)).status === "waiting" && (await o.get(f.id)).refunds.length === 0, "one that had failed before its charge.refunded came: the ad waits on, as its payment stands");
+  const g = rig(), k = await g.paid(1); await g.ads.approve(k.id); const kr = g.hand(k.pi); await g.refunded(k.pi);
+  ok((await g.get(k.id)).status === "ended" && (await owedOn(g, k.id)).state === "done", "a running ad refunded by hand ends"); await g.fail(kr); ok(isOwed(await owedOn(g, k.id)), "and is owed again if that refund fails");
+  // The processor's list lags behind its own events.
+  const j = rig(), u = await j.paid(1); await j.ads.decline(u.id, { why: "kind" }); await j.ads.approveRefund(u.id, { live: true }); const jr = j.refunds[0];
+  jr.status = "pending"; await j.refunded(u.pi);
+  ok((await owedOn(j, u.id)).state === "done", "an older reading of a refund that has succeeded does not reopen it");
+  await j.hook("refund.failed", { ...structuredClone(jr), status: "failed" });
+  ok(isOwed(await owedOn(j, u.id)), "a failure told while the list still reads pending: owed again at once"); await j.ads.tick();
+  ok(isOwed(await owedOn(j, u.id)) && j.sends() === 1, "and the list's older reading does not undo it");
+  // The failure told before the processor's own answer to the send.
+  const q = rig(), l = await q.paid(1); await q.ads.decline(l.id, { why: "kind" }); const make = q.stripe.refunds.create;
+  q.stripe.refunds.create = async (p, op) => { const r = await make(p, op), answer = structuredClone(r); await q.fail(r); return answer; };
+  ok((await q.ads.approveRefund(l.id, { live: true })).refunds[0].result === "failed" && isOwed(await owedOn(q, l.id)), "its failure told before the send is answered: it stays owed");
+  // The list cannot be read: nothing is decided, and the event is asked for again.
+  const n = rig(), m = await n.paid(1); await n.ads.decline(m.id, { why: "kind" }); n.hand(m.pi); const list = n.stripe.refunds.list; n.stripe.refunds.list = async () => { throw new Error("no answer"); };
+  ok((await n.refunded(m.pi)).error === 503 && isOwed(await owedOn(n, m.id)) && (await n.ads.approveRefund(m.id, { live: true })).refunds[0].result === "unread" && n.sends() === 0, "while the payment's refunds cannot be read it stays owed, nothing is sent, and the event is sent again");
+  // The charge says more was refunded than its list shows.
+  n.stripe.refunds.list = async (p) => ({ data: (await list(p)).data.filter((r) => !r.id.startsWith("re_hand")) });
+  ok((await n.ads.approveRefund(m.id, { live: true })).refunds[0].result === "unread" && n.sends() === 0, "a charge that shows a refund its list does not yet: nothing is added to it");
+}
+// ---- A New York billing address on a payment we did not keep ----
+{
+  const w = rig(), a = await w.open(1); w.env.SELLER_ADS = "off"; w.pay(a.sid, { address: { country: "US", postal_code: "10001" } }); await w.event("completed", a.sid); w.env.SELLER_ADS = "on";
+  ok((await w.get(a.id)).reason === "not_sold" && (await w.get(a.id)).billedWithheld === "US-NY" && (await w.open(1)).c.usdc === false && (await w.open(2)).c.usdc === true, "a refused USDC payment billed in New York: that seller's next checkout is card only, another's is not");
+  const x = rig(), b = await x.open(1); x.pay(b.sid, { card: true, cents: PRICE - 100, address: { country: "US", postal_code: "10001" } }); await x.event("completed", b.sid);
+  ok((await x.get(b.id)).status === "refused" && (await x.open(1)).c.usdc === false, "and so after a refused card payment billed there");
+  const y = rig({ SELLER_ADS_USDC: "" }), c = await y.open(1); y.pay(c.sid, { card: true, cents: PRICE - 100, address: { country: "US", postal_code: "10001" } }); await y.event("completed", c.sid);
+  ok(!("billedWithheld" in await y.get(c.id)), "switch off: a card record is as it was");
+}
+// ---- The stablecoin method is not active: the processor opens the page without it, with no error ----
+{
+  const w = rig(); w.inactive = true; const a = await w.open(1), [first, second] = w.creates();
+  ok(a.c.usdc === false && w.creates().length === 2 && offers(first) === "card,crypto" && offers(second) === "card" && !/USDC/.test(JSON.stringify(second)) && w.sessions.get("cs_test_1").status === "expired" && a.c.url === "https://pay.test/2" && !(await w.get(a.id)).usdcFrom, "a checkout that came back without USDC is closed, and the one answered is the card's: neither its answer nor its page names USDC");
+  w.pay(a.sid, { card: true }); await w.event("completed", a.sid);
+  ok((await w.get(a.id)).status === "waiting" && w.sales.length === 1, "and its payment is taken");
+}
+// ---- Two approvals at once of money from a listed wallet: one event ----
+{
+  const w = rig(), a = await w.paid(1); await w.ads.decline(a.id, { why: "kind" }); w.screen = "listed"; const b = w.make();
+  const r = await Promise.all([w.ads.approveRefund(a.id, { live: true }), b.approveRefund(a.id, { live: true })]);
+  ok(w.events.length === 1 && w.events[0].kind === "blocked-refund" && r.every((x) => x.refunds[0].result === "held") && w.sends() === 0, "two refund approvals on two servers: held, one event, nothing sent");
+  const x = rig(), c = await x.paid(1); x.screen = "listed"; const y = x.make();
+  await Promise.all([thrown(() => x.ads.approve(c.id)), thrown(() => y.approve(c.id))]);
+  ok(x.events.length === 1 && x.events[0].kind === "seller-ad-match" && (await x.get(c.id)).status === "waiting", "two approvals of the ad itself: one event, and it does not start");
 }
 // ---- The paying wallet and the sanctions lists ----
 {
@@ -354,8 +444,8 @@ for (const [what, how, why, cents, currency] of [
   const nc = { "x-test-cdn": "1", "cf-ipcountry": "US", "cf-region-code": "NC" }, ny = { ...nc, "cf-region-code": "NY" }, op = { "x-operator": "yes" };
   try {
     const offer = (await call("GET", "/api/seller-ads", null, nc)).j;
-    ok(offer.paidBy === "card, or USDC where the checkout offers it" && offer.usdc.offeredFromHere === true && offer.usdc.where === C.SELLER_AD_USDC_WHERE && offer.usdc.refunds === C.SELLER_AD_USDC_REFUND_LINE, "the offer names USDC, where it is offered and how it is refunded");
-    ok((await call("GET", "/api/seller-ads", null, ny)).j.usdc.offeredFromHere === false && (await call("GET", "/api/seller-ads", null, { ...nc, "x-test-cdn": "0" })).j.usdc.offeredFromHere === false, "and says it is not offered from New York, or where the location is not proven");
+    ok(offer.paidBy === "card, or USDC where the checkout offers it" && offer.usdc.locationAllowed === true && /payWith/.test(offer.usdc.check) && offer.usdc.where === C.SELLER_AD_USDC_WHERE && offer.usdc.refunds === C.SELLER_AD_USDC_REFUND_LINE, "the offer names USDC, where it is offered and how it is refunded");
+    ok((await call("GET", "/api/seller-ads", null, ny)).j.usdc.locationAllowed === false && (await call("GET", "/api/seller-ads", null, { ...nc, "x-test-cdn": "0" })).j.usdc.locationAllowed === false, "and says it is not offered from New York, or where the location is not proven");
     const mk = async (n, headers) => { const o = (await call("POST", "/api/seller-ads", order(n), { "x-test-ip": `192.0.2.${n}` })).j; w.dns.add(`${o.proof.host} ${o.proof.record}`); return { ...o, c: (await call("POST", "/api/seller-ads/checkout", { key: o.key }, { ...headers, "x-test-ip": `192.0.2.${n}` })).j }; };
     const a = await mk(1, nc), sid = w.last(), b = await mk(2, ny), forged = await mk(3, { ...nc, "x-test-cdn": "0" });
     ok(a.c.payWith.join() === "card,usdc" && b.c.payWith.join() === "card" && forged.c.payWith.join() === "card" && w.creates().map(offers).join(" ") === "card,crypto card card", "the checkout route decides from the CDN's own headers: offered from North Carolina, not from New York, and not on headers a client chose");
