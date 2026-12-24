@@ -174,7 +174,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <div class="tm-wrap ml-col">
 <section>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-19.</p>
+<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-24.</p>
 <!--lg-top-->
 </section>
 
@@ -256,8 +256,8 @@ reading the discovery documents those services publish for that purpose (<code>/
 <code>/openapi.json</code>, <code>/llms.txt</code>) and the HTTP 402 challenge a paid route returns to an
 unpaid request, which may carry example parameters those documents give. We do not authenticate, submit forms, or read anything behind a paywall. Our crawler
 identifies itself by name and honors <code>robots.txt</code>. See <a href="/crawler">/crawler</a> for the
-User-Agent, the cadence, and how to have a service removed (by email or by disallowing the User-Agent,
-with no reason required either way).</p>
+User-Agent, the cadence, and how to have a service removed (by email, with no reason required). A
+<code>robots.txt</code> rule limits later reads but does not remove a listing.</p>
 <p>What the index reports about a service is what that service advertises about itself, plus our own
 observations of it: whether our probe reached it, and what its own 402 challenges named. Settlement
 figures are counts read from public blockchains. <b>The index publishes counts of payments received per
