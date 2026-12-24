@@ -19,6 +19,7 @@
 // worse failure.
 import { loadRedis } from "./lazy-redis.js";
 import { withLoopDeadline } from "./loop-deadline.js";
+import { retireRedisClient, closeRedisClient } from "./bounded-redis.js";
 
 // Mirror src/db-ssl.js for Redis: a plaintext redis:// URL is only acceptable
 // on Railway's private mesh; a public host must use rediss:// or the password,
@@ -97,18 +98,18 @@ async function getClient() {
   if (client && client.isReady) return client;
   if (connecting) return withDeadline(connecting, CONNECT_WAIT_MS);
   connecting = (async () => {
-    // Retire a stale client before replacing it. `isReady` false with a live
-    // socket underneath meant the old one was dropped on the floor, and each
-    // cooldown retry leaked another. quit() is best-effort: a client that
-    // cannot connect also cannot close cleanly, and that must not throw here.
+    // Retire a stale client before replacing it, so no cooldown retry leaves
+    // a socket behind. Ended at once and never awaited: a client that lost its
+    // server cannot close cleanly, and the new connect does not wait for it.
     if (client) {
       const stale = client;
       client = null;
-      try { await stale.quit(); } catch { try { stale.destroy?.(); } catch { /* already gone */ } }
+      retireRedisClient(stale);
     }
+    let c = null;
     try {
       const { createClient } = await loadRedis();
-      const c = createClient({
+      c = createClient({
         url: REDIS_URL,
         socket: {
           // Railway private hostnames (*.railway.internal) resolve AAAA-only.
@@ -133,6 +134,7 @@ async function getClient() {
       state.connected = true;
       return c;
     } catch (e) {
+      retireRedisClient(c);
       state.connected = false;
       state.lastError = e.message;
       console.error(`[shared-limit] connect failed (FAILING CLOSED — trials refused, retrying in ${RETRY_COOLDOWN_MS / 1000}s):`, e.message);
@@ -201,8 +203,7 @@ export async function closeSharedRedis() {
   if (connecting) { try { await connecting; } catch { /* closed below */ } }
   const c = client;
   client = null;
-  if (!c) return;
-  try { await c.quit(); } catch { try { c.destroy?.(); } catch { /* already gone */ } }
+  await closeRedisClient(c);
 }
 
 export function connectionState() { return { ...state, configured: Boolean(REDIS_URL) }; }

@@ -9,8 +9,9 @@
 //     If absent, every function below is a no-op: callers get null on read and
 //     a silent skip on write. The server runs identically without Redis.
 //   - Connection is lazy + memoized: first call connects, every subsequent call
-//     reuses the same client. A connect failure flips `unavailable = true` so
-//     we don't retry on every request and tank latency.
+//     reuses the same client. A failed connect is not tried again for
+//     RETRY_COOLDOWN_MS, so an outage does not cost every request a connect,
+//     and the cache comes back on its own once Redis does.
 //   - Per-route policy lives in CACHEABLE_ROUTES below: { ttl, keyFields }.
 //     Adding a new cacheable route is a single line — no touching kit files.
 //   - We only cache GET requests with a 200, non-error, non-binary JSON body.
@@ -21,6 +22,7 @@
 import { createHash } from "node:crypto";
 import { loadRedis } from "./lazy-redis.js";
 import { withLoopDeadline } from "./loop-deadline.js";
+import { retireRedisClient } from "./bounded-redis.js";
 import { READ_TIME_FIELD, CACHED_FIELD, readTimeMs } from "./read-time.js";
 
 // Mirror src/db-ssl.js for Redis: a plaintext redis:// URL is only acceptable
@@ -37,16 +39,27 @@ const REDIS_URL = process.env.REDIS_URL || "";
 assertRedisTransport(REDIS_URL);
 let client = null;
 let connecting = null;
-let unavailable = false;
+// Set by a failed connect and lifted after the cooldown (as src/shared-limit.js
+// does): an outage longer than the client's own reconnects must not turn the
+// cache off for the life of the process.
+const RETRY_COOLDOWN_MS = 30_000;
+let unavailableUntil = 0;
+const unavailable = () => Date.now() < unavailableUntil;
 
 async function getClient() {
-  if (!REDIS_URL || unavailable) return null;
+  if (!REDIS_URL || unavailable()) return null;
   if (client && client.isReady) return client;
   if (connecting) return connecting;
   connecting = (async () => {
+    // The client being replaced is ended first, never awaited: left alone it
+    // would reconnect beside its replacement and hold a second connection.
+    const stale = client;
+    client = null;
+    retireRedisClient(stale);
+    let c = null;
     try {
       const { createClient } = await loadRedis();
-      const c = createClient({
+      c = createClient({
         url: REDIS_URL,
         socket: {
           connectTimeout: 5_000,
@@ -61,8 +74,9 @@ async function getClient() {
       client = c;
       return c;
     } catch (e) {
-      console.error("[cache] connect failed:", e.message);
-      unavailable = true;
+      retireRedisClient(c);
+      console.error(`[cache] connect failed (serving uncached, retrying in ${RETRY_COOLDOWN_MS / 1000}s):`, e.message);
+      unavailableUntil = Date.now() + RETRY_COOLDOWN_MS;
       return null;
     } finally {
       connecting = null;
@@ -72,7 +86,7 @@ async function getClient() {
 }
 
 export function cacheEnabled() {
-  return !!REDIS_URL && !unavailable;
+  return !!REDIS_URL && !unavailable();
 }
 
 // Per-route cache policy.
@@ -211,10 +225,13 @@ export function cacheTtlFor(policy, body, now = Date.now()) {
 // strictly an optimization — falling back to a fresh upstream call is always
 // preferable to making the agent wait on a degraded cache.
 const CACHE_READ_TIMEOUT_MS = 300;
+// How long a read waits for a connect in progress (src/shared-limit.js has the
+// same wait): past it the read is a miss and the connect keeps running.
+const CONNECT_WAIT_MS = 1_000;
 export async function cacheGet(key) {
-  if (!REDIS_URL || unavailable) return null;
+  if (!REDIS_URL || unavailable()) return null;
   try {
-    const c = await getClient();
+    const c = await withLoopDeadline(getClient(), CONNECT_WAIT_MS, null);
     if (!c) return null;
     // Loop time (src/loop-deadline.js): a hit that landed while the loop was
     // held is read, not dropped for a fresh upstream call.
@@ -253,7 +270,7 @@ export function cacheCounters() {
 }
 
 export async function cacheSet(key, value, ttlSec) {
-  if (!REDIS_URL || unavailable) return;
+  if (!REDIS_URL || unavailable()) return;
   try {
     const c = await getClient();
     if (!c) return;
