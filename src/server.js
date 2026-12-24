@@ -625,6 +625,7 @@ import { createRailValidityGuard, PAYMENT_EXPIRES_BEFORE_RUN } from "./rail-vali
 import { noteSvmPayment } from "./svm-blockhash-life.js";
 import { assertEvmValidityCovers, evmRunSecondsFor, runTimeNote, paymentSettleableUntil } from "./evm-validity.js";
 import { createCutRuns, CUT_RUN_WINDOW_MS } from "./tempo-cut-runs.js";
+import { createShortLifeRuns, LONG_LIFE_MS } from "./short-life-runs.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
 import { providerRegionsMiddleware, providerRegionGate, modelRefusal, outsideProviderRegions, answerBlockedHere, KEPT_ANSWER_REFUSAL } from "./provider-regions.js";
@@ -14517,26 +14518,20 @@ function cutRunBuyerOf(req, def) {
 }
 // Runs still going on a payment that may end before its run does, by
 // wallet: started together, none has been counted yet, so each is held to what
-// the ones before it put at risk, by price. This process's own. An EVM client
-// signs for five minutes; a Solana payment, and an Algorand one on its default
-// window, live for less than a run may take.
-// A payment signed for this long outlives a run, and is served whatever its
-// wallet's cut runs (a stock client signs for five minutes).
-const CUT_RUN_LONG_LIFE_MS = 240_000;
-const shortLifeRuns = new Map(); // wallet -> micro-dollars in flight
+// the ones before it put at risk, by price, in one count for every process
+// (src/short-life-runs.js). An EVM client signs for five minutes; a Solana
+// payment, and an Algorand one on its default window, live for less than a run
+// may take. A payment signed for LONG_LIFE_MS outlives a run, and is served
+// whatever its wallet's cut runs.
+const shortLifeRuns = createShortLifeRuns();
+/** What the wallet's other runs in flight put at risk, read when asked: `own`
+ *  on this process, `all` on every one (which may take a read). A run whose
+ *  own payment is short-lived is counted from here to its response's end. */
 function shortLifeAtRisk(req, res, { key, price }) {
-  const before = shortLifeRuns.get(key) || 0;
-  if ((paymentSettleableUntil(req) ?? Infinity) - Date.now() >= CUT_RUN_LONG_LIFE_MS) return before;
-  let held = true;
-  const release = () => {
-    if (!held) return;
-    held = false;
-    const left = (shortLifeRuns.get(key) || 0) - price;
-    if (left > 0) shortLifeRuns.set(key, left); else shortLifeRuns.delete(key);
-  };
-  shortLifeRuns.set(key, before + price);
-  if (!onResponseEnd(req, res, release)) release();
-  return before;
+  if ((paymentSettleableUntil(req) ?? Infinity) - Date.now() >= LONG_LIFE_MS) return { own: () => shortLifeRuns.ownInFlight(key), all: () => shortLifeRuns.inFlight(key) };
+  const run = shortLifeRuns.hold(key, price);
+  if (!onResponseEnd(req, res, run.release)) run.release();
+  return { own: () => run.own, all: () => run.before };
 }
 /** Note how a paid run ended: cut by its payment's life, paid after its work,
  *  or failed after it was paid for. */
@@ -14584,8 +14579,8 @@ async function settleFirstPlanFor(req, res, def) {
     // and only while it is itself signed for less than a run may take. A wallet
     // that has paid here is not charged first for its runs still going alone:
     // while a model fails, that would charge it for run after run it never gets.
-    const canWait = kind !== "exact" && (paymentSettleableUntil(req) ?? Infinity) - Date.now() >= CUT_RUN_LONG_LIFE_MS;
-    if (!due && !canWait && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, kind === "exact" ? atRisk : 0, { alone: !hasPaidRecord(cut.payer) })) due = { reason: "cut-runs" }; } catch { due = null; } }
+    const canWait = kind !== "exact" && (paymentSettleableUntil(req) ?? Infinity) - Date.now() >= LONG_LIFE_MS;
+    if (!due && !canWait && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, kind === "exact" ? atRisk.all() : 0, { alone: !hasPaidRecord(cut.payer), own: kind === "exact" ? atRisk.own() : 0 })) due = { reason: "cut-runs" }; } catch { due = null; } }
   }
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;

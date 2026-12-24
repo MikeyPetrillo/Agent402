@@ -719,7 +719,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   account's failures change another's. A payment taken before its run is
   on the late-watch record until the run ends (`recordTaken`), so a killed process's is booked by the sweep. A never-settled Tempo wallet
   settles first in the budget mode like an x402 one, and a cut run's cost is on that meter. Nobody is refused or
-  made to wait for cut runs. `GATEWAY_SETTLE_FIRST=off` turns this off too. A
+  made to wait for cut runs. An x402 wallet's runs still going on payments that may end before the run
+  are one count for every process (`src/short-life-runs.js`, a shared-limits window; a store that does not
+  answer leaves the process's own; `scripts/test-short-life-runs-redis.js`). `GATEWAY_SETTLE_FIRST=off` turns this off too. A
   pull that reaches the broadcast and fails (funds moved, nonce spent, expired) is the breaker's, as a buyer
   verdict (`scripts/test-challenge-life.js`).
 - **Answer headers:** a header a handler sets for its answer goes through `setAnswerHeader`

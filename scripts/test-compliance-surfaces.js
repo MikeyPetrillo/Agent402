@@ -220,6 +220,11 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
   ok(/may be blocked permanently/.test(termsText) && !/report as required by law/.test(termsText), "terms: no permanent-block or reporting promise the code does not keep");
   ok(/Export Administration Regulations/.test(termsText) && /comprehensive U\.S\. sanctions/.test(termsText), "terms: export controls and sanctioned regions");
   ok(/keep the attribution and license notice with it/.test(termsText), "terms: open data licenses travel with the data");
+  // /terms and /crawler say one thing of a listing's removal: an email from the listed domain or a note on the origin, never a robots.txt rule.
+  const { crawlerPage } = await import("../src/crawler-page.js");
+  const crawlerText = stripTags(crawlerPage("https://agent402.tools", { unpaidQuoteBudget: 0 })).replace(/\s+/g, " ");
+  ok(/removed, which takes an email from an address at the listed domain or, if no address there can write to us, a note we name in our reply, served on the origin; we need no reason/.test(termsText.replace(/\s+/g, " ")) && /from an address at the listed domain and we will remove the origin from the index and stop crawling it; we need no reason/.test(crawlerText) && /only with such an email or, when no address at the domain can write to us, a note we name in our reply, served on the origin/.test(crawlerText), "terms and /crawler agree: who may ask for a removal, and that no reason is needed");
+  ok(/rule limits later reads but does not remove a listing/.test(termsText.replace(/\s+/g, " ")) && !/disallowing the User-Agent/.test(termsText) && /robots\.txt rule limits later reads but does not remove a listing/.test(crawlerText), "terms and /crawler agree: a robots.txt rule does not remove a listing");
   ok(/right of withdrawal/.test(termsText) && /id="withdrawal"/.test(terms) && /id="refunds"/.test(terms) && /id="disputes"/.test(terms) && /id="courts"/.test(terms) && /href="\/accessibility"/.test(terms), "terms: the withdrawal clause and the anchors checkout links to; the accessibility statement is linked");
 }
 // No notice or email promise on a legal page (owner rule): a sentence on
@@ -233,7 +238,7 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
   const ALLOWED = [
     [/keep the attribution and license notice with it/, "a data license's own notice, the reader's duty"],
     [/with or without notice/, "disclaims notice"],
-    [/how to have a service removed \(by email or by disallowing the User-Agent, with no reason required either way\)\./, "the site owner writes to us"],
+    [/how to have a service removed, which takes an email from an address at the listed domain or, if no address there can write to us, a note we name in our reply, served on the origin; we need no reason/, "the site owner writes to us"],
     [/a notice may concern that content too/, "a copyright notice someone sends us"],
     [/send a notice to our designated agent/, "the DMCA notice a complainant sends (17 U.S.C. 512(c)(3))"],
     [/take reasonable steps to notify the person who provided it, where we can identify them/, "the DMCA duty to notify the provider (17 U.S.C. 512(g)(2)(A))"],
