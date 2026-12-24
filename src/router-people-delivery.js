@@ -989,12 +989,14 @@ function codeValue(x, keyed = false) {
   return keyed ? figures > 0 || (other && x.indexOf(" ") < 0 && x === x.toUpperCase()) : figures > 1;
 }
 // Whether a value holds a job word of its own, its codes set aside. `core`: its letters core; `value`: the
-// whole of it, the figures at its ends too; `key`: the key or heading it stands under.
+// whole of it, the figures at its ends too; `key`: the key or heading it stands under. Under a job's own key
+// (role, job_title; a bare "title" may be a product's) a value holding a job word is a job, figures or not.
 function jobWord(core, value, key = null) {
   if (!JOB_VALUE_RE.test(core)) return false;
   const v = normValue(value).trim();
   if (key != null && key.length <= KEY_MEMO_LEN && CODE_KEY_RE.test(joinedKey(key)) && codeValue(v, true)) return false;
-  return !/[0-9]/.test(v) || JOB_VALUE_RE.test(v.split(" ").filter((w) => !codeValue(w)).join(" "));
+  if (!/[0-9]/.test(v) || (key != null && key.length <= KEY_MEMO_LEN && !/^title$/i.test(keyCore(key)) && roleKey(ROLE_JOB_KEY_RE, key) && !thingTitle(key))) return true;
+  return JOB_VALUE_RE.test(v.split(" ").filter((w) => !codeValue(w)).join(" "));
 }
 // A record's job value: a job word in a value of at most 80 characters once
 // padding is dropped (a page or product title longer than that is not a job).
@@ -1357,13 +1359,9 @@ function headings(row, budget) {
 }
 
 // A job advert names a job and an employer, and no person: "Bright Harbor" under its company key is no more a
-// person than "Salt Lake City" under its location. A record is read as an advert only on its own evidence: a job
-// title, with a posting's type or key (JobPosting, hiringOrganization, a list of vacancies), or two of: a way to
-// apply, the day it was posted, the day it closes, a posting's number, its pay or terms, its description, a list of
-// jobs. Then the names under its employer, place and posting keys are not read as a person beside a job. Every
-// other name in it (a recruiter, a contact, a plain "name") is read as in any record, and so is an address that
-// carries the employer's name. The key alone settles nothing: a person's name under a company key, with a job and a
-// phone and no advert around it, is a lead record.
+// person than "Salt Lake City" under its location. A record or a table's row is an advert on its own evidence only
+// (advertOf), and then only the names under its employer, place and posting keys are set apart. Every other name in
+// it is read as in any record, and so is an address that carries the employer's name.
 const AD_ORG_RE = /^(?:hiring)?(?:company|employer|organi[sz]ation|org|firm)(?:name)?$/;
 const AD_PLACE_RE = /^(?:job|work)?(?:locations?|city|town|state|region|country|address|addresslocality|addressregion|addresscountry|streetaddress|locationname)$/;
 const AD_FIELD_RE = /^(?:(?:job|position)?title|position|role|department|category|industry|(?:employment|job|contract)type|schedule|seniority|senioritylevel|experience|experiencelevel)$/;
@@ -1381,13 +1379,15 @@ const AD_LIST_RE = /^(?:vacanc(?:y|ies)|job(?:postings?|listings?|ads?|adverts?|
 const AD_KEYS_READ = 64;
 const typeOf = (v) => (Array.isArray(v) ? v[0] : v);
 // What a key is in an advert, as one number. AD_KIND: 1 an employer's key, 2 a place's, 3 a posting's own field, 4 a
-// bare name's, 0 any other. Then a job title's key, a posting's own key, a list of vacancies, a list of jobs, and
-// one bit for each of AD_KEYS from AD_MARKS on.
-const AD_KIND = 7, AD_TITLE = 8, AD_POSTING = 16, AD_LIST = 32, AD_JOBS = 64, AD_MARKS = 128;
+// bare name's, 0 any other. Then a job title's key, a posting's own key, a list of vacancies, a list of jobs,
+// one bit for each of AD_KEYS from AD_MARKS on, and an employer's key again, for the keys of a record together.
+const AD_KIND = 7, AD_TITLE = 8, AD_POSTING = 16, AD_LIST = 32, AD_JOBS = 64, AD_MARKS = 128, AD_ORG = AD_MARKS << AD_KEYS.length;
+const AD_ALL = AD_ORG - AD_MARKS, AD_DATED = AD_MARKS * 7; // every one of AD_KEYS; the first three: a way to apply, the day posted, the day it closes
 function advertBits(k) {
   if (k.length > KEY_MEMO_LEN) return 0;
   const x = joinedKey(k);
   let bits = AD_ORG_RE.test(x) ? 1 : AD_PLACE_RE.test(x) ? 2 : AD_FIELD_RE.test(x) ? 3 : AD_ORG_NAME_RE.test(x) ? 4 : 0;
+  if (bits === 1) bits |= AD_ORG;
   if (AD_TITLE_RE.test(x)) bits |= AD_TITLE;
   if (AD_POSTING_RE.test(x)) bits |= AD_POSTING;
   if (AD_LIST_RE.test(x)) bits |= AD_LIST; else if (AD_JOBS_RE.test(x)) bits |= AD_JOBS;
@@ -1408,13 +1408,25 @@ function advertKey(memo, k) {
 function advertOf(bits, list = 0) {
   if ((bits & AD_TITLE) === 0) return false;
   if ((bits & AD_POSTING) !== 0 || (list & AD_LIST) !== 0) return true;
+  if ((bits & AD_DATED) === 0) return false;
   let marks = (list & AD_JOBS) !== 0 ? 1 : 0;
-  for (let m = bits >> 7; m !== 0; m &= m - 1) marks++;
+  for (let m = bits & AD_ALL; m !== 0; m &= m - 1) marks++;
   return marks > 1;
 }
-// `c`: a container of the walk, { key, v, up, ad, job }: the key it stands under, the record itself (null for an array),
-// the container around it, and whether it is an advert and holds a
-// job title's key, both read once.
+/** Whether an advert's `bits` name its employer: a name under its title, role or category is then a post's. */
+const advertOrg = (bits) => (bits & (AD_ORG | AD_POSTING)) !== 0;
+// Whether a field says anything: not empty, false, zero, or a word for nothing.
+const BLANK_RE = /^(?:n\/?a|none|null|nil|unknown|undefined|not (?:available|specified|provided)|tb[acd]|false|0+(?:\.0+)?|[-\u2013\u2014_.?\s]*)$/i;
+function filled(x, deep = 2) {
+  if (x == null) return false;
+  if (typeof x === "string") return x.length > 40 || !BLANK_RE.test(x.trim());
+  if (typeof x !== "object") return Boolean(x);
+  let n = 0;
+  if (deep > 0) for (const k in x) { if (filled(x[k], deep - 1)) return true; if (++n >= 8) break; }
+  return false;
+}
+// `c`: a container of the walk, { key, v, up, ad, job, org }: the key it stands under, the record itself (null for an
+// array), the container around it, and whether it is an advert, holds a job title's key and names an employer, read once.
 function advert(c, budget, memo) { return advertRead(c, budget, memo) && c.ad; }
 function advertRead(c, budget, memo) {
   if (c.v === null) return false;
@@ -1422,10 +1434,11 @@ function advertRead(c, budget, memo) {
     const keys = Object.keys(c.v), n = Math.min(keys.length, AD_KEYS_READ);
     budget.spend(n * NODE_UNITS + keys.length);
     let bits = 0;
-    for (let i = 0; i < n; i++) { const x = c.v[keys[i]]; if (x != null && x !== "") bits |= advertKey(memo, keys[i]); }
+    for (let i = 0; i < n; i++) { if (filled(c.v[keys[i]])) bits |= advertKey(memo, keys[i]); }
     if ((bits & AD_TITLE) !== 0 && typeOf(c.v["@type"]) === "JobPosting") bits |= AD_POSTING;
     c.ad = advertOf(bits, c.key == null ? 0 : advertKey(memo, c.key));
     c.job = (bits & AD_TITLE) !== 0;
+    c.org = advertOrg(bits);
   }
   return true;
 }
@@ -1435,7 +1448,7 @@ function advertField(key, c, budget, memo) {
   for (let i = 0; i < 4 && c !== null && key != null; i++) {
     budget.spend(NODE_UNITS);
     const kind = advertKey(memo, key) & AD_KIND;
-    if (kind === 3) return i === 0 && advert(c, budget, memo) ? 3 : 0;
+    if (kind === 3) return i === 0 && advert(c, budget, memo) && c.org ? 3 : 0;
     // A bare name is the employer's only inside the employer's own record, one that gives it no job.
     if (kind === 0 || (kind === 4 && (i > 0 || c.key == null || (advertKey(memo, c.key) & AD_KIND) !== 1 || !advertRead(c, budget, memo) || c.job))) return 0;
     if (kind !== 4 && advert(c, budget, memo)) return kind;
@@ -1447,9 +1460,19 @@ function advertField(key, c, budget, memo) {
 function tableColumns(row, budget) {
   if (row.length < 2 || row.length > HEADINGS_MAX || row.includes(SENTENCE)) return null;
   budget.spend(row.length * ATOM_UNITS);
-  const names = row.map((x) => (x.length <= KEY_MEMO_LEN ? unquoted(x) : ""));
-  const ad = advertOf(names.reduce((bits, k) => bits | advertBits(k), 0));
-  return ad || names.some((k) => CODE_KEY_RE.test(joinedKey(k))) ? { names, ad } : null;
+  const names = row.map((x) => (x.length <= KEY_MEMO_LEN ? unquoted(x) : "")), bits = names.map(advertBits);
+  const adverts = advertOf(bits.reduce((a, b) => a | b, 0));
+  return adverts || names.some((k) => CODE_KEY_RE.test(joinedKey(k))) ? { names, bits, adverts, ad: false, org: false } : null;
+}
+/** Whether a row (`cells` from `from` to `to`) of a table with an advert's columns is one, on what it fills in. */
+function advertRow(columns, cells, from, to, budget) {
+  columns.ad = columns.org = false;
+  if (!columns.adverts || to - from !== columns.names.length) return;
+  budget.spend((to - from) * NODE_UNITS);
+  let bits = 0;
+  for (let i = from; i < to; i++) if (columns.bits[i - from] !== 0 && typeof cells[i] === "string" && filled(unquoted(cells[i]))) bits |= columns.bits[i - from];
+  columns.ad = advertOf(bits);
+  columns.org = advertOrg(bits);
 }
 
 /** The headings among the first rows of a table given as arrays, or null. */
@@ -1563,7 +1586,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
   let within = null, columns = null, column = null, wholeField = true, fieldKind = -1;
   // Whether the value being read is an advert's employer, place or posting field (read once a value).
   const ofAdvert = () => {
-    if (columns !== null) { const kind = columns.ad && column !== null ? advertKey(memo ??= keyMemo(), column) & AD_KIND : 0; return kind > 0 && kind < 4; }
+    if (columns !== null) { const kind = columns.ad && column !== null ? advertKey(memo ??= keyMemo(), column) & AD_KIND : 0; return kind === 3 ? columns.org : kind === 1 || kind === 2; }
     if (fieldKind < 0) fieldKind = advertField(keyOf, within, budget, memo ??= keyMemo());
     return fieldKind === 2 || (fieldKind > 0 && wholeField);
   };
@@ -1644,7 +1667,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
       const bareName = colKey == null ? s : unquoted(s);
       if (uncasedNameValue(bareName) && namesPerson(memo ??= keyMemo(), nameKey)) { setName({ at, group, src, words: normValue(bareName).split(/[ \u3000\u30fb\u00b7]/), sent: sentOf(), uncased: true }); check(); return strong(); }
     }
-    if (core.length <= 80 && (jobWord(core, column === null ? s : unquoted(s), column ?? keyOf) || (JOB_SCRIPT_RE.test(core) && UNCASED_JOB_RE.test(core)))) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
+    if (core.length <= 80 && (jobWord(core, column === null ? s : unquoted(s), column ?? colKey ?? keyOf) || (JOB_SCRIPT_RE.test(core) && UNCASED_JOB_RE.test(core)))) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey || colKey != null) {
       const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
       const held = contact;
@@ -1701,6 +1724,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
           from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
           src = lineSrc(to);
           line++;
+          if (columns !== null) advertRow(columns, cells, from, to, budget);
           if (table && !heads && line < HEADING_ROWS && (heads = headings(cells.slice(from, to), budget))) headLine = line;
           continue;
         }
@@ -1743,7 +1767,7 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
     if (key != null && keyAtom(key)) return out;
     if (!v || typeof v !== "object") { if (scalar(v, biz, tel)) return out; continue; }
     // A record in a list stands under the list's own key.
-    const here = key === null && inside !== null && inside.v === null ? { key: inside.key, v: Array.isArray(v) ? null : v, up: inside.up, ad: null, job: false } : { key, v: Array.isArray(v) ? null : v, up: inside, ad: null, job: false };
+    const here = key === null && inside !== null && inside.v === null ? { key: inside.key, v: Array.isArray(v) ? null : v, up: inside.up, ad: null, job: false, org: false } : { key, v: Array.isArray(v) ? null : v, up: inside, ad: null, job: false, org: false };
     if (Array.isArray(v)) {
       if (v.length > ROLE_RECORD_NODES_MAX && onOverflow) onOverflow();
       const own = ++groups;
