@@ -34,11 +34,11 @@ export const sessionOffersUsdc = (s) => s?.metadata?.pay_with === "card_usdc" ||
 /**
  * A payment as the processor holds it now: its amount, what was refunded, and
  * `coin` (wallet, network, token, the wallet's screen) when it was made in a
- * stablecoin, null for a card. Throws while it cannot be read.
+ * stablecoin, null for a card; `disputed`: whether it was ever disputed. Throws while it cannot be read.
  */
 export async function readPayment(stripe, pi, coinOf) {
   if (!pi) throw new Error("the session named no payment");
   const c = (await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] }))?.latest_charge;
   if (!c || typeof c !== "object" || typeof c.payment_method_details?.type !== "string") throw new Error("the payment shows no completed charge yet");
-  return { coin: coinOf(c.payment_method_details), cents: Math.max(0, Number(c.amount) || 0), currency: String(c.currency || "").toLowerCase(), refunded: Math.max(0, Number(c.amount_refunded) || 0) };
+  return { coin: coinOf(c.payment_method_details), cents: Math.max(0, Number(c.amount) || 0), currency: String(c.currency || "").toLowerCase(), refunded: Math.max(0, Number(c.amount_refunded) || 0), disputed: c.disputed === true };
 }

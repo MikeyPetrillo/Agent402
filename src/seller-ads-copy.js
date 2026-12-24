@@ -256,7 +256,8 @@ const ASK_WHY = {
   lost: () => "A dispute on this payment closed, and what the bank returned could not be read.",
   refund: (r) => `You recorded that ${usd2(r.ask.said || 0)} went back in all, and the payment has shown another refund since. It can be part of what you recorded or come on top of it.`,
   failed: (r) => `You recorded that ${usd2(r.ask.said || 0)} went back in all, and a refund on this payment has failed since.`,
-  dispute: (r) => `You recorded that ${usd2(r.ask.said || 0)} went back in all, and a dispute was decided since in a way that does not fit it.`,
+  unheard: () => "The card processor says that this payment was disputed, and no word of that dispute has reached us, so it is not known what the bank returned. If the dispute is still open, wait until the bank has decided.",
+  dispute: (r) => `You recorded that ${usd2(r.ask.said || 0)} went back in all, and word of a dispute has come since that the record may or may not have counted.`,
 };
 export const bankUnreadSaid = (r) => `${(ASK_WHY[r.ask?.why] || ASK_WHY.lost)(r)} Nothing can be approved until you read the payment in the card processor's dashboard and record the total that went back.`;
 /** The request that records it, as the mail gives it: it shows the result and records nothing as printed. */
@@ -298,14 +299,15 @@ function codeMail({ ad, row: r, was, result, error, click }) {
   return { to: HELP, subject: result === "unconfirmed" ? "Ad refund: no answer yet" : "Ad refund: nothing was sent", text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
 }
 /** The daily mail of every refund owed or on its way (`owed`: { ad, row }, the first due first). A paying wallet's address is read by the route, never kept or mailed. */
-function owedMail(owed, { baseUrl, now, click, over = [] }) {
+function owedMail(owed, { baseUrl, now, click, over = [], cleared = [] }) {
   const usd = (r) => `${(r.cents / 100).toFixed(2)} ${String(r.currency || "usd").toUpperCase()}`, isLate = (r) => !r.disputedAt && Boolean(refundSendBy(r)) && now > Date.parse(refundSendBy(r));
   const waits = owed.filter(({ row: r }) => r.state === "approval" && !r.disputedAt), read = waits.filter(({ row }) => row.bankUnread), ready = waits.length - read.length, late = owed.filter(({ row }) => isLate(row)), open = owed.filter(({ row }) => !row.disputedAt);
   const by = open.map(({ row }) => refundSendBy(row)).filter(Boolean).sort()[0] ?? null, n = (k) => `${k} seller ad refund${k === 1 ? "" : "s"}`;
-  const subject = late.length ? `OVERDUE: ${n(late.length)} past the time we named${owed.length > late.length ? `, ${owed.length} in all` : ""}` : waits.length ? `${n(waits.length)} owed${by ? `, send by ${by.slice(0, 10)}` : ""}` : open.length || !over.length ? `${n(open.length)} on the way` : "More went back than we owed on a seller ad";
+  const subject = late.length ? `OVERDUE: ${n(late.length)} past the time we named${owed.length > late.length ? `, ${owed.length} in all` : ""}` : waits.length ? `${n(waits.length)} owed${by ? `, send by ${by.slice(0, 10)}` : ""}` : open.length ? `${n(open.length)} on the way` : over.length ? "More went back than we owed on a seller ad" : "Your record cleared a seller ad refund";
   const lines = [
     ready ? `${n(ready)} wait${ready === 1 ? "s" : ""} for your approval. Nothing is sent until you approve it.` : "No refund waits for your approval.",
     ...(read.length ? [`${n(read.length)} cannot be approved yet: you have to read the payment first.`] : []),
+    ...cleared.map(({ ad, pi, key, cents }) => `You recorded that ${usd2(cents)} went back in all on this payment, so nothing is owed on it and nothing will be sent. If that is wrong, correct it: ${recordRequest({ key }, ad, baseUrl)}, with ${TOTAL}. As written it only shows the result. Order: ${ad.id}. Payment: ${pi}.`),
     ...over.map(({ ad, pi, cents }) => `Look at this payment: more went back than we came to owe on it, by ${usd2(cents)}, counting a refund you approved here. Nothing is owed on it, and nothing is taken back by itself. Order: ${ad.id}. Payment: ${pi}.`),
     ...(ready && click?.ready ? [clickSteps(click.url)] : []),
     ...owed.map(({ ad, row: r }, i) => {
@@ -323,8 +325,8 @@ function owedMail(owed, { baseUrl, now, click, over = [] }) {
 /** The same for a payment made in USDC, where the sentence above speaks of a card. */
 const REFUSED_WHY_USDC = { country: "Your payment names a billing country other than the one you gave.", region: "We cannot sell ads in the billing country your payment names." };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
-export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), owed = null, click = null, over = [], was = null, result = null, error = null, ad: codeAd = null, paidWith = ad?.paidWith ?? null } = {}) {
-  if (kind === "owed") return owed?.length || over.length ? owedMail(owed || [], { baseUrl, now, click, over }) : null;
+export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null, again = false, row = null, waited = null, now = Date.now(), owed = null, click = null, over = [], cleared = [], was = null, result = null, error = null, ad: codeAd = null, paidWith = ad?.paidWith ?? null } = {}) {
+  if (kind === "owed") return owed?.length || over.length || cleared.length ? owedMail(owed || [], { baseUrl, now, click, over, cleared }) : null;
   if (kind === "refund_code") return codeMail({ ad: codeAd, row, was, result, error, click });
   const usdc = paidWith === "usdc", inCoin = coinWords(ad), goesBack = usdc ? `${inCoin} to the wallet that paid` : "to your card";
   // To us: a paid ad that waits to be read (`again`: a reminder, `waited` hours into its wait), one that started unread, one a sanctions list
@@ -395,12 +397,20 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     const said = why === "declined" ? `We read your ad, and it will not run. ${Object.hasOwn(SELLER_AD_DECLINE_REASONS, ad.declined?.why ?? "") ? SELLER_AD_DECLINE_REASONS[ad.declined.why] : SELLER_AD_DECLINE_REASONS.other}${ad.declined?.note ? ` ${ad.declined.note}` : ""}` : (usdc && REFUSED_WHY_USDC[why]) || REFUSED_WHY[why] || "The ad could not start.";
     subject = "Your Agent402 ad did not start";
     // Declined, or not read in time: the time we name, and what it does not cover. A mail that went out late says what has become of the refund since.
-    const back = (ad.refunds || []).findLast((r) => r.why === why), timed = Object.hasOwn(REFUND_DAYS, why ?? "") && ad.endedAt;
-    const money_ = back?.state === "done" ? "your whole payment was refunded." : timed ? `we owe you your whole payment. We send it back ${goesBack} within ${REFUND_DAYS[why]} business days of ${day(ad.endedAt)}. ${SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.` : `we owe you your whole payment. It goes back ${goesBack}, once we approve the refund.`;
+    // The amount is the refund's as it is written, never the price: a part that already went back is off it.
+    const mine = (ad.refunds || []).filter((r) => r.why === why), back = mine.find((r) => r.state !== "done") || mine.at(-1), timed = Object.hasOwn(REFUND_DAYS, why ?? "") && ad.endedAt;
+    const whole = back ? ad.books?.[back.pi]?.due ?? back.cents : 0, none = !back && ad.books?.[ad.pi]?.due > 0;
+    const owe = back?.bankUnread ? "a dispute on your payment closed. We are checking what the bank already returned to you, and we owe you the rest." : back && back.cents < whole ? `we owe you ${money(back.cents)}. The other ${money(whole - back.cents)} of your payment already went back to you.` : "we owe you your whole payment.";
+    const money_ = none || back?.state === "done" ? "your whole payment was refunded." : timed ? `${owe} We send it back ${goesBack} within ${REFUND_DAYS[why]} business days of ${day(ad.endedAt)}. ${SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.` : `${owe} It goes back ${goesBack}, once we approve the refund.`;
     lines = [held ? "Your ad did not start. Write to us about the payment." : `${said} It did not run, and ${money_}`, `Order: ${ad.id}.`];
   } else {
     subject = "Your Agent402 ad has ended";
-    lines = [breach ? "We ended your ad because it broke the advertising terms. The price is not refunded." : `We ended your ad. We owe you ${money(refund?.cents || 0)} for ${refund?.days || 0} unused day${refund?.days === 1 ? "" : "s"} of ${SELLER_AD_DAYS}. It goes back ${goesBack}, once we approve the refund.`, `Order: ${ad.id}.`, `Terms: ${terms}`];
+    // `refund`: what is owed as it was written (`cents`), of what the end came to (`of`).
+    const c = refund?.cents || 0, of = refund?.of ?? c, days = `${refund?.days || 0} unused day${refund?.days === 1 ? "" : "s"} of ${SELLER_AD_DAYS}`, sendsBack = `It goes back ${goesBack}, once we approve the refund.`;
+    const owe = !of ? "It had no unused days, so no refund is owed." : refund.unread ? `Its ${days} come to ${money(of)}. We are checking what the bank already returned to you in a dispute, and we owe you the rest. ${sendsBack}`
+      : !c ? `Its ${days} come to ${money(of)}. At least that much of your payment already went back to you, so nothing more is owed.`
+        : c < of ? `Its ${days} come to ${money(of)}, and ${money(of - c)} already went back to you. We owe you ${money(c)}. ${sendsBack}` : `We owe you ${money(c)} for ${days}. ${sendsBack}`;
+    lines = [breach ? "We ended your ad because it broke the advertising terms. The price is not refunded." : `We ended your ad. ${owe}`, `Order: ${ad.id}.`, `Terms: ${terms}`];
   }
   lines.push(`Questions: ${HELP}`);
   return { to: ad.email, subject, text: `${lines.join("\n\n")}\n\nAgent402, Havok Holdings LLC`, html: `${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}<p>Agent402, Havok Holdings LLC</p>` };

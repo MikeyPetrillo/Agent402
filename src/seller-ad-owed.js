@@ -58,7 +58,22 @@ export function readRefundsInto(a, pi, list) {
 /** A dispute was opened: nothing is sent beside it. */
 export function disputeOpened(a, pi, id) {
   const b = openBook(a, pi);
+  heardOf(b);
   if (!Object.hasOwn(b.disputes, id)) b.disputes[id] = { state: "open" };
+}
+/** The processor says that the payment was disputed, and no word of a dispute reached us: true when that is news, and a person is asked. */
+export function disputeUnheard(a, pi) {
+  const b = openBook(a, pi);
+  if (Object.keys(b.disputes).length || b.rec || b.asked) return false;
+  b.asked = { why: "unheard", said: null };
+  return true;
+}
+/** Word of a dispute reached us after all. A total recorded meanwhile may have counted it. */
+function heardOf(b) {
+  if (b.asked?.why === "unheard") delete b.asked;
+  if (!b.rec?.unheard) return;
+  delete b.rec.unheard;
+  if (b.rec.extra > 0) askAgain(b, "dispute");
 }
 /** Put the question to a person again: what was recorded no longer says one thing. */
 function askAgain(b, why) {
@@ -68,7 +83,9 @@ function askAgain(b, why) {
 }
 /** A dispute closed. `took`: the cents the bank is known to have taken, 0 for none; null, not known, for the reason `why` ("prevented" or "lost"). */
 export function disputeDecided(a, pi, id, { took, why = "lost" }) {
-  const b = openBook(a, pi), was = Object.hasOwn(b.disputes, id) ? b.disputes[id] : null, extra = extraOf(b);
+  const b = openBook(a, pi);
+  heardOf(b);
+  const was = Object.hasOwn(b.disputes, id) ? b.disputes[id] : null, extra = extraOf(b);
   if (took === null) {
     if (!was || was.state === "open") b.disputes[id] = { state: "unread", why };
     return;
@@ -86,9 +103,11 @@ export const recordBounds = (a, pi, b) => ({ least: sum(others(b)) + taken(b), m
 export function recordReturned(a, pi, total, t) {
   const b = openBook(a, pi);
   for (const d of Object.values(b.disputes)) if (d.state === "unread") d.state = "said";
-  const { least, most } = recordBounds(a, pi, b);
+  const { least, most } = recordBounds(a, pi, b), owed = left(a, pi, b) > 0 || Boolean(b.rec?.cleared && !b.rec.told);
   // `all`: all of it went back, or more, which cannot be recorded.
-  b.rec = { total, ...(total === most ? { all: true } : {}), extra: total - least, ids: others(b).map((x) => x.id), failed: b.refunds.filter((x) => x.gone).map((x) => x.id), disputes: closed(b).filter((d) => d.state === "said").map((d) => d.id), at: iso(t) };
+  b.rec = { total, ...(total === most ? { all: true } : {}), extra: total - least, ids: others(b).map((x) => x.id), failed: b.refunds.filter((x) => x.gone).map((x) => x.id), disputes: closed(b).filter((d) => d.state === "said").map((d) => d.id), at: iso(t), ...(b.asked?.why === "unheard" || b.rec?.unheard ? { unheard: true } : {}) };
+  // It cleared a debt: said once in the daily mail, so that a mistake is seen.
+  if (owed && !(left(a, pi, b) > 0)) b.rec.cleared = true;
   delete b.asked;
 }
 /**
@@ -129,7 +148,7 @@ export function recount(a, pi, t, { key = null, why = null, restart = false } = 
     if (!own.length) { free.push(r); continue; }
     const done = own.every((x) => x.ok);
     Object.assign(r, { state: done ? "done" : "pending", refundId: own[0].id, cents: sum(own), doneAt: done ? r.doneAt ?? iso(t) : null });
-    for (const k of ["byHand", "handIds", "sentCents", "byBank", "send", "bankUnread", "ask", "recorded", ...(done ? ["error", "disputedAt"] : [])]) delete r[k];
+    for (const k of ["byHand", "handIds", "sentCents", "byBank", "unsure", "send", "bankUnread", "ask", "recorded", ...(done ? ["error", "disputedAt"] : [])]) delete r[k];
     if (!done) { if (open) r.disputedAt ??= iso(t); else delete r.disputedAt; }
   }
   // One row holds what is left: one whose send has no answer yet, else the oldest. Another is written off into it, with its codes, and its key is never used again.
@@ -139,8 +158,8 @@ export function recount(a, pi, t, { key = null, why = null, restart = false } = 
     r.oldCodes = [...(r.oldCodes || []), ...(x.oldCodes || []), ...(x.code ? [x.code] : [])].slice(-5);
     a.refunds = a.refunds.filter((y) => y !== x);
   }
-  // By hand: not one a person recorded, and none while it is not known what a dispute returned.
-  const byHand = unread(b).length || b.asked ? [] : hand.filter((x) => !b.rec?.ids.includes(x.id));
+  // By hand, as far as we can say: where a dispute's outcome is open, not known or a person's word, a refund can be the bank's own.
+  const byHand = open || b.asked || b.rec || closed(b).some((d) => d.state !== "known") ? [] : hand;
   if (!r && (rest > 0 || byHand.length) && b.due > 0) {
     const n = Math.max((a.refunds || []).length + 1, a.nextRow || 0), like = b.like || (({ method, currency, coin, why: w }) => ({ ...(method ? { method } : {}), ...(currency ? { currency } : {}), ...(coin ? { coin } : {}), why: w }))(rows.at(-1) || {});
     r = { key: key || `e${n}`, pi, cents: Math.max(0, rest), ...like, ...(why ? { why } : {}), state: "approval", at: iso(t), attempts: 0 };
@@ -148,7 +167,7 @@ export function recount(a, pi, t, { key = null, why = null, restart = false } = 
   }
   if (r && rest > 0) {
     const was = r.state, fell = [r.refundId, ...(r.handIds || [])].some((x) => x && (r.failedIds || []).includes(x));
-    if (was !== "approval") { Object.assign(r, { state: "approval", refundId: null, doneAt: null, from: iso(t), ...(fell ? { error: `refund ${r.failedIds.at(-1)} came back` } : {}) }); for (const k of ["byHand", "handIds", "sentCents", "byBank"]) delete r[k]; }
+    if (was !== "approval") { Object.assign(r, { state: "approval", refundId: null, doneAt: null, from: iso(t), ...(fell ? { error: `refund ${r.failedIds.at(-1)} came back` } : {}) }); for (const k of ["byHand", "handIds", "sentCents", "byBank", "unsure"]) delete r[k]; }
     if (r.cents !== rest) { r.cents = rest; if (r.send) r.send.at = iso(0); } // another amount is another request: a new key, once the last try is an hour old and not in the list
     if (open) r.disputedAt ??= iso(t); else if (r.disputedAt) { delete r.disputedAt; r.from = iso(t); }
     if (restart) r.from = iso(t);
@@ -162,8 +181,10 @@ export function recount(a, pi, t, { key = null, why = null, restart = false } = 
     // Nothing is left. What we came to owe went back by hand, by the bank, or both; by hand it is done once it has succeeded.
     const waits = rest + sum(hand.filter((x) => !x.ok)) > 0;
     Object.assign(r, { state: waits ? "pending" : "done", refundId: null, doneAt: waits ? null : r.doneAt ?? iso(t) });
-    for (const k of ["byHand", "handIds", "sentCents", "byBank", "disputedAt", "bankUnread", "ask", ...(waits ? [] : ["error"])]) delete r[k];
+    for (const k of ["byHand", "handIds", "sentCents", "byBank", "unsure", "disputedAt", "bankUnread", "ask", ...(waits ? [] : ["error"])]) delete r[k];
     if (byHand.length || waits) Object.assign(r, { byHand: true, handIds: byHand.map((x) => x.id), sentCents: sum(byHand.filter((x) => x.ok)) }); else r.byBank = true;
+    if (byHand.length) r.cents = sum(byHand);
+    if (r.byBank && hand.length) r.unsure = true; // by the bank or by hand: said as neither
     if (waits && open) r.disputedAt = iso(t);
   }
   if (r) {
