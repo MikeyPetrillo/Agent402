@@ -4,7 +4,8 @@
 
 import { toBytes, fromBytes } from "./vectors.js";
 
-const PAGE_SQL = "SELECT id, row, embedding, embedded_hash, content_hash FROM decide_tools WHERE id > $1 ORDER BY id LIMIT 5000";
+const PAGE_SQL = "SELECT id, row, embedding, embedded_hash, content_hash FROM decide_tools WHERE id > $1 ORDER BY id LIMIT $2";
+const PAGE_ROWS = 5000;
 
 /** Worth another try: a statement the server cut off, a connection it dropped
  *  or refused, or a failure of the connection itself (no SQLSTATE). An error in
@@ -17,7 +18,7 @@ export class PgToolStore {
   /** One page under a statement limit of its own. SET LOCAL ends with the
    *  transaction, so the connection goes back to the pool under the pool's
    *  limit; a connection that failed is not put back. */
-  async pageWithin(after, ms) {
+  async pageWithin(after, ms, count = PAGE_ROWS) {
     const client = await this.pool.connect();
     const onError = () => {}; // a dropped connection rejects the query below
     client.on?.("error", onError);
@@ -28,7 +29,7 @@ export class PgToolStore {
     try {
       await run("BEGIN READ ONLY");
       await run(`SET LOCAL statement_timeout = ${ms}`);
-      const { rows } = await run(PAGE_SQL, [after]);
+      const { rows } = await run(PAGE_SQL, [after, count]);
       await run("COMMIT");
       failed = false;
       return rows;
@@ -38,17 +39,18 @@ export class PgToolStore {
     }
   }
 
-  /** `limits` ({ statementMs, tries, totalMs }): each page read under its own
-   *  statement limit and tried again on a passing failure, the whole load
-   *  inside `totalMs`. Without it every page runs under the pool's limit. */
+  /** `limits` ({ statementMs, tries, totalMs, pageRows }): each page read under
+   *  its own statement limit and tried again on a passing failure, the whole
+   *  load inside `totalMs`; `pageRows` smaller than the default leaves less to
+   *  read again. Without it every page runs under the pool's limit. */
   async load(onRow, limits = null) {
     const end = limits ? Date.now() + limits.totalMs : Infinity;
     const page = async (after) => {
-      if (!limits) return (await this.pool.query(PAGE_SQL, [after])).rows;
+      if (!limits) return (await this.pool.query(PAGE_SQL, [after, PAGE_ROWS])).rows;
       for (let n = 1; ; n++) {
         const left = end - Date.now();
         if (left < 1_000) throw new Error(`the index load did not finish in ${Math.round(limits.totalMs / 1000)} s`);
-        try { return await this.pageWithin(after, Math.floor(Math.min(limits.statementMs, left))); }
+        try { return await this.pageWithin(after, Math.floor(Math.min(limits.statementMs, left)), limits.pageRows); }
         catch (e) {
           if (n >= limits.tries || !passing(e)) throw e;
           console.warn(`[decide] index page read failed (try ${n} of ${limits.tries}): ${String(e?.message || e).slice(0, 120)}`);

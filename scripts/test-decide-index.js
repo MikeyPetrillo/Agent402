@@ -152,7 +152,7 @@ ok(!idx.vectors.has("tp"), "changed row text invalidates its old vector");
 // ---- the boot load's own limits (the real database half is scripts/test-decide-pg.js) ----
 {
   const { PgToolStore } = await import("../services/decide/tool-store.js");
-  const LIMITS = { statementMs: 60_000, tries: 3, totalMs: 240_000 };
+  const LIMITS = { statementMs: 25_000, tries: 3, totalMs: 70_000, pageRows: 1000 };
   // Two pages of one row, then the empty one; `fail` answers a page's nth read with an error.
   const poolOf = (fail) => {
     const seen = { reads: 0, set: [], released: [] };
@@ -172,7 +172,7 @@ ok(!idx.vectors.has("tp"), "changed row text invalidates its old vector");
   const once = poolOf((n) => (n === 2 ? cutOff() : null));
   const r1 = await read(once);
   ok(!r1.err && r1.ids === "a,b", `a page cut off once is read again and no row is given twice (${r1.err?.message || r1.ids})`);
-  ok(once.seen.set.every((ms) => ms === 60_000) && once.seen.released.filter(Boolean).length === 1, "each page runs under the load's limit, and only the failed connection is not reused");
+  ok(once.seen.set.every((ms) => ms === LIMITS.statementMs) && once.seen.released.filter(Boolean).length === 1, "each page runs under the load's limit, and only the failed connection is not reused");
   const always = poolOf(() => cutOff());
   const r2 = await read(always);
   ok(r2.err?.code === "57014" && always.seen.reads === 3, `a page that keeps failing ends the load after its tries (${always.seen.reads})`);

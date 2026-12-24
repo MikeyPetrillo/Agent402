@@ -130,18 +130,65 @@ await admin.query("DROP TABLE IF EXISTS decide_decision_steps, decide_decisions,
 
   // boot() reads the index under those limits (stopped there, before it listens).
   process.env.DECIDE_DATABASE_URL = URL_;
-  const { boot, state, BOOT_LOAD } = await import("../services/decide/server.js");
+  const { boot, state, BOOT_LOAD, BOOT_MS } = await import("../services/decide/server.js");
   const load = PgToolStore.prototype.load;
   let passed = null;
   PgToolStore.prototype.load = async (_onRow, l) => { passed = l; throw new Error("stop here"); };
   let stopped = null;
   try { await boot(); } catch (e) { stopped = e; }
   PgToolStore.prototype.load = load;
-  ok(stopped?.message === "stop here" && passed && passed === BOOT_LOAD, "the service boots with the load's own limits");
-  ok(BOOT_LOAD.statementMs > 15_000 && BOOT_LOAD.tries > 1 && BOOT_LOAD.totalMs <= 5 * 60_000, "longer than the pool's 15 s, tried again, and well inside the deploy's 15 minute wait");
+  ok(stopped?.message === "stop here" && passed?.statementMs === BOOT_LOAD.statementMs && passed.tries === BOOT_LOAD.tries && passed.totalMs > 0 && passed.totalMs < BOOT_MS, `the service boots with the load's own limits, inside the boot's (${JSON.stringify(passed)})`);
+  ok(BOOT_LOAD.statementMs > 15_000 && BOOT_LOAD.tries > 1, "longer than the pool's 15 s, and tried again");
   ok((await state.pool.query("SHOW statement_timeout")).rows[0].statement_timeout === "15s", "the service's other statements stay at 15 s");
   await state.pool.end();
   await pool.end();
+}
+
+// ---- the whole process listens or fails inside its bound, on a slow load ----
+{
+  const { spawn } = await import("node:child_process");
+  const { createServer } = await import("node:net");
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const src = readFileSync(new URL("../services/decide/server.js", import.meta.url), "utf8");
+  const { BOOT_MS } = await import("../services/decide/server.js");
+  const wait = 90_000; // the service's own health timeout on Railway
+  ok(wait - BOOT_MS >= 10_000, `the boot's bound (${BOOT_MS} ms) ends at least 10 s inside the health wait (${wait} ms)`);
+  ok(/boot\(\{ endAt: Date\.now\(\) - Math\.round\(process\.uptime\(\) \* 1000\) \+ BOOT_MS \}\)/.test(src), "and counts from the process's start");
+  const freePort = () => new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
+  // The service in a process of its own. DECIDE_TEST_FULL_BOOT=1 runs it as
+  // production does, under the full bound; otherwise under one of 12 s.
+  const full = process.env.DECIDE_TEST_FULL_BOOT === "1";
+  const bound = full ? BOOT_MS : 12_000;
+  const path = fileURLToPath(new URL("../services/decide/server.js", import.meta.url));
+  const runBoot = async (releaseAfter) => {
+    const port = await freePort();
+    // Another session holds the table, so the load's reads wait.
+    const holder = await admin.connect();
+    await holder.query("BEGIN");
+    await holder.query("LOCK TABLE decide_tools IN ACCESS EXCLUSIVE MODE");
+    const code = `const { boot } = await import(${JSON.stringify(path)}); boot({ endAt: Date.now() - Math.round(process.uptime() * 1000) + ${bound} }).catch((e) => { console.error("[decide] boot failed:", e); process.exit(1); });`;
+    const t0 = Date.now();
+    const child = spawn(process.execPath, full ? [path] : ["--input-type=module", "-e", code], { env: { ...process.env, PORT: String(port), DECIDE_DATABASE_URL: URL_, DECIDE_SOURCE_URL: "", DECIDE_INTERNAL_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", exit = null;
+    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+    child.on("exit", (c) => { exit = c ?? "signal"; });
+    let held = true, early = false, upAt = null;
+    const release = async () => { if (held) { held = false; await holder.query("ROLLBACK"); holder.release(); } };
+    try {
+      while (exit === null && upAt === null && Date.now() - t0 < bound + 10_000) {
+        if (held && releaseAfter !== null && Date.now() - t0 >= releaseAfter) await release();
+        const up = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_000) }).then((r) => r.status === 200, () => false);
+        if (up) { upAt = Date.now() - t0; early = held; }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return { ms: upAt ?? Date.now() - t0, exit, up: upAt !== null, early, out };
+    } finally { await release(); if (exit === null) { child.kill(); await new Promise((r) => child.once("exit", r)); } }
+  };
+  const never = await runBoot(null);
+  ok(never.exit === 1 && !never.up && never.ms <= bound + 2_000 && /boot failed/.test(never.out), `a load that never finishes ends the process with its reason, never listening (exit ${never.exit}, ${never.ms} ms of ${bound}: ${never.out.match(/boot failed:[^\n]*/)?.[0]})`);
+  const slow = await runBoot(Math.round(bound * 0.55));
+  ok(slow.up && !slow.early && slow.ms < bound && /loaded 1200 rows/.test(slow.out), `a slow load that finishes in time listens, and only then (${slow.ms} ms of ${bound})`);
 }
 
 // ---- a stream that repeats an id syncs (Postgres refuses to upsert one row twice in a batch) ----

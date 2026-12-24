@@ -272,13 +272,32 @@ export function handler(req, res) {
   });
 }
 
+/** The boot, load and retries included, listens or fails within this long of
+ *  the process starting: inside the 90 s Railway waits for this service's
+ *  /health (a setting on the service, not in .railway/railway.ts). The service listens only once the index is loaded, so
+ *  a boot that cannot load fails the deploy and the previous build, which has
+ *  its index, keeps serving; answering /health early would retire it. */
+export const BOOT_MS = 75_000;
 /** The boot load reads the whole table, a page at a time, and can meet a cold
  *  or busy database: its pages alone get longer than the pool's statement
- *  limit, and another try. The whole load ends well inside the 15 minutes the
- *  deploy waits for the service (.github/workflows/deploy.yml). */
-export const BOOT_LOAD = Object.freeze({ statementMs: 60_000, tries: 3, totalMs: 240_000 });
+ *  limit, and another try, inside what is left of BOOT_MS. */
+export const BOOT_LOAD = Object.freeze({ statementMs: 25_000, tries: 3, pageRows: 1000 });
+// Left between the load's own end and the boot's, so a load that ran out says so.
+const LOAD_END_MARGIN_MS = 3_000;
 
-export async function boot() {
+/** Boot and listen by `endAt`, or reject naming the step it was on. Past `endAt`
+ *  nothing listens. */
+export async function boot({ endAt = Date.now() + BOOT_MS } = {}) {
+  const at = { step: "starting" };
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the service did not finish booting in time (${at.step})`)), Math.max(0, endAt - Date.now()));
+  });
+  try { return await Promise.race([bootSteps(endAt, at), late]); } finally { clearTimeout(timer); }
+}
+
+async function bootSteps(endAt, at) {
+  at.step = "opening the database";
   if (DB_URL) {
     // A statement that runs long here holds a connection on a database the
     // main app shares, so every statement is bounded
@@ -303,14 +322,21 @@ export async function boot() {
     setTimeout(prune, 60_000).unref();
     setInterval(prune, 24 * 3_600_000).unref();
   }
-  state.loadedRows = await loadIndex({ index: state.index, store: state.store, limits: BOOT_LOAD });
+  at.step = "loading the index";
+  state.loadedRows = await loadIndex({ index: state.index, store: state.store, limits: { ...BOOT_LOAD, totalMs: Math.max(0, endAt - LOAD_END_MARGIN_MS - Date.now()) } });
   console.log(`[decide] loaded ${state.loadedRows} rows, ${state.index.vectors.count} vectors`);
-  http.createServer(handler).listen(PORT, () => console.log(`[decide] listening on ${PORT}`));
+  if (Date.now() >= endAt) return; // boot() has already failed
+  at.step = "listening";
+  const server = http.createServer(handler);
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(PORT, resolve); });
+  console.log(`[decide] listening on ${PORT}`);
   setTimeout(runSync, 15_000).unref();
   setInterval(runSync, SYNC_MS).unref();
 }
 
 const isMain = (() => { try { return pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } })();
 if (isMain) {
-  boot().catch((e) => { console.error("[decide] boot failed:", e); process.exit(1); });
+  // The health wait runs from the container's start, so the bound counts from
+  // the process's, imports included.
+  boot({ endAt: Date.now() - Math.round(process.uptime() * 1000) + BOOT_MS }).catch((e) => { console.error("[decide] boot failed:", e); process.exit(1); });
 }
