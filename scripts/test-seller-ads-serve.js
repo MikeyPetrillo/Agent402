@@ -8,7 +8,10 @@
 //     waiting to be read (shown on no surface) until the operator approves it,
 //     then one labeled ad after unchanged results on every surface, the counted
 //     link, the private page, the operator's list, pause and refund, and a
-//     second paid ad declined with its whole price back, all through the real routes.
+//     second paid ad declined with its whole price back, all through the real routes;
+//   - SELLER_ADS_USDC on as well: the checkout offers USDC by the CDN's own location
+//     headers, a payment that fails late opens the order again, one confirmed late
+//     waits, and its refund is sent only by the operator's approval.
 //
 //   node scripts/test-seller-ads-serve.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -40,9 +43,11 @@ const stub = createServer((req, res) => {
     const one = /^\/v1\/checkout\/sessions\/(cs_\w+)$/.exec(u.pathname);
     if (one) return stripe.sessions.has(one[1]) ? send(stripe.sessions.get(one[1])) : send({ error: { message: "no such session" } }, 404);
     if (u.pathname === "/v1/checkout/sessions" && req.method === "POST") {
-      const s = { id: `cs_test_${stripe.sessions.size + 1}`, object: "checkout.session", mode: "payment", url: "https://pay.test/1", payment_status: "unpaid", metadata: { seller_ad: f.get("metadata[seller_ad]") }, currency: "usd", amount_total: null };
+      const s = { id: `cs_test_${stripe.sessions.size + 1}`, object: "checkout.session", mode: "payment", url: "https://pay.test/1", payment_status: "unpaid", metadata: { seller_ad: f.get("metadata[seller_ad]"), ...(f.get("metadata[pay_with]") ? { pay_with: f.get("metadata[pay_with]") } : {}) }, currency: "usd", amount_total: null };
       stripe.sessions.set(s.id, s); stripe.created.push(f); return send(s);
     }
+    const pi = /^\/v1\/payment_intents\/(pi_\w+)$/.exec(u.pathname);
+    if (pi) return send({ id: pi[1], object: "payment_intent", latest_charge: { id: "ch_stub", object: "charge", amount: PRICE, amount_refunded: 0, currency: "usd", payment_method_details: { type: "crypto", crypto: { buyer_address: "0x3333333333333333333333333333333333333333", network: "base", token_currency: "usdc" } } } });
     if (u.pathname === "/v1/refunds" && req.method === "POST") { const r = { id: `re_${stripe.refunds.length + 1}`, object: "refund", status: "succeeded", payment_intent: f.get("payment_intent"), amount: Number(f.get("amount")), metadata: { seller_ad_refund: f.get("metadata[seller_ad_refund]") } }; stripe.refunds.push(r); return send(r); }
     if (u.pathname === "/v1/refunds") return send({ object: "list", data: stripe.refunds.filter((r) => r.payment_intent === u.searchParams.get("payment_intent")), has_more: false });
     send({ object: "list", data: [], has_more: false });
@@ -194,7 +199,46 @@ try {
     ok(st2.status === "refused" && st2.reason === "declined" && st2.declined.why === "words" && st2.declined.note === "The text names a service the address does not offer." && st2.refunds[0].usd === PRICE / 100 && !("startsAt" in st2) && (await s.find()).body === plain.find && (await s.get(`/sponsored/go/${o2.id}`)).status === 404, "its private page says why, and it was never shown");
     ok((await s.post("/__operator/seller-ads/decline", { id: o2.id, reason: "words" }, op)).status === 409 && (await s.post("/__operator/seller-ads/approve", { id: o2.id }, op)).status === 409 && stripe.refunds.length === 2, "declined once: no second refund, and no start after");
   }
-} finally { await srv.stop(); stub.close(); rmSync(TMP, { recursive: true, force: true }); }
+} finally { await srv.stop(); }
+
+// ---- USDC beside the card ----
+const CDN = "seller-ads-origin-secret-0123456789abcdef";
+const usdc = await bootServer({
+  stores: "seller-ads-usdc", args: ["--import", "./scripts/lib/stripe-stub-preload.js", "--import", "./scripts/lib/seller-ads-preload.js"],
+  env: { ...ENV, SELLER_ADS: "on", SELLER_ADS_USDC: "on", CDN_PROXY: "on", CDN_ORIGIN_SECRET: CDN, CF_IP_RANGES_EXTRA: "127.0.0.0/8 ::1/128", STRIPE_SECRET_KEY: "sk_test_stub", STRIPE_WEBHOOK_SECRET: WH, STRIPE_STUB_PORT: String(stub.address().port), SELLER_ADS_TEST_FILE: SITE, EMAIL_FROM: "ads@agent402.test", RESEND_API_KEY: "re_stub" },
+});
+try {
+  const s = await surfaces(usdc), op = { "x-operator-token": TOKEN }, J = (r) => JSON.parse(r.body), sent = stripe.refunds.length;
+  const from = (region) => ({ "x-origin-auth": CDN, "cf-connecting-ip": "192.0.2.7", "cf-ipcountry": "US", "cf-region-code": region });
+  const forged = { ...from("NC"), "x-origin-auth": "not-the-secret" };
+  ok(J(await s.get("/api/seller-ads", from("NC"))).usdc?.offeredFromHere === true && J(await s.get("/api/seller-ads", from("NY"))).usdc.offeredFromHere === false && J(await s.get("/api/seller-ads", forged)).usdc.offeredFromHere === false && J(await s.get("/api/seller-ads")).usdc.offeredFromHere === false, "USDC on: offered to a request the CDN places in North Carolina; not from New York, nor on location headers the CDN did not send, nor with none");
+  ok([(await s.get("/sell/ads")).body, (await s.get("/advertising-terms")).body, (await s.get("/privacy")).body].every((x) => /USDC/.test(x)) && /Paying in USDC\./.test((await s.get("/advertising-terms")).body), "USDC on: the order page, the advertising terms and /privacy say so");
+  const o = J(await s.post("/api/seller-ads", { url: running.url, method: "POST", name: running.name, text: running.text, legalName: running.legalName, country: "US", email: running.email, agree: true }));
+  writeFileSync(SITE, JSON.stringify({ txt: { "api.parcel-quotes.test": [o.proof.record] } }));
+  const pay = async (h) => { let c = await s.post("/api/seller-ads/checkout", { key: o.key }, h); if (/sanctions list is not loaded/.test(c.body)) { await waitUntil(async () => J(await s.get("/api/gateway-status")).sanctions?.status === "ok", { stepMs: 250 }); c = await s.post("/api/seller-ads/checkout", { key: o.key }, h); } return c; };
+  const hook = (id, type, object) => { const payload = JSON.stringify({ id, object: "event", type, data: { object } }); return s.post("/api/stripe/webhook", payload, { "stripe-signature": Stripe.webhooks.generateTestHeaderString({ payload, secret: WH }) }); };
+  const status = async () => J(await s.post("/api/seller-ads/status", { key: o.key })), last = () => [...stripe.sessions.values()].at(-1);
+  const c1 = await pay(from("NC")), f1 = stripe.created.at(-1), s1 = last();
+  ok(c1.status === 200 && J(c1).payWith?.join() === "card,usdc" && f1.get("allowed_payment_method_types[0]") === "card" && f1.get("allowed_payment_method_types[1]") === "crypto" && s1.metadata.pay_with === "card_usdc", `the checkout opened from North Carolina takes the card and USDC (${c1.status} ${c1.body.slice(0, 200)})`);
+  Object.assign(s1, { status: "complete", payment_intent: "pi_usdc_1", amount_total: PRICE });
+  const h1 = await hook("evt_u1", "checkout.session.completed", s1), mid = await status();
+  const h2 = await hook("evt_u2", "checkout.session.async_payment_failed", s1), after = await status();
+  ok(h1.status === 200 && mid.status === "draft" && mid.paying === true && h2.status === 200 && after.status === "draft" && after.paymentFailed === true && !after.paying, "completed unpaid, then failed: nothing is paid, and the order is open again");
+  const c2 = await pay(from("NC")), s2 = last();
+  Object.assign(s2, { status: "complete", payment_intent: "pi_usdc_2", amount_total: PRICE });
+  await hook("evt_u3", "checkout.session.completed", s2); s2.payment_status = "paid";
+  const h3 = await hook("evt_u4", "checkout.session.async_payment_succeeded", s2), paid = await status();
+  ok(c2.status === 200 && s2 !== s1 && h3.status === 200 && paid.status === "waiting" && paid.paidWith === "usdc" && (await s.find()).body === plain.find, "paid again and confirmed late: it waits to be read, shown nowhere");
+  const d = J(await s.post("/__operator/seller-ads/decline", { id: o.id, reason: "other" }, op)), list = async () => J(await s.get("/__operator/seller-ads.json", op)).refundsOwed;
+  // The wallets' list is read half a minute after boot on this server; until then an approval sends nothing.
+  if ((await list())[0].walletScreen !== "clear") ok(J(await s.post("/__operator/seller-ads/refund-approve", { id: o.id, live: true }, op)).refunds[0].result === "unscreened" && stripe.refunds.length === sent, "approved before the wallet can be screened: nothing is sent, and it stays owed");
+  await waitUntil(async () => (await list())[0].walletScreen === "clear", { stepMs: 500, deadlineMs: 90_000 });
+  const owed = await list();
+  ok(d.status === "refused" && d.refunds[0].state === "approval" && stripe.refunds.length === sent && owed?.length === 1 && owed[0].amount === PRICE / 100 && owed[0].to.business === running.legalName && owed[0].to.wallet === "0x3333333333333333333333333333333333333333" && owed[0].walletScreen === "clear", `declined: nothing is sent, and the operator's list shows what is owed and to whom (${JSON.stringify(owed)})`);
+  ok((await s.post("/__operator/seller-ads/refund-approve", { id: o.id, live: true })).status === 404 && J(await s.post("/__operator/seller-ads/refund-approve", { id: o.id }, op)).sent === false && stripe.refunds.length === sent, "the approval is the operator's alone, and without live it sends nothing");
+  const ap = J(await s.post("/__operator/seller-ads/refund-approve", { id: o.id, live: true }, op));
+  ok(ap.refunds?.[0]?.result === "sent" && stripe.refunds.length === sent + 1 && stripe.refunds.at(-1).payment_intent === "pi_usdc_2" && stripe.refunds.at(-1).amount === PRICE && !("refundsOwed" in J(await s.get("/__operator/seller-ads.json", op))), `approved: one refund of the whole price (${JSON.stringify(ap).slice(0, 300)})`);
+} finally { await usdc.stop(); stub.close(); rmSync(TMP, { recursive: true, force: true }); }
 
 console.log(`\ntest-seller-ads-serve: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

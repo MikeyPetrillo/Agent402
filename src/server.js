@@ -4533,6 +4533,10 @@ if (_mppSubs) {
 // (before x402mw); the routes/pages mount with the other storefront routes.
 let _credits = null;
 let _creditsAccount = null;
+// A wallet that pays for a seller ad in USDC is screened against the same list
+// before the ad starts and before a refund: this covers a server on which
+// nothing above or below starts it, after they have had their turn.
+if (sellerAdsUsdc()) { const s = setTimeout(contained("sanctions-screen-start", () => { if (!sanctionsScreenStarted()) startSanctionsScreen(); }), 30_000); s.unref?.(); }
 // Seller ads (src/seller-ads.js), off unless SELLER_ADS: an outside seller buys
 // one labeled ad for its own service by card, or in USDC with SELLER_ADS_USDC. Made without reading its store.
 let _sellerAdsStripe = null;

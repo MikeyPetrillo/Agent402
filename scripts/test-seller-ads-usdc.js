@@ -184,6 +184,9 @@ const offers = (p) => p.allowed_payment_method_types.join();
   // A checkout that said an ad starts at its payment still waits when USDC paid it.
   const x = rig(), b = await x.open(1); await x.pay(b.sid); x.env.SELLER_ADS_REVIEW = "off"; x.env.SELLER_ADS_USDC = ""; await x.event("completed", b.sid);
   ok((await x.get(b.id)).status === "waiting", "the switches moved while it was being paid: it still waits to be read");
+  // Nor does one whose checkout opened while ads start at their payment, if USDC is what paid it.
+  const v = rig({ SELLER_ADS_REVIEW: "off" }), vo = await v.open(1); v.sessions.get(vo.sid).allowed_payment_method_types = ["card", "crypto"]; v.pay(vo.sid); await v.event("completed", vo.sid);
+  ok((await v.get(vo.id)).status === "waiting" && !(await v.get(vo.id)).startsAt && v.sales.length === 1, "ads starting at their payment: one paid in USDC waits to be read all the same");
   const y = rig(), c = await y.paid(1, { address: { country: "US", state: "NY", postal_code: "10001" } }); await y.ads.tick();
   ok((await y.get(c.id)).status === "waiting" && (await y.get(c.id)).billedWithheld === "US-NY" && /Its billing address is in New York, where USDC is not offered\./.test(y.notes[0].text), "a payment that names a New York billing address waits for the person who reads it, and tells them so");
 }
@@ -213,6 +216,9 @@ const offers = (p) => p.allowed_payment_method_types.join();
   f.pay(f.last()); await f.event("completed", f.last());
   ok((await f.get(b.id)).status === "waiting" && f.sales.length === 1, "which takes one payment");
 
+  const q = rig(), k = await q.open(1); Object.assign(q.sessions.get(k.sid), { status: "complete", payment_status: "unpaid", payment_intent: k.pi });
+  await q.event("async_payment_failed", k.sid); await q.event("completed", k.sid);
+  ok(!(await q.ads.status(k.id, k.token)).paying && Boolean((await q.ads.checkout(k.id, k.token, null, { location: NC })).url), "the failure told first, then the completion: the order stays open to be paid");
   const x = rig(), c = await x.open(1); Object.assign(x.sessions.get(c.sid), { status: "complete", payment_status: "unpaid", payment_intent: c.pi });
   x.pay(c.sid); await x.event("async_payment_succeeded", c.sid); await x.event("completed", c.sid);
   ok((await x.get(c.id)).status === "waiting" && x.sales.length === 1, "success told before the completion: one ad that waits");
