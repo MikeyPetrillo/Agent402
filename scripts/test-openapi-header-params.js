@@ -62,6 +62,11 @@ try {
   ok(powParam?.in === "header", "X-Pow-Solution is in:header");
   ok(powParam?.required !== true, "X-Pow-Solution is not required (x402 payment is the alternative)");
 
+  // A challenge is issued for one tool, so each tool's text names its own slug.
+  const free = catalog.filter((t) => paramNamed(opFor(t.path), "X-Pow-Solution"));
+  const unnamed = free.filter((t) => !paramNamed(opFor(t.path), "X-Pow-Solution").description.includes(`/api/pow/challenge?slug=${t.slug}.`));
+  ok(free.length > 50 && unnamed.length === 0, `every free tool's X-Pow-Solution text names its own challenge address (${unnamed.length} of ${free.length} do not${unnamed.length ? `: ${unnamed.slice(0, 3).map((t) => t.slug)}` : ""})`);
+
   // memory is wallet-only (payment = identity) - PoW must never be advertised.
   const memoryTool = catalog.find((t) => t.slug === "memory-get" || t.path === "/api/memory");
   if (memoryTool) {

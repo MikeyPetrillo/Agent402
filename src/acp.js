@@ -10,6 +10,7 @@
 
 import { toolList, CATEGORIES } from "./pages.js";
 import { noSignupSentence } from "./credits-sales.js";
+import { challengeUrlHelp } from "./pow.js";
 
 /**
  * ACP product feed — each tool in the catalog becomes an ACP product with
@@ -53,6 +54,7 @@ export function acpFeed({ baseUrl, catalog, powSlugs }) {
  * and how to complete a purchase.
  */
 export function acpManifest({ baseUrl, network, networks, wallet, toolCount, powDifficulty, capDropped = {} }) {
+  const challenge = challengeUrlHelp(baseUrl);
   return {
     spec: "acp/1",
     merchant: {
@@ -86,6 +88,9 @@ export function acpManifest({ baseUrl, network, networks, wallet, toolCount, pow
       protocol: "proof-of-work",
       description: "Solve a sha256 puzzle (fraction of a second of CPU) to use pure-CPU tools for free - no wallet needed.",
       challenge_url: `${baseUrl}/api/pow/challenge`,
+      challenge_url_template: challenge.challengeUrlTemplate,
+      challenge_url_example: challenge.challengeUrlExample,
+      challenge_url_note: challenge.challengeUrlNote,
       difficulty_bits: powDifficulty,
     },
     discovery: {

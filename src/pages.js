@@ -1468,7 +1468,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         name: "X-Pow-Solution",
         in: "header",
         required: false,
-        description: "Free alternative to paying: <token>:<nonce> from GET /api/pow/challenge.",
+        description: `Free alternative to paying: <token>:<nonce> from GET /api/pow/challenge?slug=${tool.slug}.`,
         schema: { type: "string" },
       }] : []),
     ];
