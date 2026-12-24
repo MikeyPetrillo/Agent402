@@ -309,8 +309,8 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
     ok(R.RECHECK_STATUSES.every((st) => R.REPUTATION_LEGEND.includes(st) && R.REPUTATION_SUMMARY_LEGEND.includes(st)) && Object.keys(R.RECHECK_NOT_MEASURED_REASONS).every((k) => R.REPUTATION_LEGEND.includes(k) && R.REPUTATION_SUMMARY_LEGEND.includes(k)), "both legends name every recheck status and reason");
   }
 
-  // The stored record holds every seller of an index this size, and a seller
-  // with a remembered re-check keeps its record when the store is full.
+  // The stored record holds every seller of an index this size, and a full
+  // store gives a free place to a seller with a remembered re-check first.
   {
     const names = ["SELLER_REPUTATION_FILE", "SELLER_DELIVERY_FILE", "SELLER_REPUTATION_META_FILE", "SELLER_REPUTATION_MAX_SELLERS"];
     const was = Object.fromEntries(names.map((n) => [n, process.env[n]]));
@@ -332,15 +332,22 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
       const shownLast = R.sellerReputation(last, { now: at0 + 3000 });
       ok(shownLast.recheck.status === "measured" && shownLast.metrics.paywallUptime.sampleSize === 2, `the last seller's re-check resolves once it is read (${shownLast.recheck.status}, ${shownLast.metrics.paywallUptime.sampleSize} readings)`);
 
-      // A full store: three places, five sellers, the last one asked.
+      // A full store: three places, five sellers, the last one asked. A request
+      // takes a free place, never one a seller already has.
       process.env.SELLER_REPUTATION_MAX_SELLERS = "3";
       fresh();
+      const samples = (i) => R.sellerReputation(`https://r${i}.example`, { now: at0 + 6000 }).metrics.paywallUptime.sampleSize;
       await R.reputationPassUnleased({ entries: index(5, at0), now: at0 + 10 });
       await R.requestRecheck("https://r4.example", { now: at0 + 20 });
       await R.reputationPassUnleased({ entries: index(5, at0 + 1000), now: at0 + 2000 });
-      const asked = R.sellerReputation("https://r4.example", { now: at0 + 3000 });
-      ok(asked.recheck.status === "measured" && R.reputationStatus().sellers === 3, `a full store keeps the seller a re-check asked for, and stays at its cap (${asked.recheck.status}, ${R.reputationStatus().sellers} records)`);
+      ok([0, 1, 2].every((i) => samples(i) === 2) && samples(4) === 0 && R.reputationStatus().sellers === 3, `in a full store a re-check takes no other seller's place or history (${[0, 1, 2, 3, 4].map(samples)})`);
       ok(R.reputationStatus().lastPass.dropped === 2, `the operator view counts the sellers with no room (${R.reputationStatus().lastPass.dropped})`);
+      const unread = R.sellerReputation("https://r4.example", { now: at0 + 9 * 3600_000 }).recheck;
+      ok(unread.status === "not-measured" && unread.reason === "not_read", `and its request ends with why (${unread.status} ${unread.reason})`);
+      // A place comes free when a seller leaves the index: the one that asked is first.
+      const without0 = (at) => () => index(5, at)().slice(1);
+      await R.reputationPassUnleased({ entries: without0(at0 + 3000), now: at0 + 4000 });
+      ok(samples(4) === 1 && samples(1) === 3 && samples(2) === 3 && samples(3) === 0, `a place that comes free goes to the seller that asked (${[0, 1, 2, 3, 4].map(samples)})`);
 
       // More requests than places: the one left out stops reading scheduled
       // when its request is no longer held.

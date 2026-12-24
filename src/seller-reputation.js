@@ -78,7 +78,8 @@ const envInt = (name, dflt, min = 0) => {
 };
 // Above the live index's seller count with room to grow: a seller with no room
 // has no record at all. The whole document is read, parsed and written each
-// pass, so the cap also bounds its size (about 0.75 KB a seller).
+// pass, so the cap also bounds its size (about 0.75 KB a seller, 1.1 KB with every
+// day of the window filled).
 export const MAX_SELLERS = () => envInt("SELLER_REPUTATION_MAX_SELLERS", 20_000, 1);
 export const MAX_DELIVERY_ORIGINS = () => envInt("SELLER_REPUTATION_MAX_DELIVERY_ORIGINS", 4000, 1);
 export const REPUTATION_INTERVAL_MS = () => envInt("SELLER_REPUTATION_INTERVAL_MS", 3_600_000, 1000);
@@ -292,14 +293,15 @@ export function foldEntry(rec, entry, now = Date.now(), { recheckAt = 0 } = {}) 
 }
 
 /** Keep the records of sellers seen in the window, at most `max`: newest seen
- *  first, and among those seen alike the ones with a remembered re-check
- *  request (`rechecks`, origin -> { at }), newest request first, so a request
- *  has a record to be answered on. */
+ *  first, then the longest held, so a full store never gives up a listed
+ *  seller's history for a newcomer. Among newcomers of one pass the ones with a
+ *  remembered re-check request (`rechecks`, origin -> { at }) take the free
+ *  places first, newest request first. */
 export function pruneSellers(sellers, now = Date.now(), max = MAX_SELLERS(), rechecks = null) {
   const out = {};
   const live = Object.entries(sellers || {}).filter(([, r]) => r && now - (Number(r.s) || 0) <= WINDOW_DAYS * DAY_MS);
   const askedAt = (o) => (rechecks && Object.hasOwn(rechecks, o) ? Number(rechecks[o]?.at) || 0 : 0);
-  live.sort((a, b) => (Number(b[1].s) || 0) - (Number(a[1].s) || 0) || askedAt(b[0]) - askedAt(a[0]));
+  live.sort((a, b) => (Number(b[1].s) || 0) - (Number(a[1].s) || 0) || (Number(a[1].f) || 0) - (Number(b[1].f) || 0) || askedAt(b[0]) - askedAt(a[0]));
   for (const [o, r] of live.slice(0, max)) out[o] = r;
   return out;
 }
