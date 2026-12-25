@@ -330,6 +330,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   reviews by hand first). Unset `MCP_OAUTH` and `CREDITS_GUARDS_JSON` before a build without them.
   Before rolling back below batch 12 with CREDITS_SALES on, run the account sweep (it deletes expired
   sign-in `codes` and `_reveals`; an earlier build never sweeps the reveals).
+  Before rolling back past 2.29.14, settle every row of `refusalsAwaitingApproval` and `refundApprovalsOwed`
+  (`/__operator/credits.json`) and of `reversalsNotMatched` (`/__operator/monitors.json`): an earlier build does not
+  know the outcome `approval` a refused USDC purchase is stored with (`refused-...:approval`, `src/credits.js`) and
+  lists no refund owed for it, has neither approval list, and never reads the kept refunds and disputes again.
 - **Wind-down (/terms "If the service stops"):** `src/wind-down.js` is one switch (`SERVICE_WIND_DOWN`
   on/off, else the stored state set by `POST /__operator/wind-down {"on"}`, read again every 30 s). On:
   `creditsSalesEnabled()` and `monitorSalesEnabled()` read false, so every offering surface stops (no new
@@ -361,7 +365,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `invoice` (gone since 2025-03-31), and never read a missing payment as nothing paid. A monitor's row is done only with a
   succeeded refund or a `proof` that nothing was owed; `waiting` beside the list names each one tried and not settled. A dispute
   or refund event names only its payment: the webhook looks its invoice up (`invoicesOfPayment`) when the records do not know it. While that read fails the
-  event is kept (`reversalsNotMatched` in the operator's monitors read) and read again every 15 minutes, never taken as "no monitor". A monitor's refund that fails after it
+  event is kept (`reversalsNotMatched` in the operator's monitors read) and read again every 15 minutes, never taken as "no monitor". A kept refund is applied as its charge stands at that reading (the refund may have failed since), and stays kept while the charge cannot be read. A monitor's refund that fails after it
   succeeded (`refundUpdated`, or a pass reading it again for 60 days) is owed again and listed. A disputed monitor is skipped, a try made before the dispute is read first,
   and it is open again if the dispute is decided for us. A wallet monitor with no stored price is listed as `unknown_price` for a person, never done.
   Stores without a state database: the stored switch in `WIND_DOWN_FILE` and the run's book in
