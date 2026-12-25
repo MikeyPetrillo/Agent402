@@ -1213,15 +1213,20 @@ const cardPaymentIds = (ids) => [...new Set((Array.isArray(ids) ? ids : [ids]).f
  * A card charge was refunded (in part or whole) or disputed: the card sale
  * rows it paid for (rails card and card-prepaid, matched by the PaymentIntent
  * or invoice id in tx) are marked. `refundedUsd` is the charge's running
- * refunded total (it only ever grows on a row, and is held to the row's
- * price); `fullyRefunded` sets it to the price; `disputed` marks the dispute.
+ * refunded total, held to the row's price. An event can be old, so the total
+ * only grows on a row, unless `chargedUsd` says it was read from the charge
+ * itself (and what that charge came to): then it replaces the stored one, so a
+ * refund that failed counts no more. An invoice's row that one payment did not
+ * pay whole still only grows: its other payments have totals of their own.
+ * `fullyRefunded` sets it to the price; `disputed` marks the dispute.
  * Nothing else on the row changes. Answers the rows changed (database mode:
  * a Promise of it).
  */
-export function markCardChargeReversed(paymentIds, { refundedUsd = null, fullyRefunded = false, disputed = false } = {}) {
+export function markCardChargeReversed(paymentIds, { refundedUsd = null, fullyRefunded = false, disputed = false, chargedUsd = null } = {}) {
   const ids = cardPaymentIds(paymentIds);
+  const read = Number(chargedUsd) > 0 ? Number(chargedUsd) : -1;
   const amt = refundedUsd == null ? null : Number(refundedUsd);
-  const refund = fullyRefunded === true || (amt !== null && Number.isFinite(amt) && amt > 0);
+  const refund = fullyRefunded === true || (amt !== null && Number.isFinite(amt) && (amt > 0 || (amt === 0 && read > 0)));
   if (!ids.length || (!refund && disputed !== true)) return USE_PG ? Promise.resolve(0) : 0;
   // The refunded total: the price when full, else the larger of the stored and
   // the new running total, never above the price. -1 means "no refund news".
@@ -1231,19 +1236,22 @@ export function markCardChargeReversed(paymentIds, { refundedUsd = null, fullyRe
   if (USE_PG) {
     return pgWrite("mark-card-reversed", async () => {
       const r = await stateQuery(`UPDATE ${T("sales")} SET
-          refunded_usd = CASE WHEN $2::int = 1 THEN price_usd WHEN $3::double precision >= 0 THEN LEAST(price_usd, GREATEST(COALESCE(refunded_usd, 0), $3::double precision)) ELSE refunded_usd END,
+          refunded_usd = CASE WHEN $2::int = 1 THEN price_usd WHEN $3::double precision >= 0 AND $5::double precision > 0 AND (LEFT(tx, 3) = 'pi_' OR price_usd <= $5::double precision + 0.001) THEN NULLIF(LEAST(price_usd, $3::double precision), 0)
+            WHEN $3::double precision >= 0 THEN LEAST(price_usd, GREATEST(COALESCE(refunded_usd, 0), $3::double precision)) ELSE refunded_usd END,
           disputed = CASE WHEN $4::int = 1 THEN 1 ELSE disputed END,
           updated_at = ${PG_NOW_MS}
-        WHERE tx = ANY($1::text[]) AND rail IN ('card', 'card-prepaid') RETURNING *`, [ids, full, total, dis]);
+        WHERE tx = ANY($1::text[]) AND rail IN ('card', 'card-prepaid') RETURNING *`, [ids, full, total, dis, read]);
       for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
       return r.rows.length;
     }, 0);
   }
   try {
     return db.prepare(`UPDATE sales SET
-        refunded_usd = CASE WHEN ? = 1 THEN price_usd WHEN ? >= 0 THEN MIN(price_usd, MAX(COALESCE(refunded_usd, 0), ?)) ELSE refunded_usd END,
-        disputed = CASE WHEN ? = 1 THEN 1 ELSE disputed END
-      WHERE tx IN (${ids.map(() => "?").join(",")}) AND rail IN ('card', 'card-prepaid')`).run(full, total, total, dis, ...ids).changes;
+        refunded_usd = CASE WHEN @full = 1 THEN price_usd
+          WHEN @total >= 0 AND @read > 0 AND (substr(tx, 1, 3) = 'pi_' OR price_usd <= @read + 0.001) THEN NULLIF(MIN(price_usd, @total), 0)
+          WHEN @total >= 0 THEN MIN(price_usd, MAX(COALESCE(refunded_usd, 0), @total)) ELSE refunded_usd END,
+        disputed = CASE WHEN @dis = 1 THEN 1 ELSE disputed END
+      WHERE tx IN (SELECT value FROM json_each(@ids)) AND rail IN ('card', 'card-prepaid')`).run({ full, total, read, dis, ids: JSON.stringify(ids) }).changes;
   } catch { return 0; }
 }
 /** A dispute on a card charge closed. Won (or an inquiry closed with the

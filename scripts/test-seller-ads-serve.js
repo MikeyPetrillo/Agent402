@@ -48,6 +48,7 @@ const stub = createServer((req, res) => {
     }
     const pi = /^\/v1\/payment_intents\/(pi_\w+)$/.exec(u.pathname);
     if (pi) return send({ id: pi[1], object: "payment_intent", latest_charge: { id: "ch_stub", object: "charge", amount: PRICE, amount_refunded: 0, currency: "usd", payment_method_details: pi[1].startsWith("pi_stub") ? { type: "card", card: {} } : { type: "crypto", crypto: { buyer_address: "0x3333333333333333333333333333333333333333", network: "base", token_currency: "usdc" } } } });
+    if (u.pathname === "/v1/charges/ch_stub") { const back = stripe.refunds.filter((r) => r.payment_intent === "pi_usdc_held" && r.status !== "failed").reduce((n, r) => n + r.amount, 0); return send({ id: "ch_stub", object: "charge", amount: PRICE, amount_refunded: back, refunded: back >= PRICE }); }
     if (u.pathname === "/v1/refunds" && req.method === "POST") { const r = { id: `re_${stripe.refunds.length + 1}`, object: "refund", status: "succeeded", payment_intent: f.get("payment_intent"), amount: Number(f.get("amount")), metadata: { seller_ad_refund: f.get("metadata[seller_ad_refund]") } }; stripe.refunds.push(r); return send(r); }
     if (u.pathname === "/v1/refunds") return send({ object: "list", data: stripe.refunds.filter((r) => r.payment_intent === u.searchParams.get("payment_intent")), has_more: false });
     send({ object: "list", data: [], has_more: false });

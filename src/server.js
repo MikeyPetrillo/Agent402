@@ -1181,6 +1181,7 @@ import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
 import { createCardReversalHooks } from "./card-reversal-hooks.js";
+import { sendUnreadReversalNotice } from "./unread-reversal-notice.js";
 import { isOwnCreditsKey } from "./own-sales.js";
 import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, protectedSlugsAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
@@ -4485,6 +4486,8 @@ try {
     // balance follows it; a closed dispute counts a won sale again
     // (src/card-reversal-hooks.js).
     ...createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits: () => _credits, sellerAds: () => sellerAds }),
+    // A refund or dispute kept for a day because Stripe has not answered: one mail to the operator (src/unread-reversal-notice.js).
+    onUnreadLong: sendUnreadReversalNotice,
     // A refund sent on request settles by its own status (src/credits.js settleRefund).
     // A refund made by hand carries no mark of ours: a seller ad knows it by its payment.
     // One of a card monitor in a wind-down that fails later is owed again (src/credits-winddown.js).

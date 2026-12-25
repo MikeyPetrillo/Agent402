@@ -20,6 +20,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripeInvoices } from "./lib/stripe-invoices.js";
+import { chargesAsTold } from "./lib/stripe-charges.js";
 import { createCardReversalHooks } from "../src/card-reversal-hooks.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-cardline-"));
@@ -133,7 +134,7 @@ try {
     const creditsSeen = { disableByPaymentIntent: (...a) => { creditsCalls.push(["reversed", ...a]); return null; }, disputeClosed: (...a) => { creditsCalls.push(["closed", ...a]); return null; } };
     const stripe = { webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } }, subscriptions: { retrieve: async (id) => ({ id, status: "active" }) }, ...stripeInvoices({ in_web1: { amount_paid: 900, payment_intent: "pi_inv1" }, in_web2: { amount_paid: 900, payment_intent: "pi_inv2" } }) };
     process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
-    const subs = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: join(dir, "subs.json"),
+    const subs = createStripeSubscriptions({ stripe: chargesAsTold(stripe), baseUrl: "https://agent402.tools", storePath: join(dir, "subs.json"),
       onInvoicePaid: ({ invoiceId, product, amountUsd }) => sl.recordSale({ slug: product || "monitor", priceUsd: amountUsd, rail: "card", network: "stripe", payer: null, tx: invoiceId, wire: "stripe-subscription" }),
       // The hooks server.js wires (src/card-reversal-hooks.js), with a credits store that records the call.
       ...((h) => ({
@@ -253,6 +254,37 @@ try {
     void calls;
   }
 
+  // ---- a refund that failed: the sale follows its charge's total as read, down as well as up ----
+  {
+    const charges = {}, down = { on: false }, refundedOf = (tx) => sl.cardSaleReversalRows().find((r) => r.tx === tx)?.refundedUsd || 0;
+    const stripe = { webhooks: { constructEvent: (b) => JSON.parse(b.toString()) }, charges: { retrieve: async (id) => { if (down.on) throw Object.assign(new Error("away"), { statusCode: 503 }); return { id, object: "charge", ...charges[id] }; } }, refunds: { list: async () => ({ data: [], has_more: false }) },
+      ...stripeInvoices({ in_fall: { amount_paid: 700, payment_intent: "pi_fall" }, in_two: { amount_paid: 700, payments: [{ pi: "pi_two_a", cents: 300 }, { pi: "pi_two_b", cents: 400 }] } }) };
+    const subs = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: join(dir, "subs-fall.json"), ...createCardReversalHooks({ markCardChargeReversed: sl.markCardChargeReversed, markCardDisputeClosed: sl.markCardDisputeClosed, credits: () => null }) });
+    let n = 0;
+    const say = (type, object) => subs.handleWebhook(Buffer.from(JSON.stringify({ id: `evt_fall_${++n}`, type, data: { object } })), "s").then(() => 200, (e) => e.statusCode);
+    const told = async (ch, pi, amount, back) => { charges[ch] = { amount, amount_refunded: back, refunded: back >= amount }; return say("charge.refunded", { id: ch, payment_intent: pi, ...charges[ch] }); };
+    const failed = (ch, pi, back) => { charges[ch] = { ...charges[ch], amount_refunded: back, refunded: false }; return say("refund.failed", { id: `re_${ch}`, status: "failed", charge: ch, payment_intent: pi, metadata: {} }); };
+    const line0 = card().allTimeUsd;
+    sl.recordSale({ slug: "domain-audit", priceUsd: 9, rail: "card", network: "stripe", payer: null, tx: "pi_fell", wire: "stripe-checkout" });
+    for (const id of ["in_fall", "in_two"]) sl.recordSale({ slug: "domain-monitor", priceUsd: 7, rail: "card", network: "stripe", payer: null, tx: id, wire: "stripe-subscription" });
+    const quiet = console.error; console.error = () => {}; const at = [];
+    await told("ch_fell", "pi_fell", 900, 900); at.push(refundedOf("pi_fell"));
+    down.on = true; const away = await failed("ch_fell", "pi_fell", 0); at.push(refundedOf("pi_fell"));
+    down.on = false; const back = await failed("ch_fell", "pi_fell", 0); at.push(refundedOf("pi_fell"));
+    const late = [];
+    await told("ch_part", "pi_fell", 900, 500); late.push(refundedOf("pi_fell")); await failed("ch_part", "pi_fell", 200); late.push(refundedOf("pi_fell"));
+    charges.ch_part.amount_refunded = 0; await say("charge.refunded", { id: "ch_part", payment_intent: "pi_fell", amount: 900, amount_refunded: 900, refunded: true }); late.push(refundedOf("pi_fell"));
+    const inv = [];
+    await told("ch_fall", "pi_fall", 700, 700); inv.push(refundedOf("in_fall")); await failed("ch_fall", "pi_fall", 0); inv.push(refundedOf("in_fall"));
+    await told("ch_two_a", "pi_two_a", 300, 200); await told("ch_two_b", "pi_two_b", 400, 100); inv.push(refundedOf("in_two"));
+    console.error = quiet;
+    ok(at.join() === "9,9,0" && away === 503 && back === 200, `a sale whose refund failed is not refunded; while its charge cannot be read the event is asked for again (${at}; ${away}, ${back})`);
+    ok(late.join() === "5,2,0", `the sale keeps what still stands, and an old event's total never comes back (${late})`);
+    ok(inv.slice(0, 2).join() === "7,0" && near(card().allTimeUsd, line0 + 9 + 7 + 5), `so does a monitor's invoice (${inv.slice(0, 2)})`);
+    ok(inv[2] === 2, `one of an invoice's two payments never lowers what the other marked ($${inv[2]})`);
+    for (const [tx, usd] of [["pi_fell", 9], ["in_fall", 7], ["in_two", 7]]) sl.markCardChargeReversed([tx], { refundedUsd: usd, fullyRefunded: true }); // out of the counts below
+  }
+
   // ---- a refund told of while its invoices could not be read, and a credits refund a holder asked for ----
   // The event is read again later; by then the refund may have failed, been made again by hand, or stand in part.
   {
@@ -268,7 +300,7 @@ try {
       const stripe = {
         checkout: { sessions: { retrieve: async () => session } }, charges: { retrieve: async () => charge() },
         paymentIntents: { retrieve: async () => ({ id: pi, latest_charge: { ...charge(), payment_method_details: { type: "card", card: { fingerprint: `f${name}` } } } }) },
-        refunds: { create: async (a) => { made = true; meta = a.metadata || {}; total = a.amount; return refund(); }, list: async () => ({ data: made ? [refund()] : [], has_more: false }), retrieve: async () => refund() },
+        refunds: { create: async (a) => { made = true; meta = a.metadata || {}; total = a.amount; return refund(); }, list: async () => ({ data: [...(made ? [refund()] : []), ...(status === "failed" && total > 0 ? [{ id: `re_hand_${name}`, amount: total, status: "succeeded", metadata: {} }] : [])], has_more: false }), retrieve: async () => refund() },
         invoicePayments: { list: async () => { if (down) throw down; return { data: [], has_more: false }; } }, webhooks: { constructEvent: (b) => JSON.parse(b) },
       };
       const credits = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: join(dir, name), log: () => {} });

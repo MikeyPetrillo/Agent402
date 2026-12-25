@@ -18,6 +18,7 @@
 //   different moments.
 // Rollout switch = STRIPE_SECRET_KEY (same key as the one-shot checkout).
 import { invoicesOfPayment, unread as unreadAs } from "./stripe-invoice-payments.js";
+import { liveRefundsOf, refundRow } from "./stripe-refused.js";
 import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -207,6 +208,8 @@ const newer = (a, b) => (!a ? b : !b ? a : String(b.updatedAt || "") > String(a.
 // reset it to a reassuring-looking zero. Counts only, never event bodies.
 /** A refund or dispute whose monitor could not be read is read again this often. */
 const REREAD_MS = 15 * 60_000;
+// How long a refund or dispute stays kept before the operator is told of it.
+export const UNREAD_TELL_MS = 24 * 3_600_000;
 const TALLY_SUFFIX = ".webhooks.json";
 const emptyTally = () => ({ received: 0, verified: 0, rejected: 0, unconfigured: 0, byType: {}, lastAt: null, lastType: null, lastRejectAt: null, lastRejectReason: null, since: new Date().toISOString() });
 const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t, byType: t.byType || {} } : emptyTally());
@@ -221,7 +224,7 @@ const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t,
  *   while signing is off; called on invoice.paid with an amount paid, and the
  *   answer is kept on the record (`signedReceipts`, the newest last)
  */
-export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onPaymentSessionFailed = null, onChargeReversed, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
+export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onPaymentSessionFailed = null, onChargeReversed, onChargeTotal = null, onUnreadLong = null, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log: () => {} });
   const tallyDoc = createJsonDocument({ file: path + TALLY_SUFFIX, log: () => {} });
@@ -603,14 +606,16 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
   // monitor it paid for. Resolves false when the event must be sent again.
   // While its invoices cannot be read, what the event said is kept (noteUnread)
   // and read again here: "not known" is never taken as "paid for no monitor".
-  async function reversedNow(type, obj) {
+  // `onlyTotal`: no refund stands on the charge, or one failed: the sale follows the charge's total, and nothing else moves.
+  async function reversedNow(type, obj, onlyTotal = false) {
+    if (onlyTotal && typeof onChargeTotal !== "function") return { stored: true, why: null };
     let stored = true, why = null;
     if (type !== "charge.dispute.closed") {
       // Money went back (or is contested): let the credits store claw back
       // (a charge says how much of it was refunded, and whether all of it).
       const pi = idOf(obj?.payment_intent);
       const reversal = type === "charge.refunded"
-        ? { amountRefundedCents: Number.isFinite(Number(obj?.amount_refunded)) ? Number(obj.amount_refunded) : null, fullyRefunded: obj?.refunded === true }
+        ? { amountRefundedCents: Number.isFinite(Number(obj?.amount_refunded)) ? Number(obj.amount_refunded) : null, fullyRefunded: obj?.refunded === true, chargeCents: Number.isSafeInteger(obj?.amount) ? obj.amount : null, refunds: obj.live_refunds || [] }
         : { amountRefundedCents: null, fullyRefunded: true, disputeId: typeof obj?.id === "string" ? obj.id : null };
       // The subscription invoices this payment paid (the charge's own
       // invoice when it names one), so the sale ledger finds an invoice sale.
@@ -619,6 +624,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
       if (paid.again) stored = false; // the hooks still run now: each is the same on a repeat
       why = paid.why;
       if (pi) reversal.invoiceIds = paid.ids;
+      if (onlyTotal) { if (pi) await onChargeTotal(pi, reversal); return { stored, why }; }
       if (pi && typeof onChargeReversed === "function") { try { await onChargeReversed(pi, type, reversal); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
       // A disputed subscription payment stops its fulfillment: the record
       // is marked (its status still follows Stripe) and listActive drops it.
@@ -662,33 +668,43 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
   // A read Stripe refuses outright, which sending the event again cannot mend, and the word for a failed one.
   const readRefused = (e) => [400, 401, 403, 404].includes(e?.statusCode);
   const readWhy = (e) => String(e?.statusCode ? `stripe_${e.statusCode}` : e?.unread || e?.type || "stripe_unread").slice(0, 60);
-  // A refund told of earlier, as its charge stands now: the refund may have failed since, and its event still names
-  // the old total. Throws when Stripe does not say.
+  // A refunded charge as it stands now, with the refunds that stand on its payment. Its event names the total of its
+  // own day, and Stripe can send that again after a refund failed. Throws when Stripe does not say.
   async function refundedNow(obj) {
-    const c = await stripe.charges.retrieve(idOf(obj), {}, { timeout: 8000, maxNetworkRetries: 1 });
+    const pi = idOf(obj.payment_intent), asks = { timeout: 8000, maxNetworkRetries: 1 };
+    const [c, live] = await Promise.all([stripe.charges.retrieve(idOf(obj), {}, asks), pi ? liveRefundsOf(stripe, pi, asks) : []]);
     if (c?.id !== idOf(obj) || !Number.isSafeInteger(c.amount_refunded) || c.amount_refunded < 0) throw unreadAs("charge_shape");
-    return { ...obj, amount: c.amount ?? obj.amount, amount_refunded: c.amount_refunded, refunded: c.refunded === true };
+    return { ...obj, amount: c.amount ?? obj.amount, amount_refunded: c.amount_refunded, refunded: c.refunded === true,
+      live_refunds: live.map(refundRow) };
   }
-  async function reversed(type, obj) {
+  // One charge at a time, so that an older reading never lands after a newer one.
+  const lanes = new Map();
+  function inLane(id, work) {
+    const run = (lanes.get(id) || Promise.resolve()).then(work), end = run.catch(() => {}).then(() => { if (lanes.get(id) === end) lanes.delete(id); });
+    lanes.set(id, end);
+    return run;
+  }
+  // A refund failed: its charge's total is lower than what the sale was marked with.
+  const refundFell = (r) => inLane(idOf(r.charge), async () => (await reversedNow("charge.refunded", await refundedNow({ id: idOf(r.charge), payment_intent: idOf(r.payment_intent) }), true)).stored);
+  const reversed = (type, obj) => (idOf(obj) ? inLane(idOf(obj), () => reversedIn(type, obj)) : reversedIn(type, obj));
+  async function reversedIn(type, obj) {
     const id = idOf(obj);
-    if (!id) return (await reversedNow(type, obj)).stored;
+    if (!id) return type === "charge.refunded" ? false : (await reversedNow(type, obj)).stored; // a charge with no id cannot be read
     const rows = await unreadRows();
     const kept = isRec(rows?.[id]) ? rows[id] : null, START = "charge.dispute.created", END = "charge.dispute.closed";
     // What was kept of the same dispute is applied with it, its start before its close.
     const steps = type === END && kept?.events?.[START] ? [[START, kept.events[START]], [type, obj]] : type === START && kept?.events?.[END] ? [[type, obj], [END, kept.events[END]]] : [[type, obj]];
     let stored = rows !== null, why = null;
-    // A refund already kept is read again from its charge (a resent event names the total of its own day). Not read:
-    // it stays kept and nothing is applied, unless this event tells of more than the kept one did.
-    if (type === "charge.refunded" && kept) {
-      try { obj = await refundedNow(obj); steps.splice(0, steps.length, ...(obj.amount_refunded > 0 ? [[type, obj]] : [])); }
+    // What a refund's event says it came to is never applied: the charge is read on every delivery and every reading of a
+    // kept one. Not read: nothing is applied, the event is kept, and it is asked for again.
+    if (type === "charge.refunded") {
+      try { obj = await refundedNow(obj); steps.splice(0, steps.length, [type, obj, obj.amount_refunded === 0]); }
       catch (e) {
-        if (!(Number(obj?.amount_refunded) > Number(kept.events?.[type]?.amount_refunded))) {
-          console.error(`[stripe] what a kept refund's charge shows now could not be read (${readWhy(e)}); it stays kept`);
-          why = readWhy(e); stored = stored && readRefused(e); steps.length = 0;
-        }
+        console.error(`[stripe] what a refund's charge shows now could not be read (${readWhy(e)}); its event is kept, and read again`);
+        why = readWhy(e); stored = false; steps.length = 0;
       }
     }
-    for (const [t, o] of steps) { const r = await reversedNow(t, o); stored = stored && r.stored; why ||= r.why; }
+    for (const [t, o, none] of steps) { const r = await reversedNow(t, o, none); stored = stored && r.stored; why ||= r.why; }
     if (!why && !kept) return stored;
     const r = await unreadDoc.update((b) => {
       const body = isRec(b) ? b : {}, cur = isRec(body[id]) ? body[id] : null, at = new Date().toISOString();
@@ -706,12 +722,29 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
   /** The refunds and disputes whose monitor is not known yet: each is read again. */
   let rereading = null;
   const rereadUnread = () => (rereading ||= (async () => {
-    for (const id of Object.keys(await unreadRows() || {})) {
+    // The least tried first, so that one that is never answered holds up no other.
+    for (const id of Object.entries(await unreadRows() || {}).sort((a, b) => (Number(a[1]?.tries) || 0) - (Number(b[1]?.tries) || 0)).map(([x]) => x)) {
       const row = (await unreadRows())?.[id]; // as it stands now: an event may have settled it since
       const type = ["charge.dispute.closed", "charge.dispute.created", "charge.refunded"].find((x) => row?.events?.[x]);
       if (type) await reversed(type, row.events[type]).catch(() => {});
     }
+    await tellOfOld().catch(() => {});
   })().finally(() => { rereading = null; }));
+  // Rows kept for a day are told to the operator once (onUnreadLong): marked before it is told, so that no other server
+  // tells it too, and unmarked when it was not sent, so that the next reading tries again. The rows stay.
+  async function tellOfOld() {
+    if (typeof onUnreadLong !== "function") return;
+    let mine = {};
+    const old = (r) => isRec(r) && !r.toldAt && Date.now() - Date.parse(r.since) >= UNREAD_TELL_MS;
+    if (!Object.values(await unreadRows() || {}).some(old)) return;
+    const at = new Date().toISOString();
+    const r = await unreadDoc.update((b) => { mine = {}; for (const [id, x] of Object.entries(isRec(b) ? b : {})) if (old(x)) { x.toldAt = at; mine[id] = x; } return Object.keys(mine).length ? b : SKIP_UPDATE; }, { fallback: {} });
+    const rows = Object.values(mine).map((x) => ({ events: Object.keys(x.events || {}), since: x.since, why: x.why }));
+    if (!r?.ok || !rows.length) return;
+    console.error(`[stripe] ${rows.length} refund or dispute event(s) kept for over a day; see reversalsNotMatched on the operator's monitors read`);
+    if (await Promise.resolve(onUnreadLong(rows)).catch(() => false) !== false) return;
+    await unreadDoc.update((b) => { for (const id of Object.keys(mine)) if (isRec(b?.[id]) && b[id].toldAt === at) delete b[id].toldAt; return b; }, { fallback: {} });
+  }
   /** For the operator: each payment a refund or a dispute was told of while its invoice could not be read. */
   async function listUnread() {
     const all = await unreadRows();
@@ -896,8 +929,21 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           // (matched by the refund's metadata and payment). A hook that throws
           // leaves the event unacknowledged, so Stripe delivers it again; the
           // hook is idempotent on a repeat.
-          const obj = event.data.object;
-          if (obj?.id && typeof onRefundUpdated === "function") { try { await onRefundUpdated(obj); } catch { stored = false; } }
+          // A credits refund said to have succeeded is read as it stands now: Stripe can send that again after it failed.
+          let obj = event.data.object;
+          if (obj?.id && typeof onRefundUpdated === "function") {
+            try {
+              if (obj.status === "succeeded" && obj.metadata?.credits_refund_request) {
+                const r = await stripe.refunds.retrieve(obj.id, {}, { timeout: 8000, maxNetworkRetries: 1 });
+                if (r?.id !== obj.id || typeof r.status !== "string") throw unreadAs("refund_shape");
+                obj = { ...obj, status: r.status };
+              }
+              await onRefundUpdated(obj);
+            } catch { stored = false; }
+          }
+          if (["failed", "canceled"].includes(obj?.status) && idOf(obj.charge) && idOf(obj.payment_intent) && typeof onChargeTotal === "function") {
+            try { if (!await refundFell(obj)) stored = false; } catch { stored = false; }
+          }
           break;
         }
         case "radar.early_fraud_warning.created": {

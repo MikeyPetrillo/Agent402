@@ -229,7 +229,8 @@ LLC: credit the entity, never a personal name.
   (whether a provider's error is a content-filter verdict: the 422 `content_filtered` rule the video
   and image routes share), `src/funding-runway.js` (an early `low-soon` word for the spending and
   fee wallets, from the readings the low-water alarms take; `src/funding-notice.js` mails it to the
-  operator once a wallet; `.claude/rules/ops.md`).
+  operator once a wallet; `.claude/rules/ops.md`), `src/unread-reversal-notice.js` (one mail to the operator
+  for refund and dispute events kept over a day; `.claude/rules/payments.md`).
 - `src/capability-gaps.js` (tasks the catalog does not do: one named list that `/api/find`,
   `/api/route` and route-and-execute read, so a query in a family is a miss unless a row is named
   for it; `.claude/rules/index-router.md`), `src/find-scope.js` (`/api/find`'s scope lists: a part of

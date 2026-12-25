@@ -41,7 +41,7 @@
 // directory once. While the directory exists, every row write is also written
 // to the key's file (best effort, never the verdict), so a rollback to the
 // previous build reads current balances.
-import { refusedByStripe, tooSoonToRepeat, liveRefundsOf } from "./stripe-refused.js";
+import { refusedByStripe, tooSoonToRepeat, liveRefundsOf, refundRow } from "./stripe-refused.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { chargeWaived } from "./charge-waiver.js";
@@ -2773,7 +2773,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   //   - pending: the part waits on that refund, unless it already waits on
   //     another or that refund failed before.
   // Answers true (the request changed), "noted" (only the failure list) or null.
-  function applyRefundOn(rec, { keyId, pi, id, st }) {
+  // `handIds`: the refunds made by hand that settled the part, so that one of
+  // them failing later makes it owed again.
+  function applyRefundOn(rec, { keyId, pi, id, st, handIds = null }) {
     if (!rec?.refundRequest || rec.keyId !== keyId) return null;
     const parts = partsOf(rec);
     const part = parts.find((p) => p.pi === pi);
@@ -2785,12 +2787,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (id && part.refundId && id !== part.refundId) log(`[credits] key ${keyId}: a second refund (${id}) succeeded for a request already refunded by ${part.refundId}; check it in Stripe`);
         return null;
       }
-      Object.assign(part, { state: "done", refundId: id || part.refundId || null, doneAt: at });
+      Object.assign(part, { state: "done", refundId: id || part.refundId || null, doneAt: at, ...(handIds?.length ? { handIds } : {}) });
       noteRefundedTo(rec, pi, part.targetCents);
       log(`[credits] key ${keyId}: unspent balance refunded on request ($${((Number(part.cents) || 0) / 100).toFixed(2)}${id ? `, ${id}` : ""})`);
     } else if (st === "failed" || st === "canceled") {
       if (id && failed.includes(id)) return null;
-      const current = part.state === "done" ? part.refundId === id : !part.refundId || part.refundId === id;
+      const current = part.state === "done" ? part.refundId === id || (part.handIds || []).includes(id) : !part.refundId || part.refundId === id;
       if (!current) {
         if (!id) return null;
         part.failedIds = [...failed, id].slice(-20);
@@ -2799,7 +2801,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       }
       if (part.state === "done") unnoteRefunded(rec, pi, part.cents);
       Object.assign(part, { state: "failed", why: `refund_${st}`, refundId: null, failedIds: [...failed, ...(id ? [id] : [])].slice(-20) });
-      delete part.doneAt;
+      delete part.doneAt; delete part.handIds;
       log(`[credits] key ${keyId}: refund on request ${st} at Stripe${id ? ` (${id})` : ""}; owed: asking again sends it anew, or refund it by hand (creditsRefunds on /api/gateway-status)`);
     } else if (st === "pending" || st === "requires_action") {
       if (!id || part.state === "done" || failed.includes(id) || part.refundId) return null;
@@ -2807,6 +2809,39 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     } else return null;
     rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
     return true;
+  }
+  // The refunds of `live` ({ id, amount, status, created, request }: what
+  // stands on the part's payment) less any the part knows to have failed,
+  // newest first, with their total.
+  function standingOn(part, live) {
+    const gone = new Set([...(part.failedIds || []), ...(part.handFailed || [])]);
+    const rows = live.filter((x) => !gone.has(x.id)).sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0));
+    return { rows, total: rows.reduce((n, x) => n + (Number(x.amount) || 0), 0) };
+  }
+  // The newest of `rows` that together come to `cents`.
+  const newestTo = (rows, cents) => { let n = 0; return rows.filter((x) => n < cents && ((n += Number(x.amount) || 0), true)); };
+  // An unsent part settled by the refunds that stand on its payment: once they
+  // reach its target, ours by its own status, or, with none of ours, the ones
+  // made by hand. A charge's total alone never says which refund it counts.
+  // A part waiting on a refund of ours is left to it while that one stands.
+  function settleByRefunds(rec, { keyId, pi, live }) {
+    const part = partsOf(rec).find((p) => p.pi === pi);
+    if (!part || part.state === "done" || !(Number(part.targetCents) > 0)) return null;
+    const { rows, total } = standingOn(part, live);
+    if (total < Number(part.targetCents) || (part.refundId && rows.some((x) => x.id === part.refundId))) return null;
+    if (part.refundId) applyRefundOn(rec, { keyId, pi, id: part.refundId, st: "failed" }); // gone at Stripe: its own word is still on the way
+    const mine = rows.find((x) => x.request === keyId);
+    return applyRefundOn(rec, mine ? { keyId, pi, id: mine.id, st: String(mine.status || "") } : { keyId, pi, id: null, st: "succeeded", handIds: newestTo(rows, Number(part.cents) || 0).map((x) => x.id) });
+  }
+  // A refund made by hand failed: a part it settled is owed again; one still
+  // open remembers it, so that an older reading of the payment cannot count it.
+  function handRefundFailed(rec, { pi, id, st }) {
+    const parts = partsOf(rec), part = parts.find((p) => p.pi === pi);
+    if (!part || (part.handFailed || []).includes(id)) return null;
+    if (part.state === "done") return (part.handIds || []).includes(id) ? applyRefundOn(rec, { keyId: rec.keyId, pi, id, st }) : null;
+    part.handFailed = [...(part.handFailed || []), id].slice(-20);
+    rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
+    return "noted";
   }
   // "refund-requested": the holder asked for the unspent balance back (requestRefund).
   // "refunded-winddown": the wind-down run refunded the unspent balance
@@ -2829,7 +2864,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     return Math.min(out, after - before);
   }
-  function disableByPaymentIntent(paymentIntent, reason = "refunded", { amountRefundedCents = null, fullyRefunded = null, disputeId = null } = {}) {
+  function disableByPaymentIntent(paymentIntent, reason = "refunded", { amountRefundedCents = null, fullyRefunded = null, disputeId = null, refunds = null } = {}) {
     if (!paymentIntent) return answer(null);
     const cents = amountRefundedCents == null ? null : Number(amountRefundedCents);
     const clawback = (r) => {
@@ -2879,7 +2914,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         // A requested refund made by hand in Stripe is done once the charge shows it.
         // One we sent (its Stripe refund id is recorded) is settled by that
         // refund's own events instead: a charge counts a pending refund too.
-        if (r.refundRequest && r.refundRequest.state !== "done") {
+        // `refunds`: the refunds behind that total, when the caller read them:
+        // they decide (settleByRefunds).
+        if (r.refundRequest && r.refundRequest.state !== "done" && Array.isArray(refunds)) settleByRefunds(r, { keyId: r.keyId, pi: paymentIntent, live: refunds });
+        else if (r.refundRequest && r.refundRequest.state !== "done") {
           const part = partsOf(r).find((p) => p.pi === paymentIntent);
           if (part && part.state !== "done" && !part.refundId && Number(part.targetCents) > 0 && Math.round(cents) >= Number(part.targetCents)) applyRefundOn(r, { keyId: r.keyId, pi: paymentIntent, id: null, st: "succeeded" });
         }
@@ -3432,6 +3470,20 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         const c = p?.latest_charge;
         if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0), wallet: walletOfCharge(c.payment_method_details), crypto: c.payment_method_details?.crypto || null, stablecoin: chargeIsStablecoin(c.payment_method_details), screen: chargeRefundScreen(c.payment_method_details) };
       } catch { /* decided below */ }
+      // Some of the part went back already, by a refund that is not ours: a
+      // whole send beside it would return more than is owed. It stays owed for
+      // a person, and is done once the payment's refunds reach its target.
+      const had = Math.max(0, (Number(part.targetCents) || 0) - (Number(part.cents) || 0));
+      let live = null;
+      if (charge && (charge.refunded > had || charge.refunded >= part.targetCents)) {
+        try { live = (await liveRefundsOf(stripe, pi)).map(refundRow); } catch { continue; } // decided later
+        const { rows, total } = standingOn(part, live), extra = total < part.targetCents ? newestTo(rows, total - had) : [];
+        if (extra.length && !extra.some((x) => x.request === keyId)) {
+          await failPart(pi, "part_returned_by_hand");
+          log(`[credits] key ${keyId}: part of the requested refund of ${pi} was already returned by hand; nothing sent - refund the rest by hand`);
+          continue;
+        }
+      }
       // A refund that already landed (a lost reply, a send from another
       // container, or one made by hand) is recorded, never sent again; on a
       // later send, a charge that cannot be read sends nothing.
@@ -3440,15 +3492,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         // refunds themselves decide: the live ones (not failed or canceled)
         // reach the target, and ours among them settles by its status, or none
         // of ours means it was made by hand. Unreadable: decided later.
-        let list = null;
-        try { list = await stripe.refunds.list({ payment_intent: pi, limit: 100 }); } catch { continue; }
-        const failedIds = Array.isArray(part.failedIds) ? part.failedIds : [];
-        const live = (list?.data || []).filter((x) => x && x.status !== "failed" && x.status !== "canceled" && !failedIds.includes(x.id));
-        if (live.reduce((n, x) => n + (Number(x.amount) || 0), 0) >= part.targetCents) {
-          const mine = live.find((x) => x?.metadata?.credits_refund_request === keyId);
-          await report(mine || { id: null, status: "succeeded" }, pi);
-          continue;
-        }
+        if (standingOn(part, live).total >= part.targetCents) { await step((rec) => (settleByRefunds(rec, { keyId, pi, live }) ? true : null)); continue; }
       }
       // The wallet is screened again before every send: a stablecoin refund
       // goes back to the wallet that paid, and a wallet put on the sanctions
@@ -3496,7 +3540,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       } catch { unconfirmed = true; continue; } // not written: not sent
       if (charge.stablecoin) { try { await markApproval(pi, "approved"); } catch { /* the send below is the approval's own */ } }
       try {
-        const r = await stripe.refunds.create({ payment_intent: pi, amount: part.cents, metadata: { credits_refund_request: keyId, ...(rr.cause === "winddown" ? { credits_winddown: "1" } : {}) } }, { idempotencyKey: idem });
+        let r = await stripe.refunds.create({ payment_intent: pi, amount: part.cents, metadata: { credits_refund_request: keyId, ...(rr.cause === "winddown" ? { credits_winddown: "1" } : {}) } }, { idempotencyKey: idem });
+        // A repeated request is answered with what its first try was: the refund
+        // itself says how it stands now, and until it is read it is pending.
+        if (tried && r?.id && r.status === "succeeded") { const stands = await stripe.refunds.retrieve(r.id).catch(() => null); r = { ...r, status: stands?.id === r.id ? stands.status : "pending" }; }
         await report(r, pi);
         const st = String(r?.status || "");
         if (st === "failed" || st === "canceled") log(`[credits] key ${keyId}: refund on request ${st} at Stripe; asking again sends it anew, or refund it by hand (creditsRefunds on /api/gateway-status)`);
@@ -3789,7 +3836,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const id = typeof refund?.id === "string" ? refund.id : null;
     const pi = typeof refund?.payment_intent === "string" ? refund.payment_intent : refund?.payment_intent?.id || null;
     const st = String(refund?.status || "");
-    if (!keyId || !id || !pi) return answer(null);
+    if (!id || !pi) return answer(null);
+    if (!keyId) {
+      // One made by hand names no request: only its failure can matter here.
+      if (st !== "failed" && st !== "canceled") return answer(null);
+      const undo = (rec) => { const did = paidBy(rec, pi) && rec.refundRequest ? handRefundFailed(rec, { pi, id, st }) : null; return did ? { rec, result: did === "noted" ? null : rec.keyId } : { result: null }; };
+      if (usePg) return allKeys().then((xs) => { const hit = xs.find((x) => paidBy(x.rec, pi)); return hit ? mutatePg(hit.hash, undo) : null; });
+      for (const { hash, rec } of allKeys()) { if (paidBy(rec, pi)) return mutateFile(hash, undo); }
+      return null;
+    }
     const step = (rec) => {
       if (!rec?.refundRequest || rec.keyId !== keyId || !paidBy(rec, pi)) return { result: null };
       const changed = applyRefundOn(rec, { keyId, pi, id, st });

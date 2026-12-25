@@ -19,6 +19,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chargesAsTold } from "./lib/stripe-charges.js";
 
 const { STRIPE_API_VERSION, newStripeClient } = await import("../src/stripe-api-version.js");
 const { createStripeSubscriptions } = await import("../src/stripe-subscriptions.js");
@@ -45,7 +46,7 @@ function rig(label, { failRefundOnce = false } = {}) {
     checkout: { sessions: { retrieve: async () => { throw new Error("not read here"); } } },
   };
   const subs = createStripeSubscriptions({
-    stripe, baseUrl: "https://agent402.tools", storePath: join(DIR, `${label}.json`),
+    stripe: chargesAsTold(stripe), baseUrl: "https://agent402.tools", storePath: join(DIR, `${label}.json`),
     onInvoicePaid: (i) => calls.push(["invoicePaid", i]),
     onPaymentSession: async (s) => { calls.push(["paymentSession", { id: s.id, mode: s.mode, pi: s.payment_intent, taxIds: s.customer_details?.tax_ids || [] }]); },
     onChargeReversed: async (pi, type, reversal) => { calls.push(["chargeReversed", pi, type, reversal]); },

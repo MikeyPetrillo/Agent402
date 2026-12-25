@@ -141,6 +141,7 @@ t node scripts/test-credits-promo.js
 t node scripts/test-credits-usdc-refunds.js
 # A refund retry racing its own refund.failed never records the older refund over a newer one; a success settles once.
 t node scripts/test-credits-refund-race.js
+t node scripts/test-refund-event-orders.js
 # A credits top-up paid from a wallet (off by default): whole cents, one purchase per Idempotency-Key, a challenge that pays only its own purchase, every refusal before money moves, credit only after the chain's proof, one outcome per transfer; the HTTP shape (offline)
 t node scripts/test-credits-purchase.js
 # The key's side of it: which keys the route serves, the reservation, the daily limit with the paying wallet counted across keys, credit once, wallet-bought credit final on a refund request, the three-state screen and the re-screen, the switch and its copy, the books (offline)

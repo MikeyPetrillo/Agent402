@@ -508,6 +508,9 @@ try {
     const c1 = sl.cardSales({ days: 30 });
     ok(c1.allTimeCount === c0.allTimeCount + 2 && Math.abs(c1.allTimeUsd - c0.allTimeUsd - 24) < 1e-9, "both are card payments");
     ok((await sl.markCardChargeReversed(["pi_pgpack"], { refundedUsd: 5 })) === 1, "a partial refund marks the pack row");
+    const back = async (o) => { await sl.markCardChargeReversed(["pi_pgpack"], o); return Number((await q(`SELECT refunded_usd FROM ${S}.sales WHERE tx = 'pi_pgpack'`))[0].refunded_usd); };
+    const seq = [await back({ refundedUsd: 3 }), await back({ refundedUsd: 3, chargedUsd: 20 }), await back({ refundedUsd: 0, chargedUsd: 20 }), await back({ refundedUsd: 5, chargedUsd: 20 })];
+    ok(seq.join() === "5,3,0,5", `a total read from the charge replaces the stored one, also downward; one that was not only grows (${seq})`);
     ok((await sl.markCardChargeReversed(["pi_other", "in_pgsub"], { disputed: true })) === 1, "a dispute marks the invoice row by its invoice id");
     const c2 = sl.cardSales({ days: 30 });
     ok(c2.allTimeCount === c0.allTimeCount + 1 && Math.abs(c2.allTimeUsd - c0.allTimeUsd - 15) < 1e-9, `the pack counts what was kept and the disputed invoice leaves (${JSON.stringify(c2)})`);

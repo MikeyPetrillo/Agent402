@@ -39,7 +39,7 @@ const stripe = {
       charges[a.payment_intent].amount_refunded += a.amount;
       return { id: `re_${creates.length}`, amount: a.amount, status: "succeeded", payment_intent: a.payment_intent, metadata: a.metadata || {} };
     },
-    retrieve: async () => { throw new Error("not used"); },
+    retrieve: async (id) => ({ id, status: "succeeded" }),
     list: async ({ payment_intent }) => ({ data: creates.filter((c) => c.pi === payment_intent).map((c, i) => ({ id: `re_l${i}`, amount: c.amount, status: "succeeded" })) }),
   },
 };

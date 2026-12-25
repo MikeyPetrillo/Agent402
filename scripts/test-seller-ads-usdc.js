@@ -58,6 +58,7 @@ function rig(set = {}, over = {}) {
       expire: async (id) => { w.calls.push(["expire", id]); const s = w.sessions.get(id); if (s.status !== "open" || w.expireFails) throw new Error("only an open session can be expired"); s.status = "expired"; return s; },
     } },
     paymentIntents: { retrieve: async (id) => { w.calls.push(["pi", id]); if (w.unread) throw new Error("no answer"); return { id, latest_charge: structuredClone(w.charges.get(id) ?? null) }; } },
+    charges: { retrieve: async (id) => { const c = w.charges.get(id.slice(3)); return { id, ...structuredClone(c), refunded: c.amount_refunded >= c.amount }; } },
     refunds: {
       list: async ({ payment_intent }) => ({ data: w.refunds.filter((r) => r.payment_intent === payment_intent) }),
 // As the processor keeps a key: its first answer, a saved error included, for 24 hours; a request under a key still in hand is a 409.
@@ -113,7 +114,7 @@ function rig(set = {}, over = {}) {
   /** A refund made by hand in the processor's dashboard, and its later word. */
   w.hand = (pi, cents = PRICE, status = "succeeded") => { const r = { id: `re_hand_${w.refunds.length + 1}`, payment_intent: pi, amount: cents, status, metadata: {} }; w.refunds.push(r); w.charges.get(pi).amount_refunded += cents; return r; };
   w.fail = (r) => { r.status = "failed"; w.charges.get(r.payment_intent).amount_refunded -= r.amount; return w.hook("refund.failed", structuredClone(r)); };
-  w.refunded = (pi, cents = PRICE) => w.hook("charge.refunded", { payment_intent: pi, amount_refunded: cents, refunded: cents >= PRICE });
+  w.refunded = (pi, cents = PRICE) => w.hook("charge.refunded", { id: `ch_${pi}`, payment_intent: pi, amount_refunded: cents, refunded: cents >= PRICE });
   // The webhook, as src/server.js wires it.
   const subs = createStripeSubscriptions({
     stripe, baseUrl: "https://agent402.test", storePath: join(TMP, `subs-${rigs}.json`),
@@ -483,7 +484,7 @@ for (const [what, how, why, cents, currency] of [
   const both = await Promise.all([w.ads.approveRefund(a.id, { live: true }), w.make().approveRefund(a.id, { live: true }).catch((e) => e)]);
   ok(both[0].refunds[0].result === "sent" && w.refunds.length === 1 && w.refunds[0].amount === PRICE && w.refunds[0].payment_intent === a.pi && w.refunds[0].metadata.seller_ad_refund === `${a.id}:e1`, "approved again, on two servers at once: one refund of the whole price");
   ok((await w.get(a.id)).refunds[0].state === "done" && !("refundsOwed" in await w.ads.report()) && w.ads.reviewWord() === "clear" && (await thrown(() => w.ads.approveRefund(a.id, { live: true })))?.statusCode === 409 && w.refunds.length === 1, "then nothing is owed, and a further approval is refused");
-  await w.hook("charge.refunded", { payment_intent: a.pi, amount_refunded: PRICE, refunded: true });
+  await w.hook("charge.refunded", { id: `ch_${a.pi}`, payment_intent: a.pi, amount_refunded: PRICE, refunded: true });
   ok((await w.ads.status(a.id, a.token)).refunds[0].state === "sent" && w.refunds.length === 1, "the processor's word on it sends nothing more");
 }
 // ---- Every other way a USDC ad's money goes back waits too ----

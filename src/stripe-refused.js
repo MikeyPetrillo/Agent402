@@ -17,10 +17,10 @@ export const refusedByStripe = (e) => [400, 402, 404].includes(e?.statusCode) &&
 export const tooSoonToRepeat = (tried, readAt) => Boolean(tried) && readAt - Number(tried.first) >= 23 * HOUR_MS && readAt - Number(tried.last) < HOUR_MS;
 
 /** Every refund on a payment, page after page. Throws when Stripe cannot be read whole. */
-export async function refundsOf(stripe, pi) {
+export async function refundsOf(stripe, pi, asks = undefined) {
   let rows = [];
   for (let i = 0; i < 50; i++) {
-    const page = await stripe.refunds.list({ payment_intent: pi, limit: 100, ...(rows.length ? { starting_after: rows.at(-1)?.id } : {}) });
+    const page = await stripe.refunds.list({ payment_intent: pi, limit: 100, ...(rows.length ? { starting_after: rows.at(-1)?.id } : {}) }, ...(asks ? [asks] : []));
     if (!Array.isArray(page?.data)) break;
     rows = rows.concat(page.data);
     if (page.has_more !== true) return rows;
@@ -29,6 +29,8 @@ export async function refundsOf(stripe, pi) {
   throw new Error("a payment's refunds could not be read whole");
 }
 /** The refunds that stand on a payment (neither failed nor canceled). Throws when Stripe cannot be read. */
-export async function liveRefundsOf(stripe, pi) {
-  return (await refundsOf(stripe, pi)).filter((x) => x?.id && !GONE.has(x.status));
+export async function liveRefundsOf(stripe, pi, asks = undefined) {
+  return (await refundsOf(stripe, pi, asks)).filter((x) => x?.id && !GONE.has(x.status));
 }
+/** What the credits store reads of a refund (src/credits.js settleByRefunds). `request`: the key whose holder asked for it. */
+export const refundRow = (x) => ({ id: x.id, amount: Number(x.amount) || 0, status: x.status, created: Number(x.created) || 0, request: x.metadata?.credits_refund_request || null });

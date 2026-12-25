@@ -21,14 +21,19 @@
 // credits hook has not run then, so it still runs once; the ledger marks before
 // it set values and are the same twice.
 const resend = (e) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { retryEvent: true }); };
+const totalOf = (r) => ({ refundedUsd: r?.amountRefundedCents == null ? null : Number(r.amountRefundedCents) / 100, fullyRefunded: r?.fullyRefunded === true, ...(r?.chargeCents > 0 ? { chargedUsd: r.chargeCents / 100 } : {}) });
 export function createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits, sellerAds = () => null }) {
   return {
+    // A refund failed, or none stands: the sale follows the charge's total as it was read (it may go down). Nothing else moves.
+    onChargeTotal: async (paymentIntent, reversal) => {
+      try { await markCardChargeReversed([paymentIntent, ...(reversal?.invoiceIds || [])], totalOf(reversal)); } catch { /* accounting never breaks the webhook */ }
+    },
     onChargeReversed: async (paymentIntent, type, reversal) => {
       const disputed = type === "charge.dispute.created";
       try {
         await markCardChargeReversed([paymentIntent, ...(reversal?.invoiceIds || [])], disputed
           ? { disputed: true }
-          : { refundedUsd: reversal?.amountRefundedCents == null ? null : Number(reversal.amountRefundedCents) / 100, fullyRefunded: reversal?.fullyRefunded === true });
+          : totalOf(reversal));
       } catch { /* accounting never breaks the webhook */ }
       if (await sellerAds()?.paymentReversed(paymentIntent, type, reversal).catch(resend)) return null;
       const c = credits();
