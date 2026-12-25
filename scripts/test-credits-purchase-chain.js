@@ -262,7 +262,10 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   ok(r.http === 402 && r.problem.details.reason === "push-not-accepted" && h.owed.length === 1 && h.owed[0].priceUsd === 2 && h.owed[0].payer === BUYER && h.owed[0].tx === HASH && h.owed[0].wire === "mpp-tempo-credits" && h.credited.size === 0, `a transfer sent against a purchase challenge is owed back for what the chain shows it moved ($2), to the address the chain shows, whatever pack the request names (${JSON.stringify(h.owed.map((x) => x.priceUsd))})`);
   const side = await h.store.get(P.sideIdOf(HASH));
   ok(side.kind === "push" && side.state === "refund_owed" && side.owedBooked === true && side.landedAtomic === "2000000", "one record per transfer, at its end");
-  await h.engine.pay({ ...big, credential: push }); await h.engine.pay({ keyId: "key_1", id: small.id, packKey: "credits-2", cents: 200, credential: push }); await h.engine.sweep();
+  ok(/recorded and will be repaid by hand/.test(r.problem.details.note), "the buyer is told of the repayment once it is on record");
+  r = await h.engine.pay({ ...big, credential: push });
+  ok(/on record here/.test(r.problem.details.note) && !/repaid/.test(r.problem.details.note), "presented again, the buyer is told it is on record");
+  await h.engine.pay({ keyId: "key_1", id: small.id, packKey: "credits-2", cents: 200, credential: push }); await h.engine.sweep();
   ok(h.owed.length === 1 && h.pushCalls === 1, "presented again, it books nothing more and reads nothing more");
 
   const fresh = (idem, hash) => { const of = h.offer("key_1", "credits-2", idem); return { of, cred: Credential.serialize({ challenge: of.challenge, payload: { hash, type: "hash" } }) }; };
@@ -277,12 +280,20 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   ok(h.owed.length === 1 && !(await h.store.get(P.sideIdOf(H3))), "a transfer a sale was paid by books nothing");
   h.pushTransfer = null;
   f = fresh("idem-n", H4);
-  await h.pay(f.of, f.cred);
+  r = await h.pay(f.of, f.cred);
+  ok(/^No transfer was recorded/.test(r.problem.details.note) && !/repaid/.test(r.problem.details.note), "a transfer nothing was recorded for is said to be so: no repayment is promised");
+  const claim = `credits-purchase:${f.of.id}`;
+  await h.guard.begin(claim);
+  h.pushTransfer = { from: BUYER, value: "2000000", currency: TOKEN };
+  const inFlight = await h.engine.pay({ keyId: f.of.keyId, id: f.of.id, packKey: f.of.packKey, cents: f.of.cents, credential: f.cred });
+  await h.guard.release(claim); h.pushTransfer = null;
+  ok(/^No transfer was recorded/.test(inFlight.problem.details.note) && h.owed.length === 1, "...and so when another request holds the purchase");
   ok(h.owed.length === 1 && !(await h.store.get(P.sideIdOf(H4))), "a transfer the chain does not show paying this server books nothing");
   // A listed sender: held, never owed.
   h.pushTransfer = { from: LISTED, value: "2000000", currency: TOKEN };
   f = fresh("idem-x", H5);
-  await h.pay(f.of, f.cred);
+  r = await h.pay(f.of, f.cred);
+  ok(/on record here/.test(r.problem.details.note) && !/repaid|blocked|list/.test(r.problem.details.note), "a held transfer is answered as on record, with nothing promised and nothing said of why");
   ok(h.owed.length === 1 && (await h.store.get(P.sideIdOf(H5))).state === "blocked" && h.events.some((e) => e.kind === "blocked-payment" && e.paymentRef === H5 && e.amountUsd === 2), "a transfer from a listed address is held as blocked, with a record, and nothing owed");
   // The lists cannot be read: nothing is booked until they can.
   h.pushTransfer = { from: BUYER, value: "2000000", currency: TOKEN }; h.screenVerdict = "unavailable";
@@ -465,6 +476,14 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   await h.pay(o2, h.cred(o2), { country: "US", region: "US-NY" });
   row = await h.store.get(o2.id);
   ok(row.state === "credited" && JSON.stringify(row.flags) === '["request-region-ny"]', "a request from New York for a key billed elsewhere is credited and flagged, not refused");
+  ok(!/US-NY|requestRegion|requestNewYork/.test(JSON.stringify(row)), "a purchase at an end keeps the flag and no region");
+  const hw = harness({ chain: { state: "unknown" } });
+  for (const [idem, region, kept] of [["idem-r1", "US-CA", null], ["idem-r2", "US-NY", true]]) {
+    const w = hw.offer("key_1", "credits-10", idem);
+    await hw.pay(w, hw.cred(w, { signature: `0x76${(kept ? "ad" : "ae").repeat(40)}`, type: "transaction" }), { country: "US", region });
+    const open = await hw.store.get(w.id);
+    ok(open.state === "settling" && (open.requestNewYork ?? null) === kept && !JSON.stringify(open).includes(region), `while it settles the record says only whether the request came from New York (${region}: ${open.requestNewYork ?? null})`);
+  }
   const o3 = h.offer("key_1", "credits-10", "idem-plain");
   await h.pay(o3, h.cred(o3), { country: "US", region: "US-CA" });
   ok((await h.store.get(o3.id)).flags === undefined, "a request from where the key is billed carries no flag");
@@ -538,6 +557,22 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   limiterCalls.length = 0; limited = true;
   r = await post({ ...K, Authorization: otherCred });
   ok(r.status === 429 && limiterCalls.length === 1, "a purchase challenge issued for another key is counted too");
+  // A purchase challenge does not lift the count off a request refused before its purchase is known.
+  {
+    const headers = { ...K, Authorization: Credential.serialize({ challenge: Challenge.deserialize(other.headers.get("www-authenticate")), payload: { signature: SIGNED, type: "transaction" } }), "X-Api-Key": KEY2 };
+    const body = { pack: "credits-10", terms: TERMS };
+    for (const [what, send] of Object.entries({
+      "a pack not on sale": () => post(headers, { ...body, pack: "nope" }), "other terms": () => post(headers, { ...body, terms: "x" }),
+      "no Idempotency-Key": () => post({ "X-Api-Key": KEY2, Authorization: headers.Authorization }),
+      "a key in the URL": () => fetch(`${B}/api/credits/purchases?api_key=x`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }),
+    })) {
+      limiterCalls.length = 0; limited = false;
+      const allowed = (await send()).status;
+      limited = true;
+      const held = (await send()).status;
+      ok(allowed === 400 && held === 429 && limiterCalls.length === 2, `a paid request with ${what} is refused and counted once (${allowed}, ${held}, ${limiterCalls.length})`);
+    }
+  }
   // The paid retry of this key's own purchase passes uncounted, a bounded number of times per challenge.
   limited = false;
   const mine = await post(K);

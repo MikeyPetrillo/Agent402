@@ -61,6 +61,6 @@ export function creditsPurchaseAgentSentence(baseUrl, env = process.env) {
 export function creditsPurchasePrivacySentence(env = process.env) {
   if (!creditsApiPurchaseOn(env)) return "";
   return ` For a top-up paid from a wallet through our API we keep the paying wallet's address and the addresses that signed for it,
-  the transaction, the token and amount, the key topped up, the country the request came from, the terms version accepted, and the
-  result and date of the sanctions check, for ${PURCHASE_RETENTION_YEARS} years.`;
+  the transaction, the token and amount, the key topped up, the country the request came from, whether it came from New York,
+  the terms version accepted, and the result and date of the sanctions check, for ${PURCHASE_RETENTION_YEARS} years.`;
 }

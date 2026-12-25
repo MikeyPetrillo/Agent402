@@ -22,7 +22,9 @@
 // PURCHASE, for the key and the Idempotency-Key the request itself presents,
 // and then at most PAID_RETRY_PASSES times per challenge (a purchase already
 // on record is answered from its row and needs none). A challenge issued for
-// a paid call, or for another key or purchase, is counted like any request.
+// a paid call, or for another key or purchase, is counted like any request,
+// and so is a request refused before its purchase is known: a key in the URL,
+// no Idempotency-Key, a body this route does not take.
 import { mppProblem, sendMppProblem } from "./mpp-problem.js";
 import { limitedWithRetryAfter } from "./rate-limit.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -164,24 +166,28 @@ export function creditsPurchaseHandlers({ engine, credits, selling, served = sel
       const paying = credential ? purchaseChallengeOf(credential) : null;
       const limited = () => !req.__checkoutRateChecked && limitedWithRetryAfter(res, verdictOf(rateLimited(req)));
       const slowDown = () => res.status(429).json({ error: "Too many requests, please slow down." });
-      if (!paying && limited()) return slowDown();
+      // A key in the URL is refused before the key is read, so it is counted here too.
+      if ((!paying || keyInUrl(req)) && limited()) return slowDown();
       const who = await authed(req, res);
       if (!who) return undefined;
       const idem = one(req.headers["idempotency-key"]);
-      if (typeof idem !== "string" || !idem.trim() || idem.length > IDEMPOTENCY_KEY_MAX) return res.status(400).json({ error: `Send an Idempotency-Key header (at most ${IDEMPOTENCY_KEY_MAX} characters), new for each purchase.`, code: "idempotency_key_required" });
+      const badIdem = typeof idem !== "string" || !idem.trim() || idem.length > IDEMPOTENCY_KEY_MAX;
       const terms = termsVersion();
-      const parsed = parsePurchaseBody(req.body, { packs: packs(), termsVersion: terms, termsUrl: `${baseUrl}/terms` });
+      const parsed = badIdem ? null : parsePurchaseBody(req.body, { packs: packs(), termsVersion: terms, termsUrl: `${baseUrl}/terms` });
+      // Refused below with the credential unread: counted like any other request.
+      if (paying && !parsed?.ok && limited()) return slowDown();
+      if (badIdem) return res.status(400).json({ error: `Send an Idempotency-Key header (at most ${IDEMPOTENCY_KEY_MAX} characters), new for each purchase.`, code: "idempotency_key_required" });
       if (!parsed.ok) return res.status(parsed.http).json(parsed.body);
       const { packKey, cents } = parsed;
       const id = engine.idOf(who.keyId, idem.trim());
-      const again = engine.replayAnswer(await engine.rowOf(id), { packKey });
-      if (again) return send(res, again);
       // A purchase challenge passes uncounted only for its own key and
       // purchase, a bounded number of times; otherwise it is counted now.
-      if (paying) {
-        const m = challengeMetaOf(paying) || {};
-        if (!(m.a402_key === who.keyId && m.a402_id === id && takePass(paying.id)) && limited()) return slowDown();
-      }
+      const meta = paying ? challengeMetaOf(paying) || {} : null;
+      const own = Boolean(meta && meta.a402_key === who.keyId && meta.a402_id === id);
+      if (paying && !own && limited()) return slowDown();
+      const again = engine.replayAnswer(await engine.rowOf(id), { packKey });
+      if (again) return send(res, again);
+      if (own && !takePass(paying.id) && limited()) return slowDown();
       const eligible = await credits.walletTopup.eligibility(who.keyId, { cents, id });
       if (!eligible.ok) {
         const { ok: _ok, http, message, ...rest } = eligible;

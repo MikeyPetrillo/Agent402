@@ -92,7 +92,7 @@ ok(S.withCreditsPurchaseDate("<p>last updated 2026-01-01.</p>") === "<p>last upd
   for (const [n, v] of Object.entries(keep)) { if (v === undefined) delete process.env[n]; else process.env[n] = v; }
   ok(sells === true && S.creditsApiPurchaseOn() === false, "with the switch on and everything set the route sells (and the test put the switch back)");
   ok(/id="wallet-top-ups"/.test(para) && /holder's authority/.test(para) && /is final/.test(para) && /New York/.test(para) && /personal-use key/.test(para) && /daily\s+purchase limit of \$/.test(para) && /10 years/.test(para) && /no fee/.test(para) && /POST \/api\/credits\/purchases/.test(para), "the terms paragraph states the authority sentence, that the top-up is final, the four repayment cases, the daily limit, New York, and the 10 years");
-  ok(!/\u2014|deposit|withdraw|wallet balance|your USDC|held for you|gift|OUSD/i.test(para + line) && /10 years/.test(line) && /sanctions check/.test(line), "neither text has an em dash or a word this product must not use; the privacy sentence names what is kept and for how long");
+  ok(!/\u2014|deposit|withdraw|wallet balance|your USDC|held for you|gift|OUSD/i.test(para + line) && /10 years/.test(line) && /sanctions check/.test(line) && /the country the request came from, whether it came from New York,/.test(line), "neither text has an em dash or a word this product must not use; the privacy sentence names what is kept and for how long");
   ok(t.includes(para) && p.includes(line.trim().slice(0, 60)), "/terms carries the paragraph and /privacy the sentence while the route sells");
 }
 // The words themselves.

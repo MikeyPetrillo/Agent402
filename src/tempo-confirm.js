@@ -34,6 +34,7 @@
 import { readCredential } from "./mpp-credential.js";
 import { readJsonCapped } from "./capped-body.js";
 import { keccak256, fromRlp, toBytes } from "viem";
+import { TxEnvelopeTempo } from "ox/tempo";
 import { sponsoredTxIdFor } from "./tempo-charge-sponsor.js";
 
 // TIP-20 TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)
@@ -49,6 +50,21 @@ export function memoBoundToChallenge(memo, challengeId) {
   if (hex.slice(0, 8) !== MPP_TAG || hex.slice(8, 10) !== "01") return false;
   const nonce = keccak256(toBytes(challengeId)).slice(2, 16);
   return hex.slice(50, 64) === nonce;
+}
+
+// transferWithMemo(address to, uint256 amount, bytes32 memo): its selector and three words.
+const TRANSFER_WITH_MEMO_SELECTOR = keccak256(toBytes("transferWithMemo(address,uint256,bytes32)")).slice(0, 10);
+/** Does this pull credential's own signed transaction pay under the challenge
+ *  it answers, read from its bytes with nothing sent? True only when it holds a
+ *  transferWithMemo and the memo of every one it holds is bound to that
+ *  challenge, so one transaction answers one challenge. Pure; never throws. */
+export function pullMemoBound(credentialText) {
+  try {
+    const credential = readCredential(credentialText);
+    const memos = TxEnvelopeTempo.deserialize(credential.payload.signature).calls
+      .map((c) => String(c.data || "").toLowerCase()).filter((d) => d.startsWith(TRANSFER_WITH_MEMO_SELECTOR)).map((d) => d.slice(10 + 128, 10 + 192));
+    return memos.length > 0 && memos.every((m) => memoBoundToChallenge(m, credential.challenge.id));
+  } catch { return false; }
 }
 
 /** The txids this signed transaction could have landed under: the submitted

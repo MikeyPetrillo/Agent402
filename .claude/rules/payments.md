@@ -213,7 +213,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   is written and the balance reserved before the broadcast, and the same `Idempotency-Key` returns the same purchase.
   A row ends `failed` only on what the chain says (`tempoPullOutcome`, `src/tempo-confirm.js`: `reverted`, or `absent` with the
   head block past the transaction's `validBefore`, read twice); an unread chain leaves it `settling` for the sweep. A transaction
-  with no `validBefore`, or one later than the challenge's expiry plus a minute, is refused before it is sent. A payment that
+  with no `validBefore`, or one later than the challenge's expiry plus a minute, is refused before it is sent, and so is one whose
+  transfer does not carry this challenge's memo (`pullMemoBound`), so one transaction answers one purchase. A payment that
   lands and cannot be credited is booked owed in the refund ledger at the amount the chain shows, wire `mpp-tempo-credits`,
   and repaid by hand (`scripts/refund-run.js` class `credits-wallet-top-up`, one a payer a run). A transfer already sent against
   a purchase challenge is owed only when the chain shows it reached us and neither ledger already holds it, and it is read
@@ -235,7 +236,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   personal-use key, a key with no billing place, a key billed in New York (by code, name or ZIP) and a key whose holder has not
   accepted a terms version dated on or after the day the switch went on (a version dated that very day counts only when
   accepted at or after the moment it went on, `creditsPurchaseTermsCoveredAt`). It never answers a buyer 429 for paying: the paid
-  retry of a purchase challenge passes the limiter. Counts, the 12-month totals by billing place, the cover view and the alarms
+  retry of a purchase challenge passes the limiter, and a request refused before its purchase is known is counted. Counts, the 12-month totals by billing place, the cover view and the alarms
   are on `/__operator/credits-purchases.json`; `/api/gateway-status` carries `creditsPurchases` while the switch is on, and with it off only as `attention`; the
   paid canary's `credits-topup` leg buys the $2 pack onto `CANARY_CREDITS_KEY` (`scripts/canary-credits-topup-leg.js`)
   and the status Worker pages on `attention` or `missing`

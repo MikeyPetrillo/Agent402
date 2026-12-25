@@ -146,11 +146,12 @@ export function purchaseMeta({ keyId, packKey, cents, id, terms }) {
  * challenge must carry the purchase mark and name this key, pack, amount in
  * cents, purchase id and terms version, its amount must be EXACTLY the pack's
  * base units, its token must be one this route accepts, and the credential
- * must be a signed transaction (a transfer already sent is not taken here).
+ * must be a signed transaction (a transfer already sent is not taken here)
+ * whose transfer carries this challenge's memo (`memoBound`).
  * Pure, never throws. { ok: true, challenge, token, amountAtomic } or
  * { ok: false, reason, push }.
  */
-export function checkPurchaseBinding(credentialText, { ours, keyId, packKey, cents, id, terms, tokens = null, decimals = 6, highS = null } = {}) {
+export function checkPurchaseBinding(credentialText, { ours, keyId, packKey, cents, id, terms, tokens = null, decimals = 6, highS = null, memoBound = null } = {}) {
   const bad = (reason, extra = {}) => ({ ok: false, reason, ...extra });
   let credential;
   try { credential = readCredential(credentialText); } catch { return bad("credential does not deserialize"); }
@@ -175,6 +176,9 @@ export function checkPurchaseBinding(credentialText, { ours, keyId, packKey, cen
   if (push) return bad("this route takes a signed transaction, not a transfer already sent", { push: true });
   if (credential?.payload?.type !== "transaction") return bad("credential payload type does not pay this challenge");
   if (typeof highS === "function" && highS(credential.payload.signature)) return bad("transaction signature is not in the canonical low-s form");
+  // One transaction pays one purchase: a transfer made under another
+  // challenge's memo is refused here, whatever the payment check would say.
+  if (typeof memoBound === "function" && memoBound(credentialText) !== true) return bad("the signed transfer does not carry this challenge's memo");
   return { ok: true, challenge: ch, token, amountAtomic: amount, expiresAtMs: Date.parse(ch.expires) };
 }
 
@@ -298,7 +302,7 @@ export function purchaseView(row, { baseUrl = "" } = {}) {
  *                              src/tempo-confirm.js tempoPullOutcome: { state: "final", txId, amountAtomic,
  *                              currency, bound, exact } | pending | reverted | absent { headTimeMs } | unknown.
  *                              (An answer with no `state` is read as before: a txId is final, null is unknown.)
- *   txHashOf(credential), txIdsOf(credential), validBeforeMs(credential), highS(signature)
+ *   txHashOf(credential), txIdsOf(credential), validBeforeMs(credential), highS(signature), memoBound(credential)
  *   replayGuard                { begin, release, settle }
  *   recordOwed(row)            -> "minted" | "exists" | "failed" (the refund ledger)
  *   ledgerHolds(tx)            -> whether the refund ledger holds a row for that transfer that is not void
@@ -311,7 +315,7 @@ export function purchaseView(row, { baseUrl = "" } = {}) {
 export function createCreditsPurchase({
   secretKey, realm, baseUrl = "", store, credits, packs, termsVersion, termsHash = () => null,
   tokens, labelOf = (t) => t, decimals = () => 6, mint, ours, prove, screen, validate, broadcast, confirm,
-  txHashOf, txIdsOf = null, validBeforeMs = () => null, highS = null, replayGuard,
+  txHashOf, txIdsOf = null, validBeforeMs = () => null, highS = null, memoBound = null, replayGuard,
   recordOwed, ledgerHolds = async () => false, ledgerKnows = null, saleOf = async () => false, pushTransfer = async () => null,
   recordSanctions = async () => null, isEuUk = () => false,
   confirmBoundMs = PURCHASE_CONFIRM_BOUND_MS, now = () => Date.now(), log = console.warn,
@@ -414,7 +418,7 @@ export function createCreditsPurchase({
         const late = await outcomeOf(row.credential, { bounded: true });
         if (late.state === "final" || late.state === "pending") return resolve(id, { bounded });
         if (!overFor(row, late)) return row;
-        const failed = await store.move(id, ["settling"], { state: "failed", charged: false, reason: late.state === "reverted" ? "reverted" : "not_landed", failedAt: now(), credential: null, released: false });
+        const failed = await store.move(id, ["settling"], { state: "failed", charged: false, reason: late.state === "reverted" ? "reverted" : "not_landed", failedAt: now(), credential: null, requestNewYork: null, released: false });
         if (failed) { counts.failed++; if (await releaseOf(failed)) await store.move(id, ["failed"], { released: true }); }
         return failed || store.get(id);
       } else return row;
@@ -424,7 +428,7 @@ export function createCreditsPurchase({
       const second = screen(row.payers || [row.payer]);
       if (second.verdict === "unavailable") return row;
       if (second.verdict === "listed") {
-        const held = await store.move(id, ["settled"], { state: "blocked", blockedAt: now(), screen2: { verdict: "listed", publishDate: second.publishDate || null, at: now() }, credential: null });
+        const held = await store.move(id, ["settled"], { state: "blocked", blockedAt: now(), screen2: { verdict: "listed", publishDate: second.publishDate || null, at: now() }, credential: null, requestNewYork: null });
         if (held) {
           counts.blocked++;
           await releaseOf(held);
@@ -457,14 +461,14 @@ export function createCreditsPurchase({
         const bill = paid.billing || {};
         const flags = [
           ...(row.requestCountry && isEuUk(row.requestCountry) && bill.country && row.requestCountry !== bill.country ? ["request-country-eu-uk"] : []),
-          ...(row.requestRegion === "US-NY" && bill.state !== "NY" ? ["request-region-ny"] : []),
+          ...(row.requestNewYork === true && bill.state !== "NY" ? ["request-region-ny"] : []),
         ];
-        const done = await store.move(id, ["settled"], { state: "credited", creditedAt: now(), balanceUsd: centsOrMicroUsd(paid.balanceMicro), screen2: { verdict: "clear", publishDate: second.publishDate || null, at: now() }, credential: null, billingCountry: bill.country || null, billingState: bill.state || null, ...(flags.length ? { flags } : {}) });
+        const done = await store.move(id, ["settled"], { state: "credited", creditedAt: now(), balanceUsd: centsOrMicroUsd(paid.balanceMicro), screen2: { verdict: "clear", publishDate: second.publishDate || null, at: now() }, credential: null, requestNewYork: null, billingCountry: bill.country || null, billingState: bill.state || null, ...(flags.length ? { flags } : {}) });
         // The sale row is booked by the credit itself (src/credits.js loadPaid calls onLoad once per purchase id).
         if (done) counts.credited++;
         return done || store.get(id);
       }
-      const owed = await store.move(id, ["settled"], { state: "refund_owed", owedAt: now(), reason: row.reason || (owedAlready ? "already_owed" : paid?.why || "key_closed"), credential: null });
+      const owed = await store.move(id, ["settled"], { state: "refund_owed", owedAt: now(), reason: row.reason || (owedAlready ? "already_owed" : paid?.why || "key_closed"), credential: null, requestNewYork: null });
       if (owed) { counts.refundOwed++; await releaseOf(owed); await bookOwed(owed); }
       return owed || store.get(id);
     }
@@ -580,6 +584,15 @@ export function createCreditsPurchase({
     } finally { await replayGuard.release(purchaseLock).catch(() => {}); }
   }
 
+  /** What the buyer is told of a transfer already sent, by what refusedPush made of it: repayment is said only of one
+   *  that is owed, and a transfer nothing was recorded for is said to be so. */
+  function pushNote(verdict) {
+    if (verdict === "refund_owed") return "The transfer is recorded and will be repaid by hand to the wallet address that sent it.";
+    if (verdict === "own") return "The transfer is the payment of the purchase this challenge was issued for. Its state is at that purchase's status URL.";
+    if (["known", "ledger", "sold", "watching", "blocked", "gone"].includes(verdict)) return `The transfer is on record here. Questions about it: ${baseUrl}/terms#refunds`;
+    return `No transfer was recorded for this request. If you sent one for this challenge, send the same request again before the challenge expires; after that, see ${baseUrl}/terms#refunds`;
+  }
+
   /** Every row not at an end is read again: a process that stopped mid-purchase, a credit write that failed, an owed row not yet on the books. */
   async function sweep() {
     let moved = 0;
@@ -629,16 +642,16 @@ export function createCreditsPurchase({
     if (again) return again;
 
     const terms = termsVersion();
-    const binding = checkPurchaseBinding(credential, { ours, keyId, packKey, cents, id, terms, tokens: tokens(), decimals: decimals(), highS });
+    const binding = checkPurchaseBinding(credential, { ours, keyId, packKey, cents, id, terms, tokens: tokens(), decimals: decimals(), highS, memoBound });
     if (!binding.ok) {
       // A transfer already sent pays nothing here. One sent against a purchase
       // challenge of this server is put on record to be repaid to its sender,
       // on the chain's word alone (refusedPush).
       if (binding.push) {
-        let ch = null;
+        let ch = null, booked = "unread";
         try { ch = readCredential(credential)?.challenge || null; } catch { ch = null; }
-        if (ch) { try { await refusedPush(credential, ch); } catch (e) { log(`[credits-purchase] a transfer already sent could not be read (${String(e?.message || e).slice(0, 80)}); nothing was booked`); } }
-        return { http: 402, challenge: fresh(), problem: { kind: "invalid-challenge", detail: `Credential was not accepted: ${binding.reason}.`, details: { reason: "push-not-accepted", note: "If a transfer was already sent for this challenge, it is recorded and repaid to the wallet address that sent it." } } };
+        if (ch) { try { booked = await refusedPush(credential, ch); } catch (e) { log(`[credits-purchase] a transfer already sent could not be read (${String(e?.message || e).slice(0, 80)}); nothing was booked`); } }
+        return { http: 402, challenge: fresh(), problem: { kind: "invalid-challenge", detail: `Credential was not accepted: ${binding.reason}.`, details: { reason: "push-not-accepted", note: pushNote(booked) } } };
       }
       return refuse402(/expired/.test(binding.reason) ? "payment-expired" : "invalid-challenge", `Credential was not accepted: ${binding.reason}.`, { reason: "binding" });
     }
@@ -714,9 +727,10 @@ export function createCreditsPurchase({
         challengeId: binding.challenge.id, token: binding.token, tokenLabel: labelOf(binding.token), recipient: String(binding.challenge.request?.recipient || "").toLowerCase(),
         payer: proof.address, payers: allPayers, envelope: proof.envelope || null, tx, txIds, validUntil, landBy: validUntil + PURCHASE_LAND_MARGIN_MS,
         country: typeof country === "string" && /^[A-Z]{2}$/.test(country) ? country : null,
-        // Where the request came from, as the server read it (never from the body): kept for the flags above.
+        // Where the request came from, as the server read it (never from the body): kept for the flags above. Of the
+        // region only whether it is New York is kept, and only until the purchase is at an end (the flag stays).
         requestCountry: typeof country === "string" && /^[A-Z]{2}$/.test(country) ? country : null,
-        requestRegion: typeof region === "string" && /^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(region) ? region : null,
+        requestNewYork: region === "US-NY" ? true : null,
         terms, termsHash: termsHash() || null, valueMethod: "par, pack price", own: own === true,
         screen1: { verdict: "clear", publishDate: s1.clear.publishDate || null, fetchedAt: s1.clear.fetchedAt || null, at: now() },
         createdAt: now(), credential,
@@ -752,7 +766,7 @@ export function createCreditsPurchase({
           const sideId = sideIdOf(tx);
           const gone = overFor(row, o);
           if (!gone && sideId) await store.insert(sideId, { kind: "watch", state: "watching", purchase: id, keyId, pack: packKey, cents, amountAtomic: row.amountAtomic, decimals: row.decimals, token: row.token, tokenLabel: row.tokenLabel, payer: row.payer, payers: row.payers, tx, txIds, validUntil, landBy: row.landBy, own: row.own, createdAt: now(), credential });
-          const failed = await store.move(id, ["settling"], { state: "failed", charged: false, reason: "not_sent", failedAt: now(), credential: null, released: false });
+          const failed = await store.move(id, ["settling"], { state: "failed", charged: false, reason: "not_sent", failedAt: now(), credential: null, requestNewYork: null, released: false });
           if (failed) { counts.failed++; if (await releaseOf(failed)) await store.move(id, ["failed"], { released: true }); }
           return refuse402("verification-failed", "The payment was not sent; pay the fresh challenge.", { reason: "not-sent" });
         }

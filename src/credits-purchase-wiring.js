@@ -10,7 +10,7 @@
 // recipient), the address every other Tempo payment here arrives at.
 import { readCredential } from "./mpp-credential.js";
 import { keychainCallerOf, mintTempoChallenge, tempoChallengeNotOurs, proveTempoPullSender, validateTempoCredential, broadcastTempoCredential, tempoHighSSignature, tempoTransactionValidBeforeMs, tempoCurrencyLabels, tempoReceiptHeader } from "./mpp-tempo.js";
-import { candidateTxIds, tempoPushTransfer, tempoPullOutcome } from "./tempo-confirm.js";
+import { candidateTxIds, pullMemoBound, tempoPushTransfer, tempoPullOutcome } from "./tempo-confirm.js";
 import { resolveTempoCurrency, tempoTokenLabel } from "./tempo-currencies.js";
 import { createCreditsPurchase, createPurchaseStore, termsHashOf, PURCHASE_CHALLENGE_SECONDS, PURCHASE_OWED_WIRE, PURCHASE_RETENTION_YEARS } from "./credits-purchase.js";
 import { createPurchaseScreen, rescreenWalletFundedKeys } from "./credits-purchase-screen.js";
@@ -135,6 +135,7 @@ export function createCreditsPurchaseService({ credits, replayGuard, verifyOrigi
     txHashOf: (credential) => { const tx = signedTxOf(credential); try { return tx ? candidateTxIds(tx)[0] || null : null; } catch { return null; } },
     txIdsOf: (credential) => { const tx = signedTxOf(credential); try { return tx ? candidateTxIds(tx) : []; } catch { return []; } },
     validBeforeMs: (credential) => { const tx = signedTxOf(credential); try { return tx ? tempoTransactionValidBeforeMs(tx) : null; } catch { return null; } },
+    memoBound: pullMemoBound,
     highS: (tx) => { try { return tempoHighSSignature(tx) === true; } catch { return false; } },
     replayGuard, recordOwed, ledgerHolds, ledgerKnows, saleOf, recordSanctions, isEuUk, log,
     // A transfer already sent: what the chain shows it moved to this server

@@ -92,7 +92,7 @@ const gets = [];
 const spied = { ...store, get: async (id) => { gets.push(id); return store.get(id); } };
 service = W.createCreditsPurchaseService({
   credits: cr, replayGuard, verifyOriginalKey: async () => true, secretKey: SECRET, realm: REALM, baseUrl: BASE, packs: () => CREDIT_PACKS,
-  recordOwed: RL.recordRefundOwedVerdict,
+  recordOwed: async (row) => (io.owedDown ? "failed" : RL.recordRefundOwedVerdict(row)),
   ledgerHolds: async (tx) => { const row = tx ? await RL.refundByEvidenceFresh(tx) : null; return Boolean(row && row.status !== "void"); },
   ledgerKnows: async (tx) => Boolean(tx && await RL.refundByEvidenceFresh(tx)),
   ledgerRowOf: (evidence) => RL.refundByEvidenceFresh(evidence),
@@ -150,7 +150,7 @@ const K = await buy("cs_1", "credits-20", "pi_1", "a@x.com");
   ok(recOf(K.key).balanceMicro === 30_000_000, "the key holds the card's $20 and the wallet's $10");
   const load = loads.find((l) => l.wallet);
   ok(load && load.wallet.tx === p.row().tx && load.priceUsd === 10 && load.keyId === K.keyId, "the pack is booked as a wallet prepayment under the transfer's hash");
-  ok(p.row().billingCountry === "US" && p.row().billingState === "CA" && p.row().requestCountry === "DE" && p.row().requestRegion === "US-NY" && Array.isArray(p.row().flags) && p.row().flags.includes("request-country-eu-uk") && p.row().flags.includes("request-region-ny"), `the credited row carries where the key is billed, and flags a request from the EU or from New York without refusing it (${JSON.stringify(p.row().flags)})`);
+  ok(p.row().billingCountry === "US" && p.row().billingState === "CA" && p.row().requestCountry === "DE" && !/US-NY|requestRegion|requestNewYork/.test(JSON.stringify(p.row())) && Array.isArray(p.row().flags) && p.row().flags.includes("request-country-eu-uk") && p.row().flags.includes("request-region-ny"), `the credited row carries where the key is billed, and flags a request from the EU or from New York without refusing it (${JSON.stringify(p.row().flags)})`);
   // The same Idempotency-Key again: the same purchase, the receipt again, no second broadcast.
   const sentBefore = io.broadcasts;
   const again = await service.engine.pay({ keyId: K.keyId, id: p.id, packKey: "credits-10", cents: 1000, credential: p.credential, who: null });
@@ -394,6 +394,35 @@ const K = await buy("cs_1", "credits-20", "pi_1", "a@x.com");
     io.onBroadcast = null;
     const after = await service.engine.refusedPush(b.push, b.ch);
     ok(out.http === 200 && usd() === before + cents / 100 && during === "busy" && after === "own" && !(await RL.refundByEvidenceFresh(b.hash)) && !store._rows.get(P.sideIdOf(b.hash)), `a hash presented while its purchase is being paid reads nothing, and afterwards is the purchase's own (${out.http}, during ${during}, after ${after})`);
+  }
+  // (d) One signed transaction presented for two purchases, while the payment check and the relay accept it for both:
+  // its transfer carries one purchase's memo, and only that purchase may take it. Whatever the order, one outcome.
+  for (const order of ["its own first", "the other first", "the other while its owed row cannot be written"]) {
+    const mine = offerOf(`idem-two-${order}-a`), other = offerOf(`idem-two-${order}-b`);
+    const signature = Credential.deserialize(mine.pull).payload.signature, foreign = Credential.serialize({ challenge: other.ch, payload: { type: "transaction", signature } });
+    const pay = async (o, credential) => {
+      io.chain = () => ({ state: "final", txId: mine.hash, amountAtomic: String(cents * 10_000), currency: USDC_E, bound: o === mine, exact: o === mine });
+      return service.engine.pay({ keyId: Kr.keyId, id: o.id, packKey, cents, credential, who: null });
+    };
+    const before = usd(), sent = io.broadcasts;
+    if (/^its own/.test(order)) await pay(mine, mine.pull);
+    if (/written/.test(order)) io.owedDown = true;
+    const out = await pay(other, foreign);
+    if (!/^its own/.test(order)) await pay(mine, mine.pull);
+    io.owedDown = false;
+    await service.sweep();
+    const owed = await RL.refundByEvidenceFresh(mine.hash);
+    ok(usd() === before + cents / 100 && !owed && out.http === 402 && out.problem?.details?.charged === false && io.broadcasts === sent + 1 && !store._rows.get(other.id), `one transaction presented for two purchases is credited to its own and refused for the other before anything is sent (${order}: $${usd() - before} credited, ${owed ? `$${owed.priceUsd} owed` : "nothing owed"}, ${out.http})`);
+  }
+  // The memo is read from the transaction's own bytes: every transfer in it is under this challenge's memo, or none is taken.
+  {
+    const { pullMemoBound } = await import("../src/tempo-confirm.js");
+    const { tempoTransferCall } = await import("./lib/tempo-test-credential.js");
+    const { Attribution } = await import("mppx/tempo");
+    const a = offerOf("idem-memo-a"), b = offerOf("idem-memo-b");
+    const call = (o) => tempoTransferCall({ recipient: PAYTO, amount: cents * 10_000, memo: Attribution.encode({ challengeId: o.ch.id, serverId: o.ch.realm }) });
+    const withCalls = (calls) => mintTempoTestCredential(new Response(null, { status: 402, headers: { "WWW-Authenticate": Challenge.serialize(a.ch) } }), { override: { calls } });
+    ok(pullMemoBound(a.pull) && pullMemoBound(withCalls([call(a)])) && !pullMemoBound(withCalls([call(b)])) && !pullMemoBound(withCalls([call(a), call(b)])) && !pullMemoBound(withCalls([{ to: USDC_E, data: "0x" }])) && !pullMemoBound(a.push) && !pullMemoBound("x"), "a transaction is this challenge's only when every memo in it is");
   }
   // (c) A transfer the buyer sent themselves against the same purchase's challenge is still put on record, once.
   {
