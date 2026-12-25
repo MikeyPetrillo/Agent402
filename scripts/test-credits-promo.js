@@ -145,7 +145,7 @@ promoSwitch(false);
   ok(onReq.includes(PROMO_REFUND_SENTENCE) && !onReq.includes("the whole unspent balance"), "the machine-readable refund terms carry it and drop \"the whole unspent balance\"");
   const { serverSource } = await import("./lib/server-source.js");
   const src = serverSource();
-  ok(/refund: \{ method: "POST", url: `\$\{BASE_URL\}\/api\/credits\/refund`[^}]*promotionCode: PROMO_REFUND_SENTENCE \}/.test(src) && !/returns: "the whole unspent balance/.test(src), "/api/pricing's credits refund carries it as a field and no longer says the whole unspent balance");
+  ok(/refund: \{ method: "POST", url: `\$\{BASE_URL\}\/api\/credits\/refund`[^}]*promotionCode: PROMO_REFUND_SENTENCE, usdc: USDC_REFUND_SENTENCE \}/.test(src) && !/returns: "the whole unspent balance/.test(src), "/api/pricing's credits refund carries it as a field and no longer says the whole unspent balance");
 }
 
 // ---- the helpers --------------------------------------------------------------------

@@ -1197,7 +1197,7 @@ import { managedAgentsPage, MANAGED_AGENTS_SLUG, managedAgentsListed } from "./m
 import { createCreditsPurchaseService, createWalletCreditWindDown, settleWalletOwedByHand, keptCreditsPurchase } from "./credits-purchase-wiring.js";
 import { WALLET_PREPAID_RAIL, WALLET_PREPAID_WIRE, createPurchaseStore, prunePurchaseRecords } from "./credits-purchase.js";
 import { createPurchaseScreen } from "./credits-purchase-screen.js";
-import { creditsApiPurchaseOn, creditsApiPurchaseSwitch, creditsApiPurchaseMissing, CREDITS_PURCHASE_PATH, creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer, creditsConnectorOn, sanctionedCountry } from "./credits-sales.js";
+import { creditsApiPurchaseOn, creditsApiPurchaseSwitch, creditsApiPurchaseMissing, CREDITS_PURCHASE_PATH, creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, USDC_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer, creditsConnectorOn, sanctionedCountry } from "./credits-sales.js";
 
 // The /v1 settle breaker reads whether a wallet has ever paid from the sales
 // ledger, handed in here so the breaker never imports it (see the module).
@@ -11372,7 +11372,7 @@ app.get("/api/pricing", (_req, res) => {
         balance: `${BASE_URL}/api/credits/balance`,
         // The terms the purchase carries (src/terms.js), as fields.
         balanceMaxUsd: creditsBalanceMaxCents() / 100, expires: false, inactiveBalance: CREDITS_INACTIVE_SENTENCE, feesUsd: 0,
-        refund: { method: "POST", url: `${BASE_URL}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the unspent balance, rounded up to the cent, to the payment method that bought the key; the key is disabled", promotionCode: PROMO_REFUND_SENTENCE },
+        refund: { method: "POST", url: `${BASE_URL}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the unspent balance, rounded up to the cent, to the payment method that bought the key; the key is disabled", promotionCode: PROMO_REFUND_SENTENCE, usdc: USDC_REFUND_SENTENCE },
         // A key topped up from a wallet (src/credits-purchase.js), only while that route sells.
         ...(creditsApiPurchaseOn() ? { purchase: { method: "POST", url: `${BASE_URL}${CREDITS_PURCHASE_PATH}`, setup: `${BASE_URL}${CREDITS_PURCHASE_PATH}/setup`, packs: Object.keys(sellablePacks()), methods: ["tempo"], feesUsd: 0, keyHeader: "X-Api-Key", idempotencyKey: "required, new for each purchase", termsVersion: creditsTermsVersion(), for: "a key bought by card for business use", final: true, note: "adds one pack to a key you already hold, paid in stablecoins on Tempo over MPP; a top-up paid from a wallet is final and is not refunded on request" } } : {}) }
         : { onSale: false, how: `new credits are not on sale; a key already issued keeps working: Authorization: Bearer a402_<key> on any paid route except the wallet-identity-bound ones and the routes that buy from an outside seller; the list price is held before the call and debited only on ${SUCCESS_ANSWER}`, balance: `${BASE_URL}/api/credits/balance`, revoke: { method: "POST", url: `${BASE_URL}/api/credits/revoke`, auth: "Authorization: Bearer a402_<key>" } },
