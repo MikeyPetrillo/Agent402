@@ -289,6 +289,43 @@ function harness(o = {}) {
   ok((await hu.store.get(ou.id)).state === "settled" && hu.credited.size === 0, "while the lists cannot be read at the second screen, the purchase waits: no credit");
 }
 
+// ---- whether the request came from New York is kept only while the purchase is open --------
+{
+  const NY = { region: "US-NY" };
+  const ends = {
+    "never landed": [{ landed: false }, async (h) => { h.now += 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1; await h.engine.sweep(); }, "failed"],
+    "found listed": [{ landed: false }, async (h) => { h.landed = true; h.screenVerdict = "listed"; await h.engine.sweep(); }, "blocked"],
+    "owed back": [{ landed: false }, async (h) => { h.landed = true; h.keyClosed = true; await h.engine.sweep(); }, "refund_owed"],
+  };
+  for (const [what, [set, end, state]] of Object.entries(ends)) {
+    const h = harness(set), o = h.offer();
+    await h.pay(o, h.cred(o), NY);
+    const open = await h.store.get(o.id); const kept = open.state === "settling" && open.requestNewYork;
+    await end(h);
+    const row = await h.store.get(o.id);
+    ok(kept === true && row.state === state && row.requestNewYork == null, `${what}: the record no longer says the request came from New York (${kept}, ${row.state}, ${row.requestNewYork})`);
+  }
+  const h = harness({ landed: false }); h.broadcastResult = { ok: false, cls: "relay-unreachable", connectPhase: true };
+  const seen = [], move = h.store.move; h.store.move = async (id, ...a) => { seen.push((await h.store.get(id)).requestNewYork); return move(id, ...a); };
+  const o = h.offer(); await h.pay(o, h.cred(o), NY);
+  const row = await h.store.get(o.id);
+  ok(seen[0] === true && row.state === "failed" && row.reason === "not_sent" && row.requestNewYork == null, `never sent: nor then (${seen[0]}, ${row.reason}, ${row.requestNewYork})`);
+}
+
+// ---- what the buyer is told of a transfer already sent ------------------------------------
+{
+  const h = harness(), o = h.offer(), hash = `0x${"cd".repeat(32)}`;
+  await h.pay(o);
+  const o2 = h.offer("key_1", "credits-10", "idem-2");
+  const push = (offer, x) => Credential.serialize({ challenge: offer.challenge, payload: { type: "hash", hash: x } });
+  const own = (await h.pay(o2, push(o, hash))).problem?.details;
+  ok(own?.reason === "push-not-accepted" && /is the payment of the purchase this challenge was issued for/.test(own.note) && h.owed.length === 0, `a purchase's own transaction, sent as its hash, is named as that purchase's payment (${own?.note})`);
+  const get = h.store.get; h.store.get = async (id) => { if (id !== o2.id) throw new Error("store down"); return get(id); };
+  const unread = (await h.pay(o2, push(o2, `0x${"ef".repeat(32)}`))).problem?.details;
+  h.store.get = get;
+  ok(/^No transfer was recorded/.test(unread?.note || "") && h.owed.length === 0, `one that could not be looked up is never said to be recorded or repaid (${unread?.note})`);
+}
+
 // ---- two requests at once under one id: one broadcast -----------------------------------
 {
   const h = harness();

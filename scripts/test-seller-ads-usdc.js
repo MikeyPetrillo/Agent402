@@ -594,6 +594,34 @@ for (const [what, how, why, cents, currency] of [
   n.stripe.refunds.list = async (p) => ({ data: (await list(p)).data.filter((r) => !r.id.startsWith("re_hand")) });
   ok((await n.ads.approveRefund(m.id, { live: true })).refunds[0].result === "unread" && n.sends() === 0, "a charge that shows a refund its list does not yet: nothing is added to it");
 }
+// ---- The processor's list is behind: it still shows a refund of ours that failed ----
+{
+  const w = rig(), a = await w.paid(1); await w.ads.decline(a.id, { why: "kind" }); await w.ads.approveRefund(a.id, { live: true });
+  await w.fail(w.refunds[0]);
+  const list = w.stripe.refunds.list; w.stripe.refunds.list = async () => ({ data: [{ ...w.refunds[0], status: "succeeded" }] });
+  const behind = (await w.ads.approveRefund(a.id, { live: true })).refunds[0].result, n = w.sends();
+  w.stripe.refunds.list = list; const now = (await w.ads.approveRefund(a.id, { live: true })).refunds[0].result;
+  ok(behind === "unread" && n === 1 && now === "sent" && w.sends() === 2, `while the list shows one of ours standing nothing is sent beside it (${behind}, ${n}; ${now}, ${w.sends()})`);
+}
+// ---- The book of a payment: a written-off row's key, and one mail for each refund ----
+{
+  const O = await import("../src/seller-ad-owed.js");
+  const of = (id, cents, status, key) => ({ id, amount: cents, status, metadata: key ? { seller_ad_refund: `ad_1:${key}` } : {} });
+  const read = (a, t, ...list) => { O.readRefundsInto(a, "pi", list); O.recount(a, "pi", t); };
+  const a = { id: "ad_1", email: "s@seller.test", refunds: [] };
+  O.addDue(a, 1, { key: "e1", pi: "pi", cents: 200 }); read(a, 2, of("re_1", 200, "succeeded", "e1"));
+  O.addDue(a, 3, { key: "e2", pi: "pi", cents: 300 }); read(a, 4, of("re_2", 300, "succeeded", "e2"));
+  read(a, 5, of("re_1", 200, "failed", "e1"), of("re_2", 300, "failed", "e2"));
+  const one = a.refunds.map((r) => `${r.key}:${r.cents}`).join();
+  read(a, 6, of("re_3", 500, "succeeded", "e1")); O.addDue(a, 7, { pi: "pi", cents: 100 });
+  ok(one === "e1:500" && a.refunds.map((r) => r.key).join() === "e1,e3", `two refunds that failed become one row, and the other's key is never used again (${one}; ${a.refunds.map((r) => r.key)})`);
+  const b = { id: "ad_2", email: "s@seller.test", refunds: [] }, mails = [];
+  const mail = () => { for (const r of b.refunds) if (r.owedMail) { mails.push(r.mailed = r.owedMail.ref); delete r.owedMail; } };
+  O.addDue(b, 1, { key: "e1", pi: "pi", cents: 700 }); read(b, 2, of("re_hand", 700, "succeeded")); mail();
+  O.addDue(b, 3, { pi: "pi", cents: 700 }); const owed = b.refunds[0].state;
+  O.disputeDecided(b, "pi", "dp_1", { took: 700 }); O.recount(b, "pi", 4); mail();
+  ok(owed === "approval" && b.refunds[0].state === "done" && mails.join() === "re_hand", `a refund told of once is not told again when the bank returns the rest (${mails})`);
+}
 // ---- One approval's request is repeated under its key until its outcome is known ----
 {
   // Ended with days unused: a part of the price is owed, so a second refund of it would fit in the payment.

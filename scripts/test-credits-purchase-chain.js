@@ -557,6 +557,15 @@ const PAST = 60_000 + P.PURCHASE_LAND_MARGIN_MS + 1;
   limiterCalls.length = 0; limited = true;
   r = await post({ ...K, Authorization: otherCred });
   ok(r.status === 429 && limiterCalls.length === 1, "a purchase challenge issued for another key is counted too");
+  // One issued to this key for another purchase pays this one no more than any other: counted.
+  {
+    limited = false;
+    const another = await post({ ...K, "Idempotency-Key": "lim-another" });
+    const cred = Credential.serialize({ challenge: Challenge.deserialize(another.headers.get("www-authenticate")), payload: { signature: SIGNED, type: "transaction" } });
+    limiterCalls.length = 0; limited = true;
+    r = await post({ ...K, Authorization: cred });
+    ok(r.status === 429 && limiterCalls.length === 1, `a purchase challenge of this key's other purchase is counted too (${r.status}, ${limiterCalls.length})`);
+  }
   // A purchase challenge does not lift the count off a request refused before its purchase is known.
   {
     const headers = { ...K, Authorization: Credential.serialize({ challenge: Challenge.deserialize(other.headers.get("www-authenticate")), payload: { signature: SIGNED, type: "transaction" } }), "X-Api-Key": KEY2 };

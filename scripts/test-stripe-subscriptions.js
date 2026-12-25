@@ -395,6 +395,21 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
     u.fault = null; ok(await u.send(`evt_ip_u3${status}`, "charge.dispute.created", dispute("dp_u3", "pi_b1")) === 200 && u.held("b") && (await u.subs.listUnread()).length === 0, "delivered again, it is matched and leaves the list");
     for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(`${P2}.u${status}${x}`); } catch { /* ignore */ }
   }
+  // A dispute's close whose invoice cannot be read is asked for again, and one kept before its start came is applied after it.
+  {
+    const u = world(`${P2}.uc`); await u.paid("uc");
+    await u.send("evt_ip_c1", "charge.dispute.created", dispute("dp_c1", "pi_a1")); const was = u.held("a");
+    u.fault = Object.assign(new Error("unavailable"), { statusCode: 503 });
+    const code = await u.send("evt_ip_c2", "charge.dispute.closed", dispute("dp_c2", "pi_b1", { status: "won" })); u.fault = null;
+    const again = await u.send("evt_ip_c2", "charge.dispute.closed", dispute("dp_c2", "pi_b1", { status: "won" }));
+    ok(was && code === 503 && again === 200 && (await u.subs.listUnread()).length === 0, `a close whose invoice is not read is not acknowledged, and is once it is (${code}, ${again})`);
+    u.fault = Object.assign(new Error("no permission"), { statusCode: 403 });
+    await u.send("evt_ip_c3", "charge.dispute.closed", dispute("dp_c3", "pi_a2", { status: "won" })); u.fault = null;
+    await u.send("evt_ip_c4", "charge.dispute.closed", dispute("dp_c1", "pi_a1", { status: "won" })); const free = !u.held("a");
+    await u.send("evt_ip_c5", "charge.dispute.created", dispute("dp_c3", "pi_a2"));
+    ok(free && !u.held("a") && u.subs.get("sub_a").disputeOutcome === "won" && (await u.subs.listUnread()).length === 0, "a dispute won before its start arrived holds nothing when the start comes");
+    for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(`${P2}.uc${x}`); } catch { /* ignore */ }
+  }
   // A refund's event is applied as its charge stands now, on every delivery and every reading of a kept one.
   {
     const r = world(`${P2}.r`); await r.paid("r"); const seen = [], charge = { v: null }, refused = () => Object.assign(new Error("no permission"), { statusCode: 403 });

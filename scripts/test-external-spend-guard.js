@@ -558,6 +558,8 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   const rule = await import("../src/spend-paid-back.js");
   const { paidAndSettled } = await import("../src/paid-quote-trust.js");
   const { mppSettledMethod, lightningPaymentOf } = await import("../src/mpp-settled-method.js");
+  const { decodeSettleReceipt } = await import("../src/stats.js");
+  const threw = []; // the block swallows an error and the purchase stays counted: a case that throws proves nothing
   const server = serverSource();
   const from = server.indexOf("// What an outside seller was paid for this call"), to = server.indexOf("// A router call's record for the operator's report", from);
   const block = server.slice(from, to);
@@ -582,8 +584,8 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
     if (keptUsd !== undefined) noteKeptCharge(req, keptUsd);
     const deps = {
       req, res, outcome: noOutcome ? undefined : { via, forgiven, allowance }, FREE_MODE: free, settleReceipt: all["payment-response"], def: { slug: "route-execute", price: "$2.50" },
-      callSpendsPaidBack: rule.callSpendsPaidBack, callIsOurs: () => synthetic, isOwnWallet: (p) => p === OURS, payerFromPaymentResponse: () => payer, loopbackCallCut: () => cut,
-      mppSettledMethod, lightningPaymentOf, settledPriceUsd: () => paid, paidUsdOf: () => paid, decodeSettleReceipt: (h) => JSON.parse(Buffer.from(h, "base64").toString()), paidAndSettled, spendPaidBack: g.spendPaidBack,
+      callSpendsPaidBack: (...a) => { try { return rule.callSpendsPaidBack(...a); } catch (e) { threw.push(e); throw e; } }, callIsOurs: () => synthetic, isOwnWallet: (p) => p === OURS, payerFromPaymentResponse: () => payer, loopbackCallCut: () => cut,
+      mppSettledMethod, lightningPaymentOf, settledPriceUsd: () => paid, paidUsdOf: () => paid, decodeSettleReceipt, paidAndSettled, spendPaidBack: g.spendPaidBack,
     };
     hook(...names.map((n) => deps[n]));
     return { counted: g.walletDailySpentUsd("base"), paidOut: g.walletDailyPaidOutUsd("base"), req, handle };
@@ -617,6 +619,7 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
     const r = run({ reqMore: { tempoSettled: true }, headers: { "payment-response": undefined } });
     ok(r.counted === 0 && r.paidOut === 2, "control: a settled Tempo payment clears it too");
   }
+  ok(threw.length === 0, `each of these was decided by the rule, none by an error (${threw.map((e) => e?.message)})`);
   // A decide-execute run on an exact payment settles its whole budget and
   // books the unspent rest as owed back on the same 200, a debt the hang-up
   // recorder never sees. The run names what it keeps, and only that part

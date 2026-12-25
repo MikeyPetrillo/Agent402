@@ -329,6 +329,13 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
     ok(r.cardMonitors.needsOtherMethod === 1 && r.credits.needsOtherMethod === 1 && l.length === 2 && l.every((x) => x.stripe === "no refund" && x.payments.length === 1 && x.payments[0].refunds.length === 0) && l.some((x) => x.keyId === K.keyId && x.payments[0].payment === "pi_k1" && x.payments[0].owedUsd === 5) && l.some((x) => x.subId === "sub_1" && x.payments[0].payment === "pi_sub_1"), "refused by Stripe: both are listed, each with its payment and no refund on it");
     const n = w.sends.length; await w.pass(); ok(w.sends.length === n, "and neither is sent again");
   }
+  {
+    // The try is in the book before Stripe is asked, so a process that stops there leaves what the next pass repeats.
+    const w = world(); w.sub(); const create = w.stripe.refunds.create; let at = null;
+    w.stripe.refunds.create = async (a, o) => { at ??= structuredClone(await w.book.get("card:sub_1")); return create(a, o); };
+    await w.pass();
+    ok(at?.state === "error" && at.parts?.[0]?.pi === "pi_sub_1" && at.parts[0].cents === 200 && at.parts[0].first === w.t && w.sends[0]?.key === at.parts[0].key, `card monitor: the amount, its key and the time are written before the refund is sent (${JSON.stringify(at?.parts?.[0] ?? null)})`);
+  }
   // Tries near the end of a key's life.
   for (const what of ["card", "credits"]) {
     const w = world(); if (what === "card") w.sub(); else await w.key(); const pi = what === "card" ? "pi_sub_1" : "pi_k1", owed = what === "card" ? 200 : 500;

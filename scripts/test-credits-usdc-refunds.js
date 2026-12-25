@@ -860,6 +860,7 @@ const REFUSAL_ROUTE = "/__operator/credits/refusal-refund";
 // (5f) A ZIP code in New York inside another state's range, and a state code typed with periods.
 {
   const at = (state, postal, country = "US") => cryptoWithheldRegionOfBilling({ country, state, postal });
+  ok(at("US-NY", null) === "US-NY" && at("US-NY", "27601") === "US-NY", "a state written with its country is read as the state");
   ok(at(null, "06390") === "US-NY" && at(null, "06390-1234") === "US-NY" && at(null, " 06390 ") === "US-NY" && at("CT", "06390") === "US-NY" && cryptoWithheldRegionOfBilling({ country: "US", state: null, postal_code: "06390" }) === "US-NY", "ZIP code 06390 (Fishers Island, New York) reads as New York, with or without a state");
   ok(at(null, "06389") === null && at(null, "06391") === null && at("CT", "06101") === null && at(null, "06390", "CA") === null && at(null, "0639") === null, "control: the ZIP codes beside it, and the same digits in another country, read as before");
   ok(["N.Y.", "n.y.", "N. Y.", "N Y", "NY."].every((st) => at(st, null) === "US-NY"), "a state code typed with periods or a space reads as New York");
