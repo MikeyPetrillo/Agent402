@@ -394,6 +394,29 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
     u.fault = null; ok(await u.send(`evt_ip_u3${status}`, "charge.dispute.created", dispute("dp_u3", "pi_b1")) === 200 && u.held("b") && (await u.subs.listUnread()).length === 0, "delivered again, it is matched and leaves the list");
     for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(`${P2}.u${status}${x}`); } catch { /* ignore */ }
   }
+  // A refund told of while the read is refused: read again, it is what its charge shows by then, never the old total.
+  {
+    const r = world(`${P2}.r`); await r.paid("r"); const seen = [], charge = { v: null }, refused = () => Object.assign(new Error("no permission"), { statusCode: 403 });
+    const subs = createStripeSubscriptions({ stripe: { ...stripe, invoicePayments: { list: async () => { if (r.fault) throw r.fault; return { data: [{ id: "inpay_b", object: "invoice_payment", invoice: "in_b1", status: "paid", amount_paid: 500, payment: { type: "payment_intent", payment_intent: "pi_b1" } }], has_more: false }; } }, charges: { retrieve: async (id) => { if (charge.v instanceof Error) throw charge.v; return { id, object: "charge", ...charge.v }; } } }, baseUrl: "https://agent402.tools", storePath: `${P2}.r2`, onChargeReversed: async (pi, type, x) => { seen.push([x.amountRefundedCents, x.fullyRefunded, x.invoiceIds.join()].join("|")); } });
+    const old = (n) => ({ id: `ch_${n}`, object: "charge", payment_intent: "pi_b1", amount: 500, amount_refunded: 500, refunded: true });
+    const send = (id, o) => subs.handleWebhook(Buffer.from(JSON.stringify({ id, object: "event", type: "charge.refunded", data: { object: o } })), "goodsig").then(() => 200, (e) => e.statusCode);
+    const keep = async (n) => { r.fault = refused(); const c = await send(`evt_r_${n}`, old(n)); seen.length = 0; r.fault = null; return c === 200 && (await subs.listUnread()).length === 1; };
+    for (const [n, now, want] of [["whole", { amount: 500, amount_refunded: 500, refunded: true }, "500|true|in_b1"], ["part", { amount: 500, amount_refunded: 200, refunded: false }, "200|false|in_b1"], ["none", { amount: 500, amount_refunded: 0, refunded: false }, ""]]) {
+      const k = await keep(n); charge.v = now; await subs.rereadUnread();
+      ok(k && seen.join() === want && (await subs.listUnread()).length === 0, `a kept refund is applied as its charge stands now, and leaves the list (${n}: ${seen.join() || "nothing applied"})`);
+    }
+    for (const [n, bad] of [["refused", refused()], ["down", Object.assign(new Error("unavailable"), { statusCode: 503 })], ["shape", { amount: 500 }], ["another", { id: "ch_other", amount: 500, amount_refunded: 0 }]]) {
+      const k = await keep(n); charge.v = bad; await subs.rereadUnread();
+      const row = (await subs.listUnread())[0];
+      ok(k && seen.length === 0 && row?.id === `ch_${n}` && row.tries === 2, `with its charge unread nothing is applied and it stays kept (${n}: ${row?.why})`);
+      ok(await send(`evt_r_${n}2`, old(n)) === (n === "refused" ? 200 : 503) && seen.length === 0 && (await subs.listUnread()).length === 1, `...and the same when the event is sent again (${n})`);
+      charge.v = { amount: 500, amount_refunded: 0, refunded: false };
+      ok(await send(`evt_r_${n}3`, old(n)) === 200 && seen.length === 0 && (await subs.listUnread()).length === 0, `...until the charge is read: a refund that failed since applies nothing (${n})`);
+    }
+    await keep("more"); charge.v = refused();
+    ok(await send("evt_r_more2", { ...old("more"), amount: 900, amount_refunded: 900 }) === 200 && seen.join() === "900|true|in_b1", "control: an event that tells of a further refund is applied though the charge is not read");
+    for (const x of ["", ".webhooks.json", ".unread.json"]) for (const f of [`${P2}.r`, `${P2}.r2`]) try { rmSync(f + x); } catch { /* ignore */ }
+  }
   console.error = quiet;
   for (const f of [P2, `${P2}.v`]) for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(f + x); } catch { /* ignore */ }
 }

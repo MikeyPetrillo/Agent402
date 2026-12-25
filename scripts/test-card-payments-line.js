@@ -253,6 +253,47 @@ try {
     void calls;
   }
 
+  // ---- a refund told of while its invoices could not be read, and a credits refund a holder asked for ----
+  // The event is read again later; by then the refund may have failed, been made again by hand, or stand in part.
+  {
+    process.env.STRIPE_WEBHOOK_SECRET ||= "whsec_offline";
+    await import("./lib/credits-loose-checks.js");
+    const { createCredits } = await import("../src/credits.js");
+    const quiet = console.error; console.error = () => {};
+    const run = async (name, { fault, later }) => {
+      const pi = `pi_${name}`, session = { id: `cs_${name}`, mode: "payment", payment_status: "paid", payment_intent: pi, customer_details: { email: `${name}@b.example` }, metadata: { credits_pack: "credits-20" } };
+      let total = 0, status = "pending", meta = {}, made = false, down = null, n = 0;
+      const refund = () => ({ id: `re_${name}`, amount: 2000, status, payment_intent: pi, metadata: meta });
+      const charge = () => ({ id: `ch_${name}`, payment_intent: pi, amount: 2000, amount_refunded: total, refunded: total >= 2000 });
+      const stripe = {
+        checkout: { sessions: { retrieve: async () => session } }, charges: { retrieve: async () => charge() },
+        paymentIntents: { retrieve: async () => ({ id: pi, latest_charge: { ...charge(), payment_method_details: { type: "card", card: { fingerprint: `f${name}` } } } }) },
+        refunds: { create: async (a) => { made = true; meta = a.metadata || {}; total = a.amount; return refund(); }, list: async () => ({ data: made ? [refund()] : [], has_more: false }), retrieve: async () => refund() },
+        invoicePayments: { list: async () => { if (down) throw down; return { data: [], has_more: false }; } }, webhooks: { constructEvent: (b) => JSON.parse(b) },
+      };
+      const credits = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: join(dir, name), log: () => {} });
+      const subs = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: join(dir, `${name}.json`), onRefundUpdated: (x) => credits.settleRefund(x), ...createCardReversalHooks({ markCardChargeReversed: async () => {}, markCardDisputeClosed: async () => {}, credits: () => credits }) });
+      await subs.ready();
+      const send = (type, object) => subs.handleWebhook(JSON.stringify({ id: `evt_${name}${n++}`, type, created: 1, data: { object } }), "x").catch(() => {});
+      const key = await credits.claim(session.id); await credits.requestRefund(key.key);
+      down = fault; await send("charge.refunded", charge()); const kept = (await subs.listUnread()).length;
+      status = "failed"; total = 0; await send("refund.failed", refund());
+      const owed = (await credits.refundRequestsOwed()).includes(key.keyId);
+      total = later; down = null; await subs.rereadUnread();
+      const out = { kept, owed, owedAfter: (await credits.refundRequestsOwed()).includes(key.keyId), left: (await subs.listUnread()).length };
+      return { ...out, asked: (await credits.requestRefund(key.key)).status };
+    };
+    const refused = Object.assign(new Error("no permission"), { statusCode: 403 }), away = Object.assign(new Error("unavailable"), { statusCode: 503 });
+    const said = (x) => JSON.stringify(x), open = (x, kept) => x.kept === kept && x.owed && x.owedAfter && x.left === 0 && x.asked === "pending";
+    const a = await run("ctl", { fault: null, later: 0 }), b = await run("refused", { fault: refused, later: 0 }), c = await run("away", { fault: away, later: 0 });
+    const d = await run("byhand", { fault: refused, later: 2000 }), e = await run("part", { fault: refused, later: 500 });
+    console.error = quiet;
+    ok(open(a, 0), `control: with every read answered, a refund that failed is owed (${said(a)})`);
+    ok(open(b, 1) && open(c, 1), `a refund that failed after its event was kept is still owed when the event is read again (${said(b)} ${said(c)})`);
+    ok(d.kept === 1 && d.owed && !d.owedAfter && d.left === 0 && d.asked === "refunded", `one that was made again by hand is recorded by the same reading (${said(d)})`);
+    ok(open(e, 1), `one of which only a part went back is not done (${said(e)})`);
+  }
+
   // ---- the public shape stays aggregate ----
   {
     const c = card();
