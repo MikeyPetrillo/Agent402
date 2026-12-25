@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1375 variables in 133 groups.
+1382 variables in 133 groups.
 
 ## Contents
 
@@ -185,7 +185,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/changelog.js`, `src/data-attribution.js` and 14 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/changelog.js`, `src/data-attribution.js` and 15 more |
 
 ## BATCH
 
@@ -337,7 +337,7 @@ holds it.
 | --- | --- | --- | --- |
 | `CREDITS_ABANDONED_HOLD_MS` | Credits abandoned hold, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_BALANCE_MAX_USD` | The most one credits key's balance may hold, in USD; a pack or top-up above it is not offered. Never above the code ceiling CREDITS_BALANCE_CEILING_USD (1000): a larger value reads as the ceiling. | `100` | `src/changelog.js`, `src/credits-sales.js` |
-| `CREDITS_CRYPTO` | on lets the credits checkouts and top-up checkouts offer the Stripe account's stablecoin payment method (USDC), while CREDITS_SALES is on, and every surface that says how credits are bought says card or crypto (USDC). Unset, those checkouts exclude it and every surface says card. |  | `src/credits-sales.js` |
+| `CREDITS_CRYPTO` | on lets the credits checkouts and top-up checkouts offer the Stripe account's stablecoin payment method (USDC), while CREDITS_SALES is on, and every surface that says how credits are bought says card or crypto (USDC). Unset, those checkouts exclude it and every surface says card. On, the method is still withheld on a checkout the CDN places in New York and on a checkout for a signed-in account with a balance billed there (src/credits-crypto-region.js). A refund of a payment made with it is sent only when the operator approves it, whatever this switch reads then, and a top-up billed in New York leaves that state's code on its balance's record either way. |  | `src/credits-sales.js` |
 | `CREDITS_DAILY_MAX_USD` | The most one buyer may buy in prepaid credits in any 24 hours, in USD; a pack above it is not offered. Never above the code ceiling CREDITS_DAILY_CEILING_USD (5000): a larger value reads as the ceiling. | `50` | `src/credits-sales.js` |
 | `CREDITS_DEBIT_WAIT_MS` | Credits debit wait, in milliseconds. | `3000` | `src/credits.js` |
 | `CREDITS_DIR` | Card store directories when no state database is set (default <data root>/credits and <data root>/human-checkout). |  | `src/credits.js` |
@@ -347,6 +347,7 @@ holds it.
 | `CREDITS_HOLD_REFRESH_MAX_MS` | Credits hold refresh maximum, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_INDEXES` | Prepaid credits table indexes built in the background; off leaves them to an operator. | `on` | `src/credits.js` |
 | `CREDITS_INDEX_DELAY_MS` | Delay before the prepaid credits index build starts after the store's first load, in milliseconds. | `60000` | `src/credits.js` |
+| `CREDITS_MPP_PURCHASE` | on lets an existing business credits key be topped up with a fixed pack paid in stablecoins on Tempo over MPP (POST /api/credits/purchases), while CREDITS_SALES is on and MPP_SECRET_KEY, the state database, the shared store and the Tempo method are set. Unset, the route is not served and every surface reads as before; a top-up made while it was on is still settled and its state stays readable by its key. |  | `src/credits-sales.js` |
 | `CREDITS_OPS_COUNTS_FILE` | File the operator credits counts (checkouts, sign-ins, daily-cap refusals) are kept in on a build with no state database. |  | `src/credits-ops-counts.js` |
 | `CREDITS_PERSONAL_ALL` | on, together with CREDITS_PERSONAL_US, offers personal-use credits keys to buyers everywhere outside the regions under comprehensive US sanctions, with Stripe Tax computing any sales tax, VAT or GST inside the price at checkout; unset keeps personal use to the US. |  | `src/credits-sales.js` |
 | `CREDITS_PERSONAL_US` | on opens personal-use credits keys to people in the US (US billing, a checkout started from the US, and a card issued there when a card pays), while CREDITS_SALES is on; unset keeps keys to business and builder use. |  | `src/credits-sales.js` |
@@ -681,7 +682,7 @@ holds it.
 | `INDEX_INJECTION_OFFLOAD` | off screens every indexed row for injected instructions inline on the main thread; unset, the background drain screens rows in the listing screen's worker pool first. |  | `src/x402-index.js` |
 | `INDEX_LISTINGS_RECONCILE_GRACE_MS` | Index listings reconcile grace, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_LISTINGS_STORE` | Index listings store. |  | `src/index-listings-pg.js` |
-| `INDEX_MAX_SUBMITTED_SEEDS` | Index maximum submitted seeds. |  | `src/x402-index.js` |
+| `INDEX_MAX_SUBMITTED_SEEDS` | Most sellers that registered themselves the index holds at once (default 8000; unset or 0 reads as the default). Past it a new one waits in line. Check the server's memory before raising it. |  | `src/x402-index.js` |
 | `INDEX_PARTS_ORPHAN_GRACE_MS` | Index parts orphan grace, in milliseconds. |  | `src/index-parts.js` |
 | `INDEX_PARTS_RETRY_WAIT_MS` | Index parts retry wait, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_PART_TOOLS` | Index part tools (switch). |  | `src/index-parts.js` |
@@ -898,7 +899,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 21 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 22 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -1003,7 +1004,7 @@ holds it.
 | --- | --- | --- | --- |
 | `OPERATOR_ACCESS_FILE` | Operator access record file path when the server runs without a state database. |  | `src/operator-access-record.js` |
 | `OPERATOR_ACCESS_FLUSH_MS` | How often, in milliseconds, the operator access record's counted rows are folded into its document. |  | `src/operator-access-record.js` |
-| `OPERATOR_ACTOR_TOKENS` | Per-actor operator tokens as JSON: actor name to the SHA-256 digest of its token and the routes it is honored on (docs/operator-actors.md). Digests only, never a token. |  | `src/changelog.js`, `src/operator-actors.js` |
+| `OPERATOR_ACTOR_TOKENS` | Per-actor operator tokens as JSON: actor name to the SHA-256 digest of its token and the routes it is honored on (docs/operator-actors.md). Digests only, never a token. |  | `src/changelog.js`, `src/operator-actors.js`, `src/seller-ad-refund-click.js` |
 | `OPERATOR_AUTH_FAIL_ALERT` | Failed operator-token attempts per hour before the guessing alarm pages. | `100` | `src/server/operator-auth.js` |
 | `OPERATOR_LEGACY_TOKEN` | Set to off to refuse the shared operator token (AGENT402_OPERATOR_TOKEN) once every caller has an actor token; unset, it is accepted. |  | `src/operator-actors.js` |
 | `OPERATOR_PASSKEYS_FILE` | Operator passkey store file path when the server runs without a state database. |  | `src/operator-passkeys.js` |
@@ -1187,7 +1188,7 @@ holds it.
 | `REDIS_PERSISTENCE_FIRST_MS` | Redis persistence first, in milliseconds. | `2000` | `src/redis-persistence.js` |
 | `REDIS_PERSISTENCE_OP_MS` | Redis persistence op, in milliseconds. |  | `src/redis-persistence.js` |
 | `REDIS_PERSISTENCE_RETRY_MS` | Redis persistence retry, in milliseconds. |  | `src/redis-persistence.js` |
-| `REDIS_URL` | Redis connection string for shared limits, journals and caches across replicas. |  | `src/batch-settlement.js`, `src/cache.js`, `src/ledger-journal-redis.js` and 6 more |
+| `REDIS_URL` | Redis connection string for shared limits, journals and caches across replicas. |  | `src/batch-settlement.js`, `src/cache.js`, `src/credits-sales.js` and 7 more |
 
 ## REFERRAL
 
@@ -1372,7 +1373,8 @@ holds it.
 | `SANCTIONS_EVENTS_FILE` | Sanctions events file path when the server runs without a state database. |  | `src/sanctions-events.js` |
 | `SANCTIONS_EVENTS_RETENTION_YEARS` | Years a sanctions event is kept (10 at least). |  | `src/sanctions-events.js` |
 | `SANCTIONS_GEO_BLOCK` | The 451 answer for requests from sanctioned regions; off turns it off. |  | `src/changelog.js`, `src/sanctioned-regions.js` |
-| `SANCTIONS_GEO_COUNTRIES` | Comma list of ISO country codes the geo block refuses, replacing the default set. |  | `src/sanctioned-regions.js` |
+| `SANCTIONS_GEO_CHOICE_COUNTRIES` | Comma list of ISO country codes, among those the geo block refuses, that the operator refuses by its own choice: a refusal is counted and never recorded as a sanctions report (unset = none beyond Syria; a paid request refused from Cuba, Iran or North Korea is always recorded). An entry the country list does not refuse changes nothing, and the boot log says so. |  | `src/sanctioned-regions.js` |
+| `SANCTIONS_GEO_COUNTRIES` | Comma list of ISO country codes the geo block refuses, replacing the default set (CU, IR, KP): to refuse one more country, name the defaults too, as in CU,IR,KP,SY. A list that leaves out CU, IR or KP no longer refuses that country, and the boot log warns. An entry that is not a two-letter code is dropped and the boot log names its position. A paid request refused from an added country is recorded unless the country is Syria or SANCTIONS_GEO_CHOICE_COUNTRIES names it. |  | `src/changelog.js`, `src/sanctioned-regions.js` |
 | `SANCTIONS_LIST_REFRESH_MS` | Sanctions list refresh, in milliseconds. | `21600000` | `src/sanctions-screen.js` |
 | `SANCTIONS_LIST_RETRY_MS` | Sanctions list retry, in milliseconds. | `300000` | `src/sanctions-screen.js`, `src/tools/sanctions-kit.js` |
 | `SANCTIONS_LIST_TIMEOUT_MS` | Sanctions list timeout, in milliseconds. | `600000` | `src/ofac-sdn.js` |
@@ -1405,9 +1407,12 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `SELLER_ADS` | on sells an outside seller one labeled ad for its own service (a flat price for 7 days, by card) and shows it on the search surfaces; closing shows the ads already paid for and sells none; anything else: off, and an ad still running is held, then ended with its unused days refunded after 7 days. Selling also needs the Stripe key, its webhook secret and the mail sender. |  | `src/credits-sales.js`, `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
+| `SELLER_ADS` | on sells an outside seller one labeled ad for its own service (a flat price for 7 days, by card) and shows it on the search surfaces; closing shows the ads already paid for and sells none; anything else: off, and an ad still running is held, then ended after 7 days with its unused days owed back. A refund, by card or in USDC, is sent only by the operator's approval: a code from the daily mail pasted into seller-ad-refund.yml, or POST /__operator/seller-ads/refund-approve. Selling also needs the Stripe key, its webhook secret and the mail sender. |  | `src/credits-sales.js`, `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
 | `SELLER_ADS_FILE` | Seller ads store file path, used when no state database is set. |  | `src/seller-ads.js` |
 | `SELLER_ADS_MAX` | Seller ads that may run at once (a whole number of at least 1, anything else reads as the default). With every place taken no checkout opens and the order page says when the next one opens. | `5` | `src/sponsored-switch.js` |
+| `SELLER_ADS_REVIEW` | Unset or any value but off: a paid seller ad waits until we have read it, shown nowhere and on its place, and starts when the operator approves it (its 7 days count from then); one declined, or not read within 3 days, does not start and its whole price is owed back until the operator approves the refund; one a screen matched, or whose payment is disputed, waits for a person or the bank instead. off: an ad starts at its payment. |  | `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
+| `SELLER_ADS_USDC` | on lets a seller ad's checkout take USDC beside the card, while SELLER_ADS is on and SELLER_ADS_REVIEW is not off: offered to an order from a US business opened from a US state other than New York, as the CDN places the request (no proven state: card only). An ad paid in USDC waits to be read, and a refund of one is sent only by the operator's approval: a code from the daily mail pasted into seller-ad-refund.yml, or POST /__operator/seller-ads/refund-approve. Anything else: off, card only; a refund still owed on an ad paid in USDC waits for that approval either way. The Stripe account needs its stablecoin payment method active. |  | `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
+| `SELLER_AD_VAT_REGISTER` | on = a seller ad order's EU VAT number and legal name are sent to the European Commission's VAT register at checkout, for an order whose country ads are sold to, once its site is proven. Unset = no order is sent to the register and every VAT number waits for a person. Ads are sold to the United States alone, where no new order holds a VAT number, and an order kept from before for another country is sent to no register, so it changes nothing today. |  | `src/eu-vat-register.js` |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
 | `SELLER_EYE` | The seller's-eye check (each seller's record against the documents the crawl holds); off turns it off. |  | `src/server.js` |
 | `SELLER_EYE_FIRST_MS` | Milliseconds after the seller index is ready before the seller's-eye check's first run (default 1800000, 30 minutes; a negative or unreadable value reads as the default). | `1800000` | `src/seller-eye.js` |
@@ -1427,7 +1432,7 @@ holds it.
 | `SELLER_REPUTATION_FLUSH_MS` | How often seller delivery outcomes are written, in milliseconds. | `60000` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_INTERVAL_MS` | Interval between seller reputation passes, in milliseconds. | `3600000` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_MAX_DELIVERY_ORIGINS` | Most seller origins with delivery outcomes kept. | `4000` | `src/seller-reputation.js` |
-| `SELLER_REPUTATION_MAX_SELLERS` | Most sellers with a reputation record kept. | `8000` | `src/seller-reputation.js` |
+| `SELLER_REPUTATION_MAX_SELLERS` | Most sellers with a reputation record kept. | `20000` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_META_FILE` | File for seller reputation re-check requests and the days a crawl cycle failed broadly on our side. | `/data/seller-reputation-meta.json` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_RECHECK_HOST_MS` | How long one accepted seller reputation re-check request holds before another is accepted for the same seller, in milliseconds. Default 21600000 (6 hours), at least 1000. | `21600000` | `src/seller-reputation.js` |
 | `SELLER_REVISIT_MAX_HOURS` | Seller revisit maximum, in hours. | `12` | `src/seller-load.js` |
@@ -1448,7 +1453,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `SHARED_LIMITS` | off keeps rate-limit counters in process memory even when REDIS_URL is set. |  | `src/shared-limits.js` |
+| `SHARED_LIMITS` | off keeps rate-limit counters in process memory even when REDIS_URL is set. |  | `src/credits-sales.js`, `src/shared-limits.js` |
 | `SHARED_LIMITS_DEGRADED_HOLD_MS` | Shared limits degraded hold, in milliseconds. |  | `src/shared-limits.js` |
 | `SHARED_LIMITS_OP_MS` | Shared limits op, in milliseconds. |  | `src/bounded-redis.js` |
 | `SHARED_LIMITS_PREFIX` | Key prefix for shared rate-limit counters, so two deployments on one Redis do not mix. |  | `src/shared-limit.js`, `src/shared-limits.js`, `src/tool-failure-monitor.js` |
@@ -1565,7 +1570,9 @@ holds it.
 | `SOR_TEMPO_FROM_BASE` | Router tempo from base. |  | `src/tools/route-execute.js` |
 | `SOR_TEMPO_MIN_DISTINCT_PAYERS` | Router tempo minimum distinct payers. |  | `src/tempo-buyer.js` |
 | `SOR_TEMPO_MIN_SETTLED_TX` | Router tempo minimum settled transaction. | `20` | `src/tempo-buyer.js` |
+| `SOR_WALLET_DAILY_GROSS_USD` | With SOR_WALLET_DAILY_PAID_BACK on: the most one chain's spending wallet pays outside sellers in any 24 hours, in USD, whether a buyer's payment covered the purchase or not. Unset = 10 times that chain's daily maximum; 0 or off disables it. |  | `src/external-spend-guard.js` |
 | `SOR_WALLET_DAILY_MAX_USD` | Router wallet daily maximum, in USD. |  | `src/external-spend-guard.js` |
+| `SOR_WALLET_DAILY_PAID_BACK` | on = a router purchase leaves its chain wallet's daily maximum once the buyer's payment settled on a chain, the part of it the service keeps covers the purchase in full, the answer was written in full and the charge is not booked as owed back; unspent budget of a decide-execute run, which is owed back, covers nothing. SOR_WALLET_DAILY_GROSS_USD then bounds everything paid out. Unset = every purchase stays counted. |  | `src/external-spend-guard.js` |
 
 ## SPONSORED
 
@@ -1674,8 +1681,8 @@ holds it.
 | --- | --- | --- | --- |
 | `TEMPO_ACCESS_KEY_CHECK_TIMEOUT_MS` | Tempo access key check timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_API_BASE_URL` | Tempo API base URL. | `https://api.tempo.xyz` | `src/mpp-reconcile.js`, `src/mpp-tempo.js`, `src/sanctions-screen.js` and 1 more |
-| `TEMPO_API_KEY` | Turns on the Tempo rail (a credential, set on the host). |  | `src/mpp-tempo.js` |
-| `TEMPO_CURRENCY` | Comma list of Tempo tokens, one tempo/charge challenge each, in order; an address or a name (usdc = USDC.e, pathusd = pathUSD, ousd = OUSD). Put the token most buyers hold first (usdc,ousd keeps USDC.e first for stock clients). |  | `src/changelog.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 1 more |
+| `TEMPO_API_KEY` | Turns on the Tempo rail (a credential, set on the host). |  | `src/credits-sales.js`, `src/mpp-tempo.js` |
+| `TEMPO_CURRENCY` | Comma list of Tempo tokens, one tempo/charge challenge each, in order; an address or a name (usdc = USDC.e, pathusd = pathUSD, ousd = OUSD). Put the token most buyers hold first (usdc,ousd keeps USDC.e first for stock clients). |  | `src/changelog.js`, `src/credits-purchase-wiring.js`, `src/mpp-sessions.js` and 3 more |
 | `TEMPO_DATA_API_KEY` | Tempo data API key (a credential, set on the host). |  | `src/sanctions-screen.js`, `src/tempo-transfers.js` |
 | `TEMPO_DECIMALS` | Tempo decimals. |  | `src/mpp-subscriptions.js`, `src/mpp-tempo.js` |
 | `TEMPO_EARLY_CONFIRM` | Tempo early confirm. |  | `src/server.js` |
@@ -1688,8 +1695,8 @@ holds it.
 | `TEMPO_LATE_CONFIRM_MAX_WATCHES` | Tempo late confirm maximum watches. |  | `src/mpp-tempo.js` |
 | `TEMPO_LATE_WATCH_FILE` | Tempo late watch file path. |  | `src/tempo-late-watches.js` |
 | `TEMPO_PUSH_HELD_MAX_MINUTES` | Tempo push held maximum minutes. |  | `src/tempo-push-debts.js` |
-| `TEMPO_RECIPIENT_ADDRESS` | Tempo recipient address. |  | `src/mpp-sessions.js`, `src/mpp-subscriptions.js`, `src/mpp-tempo.js` and 1 more |
-| `TEMPO_RELAY` | Tempo relay. |  | `src/changelog.js`, `src/mpp-tempo.js` |
+| `TEMPO_RECIPIENT_ADDRESS` | Tempo recipient address. |  | `src/credits-sales.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 2 more |
+| `TEMPO_RELAY` | Tempo relay. |  | `src/changelog.js`, `src/credits-sales.js`, `src/mpp-tempo.js` |
 | `TEMPO_RELAY_VALIDATE_ATTEMPTS` | Tempo relay validate attempts. |  | `src/mpp-tempo.js` |
 | `TEMPO_RELAY_VALIDATE_TIMEOUT_MS` | Tempo relay validate timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_RPC_URL` | Tempo RPC endpoint URL. | `https://rpc.tempo.xyz` | `src/inflight-cover.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 5 more |
@@ -1817,7 +1824,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/first-call-allowance.js`, `src/mcp-http.js`, `src/mpp-sessions.js` and 6 more |
+| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/credits-sales.js`, `src/first-call-allowance.js`, `src/mcp-http.js` and 7 more |
 | `WALLET_BLOCKLIST` | Wallet blocklist. |  | `src/wallet-blocklist-extra.js` |
 | `WALLET_CHUNK` | Wallet chunk. | `200` | `src/leaderboard.js` |
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |
@@ -2066,5 +2073,6 @@ holds it.
 | `EVM_RPC_<X>` | EVM RPC endpoint. | `src/evm-rpcs.js`, `src/tools/token-traders-kit.js`, `src/tools/wallet-evm-reads.js` |
 | `REFUND_RPC_<X>` | Refund RPC endpoint. | `src/evm-rpcs.js` |
 | `REVENUE_LEDGER_FROM_<X>` | Revenue ledger from. | `src/revenue-ledger.js` |
+| `SOR_WALLET_DAILY_GROSS_USD_<X>` | One chain's own value of SOR_WALLET_DAILY_GROSS_USD. | `src/external-spend-guard.js` |
 | `SOR_WALLET_DAILY_MAX_USD_<X>` | Router wallet daily maximum, in USD. | `src/external-spend-guard.js` |
 | `UPSTREAM_BUYER_LOW_USD_<X>` | Upstream buyer low, in USD. | `src/upstream-buyer-status.js` |

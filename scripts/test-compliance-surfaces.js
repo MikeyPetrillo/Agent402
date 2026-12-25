@@ -186,7 +186,25 @@ const subsTerms = termsText.slice(termsText.indexOf("Monitors renew automaticall
 ok(/POST request to the cancel link/.test(subsTerms) && /revoking the authorization/.test(subsTerms) && /stays active until the end of the period you already paid for and is not renewed/.test(subsTerms) && /no partial refund for the remaining days/.test(subsTerms), "terms: each rail's cancel path and what canceling does");
 ok(/renews automatically at the price shown when you subscribed until you cancel/.test(subsTerms) && /Cancel anytime online/.test(subsTerms) && /price of an active subscription does not change/.test(subsTerms) && !/email you the new price/.test(subsTerms), "terms: automatic renewal, its price, online cancel; no price-change notice the code has no path for");
 ok(/separate, required consent to the automatic renewal/.test(subsTerms) && /first full charge is the price shown when you subscribed, made when that month ends/.test(subsTerms) && !/we email you before/.test(subsTerms), "terms: the renewal consent and the free month's first charge, with no email promise");
-ok(/We do not serve requests from Cuba, Iran and North Korea or from the Crimea, Sevastopol, Donetsk and Luhansk regions of Ukraine \(where the request carries region data\), which are under comprehensive U\.S\. sanctions\. As a business choice we also do not serve requests from Syria\./.test(termsText) && !/Syria[^.]*comprehensive/.test(termsText), "terms: the refused regions are named, Syria apart from the sanctioned ones");
+ok(/We do not serve requests from Cuba, Iran and North Korea or from the Crimea, Sevastopol, Donetsk and Luhansk regions of Ukraine \(where the request carries region data\), which are under comprehensive U\.S\. sanctions\. Such a request is refused/.test(termsText) && !/Syria/.test(termsText) && !/As a business choice/.test(termsText), "terms: the refused regions are named, and by default no other country is");
+{
+  // The sentence follows the country set the server runs with: a country an
+  // operator re-adds is named apart, never as one under a sanctions program.
+  const { refusedRegionsText } = await import("../src/terms.js");
+  const readded = refusedRegionsText({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" });
+  ok(/from Cuba, Iran and North Korea or from the Crimea, Sevastopol, Donetsk and Luhansk regions of Ukraine \(where the request carries region data\), which are under comprehensive U\.S\. sanctions\. As a business choice we also do not serve requests from Syria\. Such a request is refused/.test(readded) && !/Syria[^.]*comprehensive/.test(readded), "terms: a country re-added by SANCTIONS_GEO_COUNTRIES is named apart from the sanctioned ones");
+  const onlyChoice = refusedRegionsText({ SANCTIONS_GEO_COUNTRIES: "SY" });
+  ok(/^We do not serve requests from the Crimea, Sevastopol, Donetsk and Luhansk regions of Ukraine \(where the request carries region data\), which are under comprehensive U\.S\. sanctions\. As a business choice we also do not serve requests from Syria\./.test(onlyChoice) && !/Cuba|Iran|North Korea/.test(onlyChoice), "terms: a list that drops the defaults names only what the server refuses");
+  ok(refusedRegionsText({}) === refusedRegionsText({ SANCTIONS_GEO_COUNTRIES: "" }) && !/Syria|business choice|We also do not serve/.test(refusedRegionsText({})), "terms: the default set names no country by choice");
+  // An added country on no choice list is named with no reason: never as
+  // sanctioned (the code names no program for it) and never as a choice.
+  const added = refusedRegionsText({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE" });
+  ok(/which are under comprehensive U\.S\. sanctions\. We also do not serve requests from Venezuela\. Such a request is refused/.test(added) && !/Venezuela[^.]*comprehensive/.test(added) && !/business choice/.test(added) && added.indexOf("Venezuela") > added.indexOf("comprehensive U.S. sanctions"), "terms: an added country on no choice list is named apart, with no reason");
+  const both = refusedRegionsText({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE,SY,RU" });
+  ok(/sanctions\. We also do not serve requests from Russia and Venezuela\. As a business choice we also do not serve requests from Syria\. Such a request/.test(both), "terms: added countries and countries blocked by choice are each named in their own sentence");
+  const named = refusedRegionsText({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE", SANCTIONS_GEO_CHOICE_COUNTRIES: "VE,CU" });
+  ok(/from Cuba, Iran and North Korea or from the Crimea[^.]*\), which are under comprehensive U\.S\. sanctions\. As a business choice we also do not serve requests from Venezuela\. Such a request/.test(named) && !/We also do not serve requests from Venezuela/.test(named), "terms: a country named in SANCTIONS_GEO_CHOICE_COUNTRIES reads as a business choice, and a program country named there stays sanctioned");
+}
 ok(/refused before its payment is verified or settled/.test(termsText) && !/before any payment is read/.test(termsText), "terms: the refusal's timing is worded as the code runs it");
 ok(/No part of a run's budget is kept as a credit/.test(termsText) && /A decision paid with a wallet, when its answer includes a plan, comes with an execution credit worth its fee, usable only toward running that decision's plan[^.]*until the expiry its answer states; it has no cash value/.test(termsText) && !/service credit/.test(termsText), "terms: decide-execute keeps no run budget as credit; the decision-fee credit is scoped (a plan, its fee as configured, execute only, expiry, no cash value)");
 ok(/does not apply to\s+a claim by a consumer/.test(termsText) && !/permanently barred/.test(termsText), "terms: the one-year limit yields to consumer law");
@@ -202,6 +220,11 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
   ok(/may be blocked permanently/.test(termsText) && !/report as required by law/.test(termsText), "terms: no permanent-block or reporting promise the code does not keep");
   ok(/Export Administration Regulations/.test(termsText) && /comprehensive U\.S\. sanctions/.test(termsText), "terms: export controls and sanctioned regions");
   ok(/keep the attribution and license notice with it/.test(termsText), "terms: open data licenses travel with the data");
+  // /terms and /crawler say one thing of a listing's removal: an email from the listed domain or a note on the origin, never a robots.txt rule.
+  const { crawlerPage } = await import("../src/crawler-page.js");
+  const crawlerText = stripTags(crawlerPage("https://agent402.tools", { unpaidQuoteBudget: 0 })).replace(/\s+/g, " ");
+  ok(/removed, which takes an email from an address at the listed domain or, if no address there can write to us, a note we name in our reply, served on the origin; we need no reason/.test(termsText.replace(/\s+/g, " ")) && /from an address at the listed domain and we will remove the origin from the index and stop crawling it; we need no reason/.test(crawlerText) && /only with such an email or, when no address at the domain can write to us, a note we name in our reply, served on the origin/.test(crawlerText), "terms and /crawler agree: who may ask for a removal, and that no reason is needed");
+  ok(/rule limits later reads but does not remove a listing/.test(termsText.replace(/\s+/g, " ")) && !/disallowing the User-Agent/.test(termsText) && /robots\.txt rule limits later reads but does not remove a listing/.test(crawlerText), "terms and /crawler agree: a robots.txt rule does not remove a listing");
   ok(/right of withdrawal/.test(termsText) && /id="withdrawal"/.test(terms) && /id="refunds"/.test(terms) && /id="disputes"/.test(terms) && /id="courts"/.test(terms) && /href="\/accessibility"/.test(terms), "terms: the withdrawal clause and the anchors checkout links to; the accessibility statement is linked");
 }
 // No notice or email promise on a legal page (owner rule): a sentence on
@@ -215,7 +238,7 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
   const ALLOWED = [
     [/keep the attribution and license notice with it/, "a data license's own notice, the reader's duty"],
     [/with or without notice/, "disclaims notice"],
-    [/how to have a service removed \(by email or by disallowing the User-Agent, with no reason required either way\)\./, "the site owner writes to us"],
+    [/how to have a service removed, which takes an email from an address at the listed domain or, if no address there can write to us, a note we name in our reply, served on the origin; we need no reason/, "the site owner writes to us"],
     [/a notice may concern that content too/, "a copyright notice someone sends us"],
     [/send a notice to our designated agent/, "the DMCA notice a complainant sends (17 U.S.C. 512(c)(3))"],
     [/take reasonable steps to notify the person who provided it, where we can identify them/, "the DMCA duty to notify the provider (17 U.S.C. 512(g)(2)(A))"],
@@ -278,6 +301,36 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
     if (priorRegions === undefined) delete process.env.PROVIDER_REGIONS; else process.env.PROVIDER_REGIONS = priorRegions;
     ok(/we read only the country and the region, for the tax record each sale keeps \(see On-chain payments\) and, for the analytics choice above, the country\. Apart from that tax record we do not store or log them/.test(q), "privacy (both off): the place is read only for the tax record and the analytics choice");
   } finally { if (prior === undefined) delete process.env.SANCTIONS_GEO_BLOCK; else process.env.SANCTIONS_GEO_BLOCK = prior; }
+  // /privacy follows the country set the server runs with, as /terms does. A
+  // country an operator added is never called sanctioned; one whose paid
+  // refusals are recorded as a program country's are is named beside the
+  // sanctions record; one blocked by choice (counted only) is not.
+  const NAMES = ["SANCTIONS_GEO_BLOCK", "SANCTIONS_GEO_COUNTRIES", "SANCTIONS_GEO_CHOICE_COUNTRIES", "CREDITS_SALES", "CREDITS_PERSONAL_US", "CREDITS_PERSONAL_ALL"];
+  const saved = Object.fromEntries(NAMES.map((n) => [n, process.env[n]]));
+  const render = (env) => {
+    for (const n of NAMES) { if (env[n] === undefined) delete process.env[n]; else process.env[n] = env[n]; }
+    try { return strip(privacyPage(BASE)); } finally { for (const n of NAMES) { if (saved[n] === undefined) delete process.env[n]; else process.env[n] = saved[n]; } }
+  };
+  const SALES = { CREDITS_SALES: "on", CREDITS_PERSONAL_US: "on", CREDITS_PERSONAL_ALL: "on" };
+  const KEEPS_SAME = /with that sender \(see Retention\)\. We keep the same for a request refused from ([^.]+) that carried a payment\./;
+  const RECORDED_SAME = /kept privately for ten years, as US sanctions rules require\. A payment refused because it came from ([^.]+), which we also do not serve, is recorded with the same fields and kept as long\./;
+  const dflt = render(SALES);
+  ok(/to offer credits for personal use outside the regions under U\.S\. sanctions and, kept with the checkout/.test(dflt) && /decide only that personal-use credits are not sold in a region under U\.S\. sanctions\./.test(dflt) && !KEEPS_SAME.test(dflt) && !RECORDED_SAME.test(dflt) && !/We keep the same for|which we also do not serve/.test(dflt), "privacy (default country set, personal use sold): the sanctions wording, and no added country named");
+  ok(render({ ...SALES, SANCTIONS_GEO_COUNTRIES: "kp, ir ,CU" }) === dflt && render({ ...SALES, SANCTIONS_GEO_CHOICE_COUNTRIES: "VE" }) === dflt, "CONTROL: a list of the program countries alone, or a choice entry the list does not refuse, renders the default page");
+  const added = render({ ...SALES, SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE" });
+  ok(/to offer credits for personal use outside the regions we do not serve and, kept with the checkout/.test(added) && /decide only that personal-use credits are not sold in a region we do not serve\./.test(added) && !/personal use outside the regions under U\.S\. sanctions|not sold in a region under U\.S\. sanctions/.test(added), "privacy (an added country): the personal-use sentences say we do not serve, never that the buyer's region is under sanctions");
+  ok((KEEPS_SAME.exec(added) || [])[1] === "Venezuela" && (RECORDED_SAME.exec(added) || [])[1] === "Venezuela" && !/Venezuela[^.]*under U\.S\. sanctions|under U\.S\. sanctions[^.]*Venezuela/.test(added), "privacy (an added country on no choice list): its recorded refusal is named in both retention sentences, never as sanctioned");
+  ok(added.replace(KEEPS_SAME, "with that sender (see Retention).").replace(RECORDED_SAME, "kept privately for ten years, as US sanctions rules require.").replaceAll("we do not serve and, kept", "under U.S. sanctions and, kept").replace("not sold in a region we do not serve.", "not sold in a region under U.S. sanctions.") === dflt, "CONTROL: those four places are all that differs from the default page");
+  const choice = render({ ...SALES, SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" });
+  ok(/personal use outside the regions we do not serve/.test(choice) && !KEEPS_SAME.test(choice) && !RECORDED_SAME.test(choice) && !/Syria/.test(choice), "privacy (Syria re-added, a choice): counted only, so no record is claimed for it");
+  const named = render({ ...SALES, SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE", SANCTIONS_GEO_CHOICE_COUNTRIES: "VE" });
+  ok(!KEEPS_SAME.test(named) && !RECORDED_SAME.test(named) && !/Venezuela/.test(named), "privacy (the added country named a choice): no record is claimed for it");
+  const several = render({ ...SALES, SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE,SY,RU,BY" });
+  ok((KEEPS_SAME.exec(several) || [])[1] === "Belarus, Russia and Venezuela" && (RECORDED_SAME.exec(several) || [])[1] === "Belarus, Russia and Venezuela" && !/Syria/.test(several), "privacy: several recorded added countries are named together, a choice country beside them is not");
+  const noSales = render({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE" });
+  ok(KEEPS_SAME.test(noSales) && RECORDED_SAME.test(noSales) && !/personal use outside the regions/.test(noSales), "privacy (an added country, no personal-use sales): the record sentences alone");
+  const off = render({ ...SALES, SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,VE", SANCTIONS_GEO_BLOCK: "off" });
+  ok(!KEEPS_SAME.test(off) && !RECORDED_SAME.test(off) && !/Venezuela/.test(off) && !/region under U\.S\. sanctions/.test(off) && /not sold in a region we do not serve\./.test(off), "privacy (block off, an added country): no region record sentence, as before; the personal-use sentence still follows the country set");
 }
 // Router call records: what is kept, for how long, and who sees it (src/router-calls.js).
 {

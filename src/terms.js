@@ -10,7 +10,8 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { REPO_URL } from "./repo-link.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { starterTermsText } from "./credits-starter.js";
-import { STARTER_NO_CASH_SENTENCE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
+import { STARTER_NO_CASH_SENTENCE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, USDC_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, withCreditsPurchaseDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
+import { creditsPurchaseTermsParagraph, creditsRefundRequestAside, creditsDailyLimitOutcome, creditsWindDownRefundPhrase } from "./credits-purchase-copy.js";
 import { answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
 import { publicIndexTermsText, withPublicIndexDate } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
@@ -33,7 +34,7 @@ import { LEGAL_ENTITY_NAME, LEGAL_ENTITY_SENTENCE, FORMER_LEGAL_NAME } from "./l
 import { companyPostalLine } from "./email.js";
 import { lowBalanceWords, signInLifeWords } from "./credits-figures.js";
 import { decideConfig } from "./decide/config.js";
-import { sanctionedCountries, SANCTIONED_UA_REGION_CODES, NON_PROGRAM_COUNTRIES, sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
+import { sanctionedCountries, SANCTIONED_UA_REGION_CODES, refusedCountryKind, sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 // Where a fraud-warning refund goes (src/credits.js fraudWarning and
 // approveFraudRefund): to the warned payment's own card when it can take the
 // whole balance back, automatically only while CREDITS_EFW_AUTO_REFUND is on
@@ -45,19 +46,22 @@ const FRAUD_WARNING_REFUND = "to that payment's card when that payment can take 
 // Ukraine by their ISO 3166-2 codes.
 const UA_REGION_NAMES = Object.freeze({ "43": "Crimea", "40": "Sevastopol", "14": "Donetsk", "09": "Luhansk" });
 /** The sentence naming where the service is not offered: the countries under
- *  comprehensive US sanctions programs, then any country blocked by our own
- *  choice, named separately (NON_PROGRAM_COUNTRIES), and the occupied regions
- *  of Ukraine where the request carries region data. */
+ *  comprehensive US sanctions programs (PROGRAM_COUNTRIES) with the occupied
+ *  regions of Ukraine where the request carries region data; then, each named
+ *  apart and never as sanctioned, any other country the operator added
+ *  (SANCTIONS_GEO_COUNTRIES, no reason given) and any country blocked by
+ *  choice (choiceCountries, src/sanctioned-regions.js). */
 export function refusedRegionsText(env = process.env) {
   const codes = [...sanctionedCountries(env)];
   const name = (c) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
   const list = (a) => (a.length <= 1 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
-  const program = codes.filter((c) => !NON_PROGRAM_COUNTRIES.has(c)).map(name).sort();
-  const own = codes.filter((c) => NON_PROGRAM_COUNTRIES.has(c)).map(name).sort();
+  const of = (kind) => codes.filter((c) => refusedCountryKind(c, env) === kind).map(name).sort();
+  const program = of("program"), own = of("choice"), other = of("other");
   const ua = SANCTIONED_UA_REGION_CODES.map((c) => UA_REGION_NAMES[c] || `UA-${c}`);
   const sanctioned = `${program.length ? `${list(program)} or from ` : ""}the ${list(ua)} regions of Ukraine (where the request carries region data)`;
+  const otherText = other.length ? ` We also do not serve requests from ${list(other)}.` : "";
   const ownText = own.length ? ` As a business choice we also do not serve requests from ${list(own)}.` : "";
-  return `We do not serve requests from ${sanctioned}, which are under comprehensive U.S. sanctions.${ownText} Such a request is refused before its payment is verified or settled, and a transfer that a payment credential says was already sent is not claimed for it.`;
+  return `We do not serve requests from ${sanctioned}, which are under comprehensive U.S. sanctions.${otherText}${ownText} Such a request is refused before its payment is verified or settled, and a transfer that a payment credential says was already sent is not claimed for it.`;
 }
 // The decide execution credit's share of the fee (src/decide/config.js).
 const decideCreditShare = () => { const p = Number(decideConfig()?.credit?.percentOfFee); return p === 100 ? "its fee" : `${Number.isFinite(p) ? p : 0}% of its fee`; };
@@ -174,7 +178,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <div class="tm-wrap ml-col">
 <section>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-19.</p>
+<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-25.</p>
 <!--lg-top-->
 </section>
 
@@ -256,8 +260,9 @@ reading the discovery documents those services publish for that purpose (<code>/
 <code>/openapi.json</code>, <code>/llms.txt</code>) and the HTTP 402 challenge a paid route returns to an
 unpaid request, which may carry example parameters those documents give. We do not authenticate, submit forms, or read anything behind a paywall. Our crawler
 identifies itself by name and honors <code>robots.txt</code>. See <a href="/crawler">/crawler</a> for the
-User-Agent, the cadence, and how to have a service removed (by email or by disallowing the User-Agent,
-with no reason required either way).</p>
+User-Agent, the cadence, and how to have a service removed, which takes an email from an address at the
+listed domain or, if no address there can write to us, a note we name in our reply, served on the origin; we need no
+reason, and a <code>robots.txt</code> rule limits later reads but does not remove a listing.</p>
 <p>What the index reports about a service is what that service advertises about itself, plus our own
 observations of it: whether our probe reached it, and what its own 402 challenges named. Settlement
 figures are counts read from public blockchains. <b>The index publishes counts of payments received per
@@ -363,10 +368,11 @@ A machine-readable copy of these refund terms is published at <a href="${CONFORM
 <a href="https://stripe.com" rel="noopener">Stripe</a> under Stripe's terms; we never see card numbers. ${clause("card-report")} A report that was delivered is final. ${creditsHeld ? `Prepaid credits are consumed as you
 call tools, and the unspent balance on a key is refundable on request, with no fee: send
 <code>POST /api/credits/refund</code> with the key as <code>Authorization: Bearer a402_…</code>, and the
-unspent balance, rounded up to the cent, is refunded to the payment method that bought the key, and the key is disabled.
+unspent balance, rounded up to the cent, is refunded to the payment method that bought the key, and the key is disabled.${creditsRefundRequestAside()}
 ${PROMO_REFUND_SENTENCE} ${STARTER_NO_CASH_SENTENCE}
 The same request can be made from the balance page without the key. A balance topped up by more than one
 payment is refunded to the payment methods that paid, newest payment first, never more than a payment has left.
+${USDC_REFUND_SENTENCE}
 A request made while a call on the key is still running moves nothing; send it again when the call ends. A
 key we switched off keeps its unspent balance refundable the same way; while a dispute of the payment that
 bought the key is open, the dispute settles what goes back to the card instead. A refund that cannot be sent
@@ -381,7 +387,7 @@ under $10 on a key is refunded to the payment method that paid, on a request sen
 ${PROMO_REFUND_SENTENCE} A refunded or
 disputed purchase disables the key that purchase issued. A disputed card purchase freezes the key it loaded until
 the dispute's outcome, decided by the card network and reported by Stripe. ${FRAUD_WARNING_RULE}`} One buyer may buy at most $${creditsLimitUsd} of
-credits in any 24 hours; a purchase past that is refunded in full and issues no key. A business
+credits in any 24 hours; ${creditsDailyLimitOutcome()}. A business
 billed in the European Union or the United Kingdom may enter its VAT number at checkout; once the tax
 authority confirms it, the sale is treated as a sale to that business. Card prices include
 payment processing and are shown before you pay. Prices are the same everywhere and include North Carolina
@@ -397,11 +403,10 @@ delivers a report, and a monitor's welcome email, confirm that choice. A monitor
 <a href="#subscriptions">Subscriptions and automatic renewal</a>.</p>
 <p><b>If the service stops.</b> A prepaid credits balance is a prepayment for services we have not yet
 delivered, and it should not depend on us being here forever. If we decide to stop operating the hosted
-service, any unspent prepaid balance is refunded to the payment method that bought it, or, where that method can no
-longer be credited, in the way the law requires, and any amount we owe you is repaid as the
+service, ${creditsWindDownRefundPhrase()}, and any amount we owe you is repaid as the
 <a href="#refunds">refund terms</a> describe. The same applies to an unused monitor period. Nothing here waives a right you have by law,
 and it does not apply to a balance disabled for a refund or dispute.</p>
-<p><b>Free email alerts.</b> A free alert watches one subject with the same daily check a monitor uses and emails you when something changes, at most once a day. It is free, best-effort and not a monitor: no report is generated, delivery is not guaranteed, and we may pause or discontinue alerts at any time. It starts only after you confirm by email and ends the moment you use the unsubscribe link in any alert.</p>
+${creditsPurchaseTermsParagraph()}<p><b>Free email alerts.</b> A free alert watches one subject with the same daily check a monitor uses and emails you when something changes, at most once a day. It is free, best-effort and not a monitor: no report is generated, delivery is not guaranteed, and we may pause or discontinue alerts at any time. It starts only after you confirm by email and ends the moment you use the unsubscribe link in any alert.</p>
 <h2 id="subscriptions">Subscriptions and automatic renewal</h2>
 <p><b>Monitors renew automatically.</b> A monitor is a subscription that bills in advance, by card through Stripe each
 month, or over MPP on Tempo each 30 days from an authorization you sign, and <b>renews automatically at the price shown
@@ -515,5 +520,5 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page))))) });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page)))))) });
 }

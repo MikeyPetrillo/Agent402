@@ -76,7 +76,11 @@ const envInt = (name, dflt, min = 0) => {
   const n = Number(process.env[name]);
   return Number.isFinite(n) && n >= min ? Math.floor(n) : dflt;
 };
-export const MAX_SELLERS = () => envInt("SELLER_REPUTATION_MAX_SELLERS", 8000, 1);
+// Above the live index's seller count with room to grow: a seller with no room
+// has no record at all. The whole document is read, parsed and written each
+// pass, so the cap also bounds its size (about 0.75 KB a seller, 1.1 KB with every
+// day of the window filled).
+export const MAX_SELLERS = () => envInt("SELLER_REPUTATION_MAX_SELLERS", 20_000, 1);
 export const MAX_DELIVERY_ORIGINS = () => envInt("SELLER_REPUTATION_MAX_DELIVERY_ORIGINS", 4000, 1);
 export const REPUTATION_INTERVAL_MS = () => envInt("SELLER_REPUTATION_INTERVAL_MS", 3_600_000, 1000);
 export const REPUTATION_FIRST_MS = () => envInt("SELLER_REPUTATION_FIRST_MS", 600_000, 0);
@@ -100,7 +104,7 @@ export const METHODS = Object.freeze({
   priceMatchesListing: "routes whose 402 we read live in the window and whose own documents list a price: the share where the price the 402 asks matches the listed price",
   delivery: `${DELIVERY_LABEL}: 1 when the seller answered 200 after taking the payment, 0 when the router recorded a delivery failure (a 5xx after payment, or a 4xx the seller or the chain shows was charged); a caller's own input error, and calls made for our own probes, canaries and wallets, are left out`,
 });
-export const REPUTATION_LEGEND = `Measured by this server from its own crawl and paid calls, over a rolling ${WINDOW_DAYS}-day window. A metric is scored (0 to 1) only when its sample reaches minSampleSize; below that it reads not-enough-data. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of this record. Each metric's method field states how it is measured. A day on which our own crawl cycle failed broadly on our side is left out of the crawl and paywall metrics and named under measurementIssue. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>; recheck.status reads none with no request, then scheduled until the crawl reads the seller, measured once a crawl read and a paywall verdict are both taken after the request, or not-measured when the crawl read the listing and no paywall verdict was taken since, with reason (probe_malformed, probe_incomplete or paywall_not_probed).`;
+export const REPUTATION_LEGEND = `Measured by this server from its own crawl and paid calls, over a rolling ${WINDOW_DAYS}-day window. A metric is scored (0 to 1) only when its sample reaches minSampleSize; below that it reads not-enough-data. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of this record. Each metric's method field states how it is measured. A day on which our own crawl cycle failed broadly on our side is left out of the crawl and paywall metrics and named under measurementIssue. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>; recheck.status reads none with no request, then scheduled until the crawl reads the seller or the request is no longer held, measured once a crawl read and a paywall verdict are both taken after the request, or not-measured when the crawl read the listing and no paywall verdict was taken since, or when no crawl read was recorded while the request was held, with reason (probe_malformed, probe_incomplete, paywall_not_probed or not_read).`;
 // What the record says about a day left out of the scores.
 export const OUR_SIDE_ISSUE = "measurement issue on our side";
 export const RECHECK_PATH = "/api/reputation/recheck";
@@ -171,20 +175,28 @@ export function paywallNoVerdictReason(pw) {
   return Number(pw.status) > 0 && (pw.unknown === true || pw.ok === null || pw.ok === undefined) ? "probe_malformed" : "probe_incomplete";
 }
 // recheck.status values: none (no request), scheduled (no crawl read since
-// the request), measured (a crawl read AND a paywall verdict since it), and
+// the request, which the crawl still holds), measured (a crawl read AND a paywall verdict since it), and
 // not-measured (the crawl read the listing but no paywall verdict was taken
-// since the request), with `reason` and its sentence.
+// since the request, or no crawl read was recorded while the request was held),
+// with `reason` and its sentence.
 export const RECHECK_STATUSES = Object.freeze(["none", "scheduled", "measured", "not-measured"]);
 export const RECHECK_NOT_MEASURED_REASONS = Object.freeze({
   probe_malformed: "the crawl read the listing; our unpaid paywall probe was not a well-formed request for the route, so no paywall was read",
   probe_incomplete: "the crawl read the listing; our unpaid paywall probe did not complete, so no paywall was read",
   paywall_not_probed: "the crawl read the listing; the paywall has not been probed since the request",
+  not_read: "no crawl read of the listing was recorded while the request was held; another request can be made",
 });
 /** The status of a re-check request against a record (see RECHECK_STATUSES). */
-export function recheckStatusOf(rec, requestedAt) {
+export function recheckStatusOf(rec, requestedAt, now = Date.now()) {
   const req = Number(requestedAt) || 0;
   if (!req) return { status: "none" };
-  if (!((Number(rec?.rk) || 0) >= req)) return { status: "scheduled" };
+  if (!((Number(rec?.rk) || 0) >= req)) {
+    // The crawl holds a request for RECHECK_HOST_MS (pendingRecheckOrigins);
+    // two passes more fold a read taken at its end. Past that nothing is
+    // scheduled, whether the seller has a record or not.
+    if (now - req <= RECHECK_HOST_MS() + 2 * REPUTATION_INTERVAL_MS()) return { status: "scheduled" };
+    return { status: "not-measured", reason: "not_read", reasonNote: RECHECK_NOT_MEASURED_REASONS.not_read };
+  }
   // A record folded before rv was kept: its newest reading is a verdict
   // unless pn says otherwise.
   const verdictAt = Number(rec?.rv) || (rec?.pn ? 0 : Number(rec?.lp) || 0);
@@ -280,11 +292,16 @@ export function foldEntry(rec, entry, now = Date.now(), { recheckAt = 0 } = {}) 
   return r;
 }
 
-/** Keep the records of sellers seen in the window, at most `max`, newest seen first. */
-export function pruneSellers(sellers, now = Date.now(), max = MAX_SELLERS()) {
+/** Keep the records of sellers seen in the window, at most `max`: newest seen
+ *  first, then the longest held, so a full store never gives up a listed
+ *  seller's history for a newcomer. Among newcomers of one pass the ones with a
+ *  remembered re-check request (`rechecks`, origin -> { at }) take the free
+ *  places first, newest request first. */
+export function pruneSellers(sellers, now = Date.now(), max = MAX_SELLERS(), rechecks = null) {
   const out = {};
   const live = Object.entries(sellers || {}).filter(([, r]) => r && now - (Number(r.s) || 0) <= WINDOW_DAYS * DAY_MS);
-  live.sort((a, b) => (Number(b[1].s) || 0) - (Number(a[1].s) || 0));
+  const askedAt = (o) => (rechecks && Object.hasOwn(rechecks, o) ? Number(rechecks[o]?.at) || 0 : 0);
+  live.sort((a, b) => (Number(b[1].s) || 0) - (Number(a[1].s) || 0) || (Number(a[1].f) || 0) - (Number(b[1].f) || 0) || askedAt(b[0]) - askedAt(a[0]));
   for (const [o, r] of live.slice(0, max)) out[o] = r;
   return out;
 }
@@ -390,7 +407,7 @@ export function reputationOf({ rec = null, delivery = null, since = null, update
     recheck: {
       path: RECHECK_PATH,
       requestedAt: iso(requestedAt),
-      ...recheckStatusOf(rec, requestedAt),
+      ...recheckStatusOf(rec, requestedAt, now),
     },
     age: {
       firstObservedAt: iso(rec?.f),
@@ -418,7 +435,7 @@ export function levelOf(score) {
   if (score === null || score === undefined || !Number.isFinite(s)) return null;
   return s >= LEVEL_BANDS.high ? "high" : s >= LEVEL_BANDS.medium ? "medium" : "low";
 }
-export const REPUTATION_SUMMARY_LEGEND = `Measured by this server from its own crawl and from purchases its router made for buyers, over a rolling ${WINDOW_DAYS}-day window. Each metric reads a word: high (a score of ${LEVEL_BANDS.high} or more), medium (${LEVEL_BANDS.medium} or more), low (under ${LEVEL_BANDS.medium}), or not-enough-data below its minimum sample; verdict is the same word for the weighted overall score. This summary carries no scores, sample sizes, payments or buyers. The paid seller-reputation tool returns the scores, sample sizes, latency buckets, per-route outcomes and day-by-day history behind each word. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>; recheck.status reads none with no request, then scheduled until the crawl reads the seller, measured once a crawl read and a paywall verdict are both taken after the request, or not-measured when the crawl read the listing and no paywall verdict was taken since, with reason (probe_malformed, probe_incomplete or paywall_not_probed).`;
+export const REPUTATION_SUMMARY_LEGEND = `Measured by this server from its own crawl and from purchases its router made for buyers, over a rolling ${WINDOW_DAYS}-day window. Each metric reads a word: high (a score of ${LEVEL_BANDS.high} or more), medium (${LEVEL_BANDS.medium} or more), low (under ${LEVEL_BANDS.medium}), or not-enough-data below its minimum sample; verdict is the same word for the weighted overall score. This summary carries no scores, sample sizes, payments or buyers. The paid seller-reputation tool returns the scores, sample sizes, latency buckets, per-route outcomes and day-by-day history behind each word. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>; recheck.status reads none with no request, then scheduled until the crawl reads the seller or the request is no longer held, measured once a crawl read and a paywall verdict are both taken after the request, or not-measured when the crawl read the listing and no paywall verdict was taken since, or when no crawl read was recorded while the request was held, with reason (probe_malformed, probe_incomplete, paywall_not_probed or not_read).`;
 /** The free summary of a served record (reputationOf's output). */
 export function reputationSummaryOf(rep) {
   const r = rep && typeof rep === "object" ? rep : reputationOf();
@@ -566,7 +583,7 @@ let flushTimer = null;
 let flushing = null;
 let passTimer = null;
 let passFirst = null;
-let lastPass = { at: 0, sellers: 0, ms: 0, ok: null };
+let lastPass = { at: 0, sellers: 0, dropped: 0, ms: 0, ok: null };
 
 const repDoc = () => (repDocument ||= createJsonDocument({ name: REPUTATION_DOC, file: process.env.SELLER_REPUTATION_FILE || "/data/seller-reputation.json", log: () => {} }));
 const delDoc = () => (delDocument ||= createJsonDocument({ name: DELIVERY_DOC, file: process.env.SELLER_DELIVERY_FILE || "/data/seller-delivery-outcomes.json", log: () => {} }));
@@ -876,7 +893,7 @@ const turn = () => new Promise((r) => setImmediate(r));
 export async function reputationPassUnleased({ entries, now = Date.now() } = {}) {
   const t0 = Date.now();
   const r = await repDoc().read({ quiet: true });
-  if (!r?.ok) { lastPass = { at: now, sellers: 0, ms: Date.now() - t0, ok: false }; return { ok: false, reason: "store-unread" }; }
+  if (!r?.ok) { lastPass = { at: now, sellers: 0, dropped: 0, ms: Date.now() - t0, ok: false }; return { ok: false, reason: "store-unread" }; }
   const body = repBody(r.body);
   if (!body.since) body.since = now;
   const m = await metaDoc().read({ quiet: true }).catch(() => null);
@@ -889,7 +906,10 @@ export async function reputationPassUnleased({ entries, now = Date.now() } = {})
     body.sellers[origin] = foldEntry(body.sellers[origin], entry, now, { recheckAt: Number(meta.rechecks[origin]?.at) || 0 });
     if (++n % PASS_STEP === 0) await turn();
   }
-  body.sellers = pruneSellers(body.sellers, now);
+  const held = Object.keys(body.sellers).length;
+  body.sellers = pruneSellers(body.sellers, now, MAX_SELLERS(), meta.rechecks);
+  // Sellers with no record after this pass: no room, or unseen for the window.
+  const dropped = held - Object.keys(body.sellers).length;
   body.updatedAt = now;
   body.v = 1;
   // Serialized a step of sellers per turn (a few megabytes in all), so the
@@ -906,7 +926,7 @@ export async function reputationPassUnleased({ entries, now = Date.now() } = {})
   const saved = await repDoc().saveSerialized(out, pieces);
   const d = await delDoc().read({ quiet: true });
   if (saved) adopt(out, d?.ok ? d.body : state.delivery, meta);
-  lastPass = { at: now, sellers: n, ms: Date.now() - t0, ok: !!saved };
+  lastPass = { at: now, sellers: n, dropped, ms: Date.now() - t0, ok: !!saved };
   return { ok: !!saved, sellers: n };
 }
 

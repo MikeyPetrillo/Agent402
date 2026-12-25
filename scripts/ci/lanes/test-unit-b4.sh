@@ -379,7 +379,7 @@ t node scripts/test-public-issue-figures.js
 t node scripts/test-public-log-figures.js
 # Dev-branch sync moves the branch only when merging it would change nothing on main (throwaway git repos - offline); merge-on-green.sh refuses on changes requested on the head SHA and waits for an outside review only with --outside-review (stubbed gh - offline)
 t node scripts/test-sync-dev-branch.js
-# merge-on-green.sh merges only on a clean Snare block posted by the owner, a member or a collaborator for the exact SHA it merges (stubbed gh - offline)
+# merge-on-green.sh merges only on a clean Snare block and the other five reviews recorded, posted by the owner, a member or a collaborator for the exact SHA it merges (stubbed gh - offline)
 t node scripts/test-snare-verdict.js
 # merge-on-green.sh --outside-review refuses when the outside reviewer's summary of the SHA it merges lists ANY item under "To fix before merging", any severity; a summary in neither known form refuses (fixture comments - offline)
 t node scripts/test-outside-review-summary.js

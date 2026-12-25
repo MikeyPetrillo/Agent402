@@ -28,14 +28,14 @@ const changelogPage = (base) => renderedChangelogText(changelogModule, base);
 const { sttLongEnabled } = await import("../src/tools/stt-kit.js");
 
 // Each switched route and the switch function that sells it.
-const { creditsSalesEnabled, creditsConnectorOn, creditsPromoCodesOn } = await import("../src/credits-sales.js");
+const { creditsSalesEnabled, creditsConnectorOn, creditsPromoCodesOn, creditsCryptoOn, creditsApiPurchaseOn } = await import("../src/credits-sales.js");
 const { webBotAuthEnabled } = await import("../src/web-bot-auth.js");
 const { tempoOusdShown } = await import("../src/changelog.js");
 const { upstreamKeyEnabled, upstreamKeyAnyTool, UPSTREAM_KEY_TOOLS } = await import("../src/upstream-key.js");
 const { jobNotifyEnabled } = await import("../src/job-notify.js");
 const cashcat = await import("../src/cashcat-accept.js");
 const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
-const { sponsoredListingsEnabled, sellerAdsShown } = await import("../src/sponsored-switch.js");
+const { sponsoredListingsEnabled, sellerAdsShown, sellerAdsUsdc } = await import("../src/sponsored-switch.js");
 const { burnEnabled } = await import("../src/tools/video-join-kit.js");
 const { formInboxOffered } = await import("../src/form-inbox-copy.js");
 const { batchJobsEnabled } = await import("../src/tools/batch-kit.js");
@@ -62,6 +62,14 @@ const SWITCHED = [
   { route: "/sponsored", env: "SPONSORED_LISTINGS", on: "on", fn: sponsoredListingsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
   // Seller ads (src/seller-ads.js): off unless SELLER_ADS=on exactly.
   { route: "/sell/ads", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes", "ON"] },
+  { route: "we read each paid ad before it starts", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes", "ON"] },
+  // USDC on a seller ad's checkout (sellerAdsUsdc): both switches, and ads read first.
+  { route: "the checkout for a seller ad can also take USDC", env: "SELLER_ADS_USDC", on: "on", fn: sellerAdsUsdc, also: { SELLER_ADS: "on" }, offs: [undefined, "", "off", "yes", "ON"] },
+  // USDC on the credits checkouts: its refunds and where it is not offered.
+  { route: "paid in USDC is refunded in USDC", env: "CREDITS_CRYPTO", on: "on", fn: creditsCryptoOn, also: { CREDITS_SALES: "on" } },
+  { route: "a checkout opened from New York", env: "CREDITS_CRYPTO", on: "on", fn: creditsCryptoOn, also: { CREDITS_SALES: "on" } },
+  // A credits top-up paid from a wallet (creditsApiPurchaseOn): the switch and all it needs.
+  { route: "/api/credits/purchases", env: "CREDITS_MPP_PURCHASE", on: "on", fn: creditsApiPurchaseOn, also: { CREDITS_SALES: "on", MPP_SECRET_KEY: "test-secret", STATE_DATABASE_URL: "postgres://x", DATABASE_URL: "postgres://x", REDIS_URL: "redis://x", TEMPO_API_KEY: "test-key", TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD" } },
   // Burned-in captions on video-join (src/tools/video-join-kit.js): off unless VIDEO_JOIN_BURN=on.
   // Form inboxes (src/form-inbox-switch.js): the switch with its key, sold only while credits are on sale.
   { route: "form-inbox", env: "FORM_INBOX", on: "on", fn: formInboxOffered, also: { FORM_INBOX_KEY: "cd".repeat(32), CREDITS_SALES: "on" }, offs: [undefined, "", "off", "yes", "ON", "closing"] },

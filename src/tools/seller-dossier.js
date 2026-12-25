@@ -22,7 +22,7 @@
 // be read as a verdict we did not measure. Flags are sentences.
 
 // A crawled row's price is a label ("$0.01"), a number or an object: one reader.
-import { priceUsdOf, isPricedAboveZero } from "../price-usd.js";
+import { priceUsdOf, isPricedAboveZero, costRangeOf, DECLARED_RANGE_CAVEAT } from "../price-usd.js";
 import { pushAll } from "../spread-safe.js";
 // Both router lanes, read off the router's own per-route verdicts (one summary,
 // shared with seller-trust).
@@ -512,6 +512,7 @@ export function composeSellerDossier(a) {
   const tools = (detail.tools || []).slice(0, 500);
   const paidTools = tools.filter((t) => t.paid !== false && isPricedAboveZero(t.price));
   const prices = paidTools.map((t) => priceUsdOf(t.price)).sort((x, y) => x - y);
+  const cost = costRangeOf(paidTools);
   const networks = [...new Set(tools.flatMap((t) => t.networks || []))];
   let stale = 0, carried = 0, disagree = 0, inferredMethod = 0, correctedMethod = 0, templates = 0, verifyDue = 0, unpriced = 0;
   const toolRows = tools.slice(0, TOOL_ROWS_MAX).map((t) => {
@@ -567,12 +568,13 @@ export function composeSellerDossier(a) {
   const catalog = {
     toolCount: detail.toolCount ?? tools.length,
     paidToolCount: paidTools.length,
-    priceRangeUsd: prices.length ? { min: prices[0], max: prices[prices.length - 1] } : null,
+    priceRangeUsd: cost.range,
     networksAdvertised: networks,
     tools: toolRows,
     toolsTruncated: tools.length > TOOL_ROWS_MAX,
     priceProvenance: { stale, carriedForward: carried, disagreeWithOrigin: disagree, unpriced, urlTemplates: templates, methodInferred: inferredMethod, methodCorrected: correctedMethod, networksVerificationDue: verifyDue },
   };
+  if (cost.declared) caveats.push(DECLARED_RANGE_CAVEAT);
   if (!networks.length) flags.push("no payment network is known for any route; the router cannot pick a wallet to pay from");
   if (stale) flags.push(`${stale} learned price(s) are past the 7-day quote age and due a re-read`);
   if (disagree) flags.push(`${disagree} route(s) hold a price that disagrees 2x or more with the seller's own declaration`);

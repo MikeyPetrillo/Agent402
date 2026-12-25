@@ -171,11 +171,76 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   A session a code took whole completes `no_payment_required` with no payment: it issues through the same claim, books $0, refunds $0,
   and a refusal of it is claimed with nothing owed. A payment made with stablecoins has no card: the paying wallet's keyed digest
   (`wallet_<tag>`, an EVM address lowercased first, any other exactly) stands in for the card fingerprint, its card country reads ""
-  (so personal use is refused and refunded), and Stripe refunds it to the paying wallet; a refund Stripe will not send is owed for a
-  person like any other. Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
+  (so personal use is refused), and Stripe returns its refund as stablecoins to the paying wallet. The server never sends that refund
+  by itself (`chargeIsStablecoin`, `src/credits.js`): a holder's request marks the part `approval: "owed"` and answers pending with
+  `awaitingApproval`, a refused purchase is recorded with the outcome `approval`, and both read `creditsRefunds=owed` at once and are
+  listed on `/__operator/credits.json` (`refundApprovalsOwed`, `refusalsAwaitingApproval`). It is sent only inside a request the
+  operator makes: `POST /__operator/credits/refund-approve {keyId, live: true}` (`approveRefundRequest`),
+  `POST /__operator/credits/refusal-refund {session, live: true}` (`approveRefusalRefund`), the wind-down pass and a fraud review
+  approved with `live: true` (`POST /__operator/credits/fraud-refund` sends the card shares as before and holds a stablecoin share
+  without it); each screens the paying wallet again, and without `live: true` the two routes answer what waits and send nothing, from
+  the lookup the live call makes (`refundApprovalPreview`, `refusalRefundPreview`: a session the live call would refuse, a card
+  payment or one that cannot be read or screened, is refused the same way). A send that fails is owed and needs an approval again,
+  and so does a refund Stripe answers `failed` or `canceled`; one it answers `pending` or `requires_action` is recorded refunded
+  with `refundStatus` in the answer, since no webhook follows a refusal's refund. An approved refusal
+  is one refund across servers: its send carries an idempotency key made from the session and the row's stamp, a failed send is written
+  `failed@<ms>` (a new stamp) and never over a row another server recorded refunded (`setRefusal` `unless`). A request that also holds
+  a share not done for another reason answers `retryUsd` beside `awaitingUsd`, and the holder is told to ask again for that share. A
+  claim's `refunded` is true only once the refund was sent, and the pages and the refusal email say "will be refunded" until then:
+  in USDC once we approve it when the claim answers `awaitingApproval`, and no refund at all when it answers `held` (blocked property). A card
+  payment is refunded as before (`scripts/test-credits-usdc-refunds.js`; on the database, `scripts/test-credits-pg.js`). Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
   `CREDITS_CRYPTO=on` (default off; read only while credits are on sale, `creditsCryptoOn`) is what offers that method: off, the pack
   and top-up checkouts send `excluded_payment_method_types: ["crypto"]`; every surface that says how credits are bought reads
   `creditsPayPhrase()` ("card", or "card or crypto (USDC)" while on), never a typed method (`scripts/test-credits-promo.js`).
+  The method is withheld (`noCrypto`, the card and every other method stay, nothing refused or capped) on a checkout whose visitor the
+  CDN places in a region on `CRYPTO_WITHHELD_REGIONS` (`src/credits-crypto-region.js`: New York, from `cf-region-code` on a request
+  the CDN carried) and on a checkout, a new balance or a top-up, of a signed-in account one of whose balances is billed there: its own
+  billing location (the state's code, the state spelled out, or the state its ZIP code is in) or the region code a top-up billed there
+  left on the balance (`cryptoWithheld` on the key's record, set in `topUp`; the key keeps no other billing location of a top-up). An
+  unknown location withholds nothing. The mark is written whatever `CREDITS_CRYPTO` reads (only the decision reads the switch), by a
+  top-up that lands and by one refused and refunded on a balance the signed-in buyer holds; no answer to a buyer carries it,
+  `reducedCreditRecord` drops it, and /privacy says so while credits are on sale. Turning the switch off stops the offer and that
+  decision only: the mark, the approval rule for a stablecoin refund and `live: true` on `fraud-refund` stay.
+- **Credits top-up from a wallet:** `CREDITS_MPP_PURCHASE=on` (default off; `creditsApiPurchaseOn` also needs credits on sale,
+  `MPP_SECRET_KEY`, the state database, the shared store and the Tempo method) serves `POST /api/credits/purchases`,
+  `GET .../{id}` and `GET .../setup` (`src/credits-purchase-route.js`): one fixed pack added to an existing key bought for
+  business use, paid with a signed Tempo transaction (a pull; a transfer already sent is never credited). Off, the routes answer
+  404 and no page, document or answer names them. A boot that finds the route closed and purchase records on file builds the
+  same service selling nothing (`keptCreditsPurchase`): its sweeps still settle open rows and screen again, `GET .../{id}`
+  still answers a purchase that exists to its own key, and the status word reads `attention` while an alarm stands. The key travels in `X-Api-Key` (or `Authorization: Bearer`, and then the
+  challenge names `Payment-Authorization` for the credential). One purchase is one row in `credit_purchases`
+  (`src/credits-purchase.js`): `settling` before anything is sent, then `credited`, `failed`, `refund_owed` or `blocked`; the row
+  is written and the balance reserved before the broadcast, and the same `Idempotency-Key` returns the same purchase.
+  A row ends `failed` only on what the chain says (`tempoPullOutcome`, `src/tempo-confirm.js`: `reverted`, or `absent` with the
+  head block past the transaction's `validBefore`, read twice); an unread chain leaves it `settling` for the sweep. A transaction
+  with no `validBefore`, or one later than the challenge's expiry plus a minute, is refused before it is sent, and so is one whose
+  transfer does not carry this challenge's memo (`pullMemoBound`), so one transaction answers one purchase. A payment that
+  lands and cannot be credited is booked owed in the refund ledger at the amount the chain shows, wire `mpp-tempo-credits`,
+  and repaid by hand (`scripts/refund-run.js` class `credits-wallet-top-up`, one a payer a run). A transfer already sent against
+  a purchase challenge is owed only when the chain shows it reached us and neither ledger already holds it, and it is read
+  under the purchase's own claim (`refusedPush`), so the same transfer is never credited as a pull and owed as a push. The two
+  records also meet in the purchase store: before credit the resolver reads the transaction's side record (one that is `watching`
+  or `refund_owed` makes the purchase `refund_owed already_owed`), a side record is booked only after the purchase's own record
+  and the sales ledger are read again (`sideClaim`: credited from it or sold by it closes the record, a purchase still settling
+  makes it wait), and a side record or refund ledger that cannot be read credits nothing until the sweep can read it. The paying wallet
+  and every signer are screened on both lists before the broadcast and before credit (`src/credits-purchase-screen.js`: a list
+  missing or older than a day means no sale), and the wallets of keys that still hold wallet-bought credit are screened again
+  when a list is refreshed (`blocked-credit` event, the key frozen `wallet-listed`). Wallet-bought credit is final: a refund
+  request leaves it on the key, and a card refund or dispute never takes it, also once the card's own money is spent
+  (`walletFinalMicro`). A revoke waits while a top-up settles and holds new top-ups off the key for 15 minutes
+  (`REVOKE_HOLD_MS`). Under the wind-down every paying wallet of a key is screened before anything leaves it
+  (`windDownWalletScreen`): one listed freezes the key and nothing is sent to the card or owed to a wallet, and an unread list
+  sends nothing (`waiting`). Otherwise the unspent share of each wallet payment is booked owed under `<tx>:credits-refund` and
+  its part closes once the ledger row is paid; a request handed back to the balance keeps a booked share on the ledger and
+  returns an unbooked one. The route refuses a
+  personal-use key, a key with no billing place, a key billed in New York (by code, name or ZIP) and a key whose holder has not
+  accepted a terms version dated on or after the day the switch went on (a version dated that very day counts only when
+  accepted at or after the moment it went on, `creditsPurchaseTermsCoveredAt`). It never answers a buyer 429 for paying: the paid
+  retry of a purchase challenge passes the limiter, and a request refused before its purchase is known is counted. Counts, the 12-month totals by billing place, the cover view and the alarms
+  are on `/__operator/credits-purchases.json`; `/api/gateway-status` carries `creditsPurchases` while the switch is on, and with it off only as `attention`; the
+  paid canary's `credits-topup` leg buys the $2 pack onto `CANARY_CREDITS_KEY` (`scripts/canary-credits-topup-leg.js`)
+  and the status Worker pages on `attention` or `missing`
+  (`scripts/test-credits-purchase.js`, `-key.js`, `-chain.js`, `-refunds.js`, `-wiring.js`, `-surfaces.js`, `-pg.js`).
 - **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
   `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US
@@ -265,6 +330,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   reviews by hand first). Unset `MCP_OAUTH` and `CREDITS_GUARDS_JSON` before a build without them.
   Before rolling back below batch 12 with CREDITS_SALES on, run the account sweep (it deletes expired
   sign-in `codes` and `_reveals`; an earlier build never sweeps the reveals).
+  Before rolling back past 2.29.14, settle every row of `refusalsAwaitingApproval` and `refundApprovalsOwed`
+  (`/__operator/credits.json`) and of `reversalsNotMatched` (`/__operator/monitors.json`): an earlier build does not
+  know the outcome `approval` a refused USDC purchase is stored with (`refused-...:approval`, `src/credits.js`) and
+  lists no refund owed for it, has neither approval list, and never reads the kept refunds and disputes again.
 - **Wind-down (/terms "If the service stops"):** `src/wind-down.js` is one switch (`SERVICE_WIND_DOWN`
   on/off, else the stored state set by `POST /__operator/wind-down {"on"}`, read again every 30 s). On:
   `creditsSalesEnabled()` and `monitorSalesEnabled()` read false, so every offering surface stops (no new
@@ -277,10 +346,28 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   key per part, the charge read before a resend; the key reads `refunded-winddown`), refunds the unused
   part of a card monitor period and cancels it, and books an MPP period's unused part owed in the refund
   ledger (`winddown-period`) for `refund.yml`. Skipped: a balance disabled for a refund, a dispute or a
-  fraud review; a key with a call in flight waits. A refused card is `needs-other-method`
+  fraud review; a key with a call in flight, or with a wallet top-up still settling, waits (`credits.settling` in the
+  plan counts those top-ups, and the run is not over while one is left). A share a wallet paid for is no Stripe payment:
+  the list and the settle action never read one there. A refused card is `needs-other-method`
   (`/__operator/wind-down.json?list=needs-other-method`), never re-sent; `POST /__operator/wind-down/settle`
   records it `paid-other` or `return-to-balance` (the disabled key's balance again, so the unclaimed-property
-  path takes it). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
+  path takes it; refused 409 `part_pending` while any share of the request is still to be sent). Only a refusal by Stripe (`refusedByStripe`, `src/stripe-refused.js`: a 400, 402 or 404) or a refund that
+  failed sets it. After any other error the outcome is not known: a card monitor keeps its subscription and an `error` row in
+  the book (invoice, and per payment the amount, key, first and last try), a credits part stays pending with `send` and is
+  on the owed list at once, and a later pass reads the
+  payment and repeats the same request under the same key; 23 hours after the first try, only an hour or more after the last
+  one (`tooSoonToRepeat`). The list says what refunds Stripe has on each card payment (`stripe`, `payments`, `next`), read at
+  the request and changing nothing. A settle reads them too: one of ours closes the part (`already_refunded`), and unread
+  answers 503. A live pass writes a listed row done when Stripe holds our refund for it, and sends nothing for that row. The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
+  What a card monitor's invoice was paid with is read by `readInvoicePayments` (`src/stripe-invoice-payments.js`): an invoice
+  returns its payments only when asked (`expand`, or `/v1/invoice_payments` page by page) and can have several, so they must add
+  up to `amount_paid` or the answer is "not known yet". Never read `invoice.payment_intent`, `invoice.charge` or a charge's
+  `invoice` (gone since 2025-03-31), and never read a missing payment as nothing paid. A monitor's row is done only with a
+  succeeded refund or a `proof` that nothing was owed; `waiting` beside the list names each one tried and not settled. A dispute
+  or refund event names only its payment: the webhook looks its invoice up (`invoicesOfPayment`) when the records do not know it. While that read fails the
+  event is kept (`reversalsNotMatched` in the operator's monitors read) and read again every 15 minutes, never taken as "no monitor". What a `charge.refunded` event says was refunded is never applied: every delivery and every reading of a kept one reads the charge and the refunds standing on its payment, and while that read fails nothing is applied, the event is kept and the answer is 503. The refunds settle a requested credits refund (`settleByRefunds`), never the total alone; one made by hand that later fails makes the part owed again (`handIds`), and a part some of which went back by hand is left owed for a person (`part_returned_by_hand`). A row kept for a day is mailed to the operator once (`src/unread-reversal-notice.js`; no payment or customer in it) and stays kept: nothing settles it by hand, it finishes once Stripe answers. Rows are read again the least tried first. A sale's refunded total follows the charge as read and may go down (`chargedUsd`, `onChargeTotal`: a failed refund reads its charge again); without that reading, or on an invoice's row one payment did not pay whole, it only grows. A monitor's refund that fails after it
+  succeeded (`refundUpdated`, or a pass reading it again for 60 days) is owed again and listed. A disputed monitor is skipped, a try made before the dispute is read first,
+  and it is open again if the dispute is decided for us. A wallet monitor with no stored price is listed as `unknown_price` for a person, never done.
   Stores without a state database: the stored switch in `WIND_DOWN_FILE` and the run's book in
   `WIND_DOWN_BOOK_FILE` (defaults `/data/wind-down.json` and `/data/wind-down-book.json` when a /data
   volume exists, else none: the operator switch then answers 503 and `SERVICE_WIND_DOWN` is the switch).
@@ -637,7 +724,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   account's failures change another's. A payment taken before its run is
   on the late-watch record until the run ends (`recordTaken`), so a killed process's is booked by the sweep. A never-settled Tempo wallet
   settles first in the budget mode like an x402 one, and a cut run's cost is on that meter. Nobody is refused or
-  made to wait for cut runs. `GATEWAY_SETTLE_FIRST=off` turns this off too. A
+  made to wait for cut runs. An x402 wallet's runs still going on payments that may end before the run
+  are one count for every process (`src/short-life-runs.js`, a shared-limits window; a store that does not
+  answer leaves the process's own; `scripts/test-short-life-runs-redis.js`). `GATEWAY_SETTLE_FIRST=off` turns this off too. A
   pull that reaches the broadcast and fails (funds moved, nonce spent, expired) is the breaker's, as a buyer
   verdict (`scripts/test-challenge-life.js`).
 - **Answer headers:** a header a handler sets for its answer goes through `setAnswerHeader`
@@ -1156,20 +1245,103 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   (`evaluate`: the site proof by TXT record or `adProof` in `/.well-known/agent402-owner`, the endpoint's unpaid 402, the
   listing screen, the router's never-buy rules, sanctions names and payees), holds a place, then opens a Stripe session
   that expires before the hold. `claim` decides a session once in one store update, from any webhook delivery or the
-  private page: started, or refunded in full (no place, another billing country, a second payment, sales off), or held
-  with a sanctions event for a blocking-program country. `end` refunds the unused days (the day in progress counts as
-  unused) unless the reason is a breach. A refund is written before it is sent, found again by its
-  `seller_ad_refund` metadata, retried `REFUND_ATTEMPTS` times, then booked owed in the refund ledger (network `card`,
-  evidence `seller-ad:<id>:<key>`). An unpaid checkout holds a
+  private page: kept, or owed back in full (no place, another billing country, a second payment, sales off), or held
+  with a sanctions event for a blocking-program country. A kept ad is read before it starts (`sellerAdsReadFirst`: the
+  default; `SELLER_ADS_REVIEW=off` starts it at its payment, and a checkout keeps what it told its seller): it is
+  `waiting`, shown nowhere, on its place, screened each day, its days not begun, and the operator is mailed the two routes.
+  `approve` starts it (`startsAt` and `endsAt` count from then; its answer says when the ad is not shown because its
+  address failed the last check); `decline` (a reason of `SELLER_AD_DECLINE_REASONS`, an optional plain note) or
+  `SELLER_AD_REVIEW_MAX_DAYS` (3) unread turns it away with its whole price owed back. Those two are the
+  only ways a waiting ad's price is owed back: a card network's warning, a dispute and a screen's match send nothing by
+  themselves. A warned ad (`warnedAt`) is never started, and we are mailed at once. A disputed one (`disputedAt`) is
+  held off the board with its wait stopped, neither started nor declined; won, it waits to be read again with the time
+  it had left; lost, it is turned away. One a list matched is never started and never refunded by the clock: at its
+  wait's end it leaves the board (`heldAt`), its seller is mailed that the check goes on, and it waits for a person, who
+  declines it (the whole price) or holds its payment (`/end` with breach: `blocked`, a `blocked-payment` sanctions event,
+  nothing refunded; refused for a waiting ad no screen matched, and while its payment is disputed: the bank decides
+  first, and a payment it returns is not held). The refund time's one exception, an ad a screen matched
+  (`SELLER_AD_SCREEN_WAIT`), is said wherever that time is promised: the terms, the order page, the card page, the
+  receipt and `/api/seller-ads`. While an ad waits to be read we are mailed at once and reminded after 24 and after 48 hours of its wait, one note each (`toldReadStage`), and each day while
+  a matched one waits for a person, and `sellerAdReview` on the operator view of `/api/gateway-status` reads
+  clear, pending or due. A mail its seller is owed for one of these changes (`owedMail`) is tried again by the minute
+  job, at growing intervals, for `OWED_MAIL_DAYS`, one server per try, and only while it still says what is true of
+  its ad (`mailFits`): one whose ad has since ended or been turned away is dropped unsent, and the mail that an ad
+  runs waits while the ad is paused. A checkout an earlier release opened starts at its payment, as its
+  card page said. An order is paid under the terms served when its checkout opens: `termsDate` is read again there,
+  and the date of the terms the order was made under stays in `orderTermsDate` when the two differ. Before rolling back to a release without `waiting`, approve or decline every waiting ad: that release
+  neither shows nor refunds one. `end` leaves the unused days owed back (the day in progress counts as
+  unused) unless the reason is a breach. **No refund is sent by a job, a webhook, a decline or an end, by card or in
+  USDC:** every path writes it as `approval` (`owes`), `refundsOwed` leads the operator's list, oldest first, with the
+  amount, to whom and `since`, one mail a day in all lists every one owed or on its way (`owedMail`, the store's `owedMail.at`), `sellerAdReview` reads due (refund-pending while an approved one is not finished), and only
+  `POST /__operator/seller-ads/refund-approve {"id", "live": true}` sends it (`approveRefund`; without `live` it shows what
+  is owed). We name 2 business days for sending the refund of an ad declined or not read in time (the order page, the terms, its mail, the private page, with
+  `SELLER_AD_SEND_EXCEPT` beside it each time) and the terms name 5 for an ad we ended; when the money arrives is never promised: `refundSendBy` is that moment, in business days
+  (`src/business-days.js`: Monday to Friday less the US federal holidays, the one count for the page, the mails and the list), from the end of an unread ad's wait however late the job ran, on the
+  row as `sendBy` and first in the daily mail, the first due first, marked OVERDUE once it has passed. The first debt is mailed at once, one owed inside the day of a mail is in the next,
+  and one server sends it (`owedMail.noting`). The owner approves from a phone (`src/seller-ad-refund-click.js`): each refund that waits has a random 12-character code in that mail
+  (`code` on its row, with what the mail said, `said`), pasted alone into the public, dispatch-only `seller-ad-refund.yml`. Its first job asks `POST /__operator/seller-ads/refund-check`
+  (true or false, sends nothing), its second, behind the `refund-approval` environment, `/refund-send`. A code stands only while `said` is still true (compared field by field: a jsonb column gives the fields back in another order) and the refund waits; it is checked again
+  inside the write before the send. Never print or answer an ad, a seller, an amount or the code there: why a code sent nothing is mailed (`tellCode`). `refundClick` on the operator's
+  list and a boot line say when its two tokens are not set up. A refund
+  that Stripe shows succeeded leaves its seller one mail (`refunded`, kept as `owedMail` on the refund's own row, so the mail of a decline
+  is never overwritten): the amount and the card, or the wallet that paid and its network, never the address. A dispute on a payment still owed a refund holds that row
+  (`disputedAt`): won, it is owed again; lost, the disputed amount comes off it (`byBank` when that is all of it). What is owed is counted per payment, from the start each time (`src/seller-ad-owed.js`, `books` on the ad;
+  the rows of `refunds` are written from it): what we came to owe, less every refund that stands at Stripe (each id once, whichever row or dispute it came from; a failed one counts for nothing), less what closed disputes
+  are known to have taken, less what a person recorded that neither shows. Never settle one row by itself, and never guess: a dispute closed as `prevented` with no withdrawal and a `case_type` other than `block`, or an amount
+  not known, makes the row `bankUnread` (listed with the reason, never approvable) while anything is left, and a person records the TOTAL that went back, refunds approved here not counted
+  (`POST /__operator/seller-ads/refund-returned {"id", "returnedUsd"}`; sends nothing, records only with `"live": true`, never more than is owed, and a later one replaces it, also after a send). The payment's refunds are
+  read before that is written; unread, nothing is recorded. A refund the record did not know is taken for the recorded money only when it is the only one, is exactly that amount and both together would be more than the buyer paid; otherwise, or when one
+  failed that could be it, the person is asked again. A charge that Stripe marks `disputed` while no dispute of it is in the book asks the person too (`unheard`): its
+  approval is held until its events come or the total is recorded. More back than was owed after a send of ours is said once in the daily mail (`over`), and so is a debt that a person's record cleared (`cleared`, dropped once anything is owed on that payment again). "Refund sent" is mailed only while nothing is owed on the payment, never for
+  a refund of nothing, and never for one that can be the bank's own (`byBank`, `unsure`). The mail of an end names what the row it wrote owes, never the price or the unused days alone (`written`): the payment's refunds are read just before (`readBack`), so one made by hand whose event has not arrived is off it; unread, the ad ends or is declined all the same and the mail names no amount as owed (`unseen`). An ad we ended under a dispute has that mail once the bank has decided, also when the bank took all of it (`byBank`). An ad a lost dispute ends owes what is left of its unused days (its price, if it never ran). A row an earlier release left due, failed
+  or booked waits for the same approval (`fromEarlier`). An unpaid checkout holds a
   place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens
   without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the
-  operator ends meanwhile is refunded once the dispute is won); a pause of ours comes back after a won one. A checked VAT
+  operator ends meanwhile is owed its refund once the dispute is won); a pause of ours comes back after a won one. Orders are
+  taken from `SELLER_AD_COUNTRIES` (`src/sponsored-switch.js`: the United States alone, so no new order holds a VAT
+  number; the EU and UK paths are kept and run only when the store is handed those countries). An EU
+  VAT number is read in the Commission's register at checkout, once the site is proven (`src/eu-vat-register.js`): valid
+  with the order's legal name passes; another name, no name or a UK number waits for a person (`/vat-verified`). The
+  register is asked only for an order whose country the store sells to now and only with `SELLER_AD_VAT_REGISTER=on`
+  (unset = off; `asksRegister`): an unpaid draft an earlier build took for a country no longer sold, and every order
+  while the switch is off, is sent nowhere and waits for a person, and /privacy and the order form name the register
+  only while it is asked (`vatRegisterAsked`). With the switch off, an order of a country sold now is told to us once
+  its site is proven, so its page keeps its button until a press has read the site (`vatAfterSite`) and holds it for
+  the person's check only after. The register's terms were read on `EU_VAT_TERMS_READ`; whether our use
+  fits them is the owner's decision, made before the switch is turned on. The change that adds a VAT-area country
+  moves the /privacy date and records `SELLER_AD_VAT_REGISTER` with the legal switches (`src/legal-switch-days.js`). A checked VAT
   number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the
-  private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`).
+  private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`),
+  and the advertising terms' date also follows `SELLER_ADS_REVIEW`, whose two settings print different terms (`advertisingTermsDate`).
   A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the
   organic ranking never read the store. An advertiser's words are served only in `sellerProvided`. Operator:
-  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/pause`, `/refund`, `/end` (breach only), `/vat-verified`.
+  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/approve`, `/decline`, `/pause`, `/refund`, `/end` (breach only), `/vat-verified`, `/refund-approve`.
   Suites: `scripts/test-seller-ads.js`, `scripts/test-seller-ads-serve.js`.
+- **USDC for a seller ad:** `src/seller-ads-usdc.js`, off unless `SELLER_ADS_USDC=on` beside `SELLER_ADS=on` with ads read
+  first (`sellerAdsUsdc`). The ad's one Stripe checkout then allows `card` and `crypto` when the order states the US, the CDN
+  places the request in a US state (`saleLocationOf`), that state is not withheld (`CRYPTO_WITHHELD_REGIONS`) and no earlier
+  ad of the seller was billed in one; anything unproven is the card alone, and nobody is refused. An open checkout that
+  offers USDC is closed at Stripe before a caller it would not be offered to gets another. Stripe refusing the method, or opening the
+  session without it (`payment_method_types` of the created session has no `crypto`), opens the card alone, and `payWith`
+  in the checkout's answer says which it is. `claim` reads the charge (`readPayment`) only for a session that offered USDC, and decides nothing while
+  it cannot. An ad paid in USDC (`paidWith: "usdc"`) always waits to be read, the note to us states the order's country, the
+  state the checkout was opened from (`usdcFrom`) and the billing country the payment names, and `approve` screens the
+  paying wallet again. A checkout completed unpaid keeps the order closed (`payingUntil`, a day at most) until
+  `async_payment_succeeded` claims it or `async_payment_failed` (`onPaymentSessionFailed`) opens it again. A refund of a
+  USDC payment waits for the same approval as a card's, is listed with the paying wallet (read from Stripe, never kept) and
+  is sent only after that wallet's screen. What follows holds for both. A failed send, or a refund Stripe later fails, waits for a new
+  approval. `reconcile` settles every such row from Stripe's list of the payment's refunds, read at the event, the approval or
+  the minute job, never from an event's amount: a row is done only on `succeeded`, stays in `refundsOwed` while pending, and
+  returns to `approval` when the refund it rests on failed, one made by hand in the dashboard included (`handIds`), or to
+  `pending` when a dashboard refund that has not succeeded covers it. `approveRefund` writes the send's idempotency key on the
+  row (`send`) before the request, and every server repeats that request until its outcome is known: a refund, or Stripe's own
+  400, 402 or 404. A timeout, a lost connection, a 409, a 429 or a 5xx keeps the key and answers `unconfirmed`; the minute job
+  reads such a row for a day. Stripe keeps a key 24 hours at least: from `SEND_KEY_MS` a new key is used only when the
+  payment's refunds, read `SEND_QUIET_MS` or more after the last try, show none of ours. A billing
+  address where USDC is withheld is kept on a refused payment too (`billedWithheld`). The terms, /privacy and
+  their date follow the switch and `SELLER_AD_USDC_DATE`, and stay while a USDC order is on record. Before rolling back to a
+  release without this, settle every row in `refundsOwed` and approve or decline every waiting USDC ad.
+  Suite: `scripts/test-seller-ads-usdc.js`.
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
   `source` column (file and database), and anything else is dropped at every step.
@@ -1743,7 +1915,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
 - **Listing icon:** every 402 names `${BASE_URL}/favicon.png` (`BAZAAR_ICON_PATH`); a build before it has no such route, so a rollback serves the icon as a 404 until a build that has it deploys again: an icon fault is fixed forward.
 
 ## Sanctions: geo block and events store
-- `SANCTIONS_GEO_BLOCK` (default on; `off` turns the block off, and /terms then names no refused region) and `SANCTIONS_GEO_COUNTRIES` (comma list of ISO alpha-2 codes replacing the default `CU,IR,KP,SY`). The occupied Ukraine regions (UA-43, UA-40, UA-14, UA-09) are refused only where Cloudflare sends region headers. `NON_PROGRAM_COUNTRIES` (SY) are blocked by choice: counted, never recorded as a reportable event, and named apart on /terms.
+- `SANCTIONS_GEO_BLOCK` (default on; `off` turns the block off, and /terms then names no refused region) and `SANCTIONS_GEO_COUNTRIES` (comma list of ISO alpha-2 codes replacing the default `CU,IR,KP`; to refuse one more country an operator names the defaults too, `CU,IR,KP,SY`). The occupied Ukraine regions (UA-43, UA-40, UA-14, UA-09) are refused only where Cloudflare sends region headers. An entry that is not two letters is dropped and the boot warns with its position, never its value (`warnGeoCountryLists`); the same boot warning names a program country the list leaves out (the list replaces the default, so nothing refuses that country then; no verdict changes), a two-letter entry no country carries (`UK`, `ZZ`), and a choice entry the list does not refuse. A listed country is one of three kinds (`refusedCountryKind`): a program country (`PROGRAM_COUNTRIES`: CU, IR, KP, a literal list that the default set is held inside by test); a country blocked by choice (`choiceCountries`: SY, whose program ended, cited in `src/sanctioned-regions.js`, plus `SANCTIONS_GEO_CHOICE_COUNTRIES`, unset = none more; a program country named there stays one): counted, never recorded as a reportable event, refused and returned at a credits or seller ad checkout (`sanctionedRegionTreatment` "refused"), named on /terms as a business choice; and any other added country: recorded exactly as IR is ("rejected" at a checkout) and named on /terms with no reason. An occupied region is read before the whole-country match, so with UA or RU on the list its refusal still carries the region code and is always recorded; a listed UA or RU whose deciding region header cannot be read (`regionUnreadable`) is refused as the whole country and recorded too, never counted as a choice. Only a paid refusal is ever recorded; an unpaid one is counted in memory. With a country outside the programs on the list, a credits refusal says `REGION_NOT_SERVED` in place of the sanctions sentence (`regionRefusedText`, `src/credits-sales.js`), except the answer for a held payment (stored outcome `blocked`, CU and KP only), which keeps the sanctions sentence; /privacy then says "we do not serve" in its personal-use sentences and names each recorded added country beside the sanctions record (`recordedAddedCountries`).
 - A geo refusal comes before any payment is verified, so an x402 payment it refuses is counted only (the hour's aggregate row, no address). Only a Tempo push credential whose transfer to our payTo the chain shows becomes a `geo-payment` event naming the chain's sender; one per payer and nonce, at most `GEO_EVENTS_PER_CLIENT_DAY` (5) per client address a day; everything else is counted only. The log line names no location.
 - A location header on a trusted CDN request that arrives twice (Node joins a repeat with ", "), as an array, or malformed proves no location (copies of one value read as that value; an absent header is not malformed; a subdivision header counts only where it can decide the verdict: the code in UA, the name in UA, RU or with no country). A paid request on it is answered 451 `location_unreadable` (charged false; a push credential's transfer not claimed), an unpaid one is served; neither is an event nor counted by country (`unreadableLocation` on the operator view). Off the CDN path nothing is read.
 - `SANCTIONS_EVENTS_FILE`: the events store's JSON-lines file without a state database (default `agent402-sanctions-events.jsonl` under /data, else the temp directory); a new event is appended, a filed or pruned one rewrites the file. `SANCTIONS_EVENTS_RETENTION_YEARS` (default and minimum 10): an unfiled reportable event is never pruned.

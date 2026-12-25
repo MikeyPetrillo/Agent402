@@ -3,7 +3,12 @@
 // database on, a booking reaches the row before the buy, a ceiling check reads
 // the row first so the OTHER container's spend counts, and a write merges
 // rather than overwrites the other container's rows. The other container is a
-// real second process. Requires STATE_DATABASE_URL (CI fails without it).
+// real second process. The paid-back rule (SOR_WALLET_DAILY_PAID_BACK=on) is
+// held to the same row: a purchase one container cleared is no spend under the
+// other's ceiling and still counts as paid out there, a charge owed back counts
+// for both again, a restart reads it so, and a container without the switch
+// reads every purchase in the row as counted.
+// Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { spawn, spawnSync } from "node:child_process";
 import { childJson } from "./lib/child-json.js";
@@ -172,6 +177,66 @@ try {
     `], { env: { ...process.env, STATE_DATABASE_URL: "postgres://postgres@127.0.0.1:1/none?sslmode=disable", WALLET_DAILY_LEDGER_FILE: childFile }, encoding: "utf8", timeout: 60_000 });
     let o2 = null; try { o2 = childJson(r2.stdout); } catch { /* reported below */ }
     ok(o2?.code === "wallet_daily_ceiling" && near(o2.spent, 0.9), `an outage boot with the ledger file present decides on the file's day (${JSON.stringify(o2)})`);
+  }
+
+  // ---- 7. the paid-back rule across containers on the row ---------------------
+  {
+    const CH = "polygon", EACH = 0.2; // a chain no case above booked on
+    const ceilings = { chain: CH, walletDailyMaxUsd: 0.7, maxPaidOutUsd: 1 };
+    const rowsOf = async () => (await documents.get(DOC))?.body?.chains?.[CH] || [];
+    /** A real second process: what it counts on the row, then whether one more purchase may be made. */
+    const freshContainer = (on) => {
+      const code = `
+        const G = await import(${JSON.stringify(new URL("../src/external-spend-guard.js", import.meta.url).href)});
+        await G.__ready();
+        await G.maySpend(null, 0, { chain: ${JSON.stringify(CH)} });
+        const counted = G.walletDailySpentUsd(${JSON.stringify(CH)}), paidOut = G.walletDailyPaidOutUsd(${JSON.stringify(CH)});
+        const d = await G.maySpend(null, ${EACH}, ${JSON.stringify(ceilings)});
+        const { closeStateDb } = await import(${JSON.stringify(new URL("../src/state-db.js", import.meta.url).href)});
+        await closeStateDb();
+        const { closeSharedRedis } = await import(${JSON.stringify(new URL("../src/shared-limit.js", import.meta.url).href)});
+        await closeSharedRedis();
+        console.log(JSON.stringify({ counted, paidOut, ok: d.ok === true, code: d.code || null, byPaidOut: /paid out the most/.test(d.reason || "") }));
+      `;
+      const env = { ...process.env, SOR_WALLET_DAILY_PAID_BACK: on ? "on" : "" };
+      const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env, encoding: "utf8" });
+      if (r.status !== 0) throw new Error(`fresh container failed: ${r.stderr}`);
+      return childJson(r.stdout);
+    };
+    const PA = await import("../src/external-spend-guard.js?paid-a");
+    const PB = await import("../src/external-spend-guard.js?paid-b");
+    await PA.__ready(); await PB.__ready();
+    process.env.SOR_WALLET_DAILY_PAID_BACK = "on";
+    try {
+      // Container A buys three of $0.20 under a $0.70 ceiling, each covered by its buyer's payment.
+      const cleared = [];
+      for (let i = 0; i < 3; i++) { const d = await PA.reserveSpend(null, EACH, ceilings); if (d.ok) PA.spendPaidBack([d.handle], EACH); cleared.push(d); }
+      ok(cleared.every((d) => d.ok) && PA.walletDailySpentUsd(CH) === 0 && near(PA.walletDailyPaidOutUsd(CH), 3 * EACH), `paid back on: one container buys three of $${EACH} and each is covered (counted ${PA.walletDailySpentUsd(CH)}, paid out ${PA.walletDailyPaidOutUsd(CH)})`);
+      await new Promise((r) => setTimeout(r, 2_300)); // the clearing reaches the row on the write-behind debounce
+      await PA.__flush();
+      const folded = (await rowsOf()).filter((r) => r.back === true);
+      ok(folded.length === 1 && folded[0].n === 3 && near(folded[0].usd, 3 * EACH) && (await rowsOf()).length === 1, `the row holds the three as one cleared row (${JSON.stringify(folded.map((r) => ({ usd: r.usd, n: r.n })))})`);
+      await PB.maySpend(null, 0, ceilings);
+      ok(PB.walletDailySpentUsd(CH) === 0 && near(PB.walletDailyPaidOutUsd(CH), 3 * EACH), `the other container counts none of them as spend and all of them as paid out (counted ${PB.walletDailySpentUsd(CH)}, paid out ${PB.walletDailyPaidOutUsd(CH)})`);
+      const more = [await PB.reserveSpend(null, EACH, ceilings), await PB.reserveSpend(null, EACH, ceilings), await PB.reserveSpend(null, EACH, ceilings)];
+      ok(more[0].ok && more[1].ok && !more[2].ok && more[2].code === "wallet_daily_ceiling" && /paid out the most/.test(more[2].reason || "") && near(more[2].spentUsd, 5 * EACH),
+        `it buys two more, and a third, which its own ceiling has room for, is refused by the ceiling on everything paid out across both (${more.map((d) => d.ok).join(",")}; ${more[2].code})`);
+      // The last cleared purchase's charge is booked as owed back: counted again, for both, at once.
+      ok(PA.spendOwedBack([cleared[2].handle]) === true, "a charge owed back puts its cleared purchase under the ceiling again");
+      await PA.__flush();
+      await PB.maySpend(null, 0, ceilings);
+      ok(near(PB.walletDailySpentUsd(CH), 3 * EACH) && near(PB.walletDailyPaidOutUsd(CH), 5 * EACH), `and the other container's next decision counts it (counted ${PB.walletDailySpentUsd(CH)}, paid out ${PB.walletDailyPaidOutUsd(CH)})`);
+      const rows = await rowsOf(), back = rows.filter((r) => r.back === true);
+      ok(rows.length === 4 && back.length === 1 && back[0].n === 2 && near(back[0].usd, 2 * EACH) && near(rows.reduce((sum, r) => sum + r.usd, 0), 5 * EACH), `the row holds two cleared in one row, the owed one and the other container's two (${rows.length} rows)`);
+      ok(PA.spendOwedBack([cleared[2].handle]) === false && near(PA.walletDailySpentUsd(CH), 3 * EACH), "owed back twice counts it once");
+      // A restart with the switch on reads the row: what was cleared stays cleared, what is owed stays counted.
+      const restarted = freshContainer(true);
+      ok(near(restarted.counted, 3 * EACH) && near(restarted.paidOut, 5 * EACH) && restarted.ok === false && restarted.code === "wallet_daily_ceiling", `a container that boots with the switch on reads the same day: two cleared, three counted, all five paid out (${JSON.stringify(restarted)})`);
+      // CONTROL: without the switch every purchase in the row counts, and the one ceiling refuses.
+      const plain = freshContainer(false);
+      ok(near(plain.counted, 5 * EACH) && near(plain.paidOut, 5 * EACH) && plain.ok === false && plain.code === "wallet_daily_ceiling" && plain.byPaidOut === false, `CONTROL: a container without the switch reads every purchase in the row as counted, and is refused by the one ceiling (${JSON.stringify(plain)})`);
+    } finally { process.env.SOR_WALLET_DAILY_PAID_BACK = ""; }
+    ok(near(PB.walletDailySpentUsd(CH), 5 * EACH), "switched off again, a cleared row counts in the container that read it");
   }
 
   await __reset();

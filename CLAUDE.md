@@ -135,8 +135,13 @@ LLC: credit the entity, never a personal name.
   `.claude/rules/payments.md`), `src/tools/video-join-kit.js` (`video-join`: clips joined by stream copy with no
   video decoder, optional voiceover and captions; `.claude/rules/media.md`).
 - `src/seller-ads.js` (seller ads, off unless `SELLER_ADS=on`: an outside seller buys one labeled ad for its own service by
-  card, at most `SELLER_ADS_MAX` (5) at once, `SELLER_ADS_FILE` without a state database; checks in
-  `src/seller-ads-rules.js`, every text in `src/seller-ads-copy.js`, routes in `src/seller-ads-routes.js`;
+  card, at most `SELLER_ADS_MAX` (5) at once, `SELLER_ADS_FILE` without a state database; a paid ad waits until the
+  operator has read it and starts on approval, unless `SELLER_ADS_REVIEW=off` starts it at its payment; only a decline or
+  3 days unread makes a waiting ad's price owed back, no refund is sent but by the operator's `refund-approve`, and `sellerAdReview` on the operator view of `/api/gateway-status` says when one waits; checks in
+  `src/seller-ads-rules.js`, every text in `src/seller-ads-copy.js`, routes in `src/seller-ads-routes.js`,
+  an EU VAT number read in the Commission's register by `src/eu-vat-register.js`, only for a country sold now and with
+  `SELLER_AD_VAT_REGISTER=on`; `SELLER_ADS_USDC=on`
+  offers USDC beside the card to US orders outside New York, `src/seller-ads-usdc.js`;
   `.claude/rules/payments.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
@@ -224,7 +229,8 @@ LLC: credit the entity, never a personal name.
   (whether a provider's error is a content-filter verdict: the 422 `content_filtered` rule the video
   and image routes share), `src/funding-runway.js` (an early `low-soon` word for the spending and
   fee wallets, from the readings the low-water alarms take; `src/funding-notice.js` mails it to the
-  operator once a wallet; `.claude/rules/ops.md`).
+  operator once a wallet; `.claude/rules/ops.md`), `src/unread-reversal-notice.js` (one mail to the operator
+  for refund and dispute events kept over a day; `.claude/rules/payments.md`).
 - `src/capability-gaps.js` (tasks the catalog does not do: one named list that `/api/find`,
   `/api/route` and route-and-execute read, so a query in a family is a miss unless a row is named
   for it; `.claude/rules/index-router.md`), `src/find-scope.js` (`/api/find`'s scope lists: a part of
@@ -452,7 +458,8 @@ SHA-256 digest and rules `<METHODS> <path>`, exact or `/*` prefix, or the `settl
 capability); outside its rules a token is answered as no credential and counted as a wrong one
 (`fail-scope`). One actor per workflow, reading `secrets.OPERATOR_TOKEN_<ACTOR>` before the shared
 secret; the table is `docs/operator-actors.md` (held to the workflows and routes by
-`scripts/test-operator-actors.js`): brave-reconcile and charged-failure-alert GET /__operator/stats;
+`scripts/test-operator-actors.js`): ad-refund-check POST seller-ads/refund-check and ad-refund-send POST
+seller-ads/refund-send (both `seller-ad-refund.yml`, no shared fallback); brave-reconcile and charged-failure-alert GET /__operator/stats;
 credits-winddown GET wind-down.json, POST wind-down/refunds; dataset-health GET dataset.json;
 heartbeat POST /api/status/probe, GET /api/gateway-status, GET referral.json, serving-health.json,
 mpp-reconcile.json; paid-canary POST /api/status/probe; ref-check GET referral-routes.json;
@@ -487,13 +494,20 @@ registered no token opens a browser session (header automation unchanged); enrol
   draft PR, let CI run, merge with `scripts/merge-on-green.sh <pr>` (push-event run, every
   required check green, pinned to the tested SHA, and a clean Snare counts block for that
   SHA posted as a PR comment by the owner, a member or a collaborator, never the findings; `--no-snare` overrides).
-  Snare is the review gate. It refuses on changes requested in any review of that SHA, by
+  It also needs the batch gate's other five reviews (Devil, money and security, copy rules, performance
+  and operations, merge integrity) recorded for that SHA in one block, each SHIP with 0 to fix
+  (`scripts/lib/required-reviews.js`); no flag skips them on its own: `--no-reviews`, the owner's override for a PR the
+  batch gate does not cover, is refused unless `MERGE_NO_REVIEWS_PR` names that PR for the run, and never beside
+  `--no-snare`; it sets aside only a PR with no reviews block, and one that is posted is read and refuses unless it
+  passes for that SHA. It refuses on changes requested in any review of that SHA, by
   anyone (no flag skips it), and on an unknown flag. An outside review runs only on request:
   `--outside-review` waits up to `OUTSIDE_REVIEW_WAIT_SECONDS` (default 1800) for the outside
   reviewer's pinned summary of that SHA (its login and markers are `OUTSIDE_REVIEW_*` settings,
   never named in the repo) and refuses on a Critical or High finding, any item its summary lists
   under "To fix before merging" whatever its severity, a summary in neither known form
-  (`scripts/lib/outside-review-summary.js`), or no current summary.
+  (`scripts/lib/outside-review-summary.js`), or no current summary. It is asked for at most once for a
+  release and is not one of the required reviews: the head that carries its fixes is re-checked by Snare
+  and merged without the flag.
 - A merge to `main` is not a package release: check `npm view <pkg> version` against the local
   `package.json`.
 - `[publish]` runs npm (the `publish` job, before the deploy) and then the MCP Registry
@@ -824,7 +838,7 @@ of promotional credit at a first email sign-in on the credits connector, while c
 once per mailbox ever, per client address and per network within windows, and a $2 service-wide day total, in one shared
 document; never at `/mcp/claude` or to an email holding a key. Its debits book no sale (no `onDebit`; stats `starter`),
 and it is never refunded, topped up, wound down or moved to a campaign. `CREDITS_PROMO_CODES=on`
-(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `CREDITS_CRYPTO=on` (`src/credits-sales.js`) lets those checkouts offer the Stripe account's stablecoin method and every surface that says how credits are bought says card or crypto (USDC); unset, the checkouts exclude it and the copy says card. `AWS_MARKETPLACE_LISTING_URL`
+(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `CREDITS_CRYPTO=on` (`src/credits-sales.js`) lets those checkouts offer the Stripe account's stablecoin method and every surface that says how credits are bought says card or crypto (USDC); unset, the checkouts exclude it and the copy says card; on, it is withheld on a checkout the CDN places in New York and on one for an account with a balance billed there (`src/credits-crypto-region.js`), and a refund of a payment made with it waits for the operator's approval (`.claude/rules/payments.md`). `CREDITS_MPP_PURCHASE=on` (default off; `creditsApiPurchaseOn`, `src/credits-sales.js`) serves `POST /api/credits/purchases`: one fixed pack added to an existing business credits key, paid in stablecoins on Tempo over MPP (`src/credits-purchase.js` and its `-route`, `-wiring`, `-screen`, `-copy` modules; rules in `.claude/rules/payments.md`). `AWS_MARKETPLACE_LISTING_URL`
 (`src/aws-presence.js`; an https address on aws.amazon.com under `/marketplace/`) names the public AWS Marketplace listing: set, while the /aws gate is on, `/aws/start` is indexed and links it, and the pay surfaces link `/aws/start`; unset or unusable, none of them names it. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`
 (`src/paid-answer-contract.js`) states and enforces the listed tools' answer contracts; unset, no 402, connector answer or handler changes. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko

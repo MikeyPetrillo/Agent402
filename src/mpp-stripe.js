@@ -26,6 +26,7 @@
 //
 // Rollout switch = STRIPE_SECRET_KEY + STRIPE_PROFILE_ID both present. Unset =
 // not mounted, no stripe challenge on any 402 (pure evm/tempo/x402).
+import { challengeKindOf, challengeKindRefusal } from "./challenge-kind.js";
 import { newStripeClient } from "./stripe-api-version.js";
 import { sharedClaimRequired } from "./replay-topology.js";
 import { drainSignal } from "./drain-abort.js";
@@ -195,6 +196,9 @@ export function checkStripeCredentialBinding(authorizationHeader, { secretKey, r
   if (realm && ch.realm !== realm) return bad(`challenge realm ${JSON.stringify(ch.realm)} is not ours`);
   const exp = Date.parse(ch.expires);
   if (!Number.isFinite(exp) || exp <= now) return bad("challenge expired");
+  // A challenge minted for something other than a catalog call buys none (src/challenge-kind.js).
+  const kind = challengeKindOf(ch);
+  if (kind) return bad(challengeKindRefusal(kind));
   const r = ch.request || {};
   if (String(r.currency || "").toLowerCase() !== "usd") return bad("challenge currency is not usd");
   const networkId = r.methodDetails?.networkId ?? r.networkId;

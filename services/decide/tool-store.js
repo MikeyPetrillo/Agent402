@@ -4,15 +4,65 @@
 
 import { toBytes, fromBytes } from "./vectors.js";
 
+const PAGE_SQL = "SELECT id, row, embedding, embedded_hash, content_hash FROM decide_tools WHERE id > $1 ORDER BY id LIMIT $2";
+const PAGE_ROWS = 5000;
+
+/** Worth another try: a statement the server cut off, a connection it dropped
+ *  or refused, or a failure of the connection itself (no SQLSTATE; every
+ *  SQLSTATE class has a digit, a socket's own code such as EPIPE has none). An
+ *  error in the statement or the data is the same on every try. */
+const passing = (e) => !/^(?=.*\d)[0-9A-Z]{5}$/.test(String(e?.code || "")) || /^(08|53|57)/.test(e.code);
+
 export class PgToolStore {
   constructor(pool) { this.pool = pool; }
 
-  async load(onRow) {
+  /** One page under a statement limit of its own. SET LOCAL ends with the
+   *  transaction, so the connection goes back to the pool under the pool's
+   *  limit; a connection that failed is not put back. */
+  async pageWithin(after, ms, count = PAGE_ROWS) {
+    const client = await this.pool.connect();
+    const onError = () => {}; // a dropped connection rejects the query below
+    client.on?.("error", onError);
+    let failed = true;
+    // The server ends the statement at `ms`; a server that has gone away
+    // cannot, so the wait here ends shortly after.
+    const run = (text, values) => client.query({ text, values, query_timeout: ms + 5_000 });
+    try {
+      await run("BEGIN READ ONLY");
+      await run(`SET LOCAL statement_timeout = ${ms}`);
+      const { rows } = await run(PAGE_SQL, [after, count]);
+      await run("COMMIT");
+      failed = false;
+      return rows;
+    } finally {
+      client.off?.("error", onError);
+      client.release(failed);
+    }
+  }
+
+  /** `limits` ({ statementMs, tries, totalMs, pageRows }): each page read under
+   *  its own statement limit and tried again on a passing failure, the whole
+   *  load inside `totalMs`; `pageRows` smaller than the default leaves less to
+   *  read again. Without it every page runs under the pool's limit. */
+  async load(onRow, limits = null) {
+    const end = limits ? Date.now() + limits.totalMs : Infinity;
+    const page = async (after) => {
+      if (!limits) return (await this.pool.query(PAGE_SQL, [after, PAGE_ROWS])).rows;
+      for (let n = 1; ; n++) {
+        const left = end - Date.now();
+        if (left < 1_000) throw new Error(`the index load did not finish in ${Math.round(limits.totalMs / 1000)} s`);
+        try { return await this.pageWithin(after, Math.floor(Math.min(limits.statementMs, left)), limits.pageRows); }
+        catch (e) {
+          if (n >= limits.tries || !passing(e)) throw e;
+          console.warn(`[decide] index page read failed (try ${n} of ${limits.tries}): ${String(e?.message || e).slice(0, 120)}`);
+          await new Promise((r) => setTimeout(r, n * 1_000)); // a database restarting gets a moment
+        }
+      }
+    };
     // Cursor-free paging by id keeps memory flat on ~117k rows.
     let after = "";
     for (;;) {
-      const { rows } = await this.pool.query(
-        "SELECT id, row, embedding, embedded_hash, content_hash FROM decide_tools WHERE id > $1 ORDER BY id LIMIT 5000", [after]);
+      const rows = await page(after);
       if (!rows.length) break;
       for (const r of rows) onRow(r.row, r.embedding && r.embedded_hash === r.content_hash ? fromBytes(r.embedding) : null);
       after = rows[rows.length - 1].id;

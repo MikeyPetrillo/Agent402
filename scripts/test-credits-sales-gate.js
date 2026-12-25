@@ -164,6 +164,7 @@ try {
   // /credits carried an InStock Offer and a "Buy $20" snippet while refusing.
   const pricingOff = await (await fetch(`${B}/api/pricing`)).json();
   ok(pricingOff.credits && pricingOff.credits.onSale === false, "/api/pricing says credits are not on sale");
+  ok(!/paid in USDC is refunded/.test(JSON.stringify(pricingOff)) && !/paid in USDC is refunded/.test(await (await fetch(`${B}/terms`)).text()), "with credits off sale neither /api/pricing nor /terms gives the USDC refund rule");
   ok(!pricingOff.credits.checkout && !pricingOff.credits.packs && !pricingOff.credits.buy && !pricingOff.credits.refund && !("balanceMaxUsd" in pricingOff.credits), "...and offers no packs, buy link, checkout body, refund route or cap");
   ok(/already issued/.test(String(pricingOff.credits.how)) && /balance/.test(String(pricingOff.credits.balance)), "...and still tells an existing key holder how to spend and read it");
   const pageOff = await (await fetch(`${B}/credits`)).text();
@@ -223,6 +224,8 @@ try {
   const pricingOn = await (await fetch(`${B}/api/pricing`)).json();
   ok(pricingOn.credits?.onSale === true && pricingOn.credits.checkout?.method === "POST", "/api/pricing advertises the checkout when sales are on");
   ok(pricingOn.credits.balanceMaxUsd === 100 && pricingOn.credits.expires === false && pricingOn.credits.feesUsd === 0 && /\/api\/credits\/refund$/.test(pricingOn.credits.refund?.url) && pricingOn.credits.packs.every((p) => p.priceUsd <= pricingOn.credits.balanceMaxUsd), "/api/pricing states the cap, no expiry, no fees and the refund route, and every pack is within the cap");
+  const { USDC_REFUND_SENTENCE } = await import("../src/credits-sales.js"), termsOf = async () => (await (await fetch(`${B}/terms`)).text()).replace(/\s+/g, " ");
+  ok(pricingOn.credits.refund.usdc === USDC_REFUND_SENTENCE && (await termsOf()).includes(pricingOn.credits.refund.usdc), "/api/pricing gives the USDC refund rule /terms prints");
   for (const [where, text, offPhrase, onPhrase] of await keySurfaces()) ok(text.includes(onPhrase) && !text.includes(offPhrase), `${where} names any credits key while sales are on`);
   const refundOn = await fetch(`${B}/api/credits/refund`, { method: "POST" });
   const refundOnBad = await fetch(`${B}/api/credits/refund`, { method: "POST", headers: { authorization: `Bearer a402_${"q".repeat(40)}` } });

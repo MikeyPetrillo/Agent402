@@ -121,6 +121,8 @@ t node scripts/test-hangup-claim-wait.js
 t node scripts/test-gateway-settle-breaker.js
 # The settle-first budget meter is one figure across containers, read back after a restart; a store that does not answer reads the mode on (REAL redis)
 t node scripts/test-settle-first-meter-redis.js
+# What a wallet's runs in flight on short-lived payments come to is one figure across server processes; a store that does not answer leaves each process its own (REAL redis, paid boot)
+t node scripts/test-short-life-runs-redis.js
 # A burst alarm tripped on one container reads burst on another through the shared flag (settle breaker and report guard).
 t node scripts/test-alarm-flag-shared-redis.js
 # Two servers on one live Redis run one payment sent to both at once exactly once (the outage cases also run offline).
@@ -138,6 +140,12 @@ t node scripts/test-stores-pg.js
 t node scripts/test-mpp-sessions-pg.js
 # Form inbox creates on a REAL postgres: the per-owner and server caps hold under concurrent creates from two stores.
 t node scripts/test-form-inbox-pg.js
+# The purchase records of a credits top-up paid from a wallet on a REAL postgres: one writer per purchase, the conditional move, the sweep's open rows, counts, the totals by billing place and the retention delete, each compared with the memory store.
+t node scripts/test-credits-purchase-pg.js
+# Seller ads on a REAL postgres: the suites that drive the ads in memory, on the store the server runs on: a mailed refund's code from the mail to the send, disputes, refunds, the switch days.
+t node scripts/test-seller-ads-pg.js
+# The wind-down on a REAL postgres with two servers on one database: every payment refunded once, a USDC share approved once, a wallet's share booked once, a card monitor's try repeated under its own key, a dispute kept until its monitor can be read.
+t node scripts/test-credits-winddown-pg.js
 # The Solana activity scans' stored state: one row a wallet, written in chunks under a lease, read one wallet at a time, bounded.
 t node scripts/test-solana-activity-store-pg.js
 # The stock token swap reader on the database: one replica walks under the lease, a restart resumes from the row, a tick saves nothing over a newer row.

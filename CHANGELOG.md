@@ -7,6 +7,56 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.14 - 2026-12-25
+
+### 2026-12-25 (Clearer prices and addresses for sellers that moved)
+Index:
+- A site that has moved and now lists nothing at its old address folds into its new address, where the old address could stay listed beside the new one.
+- A search for a seller by name, site or payment address that matches its old site names the site it moved to (`currentHome`).
+- Every seller the index has checked gets a reputation record; a seller just added gets one at the next pass. When a re-check you asked for was not made, the record says so (`not_read`) and you can ask again.
+
+API:
+- The price range that seller-trust and seller-dossier give (`priceRangeUsd`) covers the lowest and highest price a seller's OpenAPI declares, and says so when that differs from its latest quotes.
+- `/acp/manifest` and `/openapi.json` give the proof-of-work challenge address with the tool's `slug` in it.
+
+Router:
+- Route-and-execute withholds fewer good answers that hold job adverts or product codes when it checks for personal data.
+
+Reliability:
+- After a restart of the store our servers share, they reconnect to it on their own.
+
+MCP:
+- The setup pages say what to do if your app refuses a dot in a tool name: use `https://agent402.tools/mcp?tool_names=underscore`, which lists the same tools with underscores.
+
+Site:
+- The terms say how to have a service removed from the index: an email from an address at the listed domain, or a note on the site if no address there can write to us. A `robots.txt` rule limits later reads and does not remove a listing.
+
+Packages:
+- agent402-mcp 0.23.10 names the underscore address in its README.
+- agent402-tollbooth 0.14.7 closes the connection when your site's answer ends early after part of it was sent, so a client never takes a partial answer for a whole one. Its README has a dry run that asks your own test client to pay.
+
+### 2026-12-25 (Region block: default countries)
+Payments:
+- Requests from Syria are no longer refused by default (`SANCTIONS_GEO_BLOCK`, on by default). A server that adds a country with `SANCTIONS_GEO_COUNTRIES` still refuses it, and its terms name that country.
+
+### 2026-12-25 (Refunds of credits paid in USDC)
+Credits:
+- On a server that sets `CREDITS_CRYPTO=on`, a purchase or top-up paid in USDC is refunded in USDC to the wallet that paid, once a person here approves the refund. Card refunds work as before.
+- On a server that sets `CREDITS_CRYPTO=on`, USDC is left out of a checkout opened from New York and of a top-up for a balance billed there. The card stays available.
+
+### 2026-12-25 (Credits topped up from a wallet)
+Credits:
+- On a server that sets `CREDITS_MPP_PURCHASE=on`, software that holds a business credits key can top it up with a fixed pack paid in stablecoins on Tempo, at `POST /api/credits/purchases`. A top-up paid from a wallet is final and is not refunded on request.
+
+### 2026-12-25 (Seller ads are read before they start)
+Search:
+- On a server that sets `SELLER_ADS=on`, we read each paid ad before it starts, normally within one business day, and its 7 days count from the moment it starts.
+- On a server that sets `SELLER_ADS=on`, an ad we decline or do not read within 3 days is refunded in full. We send that refund within 2 business days; the advertising terms name the exceptions.
+
+### 2026-12-25 (Seller ads paid in USDC)
+Search:
+- On a server that sets `SELLER_ADS=on` and `SELLER_ADS_USDC=on`, the checkout for a seller ad can also take USDC when a business based in the United States opens it from a US state other than New York. A refund goes back in USDC to the wallet that paid, once we approve it.
+
 ## v2.29.13 - 2026-12-22
 
 ### 2026-12-22 (Moved sellers fold into one listing, and price ranges shown)

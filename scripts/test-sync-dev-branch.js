@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, mkdirSync, copyFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reviewsComment } from "./lib/reviews-block-fixture.js";
 
 const SCRIPT = fileURLToPath(new URL("./sync-dev-branch.sh", import.meta.url));
 const DEV = "dev";
@@ -226,24 +227,27 @@ echo x >> "$STUB_DIR/sleeps"
     for (const d of [bin, stubs, join(cwd, "scripts")]) mkdirSync(d, { recursive: true });
     copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
     mkdirSync(join(cwd, "scripts", "lib"));
-    for (const lib of ["snare-verdict.js", "outside-review-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
+    for (const lib of ["snare-verdict.js", "required-reviews.js", "outside-review-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
     writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
     writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");
     for (const [n, body] of [["gh", GH], ["git", GIT(REAL_GIT)], ["curl", CURL], ["sleep", SLEEP]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
-    // Every PR comments list also carries a clean Snare block for the head SHA
-    // from a member (scripts/test-snare-verdict.js covers that gate), unless the
-    // case asks for the --no-snare path.
+    // Every PR comments list also carries the other five reviews and a clean
+    // Snare block for the head SHA from a member (scripts/test-snare-verdict.js
+    // covers both gates); the Snare block is left out on the --no-snare path,
+    // and the reviews block on the --no-reviews path (the override covers only
+    // a PR with none posted: one that is there is read).
     const withSnare = { ...files };
-    if (!args.includes("--no-snare")) {
+    {
+      const clean = args.includes("--no-snare") ? [reviewsComment(SHA)] : args.includes("--no-reviews") ? [SNARE_CLEAN] : [SNARE_CLEAN, reviewsComment(SHA)];
       if (!Object.keys(withSnare).some((n) => /^issue-comments(\.\d+)?\.json$/.test(n))) withSnare["issue-comments.json"] = [];
-      for (const n of Object.keys(withSnare)) if (/^issue-comments(\.\d+)?\.json$/.test(n)) withSnare[n] = [SNARE_CLEAN, ...withSnare[n]];
+      for (const n of Object.keys(withSnare)) if (/^issue-comments(\.\d+)?\.json$/.test(n)) withSnare[n] = [...clean, ...withSnare[n]];
     }
     for (const [n, v] of Object.entries(withSnare)) writeFileSync(join(stubs, n), typeof v === "string" ? v : JSON.stringify(v));
     let out, code = 0;
     try {
       out = execFileSync("bash", ["scripts/merge-on-green.sh", ...(args.includes("--no-pr") ? args.filter((x) => x !== "--no-pr") : [PR, ...args])], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_DIR: stubs, STUB_SHA: SHA, STUB_MERGE: MERGE, GATE_WORKFLOW: "Deploy", TARGET_URL: "http://stub.invalid",
-          OUTSIDE_REVIEW_BOT: BOT, OUTSIDE_REVIEW_SUMMARY_MARKER: SUMMARY_MARKER, OUTSIDE_REVIEW_BILLING_MARKER: BILLING_MARKER, OUTSIDE_REVIEW_WAIT_SECONDS: "180", OUTSIDE_REVIEW_POLL_SECONDS: "60", ...env } });
+          OUTSIDE_REVIEW_BOT: BOT, OUTSIDE_REVIEW_SUMMARY_MARKER: SUMMARY_MARKER, OUTSIDE_REVIEW_BILLING_MARKER: BILLING_MARKER, OUTSIDE_REVIEW_WAIT_SECONDS: "180", OUTSIDE_REVIEW_POLL_SECONDS: "60", MERGE_NO_REVIEWS_PR: "", ...env } });
     } catch (e) { code = e.status; out = `${e.stdout}${e.stderr}`; }
     const calls = existsSync(join(stubs, "calls")) ? readFileSync(join(stubs, "calls"), "utf8").trim().split("\n") : [];
     const merged = existsSync(join(stubs, "merged")), sleeps = existsSync(join(stubs, "sleeps")) ? readFileSync(join(stubs, "sleeps"), "utf8").trim().split("\n").length : 0;
@@ -259,12 +263,21 @@ echo x >> "$STUB_DIR/sleeps"
   ok(r.calls.filter((c) => /pulls\/77\/reviews\?per_page=100/.test(c)).length === 2 && r.calls.filter((c) => /pulls\/77\/reviews\?per_page=100/.test(c)).every((c) => c.includes("--paginate")), "default: the reviews are read twice, 100 per page with --paginate, before the merge");
   r = mog({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟠 **HIGH** [x](y)"))], "reviews.json": [review(9, "COMMENTED", SHA, "- 🟠 **HIGH** finding")] });
   ok(r.code === 0 && r.merged && outsideReads(r) === 0, "default: an outside summary listing a High finding is not read without --outside-review (it runs only on request)");
+  // The outside review runs once for a release: the head that carries its
+  // fixes merges on its own Snare and reviews blocks, and nothing asks for or
+  // waits on a second outside review.
+  r = mog({ "issue-comments.json": [issue(summary(OLD, "**To fix before merging** (1)\n\n- 🟡 **MEDIUM** [x](y)"))], "reviews.json": [review(5, "COMMENTED", OLD)] });
+  ok(r.code === 0 && r.merged && r.sleeps === 0 && outsideReads(r) === 0 && !/outside review/i.test(r.out), `default: the head that fixes an outside review's findings merges with no second outside review asked for or waited on (exit ${r.code}, ${r.sleeps} waits)`);
   r = mog({ "pr-reviews.json": [review(9, "CHANGES_REQUESTED", SHA, "Please fix the cap.", "member")] });
   ok(r.code === 1 && !r.merged && /changes requested on a{40} \(review 9 by member\)/.test(r.out), "reviews: a person's changes requested on the head SHA refuses");
   r = mog({ "pr-reviews.json": [review(9, "CHANGES_REQUESTED", SHA, "Fix it.", "member"), review(10, "APPROVED", SHA, "ok", "member"), review(11, "COMMENTED", SHA, "ok", "other")] });
   ok(r.code === 1 && !r.merged && /review 9 by member/.test(r.out), "reviews: changes requested on the head SHA refuses even after a later APPROVED or COMMENTED review");
   r = mog({ "pr-reviews.json": [review(9, "CHANGES_REQUESTED", SHA, "Fix it.", "member")] }, ["--no-snare"]);
   ok(r.code === 1 && !r.merged, "reviews: --no-snare does not skip the reviews gate");
+  r = mog({ "pr-reviews.json": [review(9, "CHANGES_REQUESTED", SHA, "Fix it.", "member")] }, ["--no-reviews"], { MERGE_NO_REVIEWS_PR: PR });
+  ok(r.code === 1 && !r.merged && /--no-reviews: the OWNER chose/.test(r.out) && /changes requested on a{40} \(review 9 by member\)/.test(r.out), "reviews: the owner's --no-reviews override does not skip a request for changes");
+  r = mog({}, ["--no-reviews"], { MERGE_NO_REVIEWS_PR: PR });
+  ok(r.code === 0 && r.merged && r.calls.find((c) => c.startsWith("pr merge"))?.includes(`--match-head-commit ${SHA}`), "CONTROL: with no request for changes the same override merges, pinned to the SHA");
   r = mog({ "pr-reviews.json": [review(5, "CHANGES_REQUESTED", OLD, "Fix it.", "member"), review(9, "DISMISSED", SHA, "Fix it.", "member"), review(10, "APPROVED", SHA, "ok", "member")] });
   ok(r.code === 0 && r.merged, "reviews: changes requested on an older SHA, or a dismissed review, does not refuse");
   r = mog({ "pr-reviews.json": `${JSON.stringify([review(4, "COMMENTED", SHA, "x", "member")])}${JSON.stringify([review(9, "CHANGES_REQUESTED", SHA, "Fix it.", "member")])}` });
@@ -317,12 +330,14 @@ echo x >> "$STUB_DIR/sleeps"
   ok(r.code === 0 && r.merged && r.sleeps === 2, `outside review: a review of an older SHA keeps it waiting until the head's arrives (${r.sleeps} waits)`);
   r = orv({ "reviews.json": [review(5, "APPROVED", OLD)], "issue-comments.json": [issue(summary(OLD, "✅ **No open security findings.**"))] });
   ok(r.code === 1 && !r.merged && r.sleeps === 3 && /owner decides/i.test(r.out) && /may not re-review commits pushed after the PR was opened/.test(r.out) && /re-request/.test(r.out) && /merge-on-green\.sh 77$/m.test(r.out), `outside review: no review of the head SHA in time refuses, says a later push may not be re-reviewed, and names re-request and the default run (${r.sleeps} waits)`);
+  ok(/If one already read an earlier head, do not re-request it/.test(r.out) && /If no outside review has read this release, ask for one of a{40}/.test(r.out), "outside review: that refusal asks for a first review only, never a second one of a release already read");
   r = orv({ "issue-comments.json": [CLEAN] });
   ok(r.code === 0 && r.merged && /outside review summary of a{40}/.test(r.out), "outside review: a clean summary pinned to the head SHA (no review posted) merges");
   r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟠 **HIGH** [x](y)"))] });
   ok(r.code === 1 && !r.merged, "outside review: a summary of the head SHA listing a High finding refuses");
   r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟡 **MEDIUM** [x](y)"))] });
   ok(r.code === 1 && !r.merged && r.sleeps === 0 && /1 item\(s\) under "To fix before merging" \(1 MEDIUM\)/.test(r.out), "outside review: a summary of the head SHA listing only a Medium item to fix refuses, naming it");
+  ok(/asked for once for a release, not again/.test(r.out) && /Snare re-checks the fixes on the new head/.test(r.out) && !/review a{40} again/.test(r.out) && /merge-on-green\.sh 77$/m.test(r.out), "outside review: a refusal on its findings sends the fixes to Snare and the default run, and asks for no second outside review");
   r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (2)\n\n- 🟡 **MEDIUM** [x](y)"))] });
   ok(r.code === 1 && !r.merged && /lists 1/.test(r.out), "outside review: a summary whose count differs from its items refuses as unreadable");
   r = orv({ "issue-comments.json": [issue(`${SUMMARY_MARKER.replace("summary", "other")}\n<sub>Review 2 on this PR · \`${SHA.slice(0, 7)}\`</sub>`)] });

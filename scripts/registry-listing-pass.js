@@ -114,6 +114,10 @@
 // before payment) is sent once more with the Prefer header its body names; no
 // other 4xx is retried. A route gets two attempts at most, whatever the reasons.
 //
+// A credits-only route (paymentMethods ["credits"]) is never bought, quoted or
+// read as the preflight's 402: it takes no wallet payment, so listing-coverage
+// reads it as sold on no chain.
+//
 // Exit: 0 nothing missing, nothing selected, or every selected buy settled
 // (registry ingestion lag is theirs); 1 a selected buy failed; 2 misconfigured
 // or the preflight refused (nothing spent).

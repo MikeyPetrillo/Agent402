@@ -52,6 +52,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   sanctionsScreen: { status: ["fresh", "stale", "missing", "unknown"] },
   sanctionsReport: { status: ["clear", "due", "attention", "unknown"] },
   childSafetyReport: { status: ["clear", "pending", "due", "unknown"] },
+  sellerAdReview: { status: ["clear", "pending", "due", "refund-pending", "unknown"] },
   privacyRepresentatives: { status: ["ok", "attention"] },
   operatorLegacyToken: { status: ["off", "in-use", "attention", "unknown"] },
   formInboxSweep: { status: ["ok", "stale", "unknown"] },
@@ -90,6 +91,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   unclaimedReport: { status: ["ok", "due", "overdue", "unknown"] },
   outboundDestinations: { status: ["ok", "new", "burst", "unknown"] },
   creditsRefunds: { status: ["ok", "owed", "unknown"] },
+  creditsPurchases: { status: ["ok", "attention", "missing", "off", "unknown"] },
   cdnOrigin: { status: ["ok", "unauthenticated", "off", "unknown"] },
   settleFailures: { status: ["ok", "burst", "unknown"] },
   coverageReads: { status: ["ok", "degraded", "off", "unknown"], alert: SUSTAINED },
@@ -100,6 +102,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   boardRefresh: { status: ["ok", "held", "stalled", "off", "unknown"] },
   brokenListings: { status: ["ok", "widespread", "unknown"] },
   sellerEye: { status: ["ok", "attention", "idle", "off", "unknown"] },
+  submissionSlots: { status: ["ok", "low", "full", "unknown"] },
   topBuyerFailures: { status: ["ok", "alert", "off", "unknown"] },
   onchainSqlBusy: { status: ["ok", "alert", "off", "unknown"] },
   robinhoodSettler: { status: ["ok", "relayer", "off", "unknown"] },
@@ -159,6 +162,7 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   pending: "An item is waiting to finish; it is retried until it does.",
   mismatch: "Our records and the chain disagree on at least one item; we review it.",
   charged_failed: "At least one call was charged and then failed; it is recorded for a refund.",
+  "refund-pending": "A refund we approved was sent, and the card processor has not finished it.",
   "registry-kept": "A listing source kept its last good read because a new one could not be used.",
   paused: "Paused for now; it resumes on its own.",
   no_credentials: "Posting has no credentials, so nothing is posted.",
@@ -225,8 +229,21 @@ export const FIELD_WORD_LEGEND = Object.freeze({
   capDropped: Object.freeze({
     none: "Every route's 402 carries every payment option the route offers.",
   }),
+  sellerAdReview: Object.freeze({
+    pending: "A paid seller ad waits for us to read it before it starts.",
+    due: "A paid seller ad needs a person's decision now: a screen matched it, its payment drew a warning, its wait is about to end, or a refund waits for approval.",
+  }),
   sellerEye: Object.freeze({
     attention: "A seller's listing here differs from the documents that seller published, on two checks of it in a row; we review it.",
+  }),
+  submissionSlots: Object.freeze({
+    ok: "There is room for new sellers that register themselves.",
+    low: "Few places are left for new sellers that register themselves; we review the limit.",
+    full: "Every place for sellers that register themselves is taken, and new ones wait in line; we review the limit.",
+  }),
+  creditsPurchases: Object.freeze({
+    attention: "A top-up of a credits key paid from a wallet is waiting on a step we finish by hand, or a check it depends on could not be read; we review it.",
+    missing: "Top-ups of a credits key paid from a wallet are switched on, and something they need is not set up on this server, so none is sold.",
   }),
   railWatch: Object.freeze({
     ok: "Every configured payment network is offered, and its settlers are checked again on a schedule.",

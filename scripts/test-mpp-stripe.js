@@ -62,16 +62,21 @@ ok(mintStripeChallenge({ priceUsd: 0.25, realm: REALM }) === null, "mint: below 
   ok(mb.ok === true && mb.amountCents === 50, `mint: a credential over our own minted $0.50 challenge binds on the $0.50 route at 50 cents (${mb.reason || mb.amountCents})`);
 }
 
-function credFor({ priceUsd = 0.50, realm = REALM, secretKey = SECRET, networkId = PROFILE, spt = "spt_test_123" } = {}) {
+function credFor({ priceUsd = 0.50, realm = REALM, secretKey = SECRET, networkId = PROFILE, spt = "spt_test_123", meta } = {}) {
   const challenge = Challenge.fromMethod(testMethod, {
     realm, expires: new Date(Date.now() + 60_000),
     request: { amount: priceUsd.toFixed(2), currency: "usd", decimals: 2, networkId, paymentMethodTypes: ["card"] },
-    secretKey,
+    secretKey, ...(meta ? { meta } : {}),
   });
   return Credential.serialize({ challenge, payload: { type: "spt", spt } });
 }
 
 // ---- binding ----
+{
+  const on = (meta) => checkStripeCredentialBinding(credFor({ meta }), { secretKey: SECRET, realm: REALM, priceFor, method: "POST", path: "/paid" });
+  const kind = on({ a402_kind: "credits-purchase" });
+  ok(kind.ok === false && /issued for a credits purchase/.test(kind.reason) && on({ note: "x" }).ok === true, `binding: a card challenge issued for a credits purchase buys no call; other metadata changes nothing (${kind.reason})`);
+}
 ok(checkStripeCredentialBinding(credFor(), { secretKey: SECRET, realm: REALM, priceFor, method: "POST", path: "/paid" }).ok === true, "binding: our own $0.50 challenge on the $0.50 route binds");
 ok(/HMAC-verify/.test(checkStripeCredentialBinding(credFor({ secretKey: "wrongsecret" }), { secretKey: SECRET, realm: REALM, priceFor, method: "POST", path: "/paid" }).reason), "binding: a challenge signed with another secret is refused");
 ok(/networkId/.test(checkStripeCredentialBinding(credFor({ networkId: "profile_test_other" }), { secretKey: SECRET, realm: REALM, priceFor, method: "POST", path: "/paid" }).reason), "binding: a challenge for a different Stripe profile is refused");

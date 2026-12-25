@@ -49,7 +49,7 @@ import { onrampOffered, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS, BUY_USDC_GUIDE_
 import { ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH, creditsApiPurchaseOn, CREDITS_PURCHASE_PATH, creditsTermsVersion } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
@@ -1468,7 +1468,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         name: "X-Pow-Solution",
         in: "header",
         required: false,
-        description: "Free alternative to paying: <token>:<nonce> from GET /api/pow/challenge.",
+        description: `Free alternative to paying: <token>:<nonce> from GET /api/pow/challenge?slug=${tool.slug}.`,
         schema: { type: "string" },
       }] : []),
     ];
@@ -1846,6 +1846,49 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       },
     },
   };
+  // A credits key topped up from a wallet (src/credits-purchase.js), only
+  // while that route sells (src/credits-sales.js creditsApiPurchaseOn).
+  if (creditsApiPurchaseOn()) {
+    const keyParam = { name: "X-Api-Key", in: "header", required: true, schema: { type: "string" }, description: "The credits key to top up (a402_...). Never sent in a URL." };
+    const purchaseSchema = { type: "object", required: ["id", "status", "statusUrl"], properties: { id: { type: "string" }, status: { type: "string", enum: ["credited", "processing", "failed", "refund_owed", "held", "awaiting_payment"] }, pack: { type: "string" }, keyId: { type: "string" }, termsVersion: { type: "string" }, statusUrl: { type: "string" }, creditedUsd: { type: "string" }, paidUsd: { type: "string" }, balanceUsd: { type: ["number", "null"] }, currency: { type: "string" }, reference: { type: "string", description: "The payment's transaction on Tempo." }, charged: { type: "boolean" }, reason: { type: "string" } } };
+    paths[CREDITS_PURCHASE_PATH] = {
+      post: {
+        operationId: "topUpCreditsKey",
+        security: [],
+        summary: "Top up a credits key from a wallet",
+        description: `Adds one fixed pack to a credits key you already hold (one bought for business use), paid in stablecoins on Tempo over MPP at the pack's price, with no fee. The first request answers 402 with one tempo charge challenge per accepted stablecoin; pay one with a signed transaction and send the same request again with the credential in Authorization: Payment. A top-up paid from a wallet is final and is not refunded on request. The plain-text how-to is at ${CREDITS_PURCHASE_PATH}/setup.`,
+        tags: ["payment"],
+        parameters: [keyParam, { name: "Idempotency-Key", in: "header", required: true, schema: { type: "string", maxLength: 256 }, description: "New for each purchase. The same value again returns that purchase's answer and never a second payment." }],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["pack", "terms"], properties: { pack: { type: "string", description: "The pack to add: a pack id from /api/pricing (credits.packs), such as credits-10." }, terms: { type: "string", description: `The current terms version (${creditsTermsVersion()}), which this request accepts for the purchase.` } } } } } },
+        responses: {
+          200: { description: "The pack was added to the key. Carries a Payment-Receipt header.", content: { "application/json": { schema: purchaseSchema } } },
+          202: { description: "The payment is being confirmed; read the purchase at its statusUrl.", content: { "application/json": { schema: purchaseSchema } } },
+          400: { description: "A missing Idempotency-Key, an unknown pack, or a terms version that is not the current one (the answer names it)." },
+          401: { description: "No key, or an unknown one." },
+          402: { description: "Payment required: WWW-Authenticate carries the tempo charge challenges. Also answers a payment that was refused before it was sent." },
+          403: { description: "The key cannot be topped up this way (the answer's code says why); topping up by card stays available." },
+          409: { description: "The balance cannot take the pack (the answer names the room left), or the key is closed to top-ups." },
+          413: { description: "A body larger than the route reads." },
+          503: { description: "Not available just now. A purchase already begun keeps its status: read it at the status address." },
+        },
+      },
+    };
+    paths[`${CREDITS_PURCHASE_PATH}/{id}`] = {
+      get: {
+        operationId: "getCreditsTopUp",
+        security: [],
+        summary: "The state of one top-up",
+        description: "The purchase the POST answered, read with the same key.",
+        tags: ["payment"],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, keyParam],
+        responses: {
+          200: { description: "The purchase.", content: { "application/json": { schema: purchaseSchema } } },
+          401: { description: "No key, or an unknown one." },
+          404: { description: "No such purchase on this key." },
+        },
+      },
+    };
+  }
   paths["/api/router-benchmarks"] = {
     get: {
       operationId: "getRouterBenchmarks",

@@ -265,6 +265,33 @@ try {
     assert.equal(j({}), "quiet");
   });
 
+  // Slots for sellers that register themselves (src/x402-index.js): low and
+  // full page, ok closes, unknown and absent do neither.
+  const SS_TITLE = "Scheduled check needs review: submission-slots";
+  const ssStep = steps.find((s) => String(s.name || "").startsWith("Submission slots check"));
+  await check("submissionSlots: low and full open one issue, ok closes it, unknown and absent do neither", async () => {
+    assert.ok(ssStep, "heartbeat.yml has the submission slots step");
+    assert.doesNotMatch(ssStep.run, /curl[^\n]*\/__operator\//, "the step never reads the operator endpoint");
+    assert.equal(ssStep.env?.OP_TOKEN, undefined, "no operator token in the step");
+    for (const status of ["low", "full"]) {
+      const c = created((await run({ gateway: { submissionSlots: { status } }, script: ssStep.run })).calls);
+      assert.deepEqual(c.map((x) => x.title), [SS_TITLE], status);
+      assert.match(c[0].body, OPEN_BODY_RE);
+      assert.deepEqual(created((await run({ gateway: { submissionSlots: { status } }, open: SS_TITLE, script: ssStep.run })).calls), [], `${status}: an open issue is not filed twice`);
+    }
+    assert.equal(closed((await run({ gateway: { submissionSlots: { status: "ok" } }, open: SS_TITLE, script: ssStep.run })).calls).length, 1, "ok closes it");
+    for (const gw of [{ submissionSlots: { status: "unknown" } }, {}]) {
+      for (const open of [undefined, SS_TITLE]) {
+        const r = await run({ gateway: gw, open, script: ssStep.run });
+        assert.deepEqual([created(r.calls).length, closed(r.calls).length], [0, 0], JSON.stringify(gw));
+      }
+    }
+    const { ALARMS } = await import("../workers/status-probe/src/index.js");
+    const said = ALARMS.find((a) => a.title === SS_TITLE).body({});
+    assert.match(said, /Raise INDEX_MAX_SUBMITTED_SEEDS on Railway, and check the server's memory first/);
+    assert.doesNotMatch(said, /\d/, "fixed text, no figure");
+  });
+
   // containedTurns and brokenListings close on the second consecutive ok
   // read: their words live in memory, so a restart reads ok at once. The
   // first ok read leaves a mark line in the issue body, a bad read removes

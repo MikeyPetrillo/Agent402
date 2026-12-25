@@ -83,6 +83,25 @@ export function batchKindOf(supported, caip2) {
   return null;
 }
 
+/** The commands the channel store sends, each on the shared client of that
+ *  moment: the shared client is replaced when Redis restarts, and a store that
+ *  kept the one it was built with would fail from then on. No client is an
+ *  error, never an empty store. */
+export function currentRedisClient(getClient) {
+  const live = async () => {
+    const c = await getClient();
+    if (!c) throw new Error("the shared store is not reachable");
+    return c;
+  };
+  return {
+    get: async (...args) => (await live()).get(...args),
+    set: async (...args) => (await live()).set(...args),
+    del: async (...args) => (await live()).del(...args),
+    eval: async (...args) => (await live()).eval(...args),
+    async *scanIterator(...args) { yield* (await live()).scanIterator(...args); },
+  };
+}
+
 /** The voucher store and the per-channel admission lock. */
 export async function makeBatchStores(mode, { redisClient = null } = {}) {
   if (mode === "memory") {
@@ -90,8 +109,12 @@ export async function makeBatchStores(mode, { redisClient = null } = {}) {
     return { storage: mem, lockStorage: mem, mode };
   }
   if (mode === "redis") {
-    const client = redisClient || await (await import("./shared-limit.js")).getSharedRedisClient();
-    if (!client) return null;
+    let client = redisClient;
+    if (!client) {
+      const { getSharedRedisClient } = await import("./shared-limit.js");
+      if (!(await getSharedRedisClient())) return null;
+      client = currentRedisClient(getSharedRedisClient);
+    }
     const redisStore = new RedisChannelStorage({ client, keyPrefix: KEY_PREFIX });
     return {
       storage: redisStore,

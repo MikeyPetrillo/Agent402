@@ -54,7 +54,8 @@ import { chargeCancelledForClientGone, markSettleSent, onResponseEnd, CLIENT_GON
 import { tempoPushSender, tempoPushTransfer } from "./tempo-confirm.js";
 import { syncWindowRefusalOf } from "./slow-sync-window.js";
 import { sharedClaimRequired } from "./replay-topology.js";
-import { usdToBaseUnits, usdToTokenDecimalString } from "./base-units.js";
+import { usdToBaseUnits, usdToTokenDecimalString, baseUnitsToDecimalString } from "./base-units.js";
+import { challengeKindOf, challengeKindRefusal } from "./challenge-kind.js";
 import { drainSignal } from "./drain-abort.js";
 import { screenAddresses, screenFunding, sanctionsScreenStatus, maskAddress as maskOne, TEMPO_SCREEN_REFUSED_DETAIL, TEMPO_SCREEN_REFUSED_HINT } from "./sanctions-screen.js";
 import { recordSanctionsEvent, recordSanctionsAggregate } from "./sanctions-events.js";
@@ -713,15 +714,44 @@ export function isSponsoredTempoCredential(authorizationHeader) {
 /** The challenge metadata key mppx reads as the per-issuance nonce. */
 export const TEMPO_CHALLENGE_NONCE_KEY = "_mpp_nonce";
 
-export function mintTempoChallenge({ priceUsd, description, realm, secretKey, timeoutSeconds = 300, sponsored = false }) {
+/**
+ * `amountBaseUnits` (an integer, as a bigint or a digit string) is the amount
+ * in the token's base units, for a caller whose price is a whole number of
+ * cents: it takes the place of `priceUsd`, and no floating-point price is
+ * read. `meta` is a flat string map bound by the challenge HMAC beside the
+ * nonce. `currencies` narrows or reorders the tokens for this one mint (only
+ * tokens TEMPO_CURRENCY names are kept). `credentialHeader` names the request
+ * header the credential comes back in ("Payment-Authorization"), for a
+ * request whose Authorization header carries something else. `pullOnly` asks
+ * for a signed transaction this server broadcasts, never a transfer the
+ * buyer already sent.
+ */
+export function mintTempoChallenge({ priceUsd, amountBaseUnits = null, description, realm, secretKey, timeoutSeconds = 300, sponsored = false, meta = null, currencies = null, credentialHeader = null, pullOnly = false }) {
   if (!tempoEnabled()) return null;
   // No secret, no challenge: an HMAC over an empty key is a challenge anyone
   // can mint, and the inbound gate (checkTempoCredentialBinding) would then
   // have nothing to verify against. Same rollout switch as the evm shim.
   if (!secretKey) return null;
-  const amount = Number(priceUsd);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
   const decimals = envDecimals();
+  let exact = null;
+  if (amountBaseUnits != null) {
+    if (typeof amountBaseUnits !== "bigint" && !(typeof amountBaseUnits === "string" && /^[1-9][0-9]{0,30}$/.test(amountBaseUnits))) return null;
+    exact = BigInt(amountBaseUnits);
+    if (!(exact > 0n)) return null;
+  }
+  const amount = exact == null ? Number(priceUsd) : null;
+  if (exact == null && (!Number.isFinite(amount) || amount <= 0)) return null;
+  const extraMeta = {};
+  if (meta != null) {
+    if (typeof meta !== "object" || Array.isArray(meta)) return null;
+    for (const [k, v] of Object.entries(meta)) {
+      if (k === TEMPO_CHALLENGE_NONCE_KEY || typeof v !== "string") return null;
+      extraMeta[k] = v;
+    }
+  }
+  const offered = envCurrencies();
+  const tokens = Array.isArray(currencies) ? currencies.map((c) => offered.find((o) => o.toLowerCase() === String(c).toLowerCase())).filter(Boolean) : offered;
+  if (!tokens.length) return null;
   // Built through mppx's OWN challenge builder for this method
   // (Challenge.fromMethod -> the tempo/charge request schema), not a
   // hand-assembled `request` object, so the wire shape is byte-for-byte what
@@ -741,20 +771,22 @@ export function mintTempoChallenge({ priceUsd, description, realm, secretKey, ti
   // asks for a fee-sponsored transaction: this server co-signs as fee payer.
   const sponsorGroup = sponsored ? sponsorMethod() : null;
   const group = sponsorGroup || tempoMethod();
-  const challenges = envCurrencies().map((currency, i) => Challenge.fromMethod(group[i] || group[0], {
+  const challenges = tokens.map((currency) => Challenge.fromMethod(group[offered.indexOf(currency)] || group[0], {
     realm,
     expires: new Date(Date.now() + timeoutSeconds * 1000),
+    ...(credentialHeader ? { header: credentialHeader } : {}),
     // A per-issuance nonce, bound by the challenge HMAC, as an mppx server
     // issues one (mppx 0.22+ refuses a push or proof credential for a
     // challenge without it): each offer is its own challenge.
-    meta: { [TEMPO_CHALLENGE_NONCE_KEY]: randomBytes(16).toString("base64url") },
+    meta: { ...extraMeta, [TEMPO_CHALLENGE_NONCE_KEY]: randomBytes(16).toString("base64url") },
     request: {
-      amount: usdToTokenDecimalString(amount, decimals),
+      amount: exact == null ? usdToTokenDecimalString(amount, decimals) : baseUnitsToDecimalString(exact, decimals),
       chainId: TEMPO_MAINNET_CHAIN_ID,
       currency,
       decimals,
       recipient: envRecipient(),
       ...(sponsorGroup ? { feePayer: true } : {}),
+      ...(pullOnly ? { supportedModes: ["pull"] } : {}),
       ...(description ? { description: String(description).slice(0, 200) } : {}),
     },
     secretKey,
@@ -964,6 +996,14 @@ export function checkTempoCredentialBinding(authorizationHeader, { secretKey, re
   if (notOurs) return bad(notOurs);
   const exp = Date.parse(ch.expires);
   const r = ch.request || {};
+  // A challenge minted for something other than a catalog call (a credits
+  // purchase) buys no catalog call, whatever its amount: refused here, before
+  // any relay call, nothing charged (src/challenge-kind.js). A transfer a push
+  // credential names already paid it, so it is a route refusal: confirmed, it
+  // is booked as owed like any other, unless that challenge was claimed where
+  // it belongs (the claim is the challenge id, shared with that route).
+  const kind = challengeKindOf(ch);
+  if (kind) return badRoute(challengeKindRefusal(kind), { challengeKind: kind });
   const item = typeof priceFor === "function" ? priceFor(method, path, req) : null;
   const priceUsd = Number(item?.priceUsd);
   if (!(priceUsd > 0)) return badRoute("route has no price - a tempo credential buys nothing here");
@@ -1505,6 +1545,104 @@ export function verifyTempoOriginalKey(account, opts) {
   return verifyTempoOriginalKeyDefault(account, opts);
 }
 
+/**
+ * WHO SIGNED A PULL CREDENTIAL: the reads that prove its sender, started
+ * together. One implementation for the catalog gate (createTempoGate) and the
+ * credits purchase route (proveTempoPullSender below), so neither can drift
+ * from the other.
+ *
+ * Answers what the gate reads: `senderInfo` (inspectTempoSender), the sender
+ * the signature alone proves (`signedSender`, null while it rests on the
+ * account's own key and that key's read has not answered: `ownKeySigned`),
+ * the two chain reads (`ownKeyRead`, `keychainRead`: a lowercased address,
+ * null, or KEYCHAIN_UNAVAILABLE; each bounded by the access-key timeout), the
+ * one a route that needs a proven sender waits for (`proofRead`), and a
+ * multisig envelope's (account, commitment) pair. Never throws.
+ */
+export function startTempoSenderProof(auth, { isPull = true, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, who = null } = {}) {
+  const senderInfo = isPull ? inspectTempoSender(auth) : null;
+  // A sender proven by the account's OWN key (a primitive envelope, or a
+  // keychain envelope signed by that key) or a key authorization that key
+  // signed proves the account only while Tempo has not retired that key
+  // (T14, TIP-1113): with `verifyOriginalKey` configured, that is one chain
+  // read (cached per account), made beside validation like the keychain read.
+  const ownKeyAccount = isPull && typeof verifyOriginalKey === "function"
+    ? (senderInfo?.verified || (senderInfo?.keychain?.inlineAuthorization ? lcAddress(senderInfo.keychain.account) : null))
+    : null;
+  let ownKeyRead = null;
+  if (ownKeyAccount) {
+    let timer = null;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(KEYCHAIN_UNAVAILABLE), accessKeyTimeoutMs()); timer.unref?.(); });
+    ownKeyRead = Promise.race([Promise.resolve().then(() => verifyOriginalKey(ownKeyAccount, { who })).then((a) => (a === KEYCHAIN_UNAVAILABLE ? a : lcAddress(a)), () => KEYCHAIN_UNAVAILABLE), late]).finally(() => clearTimeout(timer));
+  }
+  // Until that read answers, a sender resting on its own key is not verified.
+  const signedSender = ownKeyRead && senderInfo?.verified ? null : (senderInfo?.verified || null);
+  const ownKeySigned = Boolean(ownKeyRead && senderInfo?.verified);
+  // A multisig pull whose owner approvals verify against the config it
+  // carries: the (account, commitment) pair its settlement would prove.
+  const multisigPair = isPull && senderInfo?.booking?.commitment && lcAddress(senderInfo.booking.account) ? { account: senderInfo.booking.account, commitment: senderInfo.booking.commitment } : null;
+  let keychainRead = null;
+  if (isPull && !signedSender && senderInfo.keychain && typeof verifyKeychainSender === "function") {
+    // Bounded here as well, whatever verifier is configured: no answer in
+    // time, or a check that throws, reads as "the chain could not be read"
+    // (KEYCHAIN_UNAVAILABLE), never as a verdict on the key.
+    let timer = null;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(KEYCHAIN_UNAVAILABLE), accessKeyTimeoutMs()); timer.unref?.(); });
+    keychainRead = Promise.race([Promise.resolve().then(() => verifyKeychainSender(senderInfo.keychain, { who })).then((a) => (a === KEYCHAIN_UNAVAILABLE ? a : lcAddress(a)), () => KEYCHAIN_UNAVAILABLE), late]).finally(() => clearTimeout(timer));
+    // An inline key authorization proves the key only while the account's
+    // own key, which signed it, is not retired: both reads must vouch.
+    if (ownKeyRead) {
+      const both = Promise.all([keychainRead, ownKeyRead]);
+      keychainRead = both.then(([k, o]) => (k === KEYCHAIN_UNAVAILABLE || o === KEYCHAIN_UNAVAILABLE ? KEYCHAIN_UNAVAILABLE : lcAddress(k) && lcAddress(o) ? lcAddress(k) : null));
+    }
+  }
+  // The read a route that spends before settlement waits for: the keychain
+  // read, or the original-key read for a sender resting on its own key.
+  const proofRead = keychainRead || (ownKeySigned ? ownKeyRead : null);
+  return { senderInfo, ownKeyAccount, ownKeyRead, signedSender, ownKeySigned, multisigPair, keychainRead, proofRead };
+}
+
+/**
+ * The PROVEN sender of a pull credential, or why there is none. The strict
+ * reading a route takes when it must know who paid before any money moves
+ * (the catalog gate's verifiedSenderRequired routes, and the credits purchase
+ * route, which stores this address as the only place a repayment may go):
+ *   { status: "proven", address, addresses }  the account, and every
+ *       payer-side address the credential yields (the account, a keychain
+ *       envelope's account and access key, the did:pkh source, the
+ *       transaction's sender and its recovered signer), lowercased;
+ *   { status: "unavailable" }  a chain read could not be made (send again);
+ *   { status: "retired" }      the account's original key is retired on Tempo;
+ *   { status: "unproven", reason }  anything else: an envelope that proves
+ *       nothing (a multisig one above all), a key the chain did not vouch for.
+ * Never the credential's own `source`. Never throws.
+ */
+export async function proveTempoPullSender(auth, opts = {}) {
+  let proof;
+  try { proof = startTempoSenderProof(auth, { ...opts, isPull: true }); } catch { return { status: "unproven", reason: "the transaction does not decode" }; }
+  const { senderInfo, ownKeyRead, ownKeySigned, keychainRead, proofRead } = proof;
+  let address = proof.signedSender;
+  try {
+    if (!address) {
+      if (ownKeySigned) {
+        const own = await ownKeyRead;
+        if (own === KEYCHAIN_UNAVAILABLE) return { status: "unavailable" };
+        if (own === null) return { status: "retired" };
+        address = lcAddress(own);
+      } else if (senderInfo?.keychain && keychainRead) {
+        const proven = await proofRead;
+        if (proven === KEYCHAIN_UNAVAILABLE) return { status: "unavailable" };
+        address = lcAddress(proven);
+      }
+    }
+  } catch { return { status: "unavailable" }; }
+  if (!address) return { status: "unproven", reason: senderInfo?.reason || "no sender this server can prove" };
+  // tempoPayerAddresses adds what the envelope names beside it: the did:pkh
+  // source, the transaction's sender, the keychain account and a primitive signer.
+  const addresses = [...new Set([address, lcAddress(senderInfo?.keychain?.account), lcAddress(senderInfo?.keychain?.accessKey), ...tempoPayerAddresses(auth)].filter(Boolean))];
+  return { status: "proven", address, addresses, envelope: senderInfo?.envelope || null };
+}
+
 /** The key a keychain read's place is counted under (createKeychainSenderVerifier):
  *  the request's client address, an IPv6 one folded to its /64 as every
  *  per-address bound folds it; a request whose address is the CDN edge's
@@ -1522,6 +1660,7 @@ export function bindingRefusal(reason) {
   const r = String(reason || "");
   const fresh = "Request the resource again for a fresh challenge from this server and pay that one.";
   if (/does not deserialize/.test(r)) return { cls: "malformed", kind: "malformed-credential", detail: "Credential is malformed: the Authorization: Payment value does not decode.", hint: undefined };
+  if (/was issued for/.test(r)) return { cls: "wrong-route", kind: "invalid-challenge", detail: `Challenge is invalid: ${r}.`, hint: `A challenge pays only the route that issued it. ${fresh}` };
   if (/HMAC/.test(r)) return { cls: "not-minted-here", kind: "invalid-challenge", detail: `Challenge is invalid: ${r}.`, hint: `The challenge id is not one this server issued (a challenge copied from another server, or edited). ${fresh}` };
   if (/realm/.test(r)) return { cls: "wrong-realm", kind: "invalid-challenge", detail: `Challenge is invalid: ${r}.`, hint: fresh };
   if (/expires in about/.test(r)) return { cls: "expiring", kind: "payment-expired", detail: `Challenge is invalid: ${r}.`, hint: `A challenge must outlive the run it pays for. ${fresh}` };
@@ -2411,47 +2550,13 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
     // confirmed the key is that account's, so a key that is not cannot hold
     // another account's calls back. Never an unverified sender.
     const isPull = binding.payloadType === "transaction";
-    const senderInfo = isPull ? inspectTempoSender(auth) : null;
-    // A sender proven by the account's OWN key (a primitive envelope, or a
-    // keychain envelope signed by that key) or a key authorization that key
-    // signed proves the account only while Tempo has not retired that key
-    // (T14, TIP-1113): with `verifyOriginalKey` configured, that is one chain
-    // read (cached per account), made beside validation like the keychain read.
-    const ownKeyAccount = isPull && typeof verifyOriginalKey === "function"
-      ? (senderInfo?.verified || (senderInfo?.keychain?.inlineAuthorization ? lcAddress(senderInfo.keychain.account) : null))
-      : null;
-    let ownKeyRead = null;
-    if (ownKeyAccount) {
-      let timer = null;
-      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(KEYCHAIN_UNAVAILABLE), accessKeyTimeoutMs()); timer.unref?.(); });
-      ownKeyRead = Promise.race([Promise.resolve().then(() => verifyOriginalKey(ownKeyAccount, { who: keychainCallerOf(req) })).then((a) => (a === KEYCHAIN_UNAVAILABLE ? a : lcAddress(a)), () => KEYCHAIN_UNAVAILABLE), late]).finally(() => clearTimeout(timer));
-    }
-    // Until that read answers, a sender resting on its own key is not verified.
-    let signedSender = ownKeyRead && senderInfo?.verified ? null : (senderInfo?.verified || null);
-    const ownKeySigned = Boolean(ownKeyRead && senderInfo?.verified);
-    // A multisig pull whose owner approvals verify against the config it
-    // carries: the (account, commitment) pair its settlement would prove.
-    const multisigPair = isPull && senderInfo?.booking?.commitment && lcAddress(senderInfo.booking.account) ? { account: senderInfo.booking.account, commitment: senderInfo.booking.commitment } : null;
+    // The reads themselves are startTempoSenderProof's (shared with the
+    // credits purchase route, which refuses anything it does not prove).
+    const proof = startTempoSenderProof(auth, { isPull, verifyKeychainSender, verifyOriginalKey, who: keychainCallerOf(req) });
+    const { senderInfo, ownKeyRead, ownKeySigned, multisigPair, keychainRead, proofRead } = proof;
+    let signedSender = proof.signedSender;
     let keychainSender = null;
-    let keychainRead = null;
-    if (isPull && !signedSender && senderInfo.keychain && typeof verifyKeychainSender === "function") {
-      // Bounded here as well, whatever verifier is configured: no answer in
-      // time, or a check that throws, reads as "the chain could not be read"
-      // (KEYCHAIN_UNAVAILABLE), never as a verdict on the key.
-      let timer = null;
-      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(KEYCHAIN_UNAVAILABLE), accessKeyTimeoutMs()); timer.unref?.(); });
-      keychainRead = Promise.race([Promise.resolve().then(() => verifyKeychainSender(senderInfo.keychain, { who: keychainCallerOf(req) })).then((a) => (a === KEYCHAIN_UNAVAILABLE ? a : lcAddress(a)), () => KEYCHAIN_UNAVAILABLE), late]).finally(() => clearTimeout(timer));
-      // An inline key authorization proves the key only while the account's
-      // own key, which signed it, is not retired: both reads must vouch.
-      if (ownKeyRead) {
-        const both = Promise.all([keychainRead, ownKeyRead]);
-        keychainRead = both.then(([k, o]) => (k === KEYCHAIN_UNAVAILABLE || o === KEYCHAIN_UNAVAILABLE ? KEYCHAIN_UNAVAILABLE : lcAddress(k) && lcAddress(o) ? lcAddress(k) : null));
-      }
-      keychainRead.then((a) => { if (lcAddress(a)) keychainSender = a; });
-    }
-    // The read a route that spends before settlement waits for: the keychain
-    // read, or the original-key read for a sender resting on its own key.
-    const proofRead = keychainRead || (ownKeySigned ? ownKeyRead : null);
+    if (keychainRead) keychainRead.then((a) => { if (lcAddress(a)) keychainSender = a; });
     const SENDER_REFUSED = Symbol("sender-refused");
     let t0 = Date.now();
     // The read could not be made (an RPC failure, its timeout, no read slot in

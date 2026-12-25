@@ -6,6 +6,7 @@
 // (with it set, the store would be the database row, read asynchronously).
 import "./lib/file-mode.js";
 import { rmSync } from "node:fs";
+import { chargesAsTold } from "./lib/stripe-charges.js";
 import { join } from "node:path";
 const { createStripeSubscriptions, MONITOR_PRODUCTS } = await import("../src/stripe-subscriptions.js");
 
@@ -33,6 +34,8 @@ const stripe = {
   subscriptions: { retrieve: async (id) => ({ id, status: stripe._subStatus?.[id] || "active" }) },
   // Stripe's preview of the next invoice: the renewal amount after a promotion.
   invoices: { createPreview: async ({ subscription }) => { stripe._previews = (stripe._previews || 0) + 1; if (subscription === "sub_promo2") throw new Error("preview down"); return { total_excluding_tax: 500, total: 530 }; } },
+  // Payments that paid no invoice of ours, as Stripe answers for a credit pack.
+  invoicePayments: { list: async () => ({ object: "list", data: [], has_more: false }) },
   webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } },
 };
 
@@ -202,7 +205,7 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
   const closed = [];
   const refundEvents = [];
   let refundHookThrows = false;
-  const dsubs = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: STORE, onInvoicePaid: () => {}, onChargeReversed: (pi, type, reversal) => reversed.push({ pi, type, reversal }), onDisputeClosed: (pi, o) => closed.push({ pi, ...o }),
+  const dsubs = createStripeSubscriptions({ stripe: chargesAsTold(stripe), baseUrl: "https://agent402.tools", storePath: STORE, onInvoicePaid: () => {}, onChargeReversed: (pi, type, reversal) => reversed.push({ pi, type, reversal }), onDisputeClosed: (pi, o) => closed.push({ pi, ...o }),
     onRefundUpdated: (r) => { if (refundHookThrows) throw new Error("store down"); refundEvents.push(r); } });
   await dsubs.handleWebhook(Buffer.from(JSON.stringify({ id: "evt_d0", type: "customer.subscription.updated", data: { object: { id: "sub_1", customer: "cus_1", status: "active", metadata: { product: "domain-monitor", target: "example.com" }, items: { data: [{ current_period_end: 1893456000 }] } } } })), "goodsig");
   await dsubs.handleWebhook(Buffer.from(JSON.stringify({ id: "evt_d1", type: "invoice.paid", data: { object: { id: "in_9", subscription: "sub_1", customer: "cus_1", amount_paid: 900, payments: { data: [{ payment: { payment_intent: "pi_in9" } }] } } } })), "goodsig");
@@ -331,6 +334,130 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
   await send("evt_p5", "charge.dispute.created", { id: "dp_m2", charge: "ch_m1" });
   ok(lb.get("sub_old")?.disputed === true, "a dispute naming only the earlier charge holds it too");
   try { rmSync(P); } catch { /* ignore */ }
+}
+
+// Events as the pinned version sends them: a paid invoice names no payment, a
+// dispute and a refund name no invoice. The webhook reads which invoice the
+// payment paid (GET /v1/invoice_payments), so the monitor and its sale are found.
+{
+  const { stripeInvoices } = await import("./lib/stripe-invoices.js");
+  const P2 = join("/tmp", `test-subs-invpay-${process.pid}.json`);
+  const world = (file) => {
+    const w = { reads: [], hooks: [], fault: null };
+    const paid = stripeInvoices({ in_a1: { amount_paid: 500, payment_intent: "pi_a1" }, in_a2: { amount_paid: 500, payments: [{ pi: "pi_a2_never", cents: 500, status: "canceled" }, { pi: "pi_a2", cents: 500 }] }, in_b1: { amount_paid: 500, payment_intent: "pi_b1" } }, { reads: w.reads });
+    const list = paid.invoicePayments.list;
+    paid.invoicePayments.list = async (q) => { if (w.fault) { w.reads.push({ list: q }); throw w.fault; } return list(q); };
+    w.subs = createStripeSubscriptions({ stripe: chargesAsTold({ ...stripe, ...paid }), baseUrl: "https://agent402.tools", storePath: file, onChargeReversed: async (pi, type, r) => { w.hooks.push([type, pi, r.invoiceIds]); }, onDisputeClosed: async (pi, o) => { w.hooks.push(["closed", pi, o.invoiceIds]); } });
+    w.send = (id, type, object) => w.subs.handleWebhook(Buffer.from(JSON.stringify({ id, object: "event", type, data: { object } })), "goodsig").then(() => 200, (e) => e.statusCode);
+    w.paid = async (tag) => {
+      for (const s of ["a", "b"]) await w.send(`evt_ip_${tag}_s${s}`, "customer.subscription.created", { id: `sub_${s}`, object: "subscription", customer: `cus_${s}`, status: "active", metadata: { product: "domain-monitor", target: `${s}.example` }, items: { data: [{ current_period_end: 1893456000 }] } });
+      for (const id of ["in_a1", "in_a2", "in_b1"]) await w.send(`evt_ip_${tag}_${id}`, "invoice.paid", { id, object: "invoice", customer: "cus_x", amount_paid: 500, status: "paid", billing_reason: "subscription_cycle", parent: { type: "subscription_details", subscription_details: { subscription: `sub_${id[3]}`, metadata: {} } } });
+    };
+    w.held = (s) => w.subs.get(`sub_${s}`)?.disputed === true && !w.subs.listActive("domain").some((r) => r.subId === `sub_${s}`) && w.subs.listDisputed().some((r) => r.subId === `sub_${s}`);
+    return w;
+  };
+  const dispute = (id, pi, more = {}) => ({ id, object: "dispute", amount: 500, charge: "ch_x", payment_intent: pi, status: "needs_response", ...more });
+  const w = world(P2); await w.paid("1");
+  ok(!w.subs.get("sub_a").lastPaymentIntent && w.reads.length === 0, "control: a paid invoice's event names no payment, and none is read for it");
+  ok(await w.send("evt_ip_d1", "charge.dispute.created", dispute("dp_a", "pi_a2")) === 200 && w.held("a") && !w.held("b"), "a dispute on a monitor's payment holds that monitor, and only that one");
+  ok(JSON.stringify(w.hooks.at(-1)) === JSON.stringify(["charge.dispute.created", "pi_a2", ["in_a2"]]), "the sale ledger's hook is told which invoice it paid");
+  ok(w.reads.length === 1 && w.reads[0].list.payment.type === "payment_intent" && w.reads[0].list.payment.payment_intent === "pi_a2", "one read, by the payment");
+  ok(w.subs.listDisputed()[0]?.lastPaymentIntent === "pi_a2", "the operator's list names the payment");
+  ok(await w.send("evt_ip_d2", "charge.dispute.closed", dispute("dp_a", "pi_a2", { status: "won" })) === 200 && w.subs.get("sub_a").disputed === false && w.subs.listActive("domain").length === 2 && w.reads.length === 1 && w.hooks.at(-1)[2][0] === "in_a2", "won: the monitor runs again, without another read");
+  ok(await w.send("evt_ip_d3", "charge.dispute.created", dispute("dp_a1", "pi_a1")) === 200 && w.held("a"), "a dispute on an earlier month's payment finds the monitor too");
+  await w.send("evt_ip_r1", "charge.refunded", { id: "ch_b", object: "charge", payment_intent: "pi_b1", amount: 500, amount_refunded: 500, refunded: true });
+  ok(JSON.stringify(w.hooks.at(-1)) === JSON.stringify(["charge.refunded", "pi_b1", ["in_b1"]]), "a refund names its invoice to the sale ledger");
+  await w.send("evt_ip_r2", "charge.refunded", { id: "ch_p", object: "charge", payment_intent: "pi_pack9", amount: 2000, amount_refunded: 500, refunded: false });
+  ok(JSON.stringify(w.hooks.at(-1)) === JSON.stringify(["charge.refunded", "pi_pack9", []]), "a credit pack's refund names none");
+
+  // Stripe cannot be read: the hooks run, and the event is asked for again.
+  const v = world(`${P2}.v`); await v.paid("2"); v.fault = Object.assign(new Error("unavailable"), { statusCode: 503 });
+  const quiet = console.error; console.error = () => {};
+  ok(await v.send("evt_ip_v1", "charge.dispute.created", dispute("dp_v", "pi_b1")) === 503 && v.hooks.length === 1 && !v.held("b"), "the read failed: the credits hook still ran, and the event is not acknowledged");
+  v.fault = null;
+  ok(await v.send("evt_ip_v1", "charge.dispute.created", dispute("dp_v", "pi_b1")) === 200 && v.held("b"), "sent again, it holds the monitor");
+  v.fault = Object.assign(new Error("no permission"), { statusCode: 403 });
+  ok(await v.send("evt_ip_v2", "charge.dispute.created", dispute("dp_v2", "pi_a1")) === 200 && v.hooks.length === 3 && !v.held("a"), "a read our key may not make is acknowledged: the hooks are never kept from an event by it");
+  const kept = await v.subs.listUnread();
+  ok(kept.length === 1 && kept[0].id === "dp_v2" && kept[0].payment === "pi_a1" && kept[0].why === "stripe_403" && kept[0].tries === 1, "and it is kept as not known, never taken as a payment for no monitor");
+  await v.subs.rereadUnread(); ok((await v.subs.listUnread())[0]?.tries === 2 && !v.held("a"), "read again, still refused: it stays on the list");
+  v.fault = null; await v.subs.rereadUnread(); await v.subs.rereadUnread();
+  ok(v.held("a") && (await v.subs.listUnread()).length === 0, "once the read goes through, the monitor is held and the list is empty");
+  // The start and the close of a dispute, both told while the read is refused.
+  for (const [status, held] of [["lost", true], ["won", false]]) {
+    const u = world(`${P2}.u${status}`); await u.paid(`u${status}`); u.fault = Object.assign(new Error("no permission"), { statusCode: 403 });
+    await u.send(`evt_ip_u1${status}`, "charge.dispute.created", dispute("dp_u", "pi_a2")); await u.send(`evt_ip_u2${status}`, "charge.dispute.closed", dispute("dp_u", "pi_a2", { status }));
+    const n = (await u.subs.listUnread()).length; u.fault = null; await u.subs.rereadUnread();
+    ok(n === 1 && u.held("a") === held && u.subs.get("sub_a").disputeOutcome === status && (await u.subs.listUnread()).length === 0, `both events of a dispute that was ${status} are applied in order once it can be read`);
+    // Another payment's answer, a dropped line, an empty shape: none reads as "no monitor".
+    u.fault = Object.assign(new Error("socket hang up"), { type: "StripeConnectionError" });
+    ok(await u.send(`evt_ip_u3${status}`, "charge.dispute.created", dispute("dp_u3", "pi_b1")) === 503 && (await u.subs.listUnread())[0]?.payment === "pi_b1", "a lost connection: sent again by Stripe, and on the list meanwhile");
+    u.fault = null; ok(await u.send(`evt_ip_u3${status}`, "charge.dispute.created", dispute("dp_u3", "pi_b1")) === 200 && u.held("b") && (await u.subs.listUnread()).length === 0, "delivered again, it is matched and leaves the list");
+    for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(`${P2}.u${status}${x}`); } catch { /* ignore */ }
+  }
+  // A dispute's close whose invoice cannot be read is asked for again, and one kept before its start came is applied after it.
+  {
+    const u = world(`${P2}.uc`); await u.paid("uc");
+    await u.send("evt_ip_c1", "charge.dispute.created", dispute("dp_c1", "pi_a1")); const was = u.held("a");
+    u.fault = Object.assign(new Error("unavailable"), { statusCode: 503 });
+    const code = await u.send("evt_ip_c2", "charge.dispute.closed", dispute("dp_c2", "pi_b1", { status: "won" })); u.fault = null;
+    const again = await u.send("evt_ip_c2", "charge.dispute.closed", dispute("dp_c2", "pi_b1", { status: "won" }));
+    ok(was && code === 503 && again === 200 && (await u.subs.listUnread()).length === 0, `a close whose invoice is not read is not acknowledged, and is once it is (${code}, ${again})`);
+    u.fault = Object.assign(new Error("no permission"), { statusCode: 403 });
+    await u.send("evt_ip_c3", "charge.dispute.closed", dispute("dp_c3", "pi_a2", { status: "won" })); u.fault = null;
+    await u.send("evt_ip_c4", "charge.dispute.closed", dispute("dp_c1", "pi_a1", { status: "won" })); const free = !u.held("a");
+    await u.send("evt_ip_c5", "charge.dispute.created", dispute("dp_c3", "pi_a2"));
+    ok(free && !u.held("a") && u.subs.get("sub_a").disputeOutcome === "won" && (await u.subs.listUnread()).length === 0, "a dispute won before its start arrived holds nothing when the start comes");
+    for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(`${P2}.uc${x}`); } catch { /* ignore */ }
+  }
+  // A refund's event is applied as its charge stands now, on every delivery and every reading of a kept one.
+  {
+    const r = world(`${P2}.r`); await r.paid("r"); const seen = [], charge = { v: null }, refused = () => Object.assign(new Error("no permission"), { statusCode: 403 });
+    const subs = createStripeSubscriptions({ stripe: { ...stripe, invoicePayments: { list: async () => { if (r.fault) throw r.fault; return { data: [{ id: "inpay_b", object: "invoice_payment", invoice: "in_b1", status: "paid", amount_paid: 500, payment: { type: "payment_intent", payment_intent: "pi_b1" } }], has_more: false }; } }, charges: { retrieve: async (id) => { if (charge.v instanceof Error) throw charge.v; return { id, object: "charge", ...charge.v }; } }, refunds: { list: async () => ({ data: [], has_more: false }) } }, baseUrl: "https://agent402.tools", storePath: `${P2}.r2`, onChargeReversed: async (pi, type, x) => { seen.push([x.amountRefundedCents, x.fullyRefunded, x.invoiceIds.join()].join("|")); } });
+    const old = (n) => ({ id: `ch_${n}`, object: "charge", payment_intent: "pi_b1", amount: 500, amount_refunded: 500, refunded: true });
+    const send = (id, o) => subs.handleWebhook(Buffer.from(JSON.stringify({ id, object: "event", type: "charge.refunded", data: { object: o } })), "goodsig").then(() => 200, (e) => e.statusCode);
+    const keep = async (n) => { r.fault = refused(); charge.v = old(n); const c = await send(`evt_r_${n}`, old(n)); seen.length = 0; r.fault = null; return c === 200 && (await subs.listUnread()).length === 1; };
+    for (const [n, now, want] of [["whole", { amount: 500, amount_refunded: 500, refunded: true }, "500|true|in_b1"], ["part", { amount: 500, amount_refunded: 200, refunded: false }, "200|false|in_b1"], ["none", { amount: 500, amount_refunded: 0, refunded: false }, ""]]) {
+      const k = await keep(n); charge.v = now; await subs.rereadUnread();
+      ok(k && seen.join() === want && (await subs.listUnread()).length === 0, `a kept refund is applied as its charge stands now, and leaves the list (${n}: ${seen.join() || "nothing applied"})`);
+    }
+    for (const [n, bad] of [["refused", refused()], ["down", Object.assign(new Error("unavailable"), { statusCode: 503 })], ["shape", { amount: 500 }], ["another", { id: "ch_other", amount: 500, amount_refunded: 0 }]]) {
+      const k = await keep(n); charge.v = bad; await subs.rereadUnread();
+      const row = (await subs.listUnread())[0];
+      ok(k && seen.length === 0 && row?.id === `ch_${n}` && row.tries === 2, `with its charge unread nothing is applied and it stays kept (${n}: ${row?.why})`);
+      ok(await send(`evt_r_${n}2`, old(n)) === 503 && seen.length === 0 && (await subs.listUnread()).length === 1, `...and the same when the event is sent again (${n})`);
+      charge.v = { amount: 500, amount_refunded: 0, refunded: false };
+      ok(await send(`evt_r_${n}3`, old(n)) === 200 && seen.length === 0 && (await subs.listUnread()).length === 0, `...until the charge is read: a refund that failed since applies nothing (${n})`);
+    }
+    seen.length = 0; charge.v = refused();
+    ok(await send("evt_r_first", old("first")) === 503 && seen.length === 0 && (await subs.listUnread())[0]?.id === "ch_first", "a first delivery whose charge is not read applies nothing, is kept, and is asked for again");
+    charge.v = { amount: 500, amount_refunded: 200, refunded: false };
+    ok(await send("evt_r_first", old("first")) === 200 && seen.join() === "200|false|in_b1" && (await subs.listUnread()).length === 0, "...and sent again it applies what the charge shows, not what the event says");
+    // One whose charge is never read is told to the operator once, after a day; it stays kept, and holds up no other.
+    {
+      const { readFileSync, writeFileSync } = await import("node:fs");
+      const { unreadReversalMail, sendUnreadReversalNotice } = await import("../src/unread-reversal-notice.js");
+      const file = `${P2}.r3`, asked = [], told = []; let answer = false;
+      const s3 = createStripeSubscriptions({ stripe: { ...stripe, invoicePayments: { list: async () => ({ data: [], has_more: false }) }, refunds: { list: async () => ({ data: [], has_more: false }) }, charges: { retrieve: async (id) => { asked.push(id); if (id === "ch_never" || !world.mended) throw refused(); return { ...old("later"), id }; } } }, baseUrl: "https://agent402.tools", storePath: file, onChargeReversed: async (pi, t, x) => { seen.push(x.amountRefundedCents); }, onUnreadLong: async (rows) => { told.push(rows); return answer; } });
+      const say = (n) => s3.handleWebhook(Buffer.from(JSON.stringify({ id: `evt_long_${n}`, object: "event", type: "charge.refunded", data: { object: old(n) } })), "goodsig").catch(() => {});
+      const age = (h) => { const b = JSON.parse(readFileSync(`${file}.unread.json`, "utf8")); for (const x of Object.values(b)) x.since = new Date(Date.now() - h * 3_600_000).toISOString(); writeFileSync(`${file}.unread.json`, JSON.stringify(b)); };
+      seen.length = 0;
+      await say("never"); await s3.rereadUnread(); age(23); await s3.rereadUnread(); const early = told.length;
+      age(25); await s3.rereadUnread(); const first = told.length; answer = true; await s3.rereadUnread(); const second = told.length;
+      for (let i = 0; i < 5; i++) await s3.rereadUnread();
+      ok(early === 0 && first === 1 && second === 2 && told.length === 2, `a kept refund is told after a day, again only because the first mail was not sent, then never (${early}, ${first}, ${second}, ${told.length})`);
+      ok((await s3.listUnread()).length === 1 && seen.length === 0, "it stays kept, and its old total is never applied");
+      await say("later"); world.mended = true; asked.length = 0; await s3.rereadUnread();
+      ok(asked.join() === "ch_later,ch_never" && seen.join() === "500" && (await s3.listUnread()).map((x) => x.id).join() === "ch_never", `the least tried is read first, and is finished while the other stays (${asked})`);
+      const mail = unreadReversalMail(told[1]), sent = [];
+      ok(/could not be finished for over a day/.test(mail.text) && /stripe_403/.test(mail.text) && !/ch_never|pi_b1|\$|500/.test(mail.text + mail.subject + mail.html), "the mail says why, and names no payment and no amount");
+      ok(await sendUnreadReversalNotice(told[1], { enabled: () => false }) === null && await sendUnreadReversalNotice(told[1], { enabled: () => true, send: async (m) => { sent.push(m); return true; } }) === true && sent.length === 1, "a server that is not ours mails nothing");
+      delete world.mended;
+    }
+    for (const x of ["", ".webhooks.json", ".unread.json"]) for (const f of [`${P2}.r`, `${P2}.r2`, `${P2}.r3`]) try { rmSync(f + x); } catch { /* ignore */ }
+  }
+  console.error = quiet;
+  for (const f of [P2, `${P2}.v`]) for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(f + x); } catch { /* ignore */ }
 }
 
 // Signed receipts per paid period: the first invoice and each renewal, signed

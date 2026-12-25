@@ -203,7 +203,8 @@ function submitBlock(baseUrl, host) {
 
 /**
  * The `seller` block for a lookup-shaped query that names a held seller.
- * `slot` is sellerLookupSlot's answer (null = no seller holds the key).
+ * `slot` is sellerLookupSlot's answer (null = no seller holds the key), with
+ * `currentHomes` (an old host among them -> the listed origin it folds into).
  * Returns null when no seller holds the key: a name, host or address that is
  * not a seller (a word, a site, a token contract, a mint) is left to the tool
  * answer and the miss rule.
@@ -214,7 +215,8 @@ export function sellerBlock({ shape, slot, baseUrl = "" }) {
   const matches = origins.map((origin) => {
     const host = hostOf(origin);
     const key = pathOf(origin) ? origin : host;
-    return { host, origin, listed: true, verdict: `${baseUrl}${SELLER_VERDICT_PATH}?seller=${encodeURIComponent(key)}` };
+    const home = slot.currentHomes?.get(origin);
+    return { host, origin, listed: true, ...(home ? { currentHome: home } : {}), verdict: `${baseUrl}${SELLER_VERDICT_PATH}?seller=${encodeURIComponent(key)}` };
   });
   const submitHost = shape.kind === "host" ? shape.key : (matches[0]?.host || "");
   return {
@@ -226,7 +228,7 @@ export function sellerBlock({ shape, slot, baseUrl = "" }) {
     matches,
     ...partialFields(slot.count, matches.length),
     submit: submitBlock(baseUrl, submitHost),
-    note: `this query names ${slot.count === 1 ? "a seller" : "sellers"} in the x402 seller index (by ${shape.kind === "address" ? "a payTo address its routes advertise" : shape.kind === "host" ? "its host" : "its name or host"}); its listing and router verdict are at verdict. This search ranks tools, so the seller's own routes are not in results`,
+    note: `this query names ${slot.count === 1 ? "a seller" : "sellers"} in the x402 seller index (by ${shape.kind === "address" ? "a payTo address its routes advertise" : shape.kind === "host" ? "its host" : "its name or host"}); its listing and router verdict are at verdict${matches.some((m) => m.currentHome) ? ". currentHome is the listed seller the index folds a match into" : ""}. This search ranks tools, so the seller's own routes are not in results`,
   };
 }
 

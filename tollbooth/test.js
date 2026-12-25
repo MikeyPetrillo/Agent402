@@ -114,6 +114,59 @@ try {
   upstream.close();
 }
 
+// ---- Reverse-proxy: an upstream whose answer ends early ----
+{
+  // /cut sends part of its answer, /none only its headers, then the connection closes.
+  const origin = http.createServer((q, s) => {
+    s.writeHead(200, { "content-type": "text/plain", "cache-control": "public, max-age=600", "content-length": "1000" });
+    if (q.url === "/ok") return s.end("x".repeat(1000));
+    if (q.url === "/slow") { q.socket.once("close", () => { originClosed = true; }); s.write("part"); return; }
+    if (q.url === "/none") s.flushHeaders(); else s.write("part");
+    setTimeout(() => s.destroy(), 30);
+  });
+  let originClosed = false, held = null;
+  await new Promise((r) => origin.listen(0, "127.0.0.1", r));
+  const a = express();
+  // A payment layer in front: it holds the answer until the handler ends it, then settles only below 400.
+  a.use("/held", (req, res, next) => {
+    const write = res.write, end = res.end, parts = [];
+    res.write = (c) => { parts.push(c); return true; };
+    res.end = (c) => { if (c) parts.push(c); held = res.statusCode; res.write = write; res.end = end; for (const p of parts) res.write(p); return res.end(); };
+    next();
+  });
+  a.use((req, _res, next) => { req.originalUrl = req.url = req.originalUrl.replace("/held", ""); next(); });
+  a.use(createProxy(`http://127.0.0.1:${origin.address().port}`));
+  const srv = a.listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const get = async (path) => {
+    const r = await fetch(`http://127.0.0.1:${srv.address().port}${path}`, { signal: AbortSignal.timeout(5000) });
+    return { status: r.status, cache: r.headers.get("cache-control"), text: await r.text().catch((e) => e) };
+  };
+  const uncaught = [];
+  const onUncaught = (e) => uncaught.push(e.message);
+  process.on("uncaughtException", onUncaught);
+  try {
+    const cut = await get("/cut");
+    if (cut.status !== 200 || !(cut.text instanceof Error) || cut.text.name === "TimeoutError") fail(`an answer cut after part was sent closes the connection (${cut.status} ${cut.text})`);
+    const none = await get("/none");
+    if (none.status !== 502 || none.cache !== null || !/^tollbooth proxy failed/.test(JSON.parse(none.text).error)) fail(`an answer cut before any of it was sent is a 502 without the upstream's headers (${none.status} ${none.cache} ${none.text})`);
+    const paid = await get("/held/cut");
+    if (paid.status !== 502 || held !== 502 || paid.cache !== null) fail(`an answer a payment layer holds ends as a 502, so nothing settles (${paid.status} ${held})`);
+    const whole = await get("/ok");
+    if (whole.status !== 200 || whole.text.length !== 1000 || whole.cache !== "public, max-age=600") fail(`control: a whole answer passes as it is (${whole.status} ${whole.text.length})`);
+    const paidWhole = await get("/held/ok");
+    if (paidWhole.status !== 200 || held !== 200 || paidWhole.text.length !== 1000) fail(`control: a held whole answer passes and settles (${paidWhole.status} ${held})`);
+    // A client that leaves ends the read of the upstream.
+    const gone = new AbortController();
+    const r = await fetch(`http://127.0.0.1:${srv.address().port}/slow`, { signal: gone.signal });
+    await r.body.getReader().read(); gone.abort();
+    for (let i = 0; i < 100 && !originClosed; i++) await new Promise((x) => setTimeout(x, 20));
+    if (!originClosed) fail("a client that leaves ends the read of the upstream");
+    if (uncaught.length) fail(`no error is left uncaught (${uncaught})`);
+  } finally { process.off("uncaughtException", onUncaught); srv.closeAllConnections(); srv.close(); origin.closeAllConnections(); origin.close(); }
+  console.log("8. an upstream answer that ends early: 502 or a closed connection, never a hang or a crash ✓");
+}
+
 // ---- Middleware mode strips the same forgeable headers before next() ----
 {
   const FORGED = {
@@ -171,7 +224,7 @@ try {
   // Control: trust set for another address only: the loopback peer is not trusted, so they go.
   const other = await call(echoApp("10.0.0.1"), { ...humanUA, ...FORGED });
   if (Object.keys(FORGED).some((h) => other.headers[h] !== undefined)) fail("a peer the trust setting does not name is not trusted");
-  console.log("8. middleware strips forged trust headers before next(); a trusted proxy keeps its forwarding headers ✓");
+  console.log("9. middleware strips forged trust headers before next(); a trusted proxy keeps its forwarding headers ✓");
 }
 
 console.log("\nagent402-tollbooth: all assertions passed ✓");

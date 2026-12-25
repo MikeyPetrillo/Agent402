@@ -9,6 +9,11 @@
 // for a checkout bound to a browser's reveal nonce is shown once, to two
 // concurrent reads with that nonce from two containers, and never without it.
 // A starter balance's row is written once with no payment and books no sale.
+// A refund of a payment made in stablecoins waits for approval on the rows: the
+// part's mark, the outcome "approval", a failed send's "failed@<ms>" that never
+// lands over a refunded row, a top-up's region mark (a refused top-up's
+// too), a refund Stripe answers without making it, the lookup the refusal
+// route makes without live, and a held payment's claim.
 // Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purchase checks (see the file)
@@ -27,6 +32,12 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const DIR = mkdtempSync(join(tmpdir(), "credits-pg-"));
 const quiet = () => {};
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// With LEDGER_JOURNAL_REDIS on (this suite's CI step), the ledger journal
+// unrefs the shared Redis client at its first command (src/ledger-journal-redis.js
+// letExit), and the pool's idle database connections never hold a process. A
+// claim that then waits on that client alone (the buyer lock) would end the
+// suite mid-await, so this timer holds the process until the suite is done.
+const keepAlive = setInterval(() => {}, 1000);
 const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await wait(25); } return fn(); };
 
 // The directory a previous build left on the volume: one key with $1.00 and
@@ -725,10 +736,157 @@ try {
     const st = await S2.status();
     ok(st.starterKeys === 1 && st.starterOutstandingUsd === 0.24, `the operator status counts it apart (${st.starterKeys}, ${st.starterOutstandingUsd})`);
   }
+  // ---- (11) a payment made in stablecoins, on the rows (src/credits.js chargeIsStablecoin) ----
+  // Its refund waits for the operator's approval. The holder's request marks
+  // the part on the key's row and a refused purchase is recorded with the
+  // outcome "approval" in the sessions row; another instance reads both and
+  // sends them only when approved. A send that fails is written
+  // "failed@<ms>" through the same regexp_replace, and never over a row
+  // another instance recorded as refunded (the statement's own condition).
+  // A top-up billed where the method is withheld leaves its mark on the row,
+  // read by the account lookup another instance makes.
+  {
+    const keep = Object.fromEntries(["SANCTIONS_SCREEN_FILE", "SANCTIONS_PAYOUT_FILE", "CREDITS_SALES", "CREDITS_CRYPTO"].map((k) => [k, process.env[k]]));
+    Object.assign(process.env, { SANCTIONS_SCREEN_FILE: join(DIR, "sdn-screen.json"), SANCTIONS_PAYOUT_FILE: join(DIR, "sdn-payout.json"), CREDITS_SALES: "on", CREDITS_CRYPTO: "on" });
+    const S = await import("../src/sanctions-screen.js");
+    const K = await import("../src/tools/sanctions-kit.js");
+    const sdn = readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8");
+    const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(sdn, { status: 200, headers: { "content-type": "application/xml" } }), log: quiet });
+    ok(loaded.ok === true && await until(() => K.sanctionsStatus().payoutScreen.loaded), "pg: the sanctions list fixture loads (a stablecoin refund is sent only once its wallet screens clear)");
+    const usdc = (n) => ({ type: "crypto", crypto: { buyer_address: `0x${String(n).padStart(40, "0")}`, network: "base", token_currency: "usdc" } });
+    const ch = {}, sess = {}, sent = [], checkouts = [];
+    let failNext = false, hang = null, piReadFailsFor = null;
+    // The status Stripe answers the next refunds with (succeeded when null); failed or canceled moves nothing.
+    let answerStatus = null;
+    const pay = (id, { details = null, email = `${id}@x.com`, pack = "credits-20", cents = 2000, meta = {}, address = { country: "US", state: "NC", postal_code: "27601" } } = {}) => {
+      ch[`pi_${id}`] = { amount: cents, amount_refunded: 0, payment_method_details: details || { type: "card", card: { fingerprint: `fp_${id}`, country: "US" } } };
+      sess[id] = { id, mode: "payment", payment_status: "paid", amount_total: cents, payment_intent: `pi_${id}`, customer: `cus_${id}`, customer_details: { email, address }, metadata: { credits_pack: pack, ...meta } };
+      return id;
+    };
+    const ustripe = {
+      checkout: { sessions: { create: async (a) => { checkouts.push(a); return { id: "cs_made", url: "https://checkout.stripe.com/c/x" }; }, retrieve: async (id) => { if (!sess[id]) throw new Error("no"); return sess[id]; } } },
+      paymentIntents: { retrieve: async (id) => { if (piReadFailsFor === id) throw new Error("unread"); return { id, latest_charge: ch[id] ? { ...ch[id] } : null }; } },
+      refunds: {
+        create: async (a, o = {}) => {
+          if (hang && hang.pi === a.payment_intent && !hang.used) { hang.used = true; await hang.until; throw new Error("socket hang up"); }
+          if (failNext) { failNext = false; throw new Error("this payment cannot be refunded right now"); }
+          const c = ch[a.payment_intent];
+          const amount = a.amount ?? (c.amount - c.amount_refunded);
+          const status = answerStatus || "succeeded";
+          if (status === "failed" || status === "canceled") return { id: "re_unmade", status, amount };
+          sent.push({ ...a, amount, idem: o.idempotencyKey || null }); c.amount_refunded += amount;
+          return { id: `re_u${sent.length}`, status, amount };
+        },
+        list: async () => ({ data: [] }), retrieve: async (id) => ({ id, status: "succeeded" }),
+      },
+    };
+    const mkU = () => createCredits({ stripe: ustripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: quiet, recordSanctions: async (ev) => ev });
+    const U1 = mkU(), U2 = mkU();
+    await U1.ready(); await U2.ready();
+    const sentTo = (pi) => sent.filter((x) => x.payment_intent === pi);
+    const sessionRow = async (id) => (await sdb.stateQuery(`SELECT body->>$1 AS v FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id = '_sessions'`, [id])).rows[0]?.v ?? null;
+    // The holder's request: marked on the row, read by the other instance, sent only on approval.
+    const u = await U1.claim(pay("cs_pgu1", { details: usdc(1) }));
+    const req = await U1.requestRefund(u.key);
+    const row = await rowRec(hashKey(u.key));
+    ok(u.status === "minted" && req.status === "pending" && req.awaitingApproval === true && req.awaitingUsd === 20 && sentTo("pi_cs_pgu1").length === 0 && row.refundRequest.parts[0].approval === "owed" && Number.isFinite(row.refundRequest.parts[0].approvalSince) && row.balanceMicro === 0, `pg: a holder's request for a USDC purchase sends nothing and marks the part on the row (${JSON.stringify(req)})`);
+    const owedThere = await U2.refundApprovalsOwed();
+    ok(owedThere.some((x) => x.keyId === u.keyId && x.usd === 20) && (await U2.refundRequestsOwed()).includes(u.keyId) && (await U2.refundApprovalPreview(u.keyId)).awaitingUsd === 20 && (await U2.requestRefund(u.key)).awaitingApproval === true && sentTo("pi_cs_pgu1").length === 0, "pg: the other instance lists it as awaiting approval, and the holder asking there sends nothing");
+    const ap = await U2.approveRefundRequest(u.keyId);
+    ok(ap.status === "refunded" && sentTo("pi_cs_pgu1").length === 1 && (await rowRec(hashKey(u.key))).refundRequest.state === "done" && !(await U1.refundApprovalsOwed()).some((x) => x.keyId === u.keyId) && (await U1.approveRefundRequest(u.keyId)).status === "not_listed", `pg: approved on the other instance, it is sent once and leaves the lists (${ap.status})`);
+    // A refused purchase: the outcome "approval" in the sessions row, through regexp_replace.
+    pay("cs_pgu2", { details: usdc(2) });
+    const rf = await U1._internals.refuseAndRefund("cs_pgu2", "pi_cs_pgu2", "refused-review", "fraud_warning");
+    ok(rf.status === "not_completed" && rf.refunded === false && sentTo("pi_cs_pgu2").length === 0 && (await sessionRow("cs_pgu2")) === "refused-review:approval", `pg: a refused USDC purchase is recorded with the outcome approval and nothing is sent (${await sessionRow("cs_pgu2")})`);
+    ok((await U2.refusalsToRefund()).includes("cs_pgu2") && (await U2.refusalsAwaitingApproval()).includes("cs_pgu2") && (await U2.claim("cs_pgu2")).refunded === false, "pg: the other instance lists it as owed and awaiting approval, and keeps its kind");
+    // A send Stripe refuses: "failed@<ms>", still owed, its kind kept.
+    failNext = true;
+    const f = await U2.approveRefusalRefund("cs_pgu2");
+    const failedRow = await sessionRow("cs_pgu2");
+    ok(f.status === "failed" && /^refused-review:failed@\d{13}$/.test(failedRow) && (await U1.refusalsToRefund()).includes("cs_pgu2") && !(await U1.refusalsAwaitingApproval()).includes("cs_pgu2") && (await U1.claim("cs_pgu2")).status === "not_completed" && sentTo("pi_cs_pgu2").length === 0, `pg: a failed approved send is written failed with when, keeps its kind and stays owed (${failedRow})`);
+    const g = await U1.approveRefusalRefund("cs_pgu2");
+    ok(g.status === "refunded" && sentTo("pi_cs_pgu2").length === 1 && sentTo("pi_cs_pgu2")[0].idem === `credits-refusal-refund-cs_pgu2-${failedRow.split("@")[1]}` && sentTo("pi_cs_pgu2")[0].metadata.credits_refusal === "refused-review" && (await sessionRow("cs_pgu2")) === "refused-review:refunded" && (await U2.claim("cs_pgu2")).refunded === true, `pg: approved again it is sent under a new idempotency key and reads refunded on both (${sentTo("pi_cs_pgu2")[0]?.idem})`);
+    // Two instances: one send never reaches Stripe, the other's lands and is
+    // recorded, then the first fails and cannot read the charge. The row stays refunded.
+    pay("cs_pgu3", { details: usdc(3) });
+    await U1._internals.refuseAndRefund("cs_pgu3", "pi_cs_pgu3", "refused-review", "fraud_warning");
+    let release;
+    hang = { pi: "pi_cs_pgu3", used: false, until: new Promise((r) => { release = r; }) };
+    const late = U2.approveRefusalRefund("cs_pgu3");
+    await until(() => hang.used);
+    const first = await U1.approveRefusalRefund("cs_pgu3");
+    piReadFailsFor = "pi_cs_pgu3";
+    release();
+    const lost = await late;
+    piReadFailsFor = null; hang = null;
+    ok(first.status === "refunded" && lost.status === "refunded" && lost.alreadyRefunded === true && sentTo("pi_cs_pgu3").length === 1 && sentTo("pi_cs_pgu3")[0].idem === "credits-refusal-refund-cs_pgu3-0" && (await sessionRow("cs_pgu3")) === "refused-review:refunded" && !(await U1.refusalsToRefund()).includes("cs_pgu3") && !(await U2.refusalsToRefund()).includes("cs_pgu3"), `pg: a send that failed after the other instance's refund does not write the refunded row back to owed, and answers from that row (${await sessionRow("cs_pgu3")}, ${JSON.stringify(lost)})`);
+    // Control: an unconditional write still lands (marking a refund made by hand), and a refusal with nothing kept is written as before.
+    pay("cs_pgu4");
+    failNext = true;
+    await U1._internals.refuseAndRefund("cs_pgu4", "pi_cs_pgu4", "refused-cap", "balance_cap");
+    ok((await sessionRow("cs_pgu4")) === "refused-cap:failed" && (await U2.approveRefusalRefund("cs_pgu4")).status === "not_stablecoin", `pg control: a card refusal whose refund failed is written failed as before, and the approval does not send it (${await sessionRow("cs_pgu4")})`);
+    await U2.markRefusalRefunded("cs_pgu4");
+    ok((await sessionRow("cs_pgu4")) === "refused-cap:refunded" && !(await U1.refusalsToRefund()).includes("cs_pgu4"), "pg control: marking it refunded by hand still lands");
+    // A top-up billed where the method is withheld: the mark on the row, read by the other instance's account lookup.
+    const offered = () => !checkouts.pop().excluded_payment_method_types.includes("crypto");
+    const k = await U1.claim(pay("cs_pgu5", { email: "pgu5@x.com" }));
+    await U2.createTopupCheckout(k.keyId, "pgu5@x.com", "credits-5", { ip: "203.0.113.31" });
+    ok(offered(), "pg control: a balance billed in North Carolina is offered the method on a top-up");
+    const t = await U1.claim(pay("cs_pgu5t", { email: "pgu5@x.com", pack: "credits-5", cents: 500, meta: { credits_topup: k.keyId, credits_account: "pgu5@x.com" }, address: { country: "US", state: "NY", postal_code: "10001" } }));
+    const marked = await rowRec(hashKey(k.key));
+    ok(t.status === "topped_up" && marked.cryptoWithheld === "US-NY" && marked.billing?.state === "NC", `pg: a top-up billed in New York leaves the region's code on the row, beside the first purchase's billing (${t.status}, ${marked.cryptoWithheld})`);
+    await U2.createTopupCheckout(k.keyId, "pgu5@x.com", "credits-5", { ip: "203.0.113.31" });
+    const topWithheld = !offered();
+    await U2.createCheckout("credits-20", { email: "pgu5@x.com", ip: "203.0.113.31" });
+    const packWithheld = !offered();
+    await U2.createCheckout("credits-20", { email: "pgu-other@x.com", ip: "203.0.113.31" });
+    ok(topWithheld && packWithheld && offered(), "pg: the other instance withholds the method on that balance's top-up and on a new balance for the account, and offers it to another account");
+    // What a third read found, on the rows. A refund Stripe answers failed
+    // moved nothing: "failed@<ms>", still owed; one it answers pending is
+    // recorded refunded with the status in the answer.
+    pay("cs_pgu6", { details: usdc(6) });
+    const rf6 = await U1._internals.refuseAndRefund("cs_pgu6", "pi_cs_pgu6", "refused-review", "fraud_warning");
+    answerStatus = "failed";
+    const f6 = await U2.approveRefusalRefund("cs_pgu6");
+    answerStatus = null;
+    ok(rf6.awaitingApproval === true && !("held" in rf6) && f6.status === "failed" && /^refused-review:failed@\d{13}$/.test(await sessionRow("cs_pgu6")) && (await U1.refusalsToRefund()).includes("cs_pgu6") && sentTo("pi_cs_pgu6").length === 0 && ch.pi_cs_pgu6.amount_refunded === 0, `pg: a refund Stripe answers failed is not recorded refunded and stays owed (${await sessionRow("cs_pgu6")})`);
+    answerStatus = "pending";
+    const g6 = await U1.approveRefusalRefund("cs_pgu6");
+    answerStatus = null;
+    ok(g6.status === "refunded" && g6.refundStatus === "pending" && sentTo("pi_cs_pgu6").length === 1 && (await sessionRow("cs_pgu6")) === "refused-review:refunded" && (await U2.claim("cs_pgu6")).refunded === true, `pg: approved again it is sent once, and a refund Stripe reads pending is recorded refunded with that status in the answer (${JSON.stringify(g6)})`);
+    // The lookup the route makes without live, from the other instance: it
+    // refuses what the live call refuses, and writes nothing.
+    pay("cs_pgu7");
+    failNext = true;
+    await U1._internals.refuseAndRefund("cs_pgu7", "pi_cs_pgu7", "refused-cap", "balance_cap");
+    ok((await U2.refusalRefundPreview("cs_pgu7")).status === "not_stablecoin" && (await U2.approveRefusalRefund("cs_pgu7")).status === "not_stablecoin" && (await sessionRow("cs_pgu7")) === "refused-cap:failed", "pg: without live, a card refusal is refused as the live call refuses it (not_stablecoin)");
+    await U2.markRefusalRefunded("cs_pgu7");
+    pay("cs_pgu8", { details: usdc(8) });
+    await U1._internals.refuseAndRefund("cs_pgu8", "pi_cs_pgu8", "refused-review", "fraud_warning");
+    const pv = await U2.refusalRefundPreview("cs_pgu8");
+    ok(pv.status === "listed" && pv.awaitingApproval === true && pv.screen === "clear" && (await sessionRow("cs_pgu8")) === "refused-review:approval" && sentTo("pi_cs_pgu8").length === 0 && (await U2.refusalRefundPreview("cs_absent")).status === "not_listed", `pg: a clear USDC refusal reads listed and awaiting approval, with nothing sent or written (${JSON.stringify(pv)})`);
+    ok((await U1.approveRefusalRefund("cs_pgu8")).status === "refunded" && sentTo("pi_cs_pgu8").length === 1, "pg: and the approval then sends it");
+    // A top-up billed in New York that is refused (no room under the cap)
+    // leaves the mark on the row too; one billed elsewhere leaves none.
+    const full = await U1.claim(pay("cs_pgu9", { email: "pgu9@x.com", pack: "credits-100", cents: 10000 }));
+    const over = await U2.claim(pay("cs_pgu9t", { email: "pgu9@x.com", pack: "credits-5", cents: 500, meta: { credits_topup: full.keyId, credits_account: "pgu9@x.com" }, address: { country: "US", state: "NY", postal_code: "10001" } }));
+    const overRow = await rowRec(hashKey(full.key));
+    await U1.createCheckout("credits-20", { email: "pgu9@x.com", ip: "203.0.113.32" });
+    ok(over.status === "over_balance_cap" && over.refunded === true && sentTo("pi_cs_pgu9t").length === 1 && overRow.cryptoWithheld === "US-NY" && overRow.balanceMicro === 100_000_000 && !offered(), `pg: a refused top-up billed in New York is refunded and leaves the region's code on the row, read by the other instance's checkout (${over.status}, ${overRow.cryptoWithheld})`);
+    const full2 = await U1.claim(pay("cs_pgu10", { email: "pgu10@x.com", pack: "credits-100", cents: 10000 }));
+    const over2 = await U2.claim(pay("cs_pgu10t", { email: "pgu10@x.com", pack: "credits-5", cents: 500, meta: { credits_topup: full2.keyId, credits_account: "pgu10@x.com" } }));
+    ok(over2.status === "over_balance_cap" && !("cryptoWithheld" in (await rowRec(hashKey(full2.key)))), "pg control: a refused top-up billed in North Carolina leaves no mark on the row");
+    // A payment from a listed wallet is held: the claim says so, from either instance.
+    const heldTop = await U1.claim(pay("cs_pgu11t", { email: "pgu5@x.com", pack: "credits-5", cents: 500, details: { type: "crypto", crypto: { buyer_address: "0xBAD0000000000000000000000000000000000001", network: "base", token_currency: "usdc" } }, meta: { credits_topup: k.keyId, credits_account: "pgu5@x.com" } }));
+    ok(heldTop.status === "not_completed" && heldTop.refunded === false && heldTop.held === true && (await U2.claim("cs_pgu11t")).held === true && !(await U2.refusalsToRefund()).includes("cs_pgu11t") && sentTo("pi_cs_pgu11t").length === 0 && (await sessionRow("cs_pgu11t")) === "refused-review:blocked", `pg: a top-up from a listed wallet is held, and the claim says so on both instances (${JSON.stringify(heldTop).slice(0, 120)})`);
+    S.__resetSanctionsScreenForTests(); K.__resetSanctionsForTests();
+    for (const [k2, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k2]; else process.env[k2] = v; }
+  }
 } finally {
   await sdb.__dropStateSchema().catch(() => {});
   await sdb.closeStateDb();
   rmSync(DIR, { recursive: true, force: true });
+  clearInterval(keepAlive);
 }
 console.log(`\ntest-credits-pg: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

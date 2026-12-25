@@ -36,7 +36,9 @@ import { fileURLToPath } from "node:url";
 // The token brief is served only while its data source switch is on
 // (RUGCHECK_TOOLS, src/rugcheck-switch.js), which a CI boot leaves off; the
 // docs name it with that condition.
-const CONFIG_GATED_ROUTES = new Set(["/api/form-inbox", "/api/decide", "/api/decide/execute", "/api/decide/feedback", "/v1/token-brief"]);
+// The credits top-up paid from a wallet is served only with CREDITS_MPP_PURCHASE
+// on (src/credits-purchase-route.js); its configuration line says so.
+const CONFIG_GATED_ROUTES = new Set(["/api/form-inbox", "/api/credits/purchases", "/api/decide", "/api/decide/execute", "/api/decide/feedback", "/v1/token-brief"]);
 
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");

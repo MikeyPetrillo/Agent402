@@ -48,6 +48,29 @@ function takeActualCharge(result, req) {
   return usd;
 }
 
+// THE PART OF A PAYMENT A RUN KEEPS. An `exact` payment settles the whole
+// quote, and a run that spent less books the rest as owed back on the same
+// 200 (decide-execute's unspent budget): what the service keeps of that
+// payment is the charge the run named, not the amount that settled. The run
+// notes it on the paying request, where it stays for the life of the request
+// (the binder takes only the settlement's copy above), and the rule that lets
+// a covered router purchase leave a chain wallet's daily ceiling reads it
+// (src/spend-paid-back.js): unspent budget on its way back to the buyer
+// covers no purchase.
+const KEPT_KEY = "__keptChargeUsd";
+
+/** Note what a route call's run keeps of its payment, in USD. */
+export function noteKeptCharge(req, usd) {
+  if (!isRouteCall(req) || !(Number(usd) >= 0)) return;
+  try { Object.defineProperty(req, KEPT_KEY, { value: Number(usd), enumerable: false, configurable: true, writable: true }); } catch { /* a frozen request names none */ }
+}
+
+/** What the run on this request said it keeps of its payment, or null when it named nothing. */
+export function keptChargeUsdOf(req) {
+  const usd = req && typeof req === "object" ? req[KEPT_KEY] : undefined;
+  return typeof usd === "number" && Number.isFinite(usd) && usd >= 0 ? usd : null;
+}
+
 /** True when this request's payment lets the server name the settled amount. */
 export function chargesActualSpend(req) {
   try { return paymentSchemeOf(req) === "upto"; } catch { return false; }

@@ -24,7 +24,7 @@ import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted 
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
 import { JEV_PINNED } from "../src/jev-model.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
-import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS, tempoCappedChargeOptions, TEMPO_SCRIPT_OUSD } from "./lib/buyer-guard.js";
+import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS, tempoCappedChargeOptions, TEMPO_SCRIPT_OUSD, TEMPO_SCRIPT_CURRENCIES } from "./lib/buyer-guard.js";
 import { isSponsorshipRowEvidence, sponsorshipRowMonth, sponsorshipRowUpdatedAt } from "../src/avm-sponsorship.js";
 import { BNB_CAIP2, bnbToken } from "../src/bnb-rail.js";
 import { PUBLICNODE_RPCS } from "../src/rpc-terms.js";
@@ -32,6 +32,7 @@ import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
 import { readLightningLegResult, LIGHTNING_LEG_PATH } from "./canary-lightning-result.js";
 import { runSessionLeg, SESSION_LEG_PATH } from "./canary-session-leg.js";
+import { runCreditsTopupLeg, TOPUP_LEG_PATH, TOPUP_LEG_USD } from "./canary-credits-topup-leg.js";
 import { readCapDrop, missingOptionOutcome, CASHCAT_OPTION, LNBTC_OPTION, BATCH_OPTION, BATCH_LEG_KEY, expectedOptions, liveOptions, auditOfferedOptions } from "./lib/canary-cap-drop.js";
 import { runBatchLeg, BATCH_CAIP2, BATCH_SCHEME, freshChannelSalt, smallestDeposit } from "./canary-batch-leg.js";
 import { STT_TIERS } from "../src/tools/stt-kit.js";
@@ -1410,6 +1411,33 @@ async function main() {
     } catch (e) {
       noteRail("mpp-session", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  mpp-session leg errored: ${errText(e)}`);
+    }
+  })();
+
+  // Credits top-up (scripts/canary-credits-topup-leg.js): one $2 pack onto a
+  // credits key of our own (CANARY_CREDITS_KEY, booked internal by the
+  // server), paid by the burner in the Tempo token it holds, only while
+  // production serves the route. A skip (switched off, no key, the key has no
+  // room) records nothing; money asked for wrongly, or a payment that arrived
+  // and was not credited, pages.
+  await (async () => {
+    try {
+      const out = await runCreditsTopupLeg({
+        target: TARGET, fetchImpl: synthFetch, currencies: [...TEMPO_SCRIPT_CURRENCIES].reverse(),
+        credentialOf: async (ch) => {
+          const [{ Mppx: TopupClientNS, tempo: topupTempo }, { Challenge: TopupChallenge }] = await Promise.all([import("mppx/client"), import("mppx")]);
+          // Capped at the pack's price: mppx refuses a larger challenge before signing (scripts/lib/buyer-guard.js).
+          const topupClient = TopupClientNS.create({ methods: [topupTempo.charge({ account, ...tempoCappedChargeOptions({ maxAmount: String(TOPUP_LEG_USD), currencies: [ch.request.currency] }) })], polyfill: false });
+          return mintTempoCredential(() => topupClient.createCredential(new Response(null, { status: 402, headers: { "WWW-Authenticate": TopupChallenge.serialize(ch) } })));
+        },
+      });
+      if (out.kind === "skip") console.log(`\nSKIP  credits-topup  ${TOPUP_LEG_PATH}  (skipped: ${out.detail})`);
+      else if (out.kind === "ok") { console.log(`\nOK    credits-topup  ${TOPUP_LEG_PATH}  → ${out.detail}`); noteRail("credits-topup", true); }
+      else if (out.kind === "page") railFail("credits-topup", out.detail);
+      else { noteRail("credits-topup", false, out.detail); console.warn(`\nWARN  credits-topup leg: ${out.detail}`); }
+    } catch (e) {
+      noteRail("credits-topup", false, `errored: ${errText(e)}`);
+      console.warn(`\nWARN  credits-topup leg errored: ${errText(e)}`);
     }
   })();
 

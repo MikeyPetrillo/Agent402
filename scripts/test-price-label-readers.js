@@ -23,7 +23,8 @@ import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, no
 process.env.X402_INDEX_CRAWL = "off";
 const x = await import("../src/x402-index.js");
 const { priceUsdOf, isPricedAboveZero, priceToMicroUsd } = await import("../src/price-usd.js");
-const { assessSeller } = await import("../src/tools/seller-trust.js");
+const { assessSeller, buildSellerTrustTool } = await import("../src/tools/seller-trust.js");
+const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
 const { composeSellerDossier } = await import("../src/tools/seller-dossier.js");
 const { remoteToolRow } = await import("../src/decide/tool-rows.js");
 
@@ -101,6 +102,28 @@ const rowA = dossier.catalog.tools.find((t) => t.route === "/api/a");
 ok(rowA.priceUsd === 0.01 && rowA.price.source === "manifest" && rowA.price.originDeclaredUsd === 0.01, `the per-route price reads the label (got ${JSON.stringify({ priceUsd: rowA.priceUsd, source: rowA.price.source })})`);
 ok(!dossier.flags.some((f) => /no priced route is indexed/.test(f)), "no false 'nothing priced' flag");
 ok(!dossier.flags.some((f) => /cheapest priced route .* is above/.test(f)), "the cheapest label price (0.005) is not reported above the cap");
+// A seller whose OpenAPI declares what a request can cost: the range says so,
+// and nothing the router reads (the gate, the cap, the per-route price) moves.
+{
+  const shape = { ...CAPTURED_ROW, price: "$0.005" };
+  const ranged = { ...detail, tools: [{ ...shape, pricing: "per-request", declaredPriceRangeUsd: { min: 0.002, max: 2.75 } }, { ...shape, route: "/x402/b", price: "$0.01" }] };
+  const plain = { ...ranged, tools: ranged.tools.map(({ declaredPriceRangeUsd: _r, ...t }) => t) };
+  const assess = (d) => assessSeller({ origin: ORIGIN, detail: d, settledCalls: 100, sorThreshold: 50, sorCap: 0.005, requireNetwork: "eip155:8453" });
+  const compose = (d) => composeSellerDossier({ host: HOST, detail: d, entry: null, dispatch: null, helpers: {}, thresholds: { sorThreshold: 50, sorPayers: 3, sorCap: 0.001 } });
+  const a = assess(ranged), b = assess(plain), c = compose(ranged), e = compose(plain);
+  const is = (r, min, max) => r?.min === min && r?.max === max;
+  ok(is(b.priceRangeUsd, 0.005, 0.01) && is(e.catalog.priceRangeUsd, 0.005, 0.01), "control: with no declared range, the range is the quotes'");
+  ok(is(a.priceRangeUsd, 0.002, 2.75), `seller-trust's range covers what the seller declares (got ${JSON.stringify(a.priceRangeUsd)})`);
+  ok(is(c.catalog.priceRangeUsd, 0.002, 2.75), `seller-dossier's range covers it too (got ${JSON.stringify(c.catalog.priceRangeUsd)})`);
+  ok(JSON.stringify([a.gate, a.blockers, a.routableByOurRouter, a.paidToolCount]) === JSON.stringify([b.gate, b.blockers, b.routableByOurRouter, b.paidToolCount]), "the router's gate reads the quotes alone");
+  ok(JSON.stringify([c.router, c.flags, c.catalog.tools.map((t) => t.priceUsd)]) === JSON.stringify([e.router, e.flags, e.catalog.tools.map((t) => t.priceUsd)]), "the dossier's router block, flags and per-route prices are unchanged");
+  ok(c.caveats.filter((x) => /priceRangeUsd includes/.test(x)).length === 1 && !e.caveats.some((x) => /priceRangeUsd includes/.test(x)), "the dossier says the range includes declared prices, only when it does");
+  const tool = buildSellerTrustTool({ getSellerDetail: () => ranged, getSettledCalls: () => 0, getToolVerdicts: () => [], getUnprovenMaxUsd: () => 0, sorThreshold: 50, sorCap: 0.005, settlementNetwork: "eip155:8453", execTiers: EXEC_TIERS });
+  const answer = await tool.handler({ origin: HOST });
+  ok(is(answer.priceRangeUsd, 0.002, 2.75) && answer.caveats.some((x) => /priceRangeUsd includes/.test(x)), "the served trust answer carries the range and says what it includes");
+  const odd = assess({ ...ranged, tools: [{ ...shape, declaredPriceRangeUsd: { min: 3, max: "lots" } }] });
+  ok(is(odd.priceRangeUsd, 0.005, 0.005), "a range that cannot be read changes nothing");
+}
 const tightCap = composeSellerDossier({ host: HOST, detail, entry: x.sellerEntry(HOST), dispatch: null, helpers: {}, thresholds: { sorThreshold: 50, sorPayers: 3, sorCap: 0.001 } });
 ok(tightCap.flags.some((f) => /cheapest priced route \(\$0\.005\) is above the router's \$0\.001/.test(f)), `under a tighter cap the cheapest label price is named (got ${JSON.stringify(tightCap.flags.filter((f) => /cheapest|priced/.test(f)))})`);
 

@@ -35,14 +35,17 @@ paths:
 Loaded when an index, discovery, router or buyer file is read.
 
 - Self-serve submissions (`POST /api/index/register`) hold at most `INDEX_MAX_SUBMITTED_SEEDS`
-  slots (default 4000; unset or 0 reads as the default; `INDEX_TUNNEL_SUBMISSION_SHARE`, 0.25,
+  slots (default 8000; unset or 0 reads as the default; `INDEX_TUNNEL_SUBMISSION_SHARE`, 0.25,
   of them for quick tunnels); a slot is released after `INDEX_RELEASE_AFTER_DAYS` (30) with no
   successful probe, `INDEX_SETTLED_RELEASE_AFTER_DAYS` (90, never below the plain window) for a
   seller that has settled, `INDEX_TUNNEL_RELEASE_AFTER_DAYS` (3) for a tunnel. MPP submissions
   (2000 slots) free one the same way at the cap: an origin whose latest probe failed and whose
   last good probe (`okAt` in its stored seed row) is past `INDEX_RELEASE_AFTER_DAYS`, never while
   most latest probes fail (`selectReleasableMppSeeds`, `src/mpp-index.js`). The operator
-  seeds past the cap with `POST /__operator/index/seed`. A registration naming one of our own
+  seeds past the cap with `POST /__operator/index/seed`. `submissionSlots` on `/api/gateway-status`
+  (`submissionSlotsStatus`) reads ok, low (free slots under 10% of the cap), full (origins wait in line
+  and no slot is free) or unknown (the stored list is not read yet), one word on every view; low and full
+  page: raise `INDEX_MAX_SUBMITTED_SEEDS`, after a look at the process's memory. A registration naming one of our own
   hosts (the base URL, a www or trailing-dot twin, our Railway domain, or a host listed in
   `SELF_SELLER_HOSTS`) is refused, and no buyer ever pays one of our own wallets
   (`src/own-wallets.js`, checked by route-execute and again by each buyer before it signs).
@@ -498,8 +501,11 @@ Loaded when an index, discovery, router or buyer file is read.
   and keeps the miss rule (wish recorded, `routeAcross` offered). The Maps (host, parent host,
   name, payTo) are built over every held seller but our own in event-loop slices (`warmSellerLookup`,
   `src/x402-index.js`) at most once per `SELLER_LOOKUP_REBUILD_MS` (60 s) after the cache changes, keys kept
-  per entry object; a query reads two Map keys. The block carries nothing `?seller=` does not serve: no
-  dispatch word, reason, reputation, settlement or payer figure (`scripts/test-seller-lookup.js`).
+  per entry object; a query reads two Map keys. A folded origin (an old host that moved) keeps
+  its row with `currentHome`, the home it folds into; when that home matched too, a name or host answers
+  with the home alone. A payTo address names every seller whose routes use it, never a home that does not.
+  The block carries nothing `?seller=` does not serve: no dispatch word, reason, reputation, settlement or
+  payer figure (`scripts/test-seller-lookup.js`).
 - **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
   before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
   alone refuses. It reads products (people search, a background check, a skip trace ...; a channel
@@ -525,7 +531,10 @@ Loaded when an index, discovery, router or buyer file is read.
   (`people_data_delivered` in dispatchEligibility, stored in the `router-people-delivery` document)
   only once hits came from `BAR_MIN_PAYERS` (2) distinct payer keys (hashed, bounded) inside
   `BAR_WINDOW_MS` (30 days), so one buyer cannot bar a seller; every hit's event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
-  the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
+  the answer). A role inbox (info@, sales@ ...) passes; so do a job advert's employer and place (an advert by its own
+  evidence, `advertOf`; any other name in it counts, and one that gives a direct phone or a named inbox beside an employer whose name could be a person's is a weak match, as is one with such a name under a place's key when no employer is
+  named, or under a title's key beside another that holds the job) and a product code that holds a job's initials (`codeValue`; a short one
+  beside a name and a contact is a weak match, `codedJob`). The operator lifts a bar with
   `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
   (`scripts/test-router-people-delivery.js`).
 - **Search has two legs (`src/find.js`, `src/find-meaning.js`):** `/api/find`, `/.well-known/search`, `/search`,
@@ -592,7 +601,14 @@ Loaded when an index, discovery, router or buyer file is read.
   separated names or CAIP-2 ids; unset = Base only), and payX402 refuses an unlisted one whoever
   calls it. Each enabled chain gets Base's domain check, split-price refusal, evidence wallets,
   capped validity, signed-amount assert and chain-truth refusal read (`EVM_RPC_<id>` overrides the
-  RPC), its own rolling 24 h ceiling (`SOR_WALLET_DAILY_MAX_USD_<CHAIN>`, default $25), and a
+  RPC), its own rolling 24 h ceiling (`SOR_WALLET_DAILY_MAX_USD_<CHAIN>`, default $25; with
+  `SOR_WALLET_DAILY_PAID_BACK=on`, unset = off, on spend no buyer's kept payment has covered:
+  the rule for a call's outcome is `src/spend-paid-back.js`, a payment settled on a chain for a 200
+  written in full, covering with the part of it the service keeps (a decide-execute run names it,
+  `noteKeptCharge`: its unspent budget, owed back on the same 200, covers nothing); a hang-up before the first byte, an answer the connector stopped waiting for, a
+  charge booked as owed back (`spendOwedBack` counts a cleared spend again), a credits debit, a
+  per-call card and a call of our own stay counted; and then a ceiling on
+  everything paid out, `SOR_WALLET_DAILY_GROSS_USD[_<CHAIN>]`, default 10 times it), and a
   low-balance refusal on its own reading of the same address (`UPSTREAM_BUYER_LOW_USD_<CHAIN>`,
   else `UPSTREAM_BUYER_LOW_USD`), one word per chain under `upstreamBuyerEvm` on
   `/api/gateway-status` ("off" with none enabled). The unproven tier is Base only unless
@@ -717,7 +733,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `SELLER_REPUTATION_INTERVAL_MS`, first after `SELLER_REPUTATION_FIRST_MS`, waiting for the index to
   load) folds each indexed seller's newest crawl, paywall probe (its `ms`, the probe's answer time)
   and live-price reading into a per-day record in the state document `seller-reputation`
-  (`SELLER_REPUTATION_FILE`; 30 days, at most `SELLER_REPUTATION_MAX_SELLERS`, 8000). The router's
+  (`SELLER_REPUTATION_FILE`; 30 days, at most `SELLER_REPUTATION_MAX_SELLERS`, 20000: keep it above the
+  index's seller count, a seller past it has no record; a full store keeps the sellers it
+  holds, a free place goes to one with a remembered re-check first, and `lastPass.dropped` on the operator view counts the rest). The router's
   own purchases add delivery outcomes (`noteSellerDeliveryOutcome`: a settled 200 on the
   `memoizeDelivery` path, or a struck failure after the repeat rule), only for a request whose scope
   is not ours (`scope.isOurs`, set by the paid handler from `callIsOurs`), folded every minute into

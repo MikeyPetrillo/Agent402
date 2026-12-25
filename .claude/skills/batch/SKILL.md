@@ -126,8 +126,9 @@ The order:
    the fix. A red lane is reproduced with its one lane locally and traced to its cause, never
    labeled flaky. Then re-check the mutation of every fix in the batch once on the merged tree
    and report each as CAUGHT or MISSED; close every MISSED with a test.
-4. Final pass on the final head: `snare-reviewer` and /devil again; a reviewer re-checks a fix
-   only in its own area. Push the final head; its push-event run is the full suite.
+4. Final pass on the final head: `snare-reviewer` and /devil again; each of the four reviewers
+   reads the changes since the head it last reviewed, in its own area, and gives its verdict on the
+   final head (the merge needs all six on that exact SHA, step 6). Push the final head; its push-event run is the full suite.
 
 Result: every reviewer verdict is SHIP; Snare reads 0 for the final head; a /devil report
 names the final head with no blocker; the push-event run on the final head is green; the image
@@ -144,12 +145,46 @@ Merge only with `scripts/merge-on-green.sh <pr>`: it refuses unless the newest b
 exact SHA it merges, posted by the owner, a member or a collaborator, parses exactly and reads 0
 for every count and "To fix before merging: 0" (`scripts/lib/snare-verdict.js`);
 `--no-snare` is the owner's explicit override.
-With `--outside-review` (on request only), it also refuses while the outside reviewer's pinned
-summary of that SHA lists any item under "To fix before merging", of any severity
-(`scripts/lib/outside-review-summary.js`), so fix each one first.
+Post the other five verdicts the same way, as a second block in its own PR comment, only after each
+review has reported SHIP on that exact SHA with nothing left to fix. Both readers fail closed: a
+later comment from the owner, a member or a collaborator that quotes a block or names its marker, and
+a blank line inside a block, read as a block that does not pass, and the way on is to post the block
+again in a new comment. Never write a line for a review that did not run:
+
+```
+REVIEWS-SUMMARY-BEGIN
+Head: <full sha>
+Devil: SHIP | To fix before merging: 0
+Money and security: SHIP | To fix before merging: 0
+Copy rules: SHIP | To fix before merging: 0
+Performance and operations: SHIP | To fix before merging: 0
+Merge integrity: SHIP | To fix before merging: 0
+REVIEWS-SUMMARY-END
+```
+
+The helper refuses when the newest block for that SHA lacks a review, lists one twice, or holds any
+other verdict or count (`scripts/lib/required-reviews.js`), and names the review. No flag skips a
+block that is posted. The owner's override for a PR this gate does not cover (a dependency update, a
+docs-only change, an urgent fix) is off by default: `--no-reviews` is refused unless the owner has also
+set `MERGE_NO_REVIEWS_PR` to that PR's number for the run, and never with `--no-snare`. It sets aside
+only a PR that carries no reviews block: a block that is there is read, and one that does not pass or
+names another head refuses the merge. The helper cannot tell a batch PR from any other, so this part
+is the operator's rule: never pass `--no-reviews` on a batch PR and never set the variable yourself;
+setting it is the owner's own step.
+A new head needs its own two blocks, and no review starts over for them: Snare and /devil read the
+final head (step 5.4), and each of the four reviewers reads only the changes since the head it last
+read, in its own area.
+The outside review is not one of the six and has no line in the reviews block. It runs only on
+request, at most once for a release (one that changes money, sign-in, the router or how outside
+input is read), on the final head after Snare reads 0: `--outside-review` then refuses while the
+outside reviewer's pinned summary of that SHA lists any item under "To fix before merging", of any
+severity (`scripts/lib/outside-review-summary.js`). It is never asked for a second time. Fix every
+item it lists, each with a test; `snare-reviewer` re-checks the fixes on the new head and gains a
+check for each class it had missed; then that head merges with its own two blocks and without
+`--outside-review`.
 
 Result: the PR has no open code-scanning alert from the batch, carries a clean Snare counts
-block for its head, and is merged by the helper, pinned to the tested SHA, every required check
+block and a complete reviews block for its head, and is merged by the helper, pinned to the tested SHA, every required check
 green.
 
 ## 7. Production verification

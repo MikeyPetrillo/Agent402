@@ -823,9 +823,28 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
       if (w === "owed") return "bad";
       return w === "ok" ? "good" : "quiet";
     },
-    body: () => `/api/gateway-status reports creditsRefunds.status=owed: a credits purchase was refused (the daily purchase limit, or an EU or UK billing address without a VAT number), issued no key, and its automatic card refund failed. Read the session ids on /__operator/credits.json (refusalsToRefund), refund each payment in the Stripe dashboard, then POST /__operator/credits/refusal-refunded {"session":"cs_..."}. The same word reads owed when a key holder asked for the unspent balance back and the card refund could not be sent: the key ids are on /__operator/credits.json (refundRequestsOwed); refund each in the Stripe dashboard and the charge.refunded webhook records it. It also reads owed when a card dispute closed with an outcome that is neither won nor lost: those are on /__operator/credits.json (disputesToReview); read each in Stripe, then POST /__operator/credits/dispute-reviewed {"keyId":"...","paymentIntent":"pi_...","outcome":"won" or "lost"}.
+    body: () => `/api/gateway-status reports creditsRefunds.status=owed: a credits purchase was refused (the daily purchase limit, or an EU or UK billing address without a VAT number), issued no key, and its automatic card refund failed. Read the session ids on /__operator/credits.json (refusalsToRefund), refund each payment in the Stripe dashboard, then POST /__operator/credits/refusal-refunded {"session":"cs_..."}. The same word reads owed when a key holder asked for the unspent balance back and the card refund could not be sent: the key ids are on /__operator/credits.json (refundRequestsOwed); refund each in the Stripe dashboard and the charge.refunded webhook records it. It also reads owed when a card dispute closed with an outcome that is neither won nor lost: those are on /__operator/credits.json (disputesToReview); read each in Stripe, then POST /__operator/credits/dispute-reviewed {"keyId":"...","paymentIntent":"pi_...","outcome":"won" or "lost"}. And it reads owed while a refund of a payment made in USDC waits for approval: those are on /__operator/credits.json (refundApprovalsOwed for a key holder's request, refusalsAwaitingApproval for a refused purchase); approve each with POST /__operator/credits/refund-approve {"keyId":"...","live":true} or POST /__operator/credits/refusal-refund {"session":"cs_...","live":true} (either one without "live" answers what waits and sends nothing).
 
 Auto-closes when nothing is owed.`,
+  },
+  {
+    // A credits top-up paid from a wallet (CREDITS_MPP_PURCHASE; the word is
+    // absent while the switch is off). attention: a payment settled and its
+    // credit is not written, an amount to repay by hand is not yet in the
+    // refund ledger, a purchase is still settling long after its payment
+    // could last land, the sanctions lists cannot be read, or the 12-month
+    // total for California passed its mark. missing: the switch is on and
+    // the route lacks something it needs, so it sells nothing. Both page; ok
+    // and off clear; unknown or absent does neither.
+    title: "Scheduled check needs review: credits-top-up",
+    verdict: ({ gateway: b }) => {
+      const w = b.creditsPurchases?.status;
+      if (w === "attention" || w === "missing") return "bad";
+      return w === "ok" || w === "off" ? "good" : "quiet";
+    },
+    body: () => `/api/gateway-status reports creditsPurchases.status=attention or missing: the credits top-up paid from a wallet needs a person. Read /__operator/credits-purchases.json. Its alarms name what stands: settled-not-credited (a payment settled and the credit is not on the key yet; the sweep retries each minute), owed-not-booked (an amount to repay by hand is not yet in the refund ledger), settling-past-validity (a purchase still settling long after its payment could last land: read the chain for its transaction), screen-unavailable (the sanctions lists cannot be read, so no top-up is sold), california-12-month-total (the rolling total for keys billed in California passed its mark). missing lists what the route needs before it sells (the challenge secret, the state database, the shared store, the Tempo method). Repayments are sent by hand with the refund job, never automatically.
+
+Auto-closes when the word reads ok or off.`,
   },
   {
     // Money writes (sales, refund debts, checkout finals, subscription and
@@ -1077,6 +1096,15 @@ Auto-closes when nothing is owed.`,
     title: "Scheduled check needs review: seller-eye",
     verdict: ({ gateway: b }) => wordVerdict(b.sellerEye?.status, ["attention"], ["ok", "off"]),
     body: () => "/api/gateway-status reports sellerEye.status=attention: the seller's-eye check read at least one seller's record (as GET /api/index?seller= serves it) differing from the documents the crawl already holds for that seller, on two checks of it in a row. The sellers, rules and example routes are on the operator endpoint, /__operator/seller-eye.json (operator token). Fix the cause in the index, or name a rule in SELLER_EYE_RULES_OFF if it misreads. Auto-closes when the word is ok or off.",
+  },
+  {
+    // The slots for sellers that register themselves (submissionSlots,
+    // src/x402-index.js submissionSlotsStatus): low (few are free) and full
+    // (sellers wait in line and none is free) page, ok clears, unknown (the
+    // stored list is not read yet) does neither. Title matches heartbeat.yml's.
+    title: "Scheduled check needs review: submission-slots",
+    verdict: ({ gateway: b }) => wordVerdict(b.submissionSlots?.status, ["low", "full"], ["ok"]),
+    body: () => "/api/gateway-status reports submissionSlots.status=low or full. On low, few slots are free for sellers that register themselves. On full, none is free and working sellers wait in line until we make room. Raise INDEX_MAX_SUBMITTED_SEEDS on Railway, and check the server's memory first: every listing is held in memory and crawled on each cycle. The counts are on the operator endpoint, /__operator/seller-registrations.json (slots, operator token). The waiting sellers are read, oldest first, at the next crawl cycles after the raise. Auto-closes when the word reads ok.",
   },
   {
     // A top outside payer's verified paid calls are failing

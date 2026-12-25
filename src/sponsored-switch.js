@@ -26,7 +26,9 @@ export function sponsoredOptOut(v) {
 // own service. SELLER_ADS is "on" (sold and shown), "closing" (ads already paid
 // for run to their end, none is sold) or anything else (off: nothing is sold or
 // shown, and an ad still running is held, then ended with its unused days
-// refunded).
+// owed back).
+// A paid ad is read by us before it starts (sellerAdsReadFirst): until then it
+// is shown nowhere, holds its place and its days have not begun.
 export const SELLER_ADS_PATH = "/sell/ads";
 /** The countries whose businesses may order a seller ad. The United States only
  *  for now: an EU or UK order needs its VAT number, its card's country and the
@@ -38,18 +40,26 @@ export const SELLER_AD_LINK_PATH = "/sponsored/go";
 export const SELLER_AD_CENTS = 1000;
 export const SELLER_AD_DAYS = 7;
 export const SELLER_AD_PRICE = `$${SELLER_AD_CENTS / 100}`;
-/** An ad we paused is ended, its unused days refunded, after this many days. */
+/** An ad we paused is ended, its unused days owed back, after this many days. */
 export const SELLER_AD_PAUSE_MAX_DAYS = 7;
 /** An unpaid draft is deleted after this many days. */
 export const SELLER_AD_DRAFT_KEEP_DAYS = 7;
 /** An advertiser's email is deleted this many days after its ad ends. */
 export const SELLER_AD_EMAIL_KEEP_DAYS = 90;
+/** A paid ad not read by us this many days after its payment does not start, and its whole price is owed back. */
+export const SELLER_AD_REVIEW_MAX_DAYS = 3;
 export const sellerAdsMode = (env = process.env) => { const v = String(env?.SELLER_ADS ?? "").trim(); return v === "on" || v === "closing" ? v : "off"; };
+/** A paid ad waits until we have read it, and starts then: so unless SELLER_ADS_REVIEW is "off", which starts an ad at its payment. */
+export const sellerAdsReadFirst = (env = process.env) => String(env?.SELLER_ADS_REVIEW ?? "").trim() !== "off";
 /** Paid seller ads are shown, and their copy is served. */
 export const sellerAdsShown = (env = process.env) => sellerAdsMode(env) !== "off";
-let recordsHeld = false;
-/** The store (src/seller-ads.js) says whether it holds any order or ad, each time it is read or written. */
-export const noteSellerAdRecords = (held) => { recordsHeld = held === true; };
+/** USDC beside the card on a seller ad's checkout: SELLER_ADS_USDC is exactly "on", ads are sold, and each is read before it starts (an ad paid in USDC never starts by itself). */
+export const sellerAdsUsdc = (env = process.env) => sellerAdsMode(env) === "on" && String(env?.SELLER_ADS_USDC ?? "").trim() === "on" && sellerAdsReadFirst(env);
+let recordsHeld = false, usdcRecordsHeld = false;
+/** The store (src/seller-ads.js) says whether it holds any order or ad, and any whose checkout offered USDC, each time it is read or written. */
+export const noteSellerAdRecords = (held, usdc = false) => { recordsHeld = held === true; usdcRecordsHeld = usdc === true; };
+/** What the terms and /privacy say of USDC is served while it is offered, and after that while a record of one is held. */
+export const sellerAdUsdcTextsServed = (env = process.env) => sellerAdsUsdc(env) || usdcRecordsHeld;
 /** The /privacy item, the advertising terms and the private page are served: while ads may run, and after that while any record is held. */
 export const sellerAdTextsServed = (env = process.env) => sellerAdsShown(env) || recordsHeld;
 /** A seller ad can be bought: the switch, the card checkout with its signed

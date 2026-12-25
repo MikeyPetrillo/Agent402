@@ -13,8 +13,8 @@ live in `.claude/rules/`.
 2. Push and open a draft pull request. Every push to the development branch runs every test lane
    in `.github/workflows/deploy.yml`; read the push-event run, not the pull-request-event run.
 3. Merge only with `scripts/merge-on-green.sh <pr>`: it requires a push-event run with every
-   required check green on the tested commit, waits for the security review summary of that
-   commit, and merges pinned to that commit.
+   required check green on the tested commit, a clean Snare block and the other five reviews
+   recorded for that commit (`scripts/lib/required-reviews.js`), and merges pinned to it.
 4. A merge to `main` tests and deploys. A run on `main` is never canceled by a newer push; a
    second merge's run waits for the first.
 5. Verify the release: `GET /health` reports the new build in `meta.build`, and
@@ -107,6 +107,17 @@ on-chain proof of the payment (`src/payment-verify.js`).
    amount against the per-refund, per-run and per-payer caps in `scripts/refund-run.js`.
 2. The live run, which sends money, is started by the owner after reading the dry run.
 3. Confirm `refundsOwed` returns to `ok` on `/api/gateway-status`; the page then closes.
+
+A seller ad's refund is approved from the daily mail: open its link, tap
+Run workflow, paste the refund's 12-character code, run it, and approve the
+second job. The run is public and prints no ad, seller or amount; if nothing
+was sent, a mail says why. It needs two operator actors, `ad-refund-check` and
+`ad-refund-send` (`docs/operator-actors.md`): the secret
+`OPERATOR_TOKEN_AD_REFUND_CHECK` in the repository, and
+`OPERATOR_TOKEN_AD_REFUND_SEND` in the `refund-approval` environment alone,
+which must require a reviewer and allow the `main` branch only. Until both
+exist the workflow stops, and `refundClick` on
+`GET /__operator/seller-ads.json` says what the server is missing.
 
 ## Drain and restarts
 

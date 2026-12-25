@@ -107,6 +107,152 @@ await admin.query("DROP TABLE IF EXISTS decide_decision_steps, decide_decisions,
   await pool.end();
 }
 
+// ---- the boot load has a longer statement limit of its own, and nothing else does ----
+{
+  const pool = mk();
+  // Every read of the table now takes 2 s, past this pool's 1.5 s limit.
+  await admin.query("ALTER TABLE decide_tools RENAME TO decide_tools_kept");
+  await admin.query("CREATE VIEW decide_tools AS SELECT * FROM decide_tools_kept WHERE (SELECT true FROM pg_sleep(2))");
+  const store = new PgToolStore(pool);
+  const read = async (limits) => { const ids = []; let err = null; try { await store.load((row) => ids.push(row.id), limits); } catch (e) { err = e; } return { ids, err }; };
+  const plain = await read();
+  ok(/statement timeout/i.test(plain.err?.message || ""), "CONTROL: under the pool's limit the slow load is cut off");
+  const own = await read({ statementMs: 10_000, tries: 1, totalMs: 60_000 });
+  ok(!own.err && own.ids.length === 1200 && new Set(own.ids).size === 1200, `under its own limit the same load finishes, each row once (${own.err?.message || own.ids.length})`);
+  const limits = new Set();
+  const held = await Promise.all(Array.from({ length: 5 }, () => pool.connect()));
+  for (const c of held) { limits.add((await c.query("SHOW statement_timeout")).rows[0].statement_timeout); c.release(); }
+  ok(limits.size === 1 && limits.has("1500ms"), `every pool connection keeps the pool's limit afterwards (${[...limits].join()})`);
+  const cut = await read({ statementMs: 1_200, tries: 2, totalMs: 60_000 });
+  ok(/statement timeout/i.test(cut.err?.message || "") && cut.ids.length === 0, "the load's own limit is enforced, and its tries end");
+  await admin.query("DROP VIEW decide_tools");
+  await admin.query("ALTER TABLE decide_tools_kept RENAME TO decide_tools");
+
+  // boot() reads the index under those limits (stopped there, before it listens).
+  process.env.DECIDE_DATABASE_URL = URL_;
+  const { boot, state, BOOT_LOAD, BOOT_MS } = await import("../services/decide/server.js");
+  const load = PgToolStore.prototype.load;
+  let passed = null;
+  PgToolStore.prototype.load = async (_onRow, l) => { passed = l; throw new Error("stop here"); };
+  let stopped = null;
+  try { await boot(); } catch (e) { stopped = e; }
+  PgToolStore.prototype.load = load;
+  ok(stopped?.message === "stop here" && passed?.statementMs === BOOT_LOAD.statementMs && passed.tries === BOOT_LOAD.tries && passed.totalMs > 0 && passed.totalMs < BOOT_MS, `the service boots with the load's own limits, inside the boot's (${JSON.stringify(passed)})`);
+  ok(BOOT_LOAD.statementMs > 15_000 && BOOT_LOAD.tries > 1, "longer than the pool's 15 s, and tried again");
+  ok((await state.pool.query("SHOW statement_timeout")).rows[0].statement_timeout === "15s", "the service's other statements stay at 15 s");
+  await state.pool.end();
+  await pool.end();
+}
+
+// ---- the whole process listens or fails inside its bound, on a slow load ----
+{
+  const { spawn } = await import("node:child_process");
+  const { createServer } = await import("node:net");
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const src = readFileSync(new URL("../services/decide/server.js", import.meta.url), "utf8");
+  const { BOOT_MS } = await import("../services/decide/server.js");
+  const wait = 90_000; // the service's own health timeout on Railway
+  ok(wait - BOOT_MS >= 10_000, `the boot's bound (${BOOT_MS} ms) ends at least 10 s inside the health wait (${wait} ms)`);
+  ok(/boot\(\{ endAt: Date\.now\(\) - Math\.round\(process\.uptime\(\) \* 1000\) \+ BOOT_MS \}\)/.test(src), "and counts from the process's start");
+  const freePort = () => new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
+  // The service in a process of its own. DECIDE_TEST_FULL_BOOT=1 runs it as
+  // production does, under the full bound; otherwise under one of 12 s.
+  const full = process.env.DECIDE_TEST_FULL_BOOT === "1";
+  const bound = full ? BOOT_MS : 12_000;
+  const path = fileURLToPath(new URL("../services/decide/server.js", import.meta.url));
+  const runBoot = async (releaseAfter) => {
+    const port = await freePort();
+    // Another session holds the table, so the load's reads wait.
+    const holder = await admin.connect();
+    await holder.query("BEGIN");
+    await holder.query("LOCK TABLE decide_tools IN ACCESS EXCLUSIVE MODE");
+    const code = `const { boot } = await import(${JSON.stringify(path)}); boot({ endAt: Date.now() - Math.round(process.uptime() * 1000) + ${bound} }).catch((e) => { console.error("[decide] boot failed:", e); process.exit(1); });`;
+    const t0 = Date.now();
+    const child = spawn(process.execPath, full ? [path] : ["--input-type=module", "-e", code], { env: { ...process.env, PORT: String(port), DECIDE_DATABASE_URL: URL_, DECIDE_SOURCE_URL: "", DECIDE_INTERNAL_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", exit = null;
+    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+    child.on("exit", (c) => { exit = c ?? "signal"; });
+    let held = true, early = false, upAt = null;
+    const release = async () => { if (held) { held = false; await holder.query("ROLLBACK"); holder.release(); } };
+    try {
+      while (exit === null && upAt === null && Date.now() - t0 < bound + 10_000) {
+        if (held && releaseAfter !== null && Date.now() - t0 >= releaseAfter) await release();
+        const up = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_000) }).then((r) => r.status === 200, () => false);
+        if (up) { upAt = Date.now() - t0; early = held; }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return { ms: upAt ?? Date.now() - t0, exit, up: upAt !== null, early, out };
+    } finally { await release(); if (exit === null) { child.kill(); await new Promise((r) => child.once("exit", r)); } }
+  };
+  const never = await runBoot(null);
+  ok(never.exit === 1 && !never.up && never.ms <= bound + 2_000 && /boot failed/.test(never.out), `a load that never finishes ends the process with its reason, never listening (exit ${never.exit}, ${never.ms} ms of ${bound}: ${never.out.match(/boot failed:[^\n]*/)?.[0]})`);
+  const slow = await runBoot(Math.round(bound * 0.55));
+  ok(slow.up && !slow.early && slow.ms < bound && /loaded 1200 rows/.test(slow.out), `a slow load that finishes in time listens, and only then (${slow.ms} ms of ${bound})`);
+}
+
+// ---- a database that drops connections while the service sets it up ----
+{
+  const { spawn } = await import("node:child_process");
+  const net = await import("node:net");
+  const { fileURLToPath } = await import("node:url");
+  const target = new URL(URL_);
+  // Between the service and the database: `cut(n, chunk)` true ends connection n;
+  // "answer" passes the chunk on and drops the database's answer to it.
+  const proxied = async (cut) => {
+    let n = 0;
+    const open = new Set();
+    const server = net.createServer((a) => {
+      const id = ++n;
+      const b = net.connect(Number(target.port || 5432), target.hostname);
+      for (const s of [a, b]) { open.add(s); s.on("error", () => {}); s.on("close", () => { open.delete(s); a.destroy(); b.destroy(); }); }
+      let mute = false;
+      a.on("data", (d) => {
+        const c = cut(id, d.toString("latin1"));
+        if (c === "answer") { mute = true; b.write(d); } else if (c) { a.destroy(); b.destroy(); } else b.write(d);
+      });
+      b.on("data", (d) => { if (mute) a.destroy(); else a.write(d); });
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const url = new URL(URL_); url.hostname = "127.0.0.1"; url.port = String(server.address().port);
+    return { url: url.href, seen: () => n, close: () => { server.close(); for (const s of open) s.destroy(); } };
+  };
+  const path = fileURLToPath(new URL("../services/decide/server.js", import.meta.url));
+  const bootOver = async (url) => {
+    const code = `const { boot } = await import(${JSON.stringify(path)}); boot({ endAt: Date.now() + 15000 }).then(() => { console.log("LISTENING"); process.exit(0); }, (e) => { console.error("boot failed:", e.code || "", e.message); process.exit(1); });`;
+    const t0 = Date.now();
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, PORT: "0", DECIDE_DATABASE_URL: url, DECIDE_SOURCE_URL: "", DECIDE_INTERNAL_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+    const exit = await new Promise((r) => child.once("exit", r));
+    return { exit, out, ms: Date.now() - t0 };
+  };
+  const first = await proxied((id) => id <= 2);
+  const r1 = await bootOver(first.url); first.close();
+  ok(r1.exit === 0 && /LISTENING/.test(r1.out), `connections dropped at the start are tried again and the service listens (exit ${r1.exit}, ${first.seen()} connections)`);
+  const down = await bootOver("postgres://decide@127.0.0.1:1/none");
+  ok(down.exit === 1 && down.ms < 20_000 && /ECONNREFUSED/.test(down.out), `a database that stays unreachable ends the boot inside its bound, with why (${down.ms} ms)`);
+  const missing = new URL(URL_); missing.pathname = "/decide_no_such_database";
+  const wrong = await bootOver(missing.href);
+  ok(wrong.exit === 1 && !/database setup failed/.test(wrong.out) && /3D000/.test(wrong.out), "an answer from the database that is not a connection failure is not tried again");
+
+  // Cut in the middle of a migration, and at its commit: each is applied once.
+  const { whileConnecting } = await import("../services/decide/migrations.js");
+  for (const [at, how, word] of [["INSERT INTO decide_migrations", true, "before its record"], ["COMMIT", "answer", "after its commit, before the answer,"]]) {
+    await admin.query("DROP SCHEMA IF EXISTS decide_retry CASCADE"); await admin.query("CREATE SCHEMA decide_retry");
+    let cuts = 0;
+    const p = await proxied((_id, text) => (text.includes(at) && cuts < 2 && ++cuts > 0 ? how : false));
+    const pool = new pg.Pool({ connectionString: p.url, max: 5, statement_timeout: 15_000, options: "-c search_path=decide_retry" });
+    pool.on("error", () => {});
+    let err = null;
+    try { await whileConnecting(() => migrate(pool), Date.now() + 15_000); } catch (e) { err = e; }
+    const { rows } = await admin.query("SELECT id FROM decide_retry.decide_migrations ORDER BY id");
+    ok(!err && cuts === 2 && rows.length === MIGRATIONS.length, `a migration cut off ${word} is applied and recorded once (${err?.message || `${rows.length} of ${MIGRATIONS.length}`})`);
+    await pool.end(); p.close();
+  }
+  await admin.query("DROP SCHEMA decide_retry CASCADE");
+}
+
 // ---- a stream that repeats an id syncs (Postgres refuses to upsert one row twice in a batch) ----
 {
   const pool = mk();

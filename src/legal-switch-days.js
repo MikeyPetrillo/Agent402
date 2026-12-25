@@ -23,7 +23,7 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const RETRY_MS = 60_000;
 let doc = null;
 const docOf = () => (doc ||= createJsonDocument({ name: LEGAL_SWITCH_DAYS_DOC, file: join(dataRoot(), "legal-switch-days.json"), log: () => {} }));
-let days = {}; // switch name -> { on, day }
+let days = {}; // switch name -> { on, day, at? }
 
 /**
  * Record today for each switch whose state differs from the one kept.
@@ -40,7 +40,10 @@ export async function recordLegalSwitches(switches, { now = Date.now() } = {}) {
       for (const [name, on] of Object.entries(switches)) {
         if (kept[name]?.on === on) continue;
         moved = true;
-        next[name] = { on, day: kept[name] || on ? today : null };
+        // `at` is the moment this boot saw the switch go on: a day is too
+        // coarse for a reader that must tell "before it went on" from
+        // "after" on that same day (legalSwitchMoment).
+        next[name] = { on, day: kept[name] || on ? today : null, ...(on ? { at: now } : {}) };
       }
       return moved ? { switches: next } : SKIP_UPDATE;
     }, { fallback: null });
@@ -64,5 +67,19 @@ export function legalSwitchDate(own, name, { on, textDate, today = new Date().to
   return latest;
 }
 
+/** The day `name` was last turned on, while it is on; null when it is off or no day is recorded. */
+export function legalSwitchDay(name) {
+  const d = days[name];
+  return d && d.on === true && DAY_RE.test(String(d.day || "")) ? d.day : null;
+}
+
+/** The moment (ms) `name` was last turned on, while it is on; null when it is off or no moment is recorded. */
+export function legalSwitchMoment(name) {
+  const d = days[name];
+  return d && d.on === true && Number.isFinite(d.at) && d.at > 0 ? d.at : null;
+}
+
 /** Test seam. */
 export function __resetLegalSwitchDaysForTest() { days = {}; doc = null; }
+/** Test seam: the kept state as a boot would have read it. */
+export function __setLegalSwitchDaysForTest(next) { days = next && typeof next === "object" ? { ...next } : {}; }

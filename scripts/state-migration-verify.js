@@ -93,7 +93,7 @@ const LAZY = {
   "leaderboard-funding.json": "read at the first seller scan", "leaderboard-history.json": "read by the trending tool", "tempo-transfers.json": "read at the first MPP leaderboard refresh",
   "tweet-queue-state.json": "a read-only boot never imports its own file", "submitted-seeds.json": "fixed /data path, read by the crawler", "origin-successions.json": "fixed /data path, read by the crawler", "submission-waitlist.json": "fixed /data path, read by the crawler",
   "removed-origins.json": "fixed /data path, read by the crawler", "x402-gone-routes.json": "fixed /data path, read by the crawler", "mpp-subscriptions.json": "needs the MPP subscriptions engine",
-  "stripe-subscriptions.json.webhooks.json": "needs the Stripe engine", "monitor-runs.json": "needs the Stripe engine", "email-status.json": "read at the first send or status read",
+  "stripe-subscriptions.json.webhooks.json": "needs the Stripe engine", "stripe-subscriptions.json.unread.json": "written while a payment's invoice cannot be read", "monitor-runs.json": "needs the Stripe engine", "email-status.json": "read at the first send or status read",
 };
 const docFiles = readdirSync(dataDir).filter((x) => x.endsWith(".json") && statSync(f(x)).isFile());
 for (const x of docFiles) {

@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { waitUntil } from "./lib/wait-until.js";
 import { privateReadText, privateWriteAtomic, privateLockHost } from "../src/private-file.js";
 
 let pass = 0, fail = 0;
@@ -81,6 +82,29 @@ for await (const line of createInterface({ input: process.stdin })) {
   console.log(JSON.stringify({ ok: d.ok === true, code: d.code || null, stole }));
 }`;
 
+// A child for the paid-back rule (SOR_WALLET_DAILY_PAID_BACK=on): "paid" books
+// one spend and clears it as a covered purchase, "spend" books one, "owe" marks
+// the last cleared one's charge as owed back, "read" folds the file in and
+// answers what this process counts.
+const PAID_CHILD = `await import(${offline});
+const g = await import(${guard});
+const { createInterface } = await import("node:readline");
+let last = null;
+console.log(JSON.stringify({ ready: true }));
+for await (const line of createInterface({ input: process.stdin })) {
+  const cmd = line.trim();
+  if (cmd === "paid" || cmd === "spend") {
+    const d = await g.reserveSpend(null, ${SPEND}, { chain: "base" });
+    if (d.ok && cmd === "paid") { g.spendPaidBack([d.handle], ${SPEND}); last = d.handle; }
+    console.log(JSON.stringify({ ok: d.ok === true, code: d.code || null, paidOut: /paid out the most/.test(d.reason || "") }));
+  } else if (cmd === "owe") {
+    console.log(JSON.stringify({ ok: g.spendOwedBack([last]) }));
+  } else if (cmd === "read") {
+    await g.maySpend(null, 0, { chain: "base" });
+    console.log(JSON.stringify({ counted: g.walletDailySpentUsd("base"), paidOut: g.walletDailyPaidOutUsd("base") }));
+  }
+}`;
+
 function startChild(env, source = CHILD) {
   const child = spawn(process.execPath, ["--input-type=module", "-e", source], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
   const queue = [];
@@ -99,6 +123,7 @@ function startChild(env, source = CHILD) {
     spend: async () => { child.stdin.write("spend\n"); return next(); },
     steal: async () => { child.stdin.write("steal\n"); return next(); },
     burst: async (count, usd) => { child.stdin.write(`burst ${count} ${usd}\n`); return next(); },
+    send: async (cmd) => { child.stdin.write(`${cmd}\n`); return next(); },
     pid: child.pid,
     stop: () => new Promise((res) => { child.once("exit", res); child.stdin.end(); }),
   };
@@ -160,6 +185,44 @@ try {
     // The processes really overlapped: rows from more than one of them (which
     // ones win the ceiling is the lock's order, not a contract).
     ok(new Set(rows.map((r) => r.o)).size >= 2, `rows from several processes are kept (${new Set(rows.map((r) => r.o)).size} owners of ${PROCS})`);
+  }
+
+  // The paid-back rule across two processes on one file: a purchase one
+  // process cleared is no spend under the other's ceiling and still counts as
+  // paid out there; a charge owed back afterwards counts for both again; and
+  // CONTROL, a process without the switch reads every purchase in the same
+  // file as counted.
+  {
+    const file = join(dir, "paid-back.json");
+    const on = { ...envFor(file), SOR_WALLET_DAILY_PAID_BACK: "on", SOR_WALLET_DAILY_GROSS_USD: String(5 * SPEND) };
+    const near = (x, y) => Math.abs(x - y) < 1e-9;
+    const a = startChild(on, PAID_CHILD);
+    const b = startChild(on, PAID_CHILD);
+    await a.ready(); await b.ready();
+    const cleared = [];
+    for (let i = 0; i < 3; i++) cleared.push(await a.send("paid"));
+    ok(cleared.every((r) => r.ok), `one process buys three of ${SPEND} and each is covered by its buyer's payment`);
+    // The clearing reaches the file on the ledger's short write delay.
+    const folded = () => (JSON.parse(privateReadText(file) || "{}")?.chains?.base || []).filter((r) => r.back === true);
+    await waitUntil(() => folded().length === 1 && folded()[0].n === 3, { stepMs: 100 });
+    ok(folded().length === 1 && folded()[0].n === 3 && near(folded()[0].usd, 3 * SPEND), `the file holds the three as one cleared row (${JSON.stringify(folded())})`);
+    const seen = await b.send("read");
+    ok(seen.counted === 0 && near(seen.paidOut, 3 * SPEND), `the other process counts none of them as spend and all of them as paid out (${JSON.stringify(seen)})`);
+    const more = [await b.send("spend"), await b.send("spend"), await b.send("spend")];
+    ok(more[0].ok && more[1].ok && !more[2].ok && more[2].code === "wallet_daily_ceiling" && more[2].paidOut === true,
+      `it buys two more, and a third is refused by the ceiling on everything paid out across both (${JSON.stringify(more)})`);
+    const owed = await a.send("owe");
+    const after = await b.send("read");
+    ok(owed.ok === true && near(after.counted, 3 * SPEND) && near(after.paidOut, 5 * SPEND), `a charge owed back counts under the other process's ceiling at once (${JSON.stringify(after)})`);
+    const rows = JSON.parse(privateReadText(file) || "{}")?.chains?.base || [];
+    ok(rows.length === 4 && rows.filter((r) => r.back === true).length === 1 && rows.find((r) => r.back === true).n === 2, `the file holds two cleared in one row, the owed one and the other process's two (${rows.length} rows)`);
+    const c = startChild(envFor(file), PAID_CHILD);
+    await c.ready();
+    const plain = await c.send("read");
+    ok(near(plain.counted, 5 * SPEND) && near(plain.paidOut, 5 * SPEND), `CONTROL: without the switch a process reads every purchase in that file as counted (${JSON.stringify(plain)})`);
+    const refused = await c.send("spend");
+    ok(refused.ok === false && refused.code === "wallet_daily_ceiling" && refused.paidOut === false, "and is refused by the one ceiling, as before");
+    await a.stop(); await b.stop(); await c.stop();
   }
 
   // A lock left by a process that is gone is taken over; a lock a live

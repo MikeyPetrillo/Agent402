@@ -979,6 +979,7 @@ await rm(dir, { recursive: true, force: true });
     fundingRunway: "operator view only: a forecast from readings the low-water words already take, each of which pages on its own word (src/funding-runway.js); low-soon is mailed once to the operator (src/funding-notice.js)",
     operatorSignIn: "paged, as operatorGuessing beside it, by a private mail to the operator (src/operator-sign-in-watch.js sendOperatorNotice): a public issue would tell whoever holds a stolen credential that it was noticed",
     operatorLegacyToken: "operator view only: a rollout reading (the shared operator token is still accepted beside per-actor tokens, src/operator-actors.js); the operator turns it off with OPERATOR_LEGACY_TOKEN=off, and no call or page is answered differently while it reads attention",
+    sellerAdReview: "operator view only: a paid seller ad waits for a person's decision; the operator is mailed when it starts waiting, again before its wait ends, and each day while a refund is owed (src/seller-ads.js)",
   };
   const server = serverSource();
   const start = server.indexOf('app.get("/api/gateway-status"');

@@ -832,7 +832,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (const [k, b] of Object.entries({ company: { csv: `company,title,phone\n${W},CEO,${P}\n${L},CTO,${P}` }, desk: [{ contact: "\u524d\u53f0", title: "Receptionist", phone: P }], none: { rows: [[W, "CEO", P], [L, "CTO", P]] }, dept: [{ contact: "\u4eba\u4e8b\u90e8", title: "Manager", phone: P }] })) ok(scanPersonData(b) === null, `control: no person's column or a desk (${k})`);
 }
 {
-  // A desk is no person. (A job ad whose employer's name has no company word is still read as on live: a recorded leftover.)
+  // A desk is no person.
   const PH = "+1 415 555 0132";
   for (const b of [{ company: "Acme Inc", title: "Store Manager", phone: PH }, { company: "Acme Inc", contact: "Guest Relations", role: "Agent", phone: PH }, { name: "Human Resources", title: "Recruiter", phone: PH }, { contact: "Customer Service", title: "Receptionist", phone: PH }, { contact: "Order Status", title: "Service Representative", phone: PH }]) ok(scanPersonData(b) === null, `control: a desk is delivered (${JSON.stringify(b).slice(0, 70)})`);
   for (const n of ["Robert Service", "Grace Care", "Tom School", "Jane Store", "Ann Line", "Bob Shop"]) ok(scanPersonData([{ name: n, title: "CEO", phone: PH }])?.pattern === "person_role_row", `a person whose last name is a business word is a person (${n})`);
@@ -857,6 +857,138 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (const [k, b] of Object.entries({ titled: { csv: `Leads 2026\nname,title,phone\n${W},CEO,${T}\n${W2},CTO,${T}` }, titleRow: { rows: [["Leads 2026"], ["name", "title", "phone"], [W, "CEO", T], [W2, "CTO", T]] }, number: { rows: [["name", "title", "phone", 1], [W, "CEO", T, 2]] }, objects: { columns: [{ field: "name" }, { field: "title" }, { field: "phone" }], data: [[W, "CEO", T]] }, byColumn: { name: [W, W2], title: ["CEO", "CTO"], phone: [T, T] }, html: { t: `<table><tr><th>name</th><th>title</th><th>phone</th></tr><tr><td>${W}</td><td>CEO</td><td>${T}</td></tr></table>` } })) ok(scanPersonData(b)?.pattern === "person_role_row", `a lead table with uncased names is withheld (${k})`);
   ok(scanPersonData({ contact: ["Jane Doe", "CEO", T], employee: ["Raj Patel", "CTO", T] })?.pattern === "person_role_row", "one array a person, under person keys, is read as records");
   for (const [k, b] of Object.entries({ cities: { city: ["\u6771\u4eac", "\u5927\u962a"], title: ["CEO", "CTO"], phone: [T, T] }, prices: { name: ["a", "b"], price: [1, 2] } })) ok(scanPersonData(b) === null, `control: columns that name no person (${k})`);
+}
+{
+  // A job advert names a job and an employer, and no person. One that also gives a line to call beside an employer
+  // whose name could be a person's is withheld weak; the same adverts with no line are delivered.
+  const PH = "+1 919 555 0142", AD = { title: "Sales Manager", company: "Bright Harbor", location: "Salt Lake City, UT", apply_url: "https://jobs.example/a/1", posted_at: "2026-01-05" }, CALL = { ...AD, phone: PH };
+  const without = (o, ...ks) => Object.fromEntries(Object.entries(o).filter(([k]) => !ks.includes(k)));
+  const weakRow = (r) => r?.pattern === "person_role_row" && r.weak === true, strongRow = (r) => r?.pattern === "person_role_row" && !r.weak;
+  const adverts = (A, phone) => ({
+    record: A, list: { jobs: [A, { ...A, company: "Silver Creek" }] },
+    "a jobs list and a posted date": { jobs: [{ job_title: "Data Engineer", companyName: "Bright Harbor", postedAt: "2026-01-05", ...phone }] },
+    "marks among empty ones": { ...A, salary: null, job_id: "N/A" }, "a department of a named employer": { ...A, department: "Field Operations", category: "Home Repair" },
+    "a vacancies list": { vacancies: [{ position: "Sales Manager", employer: "Bright Harbor", city: "Santa Fe", ...(phone || { updated: "2026-01-05" }) }] },
+    "schema.org": { "@type": "JobPosting", title: "Sales Manager", hiringOrganization: { "@type": "Organization", name: "Bright Harbor", ...(phone && { telephone: PH }) }, jobLocation: { address: { addressLocality: "Santa Fe" } }, datePosted: "2026-01-05" },
+    "the employer as a record": { ...A, company: { name: "Bright Harbor", ...phone } },
+    "a name-shaped title": { ...A, title: "Line Cook", seniority: "Associate", employment_type: "Full Time" },
+    csv: { csv: `title,company,location,${phone ? "phone" : "site"},salary_range,date_posted\nSales Manager,Bright Harbor,Santa Fe,${phone ? PH : "a.example"},50000-60000,2026-01-05\nData Engineer,Silver Creek,Denver,${phone ? PH : "b.example"},90000-95000,2026-01-06` },
+  });
+  for (const [k, b] of Object.entries(adverts(AD, null))) ok(scanPersonData(b) === null, `a job advert is delivered (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  for (const [k, b] of Object.entries(adverts(CALL, { phone: PH }))) ok(weakRow(scanPersonData(b)), `the same advert with a line to call is withheld, and never counts against the seller (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  // A person's inbox counts as a line does, however the advert gives it and in whatever order.
+  for (const [k, b] of Object.entries({
+    "an inbox": { ...AD, email: "dana@acme.example" }, "an inbox in initials": { ...AD, email: "dw@acme.example" }, "at a mail host": { ...AD, email: "zz991@gmail.com" }, "to apply": { ...AD, apply_phone: "919-555-0142" }, "in words": { ...AD, how_to_apply: "Call 919-555-0142 after ten" },
+    "digits alone": { ...AD, phone: "9195550142" }, "digits as the contact": { ...AD, contact: "9195550142" }, "digits as its number": { ...AD, contact_no: "9195550142" }, "digits as its details": { ...AD, contact_info: "9195550142" }, "a short key": { ...AD, ph: "9195550142" }, "a list of lines": { ...AD, phones: [PH] }, "first of all": { phone: PH, ...AD }, "before a date": { phone: PH, posted_at: "2026-01-05", closing_date: "2026-02-05", company: "Bright Harbor", title: "Sales Manager" },
+    "a person for an employer": { ...CALL, company: "Jane Doe" }, "a posting's employer": { "@type": "JobPosting", title: "CEO", hiringOrganization: { name: "Jane Doe", occupation: "CEO", telephone: PH } }, "a list of openings": { job_listings: [{ title: "Owner", company: "Jane Doe", phone: PH }] },
+    "a csv's inbox": { csv: `title,company,email,apply_url,date_posted\nSales Manager,Jane Doe,jane@acme.example,${AD.apply_url},2026-01-05\nData Engineer,Raj Patel,raj@acme.example,${AD.apply_url},2026-01-06` },
+  })) ok(weakRow(scanPersonData(b)), `an advert that gives a person-shaped employer and a line or an inbox is withheld weak (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  // Nothing else in an advert is one: a date, a number, pay, a role's inbox, the company's own line, a line elsewhere.
+  for (const [k, b] of Object.entries({
+    dates: { ...AD, updated: "2026-01-05T10:00:00Z", valid_through: "2026-02-05", created: 1767571200 }, numbers: { ...AD, id: 4155552671, job_id: "4155552671", ref: "2026-01-05-1234" }, pay: { ...AD, salary: "$120,000 - $150,000", salary_range: "120000-150000" }, "a code by post": { ...AD, location: "Santa Fe, NM 87501-1234" },
+    "a role's inbox": { ...AD, email: "careers@acme.example" }, "an inbox to apply": { ...AD, apply_email: "apply@acme.example", contact_email: "hiring.team@acme.example" }, "the company's line": { ...AD, company_phone: PH }, "a csv's company line": { csv: `title,company,company_phone,apply_url,date_posted\nSales Manager,Bright Harbor,${PH},${AD.apply_url},2026-01-05\nData Engineer,Silver Creek,${PH},${AD.apply_url},2026-01-06` },
+    "a site's own line": { support: { phone: PH }, jobs: [AD, { ...AD, company: "Silver Creek" }] }, "a company word": { ...CALL, company: "Bright Harbor Inc" }, "a one-word employer": { ...CALL, company: "Brightly", location: "Denver" }, "a two-word city": { ...CALL, company: "Acme Inc", location: "Santa Fe" }, "a department and terms": { ...CALL, company: "Acme Inc", department: "Field Operations", employment_type: "Full Time" },
+    "a contact in words": { ...AD, contact: "Apply on our site", contact_info: "See the advert" }, "a place with its line": { ...AD, company: "Acme Inc", location: `12 Main St, Santa Fe, ${PH}` },
+  })) ok(scanPersonData(b) === null, `an advert is delivered (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  // The day a job was posted or closes is no phone, in a list with nothing else of an advert's too.
+  for (const d of ["2026-01-05", "2026-01-05T10:00:00Z", "01/05/2026", 1767571200, "1767571200000"]) for (const k of ["posted_at", "datePosted", "closing_date"])
+    ok(scanPersonData([1, 2].map((i) => ({ title: "Sales Manager", company: "Bright Harbor", location: "Santa Fe, NM", url: `https://jobs.example/${i}`, [k]: d }))) === null, `a dated list of jobs with no contact is delivered (${k}: ${d})`);
+  ok(scanPersonData(`title,company,posted_at\nSales Manager,Bright Harbor,2026-01-05\nData Engineer,Silver Creek,2026-01-06`) === null, "...and as a csv");
+  ok(strongRow(scanPersonData({ title: "CEO", company: "Jane Doe", posted_at: "919-555-0142" })) && strongRow(scanPersonData({ phone: PH, posted_at: "2026-01-05", title: "CEO", company: "Jane Doe" })), "a phone under a day's key is a phone, and a day after a phone hides none");
+  // An advert's weak match hides no strong one beside it.
+  ok(scanPersonData({ jobs: [CALL], page: { note: "Ask jane.doe@acme.example" } })?.pattern === "personal_email" && strongRow(scanPersonData([CALL, { name: "Jane Doe", role: "CEO", phone: PH }])), "a person elsewhere in the answer is still a strong match");
+  // A place's field that holds a name, a job and a line of its own is a person's.
+  for (const [k, v] of Object.entries({ line: `Jane Doe, CEO, ${PH}`, inbox: "Jane Doe, CEO, jane@acme.example" })) ok(strongRow(scanPersonData({ ...AD, company: "Acme Inc", location: v })), `a person written out under a place is withheld (${k})`);
+  // Every person in an advert is read as in any record.
+  for (const [k, b] of Object.entries({
+    recruiter: { ...CALL, recruiter: "Jane Doe" }, "recruiter's record": { ...CALL, recruiter: { name: "Jane Doe", title: "Recruiter", phone: PH } }, "a plain name": { ...CALL, name: "Jane Doe" }, "a hiring manager": { jobs: [{ ...CALL, hiring_manager: "Jane Doe" }] },
+    "a person with a job in the employer's record": { title: "Sales Manager", hiringOrganization: { name: "Jane Doe", title: "CEO", phone: PH } },
+    "a contact in the employer's record": { ...CALL, company: { name: "Bright Harbor", contact: "Jane Doe", phone: PH } }, "a person before the employer": { contact: "Jane Doe", ...CALL },
+    "an address in the employer's name": { ...CALL, company: "Jane Doe", email: "jdoe@acme.example" }, "a person's address": { ...CALL, apply_email: "jane.doe@acme.example" }, "a person's own line": { ...CALL, mobile: PH },
+    "a person beside the employer's name": { ...CALL, company: "Bright Harbor, Jane Doe" },
+    csv: { csv: `title,company,recruiter,phone,salary_range,date_posted\nSales Manager,Bright Harbor,Jane Doe,${PH},50000-60000,2026-01-05\nData Engineer,Silver Creek,Raj Patel,${PH},90000-95000,2026-01-06` },
+  })) ok(scanPersonData(b) !== null && !scanPersonData(b).weak, `a person in a job advert is withheld (${k})`);
+  // Without an advert's own evidence, a name under a company key is read as before.
+  for (const [k, b] of Object.entries({
+    bare: { title: "CEO", company: "Jane Doe", phone: PH }, "one mark": { title: "CEO", company: "Jane Doe", phone: PH, salary: "90000" }, "pay and terms are one mark": { title: "CEO", company: "Jane Doe", phone: PH, salary: "90000", employment_type: "permanent" },
+    "a jobs list alone": { jobs: [{ title: "CEO", company: "Jane Doe", phone: PH }] }, "empty marks": { ...CALL, company: "Jane Doe", apply_url: null, posted_at: "" }, "marks in another record": { ad: without(CALL, "company"), lead: { title: "CEO", company: "Jane Doe", phone: PH } },
+    csv: { csv: `title,company,phone\nCEO,Jane Doe,${PH}\nCTO,Raj Patel,${PH}` },
+    "a jobs list and a number": { jobs: [{ job_title: "Data Engineer", companyName: "Bright Harbor", jobId: "88121", phone: PH }] },
+    "a number and pay": { title: "CEO", company: "Jane Doe", phone: PH, jobId: "7", salary: "90000" }, "a list of them": { leads: [{ job_id: 7, title: "Owner", company: "Jane Doe", phone: PH, salary: "n/a" }] },
+    "a number, pay and an address": { title: "CEO", company: "Jane Doe", email: "jane@acme.example", jobId: "7", salary: "90000" }, "...in initials": { title: "CEO", company: "Jane Doe", email: "jd@acme.example", jobId: "7", salary: "90000" },
+    "...at a mail host": { title: "CEO", company: "Jane Doe", email: "zz991@gmail.com", jobId: "7", salary: "90000" },
+    "a number and pay, csv": { csv: `title,company,phone,job_id,salary\nCEO,Jane Doe,${PH},1,10\nCTO,Raj Patel,${PH},2,10` },
+    "a number and pay, columns": { title: ["CEO", "CTO"], company: ["Jane Doe", "Raj Patel"], phone: [PH, PH], jobId: [1, 2], salary: [1, 2] },
+    "a csv's empty marks": { csv: `title,company,phone,apply_url,posted_at\nCEO,Jane Doe,${PH},n/a,-\nCTO,Raj Patel,${PH},,` },
+    ...Object.fromEntries([[false, 0], ["N/A", "n/a"], [[], {}], ["-", "unknown"], [" ", "TBD"], [[null], { min: null }]].map(([a, b]) => [`marks that say nothing (${JSON.stringify([a, b])})`, { ...CALL, company: "Jane Doe", apply_url: a, posted_at: b }])),
+    "one mark and empty ones": { ...without(CALL, "apply_url"), company: "Jane Doe", salary: 0, jobId: false },
+  })) ok(strongRow(scanPersonData(b)), `with no advert around it, a person under a company key is withheld (${k})`);
+  // A title's key is found however it is written.
+  for (const k of ["job title", "job-title", "TITLE", "Posi_tion", "ti\u200btle", "job_name"]) ok(scanPersonData({ ...without(AD, "title"), [k]: "Sales Manager" }) === null, `an advert's title key in any spelling (${JSON.stringify(k)})`);
+  ok(scanPersonData({ ...without(CALL, "title"), headline: "Sales Manager" })?.pattern === "person_role_row", "a record with no title's key is no advert");
+  // A name under an advert's title, role, department or category is a post's only beside an employer.
+  for (const k of ["title", "role", "department", "category"]) for (const [j, b] of Object.entries({ "a number and pay": { jobId: "7", salary: "90000" }, "no employer": { apply_url: AD.apply_url, posted_at: AD.posted_at }, "an empty employer": { apply_url: AD.apply_url, posted_at: AD.posted_at, company: "N/A" } }))
+    ok(scanPersonData({ position: "CEO", [k]: "Jane Doe", phone: PH, ...b })?.pattern === "person_role_row", `a person under ${k} is withheld (${j})`);
+  ok(scanPersonData({ csv: `position,title,phone,apply_url,date_posted\nCEO,Jane Doe,${PH},${AD.apply_url},2026-01-05\nCTO,Raj Patel,${PH},${AD.apply_url},2026-01-05` })?.pattern === "person_role_row" && scanPersonData({ title: "CEO", location: "Jane Doe", phone: PH, jobId: "7", salary: "90000" })?.pattern === "person_role_row", "...and in a table's columns, and under a place with no advert around it");
+
+  // A name under a place's key of an advert that names no employer, or under a title's key beside another that holds the
+  // job, may be a person's: with a line to call the advert is withheld weak, and delivered without one.
+  const NOBODY = { title: "CEO", apply_url: AD.apply_url, posted_at: AD.posted_at }, POST = { role: "CEO", company: "Acme Inc", apply_url: AD.apply_url, posted_at: AD.posted_at };
+  for (const [k, b] of Object.entries({
+    ...Object.fromEntries(["state", "city", "location"].map((x) => [x, { ...NOBODY, [x]: "Jane Doe" }])), "an empty employer": { ...NOBODY, company: "N/A", city: "Jane Doe" }, "a place's list": { ...NOBODY, city: ["Jane Doe"] },
+    "a posting's type": { "@type": "JobPosting", title: "CEO", location: "Jane Doe" }, position: { ...POST, position: "Jane Doe" }, title: { ...POST, title: "Jane Doe" }, "a job after the job": { ...POST, position: "Jane Doe", seniority: "Executive" },
+  })) ok(scanPersonData(b) === null && weakRow(scanPersonData({ ...b, phone: PH })), `a name under a place's or a title's key of an advert with a line is withheld weak (${k}: ${JSON.stringify(scanPersonData({ ...b, phone: PH }))})`);
+  ok(weakRow(scanPersonData({ vacancies: [{ city: "Jane Doe", title: "CEO", phone: PH }] })) && weakRow(scanPersonData({ ...NOBODY, location: `Jane Doe, ${PH}` })), "...in a list of vacancies, and with the line in the place's own field");
+  for (const h of ["title,city", "role,position,company"]) ok(weakRow(scanPersonData({ csv: `${h},date_posted,apply_url,phone\nCEO,Jane Doe,${h.includes("company") ? "Acme Inc," : ""}2026-01-05,${AD.apply_url},${PH}` })), `...and in a table's columns (${h})`);
+  ok(scanPersonData({ ...CALL, company: "Acme Inc", title: "Line Cook", location: "Santa Fe" }) === null, "control: a name-shaped title and place of a named employer are delivered with its line");
+  // The line of an advert counts under an office's key, and as digits alone under a key that names no other figure.
+  const HIS = { ...AD, title: "CEO", company: "Jane Doe" };
+  for (const [k, v] of [["office", PH], ["office", "4155550132"], ["office", 4155550132], ["office", [PH]], ["office_phone", PH], ["reach", "4155550132"], ["dial", 4155550132], ["reach", "020 7946 0958"], ["apply_to", "4155550132"]]) ok(weakRow(scanPersonData({ ...HIS, [k]: v })), `an advert's line is read under ${k} (${JSON.stringify(v)})`);
+  // ...whichever way its area code is written, which parts the value or leads it with a 1.
+  for (const v of ["(602) 555-5780", "1-602-555-5780", "1 (602) 555-5780", "1.602.555.5780"]) {
+    for (const k of ["office", "reach"]) ok(weakRow(scanPersonData({ ...HIS, [k]: v })) && weakRow(scanPersonData({ ...HIS, [k]: [v] })), `an advert's line is read under ${k} (${JSON.stringify(v)})`);
+    ok(scanPersonData({ ...AD, company: "Acme Robotics Inc", office: v }) === null && scanPersonData({ ...HIS, company_phone: v }) === null, `control: it withholds no employer that is no person, nor a company's own line (${v})`);
+  }
+  ok(scanPersonData({ ...HIS, external_id: "1-602-555-5780", posted: "2026-01-05", salary: "(40) 602,000", sku: "VP-2231", size: "(12) 602-5780 mm" }) === null, "control: an advert's numbers, days, pay and codes are no line");
+  for (const k of ["reach", "office_phone"]) ok(weakRow(scanPersonData({ csv: `title,company,date_posted,apply_url,${k}\nCEO,Jane Doe,2026-01-05,${AD.apply_url},4155550132` })), `...and under a table's heading (${k})`);
+  ok(scanPersonData({ ...AD, views: 4155552671, external_id: "4155552671", gh_jid: "4155552671", reference: "4155552671", salary_min: "4155552671", lat: "35.68700001" }) === null && scanPersonData({ ...AD, office: "12 Main St, Santa Fe" }) === null, "control: an advert's counts, numbers and office address are no line");
+  // A short code beside a name and a contact may be a job's level: withheld weak, and never in a job's place.
+  for (const [k, b] of Object.entries({
+    title: { name: "Jane Doe", title: "CEO-01" }, level: { name: "Jane Doe", level: "VP-22" }, letters: { name: "Jane Doe", sku: "VP-BLU" }, joined: { name: "Jane Doe", sku: "CEO1" }, "beside words": { name: "Jane Doe", level: "VP-22 x 2" }, customer: { customer: "Jane Doe", sku: "VP-22" },
+  })) ok(weakRow(scanPersonData([{ ...b, phone: PH }])) && weakRow(scanPersonData([{ phone: PH, ...b }])), `a short code beside a person's name and phone is a weak match (${k})`);
+  ok(weakRow(scanPersonData([["Jane Doe", "VP-22", PH], ["Raj Patel", "CTO-01", PH]])) && weakRow(scanPersonData(`name,sku,phone\nJane Doe,VP-22,${PH}`)) && weakRow(scanPersonData("Jane Doe VP-22 919-555-0142\nRaj Patel CTO-01 919-555-0143")), "...in rows, in a table and in rows parted by spaces");
+  ok(scanPersonData({ name: "Jane Doe", title: "CEO-01" })?.pattern === "person_role_record", "...and with no contact, a person's record as before");
+  ok(strongRow(scanPersonData({ name: "Jane Doe", sku: "VP-BLU", phone: PH, role: "CEO" })) && strongRow(scanPersonData({ name: "Jane Doe", title: "VP", sku: "VP-22", phone: PH })), "a code beside a real job hides none of it");
+  for (const k of ["product", "item_name", "city"]) ok(scanPersonData({ [k]: "Santa Rosa", sku: "VP-22", phone: PH }) === null, `control: a short code beside a name under ${k} is a product's`);
+
+  // A row whose job may be a code counts only with the rows beside it: two other lines later, two real rows are read on their own.
+  ok(strongRow(scanPersonData(`Jane Doe VP-22 ${PH}\nOpen 919-555-0111\nCall us 919-555-0112\nRaj Patel CTO 919-555-0143\nAnn Lee CEO 919-555-0144`)), "a row with a code, long past, does not weaken two real rows");
+  // The caller's own name and code, or name and job, answered back are its own, whatever code or phone stands beside them.
+  ok(scanPersonData([{ name: "Jane Doe", level: "VP-22", phone: PH }], { sent: { q: "Jane Doe", l: "VP-22" } }) === null && weakRow(scanPersonData([{ name: "Jane Doe", level: "VP-22", phone: PH }], { sent: { q: "Jane Doe" } })), "a name and a code the caller sent are an echo; the name alone is not");
+  for (const b of [{ name: "Jane Doe", role: "CEO", sku: "VP-22", phone: PH }, { name: "Jane Doe", role: "CEO", phone: PH, sku: "VP-22" }]) ok(scanPersonData([b], { sent: { q: "Jane Doe", l: "CEO" } }) === null, `a code beside a name and a job the caller sent makes no match (${Object.keys(b)})`);
+  // Digits under a posting's own keys for its days, pay and numbers are no line.
+  for (const k of ["basesalary", "minsalary", "payrange", "dateposted", "validthrough", "applyby", "closingdate", "jobid", "vacancynumber", "postingurl", "employment_type"]) ok(scanPersonData({ ...HIS, [k]: "4155550132" }) === null, `ten digits under ${k} are no line`);
+
+  // A product code holding a job's initials names no job.
+  for (const [k, b] of Object.entries({
+    "orders csv": `order_id,city,sku,qty,phone\n1001,Salt Lake City,VP-2231,2,919-555-0142\n1002,Santa Fe,CPO-118,1,919-555-0143`,
+    "order record": { orders: [{ sku: "VP-2231", name: "Blue Ceramic Mug", phone: PH }] }, "a code inside": { rows: [{ product: "Blue Mug", ref: "ABC-VP-22", phone: PH }] }, "no separator": [["Blue Mug", "CPO118", PH]],
+    "a code beside words": { product: "Blue Mug", line: "VP-2231 x 2 boxes", phone: PH }, "spaced under its key": { sku: "VP 2231", product: "Blue Mug", phone: PH }, "one figure under its key": { item_code: "cpo-7", product: "Blue Mug", phone: PH }, "no figure under its key": { sku: "VP-BLU-XL", product: "Blue Mug", phone: PH },
+    "spaced under its heading": `date,sku,product,phone\n2026-01-02,VP 2231,Blue Mug,919-555-0142\n2026-01-03,CPO 7,Red Lamp,919-555-0143`, "name and title": { name: "Blue Mug", title: "VP-2231" }, "rows parted by spaces": "Blue Mug VP-2231 919-555-0142\nRed Lamp CPO-118 919-555-0143",
+  })) ok(scanPersonData({ data: b }) === null, `a product code is no job (${k}: ${JSON.stringify(scanPersonData({ data: b }))})`);
+  for (const t of ["VP", "CPO", "VP Sales", "VP-Sales", "SVP/CPO", "VP 2", "VP-2", "VP Sales VP-2231", "CPO, 2019-2024", "VP Sales 2024", "Engineer-2231", "VP-SALES-2024"]) ok(scanPersonData([{ name: "Jane Doe", role: t, phone: PH }])?.pattern === "person_role_row", `a job is a job whatever stands beside it (${t})`);
+  // Under a job's own key or heading a job with figures is a job; under a product's title it is a code.
+  for (const t of ["CEO-2019", "VP-EMEA-22", "CTO-01", "CEO/2019", "VP-2231"]) for (const k of ["job_title", "position", "role", "jobTitle"]) ok(scanPersonData({ name: "Jane Doe", [k]: t, phone: PH })?.pattern === "person_role_row", `a job under ${k} is a job, figures or not (${t})`);
+  for (const [k, b] of Object.entries({ csv: { csv: `name,job_title,phone\nJane Doe,CEO-01,${PH}\nRaj Patel,CTO-02,${PH}` }, rows: { rows: [["name", "role", "phone"], ["Jane Doe", "CTO-01", PH]] }, list: { leads: [{ name: "Jane Doe", job_title: "CEO-01", phone: PH }, { name: "Raj Patel", job_title: "CTO-02", phone: PH }] }, "an address": { contact_name: "Jane Doe", job_title: "CEO-2019", email: "jane@acme.example" } }))
+    ok(scanPersonData(b)?.pattern === "person_role_row", `...in a table or a list too (${k})`);
+  // ...whatever the table's other headings, and in a list or a record under the job's key.
+  for (const [k, b] of Object.entries({ "a customer's csv": { csv: `customer,job_title,phone\nJane Doe,CEO-01,${PH}\nRaj Patel,CTO-02,${PH}` }, "a company's csv": `company,role,phone\nJane Doe,CEO-01,${PH}\nRaj Patel,CTO-02,${PH}`, rows: { rows: [["customer", "job_title", "phone"], ["Jane Doe", "CEO-01", PH], ["Raj Patel", "CTO-02", PH]] }, columns: { customer: ["Jane Doe", "Raj Patel"], job_title: ["CEO-01", "CTO-02"], phone: [PH, PH] },
+    list: { name: "Jane Doe", role: ["CEO-01"], phone: PH }, plural: { name: "Jane Doe", roles: ["CEO-2019"], phone: PH }, record: { name: "Jane Doe", role: { name: "CEO-01" }, phone: PH } })) ok(strongRow(scanPersonData(b)), `a job with figures under a job's key is a job (${k})`);
+  for (const [k, b] of Object.entries({ "an order's positions": { product: "Blue Mug", positions: ["VP-2231"], phone: PH }, "an order's csv": `product,position,phone\nBlue Mug,VP-2231,${PH}\nRed Lamp,CPO-118,${PH}`, "an order's rows": { rows: [["product", "position", "phone"], ["Blue Mug", "VP-2231", PH]] }, "a list of codes": { product: "Blue Mug", codes: ["VP-2231"], phone: PH }, "titles": { product: "Blue Mug", titles: ["VP-2231"], phone: PH }, "a job's record": { product: "Blue Mug", job: { name: "VP-2231" }, phone: PH } })) ok(scanPersonData(b) === null, `a product's code is none (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  for (const k of ["title", "product_title", "item_title"]) ok(scanPersonData({ name: "Blue Mug", [k]: "VP-2231", phone: PH }) === null, `a product's title may be its code (${k})`);
+  for (const t of ["VP", "VP Sales", "VP-SALES", "CPO"]) ok(scanPersonData([{ name: "Jane Doe", sku: t, phone: PH }])?.pattern === "person_role_row", `...under a code's key too (${t})`);
+  ok(scanPersonData("Jane Doe VP 919-555-0142\nRaj Patel CPO 919-555-0143")?.pattern === "person_role_row" && scanPersonData(`name,title,sku,phone\nJane Doe,VP,VP-2231,919-555-0142\nRaj Patel,CPO,CPO-118,919-555-0143`)?.pattern === "person_role_row", "a lead row with a code beside the job is still a lead row");
+  ok(scanPersonData([{ sku: "VP-2231", email: "jane.doe@acme.example" }])?.pattern === "personal_email" && scanPersonData([{ sku: "VP-2231", customer: "Jane Doe", email: "jdoe@acme.example" }])?.pattern === "person_contact", "an order's own customer address is withheld whatever the code");
 }
 {
   // The readings a scan keeps for repeated keys are capped. Each key here comes twice in a row, so the map is

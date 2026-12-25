@@ -10,6 +10,8 @@
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { LIGHTNING_CLAIM_DAYS } from "./lightning-claim-window.js";
+import { creditsApiPurchaseOn } from "./credits-sales.js";
+import { WALLET_TOPUP_FINAL_SENTENCE, WALLET_TOPUP_REPAY_SENTENCE } from "./credits-purchase-copy.js";
 
 /** The chain families a repayment is sent on, in the order /terms names them.
  *  Each key is a family scripts/refund-run.js familyOf() sends on. */
@@ -161,6 +163,20 @@ export function refundClauses({ gatewayBatched = false } = {}) {
       claimWithinDays: LIGHTNING_CLAIM_DAYS,
       afterClaimWindow: "held-as-unclaimed-property",
       claimableUntil: "remitted",
+    }] : []),
+    // Only while a credits key can be topped up from a wallet
+    // (src/credits-purchase.js); /terms prints the same two sentences in its
+    // paragraph on those top-ups (src/credits-purchase-copy.js).
+    ...(creditsApiPurchaseOn() ? [{
+      id: "credits-wallet-top-up",
+      section: "Topping up a key from a wallet",
+      text: `${WALLET_TOPUP_FINAL_SENTENCE} ${WALLET_TOPUP_REPAY_SENTENCE}`,
+      appliesTo: ["credits"],
+      refundedOnRequest: false,
+      owed: true,
+      repaidTo: "the-paying-wallet",
+      repaidIn: "the-token-paid",
+      sentBy: "hand",
     }] : []),
     {
       id: "sanctions-before-repayment",

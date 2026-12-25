@@ -165,9 +165,30 @@ const MIN_REFUND = capUsd(process.env.REFUND_MIN_USD, "0", "REFUND_MIN_USD");
 //   site-crawl-large-unread: the pages an exact payment paid for that the large
 //   crawl never requested, at most the crawl's largest quote (its page cap times
 //   its page price, read from the tool's own module).
+//   credits-wallet-top-up: a credits pack paid from a wallet that could not be
+//   credited, or its unspent share when the service stops (wire
+//   mpp-tempo-credits, src/credits-purchase.js), at most the largest pack's
+//   price (scripts/test-credits-purchase-refunds.js holds the figure to the
+//   packs table, which this job does not load). The proof below reads the original
+//   transfer on chain (sender, recipient, token, amount) before anything is
+//   sent, and the refund goes back in the token that transfer moved.
+export const CREDITS_TOPUP_CLASS = "credits-wallet-top-up";
+export const CREDITS_TOPUP_WIRE = "mpp-tempo-credits";
+export const CREDITS_TOPUP_MAX_USD = 100;
+// The ledger books these rows under the short network name; the planner reads them normalized.
+export const isCreditsTopupRefund = (row) => row?.wire === CREDITS_TOPUP_WIRE && ["tempo", "eip155:4217"].includes(String(row?.network || "").toLowerCase());
 export const CLASS_CAPS = Object.freeze([
   Object.freeze({ name: LARGE_CRAWL_UNREAD, matches: isLargeCrawlUnreadRefund, maxEachUsd: CRAWL_LARGE_MAX_QUOTE_USD, onePerPayerPerRun: true }),
+  Object.freeze({ name: CREDITS_TOPUP_CLASS, matches: isCreditsTopupRefund, maxEachUsd: CREDITS_TOPUP_MAX_USD, onePerPayerPerRun: true }),
 ]);
+// A wind-down's row for the unspent share of one wallet payment is keyed
+// `<tx>:credits-refund` (src/credits-purchase-wiring.js): its proof is that
+// payment's own transaction.
+export const CREDITS_WINDDOWN_SUFFIX = ":credits-refund";
+const creditsProofBaseOf = (row) => {
+  const ev = String(row?.evidence || "");
+  return isCreditsTopupRefund(row) && ev.endsWith(CREDITS_WINDDOWN_SUFFIX) && /^0x[0-9a-fA-F]{64}$/.test(ev.slice(0, -CREDITS_WINDDOWN_SUFFIX.length)) ? ev.slice(0, -CREDITS_WINDDOWN_SUFFIX.length) : null;
+};
 // A crawl remainder row (`<tx>#undelivered`) is the rest of a debt whose base
 // row (keyed on the settlement itself) was already paid out: it is paid only
 // once that base row reads paid (baseStatus, from refunds.json), and is held by
@@ -178,10 +199,15 @@ export const CRAWL_REMAINDER_BASE_HOLD = "crawl remainder: its settlement's firs
  *  it names; every other row its own evidence. An unread-pages row is its own
  *  debt beside the settlement's whole-charge row (which the ledger books less
  *  it), so it waits on no other row. */
-export const proofTxOf = (row) => crawlProofBaseOf(row) ?? row?.evidence;
+export const proofTxOf = (row) => crawlProofBaseOf(row) ?? creditsProofBaseOf(row) ?? row?.evidence;
 // The key one payment's refund is planned under: an EVM hash in any spelling,
 // and a crawl remainder or unread-pages row under its settlement's key plus the suffix.
+// A wind-down row for a credits top-up is planned under the payment's own key:
+// a payment was either credited (its unspent share is owed) or not (the whole
+// payment is), never both, so two such rows are one payment.
 const planKeyOf = (row) => {
+  const topup = creditsProofBaseOf(row);
+  if (topup) return evmEvidenceKey(topup) || topup;
   const base = crawlProofBaseOf(row);
   return base ? `${evmEvidenceKey(base) || base}${String(row.evidence).slice(base.length)}` : evmEvidenceKey(row.evidence);
 };

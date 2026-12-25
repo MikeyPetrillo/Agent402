@@ -94,6 +94,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
+import { isCreditsOnlyRow } from "./lib/keepalive-plan.js";
 import { captureRecord, CAPTURE_MAX_BYTES } from "./catalog-buy-capture.js";
 import { slowPreferOf, paidCallHonoringSlowRoutes, redactJobLinks } from "./lib/slow-route-buy.js";
 import { DEFAULT_ASYNC_TIMEOUT_MS } from "../client/async-job.js";
@@ -205,7 +206,8 @@ export function quoteCeilingUsd(ep, op) {
   return null;
 }
 
-/** Every priced operation on /openapi.json, priced from /api/pricing. */
+/** Every priced operation on /openapi.json, priced from /api/pricing. A
+ *  credits-only route is left out: its 402 takes no wallet payment. */
 export function catalogFromSurfaces(pricing, spec) {
   const byPath = new Map((pricing.endpoints || pricing.tools || []).map((e) => [e.path, e]));
   const rows = [];
@@ -216,6 +218,7 @@ export function catalogFromSurfaces(pricing, spec) {
       // The spec's verb is the one the route is called with; the price list's
       // row prices the path and may name another verb for the same tool.
       const ep = byPath.get(path);
+      if (isCreditsOnlyRow(ep)) continue;
       const usd = parsePriceUsd(ep?.price ?? op["x-price"] ?? 0);
       if (!(usd > 0)) continue;
       // The slug is a label (the price list's, else spelled from the path).

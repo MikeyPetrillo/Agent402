@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (310 scripts, one process each)
+# @step 1: Offline suites (319 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -137,8 +137,25 @@ t node scripts/test-credits-terms.js
 # Personal-use credits (off by default): offered in the US only, billed elsewhere refunded, the use kept on the key, Gemini models through Google Cloud only.
 t node scripts/test-credits-personal.js
 t node scripts/test-credits-promo.js
+# A credits refund of a USDC payment waits for the operator's approval; the method is withheld for New York; the terms say so.
+t node scripts/test-credits-usdc-refunds.js
 # A refund retry racing its own refund.failed never records the older refund over a newer one; a success settles once.
 t node scripts/test-credits-refund-race.js
+t node scripts/test-refund-event-orders.js
+# A credits top-up paid from a wallet (off by default): whole cents, one purchase per Idempotency-Key, a challenge that pays only its own purchase, every refusal before money moves, credit only after the chain's proof, one outcome per transfer; the HTTP shape (offline)
+t node scripts/test-credits-purchase.js
+# The key's side of it: which keys the route serves, the reservation, the daily limit with the paying wallet counted across keys, credit once, wallet-bought credit final on a refund request, the three-state screen and the re-screen, the switch and its copy, the books (offline)
+t node scripts/test-credits-purchase-key.js
+# What the chain says decides it: an unread chain never fails a purchase, a transaction is failed only once it can no longer land, one sent after "not sent" is watched and owed, a transfer already sent is owed at the chain's amount to the chain's sender once, a lost record gives its room back; the totals by billing place; the limiter passes only a purchase's own paid retry (offline)
+t node scripts/test-credits-purchase-chain.js
+# Where money goes back and where it must not: a card refund never takes wallet-bought credit, the wind-down books each wallet payment's unspent share as owed by hand, New York by code, name and ZIP, the terms floor, a revoke that waits, no purchase counts on the wallet door, one re-screen record per key and wallet, the refund job's class (offline)
+t node scripts/test-credits-purchase-refunds.js
+# The real wiring against the real refund ledger with only the Tempo calls stubbed: a readable Payment-Receipt, an unread chain answered 202, a sent transfer owed once, the wind-down's owed rows closed when paid, the operator view, the re-screen on a list refresh, the retention pass (offline)
+t node scripts/test-credits-purchase-wiring.js
+# What each public surface says of it, switched off and selling: the /terms sentences it changes, the refund terms, the conformance cell, the OpenAPI document, the agent documents, the top-up fields, the /status row, the status word; two boots of the real server, off and on with nothing it needs (spends nothing)
+t node scripts/test-credits-purchase-surfaces.js
+# The paid canary's credits top-up leg: skipped when switched off, with no key or no room; pages before signing on a challenge that asks wrongly; one signed transaction, one Idempotency-Key; its /status row shows only while the route sells (offline)
+t node scripts/test-canary-credits-topup-leg.js
 # Claim-once on the file store: racing claims (two buyers, a refusal, a top-up, two processes sharing the directory) keep every index entry; one session mints one key.
 t node scripts/test-credits-claim-race.js
 # Purchase checks: card authentication and neutral tags on every checkout, checkout and purchase counts, failed payments, a flagged charge, the freeze and refund on a fraud warning, spending limits, revoke by key, the key format (offline)

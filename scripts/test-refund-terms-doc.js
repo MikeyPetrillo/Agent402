@@ -49,6 +49,18 @@ ok(sale.rules.credits.onSale === true && sale.rules.credits.refundOnRequest?.url
   const at = server.indexOf('app.post("/api/credits/refund"');
   ok(at > 0 && /if \(!creditsHoldersServed\(\)\) return next\(\);/.test(server.slice(at, at + 200)) && /refundOnRequest: served/.test(src("src/refund-terms-doc.js")), "and the route answers while a key sold is served (on sale, or winding down), the switch the document reads");
 }
+// The rule for a payment made in USDC: with the document's refund route whenever /terms prints it, and only then.
+{
+  const { termsPage } = await import("../src/terms.js");
+  const { USDC_REFUND_SENTENCE } = await import("../src/credits-sales.js");
+  const kept = ["CREDITS_SALES", "SERVICE_WIND_DOWN"].map((k) => [k, process.env[k]]);
+  for (const [name, env, shown] of [["off sale", {}, false], ["on sale", { CREDITS_SALES: "on" }, true], ["winding down", { CREDITS_SALES: "on", SERVICE_WIND_DOWN: "on" }, true]]) {
+    for (const [k] of kept) if (env[k]) process.env[k] = env[k]; else delete process.env[k];
+    const inTerms = termsPage("https://a.example").replace(/\s+/g, " ").includes(USDC_REFUND_SENTENCE), rule = D.refundTermsFullDocument("https://a.example").rules.credits.refundOnRequest;
+    ok(inTerms === shown && (rule?.usdc ?? null) === (shown ? USDC_REFUND_SENTENCE : null), `credits ${name}: the document and /terms ${shown ? "give the same" : "both leave out the"} USDC refund rule`);
+  }
+  for (const [k, v] of kept) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+}
 ok(doc.rules.credits.debitedOnlyOnFinal200 === true && /debited only on \$\{SUCCESS_ANSWER\}/.test(serverSource()), "credits: debited only on a successful answer, as the pricing surface says");
 
 // ---- families, held to the refund run's own constants ----

@@ -30,7 +30,7 @@ import { stripeEnabled } from "./mpp-stripe.js";
 import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled } from "./lightning-config.js";
 import { humanCheckoutEnabled } from "./human-checkout.js";
 import { subscriptionsEnabled } from "./stripe-subscriptions.js";
-import { creditsSalesEnabled, TERMS_VERSION } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsApiPurchaseOn, TERMS_VERSION } from "./credits-sales.js";
 import { hangupForgivenessConfig } from "./hangup-forgiveness.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { IDEMPOTENCY_CREDENTIALS } from "./idempotency.js";
@@ -318,7 +318,9 @@ function creditsRow(L) {
       replayGuard: NA("A credits key is reusable by design; each call holds its own price."),
       refundOnChargedFailure: NA("A call that fails is not debited, so nothing is owed."),
       hangupForgiveness: hangupCell(L, "The hold is released when the abandoned answer ends."),
-      sanctionsScreening: screenCell(false, "No payer address exists on this rail (a prepaid credits key), so this server runs no screen of its own; the payment processor screens the buyer at checkout.", "credits"),
+      sanctionsScreening: creditsApiPurchaseOn()
+        ? screenCell(true, "A call paid from a credits key names no payer address. A key is bought at checkout, where the payment processor screens the buyer. A top-up of a key paid from a wallet is screened by this server: the paying wallet and every address that signed for it are checked against the published sanctions lists before the payment is sent and again before credit is added, and again when a list is refreshed; while a list is not loaded or is out of date, no top-up is sold.", "credits-wallet-top-up")
+        : screenCell(false, "No payer address exists on this rail (a prepaid credits key), so this server runs no screen of its own; the payment processor screens the buyer at checkout.", "credits"),
       receipt: cell(false, "The answer carries X-Credits-Balance, the key's balance; there is no per-call receipt header.", "src/credits.js"),
       signedReceipt: L.receiptSigner && SIGNED_RAILS.includes("credits")
         ? cell(true, `${RECEIPT_HEADER}: a compact JWS (EdDSA, Ed25519) this server signs over the route, the request digest, the answer's digest, the amount debited, the key's id (never the key) and the debit's id, on a final 200 whose debit landed before the answer ended. ${STREAM_DELIVERY} Keys at ${RECEIPT_KEYS_PATH}.`, "src/credits.js")
