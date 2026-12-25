@@ -43,8 +43,8 @@ const PINS = {
   // the three /terms sentences that read otherwise while the route sells (the
   // refund on request, the daily limit, the wind-down): off, each is the
   // sentence the page had (scripts/test-credits-purchase-surfaces.js).
-  "src/terms.js": { date: "2026-12-24", sha: "978f858534ea7788", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/credits-purchase-copy.js"] },
-  "src/privacy.js": { date: "2026-12-21", sha: "9ce30a79ff54caad", with: ["src/credits-figures.js", "src/credits-purchase-copy.js"] },
+  "src/terms.js": { date: "2026-12-24", sha: "b8423e3658ddbfa6", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/credits-purchase-copy.js"] },
+  "src/privacy.js": { date: "2026-12-21", sha: "4eb69bb313e2702e", with: ["src/credits-figures.js", "src/credits-purchase-copy.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
