@@ -109,7 +109,7 @@ const ENTRIES = [
     items: [
       "Index: A site that has moved and now lists nothing at its old address folds into its new address, where the old address could stay listed beside the new one.",
       "Index: A search for a seller by name, site or payment address that matches its old site names the site it moved to (`currentHome`).",
-      "Index: Every seller in the index has a reputation record. When a re-check you asked for was not made, the record says so (`not_read`) and you can ask again.",
+      "Index: Every seller the index has checked gets a reputation record; a seller just added gets one at the next pass. When a re-check you asked for was not made, the record says so (`not_read`) and you can ask again.",
       "API: The price range that seller-trust and seller-dossier give (`priceRangeUsd`) covers the lowest and highest price a seller's OpenAPI declares, and says so when that differs from its latest quotes.",
       "API: `/acp/manifest` and `/openapi.json` give the proof-of-work challenge address with the tool's `slug` in it.",
       "Router: A job advert's employer or a product code is no longer taken for a person when route-and-execute checks a seller's answer for personal data, so fewer good answers are withheld.",

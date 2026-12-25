@@ -1505,8 +1505,8 @@ const submittedSeeds = new GuardedSet();
 // If this fills with LIVE sellers, raise CRAWL_INTERVAL_MS first (it is the
 // multiplier), then this (it is linear). It filled with live sellers at 2,000
 // (2026-11-03: 1,985 held, 1,489 of them seen routable within the day, half
-// settled, none past the idle window), and again at 5,000 on 2026-12-24, with working
-// sellers in the waiting line and nobody told. The ceiling is now 8,000 and a
+// settled, none past the idle window), and a full list can leave working sellers in
+// the waiting line. The ceiling is now 8,000 and a
 // variable (INDEX_MAX_SUBMITTED_SEEDS): at most ~30 GB/day if every slot fills
 // (the byte estimate above is linear in the slots). Each listing is also held
 // in memory, so look at the process's memory before raising it. The

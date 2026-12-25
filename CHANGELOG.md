@@ -13,7 +13,7 @@ Older releases, v2.11.0 and earlier, are in
 Index:
 - A site that has moved and now lists nothing at its old address folds into its new address, where the old address could stay listed beside the new one.
 - A search for a seller by name, site or payment address that matches its old site names the site it moved to (`currentHome`).
-- Every seller in the index has a reputation record. When a re-check you asked for was not made, the record says so (`not_read`) and you can ask again.
+- Every seller the index has checked gets a reputation record; a seller just added gets one at the next pass. When a re-check you asked for was not made, the record says so (`not_read`) and you can ask again.
 
 API:
 - The price range that seller-trust and seller-dossier give (`priceRangeUsd`) covers the lowest and highest price a seller's OpenAPI declares, and says so when that differs from its latest quotes.
