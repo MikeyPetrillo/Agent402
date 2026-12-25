@@ -143,7 +143,7 @@ seed("https://rival.example", "https://rival.example", ["url-to-markdown-fast"])
     const named = (block) => block.matches.map((m) => m.origin).sort().join();
     ok(named(both) === [OLD, OTHER].sort().join(), `a payTo search names the sellers that use the address (${named(both)})`);
     ok(row(both, OLD)?.currentHome === HOME && row(both, OLD).verdict.endsWith("seller=zantoro.old-platform.example") && !("currentHome" in row(both, OTHER)), "a moved one with its current home, only there");
-    ok(both.note.includes("currentHome is the listed seller a match folds into: its own redirect or homepage leads there, or it is a copy of the same service"), "and the block says what a current home is");
+    ok(both.note.includes("currentHome is the listed seller the index folds a match into"), "and the block says what a current home is");
     cache.delete(OTHER);
     ok(named(await matches(PAY)) === OLD && row(await matches(PAY), OLD).currentHome === HOME, "alone, the same");
     ok(named(await matches(NEW_PAY)) === HOME && !("currentHome" in row(await matches(NEW_PAY), HOME)), "CONTROL: the home's own address names the home");

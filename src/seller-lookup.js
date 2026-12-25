@@ -228,7 +228,7 @@ export function sellerBlock({ shape, slot, baseUrl = "" }) {
     matches,
     ...partialFields(slot.count, matches.length),
     submit: submitBlock(baseUrl, submitHost),
-    note: `this query names ${slot.count === 1 ? "a seller" : "sellers"} in the x402 seller index (by ${shape.kind === "address" ? "a payTo address its routes advertise" : shape.kind === "host" ? "its host" : "its name or host"}); its listing and router verdict are at verdict${matches.some((m) => m.currentHome) ? ". currentHome is the listed seller a match folds into: its own redirect or homepage leads there, or it is a copy of the same service" : ""}. This search ranks tools, so the seller's own routes are not in results`,
+    note: `this query names ${slot.count === 1 ? "a seller" : "sellers"} in the x402 seller index (by ${shape.kind === "address" ? "a payTo address its routes advertise" : shape.kind === "host" ? "its host" : "its name or host"}); its listing and router verdict are at verdict${matches.some((m) => m.currentHome) ? ". currentHome is the listed seller the index folds a match into" : ""}. This search ranks tools, so the seller's own routes are not in results`,
   };
 }
 
