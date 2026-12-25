@@ -600,7 +600,7 @@ for (const [what, how, why, cents, currency] of [
   await w.fail(w.refunds[0]);
   const list = w.stripe.refunds.list; w.stripe.refunds.list = async () => ({ data: [{ ...w.refunds[0], status: "succeeded" }] });
   const behind = (await w.ads.approveRefund(a.id, { live: true })).refunds[0].result, n = w.sends();
-  w.stripe.refunds.list = list; const now = (await w.ads.approveRefund(a.id, { live: true })).refunds[0].result;
+  w.stripe.refunds.list = list; const now = await w.ads.approveRefund(a.id, { live: true }).then((r) => r.refunds[0].result, (e) => String(e.statusCode));
   ok(behind === "unread" && n === 1 && now === "sent" && w.sends() === 2, `while the list shows one of ours standing nothing is sent beside it (${behind}, ${n}; ${now}, ${w.sends()})`);
 }
 // ---- The book of a payment: a written-off row's key, and one mail for each refund ----
