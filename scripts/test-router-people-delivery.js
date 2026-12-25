@@ -961,6 +961,14 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(strongRow(scanPersonData({ name: "Jane Doe", sku: "VP-BLU", phone: PH, role: "CEO" })) && strongRow(scanPersonData({ name: "Jane Doe", title: "VP", sku: "VP-22", phone: PH })), "a code beside a real job hides none of it");
   for (const k of ["product", "item_name", "city"]) ok(scanPersonData({ [k]: "Santa Rosa", sku: "VP-22", phone: PH }) === null, `control: a short code beside a name under ${k} is a product's`);
 
+  // A row whose job may be a code counts only with the rows beside it: two other lines later, two real rows are read on their own.
+  ok(strongRow(scanPersonData(`Jane Doe VP-22 ${PH}\nOpen 919-555-0111\nCall us 919-555-0112\nRaj Patel CTO 919-555-0143\nAnn Lee CEO 919-555-0144`)), "a row with a code, long past, does not weaken two real rows");
+  // The caller's own name and code, or name and job, answered back are its own, whatever code or phone stands beside them.
+  ok(scanPersonData([{ name: "Jane Doe", level: "VP-22", phone: PH }], { sent: { q: "Jane Doe", l: "VP-22" } }) === null && weakRow(scanPersonData([{ name: "Jane Doe", level: "VP-22", phone: PH }], { sent: { q: "Jane Doe" } })), "a name and a code the caller sent are an echo; the name alone is not");
+  for (const b of [{ name: "Jane Doe", role: "CEO", sku: "VP-22", phone: PH }, { name: "Jane Doe", role: "CEO", phone: PH, sku: "VP-22" }]) ok(scanPersonData([b], { sent: { q: "Jane Doe", l: "CEO" } }) === null, `a code beside a name and a job the caller sent makes no match (${Object.keys(b)})`);
+  // Digits under a posting's own keys for its days, pay and numbers are no line.
+  for (const k of ["basesalary", "minsalary", "payrange", "dateposted", "validthrough", "applyby", "closingdate", "jobid", "vacancynumber", "postingurl", "employment_type"]) ok(scanPersonData({ ...HIS, [k]: "4155550132" }) === null, `ten digits under ${k} are no line`);
+
   // A product code holding a job's initials names no job.
   for (const [k, b] of Object.entries({
     "orders csv": `order_id,city,sku,qty,phone\n1001,Salt Lake City,VP-2231,2,919-555-0142\n1002,Santa Fe,CPO-118,1,919-555-0143`,
