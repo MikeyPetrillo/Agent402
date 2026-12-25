@@ -208,7 +208,7 @@ export const personalUseTerms = () => {
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-24";
+export const TERMS_VERSION = "2026-12-25";
 
 // Hard ceilings in code: credits stay a small, closed-loop balance spent only
 // on our own services whatever the settings say. A setting may lower either
@@ -256,7 +256,7 @@ export const creditsBalanceMaxCents = () => {
 // and this one (never a day after today, UTC), and a credits checkout records
 // that printed date as the terms version the buyer accepted. With sales off
 // the pages keep their own dates.
-export const CREDITS_SALES_TERMS_DATE = "2026-12-24";
+export const CREDITS_SALES_TERMS_DATE = "2026-12-25";
 export function creditsLegalDate(own, today = new Date().toISOString().slice(0, 10)) {
   if (!creditsSalesEnabled()) return own;
   return CREDITS_SALES_TERMS_DATE > own && CREDITS_SALES_TERMS_DATE <= today ? CREDITS_SALES_TERMS_DATE : own;

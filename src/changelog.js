@@ -104,7 +104,7 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
-    date: "2026-12-24",
+    date: "2026-12-25",
     title: "Clearer prices and addresses for sellers that moved",
     items: [
       "Index: A site that has moved and now lists nothing at its old address folds into its new address, where the old address could stay listed beside the new one.",
@@ -112,7 +112,7 @@ const ENTRIES = [
       "Index: Every seller the index has checked gets a reputation record; a seller just added gets one at the next pass. When a re-check you asked for was not made, the record says so (`not_read`) and you can ask again.",
       "API: The price range that seller-trust and seller-dossier give (`priceRangeUsd`) covers the lowest and highest price a seller's OpenAPI declares, and says so when that differs from its latest quotes.",
       "API: `/acp/manifest` and `/openapi.json` give the proof-of-work challenge address with the tool's `slug` in it.",
-      "Router: A job advert's employer or a product code is no longer taken for a person when route-and-execute checks a seller's answer for personal data, so fewer good answers are withheld.",
+      "Router: Route-and-execute withholds fewer good answers that hold job adverts or product codes when it checks for personal data.",
       "Reliability: After a restart of the store our servers share, they reconnect to it on their own.",
       "MCP: The setup pages say what to do if your app refuses a dot in a tool name: use `https://agent402.tools/mcp?tool_names=underscore`, which lists the same tools with underscores.",
       "Site: The terms say how to have a service removed from the index: an email from an address at the listed domain, or a note on the site if no address there can write to us. A `robots.txt` rule limits later reads and does not remove a listing.",
@@ -121,7 +121,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-24",
+    date: "2026-12-25",
     title: "Region block: default countries",
     shownWhen: sanctionsGeoBlockEnabled,
     items: [
@@ -129,7 +129,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-24",
+    date: "2026-12-25",
     title: "Refunds of credits paid in USDC",
     shownWhen: creditsCryptoOn,
     items: [
@@ -138,7 +138,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-24",
+    date: "2026-12-25",
     title: "Credits topped up from a wallet",
     shownWhen: creditsApiPurchaseOn,
     items: [
@@ -146,7 +146,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-24",
+    date: "2026-12-25",
     title: "Seller ads are read before they start",
     shownWhen: sellerAdsShown,
     items: [
@@ -155,7 +155,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-24",
+    date: "2026-12-25",
     title: "Seller ads paid in USDC",
     shownWhen: sellerAdsUsdc,
     items: [
