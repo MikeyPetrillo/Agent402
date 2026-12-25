@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---- a RESP server that can stop and return on its port ---------------------
 const data = new Map();
 const expiring = new Set(); // keys given a TTL
-const COMMANDS = {
+const COMMANDS = new Map(Object.entries({
   INCR: ([k]) => { const n = Number(data.get(k) || 0) + 1; data.set(k, String(n)); return `:${n}\r\n`; },
   DECR: ([k]) => { const n = Number(data.get(k) || 0) - 1; data.set(k, String(n)); return `:${n}\r\n`; },
   EXPIRE: ([k]) => { expiring.add(k); return ":1\r\n"; },
@@ -26,7 +26,7 @@ const COMMANDS = {
   SCAN: () => "*2\r\n$1\r\n0\r\n*0\r\n",
   EVAL: ([, , k, v]) => { if (data.get(k) !== v) return ":0\r\n"; data.delete(k); return ":1\r\n"; }, // delete if it holds v
   SET: ([k, v]) => { data.set(k, v); return "+OK\r\n"; },
-};
+}));
 function readCommand(buf) { // [args, bytes read] or null
   let at = 0;
   const line = () => { const e = buf.indexOf("\r\n", at); if (e < 0) return null; const s = buf.toString("utf8", at, e); at = e + 2; return s; };
@@ -60,8 +60,8 @@ async function up() {
       for (let c; (c = readCommand(buf)); ) {
         buf = buf.subarray(c[1]);
         const [name, ...args] = c[0];
-        const word = name.toUpperCase();
-        const run = () => { if (word === "QUIT") s.end("+OK\r\n"); else s.write(COMMANDS[word] ? COMMANDS[word](args) : "+OK\r\n"); };
+        const word = name.toUpperCase(), command = COMMANDS.get(word);
+        const run = () => { if (word === "QUIT") s.end("+OK\r\n"); else s.write(typeof command === "function" ? command(args) : "+OK\r\n"); };
         if (stalled) waiting.push(run); else run();
       }
     });

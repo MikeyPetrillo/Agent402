@@ -115,18 +115,19 @@ seed("https://rival.example", "https://rival.example", ["url-to-markdown-fast"])
   const OLD = "https://zantoro.old-platform.example", HOME = "https://api.zantoro.example";
   const listedHosts = () => { __resetRoutableSummaryMemoForTest(); return routableSellerSummaries().map((s) => s.origin); };
   const indexed = () => indexSnapshot(ctx).sellers.map((s) => s.origin);
+  const names = (origins, origin) => origins.some((o) => o === origin); // a whole origin, never a part of one
   const related = () => { __resetRoutableSummaryMemoForTest(); return findRelatedSellers("zantoro", routableSellerSummaries()).map((s) => s.origin); };
   const lookup = async (q) => { await warmSellerLookup({ force: true }); return sellerLookupBlock(q, { baseUrl: "https://b.example" })?.matches.map((m) => m.origin) ?? null; };
   const entry = (over) => ({ manifest: { name: "seller" }, tools: [], fetchedAt: Date.now(), error: null, history: [1, 1, 1], ...over });
   const start = (over) => { cache.clear(); seed(HOME, HOME, ["invoice-parse"]); cache.set(OLD, entry(over)); };
 
   start({});
-  ok(!computeAliasOrigins(cache).has(OLD) && indexed().includes(OLD) && listedHosts().includes(OLD) && related().length === 2, "control: with no redirect, a host with no tools stays listed");
+  ok(!computeAliasOrigins(cache).has(OLD) && names(indexed(), OLD) && names(listedHosts(), OLD) && related().length === 2, "control: with no redirect, a host with no tools stays listed");
   ok((await lookup("zantoro"))?.length === 2, "control: and the name lookup names both");
   start({ redirectedTo: HOME });
   ok(computeAliasOrigins(cache).has(OLD) && !computeAliasOrigins(cache).has(HOME), "an old host with no tools that redirects to its listed home is folded, and the home is not");
-  ok(!indexed().includes(OLD) && indexed().includes(HOME), "/api/index lists the home alone");
-  ok(!listedHosts().includes(OLD) && related().join() === HOME, "/api/find's relatedSellers name the home alone");
+  ok(!names(indexed(), OLD) && names(indexed(), HOME), "/api/index lists the home alone");
+  ok(!names(listedHosts(), OLD) && related().join() === HOME, "/api/find's relatedSellers name the home alone");
   ok((await lookup("zantoro"))?.join() === HOME, "/api/find's seller block names the home alone");
   ok((await lookup("zantoro.old-platform.example"))?.join() === OLD, "a query for the old host itself is still answered");
   ok(sellerEntry(OLD)?.origin === OLD, "and its own record is still read");
@@ -182,7 +183,7 @@ seed("https://rival.example", "https://rival.example", ["url-to-markdown-fast"])
   {
     const A = "https://www.loop-a.example", B = "https://www.loop-b.example";
     cache.clear(); cache.set(A, entry({ redirectedTo: B })); cache.set(B, entry({ redirectedTo: A }));
-    ok(indexed().includes(A) && indexed().includes(B) && computeAliasOrigins(cache).size === 0, `two empty hosts that redirect to each other both stay listed (${indexed()})`);
+    ok(names(indexed(), A) && names(indexed(), B) && computeAliasOrigins(cache).size === 0, `two empty hosts that redirect to each other both stay listed (${indexed()})`);
     cache.clear(); cache.set(A, entry({ redirectedTo: "https://loop-b.example" })); cache.set(B, entry({ redirectedTo: "https://loop-a.example/" }));
     ok(computeAliasOrigins(cache).size === 0, "written without www too");
   }
