@@ -1194,8 +1194,9 @@ const gatedDoc = () => {
   const g = gatedDoc(), w = readRig({}, { doc: g.doc }), a = await w.run(1), late = w.make();
   w.mailDown = true; await w.ads.approve(a.id); w.mailDown = false; w.t += MIN;
   // One server reads the record while the ad runs (its mail due), and is held there; another ends the ad; the first goes on.
+  // The wait for that read is by the clock: a store that answers from the database takes longer than a few turns of the loop.
   g.gate(2); const pass = late.tick();
-  for (let i = 0; i < 50 && g.waiting() < 1; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 20_000; g.waiting() < 1 && Date.now() < by;) await new Promise((r) => setTimeout(r, 5));
   const read = g.waiting(); await w.ads.end(a.id, { full: true });
   g.release(); await pass;
   ok(read === 1 && w.mails.filter((m) => m.kind === "running").length === 0 && (await w.get(a.id)).status === "ended" && (await w.get(a.id)).refunds.length === 1, "an ad ended between a server's reading of it and its try: the mail that it runs is not sent");
@@ -1205,7 +1206,7 @@ const gatedDoc = () => {
   const h = gatedDoc(), p = readRig({}, { doc: h.doc }), b = await p.run(1), slow = p.make();
   p.mailDown = true; await p.ads.approve(b.id); p.mailDown = false; p.t += MIN;
   h.gate(2); const second = slow.tick();
-  for (let i = 0; i < 50 && h.waiting() < 1; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 20_000; h.waiting() < 1 && Date.now() < by;) await new Promise((r) => setTimeout(r, 5));
   const held = h.waiting(); await p.ads.setPaused(b.id, true);
   h.release(); await second;
   ok(held === 1 && p.mails.filter((m) => m.kind === "running").length === 0 && (await p.get(b.id)).owedMail?.kind === "running", "an ad paused between a server's reading of it and its try: its seller is not told it is running, and the mail is kept");
