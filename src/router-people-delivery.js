@@ -1450,15 +1450,19 @@ const advertOrg = (bits) => (bits & (AD_ORG | AD_POSTING)) !== 0;
 const AD_INBOX = new Set("apply application applications applicants hire hiring talent recruit recruitment recruiter recruiters resume resumes cv employment staffing vacancy vacancies people work join joinus".split(" "));
 const AD_LINE_KEY_RE = /phone|telefon|mobile|whatsapp|(?:^|[ _-])(?:tel|cell|ph|contact(?:[ _-]?(?:no|info|details))?)$/i;
 const AD_LINE_RE = /(?<![\d+(.-])(?:\+\d(?:[ ().-]{0,2}\d){8,14}|\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|\d{3}([ .-])\d{3}\1\d{4})(?![\d-])/;
+// The same led by a trunk 1 ("1-602-555-5780"), which a number under a figure's key can look like: read under any other.
+const AD_TRUNK_RE = /(?<![\d+(.-])1[.-][2-9]\d{2}([ .-])[2-9]\d{2}\1\d{4}(?![\d-])/;
+// A line whose area code stands in brackets, which part a value ("(602" and " 555-5780"), put together again.
+const lineOf = (s, area) => (area ? `${/\(\d{3}$/.test(area) ? area.slice(-4) : area})${s}` : s);
 // A whole value that is a phone's digits, under any key but one that counts, dates, prices or numbers something.
 const AD_DIGITS_RE = /^\s*(?:\+\d{10,15}|1?[2-9]\d{2}[2-9]\d{6}|0\d{2,4}[ .-]\d{3,4}[ .-]\d{3,4})\s*$/, AD_FIGURES = AD_MARKS * (2 | 4 | 8 | 16);
 const AD_FIGURE_WORDS = new Set("id ids uid uuid guid jid ref refs reference no nr num number code key hash slug url link count counts total views clicks applicants index version posting listing vacancy opening requisition req job salary pay wage min max amount price budget revenue population lat lng lon latitude longitude zip postal postcode created updated modified expires expiry date time timestamp ts at on".split(" "));
-const digitsLine = (s, key) => AD_DIGITS_RE.test(s) && key.length <= KEY_MEMO_LEN && (advertBits(key) & AD_FIGURES) === 0 && !keyWords(key).some((w) => AD_FIGURE_WORDS.has(w));
+const digitsLine = (s, key) => (AD_DIGITS_RE.test(s) || AD_TRUNK_RE.test(s)) && key.length <= KEY_MEMO_LEN && (advertBits(key) & AD_FIGURES) === 0 && !keyWords(key).some((w) => AD_FIGURE_WORDS.has(w));
 const AD_OFFICE_KEY_RE = /^office(?:phone|telephone|tel|line|number|no)?$/;
 const officeKey = (k) => k.length <= KEY_MEMO_LEN && AD_OFFICE_KEY_RE.test(joinedKey(k));
-const officeLine = (s, key) => AD_LINE_KEY_RE.test(key) || AD_LINE_RE.test(s) || AD_DIGITS_RE.test(s);
+const officeLine = (s, key) => AD_LINE_KEY_RE.test(key) || AD_LINE_RE.test(s) || AD_DIGITS_RE.test(s) || AD_TRUNK_RE.test(s);
 const advertInbox = (local) => !AD_INBOX.has(local.split(/[._-]/)[0]);
-const advertLine = (s, key, keyed) => keyed || (key == null ? AD_LINE_RE.test(s) : businessKey(key) ? officeKey(key) && officeLine(s, key) : phoneKey(key) || AD_LINE_KEY_RE.test(key) || AD_LINE_RE.test(s) || digitsLine(s, key));
+const advertLine = (s, key, keyed) => keyed || (key == null ? AD_LINE_RE.test(s) || AD_TRUNK_RE.test(s) : businessKey(key) ? officeKey(key) && officeLine(s, key) : phoneKey(key) || AD_LINE_KEY_RE.test(key) || AD_LINE_RE.test(s) || digitsLine(s, key));
 // A day under a key that says when a job was posted or closes, as a date or in seconds: no phone, whatever its digits.
 const DAY_RE = /^\s*(?:(?:19|20)\d\d([-/.])\d\d?\1\d\d?(?:[T ][\d:.]+ ?(?:Z|[+-]\d\d:?\d\d)?)?|\d\d?([-/.])\d\d?\2(?:19|20)\d\d|1\d{9}(?:\d{3})?)\s*$/, AD_DAYS = AD_MARKS * 6;
 const AD_DAY_KEY_RE = /post|clos|dead|valid|apply/i;
@@ -1770,13 +1774,13 @@ function readStructure(body, echoed, out, onOverflow, budget, readBody = null, r
         contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, soft: !!c.soft, sent: c.address ? echoed(c.address) : sentOf() };
         if (columns !== null ? columns.ad : titles && within !== null) {
           budget.spend(s.length);
-          if (c.kind === "email" ? advertInbox(c.local) : advertLine(s, column ?? colKey ?? keyOf, !!hint?.keyed)) direct = { group, within: columns !== null ? null : within };
+          if (c.kind === "email" ? advertInbox(c.local) : advertLine(lineOf(s, hint?.area), column ?? colKey ?? keyOf, !!hint?.keyed)) direct = { group, within: columns !== null ? null : within };
         }
         check();
       }
       // A typeset phone that matches nothing yet never hides an address before it.
       if (c?.typeset && contact && held && near(held)) contact = held;
-    } else if (titles && within !== null && officeKey(keyOf ?? within.key ?? "") && contactIn(s)?.kind === "phone" && officeLine(s, keyOf ?? within.key)) {
+    } else if (titles && within !== null && officeKey(keyOf ?? within.key ?? "") && contactIn(s)?.kind === "phone" && officeLine(lineOf(s, hint?.area), keyOf ?? within.key)) {
       // The office's line of an advert counts as its phone does, though no lead row is read from it.
       budget.spend(s.length);
       direct = { group, within };

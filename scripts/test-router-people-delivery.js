@@ -944,6 +944,12 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   // The line of an advert counts under an office's key, and as digits alone under a key that names no other figure.
   const HIS = { ...AD, title: "CEO", company: "Jane Doe" };
   for (const [k, v] of [["office", PH], ["office", "4155550132"], ["office", 4155550132], ["office", [PH]], ["office_phone", PH], ["reach", "4155550132"], ["dial", 4155550132], ["reach", "020 7946 0958"], ["apply_to", "4155550132"]]) ok(weakRow(scanPersonData({ ...HIS, [k]: v })), `an advert's line is read under ${k} (${JSON.stringify(v)})`);
+  // ...whichever way its area code is written, which parts the value or leads it with a 1.
+  for (const v of ["(602) 555-5780", "1-602-555-5780", "1 (602) 555-5780", "1.602.555.5780"]) {
+    for (const k of ["office", "reach"]) ok(weakRow(scanPersonData({ ...HIS, [k]: v })) && weakRow(scanPersonData({ ...HIS, [k]: [v] })), `an advert's line is read under ${k} (${JSON.stringify(v)})`);
+    ok(scanPersonData({ ...AD, company: "Acme Robotics Inc", office: v }) === null && scanPersonData({ ...HIS, company_phone: v }) === null, `control: it withholds no employer that is no person, nor a company's own line (${v})`);
+  }
+  ok(scanPersonData({ ...HIS, external_id: "1-602-555-5780", posted: "2026-01-05", salary: "(40) 602,000", sku: "VP-2231", size: "(12) 602-5780 mm" }) === null, "control: an advert's numbers, days, pay and codes are no line");
   for (const k of ["reach", "office_phone"]) ok(weakRow(scanPersonData({ csv: `title,company,date_posted,apply_url,${k}\nCEO,Jane Doe,2026-01-05,${AD.apply_url},4155550132` })), `...and under a table's heading (${k})`);
   ok(scanPersonData({ ...AD, views: 4155552671, external_id: "4155552671", gh_jid: "4155552671", reference: "4155552671", salary_min: "4155552671", lat: "35.68700001" }) === null && scanPersonData({ ...AD, office: "12 Main St, Santa Fe" }) === null, "control: an advert's counts, numbers and office address are no line");
   // A short code beside a name and a contact may be a job's level: withheld weak, and never in a job's place.
