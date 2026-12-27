@@ -136,7 +136,7 @@ const makeCatalog = (over = {}) => {
   const off = creditsPage("https://x.test", false, cat, { query: { jobs: ["weather"] } });
   ok(!/pick-form|cr-pack|Check your balance any time/.test(off), "sales off: no picker, no packs, no balance line");
   for (const [k, p] of Object.entries(sellablePacks())) ok(new RegExp(`id="pack-${k}"[\\s\\S]*?<p class="cr-cov">${cov.coverageSentence(cov.packCoverage(cat, p.cents / 100)).replace(/^a/, "A")}</p>`).test(plain), `the ${k} pack says what it covers`);
-  ok(/<p class="cr-check" id="credits-balance-line">Check your balance any time at <a href="\/credits\/account">https:\/\/x\.test\/credits\/account<\/a>\.<\/p>/.test(plain), "the balance line names the balance page in full");
+  ok(/<p class="cr-check" id="credits-balance-line">Check your balance any time at <a href="\/credits\/account">https:\/\/x\.test\/credits\/account<\/a>\. A tool that is free without a key is debited at its list price when your key is sent; <code>agent402-mcp<\/code> and <code>agent402-client<\/code> run those tools free and leave the key out\.<\/p>/.test(plain), "the balance line names the balance page in full and says a free tool is debited with a key");
 }
 
 // ---- the balance cap decides the packs offered ----------------------------------------------

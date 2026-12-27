@@ -78,7 +78,7 @@ async function down() {
 await up();
 process.env.REDIS_URL = `redis://127.0.0.1:${port}`;
 process.env.REPLAY_CLAIM_OP_MS = "1000"; // no limit of another store reaches the ones read below
-const { spend, peek, refund, connectionState, closeSharedRedis } = await import("../src/shared-limit.js");
+const { spend, peek, refund, connectionState, closeSharedRedis, getSkippableRedisClient } = await import("../src/shared-limit.js");
 const { cacheGet, cacheSet, cacheEnabled } = await import("../src/cache.js");
 const { makeBatchStores } = await import("../src/batch-settlement.js");
 
@@ -166,6 +166,9 @@ ok(await heldAnswers() === "read" && (await held.list()).length === 0, "CONTROL:
   ok(voucher === "read" && claimed?.status === "minted", `and both finish once it answers (${voucher}, ${claimed?.status})`);
   ok(![...data.keys()].some((k) => k.includes("credits-buyer")), "the purchase's lock is released");
   await sleep(300);
+  // The counters skip a store that did not answer for a few seconds, then ask it again (src/shared-limit.js).
+  const shared = await until(async () => (await getSkippableRedisClient()) !== null, 12_000);
+  ok(shared, "the counters use the store again within seconds of its answering");
   const after = await spend("stall", "k", 1, HOUR);
   ok(after.limited === false && after.count === 1, `a unit taken after its caller was refused is given back (${JSON.stringify(after)})`);
   const key = [...data.keys()].find((k) => k.includes("stall:k"));

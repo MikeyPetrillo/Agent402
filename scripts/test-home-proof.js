@@ -10,6 +10,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { proofCell, homeProofFigures } from "../src/home-proof.js";
 import { ledgerHomePage } from "../src/ledger-home.js";
 import { RAILS } from "../src/rails.js";
+import { uptimePercentText } from "../src/uptime-percent.js";
 import { bootServer } from "./lib/boot-server.js";
 import { timeOurs, bound } from "./lib/ours-clock.js";
 import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
@@ -78,11 +79,24 @@ const full = homeProofFigures({
   const h = hero(html);
   const fig = (key) => (h.match(new RegExp(`<a class="hm-own-fig" id="hm-own-${key}"[^>]*>[\\s\\S]*?</a>`)) || [""])[0];
   ok(/>99\.951%</.test(fig("uptime")) && /href="\/status"/.test(fig("uptime")) && fig("uptime").includes(`data-as-of="${new Date(AT.u).toISOString()}"`), "uptime is served with its value, its /status link and its as-of");
+  // 100% is printed only when no check failed (src/uptime-percent.js): one
+  // failure in 28,330 checks is 99.9965, which the page showed as 100%.
+  const up = (value) => homeProofFigures({ uptime: { value: { windowDays: 90, ...value }, at: AT.u } })[0]?.value;
+  ok(up({ pct: 99.9965, observed: 28330, down: 1 }) === "99.996%", `one failed check in 28,330 never reads 100% (${up({ pct: 99.9965, observed: 28330, down: 1 })})`);
+  ok(up({ pct: 99.9965, observed: 28330 }) === "99.996%" && up({ pct: 99.9996, observed: 250000 }) === "99.999%", "the same without a failure count: a share under 100 never rounds up to 100");
+  ok(up({ pct: 100, observed: 9000000, down: 1 }) === "99.999%", "a share stored as 100 with one failed check stays under 100");
+  ok(up({ pct: 100, observed: 28330, down: 0 }) === "100%" && up({ pct: 100, observed: 28330 }) === "100%", "control: no failed check reads 100%");
+  ok(up({ pct: 98.2149, observed: 500, down: 9 }) === "98.21%" && up({ pct: 99.9512, observed: 25000, down: 12 }) === "99.951%", "two places under 99.9, three from it");
+  ok(uptimePercentText(null) === "n/a" && uptimePercentText(undefined, { down: 0 }) === "n/a", "no reading is n/a");
   ok(/>1,234</.test(fig("paid")) && /external payments/.test(fig("paid")) && fig("paid").includes(`data-as-of="${new Date(AT.e).toISOString()}"`), "external payments are served with their value and as-of");
   ok(new RegExp(`>${RAILS.length}<`).test(fig("chains")) && fig("chains").includes(`data-as-of="${new Date(AT.c).toISOString()}"`), "chains live are served from the count given, with an as-of");
-  // Three proof points in the hero: the median latency is read on the
-  // paid-call figure's answer step instead of a fourth hero figure.
-  ok(fig("latency") === "" && (h.match(/class="hm-own-fig"/g) || []).length === 3 && /data-pc-m="latency">p50 212 ms</.test(ledgerHomePage("https://agent402.tools", { ...catalog, "GET /api/answer": { name: "Answer", slug: "answer", category: "search", price: "$0.01", description: "Cited answer", tags: [] } }, {}, {}, [], { proof: full })), "the hero draws three figures; the median latency is on the paid-call figure");
+  // Three proof points in the hero, in the server's order: the median latency
+  // is the fourth, drawn when one of the first three has no reading.
+  ok(fig("latency") === "" && (h.match(/class="hm-own-fig"/g) || []).length === 3, "the hero draws three figures, and with all four read the median latency is not one of them");
+  {
+    const short = ledgerHomePage("https://agent402.tools", catalog, {}, {}, [], { proof: full.filter((f) => f.key !== "uptime") });
+    ok(/id="hm-own-latency"[^>]*>[\s\S]*?212 ms/.test(short) && (short.match(/class="hm-own-fig"/g) || []).length === 3, "with one of the first three missing the hero draws the median latency");
+  }
   {
     // The figures sit in the start band as one row, after the hero's text and
     // before the live panel, which spans the band's width under them.

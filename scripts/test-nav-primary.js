@@ -143,6 +143,23 @@ for (const decide of [false, true]) {
   if (was === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = was;
 }
 
+// The Sell group lists the ad order page only while a seller ad is sold here
+// (sellerAdsForSale(), read on every render), in the bar's panel and the tap menu.
+{
+  const SALE = { SELLER_ADS: "on", STRIPE_SECRET_KEY: "k", STRIPE_WEBHOOK_SECRET: "w", EMAIL_FROM: "a@host.example", RESEND_API_KEY: "r" };
+  const was = Object.fromEntries(Object.keys(SALE).map((k) => [k, process.env[k]]));
+  for (const k of Object.keys(SALE)) delete process.env[k];
+  try {
+    const off = render("/sell");
+    ok(!off.nav.includes("/sell/ads"), "ads not sold: no menu row for one");
+    Object.assign(process.env, SALE);
+    const on = render("/sell");
+    ok(hrefs(on.desktop).has("/sell/ads") && hrefs(on.mobile).has("/sell/ads") && /<a href="\/sell\/ads"[^>]*class="mlnav-row"><span class="mlc-b">Advertise your service<\/span><span class="mlnav-faint">optional · labeled ad<\/span><\/a>/.test(on.desktop), "ads on sale: the Sell group links the order page, marked optional, in the bar and the tap menu");
+    process.env.SELLER_ADS = "closing";
+    ok(render("/sell").nav === off.nav, "closing: the menu is the one without it");
+  } finally { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
+
 // The page-CTA reader the "one call to action per target" suites share
 // (scripts/lib/page-ctas.js): the header action is chrome and is not counted,
 // a page's own button to the same target is, and two in-page buttons to one
@@ -157,6 +174,15 @@ for (const decide of [false, true]) {
   ok(duplicateCtaTargets(two).join() === "/pricing", `two in-page buttons to one target are still a duplicate (${duplicateCtaTargets(two).join(", ") || "none"})`);
   const twice = page(`${own}<a class="btn btn-ghost" href="${NAV_PRIMARY_ACTION.href}">Add again</a>`);
   ok(duplicateCtaTargets(twice).join() === NAV_PRIMARY_ACTION.href, "a second in-page button to the header action's target is a duplicate");
+}
+
+// The footer's X link says what it is: an icon beside the one letter "X" was
+// its whole visible and accessible name.
+{
+  const { footer } = render("/");
+  const x = (footer.match(/<a href="https:\/\/x\.com\/Agent402Tools"[^>]*>[\s\S]*?<\/a>/) || [""])[0];
+  const name = stripTags(x.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<span class="ml-ext"[^>]*>[\s\S]*?<\/span>/g, "")).trim();
+  ok(name === "Follow us on X" && /<svg[^>]*aria-hidden="true"/.test(x) && !/aria-label=/.test(x), `the footer's X link reads "Follow us on X" as visible text, the icon hidden from the name (${name || "absent"})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

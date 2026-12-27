@@ -13,7 +13,7 @@ That's it. Claude Code now has access to:
   input schema; task-shaped queries also surface matching skill packs)
 - `call_tool` - execute it (free via proof-of-work on the pure-CPU tools)
 - `payment_info` - which mode the server is in, the spend caps, and what a
-  funded wallet unlocks
+  credits key (bought by card) or a funded wallet unlocks
 - `list_top_sellers` - the live x402 seller leaderboard by settled USDC (free)
 - `router.execute` - resolve and pay a proven external x402 seller in one
   call, result relayed back (needs a funded wallet)
@@ -30,11 +30,11 @@ Claude Code's slash-command list without any extra wiring.
 
 ## Paid tools (optional)
 
-For wallet-only tools (search, finance, EDGAR), add a funded wallet:
+For paid tools (search, finance, EDGAR), add a funded wallet:
 
 ```bash
-npx -y agent402-mcp@0.23.10 setup   # asks for the wallet key at a hidden prompt and stores it in the OS keychain
-claude mcp add agent402 -- npx -y agent402-mcp@0.23.10
+npx -y agent402-mcp@0.24.0 setup   # asks for the wallet key at a hidden prompt and stores it in the OS keychain
+claude mcp add agent402 -- npx -y agent402-mcp@0.24.0
 ```
 
 ## Links

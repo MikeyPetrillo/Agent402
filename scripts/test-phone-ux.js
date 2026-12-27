@@ -40,6 +40,15 @@
 //   - /recipes at 1024, 1280, 1440 and 375 px: every card's prompt follows the
 //     text above it, no card ends on more than a line of empty space, and no
 //     card note breaks raggedly (a short last line, or an inner line cut short).
+//   - tool page parameter tables at 360, 768 and 1280 px: on a phone each row is
+//     a card inside its box, and at no width is one cell's text drawn over
+//     another's; the home price lists cut no route or price at their box.
+//   - the seller pages at 360, 768 and 1280 px (/marketplace/seller, an unlisted
+//     host's page, /sell/status-words, /sell, /marketplace/tools, /marketplace):
+//     nothing scrolls the page sideways and nothing of the page's own is drawn
+//     past its edge; the status lookup's field and button are 24 px targets or
+//     more; the directory's search sits above its first row and inside the
+//     first screen and a half; the glossary's rows read as cards on a phone.
 //
 // The server's switches decide which variant each check expects (MPP from
 // /api/stats, the credits connector from /start's and /tools's
@@ -841,6 +850,96 @@ document.addEventListener('DOMContentLoaded',function(){
     const d = await desk.evaluate(() => ({ coarse: matchMedia("(pointer: coarse)").matches, sm: Math.round(document.querySelector(".btn-sm").getBoundingClientRect().height), toggle: Math.round(document.querySelector(".ml-theme-toggle").getBoundingClientRect().height) }));
     ok(!d.coarse && d.sm < 44 && d.toggle < 44, `control: with a desktop mouse the small button and theme toggle keep their compact sizes (${JSON.stringify(d)})`);
     await desk.close();
+  }
+  // Tool page tables and the home price list at 360, 768 and 1280 px. On a
+  // phone a parameter row is a card: its table is no wider than its box (a
+  // grid track once took a description's unwrapped width: 5,960 px in a
+  // 328 px box), no cell's text is drawn over another's (the name sat on the
+  // type) and none runs past its own cell. The home price list clips at its
+  // rounded box, so a route too wide for its row takes a second line.
+  {
+    const TABLE_PAGES = ["/tools/render", "/tools/barcode-decode", "/tools/v1-chat-metered", "/tools/extract", "/tools/json-validate"];
+    const readTables = () => [...document.querySelectorAll(".tp-tw")].map((tw) => {
+      let over = 0, past = 0, rows = 0;
+      for (const tr of tw.querySelectorAll("tr")) {
+        rows++;
+        const cells = [...tr.children].map((c) => { const r = document.createRange(); r.selectNodeContents(c); return { text: r.getBoundingClientRect(), box: c.getBoundingClientRect() }; }).filter((c) => c.text.width > 0);
+        for (let i = 0; i < cells.length; i++) {
+          if (cells[i].text.right > cells[i].box.right + 1 || cells[i].text.left < cells[i].box.left - 1) past++;
+          for (let j = i + 1; j < cells.length; j++) {
+            const a = cells[i].text, b = cells[j].text;
+            if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) over++;
+          }
+        }
+      }
+      return { box: tw.clientWidth, scroll: tw.scrollWidth, rows, over, past };
+    });
+    const readPrices = () => [...document.querySelectorAll(".hm-ptable")].flatMap((list) => {
+      const box = list.getBoundingClientRect();
+      return [...list.querySelectorAll("a > span")].filter((sp) => { const r = document.createRange(); r.selectNodeContents(sp); const t = r.getBoundingClientRect(); return t.right > box.right + 0.5 || t.left < box.left - 0.5 || sp.scrollWidth > sp.clientWidth + 1; }).map((sp) => sp.textContent.trim().slice(0, 40));
+    });
+    for (const width of [360, 768, 1280]) {
+      const ctx = await browser.newContext({ viewport: { width, height: 900 } });
+      const p = await ctx.newPage();
+      for (const path of TABLE_PAGES) {
+        await p.goto(`${BASE}${path}`, { waitUntil: "load" });
+        await p.waitForFunction(() => document.documentElement.getAttribute("data-wrap-passes") === "done", null, { timeout: 30000 }).catch(() => {});
+        const tables = await p.evaluate(readTables);
+        const doc = await p.evaluate(() => document.documentElement.scrollWidth);
+        ok(tables.length > 0 && tables.every((t) => t.rows > 1), `${path} at ${width} px: its parameter and response tables are read (${tables.length})`);
+        ok(tables.every((t) => t.over === 0 && t.past === 0), `${path} at ${width} px: no table cell's text is drawn over another cell's or past its own cell (${JSON.stringify(tables)})`);
+        if (width <= 600) ok(tables.every((t) => t.scroll <= t.box + 1), `${path} at ${width} px: each row is a card that wraps inside its box, nothing to scroll sideways (${tables.map((t) => `${t.scroll}/${t.box}`).join(", ")})`);
+        ok(doc <= width, `${path} at ${width} px: the page does not scroll sideways (${doc})`);
+      }
+      await p.goto(`${BASE}/`, { waitUntil: "load" });
+      await p.waitForFunction(() => document.documentElement.getAttribute("data-wrap-passes") === "done", null, { timeout: 30000 }).catch(() => {});
+      const lists = await p.evaluate(() => document.querySelectorAll(".hm-ptable a > span").length);
+      const cut = await p.evaluate(readPrices);
+      ok(lists > 0 && cut.length === 0, `/ at ${width} px: no route or price of the price lists is cut by its box (${lists} read; cut: ${cut.join(" | ") || "none"})`);
+      await ctx.close();
+    }
+  }
+  {
+    // The seller pages. A CI boot holds no outside seller, so the listed
+    // seller's page is read in scripts/test-seller-status-page.js (its markup)
+    // and here through the pages every boot serves.
+    const SELLER_PAGES = ["/marketplace/seller", "/marketplace/seller/not-listed.example", "/sell/status-words", "/sell", "/marketplace/tools", "/marketplace/tools?q=not-listed.example", "/marketplace"];
+    const past = () => {
+      const w = document.documentElement.clientWidth;
+      const out = [];
+      for (const el of document.querySelectorAll("main *")) {
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0 && r.right > w + 1)) continue;
+        let a = el.parentElement, inside = false;
+        while (a && a !== document.body) { const cs = getComputedStyle(a); if (/(auto|scroll|hidden)/.test(cs.overflowX)) { inside = true; break; } a = a.parentElement; }
+        if (!inside) out.push(`${el.tagName.toLowerCase()}.${String(el.className).slice(0, 24)}`);
+      }
+      return out.slice(0, 4);
+    };
+    for (const width of [360, 768, 1280]) {
+      const ctx = await browser.newContext({ viewport: { width, height: 900 } });
+      const p = await ctx.newPage();
+      for (const path of SELLER_PAGES) {
+        await p.goto(`${BASE}${path}`, { waitUntil: "load" });
+        await p.waitForFunction(() => document.documentElement.getAttribute("data-wrap-passes") === "done", null, { timeout: 30000 }).catch(() => {});
+        const doc = await p.evaluate(() => document.documentElement.scrollWidth);
+        const over = await p.evaluate(past);
+        ok(doc <= width && over.length === 0, `${path} at ${width} px: the page does not scroll sideways and nothing is drawn past its edge (${doc}; ${over.join(", ") || "none"})`);
+        if (path === "/marketplace/seller" || path === "/sell") {
+          const t = await p.evaluate(() => [...document.querySelectorAll('form[action="/marketplace/seller"] input, form[action="/marketplace/seller"] button')].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }));
+          ok(t.length >= 2 && t.every(([w, h]) => w >= 24 && h >= 24), `${path} at ${width} px: the status lookup's field and button are targets of 24 px or more (${JSON.stringify(t)})`);
+        }
+        if (path === "/marketplace/tools") {
+          const y = await p.evaluate(() => { const top = (e) => (e ? Math.round(e.getBoundingClientRect().top + scrollY) : null); return { search: top(document.querySelector(".ix-search input")), row: top(document.querySelector("table.ix tbody tr")), notes: top(document.getElementById("badges")), h: innerHeight }; });
+          ok(y.search !== null && y.row !== null && y.search < y.row && y.row < y.notes && y.search < y.h * 0.6 && y.row < y.h * 1.5, `${path} at ${width} px: the search is on the first screen, above the first row, and the badge notes follow the rows (${JSON.stringify(y)})`);
+        }
+        if (path === "/sell/status-words" && width <= 600) {
+          const cards = await p.evaluate(() => [...document.querySelectorAll(".ss-table")].map((t) => [t.scrollWidth, t.parentElement.clientWidth]));
+          ok(cards.length >= 5 && cards.every(([sw, cw]) => sw <= cw + 1), `${path} at ${width} px: each table reads as cards inside its box (${cards.map((c) => c.join("/")).join(", ")})`);
+        }
+      }
+      await ctx.close();
+    }
   }
 } finally {
   await browser.close();

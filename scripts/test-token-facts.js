@@ -8,7 +8,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { encodeAbiParameters, decodeFunctionData, parseAbi } from "viem";
 import {
   readTokenFacts, readSourcify, probeDexPairs, simulateTrade, rpcBatch, holderIndex, taxPct, decodeText, abiFlags, minimalProxyTarget,
-  tokenRpcLanes, TOKEN_CHAINS, SLOTS, SIM_BUYER, MAX_RPC_REQUESTS, HOLDER_LOG_CAP, HOLDER_LOG_MAX_BYTES,
+  tokenRpcLanes, TOKEN_CHAINS, SLOTS, SIM_BUYER, MAX_RPC_REQUESTS, HOLDER_LOG_CAP, HOLDER_LOG_MAX_BYTES, HOLDER_LOG_RANGES_MAX, HOLDER_LOG_BATCH, CREATION_PROBES, HOLDER_RPC_REQUESTS_MAX, __resetHolderHistoryForTest,
   RPC_MAX_BYTES, SOURCIFY_MAX_BYTES, DEX_MAX_BYTES,
 } from "../src/tools/token-facts.js";
 import { isNonCommercialRpc } from "../src/rpc-terms.js";
@@ -100,11 +100,23 @@ function fakeChain(sc, seen) {
       seen.methods.push(b.method);
       const p = b.params;
       let r;
-      if (b.method === "eth_getCode") r = { result: p[0].toLowerCase() === TOKEN ? sc.code : (sc.contracts || []).includes(p[0].toLowerCase()) ? "0x60" : "0x" };
+      if (b.method === "eth_getCode") {
+        // At a block height: the token holds code from its creation block on (sc.created, default 0).
+        const atHeight = p[1] !== "latest";
+        if (atHeight) (seen.codeBlocks ||= []).push(parseInt(p[1], 16));
+        r = atHeight && sc.codeError ? { error: sc.codeError } : { result: p[0].toLowerCase() === TOKEN ? (atHeight && parseInt(p[1], 16) < (sc.created ?? 0) ? "0x" : sc.code) : (sc.contracts || []).includes(p[0].toLowerCase()) ? "0x60" : "0x" };
+      }
       else if (b.method === "eth_call") r = callAnswer(p[0].to, p[0].data, sc.balances);
       else if (b.method === "eth_getStorageAt") r = { result: sc.slots[p[1]] || `0x${"0".repeat(64)}` };
       else if (b.method === "eth_simulateV1") r = sc.simulateError ? { error: sc.simulateError } : { result: simulate(p[0].blockStateCalls) };
-      else if (b.method === "eth_getLogs") r = sc.logsError ? { error: sc.logsError } : { result: sc.logs };
+      else if (b.method === "eth_blockNumber") r = { result: `0x${(sc.head ?? 5).toString(16)}` };
+      else if (b.method === "eth_getLogs") {
+        // Real filter semantics on the block range: a log with a block number is answered only inside it.
+        seen.logRanges.push([parseInt(p[0].fromBlock, 16), parseInt(p[0].toBlock, 16)]);
+        // A log with no block number of its own sits in the token's creation block.
+        const stamped = sc.logs.map((l) => (l.blockNumber === undefined ? { ...l, blockNumber: `0x${(sc.created ?? 0).toString(16)}` } : l));
+        r = sc.logsError ? { error: sc.logsError } : { result: stamped.filter((l) => parseInt(l.blockNumber, 16) >= parseInt(p[0].fromBlock, 16) && parseInt(l.blockNumber, 16) <= parseInt(p[0].toBlock, 16)) };
+      }
       else r = { error: { code: -32601, message: "method not found" } };
       return { jsonrpc: "2.0", id: b.id, ...r };
     });
@@ -120,7 +132,7 @@ const VERIFIED = (abiNames, sourceText = "pragma solidity ^0.8.0; contract T { f
 
 const realFetch = globalThis.fetch;
 async function run(sc, deps = {}, { refuseLane, httpFail } = {}) {
-  const seen = { requests: [], methods: [], refuseLane, httpFail };
+  const seen = { requests: [], methods: [], logRanges: [], refuseLane, httpFail };
   globalThis.fetch = fakeChain(sc, seen);
   try {
     const f = await readTokenFacts({ chain: "base", address: TOKEN }, { lanes: ["https://rpc.test/a"], holderLane: null, probeDexPairs: dexOf([POOL_PAIR]), readSourcify: VERIFIED(["transfer"]), ...deps });
@@ -258,6 +270,70 @@ const reason = (f, field) => f.limits.find((l) => l.field === field)?.reason || 
   ok(h.holderCount === 3 && h.topHolders.length === 3, `holder count and the top holders from the Transfer history (${h.holderCount})`);
   ok(h.topHolders[0].address === A && h.topHolders[0].percent === 50 && h.topHolders[1].address === Bb && h.topHolders[1].percent === 45 && h.topHolders[1].isContract === true && h.topHolders[0].isContract === false, "balances, shares of supply and contract flags are computed");
   ok(h.sources.some((s) => /eth_getLogs/.test(s)) && !reason(h, "holderCount"), "the log read is listed as a source");
+  ok(h.holderScan && h.holderScan.partial === false && h.holderScan.fromBlock === 0 && h.holderScan.toBlock === 5 && h.holderScan.headBlock === 5 && h.holderScan.note === undefined, `a history read to the head says so: holderScan ${JSON.stringify(h.holderScan)}`);
+  // THE HOLDER INDEX (src/tools/token-facts.js). The history is read from the
+  // token's CREATION BLOCK, found by eth_getCode at block heights, to the head
+  // in ranges of at most 10,000 blocks (src/evm-log-ranges.js), at most
+  // HOLDER_LOG_RANGES_MAX of them; a longer history is read in part and marked.
+  {
+    const { GETLOGS_MAX_BLOCKS } = await import("../src/evm-log-ranges.js");
+    __resetHolderHistoryForTest();
+    const at = (l, block) => ({ ...l, blockNumber: `0x${block.toString(16)}` });
+    const C = 41_234_567; // made up: the block the token's code first appears at
+    const spread = [at(log(ZERO, A, 600_000n * E18), C), at(log(ZERO, Bb, 400_000n * E18), C + 9_999), at(log(A, Bb, 100_000n * E18), C + 10_000), at(log(Bb, DEAD, 50_000n * E18), C + 34_999)];
+    const paged = await run(scenario({ logs: spread, contracts: [Bb], created: C, head: C + 34_999 }), { holderLane: "https://keyed.test/k" });
+    const lr = paged.seen.logRanges;
+    ok(lr.length === 4 && lr.every(([a, b]) => b - a + 1 <= GETLOGS_MAX_BLOCKS) && lr[0][0] === C && lr[3][1] === C + 34_999 && lr.every(([a], i) => i === 0 || a === lr[i - 1][1] + 1), `35,000 blocks since the creation block are four log ranges of at most 10,000 blocks, from that block to the head, no gap and no overlap (${JSON.stringify(lr)})`);
+    const probes = paged.seen.requests.filter((q) => q.url === "https://keyed.test/k" && q.methods.every((m) => m === "eth_getCode"));
+    ok(probes.length >= 2 && probes.length <= 10 && probes.every((q) => q.methods.length <= CREATION_PROBES) && paged.seen.codeBlocks.includes(C) && paged.seen.codeBlocks.includes(C - 1), `the creation block is found by eth_getCode at block heights: ${probes.length} requests of at most ${CREATION_PROBES} heights for a head near 41 million, down to the block itself and the one before it`);
+    const logReqs = paged.seen.requests.filter((q) => q.methods.includes("eth_getLogs"));
+    ok(logReqs.length === 1 && logReqs[0].methods.length === 4 && paged.seen.requests.some((q) => q.methods.join() === "eth_blockNumber") && lr.every(([a, b]) => Number.isSafeInteger(a) && Number.isSafeInteger(b)), "the ranges go as one batch after one head read, each with numbered bounds (never \"latest\", never block 0 to the head)");
+    ok(paged.f.holderCount === 3 && paged.f.topHolders[0].address === A && paged.f.topHolders[0].percent === 50 && paged.f.holderScan.partial === false && paged.f.holderScan.fromBlock === C && paged.f.holderScan.toBlock === C + 34_999 && paged.f.holderScan.logRangesRead === 4, "the holders are the same as from one whole read, and holderScan gives the blocks scanned");
+    // The creation block does not change: the next call for the same token does not look for it again.
+    const again = await run(scenario({ logs: spread, contracts: [Bb], created: C, head: C + 34_999 }), { holderLane: "https://keyed.test/k" });
+    ok((again.seen.codeBlocks || []).length === 0 && again.f.holderCount === 3, "the creation block is kept per token: a second call sends no eth_getCode at a height");
+    __resetHolderHistoryForTest();
+
+    // ONE RANGE MORE THAN THE BUDGET: read as far as the budget goes, and SAID SO.
+    __resetHolderHistoryForTest();
+    const span = HOLDER_LOG_RANGES_MAX * GETLOGS_MAX_BLOCKS;
+    const head = C + span + 4_999; // HOLDER_LOG_RANGES_MAX + 1 ranges
+    const longLogs = [at(log(ZERO, A, 600_000n * E18), C), at(log(ZERO, Bb, 400_000n * E18), C + 5), at(log(A, Bb, 500_000n * E18), C + span + 10)];
+    const long = await run(scenario({ logs: longLogs, contracts: [Bb], created: C, head }), { holderLane: "https://keyed.test/long" });
+    const hs = long.f.holderScan;
+    ok(long.seen.logRanges.length === HOLDER_LOG_RANGES_MAX && long.seen.logRanges[0][0] === C && long.seen.logRanges.at(-1)[1] === C + span - 1 && long.seen.requests.filter((q) => q.methods.includes("eth_getLogs")).length === Math.ceil(HOLDER_LOG_RANGES_MAX / HOLDER_LOG_BATCH), `a history one range longer than the budget is read for ${HOLDER_LOG_RANGES_MAX} ranges from the creation block, ${HOLDER_LOG_BATCH} to a request, and no further`);
+    ok(hs.partial === true && hs.fromBlock === C && hs.toBlock === C + span - 1 && hs.asOfBlock === C + span - 1 && hs.headBlock === head && hs.note === `partial: scanned blocks ${C} to ${C + span - 1}` && hs.logRangesNeeded === HOLDER_LOG_RANGES_MAX + 1 && /reads at most/.test(hs.reason), `the answer carries the marker: ${hs.note} (head ${hs.headBlock})`);
+    ok(long.f.holderCount === 2 && long.f.topHolders.length === 2 && long.f.topHolders[0].address === A && long.f.topHolders[0].percent === 60 && long.f.topHolders[1].percent === 40 && /supply held at block/.test(hs.percentBasis), "the holder fields are returned, not dropped: the holders as of the last block scanned (the later transfer is not in them), each share of the supply held at that block");
+    const lim = long.f.limits.filter((l) => /^partial: scanned blocks/.test(l.reason)).map((l) => l.field).sort().join();
+    ok(lim === "holderCount,topHolders" && long.f.sources.some((x) => /eth_getLogs\), partial: scanned blocks/.test(x)) && !long.f.limits.some((l) => l.reason === "holder index not available for this token"), "limits and sources name the partial scan for both holder fields");
+    // Exactly at the budget is read whole.
+    __resetHolderHistoryForTest();
+    const edge = await run(scenario({ logs: spread, contracts: [Bb], created: C, head: C + span - 1 }), { holderLane: "https://keyed.test/edge" });
+    ok(edge.seen.logRanges.length === HOLDER_LOG_RANGES_MAX && edge.f.holderCount === 3 && edge.f.holderScan.partial === false && edge.f.topHolders[0].percent === 50, `a history of exactly ${HOLDER_LOG_RANGES_MAX} ranges is read whole, with shares of the token's supply`);
+    // A refused range in the middle: only the unbroken run from the creation block counts.
+    __resetHolderHistoryForTest();
+    const realF = globalThis.fetch;
+    const broken = await (async () => {
+      const seen = { requests: [], methods: [], logRanges: [] };
+      const inner = fakeChain(scenario({ logs: spread, contracts: [Bb], created: C, head: C + 34_999 }), seen);
+      globalThis.fetch = async (url, init) => {
+        const res = await inner(url, init);
+        const body = JSON.parse(init.body);
+        if (!body.some((b) => b.method === "eth_getLogs")) return res;
+        const j = await res.json();
+        j[2] = { jsonrpc: "2.0", id: 3, error: { code: -32000, message: "temporarily unable to serve" } };
+        return new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
+      };
+      try { return await readTokenFacts({ chain: "base", address: TOKEN }, { lanes: ["https://rpc.test/a"], holderLane: "https://keyed.test/b", probeDexPairs: dexOf([POOL_PAIR]), readSourcify: VERIFIED(["transfer"]) }); } finally { globalThis.fetch = realF; }
+    })();
+    ok(broken.holderScan.partial === true && broken.holderScan.toBlock === C + 19_999 && broken.holderScan.logRangesRead === 2 && /refused/.test(broken.holderScan.reason) && broken.holderCount === 2, "a range refused part-way ends the scan at the last block of the unbroken run, marked partial with the reason");
+    // A scan that cannot start gives no holder fields, with the reason.
+    __resetHolderHistoryForTest();
+    const blind = await run(scenario({ logs: spread, created: C, head: C + 34_999, codeError: { code: -32000, message: "missing trie node" } }), { holderLane: "https://keyed.test/blind" });
+    ok(blind.f.holderCount === null && blind.f.holderScan === null && blind.f.topHolders.length === 0 && !blind.seen.methods.includes("eth_getLogs") && reason(blind.f, "holderCount") === "holder index not available for this token" && /creation block was not read/.test(blind.f.limits.find((l) => l.field === "holderCount").detail), "when the creation block cannot be read no log is read and the holder fields are null with the reason");
+    ok(HOLDER_RPC_REQUESTS_MAX >= 1 + 11 + 2 * Math.ceil(HOLDER_LOG_RANGES_MAX / HOLDER_LOG_BATCH) && long.seen.requests.filter((q) => q.url === "https://keyed.test/long").length <= HOLDER_RPC_REQUESTS_MAX, "the index has its own request budget on the keyed lane, enough for a head near 2^30 and inside it here");
+    __resetHolderHistoryForTest();
+  }
   const big = (await run(scenario({ logs: Array.from({ length: HOLDER_LOG_CAP }, () => log(ZERO, A, 1n)) }), { holderLane: "https://keyed.test/k" })).f;
   ok(big.holderCount === null && reason(big, "holderCount") === "holder index not available for this token" && /or more transfers/.test(big.limits.find((l) => l.field === "holderCount").detail), "a history at the cap is not indexed: null with the reason");
   const refused = (await run(scenario({ logsError: { code: -32600, message: "query exceeds max results" } }), { holderLane: "https://keyed.test/k" })).f;
@@ -265,11 +341,11 @@ const reason = (f, field) => f.limits.find((l) => l.field === field)?.reason || 
   // A history whose declared size is over the bound is refused before its body is read.
   {
     let read = false;
-    globalThis.fetch = async () => ({ ok: true, status: 200, headers: new Headers({ "content-length": String(HOLDER_LOG_MAX_BYTES + 1) }), body: { cancel: async () => {} }, json: async () => { read = true; return []; } });
+    globalThis.fetch = async (_url, init) => (JSON.parse(init.body)[0].method === "eth_blockNumber" ? new Response(JSON.stringify([{ jsonrpc: "2.0", id: 1, result: "0x5" }]), { status: 200, headers: { "content-type": "application/json" } }) : JSON.parse(init.body)[0].method === "eth_getCode" ? new Response(JSON.stringify(JSON.parse(init.body).map((b) => ({ jsonrpc: "2.0", id: b.id, result: "0x60" }))), { status: 200, headers: { "content-type": "application/json" } }) : ({ ok: true, status: 200, headers: new Headers({ "content-length": String(HOLDER_LOG_MAX_BYTES + 1) }), body: { cancel: async () => {} }, json: async () => { read = true; return []; } }));
     try {
       const st2 = { lanes: ["x"], requests: 0, deadline: Date.now() + 10_000 };
       const r = await holderIndex(st2, { chain: "base", token: TOKEN, supplyBig: 1n, env: {}, lane: "https://keyed.test/k" });
-      ok(r.ok === false && /or more transfers/.test(r.why) && read === false && st2.requests === 1, `an oversized history is refused unread, in one request (${JSON.stringify(r)})`);
+      ok(r.ok === false && /or more transfers/.test(r.why) && read === false && st2.requests === 0, `an oversized history is refused unread, on the index's own request budget (${JSON.stringify(r)})`);
     } finally { globalThis.fetch = realFetch; }
   }
   const st = { lanes: ["x"], requests: 0, deadline: Date.now() + 10_000 };
@@ -325,9 +401,9 @@ const reason = (f, field) => f.limits.find((l) => l.field === field)?.reason || 
     if (declare) headers.set("content-length", String(size));
     return { res: new Response(stream, { status: 200, headers }), state };
   };
-  const withFetch = async (make, fn) => {
+  const withFetch = async (make, fn, { headFirst = false } = {}) => {
     let calls = 0;
-    globalThis.fetch = async (url) => { calls++; return make(url); };
+    globalThis.fetch = async (url, init) => { const first = headFirst ? JSON.parse(init.body) : null; if (first && first[0].method === "eth_blockNumber") return new Response(JSON.stringify([{ jsonrpc: "2.0", id: 1, result: "0x5" }]), { status: 200, headers: { "content-type": "application/json" } }); if (first && first[0].method === "eth_getCode") return new Response(JSON.stringify(first.map((b) => ({ jsonrpc: "2.0", id: b.id, result: "0x60" }))), { status: 200, headers: { "content-type": "application/json" } }); calls++; return make(url); };
     try { return { r: await fn().then((v) => v, (e) => e), calls }; } finally { globalThis.fetch = realFetch; }
   };
   const call = [{ method: "eth_call", params: [{ to: TOKEN, data: "0x06fdde03" }, "latest"] }];
@@ -339,7 +415,7 @@ const reason = (f, field) => f.limits.find((l) => l.field === field)?.reason || 
     ok(rpc.r?.statusCode === 502 && rpc.r.tooLarge === true && rpc.r.attribution === "upstream" && rpc.calls === 1 && s.pulled <= RPC_MAX_BYTES + 4 * 65_536, `${how === "declared" ? "a" : "an"} ${how} oversized JSON-RPC answer is refused 502 after one lane, read no further than its cap (${rpc.r?.statusCode}, ${s.pulled} bytes)`);
     const sim = await withFetch(() => { const l = lazy(RPC_MAX_BYTES * 4, { declare, prefix: "[" }); s = l.state; return l.res; }, () => simulateTrade({ lanes: ["https://rpc.test/a"], requests: 0, deadline: Date.now() + 10_000 }, { token: TOKEN, pool: POOL, poolBal: 100n }));
     ok(sim.r?.ran === false && sim.calls === 1 && s.pulled <= RPC_MAX_BYTES + 4 * 65_536, `${how === "declared" ? "a" : "an"} ${how} oversized simulation answer is not parsed: the simulation reports not run`);
-    const logs = await withFetch(() => { const l = lazy(HOLDER_LOG_MAX_BYTES + 1_000_000, { declare, prefix: "[" }); s = l.state; return l.res; }, () => holderIndex({ lanes: ["x"], requests: 0, deadline: Date.now() + 10_000 }, { chain: "base", token: TOKEN, supplyBig: 1n, env: {}, lane: "https://keyed.test/k" }));
+    const logs = await withFetch(() => { const l = lazy(HOLDER_LOG_MAX_BYTES + 1_000_000, { declare, prefix: "[" }); s = l.state; return l.res; }, () => holderIndex({ lanes: ["x"], requests: 0, deadline: Date.now() + 10_000 }, { chain: "base", token: TOKEN, supplyBig: 1n, env: {}, lane: "https://keyed.test/k" }), { headFirst: true });
     ok(logs.r?.ok === false && /or more transfers/.test(logs.r.why) && s.pulled <= HOLDER_LOG_MAX_BYTES + 4 * 65_536, `${how === "declared" ? "a" : "an"} ${how} oversized Transfer history is refused at the log cap (${s.pulled} bytes)`);
     const src = await withFetch(() => { const l = lazy(SOURCIFY_MAX_BYTES * 2, { declare, prefix: "{" }); s = l.state; return l.res; }, () => readSourcify(8453, TOKEN));
     ok(src.r?.statusCode === 502 && src.r.tooLarge === true && src.r.attribution === "upstream" && s.pulled <= SOURCIFY_MAX_BYTES + 4 * 65_536, `${how === "declared" ? "a" : "an"} ${how} oversized Sourcify answer is refused 502 (${s.pulled} bytes)`);

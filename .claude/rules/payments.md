@@ -275,10 +275,12 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   commits, docs and tests never state a threshold, window or signal: suites draw a random table
   (`scripts/lib/credits-guards-table.js`) and read their limits back from it.
 - **Credits freezes:** `charge.dispute.created` and `radar.early_fraud_warning.created` freeze the key
-  (a running call's hold is released, not debited). After a fraud warning the unspent balance is
-  refunded on the warned payment only, automatically (`CREDITS_EFW_AUTO_REFUND`, on unless off) inside
-  the private table's day total; otherwise it is owed for approval (`refundRequestsOwed`,
-  `POST /__operator/credits/fraud-refund`). Only a refund actually sent (refunded or pending) closes
+  (a running call's hold is released, not debited). Credits and seller ads read one rule
+  (`src/card-case.js` `cardCasePath`; never copy it): a fraud warning, or a dispute closed as `prevented`,
+  sends and takes nothing by itself and is listed for a person, unless its `case_type` is `block`. After a
+  fraud warning the unspent balance is owed for approval (`refundRequestsOwed`,
+  `POST /__operator/credits/fraud-refund`); only a `block` case is refunded on the warned payment
+  automatically (`CREDITS_EFW_AUTO_REFUND`, on unless off) inside the private table's day total. Only a refund actually sent (refunded or pending) closes
   the review and counts against the day; any other answer gives the day back (an approval answered
   `disputed` holds the review in that state). A warning on a payment already disputed keeps `disputed`
   as the key's cause and holds the review (`disputed` state) until the dispute closes; a dispute on a
@@ -290,8 +292,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   another payment on it is left (a fraud warning keeps it frozen, its review owed for what is left),
   and one whose every payment is gone stays disabled with nothing owed. Disputes are kept per payment
   (`rec.disputes`, one per payment intent): the key stays frozen while any dispute on it is open, each
-  close settles its own payment only, and the review is owed only once none is open. Statuses `won`,
-  `warning_closed` and `prevented` lift; `lost` takes; any other closed status keeps the key frozen
+  close settles its own payment only, and the review is owed only once none is open. Statuses `won` and
+  `warning_closed` lift, and `prevented` with `case_type` `block`; `lost` takes; any other closed status
+  (`prevented` of another kind, or naming none, among them) keeps the key frozen
   and lists the dispute in `disputesToReview` (`/__operator/credits.json`; `creditsRefunds` reads owed,
   refunds wait) until `POST /__operator/credits/dispute-reviewed` records won or lost; only then does
   the key thaw (the won or lost rule above). A close that arrives before its create is applied then and
@@ -331,7 +334,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   Before rolling back below batch 12 with CREDITS_SALES on, run the account sweep (it deletes expired
   sign-in `codes` and `_reveals`; an earlier build never sweeps the reveals).
   Before rolling back past 2.29.14, settle every row of `refusalsAwaitingApproval` and `refundApprovalsOwed`
-  (`/__operator/credits.json`) and of `reversalsNotMatched` (`/__operator/monitors.json`): an earlier build does not
+  (`/__operator/credits.json`) and wait until `reversalsNotMatched` (`/__operator/monitors.json`) is empty (nothing
+  settles one of its rows by hand; each finishes once Stripe answers): an earlier build does not
   know the outcome `approval` a refused USDC purchase is stored with (`refused-...:approval`, `src/credits.js`) and
   lists no refund owed for it, has neither approval list, and never reads the kept refunds and disputes again.
 - **Wind-down (/terms "If the service stops"):** `src/wind-down.js` is one switch (`SERVICE_WIND_DOWN`
@@ -377,7 +381,19 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   one answer for every key. Past the private table's failed-key bound (`badKey`, `src/credits-guards.js`)
   a client's further failed lookups are answered 429 for its window (one fixed shared counter per
   client, written no more once held; without the table nobody is held); a valid key is always served. Holders set per-key daily and per-call limits on the balance page
-  (`setLimits`).
+  (`setLimits`). A key used again after `CREDITS_KEY_IDLE_DAYS` (30) without a use is counted for the
+  operator (`idleKeyReturns` on `/__operator/credits.json`, `src/credits-key-watch.js`): counts only, no
+  call refused or changed. `CREDITS_KEY_NETWORK_WATCH=on` (off by default, and turned on only with the
+  privacy page's sentence for it) also keeps, per key, at most four keyed digests of the networks it was
+  used from (an IPv4 /24, an IPv6 /48; never an address, a key or a key id; 400 days) and counts a return
+  from a network not on file (`idleKeyNewNetwork`; `scripts/test-credits-key-watch.js`).
+- **Proof-of-work single use (`src/pow.js`):** with the state database the gate redeems through
+  `claimSolution`: the challenge is inserted in the shared table before the call is served and the
+  row count decides, so two containers serve one solution once. The wait is bounded (`POW_PG_CLAIM_MS`,
+  400 ms); a table that does not answer serves a pure-CPU tool on the local check and refuses a free
+  tool whose run costs something upstream (`POW_FAIL_CLOSED_SLUGS`, from `src/upstream-cost-class.js`;
+  empty while the free tier is pure-CPU), which then meets the usual payment offer. Counts on
+  `/__operator/serving-health.json` (`powReplay`; `scripts/test-pow-pg.js`).
 - **Card store directories:** with no state database, `CREDITS_DIR` (default `<data root>/credits`,
   `src/credits.js`) and `HUMAN_CHECKOUT_DIR` (default `<data root>/human-checkout`, `src/human-checkout.js`)
   hold the card stores' files; the data root is `/data`,
@@ -484,9 +500,18 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   the transfer was sent (`settlement_unconfirmed`, the one named exception, `SETTLE_FIRST_COUNTED_CODES`
   in `src/settle-fault.js`, still never counted toward refusing the wallet); other facilitator, network
   or server failures no longer count (nor does an unknown cause);
-  `authorization`, one signed authorization holding as many.
+  `authorization`, one signed authorization holding as many;
+  `authorization-reused`, one signed authorization holding as many runs that did not settle for a cause
+  that was NOT its buyer's (ours, a facilitator's, the network's): counted under that authorization
+  alone, never the wallet, so the wallet's other payments are served after their handlers as before, a
+  payment that cannot settle first is not asked for another one, and no route refuses anyone for it.
   **Who, only in the budget mode:** `never-settled` (no settled call in the window and no paid sale
-  on the books, `payerHasPaidSale`) and `history-unread` (the ledger did not answer).
+  on the books, `payerHasPaidSale`), `history-unread` (the ledger did not answer), and `unsettled-runs`
+  already at ONE such run for a wallet with settled history (so past the budget no wallet takes a second
+  unpaid run; under it the count above stands; nothing is reserved at risk for it and nobody is refused).
+  **Who, by the payment's own life:** `payment-life`, an Algorand payment admitted on a default-length
+  route with less than the 20 s default plus the 6 s settle allowance left (`paymentLifeAsksSettleFirst`,
+  `src/rail-validity.js`): taken before the run on a route with a settle point, refused by nobody.
   **The budget mode** (`src/settle-first-meter.js`): on while the rolling 24-hour upstream cost of
   `/v1` runs that ended unsettled, whatever the cause (the breaker's `setUnsettledRunListener`; priced at the cost the
   run noted on its scope, `noteRunUpstreamUsd` from `stripBilling`, else the run's quote; a payment
@@ -658,7 +683,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   judged per account; the paid record is the authority's, `owner`; when an account of the transfer
   is a lookup-table entry the source is not known, so the WALLET, its static authority, `byOwner`,
   read as the LARGEST single token account of the accepted mint it owns by
-  `getTokenAccountsByOwner`, never their sum, none reading unknown; a wallet's runs in the two
+  `getTokenAccountsByOwner`, never their sum, none reading unknown (every such read goes through
+  `src/solana-token-accounts.js`; where a lane no longer serves the scan it reads the associated
+  account alone, which cover reads as unknown); a wallet's runs in the two
   shapes are counted together in one process, `ownerStatic` in `src/inflight-cover.js`, since one
   account may back both), Algorand and Stellar payments
   (`src/rail-cover.js`, amount and asset from the matched `accepted`). Balance reads, one bounded
@@ -723,10 +750,19 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   such a payment clears the account's cut runs for the window, a later one clears one run's price, and no
   account's failures change another's. A payment taken before its run is
   on the late-watch record until the run ends (`recordTaken`), so a killed process's is booked by the sweep. A never-settled Tempo wallet
-  settles first in the budget mode like an x402 one, and a cut run's cost is on that meter. Nobody is refused or
-  made to wait for cut runs. An x402 wallet's runs still going on payments that may end before the run
+  settles first on a route with a settle point whatever the budget mode (`settleFirstPlanFor`: a pull is broadcast
+  after the work and Tempo holds no funds for it), and a cut run's cost is on that meter. A post-handler broadcast
+  the chain refuses as `insufficient-funds` or `simulation-failed` counts as a cut run. A route that pays upstream
+  and has no run-seconds entry is budgeted `TEMPO_DEFAULT_RUN_SECONDS` (6, the whole need kept under 20 s) in the
+  validity check. On a route that pays upstream and has no settle point of its own (`costsPerCall`, outside
+  `SETTLE_FIRST_SLUGS`), an account whose cut runs are due has its Tempo pull taken at dispatch, before the
+  handler (`tempoSettleAtDispatch` in `src/server.js`): served once, paid once, a failure after it booked owed
+  like any armed run. Nobody is refused or made to wait for cut runs (`scripts/test-tempo-unpaid-runs.js`). An x402 wallet's runs still going on payments that may end before the run
   are one count for every process (`src/short-life-runs.js`, a shared-limits window; a store that does not
-  answer leaves the process's own; `scripts/test-short-life-runs-redis.js`). `GATEWAY_SETTLE_FIRST=off` turns this off too. A
+  answer leaves the process's own; `scripts/test-short-life-runs-redis.js`). A wallet that never paid settles first once
+  those runs come to `CUT_RUNS_MAX` of the price asked for; one that has paid, once they pass that by `PAID_HEADROOM_X` (10)
+  times what it has paid here (`paidHeadroomMicro`, `src/paid-record.js`: the ledger's sum or what this process saw settle,
+  the larger; a sum that cannot be read limits nothing). Nobody is refused by it. `GATEWAY_SETTLE_FIRST=off` turns this off too. A
   pull that reaches the broadcast and fails (funds moved, nonce spent, expired) is the breaker's, as a buyer
   verdict (`scripts/test-challenge-life.js`).
 - **Answer headers:** a header a handler sets for its answer goes through `setAnswerHeader`
@@ -877,6 +913,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `stripe-unconfirmed-readback` (`src/stripe-unconfirmed-readback.js`, read-only on Stripe) reads
   each unconfirmed row's PaymentIntent back: canceled or failed voids it, succeeded with a sale
   booked under it voids it, succeeded without one keeps it owed noted "confirmed charged".
+- **A Redis that stops answering is skipped by the counters:** after one counter command with no answer inside
+  `SHARED_LIMITS_OP_MS`, `src/shared-limit.js` and `src/shared-limits.js` are answered as while Redis is away for
+  `SKIP_MS` (5 s), then one PING asks again in the background (no answer doubles the skip, to `SKIP_MAX_MS`, 30 s). The
+  replay guard, settlement claims, vouchers and every other claim that must be shared are not skipped
+  (`getSharedRedisClient`, their own bounds and refusals; `scripts/test-shared-limit.js`, `scripts/test-redis-restart.js`).
 - **Replay guard:** `src/replay-guard.js` claims a payment credential (x402 nonce, Tempo, Stripe)
   in Redis while its call runs; the claim is renewed every 30 s until settle or release, so a
   route that outlives the claim's expiry cannot run twice on one payment. Every command the guard
@@ -897,11 +938,15 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   claim's life. With Redis configured
   but unreachable, a paid call is refused 503 with `Retry-After` before any payment is taken (x402
   dispatcher, Tempo gate and card gate, each through `sharedClaimRequired`) on a long-running or
-  composite route (`isLongRunningSlug`), and on any route while another container may be serving
+  composite route (`isLongRunningSlug`), on a route whose run costs something real upstream
+  (`hasUpstreamCostPerCall`, `src/upstream-cost-class.js`, read from the tool's own definition:
+  model-backed, spends our wallet, buys from an outside seller, or priced by its own quote;
+  `scripts/test-replay-topology.js`), and on any route while another container may be serving
   (`src/replay-topology.js`: more than one replica configured, inside `DEPLOY_OVERLAP_SECONDS` of
   listen, default 120, anchored by `markListening` from the listen callback, else import time, or
-  draining, read from `drainSignal()`); a lone container past that window serves fast routes on a
-  per-process claim, so a store outage does not stop sales. Every granted x402 call's consumed mark
+  draining, read from `drainSignal()`); a lone container past that window serves every other fast route on a
+  per-process claim, so a store outage does not stop sales; each such claim is counted (`claimFallbacks`
+  on the operator view of the replay store word). Every granted x402 call's consumed mark
   is held while its authorization stays valid (`validBefore` plus a margin, never under the default
   hold): the gateway cache reader (`src/gateway-cache-scope.js`) takes a still-valid authorization
   the guard does not hold as its payer's proof, so a settled mark must not lapse first. A settled
@@ -1033,9 +1078,10 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   a premium, no durable store (Redis via `REDIS_URL`; `X402_BATCH_SETTLEMENT_STORE=memory` names the
   single-process store), an unpriceable asset. Never on identity-bound, lasting-effect or
   `x402EvmOnly` routes. Never withheld for a listing's room (until 2026-12-14 it was, silently, on
-  most routes): its bytes (`BATCH_ACCEPT_JSON_BYTES`) are counted before the BNB and Gateway judgments,
-  and a 402 it takes past 16 accepts gives the Base channel up first (`CAP_DROP_FIRST`,
-  `src/accepts-cap.js`). `acceptsWithheld` on `/api/gateway-status` (none / withheld) compares every
+  most routes): its bytes (`BATCH_ACCEPT_JSON_BYTES`) are counted before the Gateway judgment,
+  and a 402 past 16 accepts gives the Base channel up first, then the Gateway batched accept on
+  Arc (`CAP_DROP_FIRST`, `src/accepts-cap.js`: each leaves the same way to pay on the 402 by
+  another accept, and neither takes a network off it). `acceptsWithheld` on `/api/gateway-status` (none / withheld) compares every
   route's configured accepts with the ones it announces, and the boot log warns on a withheld one;
   `scripts/test-402-header-budget.js` boots with the channel, CASHCAT and Lightning on and fails on
   any configured accept left off without a word. Money path: the
@@ -1263,8 +1309,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   (`SELLER_AD_SCREEN_WAIT`), is said wherever that time is promised: the terms, the order page, the card page, the
   receipt and `/api/seller-ads`. While an ad waits to be read we are mailed at once and reminded after 24 and after 48 hours of its wait, one note each (`toldReadStage`), and each day while
   a matched one waits for a person, and `sellerAdReview` on the operator view of `/api/gateway-status` reads
-  clear, pending or due. A mail its seller is owed for one of these changes (`owedMail`) is tried again by the minute
-  job, at growing intervals, for `OWED_MAIL_DAYS`, one server per try, and only while it still says what is true of
+  clear, pending or due, and overdue while one still waits for a person after its wait ended (a matched one, which
+  the clock never turns away; `reviewWord`, clear again once it is decided and nothing waits). A mail its seller is owed for one of these changes (`owedMail`) is tried again by the minute
+  job, at growing intervals, for `OWED_MAIL_DAYS` and always once after them (a server that was down loses none), one server per try, and only while it still says what is true of
   its ad (`mailFits`): one whose ad has since ended or been turned away is dropped unsent, and the mail that an ad
   runs waits while the ad is paused. A checkout an earlier release opened starts at its payment, as its
   card page said. An order is paid under the terms served when its checkout opens: `termsDate` is read again there,
@@ -1314,9 +1361,49 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`),
   and the advertising terms' date also follows `SELLER_ADS_REVIEW`, whose two settings print different terms (`advertisingTermsDate`).
   A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the
-  organic ranking never read the store. An advertiser's words are served only in `sellerProvided`. Operator:
-  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/approve`, `/decline`, `/pause`, `/refund`, `/end` (breach only), `/vat-verified`, `/refund-approve`.
+  organic ranking never read the store. An advertiser's words are served only in `sellerProvided`. The pages that tell a
+  seller the ad exists print one sentence, `sellerAdMention` / `sellerAdMentionText` (`src/seller-ads-copy.js`), only while
+  `sellerAdPlaceForSale()` (sold here and a place is free); the Sell menu row reads `sellerAdsForSale()`. Operator:
+  `GET /__operator/seller-ads` (the page, `src/operator-seller-ads.js`: approve and decline with a second button, owed refunds listed, no button sends one; linked from `/__operator`),
+  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/approve`, `/decline`, `/pause`, `/refund`, `/end` (breach only), `/vat-verified`, `/refund-approve`, `/invite`, `/invite-withdraw`, `/publish-stop` (a free ad's seller asked us by email to stop publishing its results: `publishStoppedAt`; publish nothing of an ad that carries it).
+  **What an ad got:** the counts (`createAdCounts`) keep a total per ad and day, and beside it one per place shown
+  (search, home, market, api, mcp, list: `?from=` on the ad's link) and, for an open, per kind of opener (`openerKind`, the traffic classifier's own
+  lists). Never derive a total from the split: a count with no split reads `unknown`. No User-Agent, address or search is stored. The open rate is given
+  from `OPEN_RATE_MIN_SHOWN` showings (`src/seller-ad-report.js`). An ad that ran its full time owes its seller one `report` mail (`owedMail`,
+  `reportedAt` once sent), which waits up to `REPORT_WAIT_MS` for the shared counts and the boards; one ended early has its `ended` mail only.
+  Payments at its address (`src/seller-ad-payments.js`, `payments` on the ad) are the Base and Solana boards' own 7-day counts, held at its
+  start and at its end: no chain is read for an ad, and anything but two whole readings of one address is "not available".
+  **On pages people read** (`src/market-ad.js`, `sendAdPage` in `src/server.js`): the homepage, /marketplace, /marketplace/tools and the
+  chain pages (which ask `pageAd` by the chain's CAIP-2 name, matched to `check.networks`, never to the ad's words) are built and kept with no ad; one is put in as the page is sent, and that answer is `private, no-cache`. Never put an ad
+  in a kept page. /sponsored lists every running ad; its opens are counted (`list`), its showings are not, and the open rate leaves both out. Only a browser's GET gets one; `?seller=` views and `/marketplace/seller/` never do.
+  **An unpaid order gives way:** a newer proven order of the same `operatorKey` (`replaceUnpaid`), `cancel` and `edit` first expire the open
+  Stripe session (`closeCheckout`): paid already, it is claimed and honored; not known closed, nothing changes (503). Never open a second card page
+  before that. **The link** sends a browser to the order's `page` (same registrable domain, its own record on another host, read again each day), else to
+  `/marketplace/seller/<host>` when we list it, else to the address; every other caller gets the address. **The word check** (`refusedKindIn`, `comparesIn`)
+  refuses nothing while a person reads every ad (`sellerAdsReadFirst`): `adNotes` tells the seller before it pays, and the operator screen and mail. With
+  SELLER_ADS_REVIEW=off, or for an ad nobody read, `adRefusal` still refuses. `approve` keeps `readOf` (`adWordsDigest`), and `adServed` shows those words as written, still marked
+  `untrusted`; the daily check never judges them. `edit` of a running ad only writes `nextWords`: `/approve-words` and `/decline-words` need `of`, the digest of what was read. What our router would not buy is no refusal but personal data: `check.routerNote` tells the reader. The link of an ad that ran and ended answers 410 (`over`); an open is counted at most `OPENS_PER_HOUR` times an hour per address (`createOpenLimit`, a digest in
+  memory under an hourly key; never store the address). **A check holds for the order it read:** `check.of` is `orderDigest` of every field in `AD_ORDER_FIELDS`
+  (an order is built from those alone), compared in `checkout`, `redeem`, `claim` and `approve`. `claim` and `approve` screen the names and payees again: a match, an unread list or a changed order never starts unread. The reader's list (`SELLER_AD_REVIEW_LIST`) prints the terms' own kinds (`REFUSED_KINDS`). `decline` for `words` needs `words`, quoted from the ad.
   Suites: `scripts/test-seller-ads.js`, `scripts/test-seller-ads-serve.js`.
+- **A free week for a seller ad:** `src/seller-ad-free.js`, off unless `SELLER_ADS_FREE_WEEKS=on` (`sellerAdsFreeWeeks`: ads
+  sold and read first). `POST /__operator/seller-ads/invite {"days"?}` answers a code once (the store keeps its hash in
+  `invites` of the ads' document; `/invite-withdraw {"id"}` takes back an unused one). The order sends `code` and
+  `publishResults: true`, kept as `publishAgreed` (time and exact words). `checkout` runs every check, then `redeem` uses the
+  code and takes the place in one store update, never more than `SELLER_AD_FREE_MAX` (5) in all and one per `operatorKey` and
+  per business name; a used code stays used. A free ad we decline or do not read in time gives its week back in the update that turns it away
+  (`free.givenBackAt`): it leaves the count of five and its business and site may be invited again. A redeemed ad carries `free` and no `pi`, `paidAt` or
+  `paidCents`: `owes`, `written` and `unusedRefund` write nothing for it, it books no sale, and no text of it names a
+  payment or a refund. Its row has `freePlacement` in place of `paidBy`, and its disclosure says the place was given free.
+  An order with a code is never turned into a paid one. A release older than this one does not know `free`: switch ads to
+  `closing` and let a free ad end before rolling back past it.
+- **The ads' income line (operator only):** `/__operator/revenue-by-source` and its JSON count seller ads (slug `seller-ad`, card and USDC) as
+  the source `seller-ads`; `src/seller-ad-income.js` puts refunds sent, bank takebacks, net and free weeks beside it, never in the total.
+- **The audience figures on `/sell/ads` and in `GET /api/seller-ads`:** `src/ad-audience.js`, read hourly in the background
+  over 30 whole UTC days, never on a request. Paid calls and distinct wallets come from the sales ledger
+  (`outsideAudienceAsync`: no internal row, no card-page sale); tool searches from the `tool-search` daily counter
+  (`src/stats.js`), counted only while ads are shown, never for our own traffic, a named crawler or checker, or past 60 an
+  hour from one address. A figure whose records do not cover the window, or that was not read, is absent.
 - **USDC for a seller ad:** `src/seller-ads-usdc.js`, off unless `SELLER_ADS_USDC=on` beside `SELLER_ADS=on` with ads read
   first (`sellerAdsUsdc`). The ad's one Stripe checkout then allows `card` and `crypto` when the order states the US, the CDN
   places the request in a US state (`saleLocationOf`), that state is not withheld (`CRYPTO_WITHHELD_REGIONS`) and no earlier
@@ -1544,13 +1631,19 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   `usd1`, with no default (read the issuer's terms first: those of `u` exclude U.S. persons). On, it
   joins any multi-chain offer, PayAI alone settles it (`exclusiveNetworkOwners`, no settle fallback) and
   it is offered only when PayAI's own `/supported` lists exact there. Exact only: never upto, channels or
-  a Gateway batched accept. A route whose listing leaves no room for the accept (`bnbAcceptJsonBytes`)
-  does not carry it, and a buyer package released before it knew the tokens gets 402s without it
-  (`src/bnb-buyer-versions.js`). `/api/hash` carries the rail and the
+  a Gateway batched accept. A regular accept: on every route that carries the multi-chain offer,
+  never left off for a listing's room (until 2.29.15 it was, on most routes). With it a GET route
+  that carries the Lightning entry announces 17 accepts and gives the Base channel up
+  (`CAP_DROP_FIRST`), and the routes with the least header room leave the MPP session challenges
+  out first (`SESSION_402_HEADER_BUDGET_BYTES`; `scripts/test-402-header-budget.js` boots with it
+  on and holds every 402 to the same bound). A buyer package released before it knew the tokens
+  gets 402s without it (`src/bnb-buyer-versions.js`). `/api/hash` carries the rail and the
   canary and the heartbeat read it there. Base units become dollars by network through
   `src/rail-decimals.js` (or a read-config's `decimals`), never a typed 6. The scheduled checks follow the
-  repo variable `BNB_RAIL`. Graduating it is the Ink step: move the `GATED_RAILS` entry into `RAILS`
-  (`scripts/test-bnb-rail.js`).
+  repo variable `BNB_RAIL`. It is `counted` (owner decision, 2026-12-25): static text states it through
+  `hostedRails()` (12 networks, `scripts/test-chain-list-copy.js`), served copy counts it only while it is
+  offered, and no text says a payment has settled on it. Graduating it after a settled payment is the Ink
+  step: move the `GATED_RAILS` entry into `RAILS` (`scripts/test-bnb-rail.js`).
 - **CASHCAT parity and hardening (Robinhood Chain, off unless `ROBINHOOD_CASHCAT_ACCEPT=on`):** a
   CASHCAT payment gets what a USDG one gets there: the payer screen before our relayer reads or
   sends, the in-flight cover judged on the lower of the payer's CASHCAT balance and its Permit2
@@ -1776,7 +1869,15 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   `TEMPO_CURRENCY` takes for them (`usdc`, `pathusd`, `ousd`). One tempo/charge challenge per entry,
   in order, and a stock mppx client pays the first, so production lists USDC.e first and OUSD after
   it (`TEMPO_CURRENCY=usdc,ousd`, plus any other entry it keeps); a buyer that holds OUSD picks the
-  OUSD challenge wherever it sits. The gate takes only a listed currency. The offers label, the
+  OUSD challenge wherever it sits. Unset or empty, the setting reads as `usdc,ousd`
+  (`TEMPO_DEFAULT_CURRENCY`; pathUSD alone before 2.29.15), and every reader of it asks
+  `tempoCurrencyList`, so they agree on what unset means. The paywall package's table
+  (`tollbooth/tempo.js` `TEMPO_TOKENS`, default USDC.e then OUSD) and the stdio package's
+  (`mcp/mpp-pay.js` `TEMPO_CHARGE_TOKENS`) name the same three tokens
+  (`scripts/test-tempo-ousd.js`, `scripts/test-known-assets.js`). Each token is one more
+  challenge on every 402 (about 430 header bytes), and the session challenges are the first offer
+  left out for room, so a third token costs session offers on the largest routes
+  (`scripts/test-402-header-budget.js`). The gate takes only a listed currency. The offers label, the
   dollar readers (`src/price-usd.js` by address only, since the ticker OUSD also names an 18-decimal
   token elsewhere; `src/sanctions-screen.js`) and the /revenue Tempo row read the same list. A
   refund goes out in the paid token and pays its fee in it (`scripts/refund-run.js`), so the Tempo
@@ -1829,8 +1930,10 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   as an alias in seller rows and the buyer.
 - **Replay store word:** `/api/gateway-status` reports `replayStore` (ok or pending). pending means a
   settled payment's consumed mark could not be written to the shared store yet; one shared retry loop
-  writes it, and the local consumed mark keeps the payment from running again meanwhile. A second
-  word, `alert`, reads `sustained` once pending has held ten minutes without a break
+  writes it, and the local consumed mark keeps the payment from running again meanwhile. It reads
+  `local` for a minute (`CLAIM_FALLBACK_HOLD_MS`) after a claim that fell back to one process's own
+  claim because the store did not answer. A second
+  word, `alert`, reads `sustained` once pending, or a run of such fallbacks, has held ten minutes without a break
   (`REPLAY_STORE_ALERT_AFTER_MS`); the status Worker and `heartbeat.yml` page on it ("Replay store
   marks PENDING (Redis)") and close on `ok`.
 - **Paid-quote trust:** an address with a settled paid 200 gets 10x the unpaid price-check figures for
@@ -1864,7 +1967,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   (after every USDG and USDC accept, so a stock client and the refund run's first-accept read keep USDG),
   `extra.assetTransferMethod` `permit2`, payTo the treasury, on flat routes only (never identity-bound,
   metered or priced per request, or a lasting-effect route), never withheld for a listing's room (its
-  bytes are counted before the BNB and Gateway judgments; `acceptsWithheld` above). **The amount** is the USDG accept's
+  bytes are counted before the Gateway judgment; `acceptsWithheld` above). **The amount** is the USDG accept's
   own price on 4663 over CASHCAT's USD price, rounded UP in base units; the price is the lower of spot
   and the ten-minute TWAP of the deepest CASHCAT/USDG pool and of CASHCAT/WETH times WETH/USDG, each pool
   holding `ROBINHOOD_CASHCAT_MIN_POOL_USD` (5000) on its counter side, spot within

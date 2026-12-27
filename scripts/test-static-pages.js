@@ -71,6 +71,7 @@ const PAGES = [
   { path: "/ai-chat",     titleSubstr: "AI chat" },
   { path: "/images-and-video", titleSubstr: "Image and video" },
   { path: "/security",    titleSubstr: "Security" },
+  { path: "/listed",      titleSubstr: "Where Agent402 is listed" },
   { path: "/trust",       titleSubstr: "Trust" },
   { path: "/crawler",     titleSubstr: "crawler" },
   { path: "/company",     titleSubstr: "Havok Holdings" },

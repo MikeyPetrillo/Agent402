@@ -1,16 +1,19 @@
-import { RAILS_AMP, RAILS_OS, RAILS, railKey } from "./rails.js";
+import { RAILS_AMP, RAILS_OS, RAILS, railHasPage, railKey, liveRails, onOwnRails } from "./rails.js";
 import { BEARER_PAGE_PATH, beaconRefusedPath } from "./bearer-paths.js";
 import { metaTitle, metaDescription } from "./seo-meta.js";
 import { ogSectionFor } from "./og-cards.js";
 import { REPO_URL, runningSourceUrl } from "./repo-link.js";
-import { GUIDE_SITE, GUIDE_SITE_NAME } from "./ask402-links.js";
+import { GUIDE_SITE, GUIDE_SITE_NAME, guideText } from "./ask402-links.js";
 import { siteOrgLd, siteOrgId, mppOffered } from "./site-org.js";
+import { bundledDocsShown, operatorIdentity, isHostedService, HOSTED_ORIGIN, SOFTWARE_NAME } from "./operator-identity.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { brandMarkSvg, FAVICON_VERSION } from "./brand-mark.js";
+import { ownSiteName, brandedTitle, plainMarkInline } from "./site-brand.js";
 import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
 import { lowerSameLength } from "./text-fold.js";
 import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { awsPresence } from "./aws-presence.js";
+import { sellerAdsForSale, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
 import { STYLE_OPEN } from "./style-hash.js";
@@ -120,7 +123,7 @@ ${STYLE_OPEN}
 @font-face{font-family:'Geist Mono Fallback';src:local('Courier New'),local('Courier'),local('Roboto Mono');size-adjust:99.9837%;ascent-override:100.5164%;descent-override:29.5048%;line-gap-override:0%}
 </style>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=${FAVICON_VERSION}">
-<link rel="icon" type="image/png" sizes="512x512" href="/favicon.ico?v=${FAVICON_VERSION}">
+<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png?v=${FAVICON_VERSION}">
 <link rel="shortcut icon" href="/favicon.ico?v=${FAVICON_VERSION}">
 <link rel="apple-touch-icon" href="/logo.png?v=3">
 <link rel="manifest" href="/manifest.webmanifest">`;
@@ -482,12 +485,15 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-col-1080 { max-width:1180px;padding:var(--sp-7) var(--gutter); }
 .ml-col-1000 { max-width:1180px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
 /* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
-   tab underlined in the accent; on a phone it scrolls sideways in place. */
+   tab underlined in the accent; on a phone it scrolls sideways in place. Above
+   a phone the tabs wrap to a second row instead, so every tab stays in view. */
 .ml-tabs { border-bottom:1px solid var(--hairline); background:var(--footer-bg); }
 .ml-tabs-in { max-width:var(--container); margin:0 auto; padding:0 var(--gutter); display:flex; overflow-x:auto; scrollbar-width:none; }
 .ml-tabs-in::-webkit-scrollbar { display:none; }
 .ml-tabs a { display:flex; align-items:center; min-height:var(--tap-min); box-sizing:border-box; padding:0 var(--sp-4); font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; color:var(--muted); text-decoration:none; border-bottom:2px solid transparent; white-space:nowrap; flex:none; }
 .ml-tabs a:first-child { padding-left:0; }
+/* Wrapped rows start on one line: each tab keeps its padding and the row gives it back. */
+@media (min-width:601px){ .ml-tabs-in { flex-wrap:wrap; overflow-x:visible; padding-left:calc(var(--gutter) - var(--sp-4)); } .ml-tabs a:first-child { padding-left:var(--sp-4); } }
 .ml-tabs a:hover { color:var(--ink); }
 .ml-tabs a[aria-current] { color:var(--ink); border-bottom-color:var(--accent); }
 
@@ -1189,6 +1195,7 @@ const NAV_ZONES = [
     { href: "/company", label: "Company", menu: true },
     { href: "/status", label: "Status", menu: true },
     // The live payments view (its own host): every x402 and MPP settlement as it lands.
+    // The hosted service's own view, so only the hosted service links it.
     { href: "https://live.agent402.tools", label: "Live", live: true },
   ],
 ];
@@ -1204,7 +1211,9 @@ export const NAV_PRIMARY_ACTION = Object.freeze({ href: "/start", label: "Add to
 // Every rail has a live market page (/base, /solana, ..., /robinhood) - this
 // fallback lists every one, read from RAILS in its order, so a rail that
 // graduates (src/rails.js) is listed with no edit here.
-const STATIC_CHAINS = RAILS.map((r) => ({ label: railKey(r), href: `/${railKey(r)}` }));
+let STATIC_CHAINS = RAILS.map((r) => ({ label: railKey(r), href: `/${railKey(r)}` }));
+// A self-hosted copy links the chains it accepts (src/rails.js setOwnRails).
+onOwnRails(() => { STATIC_CHAINS = liveRails().filter(railHasPage).map((r) => ({ label: railKey(r), href: `/${railKey(r)}` })); });
 
 // Per-chain seller counts/health for the index dropdown + footer are live
 // data (crawler + index snapshot), but nav() renders on every page - including
@@ -1216,7 +1225,8 @@ let navDataProvider = null;
 // nav/footer size: no request and no font. `id` is kept for callers; the
 // mark carries no ids, so two on one page never clash.
 export function brandMark(size, _id) {
-  return brandMarkSvg(size);
+  // A self-hosted server with a name of its own shows a plain mark (src/site-brand.js).
+  return ownSiteName() ? plainMarkInline(size) : brandMarkSvg(size);
 }
 
 export function setNavIndexProvider(fn) { navDataProvider = fn; }
@@ -1280,7 +1290,7 @@ function navPanels() {
   const aws = awsPresence();
   return {
     tools: { width: "mlc-w280", cols: [[{ label: "OUR 500+ TOOLS", rows: [
-      ["/tools", "Agent402 tools", "browse by category"],
+      ["/tools", isHostedService() ? "Agent402 tools" : "All tools", "browse by category"],
       ["/skills", "Skill packs", "one payment, several tools"],
       ["/ai-chat", "AI chat", "OpenAI and Anthropic formats"],
       ["/images-and-video", "Images and video", "from a prompt"],
@@ -1306,6 +1316,8 @@ function navPanels() {
       ["/sell", "List your API", "free · health-ranked"],
       ["/tollbooth", "Tollbooth", "pay-per-crawl"],
       ["/contribute", "Contribute a tool", "add a tool to the open catalog"],
+      // Only while an ad is sold here. It stays when every place is taken: the order page says when one opens.
+      ...(sellerAdsForSale() ? [[SELLER_ADS_PATH, "Advertise your service", "optional · labeled ad"]] : []),
     ] }]] },
     // Docs: Build on the left; Learn and Updates on the right.
     docs: { width: "mlc-w560", cols: [
@@ -1323,12 +1335,12 @@ function navPanels() {
         ["/101", "x402 & MPP 101", "walkthrough"],
         ["/agentic-finance", "Agentic finance", "the category"],
         ["/glossary", "Glossary", "the terms"],
-        ["/guides", "Guides", "hosts, router, selling"],
-        [GUIDE_SITE, GUIDE_SITE_NAME, "x402 and MPP guide"],
+        ...(bundledDocsShown() ? [["/guides", "Guides", "hosts, router, selling"]] : []),
+        ...(guideText("shown") ? [[GUIDE_SITE, GUIDE_SITE_NAME, "x402 and MPP guide"]] : []),
       ] },
       { label: "UPDATES", rows: [
-        ["/blog", "Blog", "posts"],
-        ["/changelog", "Changelog", "what shipped"],
+        // The hosted company's own posts and release notes (src/operator-identity.js).
+        ...(isHostedService() ? [["/blog", "Blog", "posts"], ["/changelog", "Changelog", "what shipped"]] : []),
         ["/proof", "Receipts", "calls vs quotes"],
       ] }],
     ] },
@@ -1518,7 +1530,7 @@ function mobileMenuHtml(activePath, credits = true) {
     return `<details class="ml-mm-d"${section === it.panel ? " open" : ""}><summary class="ml-mm-h">${esc(it.label)}</summary><div class="ml-mm-group">${rows}${foot}</div></details>`;
   };
   const words = [...(DECIDE_LIVE ? [DECIDE_NAV_ITEM] : []), ...NAV_ZONES[0], ...NAV_ZONES[1]];
-  const plain = NAV_ZONES[2].filter((it) => !it.sales || (credits && creditsSalesEnabled()));
+  const plain = NAV_ZONES[2].filter((it) => (!it.sales || (credits && creditsSalesEnabled())) && (!it.live || isHostedService()));
   return `<div id="ml-mobile-menu" class="ml-mobile-menu">
     ${activePath === "" ? "" : `<div class="ml-mm-cta"><a class="btn btn-primary" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a></div>`}
     <div class="ml-mm-group">${words.map(item).join("")}</div>
@@ -1533,7 +1545,7 @@ function mobileMenuHtml(activePath, credits = true) {
 function nav(activePath, credits = true) {
   const zone1 = (DECIDE_LIVE ? [DECIDE_NAV_ITEM, ...NAV_ZONES[0]] : NAV_ZONES[0]).map((item) => navItemHtml(item, activePath)).join("\n      ");
   const zone2 = NAV_ZONES[1].map((item) => navItemHtml(item, activePath)).join("\n      ");
-  const zone3 = NAV_ZONES[2].filter((item) => !item.menu && (!item.sales || (credits && creditsSalesEnabled()))).map((item) => navItemHtml(item, activePath)).join("\n      ");
+  const zone3 = NAV_ZONES[2].filter((item) => !item.menu && (!item.sales || (credits && creditsSalesEnabled())) && (!item.live || isHostedService())).map((item) => navItemHtml(item, activePath)).join("\n      ");
   const cta = activePath === "" ? "" : `<a class="btn btn-primary btn-sm ml-nav-cta" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a>`;
   const divider = `<span class="mlc-divider"></span>`;
 
@@ -1541,7 +1553,7 @@ function nav(activePath, credits = true) {
   <div class="ml-nav-in mlc-navin">
     <a href="/" class="mlc-brand">
       ${brandMark(24, "n")}
-      <span class="mlc-brand-name">Agent402</span>
+      <span class="mlc-brand-name">${esc(ownSiteName() || "Agent402")}</span>
     </a>
     <div class="ml-nav-links mlc-navlinks">
       ${zone1}
@@ -1576,6 +1588,10 @@ function nav(activePath, credits = true) {
 // of the running version (read once: a build's commit does not change).
 const RUNNING_SOURCE = runningSourceUrl();
 export function ledgerFooterCompact({ credits = true } = {}) {
+  // Who runs this server (src/operator-identity.js): the hosted service names
+  // its company; any other server names its own operator, or says it is run
+  // by its operator, and carries none of the hosted company's contact links.
+  const who = operatorIdentity();
   // Three rows, deliberately. The previous compact footer carried 31 links in
   // one undifferentiated wall, which is the same failure as labelling eight
   // transactions tx1..tx8: with no hierarchy nothing reads as important and
@@ -1597,16 +1613,16 @@ export function ledgerFooterCompact({ credits = true } = {}) {
   return `<footer class="mlc-foot">
   <div class="mlc-foot-in">
     <div class="mlc-foot-row">
-      <a href="/" class="ml-foot-brand mlc-foot-brand">${brandMark(20, "f")}<span class="mlc-foot-name">Agent402</span></a>
+      <a href="/" class="ml-foot-brand mlc-foot-brand">${brandMark(20, "f")}<span class="mlc-foot-name">${esc(ownSiteName() || "Agent402")}</span></a>
       <span class="ml-foot-links"><a href="/reports" class="mlc-fl">reports</a><a href="/monitors" class="mlc-fl">monitors</a><a href="/tools" class="mlc-fl">tools</a>${DECIDE_LIVE ? `<a href="/decide" class="mlc-fl">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" class="mlc-fl">credits</a>` : ""}<a href="/pricing" class="mlc-fl">pricing</a><a href="/marketplace" class="mlc-fl">marketplace</a><a href="/revenue" class="mlc-fl">transactions</a><a href="/sell" class="mlc-fl">sell</a><a href="/docs" class="mlc-fl">docs</a><a href="/search" class="mlc-fl">search</a></span>
     </div>
     <div class="mlc-foot-row mlc-foot-rule">
-      <span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" class="mlc-fl-u">Havok Holdings LLC<span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>
+      ${who.hosted ? `<span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" class="mlc-fl-u">Havok Holdings LLC<span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>` : `<span class="ml-foot-legal"><span>${esc(who.sentence)} It runs the open source <a href="${REPO_URL}" rel="noopener" class="mlc-fl-u">${SOFTWARE_NAME}<span class="ml-ext" aria-hidden="true"> ↗</span></a> software and is not the hosted service at ${new URL(HOSTED_ORIGIN).host}.</span></span>`}
       <span class="mlc-fgroups">
-        <span class="mlc-fg"><span class="mlc-foot-kicker">help</span><span class="ml-foot-links"><a href="mailto:help@agent402.tools" class="mlc-fl">contact</a><a href="/support" class="mlc-fl">support</a><a href="/refunds" class="mlc-fl">refunds</a><a href="/status" class="mlc-fl">status</a></span></span>
-        <span class="mlc-fg"><span class="mlc-foot-kicker">trust</span><span class="ml-foot-links"><a href="/company" class="mlc-fl">company</a><a href="/security" class="mlc-fl">security</a><a href="/trust" class="mlc-fl">trust</a><a href="/transparency" class="mlc-fl">transparency</a><a href="/scorecard" class="mlc-fl">scorecard</a></span></span>
+        <span class="mlc-fg"><span class="mlc-foot-kicker">help</span><span class="ml-foot-links">${who.hosted ? `<a href="mailto:help@agent402.tools" class="mlc-fl">contact</a>` : who.contactEmail ? `<a href="mailto:${esc(who.contactEmail)}" class="mlc-fl">contact</a>` : ""}<a href="/support" class="mlc-fl">support</a><a href="/refunds" class="mlc-fl">refunds</a><a href="/status" class="mlc-fl">status</a></span></span>
+        <span class="mlc-fg"><span class="mlc-foot-kicker">trust</span><span class="ml-foot-links"><a href="/company" class="mlc-fl">company</a><a href="/security" class="mlc-fl">security</a><a href="/trust" class="mlc-fl">trust</a>${who.hosted ? `<a href="/transparency" class="mlc-fl">transparency</a>` : ""}<a href="/scorecard" class="mlc-fl">scorecard</a><a href="/listed" class="mlc-fl">listed</a></span></span>
         <span class="mlc-fg"><span class="mlc-foot-kicker">legal</span><span class="ml-foot-links"><a href="/privacy" class="mlc-fl">privacy</a><a href="/terms" class="mlc-fl">terms</a><a href="/terms#trademarks" class="mlc-fl">trademarks</a><a href="/accessibility" class="mlc-fl">accessibility</a><button type="button" data-analytics-choices hidden>analytics choices</button></span></span>
-        <span class="mlc-fg"><span class="mlc-foot-kicker">source</span><span class="ml-foot-links">${RUNNING_SOURCE ? `<a href="${RUNNING_SOURCE}" rel="noopener" title="Source of this version" class="mlc-fl">this version<span class="ml-ext" aria-hidden="true"> ↗</span></a>` : ""}<a href="${REPO_URL}" rel="noopener" class="mlc-fl mlc-fl-icon">${GITHUB_ICON_SVG}<span>repository</span><span class="ml-ext" aria-hidden="true"> ↗</span></a><a href="https://x.com/Agent402Tools" rel="noopener" class="mlc-fl mlc-fl-icon">${X_ICON_SVG}<span>X</span><span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>
+        <span class="mlc-fg"><span class="mlc-foot-kicker">source</span><span class="ml-foot-links">${RUNNING_SOURCE ? `<a href="${RUNNING_SOURCE}" rel="noopener" title="Source of this version" class="mlc-fl">this version<span class="ml-ext" aria-hidden="true"> ↗</span></a>` : ""}<a href="${REPO_URL}" rel="noopener" class="mlc-fl mlc-fl-icon">${GITHUB_ICON_SVG}<span>repository</span><span class="ml-ext" aria-hidden="true"> ↗</span></a>${who.hosted ? `<a href="https://x.com/Agent402Tools" rel="noopener" class="mlc-fl mlc-fl-icon">${X_ICON_SVG}<span>Follow us on X</span><span class="ml-ext" aria-hidden="true"> ↗</span></a>` : ""}</span></span>
       </span>
     </div>
     <div class="mlc-foot-row mlc-foot-gap">
@@ -1806,7 +1822,7 @@ export function withSectionCrumb(crumbs) {
 // label from the menus (a panel row, a header word, a section tab, a footer
 // link), else its h1. Built for the page's canonical path only when the request
 // is for that path, so a bearer page (/r/<id>, canonical /reports) gets none.
-const TOP_CRUMB_NAMES = { "/privacy": "Privacy", "/terms": "Terms", "/accessibility": "Accessibility", "/security": "Security", "/trust": "Trust", "/transparency": "Transparency", "/refunds": "Refunds", "/support": "Support", "/scorecard": "Scorecard", "/faq": "FAQ", "/workflows": "Workflows", "/monitors": "Monitors", "/search": "Search", "/crawler": "Our crawler", "/dpa": "Data processing" };
+const TOP_CRUMB_NAMES = { "/privacy": "Privacy", "/terms": "Terms", "/accessibility": "Accessibility", "/security": "Security", "/trust": "Trust", "/transparency": "Transparency", "/refunds": "Refunds", "/support": "Support", "/scorecard": "Scorecard", "/listed": "Where we're listed", "/faq": "FAQ", "/workflows": "Workflows", "/monitors": "Monitors", "/search": "Search", "/crawler": "Our crawler", "/dpa": "Data processing" };
 function crumbNameFor(path) {
   if (TOP_CRUMB_NAMES[path]) return TOP_CRUMB_NAMES[path];
   for (const p of Object.values(navPanels())) for (const g of p.cols.flat()) for (const [h, label] of g.rows) if (h === path) return label;
@@ -2131,7 +2147,7 @@ function minimalHeader() {
   return `<header class="mlc-minhead">
   <div class="mlc-minhead-in">
     ${brandMark(24, "n")}
-    <span class="mlc-brand-name">Agent402</span>
+    <span class="mlc-brand-name">${esc(ownSiteName() || "Agent402")}</span>
   </div>
 </header>`;
 }
@@ -2184,10 +2200,10 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "@id": `${baseUrl}/#base-app`,
-    name: "Agent402 on Base",
+    name: `${ownSiteName() || "Agent402"} on Base`,
     applicationCategory: "BlockchainApplication",
     operatingSystem: RAILS_OS,
-    description: `x402 pay-per-call agent tools settling in ${RAILS_AMP}. Available as a Base MCP plugin (app ID 6a3dd86ca341d86b910769fb). Gas is sponsored on EVM chains - callers need only the stablecoin.`,
+    description: `x402 pay-per-call agent tools settling in ${RAILS_AMP}. ${isHostedService(baseUrl) ? "Available as a Base MCP plugin (app ID 6a3dd86ca341d86b910769fb). " : ""}Gas is sponsored on EVM chains - callers need only the stablecoin.`,
     url: baseUrl,
   } : null;
   // An article page (blog, guides, learn) names its dates: og:type article and
@@ -2249,7 +2265,7 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
   const spliceAt = splice && splice.mark ? passed.indexOf(splice.mark) : -1;
   const content = spliceAt < 0 ? passed : passed.slice(0, spliceAt) + String(splice.html ?? "") + passed.slice(spliceAt + splice.mark.length);
   const afterMain = stylesMoved ? rawAfterMain : moveStyleAttributes(rawAfterMain, styleRules).html;
-  return `<!DOCTYPE html>
+  const page = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -2258,25 +2274,26 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
 ${operatorPage ? "" : `<script src="${jsSrc("site-keys.js")}" defer></script>
 <script src="${jsSrc("webmcp.js")}" defer></script>
 `}<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title>
+<title>${esc(brandedTitle(title))}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="robots" content="${esc(robots)}">
 ${process.env.GOOGLE_SITE_VERIFICATION ? `<meta name="google-site-verification" content="${esc(process.env.GOOGLE_SITE_VERIFICATION)}">\n` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">\n` : ""}${alternateLinks(alternates)}<meta property="og:type" content="${art ? "article" : "website"}">
 ${artPublished ? `<meta property="article:published_time" content="${esc(artPublished)}">\n` : ""}${artModified ? `<meta property="article:modified_time" content="${esc(artModified)}">\n` : ""}${canonical ? `<meta property="og:url" content="${esc(canonical)}">` : ""}
-<meta property="og:site_name" content="Agent402">
-<meta property="og:title" content="${esc(title)}">
+<meta property="og:site_name" content="${esc(ownSiteName() || "Agent402")}">
+<meta property="og:title" content="${esc(brandedTitle(title))}">
 <meta property="og:description" content="${esc(description)}">
-<meta property="og:image" content="${esc(og)}">
+${ownSiteName() ? `<meta name="twitter:card" content="summary">
+` : `<meta property="og:image" content="${esc(og)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:site" content="@Agent402Tools">
-<meta name="twitter:title" content="${esc(title)}">
+`}${isHostedService() ? `<meta name="twitter:site" content="@Agent402Tools">
+` : ""}<meta name="twitter:title" content="${esc(brandedTitle(title))}">
 <meta name="twitter:description" content="${esc(description)}">
-<meta name="twitter:image" content="${esc(og)}">
-<meta name="base:app_id" content="6a3dd86ca341d86b910769fb" />
-${operatorPage ? "" : agentSearchMeta(baseUrl)}${LEDGER_HEAD}
+${ownSiteName() ? "" : `<meta name="twitter:image" content="${esc(og)}">
+`}${isHostedService() ? `<meta name="base:app_id" content="6a3dd86ca341d86b910769fb" />
+` : ""}${operatorPage ? "" : agentSearchMeta(baseUrl)}${ownSiteName() ? LEDGER_HEAD.replaceAll(`?v=${FAVICON_VERSION}"`, '?v=plain"').replace("/logo.png?v=3", "/logo.png?v=plain") : LEDGER_HEAD}
 ${STYLE_OPEN}${LEDGER_CSS_SENT}${extraCss}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}</style>
 ${jsonLdBlock}
 ${analyticsSnippets(baseUrl, canonical)}
@@ -2288,4 +2305,37 @@ ${minimal ? minimalHeader() : nav(activePath, credits)}
 ${afterMain}
 <!--/email_off--></body>
 </html>`;
+  // A server that is not the hosted service never prints the hosted company's
+  // mailboxes: where a page tells a reader to write to one, it names this
+  // server's operator instead (src/operator-identity.js).
+  return isHostedService() ? page : withOperatorContacts(page);
+}
+
+// The hosted company's public mailboxes, as its pages write them. On a
+// non-hosted server each becomes the operator's contact address, or a link to
+// the page that says who runs the server when the operator set none.
+const HOSTED_MAILBOX = /(?:help|security|safety|mike|press|legal|abuse|privacy|billing)@agent402\.tools|hello@havok\.holdings/g;
+const HOSTED_MAILTO = /^mailto:(?:(?:help|security|safety|mike|press|legal|abuse|privacy|billing)@agent402\.tools|hello@havok\.holdings)/;
+// Each link to one of those mailboxes becomes a link to the page that says who
+// runs the server. Walked by index (one pass over the page): for each
+// href="mailto:..." it finds the tag that holds it and that tag's close.
+function relinkHostedMailtos(html) {
+  const MARK = 'href="mailto:';
+  let out = "", from = 0, at;
+  while ((at = html.indexOf(MARK, from)) >= 0) {
+    const open = html.lastIndexOf("<a", at);
+    const openEnd = html.indexOf(">", at);
+    const close = openEnd < 0 ? -1 : html.indexOf("</a>", openEnd);
+    if (open < from || close < 0 || html.indexOf(">", open) !== openEnd || !HOSTED_MAILTO.test(html.slice(at + 6, at + 70))) { out += html.slice(from, at + MARK.length); from = at + MARK.length; continue; }
+    const text = html.slice(openEnd + 1, close);
+    out += `${html.slice(from, open)}<a href="/company#contact">${text.search(HOSTED_MAILBOX) >= 0 ? "this server's operator" : text}</a>`;
+    from = close + 4;
+  }
+  return out + html.slice(from);
+}
+export function withOperatorContacts(html, who = operatorIdentity()) {
+  if (who.hosted) return html;
+  const address = (role) => (role.startsWith("security") && who.security?.kind === "email" ? who.security.value : who.contactEmail);
+  if (who.contactEmail) return String(html).replace(HOSTED_MAILBOX, (m) => esc(address(m) || who.contactEmail));
+  return relinkHostedMailtos(String(html)).replace(HOSTED_MAILBOX, "this server's operator");
 }

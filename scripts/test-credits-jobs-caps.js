@@ -28,7 +28,8 @@ const makeStore = (max = 64) => {
     RUN_TIMEOUT_MS: 600_000,
     create: async () => { active++; const r = { taskId: "a".repeat(36) + String(++n).padStart(12, "0"), status: "working", paidFrom: "credits" }; recs.set(r.taskId, r); return r; },
     get: (id) => recs.get(id), read: (id) => recs.get(id),
-    update: () => {}, cancel: () => {}, fail: async () => {}, complete: async () => {},
+    recOf: (id) => recs.get(id),
+    update: () => {}, cancel: () => {}, fail: async (id) => { active--; const r = recs.get(id); if (r) r.status = "failed"; }, complete: async (id) => { active--; const r = recs.get(id); if (r) r.status = "completed"; },
   };
 };
 const make = (st) => createCreditsJobs({ store: () => st, loopback: () => new Promise(() => {}), baseUrl: "http://x", holdWaitMs: 5, refusalWaitMs: 5, log: () => {} });
@@ -70,6 +71,49 @@ const make = (st) => createCreditsJobs({ store: () => st, loopback: () => new Pr
   const runsBefore = st.runs();
   const c = await cj.start(victim);
   ok(c.again && c.url === a.url && st.runs() === runsBefore, `after them, the victim's retry is handed its own job, not a new run (again ${!!c.again}, runs ${runsBefore} -> ${st.runs()})`);
+}
+
+// --- keyed calls: runs that started leave another balance's entry alone ---------------
+// The entries are one bounded map. A run that ends with no result keeps no
+// entry, and when the map is full the balance holding the most gives up its
+// own oldest, so neither failing runs nor many finished ones push out another
+// balance's key (whose retry would then start, and charge, a second run).
+{
+  const tick = () => new Promise((r) => setTimeout(r, 2));
+  const withLoopback = (st, loopback, keyedMax) => createCreditsJobs({ store: () => st, loopback, baseUrl: "http://x", holdWaitMs: 5, refusalWaitMs: 5, log: () => {}, keyedMax });
+  const headers = { get: () => null };
+  const victim = { def, params: { v: 1 }, grant: { id: "victimG", keyId: "K3", capUsd: 5 }, idempotencyKey: "victim-1" };
+  const atk = { id: "atk", keyId: "KA", capUsd: 50 };
+  // Runs that fail at once (a route's quick refusal: started, never charged).
+  {
+    const st = makeStore(1_000_000);
+    const cj = withLoopback(st, async ({ params }) => (params?.v ? new Promise(() => {}) : { status: 422, json: { error: "bad input" }, headers }), 20);
+    const a = await cj.start(victim);
+    let answered = 0;
+    for (let i = 0; i < 60; i++) { const r = await cj.start({ def, params: {}, grant: atk, idempotencyKey: `f${i}` }); if (r.answered?.status === 422) answered++; }
+    await tick();
+    const runsBefore = st.runs();
+    const c = await cj.start(victim);
+    ok(answered === 60 && c.again && c.url === a.url && st.runs() === runsBefore, `another balance's 60 keyed runs that failed uncharged, past a map of 20, leave the victim's key its job (failed ${answered}, again ${!!c.again}, runs ${runsBefore} -> ${st.runs()})`);
+  }
+  // Runs that started and are kept: the balance holding the most gives up its own oldest.
+  {
+    const st = makeStore(1_000_000);
+    const cj = withLoopback(st, () => new Promise(() => {}), 4);
+    const a = await cj.start(victim);
+    // One balance through several connected apps (a connection holds four runs at most).
+    const app = (i) => ({ ...atk, id: `atk${i % 2}` });
+    const first = { def, params: {}, grant: app(0), idempotencyKey: "d0" };
+    await cj.start(first);
+    for (let i = 1; i < 6; i++) await cj.start({ def, params: {}, grant: app(i), idempotencyKey: `d${i}` });
+    const runsBefore = st.runs();
+    const c = await cj.start(victim);
+    ok(runsBefore === 7 && c.again && c.url === a.url && st.runs() === runsBefore, `another balance's six keyed runs, past a map of four, leave the victim's key its job (again ${!!c.again}, runs ${runsBefore} -> ${st.runs()})`);
+    const last = await cj.start({ def, params: {}, grant: app(5), idempotencyKey: "d5" });
+    ok(last.again === true && st.runs() === runsBefore, "(control) the busy balance's newest key is still handed its own job");
+    await cj.start(first);
+    ok(st.runs() === runsBefore + 1, "(control) the busy balance's oldest key is the one that gave way");
+  }
 }
 
 // --- reading a finished file: the read budget, and only the bytes asked for ----------

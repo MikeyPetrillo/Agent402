@@ -606,6 +606,141 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
   ok(other.id !== ps("/").id, "two path sellers on one host get distinct ids for the same route");
   ok(remoteToolRow({ seller: "https://seller.example", route: "/v1/search", method: "post", name: "S", description: "s", price: 0.01 }, { lastLiveAt: 1 }).endpoint === "https://seller.example/v1/search", "a bare-origin seller is unchanged");
 }
+// ---- a load slower than the boot's bound: the service listens, says it is loading, and then serves ----
+{
+  const { spawn } = await import("node:child_process");
+  const { createServer } = await import("node:net");
+  const { fileURLToPath } = await import("node:url");
+  const serverPath = fileURLToPath(new URL("../services/decide/server.js", import.meta.url));
+  const storePath = fileURLToPath(new URL("../services/decide/tool-store.js", import.meta.url));
+  const freePort = () => new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
+  const token = "t".repeat(32);
+  const BOUND = 2_000, LISTEN = 1_000; // the boot's bound, and when it stops waiting for the load
+  // The service as the process runs it (start), on a store whose load gives a
+  // row every `stepMs`: `rows` of them, or a failure after `failAfter`.
+  const run = async ({ rows, stepMs, failAfter = null, untilMs }) => {
+    const port = await freePort();
+    const code = `
+      const { MemoryToolStore } = await import(${JSON.stringify(storePath)});
+      const row = (i) => ({ id: "slow" + i, contentHash: "h" + i, name: "slow tool " + i, description: "reads a slow thing", slug: "slow" + i, inputSchema: { properties: {} }, rails: ["x402"], priceUsd: 0.001, lastLiveAt: 1 });
+      MemoryToolStore.prototype.load = async function (onRow) {
+        for (let i = 0; i < ${rows}; i++) {
+          await new Promise((r) => setTimeout(r, ${stepMs}));
+          if (${failAfter === null ? "false" : `i >= ${failAfter}`}) throw Object.assign(new Error("relation decide_tools does not exist"), { code: "42P01" });
+          onRow(row(i), null);
+        }
+      };
+      const { start } = await import(${JSON.stringify(serverPath)});
+      const t = Date.now();
+      start({ endAt: t + ${BOUND}, listenAt: t + ${LISTEN}, progressMs: 500 });`;
+    const t0 = Date.now();
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, PORT: String(port), DECIDE_DATABASE_URL: "", DATABASE_URL: "", DECIDE_SOURCE_URL: "", DECIDE_INTERNAL_TOKEN: token, OPENAI_API_KEY: "", DECIDE_OPENAI_API_KEY: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", exit = null;
+    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+    child.on("exit", (c) => { exit = c ?? "signal"; });
+    const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    const ask = (path, init = {}) => fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers: { ...auth, ...(init.headers || {}) }, signal: AbortSignal.timeout(2_000) })
+      .then(async (r) => ({ code: r.status, retryAfter: r.headers.get("retry-after"), body: await r.json().catch(() => null) }), () => null);
+    const post = (path, body) => ask(path, { method: "POST", body: JSON.stringify(body) });
+    const seen = { upAt: null, plain: null, during: null, notReady: null, decide: null, search: null, after: null, searchAfter: null, decideAfter: null };
+    while (exit === null && Date.now() - t0 < untilMs && !seen.after) {
+      const h = await ask("/health");
+      if (h?.code === 200) {
+        seen.upAt ??= Date.now() - t0;
+        if (h.body.loading) {
+          if (!seen.during) {
+            seen.during = h.body;
+            seen.plain = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2_000) }).then(async (r) => ({ code: r.status, body: await r.json() }), () => null);
+            seen.notReady = (await ask("/health?ready=1"))?.code;
+            seen.decide = await post("/internal/decide", { task: "read a slow thing", depth: "plan" });
+            seen.search = await post("/internal/search", { query: "slow thing" });
+          }
+        } else if (h.body.ready) {
+          seen.after = { ...h.body, ms: Date.now() - t0 };
+          seen.searchAfter = await post("/internal/search", { query: "slow thing" });
+          seen.decideAfter = await post("/internal/decide", { task: "read a slow thing", depth: "plan" });
+        }
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const alive = exit === null;
+    child.kill(); if (exit === null) await new Promise((r) => child.once("exit", r));
+    return { ...seen, alive, exit, out, ms: Date.now() - t0 };
+  };
+
+  // 40 rows, one every 100 ms: about 4 s, twice the boot's bound.
+  const slow = await run({ rows: 40, stepMs: 100, untilMs: 20_000 });
+  ok(slow.alive && slow.after && slow.after.ms > BOUND && !/boot failed|load failed/.test(slow.out), `a load that takes longer than the boot's bound does not end the process (served after ${slow.after?.ms} ms of a ${BOUND} ms bound)`);
+  ok(slow.upAt !== null && slow.upAt >= LISTEN - 50 && slow.upAt < BOUND + 1_000 && /listening on \d+ while the index loads/.test(slow.out), `it listens once it stops waiting for the load, inside the bound, and not before (${slow.upAt} ms)`);
+  ok(slow.plain?.code === 200 && slow.plain.body.ok === true && slow.during?.ready === false && slow.during.loading.rows < 40 && slow.notReady === 503, `the health check passes while it loads, and readiness says not yet (${slow.during?.loading?.rows} of 40 rows)`);
+  ok(slow.decide?.code === 503 && slow.decide.retryAfter === "30" && slow.decide.body?.loading === true && /still loading/.test(slow.decide.body.error), `a decide request while it loads is a 503 with a Retry-After that says it is loading (${slow.decide?.code}, Retry-After ${slow.decide?.retryAfter})`);
+  ok(slow.search?.code === 503 && slow.search.body?.loading === true, "and so is a search: no answer is made from a part of the index");
+  ok(slow.after?.rows === 40 && slow.after.loading === null && slow.searchAfter?.code === 200 && slow.searchAfter.body.hits.length > 0 && /loaded 40 rows/.test(slow.out), `once the load has finished the whole index answers (${slow.after?.rows} rows, ${slow.searchAfter?.body?.hits?.length} hits)`);
+  ok(slow.decideAfter && !(slow.decideAfter.code === 503 && slow.decideAfter.body?.loading), `and a decide request is no longer told it is loading (${slow.decideAfter?.code})`);
+  const lines = (slow.out.match(/loading the index: \d+ rows after/g) || []).length;
+  ok(lines >= 2 && lines <= 12, `progress is logged by the clock, not per row (${lines} lines for 40 rows)`);
+
+  // CONTROL: a load that finishes in time is waited for, so the service never listens without its index.
+  const quick = await run({ rows: 3, stepMs: 50, untilMs: 10_000 });
+  ok(quick.after?.rows === 3 && quick.during === null && !/while the index loads/.test(quick.out) && quick.out.indexOf("loaded 3 rows") < quick.out.indexOf("listening on") && quick.out.indexOf("loaded 3 rows") >= 0, "CONTROL: a load that finishes in time is waited for: the service listens with its index, as before");
+
+  // A load that fails after the service listens ends the process, with why.
+  const broken = await run({ rows: 40, stepMs: 100, failAfter: 25, untilMs: 20_000 });
+  ok(broken.exit === 1 && broken.upAt !== null && !broken.after && /the index load failed, so the service stops/.test(broken.out) && /decide_tools does not exist/.test(broken.out), `a load that fails after the service listens ends the process with its reason (exit ${broken.exit})`);
+  ok(broken.decide?.code === 503 && broken.decide.body?.loading === true, "and until then no request was answered from the part that had loaded");
+  // One that fails while it is still waited for fails the boot: nothing ever listens.
+  const early = await run({ rows: 40, stepMs: 100, failAfter: 2, untilMs: 10_000 });
+  ok(early.exit === 1 && early.upAt === null && /boot failed/.test(early.out), `a load that fails before the service listens fails the boot, never listening (exit ${early.exit})`);
+}
+
+// ---- a first boot on an empty store fills itself, also when its first sync fails ----
+{
+  const { spawn } = await import("node:child_process");
+  const http = await import("node:http");
+  const { createServer } = await import("node:net");
+  const { fileURLToPath } = await import("node:url");
+  const { syncRetryMs } = await import("../services/decide/server.js");
+  ok(syncRetryMs(1, 30_000) === 30_000 && syncRetryMs(2, 30_000) === 60_000 && syncRetryMs(9, 30_000) === 300_000 && syncRetryMs(500, 30_000) === 300_000, "the wait before an empty index syncs again doubles from its base to at most 5 minutes");
+  const freePort = () => new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
+  const token = "t".repeat(32);
+  const row = (i) => ({ id: `first${i}`, contentHash: `h${i}`, name: `tool ${i}`, description: "d", slug: `first${i}`, inputSchema: { properties: {} }, rails: ["x402"], priceUsd: 0.001, lastLiveAt: 1 });
+  // The main app as the service meets it in a deploy of both: gone for the
+  // first request, cut short on the second, whole from the third.
+  const asked = [];
+  const source = http.createServer((req, res) => {
+    asked.push(Date.now());
+    if (asked.length === 1) return req.socket.destroy();
+    const lines = [1, 2, 3].map((i) => JSON.stringify(row(i)));
+    if (asked.length === 2) return res.end(lines.slice(0, 2).join("\n") + "\n");
+    res.end(lines.join("\n") + "\n" + JSON.stringify({ __end: true, rows: 3, mode: "full", cursor: "b.1" }) + "\n");
+  });
+  await new Promise((r) => source.listen(0, "127.0.0.1", r));
+  const port = await freePort();
+  const env = { ...process.env, PORT: String(port), DECIDE_DATABASE_URL: "", DATABASE_URL: "", DECIDE_SOURCE_URL: `http://127.0.0.1:${source.address().port}`, DECIDE_INTERNAL_TOKEN: token, DECIDE_SYNC_RETRY_MS: "200", OPENAI_API_KEY: "", DECIDE_OPENAI_API_KEY: "" };
+  const t0 = Date.now();
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../services/decide/server.js", import.meta.url))], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", exit = null;
+  child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+  child.on("exit", (c) => { exit = c ?? "signal"; });
+  const health = (q = "") => fetch(`http://127.0.0.1:${port}/health${q}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1_000) }).then(async (r) => ({ code: r.status, body: await r.json().catch(() => null) }), () => null);
+  let live = null, waited = null, ready = null;
+  while (exit === null && Date.now() - t0 < 10_000 && !ready) {
+    const h = await health();
+    if (h?.code === 200) {
+      live ??= h.body;
+      if (h.body.ready === false) waited ??= (await health("?ready=1"))?.code;
+      else ready = { ...h.body, ms: Date.now() - t0 };
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  child.kill(); if (exit === null) await new Promise((r) => child.once("exit", r));
+  source.close(); source.closeAllConnections?.();
+  ok(live && /loaded 0 rows/.test(out), `an empty store boots and listens (${out.match(/boot failed:[^\n]*/)?.[0] || "listening"})`);
+  ok(waited === 503 || live?.ready === true, "and answers not ready until a sync completes");
+  ok(ready && ready.rows === 3 && ready.lastSync?.complete === true && asked.length === 3, `a first sync that fails, and one cut short, are run again soon until the index is whole (${asked.length} requests, ready after ${ready?.ms ?? "more than 10000"} ms)`);
+  ok(asked.length > 1 && asked[0] - t0 < 5_000, `the first sync of an empty index does not wait (${asked[0] - t0} ms after the start)`);
+}
+
 console.log(`\ntest-decide-index: ${pass} passed, ${fail} failed`);
 
 process.exit(fail ? 1 : 0);

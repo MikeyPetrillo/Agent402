@@ -12,6 +12,7 @@
 // is covered without anyone remembering this rule.
 import { BEARER_PAGE_PATH, beaconRefusedPath } from "./bearer-paths.js";
 import { cdnRumOn, cdnRumServedTo } from "./cdn-rum.js";
+import { isHostedService } from "./operator-identity.js";
 import { hashMarkedStyles, withStyleSources } from "./style-hash.js";
 
 const DOCUMENT_HEADERS_SKIP = /^\/(api|v1|mcp)(\/|$)/;
@@ -150,24 +151,46 @@ function bodyCarriesGaLoader(body) {
 // would leave a browser free to downgrade. A browser ignores the header on an
 // answer it received over plain http (RFC 6797 section 8.1), so a local http
 // boot is unaffected by it.
+// The hosted service's domain is on the browsers' preload list, so its header
+// covers every subdomain. A self-hosted copy sends the plain form: with
+// includeSubDomains, one visit to tools.example.com's parent domain would hold
+// every other site under that domain to https in that browser for two years.
+const HSTS = isHostedService() ? "max-age=63072000; includeSubDomains; preload" : "max-age=63072000";
 const ALWAYS_HEADERS = Object.freeze([
   ["X-Content-Type-Options", "nosniff"],
   ["Referrer-Policy", "strict-origin-when-cross-origin"],
-  ["Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload"],
+  ["Strict-Transport-Security", HSTS],
 ]);
 // A request the HTTP parser refuses (a malformed request line or header, a
 // header block past the size limit, a request that never finished arriving)
 // is answered by the server before any middleware runs, so the middleware
 // below never sees it. The same status line Node writes by default, with the
-// three headers above. Attach with httpServer.on("clientError", answerClientError).
+// three headers above and a short JSON body. Attach with httpServer.on("clientError", answerClientError).
 const PARSER_STATUS = Object.freeze({
   HPE_HEADER_OVERFLOW: "431 Request Header Fields Too Large",
   HPE_CHUNK_EXTENSIONS_OVERFLOW: "413 Payload Too Large",
   ERR_HTTP_REQUEST_TIMEOUT: "408 Request Timeout",
 });
+// Each answer carries a small fixed JSON body in the one error shape
+// (src/stable-error-code.js). The parser refused the request before any
+// header was read, so the body says no payment on it was read; it does not
+// say charged false, since a payment that is final before the request (a
+// push transfer) cannot be ruled out from a head that was never read.
+const PARSER_BODY = Object.freeze({
+  HPE_HEADER_OVERFLOW: { error: "request-header-fields-too-large", hint: "The request line and headers together are over this server's limit. Send long input in a JSON body with POST, not in the query string." },
+  HPE_CHUNK_EXTENSIONS_OVERFLOW: { error: "payload-too-large", hint: "The chunk extensions of this request are over the limit. Send the body without chunk extensions." },
+  ERR_HTTP_REQUEST_TIMEOUT: { error: "request-timeout", hint: "The request did not finish arriving in time. Send it again." },
+});
+const PARSER_BODY_DEFAULT = Object.freeze({ error: "bad-request", hint: "The request could not be read as HTTP. Check the request line and the header names and values." });
+/** The JSON body of a parser refusal, as text. */
+export function clientErrorBody(code) {
+  const own = typeof code === "string" && Object.hasOwn(PARSER_BODY, code) ? PARSER_BODY[code] : PARSER_BODY_DEFAULT;
+  return JSON.stringify({ ok: false, error: own.error, errorCode: "invalid_input", hint: `${own.hint} No payment on this request was read.` });
+}
 export function clientErrorHead(code) {
   const status = (typeof code === "string" && Object.hasOwn(PARSER_STATUS, code) && PARSER_STATUS[code]) || "400 Bad Request";
-  return `HTTP/1.1 ${status}\r\n${ALWAYS_HEADERS.map(([n, v]) => `${n}: ${v}\r\n`).join("")}Content-Length: 0\r\nConnection: close\r\n\r\n`;
+  const body = clientErrorBody(code);
+  return `HTTP/1.1 ${status}\r\n${ALWAYS_HEADERS.map(([n, v]) => `${n}: ${v}\r\n`).join("")}Content-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`;
 }
 export function answerClientError(err, socket) {
   // Nothing is written into an answer already under way, or to a socket that
@@ -374,7 +397,9 @@ function countryOf(req) {
 const beaconAllowedFor = (req) => beaconPolicyFor(req?.path);
 export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
   const scripts = ["'self'", ...(rum ? [CDN_RUM_SCRIPT_HOST] : []), ...(analytics ? [GA_SCRIPT_HOST] : [])].join(" ");
-  const connects = ["'self'", ...printedOrigin(), LIVE_CONNECT_HOST, ...(rum ? [CDN_RUM_CONNECT_HOST] : []), ...(analytics ? GA_CONNECT_HOSTS : [])].join(" ");
+  // The live view is the hosted service's own: a self-hosted copy reads and frames nothing there.
+  const live = isHostedService() ? [LIVE_CONNECT_HOST] : [];
+  const connects = ["'self'", ...printedOrigin(), ...live, ...(rum ? [CDN_RUM_CONNECT_HOST] : []), ...(analytics ? GA_CONNECT_HOSTS : [])].join(" ");
   return (
     // script-src drops 'unsafe-inline' (2026-08-16): every page-behavior
     // script site-wide now lives in a real file under /js/:file (strict
@@ -410,7 +435,7 @@ export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
     // the answer (src/style-hash.js), so no style attribute and no <style>
     // element that reached a page some other way is applied. Scripts set
     // el.style, which a policy never refuses.
-    `default-src 'self'; img-src 'self' data: https:; style-src 'self'; font-src 'self'; script-src ${scripts}; connect-src ${connects}; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'`
+    `default-src 'self'; img-src 'self' data: https:; style-src 'self'; font-src 'self'; script-src ${scripts}; connect-src ${connects}; frame-src ${["'self'", ...live].join(" ")}; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'`
   );
 }
 

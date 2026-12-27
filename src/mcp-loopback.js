@@ -237,10 +237,12 @@ function pruneCalls(now = Date.now()) {
     loopCalls.delete(id);
   }
 }
-/** A new paid replay's call id (the connector, before the loopback). */
-export function openLoopbackCall() {
+/** A new paid replay's call id (the connector, before the loopback).
+ *  `onAccepted` is called once, when the route's gates take the replay's
+ *  payment (noteLoopbackAccepted). */
+export function openLoopbackCall(onAccepted = null) {
   const id = randomBytes(16).toString("hex");
-  loopCalls.set(id, { at: Date.now(), cut: false, routeEnded: false, counted: false, onSettledCut: null });
+  loopCalls.set(id, { at: Date.now(), cut: false, routeEnded: false, counted: false, accepted: false, onAccepted: typeof onAccepted === "function" ? onAccepted : null, onSettledCut: null });
   pruneCalls();
   return id;
 }
@@ -273,6 +275,26 @@ export function onceCallerDone(signal, fn) {
   if (!signal) return fn(true);
   if (signal.aborted) return fn(deliveredSignals.has(signal));
   signal.addEventListener("abort", () => fn(deliveredSignals.has(signal)), { once: true });
+}
+/** The route's gates took this replay's payment: the server says so at the
+ *  point a priced call is handed to its handler, past every gate (a verified
+ *  x402 payment, an MPP credential, a credits hold). The connector reads it
+ *  (loopbackCallAccepted) to tell a call that pays from one that only carries
+ *  something shaped like a payment. No-op off a genuine replay. */
+export function noteLoopbackAccepted(req) {
+  acceptLoopbackCall(loopbackCallIdOf(req));
+}
+/** The same, by call id (the route side of a test's stubbed paywall). */
+export function acceptLoopbackCall(id) {
+  const e = id ? loopCalls.get(String(id)) : null;
+  if (!e || e.accepted) return;
+  e.accepted = true;
+  try { e.onAccepted?.(); } catch { /* a notice never breaks a paid call */ }
+}
+/** True when the route's gates took the payment of this open call. Read
+ *  before the call is closed or cut. */
+export function loopbackCallAccepted(id) {
+  return Boolean(id) && loopCalls.get(String(id))?.accepted === true;
 }
 /** The connector's call id on a genuine replay, or null. */
 export function loopbackCallIdOf(req) {

@@ -129,7 +129,7 @@ for (const f of samples) {
   ok(!flag(mcpServerDescription({ stock: false })) && flag(mcpServerDescription({ stock: true })), "the hosted serverInfo description names the market data flagship only with a stock provider");
   ok(!flag(HOSTED) && !flag(STDIO), "the published descriptions (hosted default, stdio package) name no market data flagship");
   // The directory's own listing text (a fixed description) is the one other branch.
-  ok(/description: (?:directory \? DIRECTORY_SERVER_DESCRIPTION : )?(?:plainText\()?mcpServerDescription\(\{[^}]*\bstock: stockQuoteEnabled\(\)/.test(readFileSync(join(ROOT, "src/mcp-http.js"), "utf8")), "the hosted connector's description reads the quote switch (never on: no provider serves the newest session)");
+  ok(/description: (?:directory \? ownNames\(DIRECTORY_SERVER_DESCRIPTION\) : )?(?:ownNames\()?(?:plainText\()?mcpServerDescription\(\{[^}]*\bstock: stockQuoteEnabled\(\)/.test(readFileSync(join(ROOT, "src/mcp-http.js"), "utf8")), "the hosted connector's description reads the quote switch (never on: no provider serves the newest session)");
   const line = (llmsTxt("https://example.test", []).split("\n").find((l) => l.includes("Hosted MCP connector")) || "");
   ok(line && !/render\/data\//.test(line) && !/\/quote\//.test(line), `llms.txt never names the quote flagship (${line.slice(0, 120)})`);
 }

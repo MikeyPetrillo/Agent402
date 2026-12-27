@@ -18,6 +18,7 @@
 // scripts/test-conformance.js boots servers with switches flipped and checks
 // the cells change, and pays each wire to check the claims against what it
 // does (settle after the answer, the receipt header, replay and idempotency).
+import { operatorIdentity } from "./operator-identity.js";
 import { CONFORMANCE_PATH } from "./conformance-path.js";
 import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { RAILS, GATED_RAILS } from "./rails.js";
@@ -28,7 +29,7 @@ import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
 import { tempoEnabled, tempoSettlementMode } from "./mpp-tempo.js";
 import { stripeEnabled } from "./mpp-stripe.js";
 import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled } from "./lightning-config.js";
-import { humanCheckoutEnabled } from "./human-checkout.js";
+import { cardCheckoutOffered } from "./human-checkout.js";
 import { subscriptionsEnabled } from "./stripe-subscriptions.js";
 import { creditsSalesEnabled, creditsApiPurchaseOn, TERMS_VERSION } from "./credits-sales.js";
 import { hangupForgivenessConfig } from "./hangup-forgiveness.js";
@@ -111,7 +112,7 @@ function liveState() {
     lnbtc: gateMounted("lightning") && x402LnbtcEnabled(),
     l402: gateMounted("lightning") && l402Enabled(),
     credits: gateMounted("credits"),
-    checkout: humanCheckoutEnabled(),
+    checkout: cardCheckoutOffered(),
     // Monitor subscriptions: by card (the Stripe key builds the engine) and
     // over MPP on Tempo (src/server.js marks it when the engine is built).
     cardSubscriptions: subscriptionsEnabled(),
@@ -450,8 +451,11 @@ export function conformanceRails(L = liveState()) {
   return rows;
 }
 
-/** The refund terms as data: the clauses /terms prints, word for word. */
+/** The refund terms as data: the clauses /terms prints, word for word. A
+ *  self-hosted copy names its operator's policy and carries no clauses. */
 export function refundTermsDocument(baseUrl = "") {
+  const who = operatorIdentity(baseUrl);
+  if (!who.hosted) return { terms: `${baseUrl}/terms`, ...(who.refundUrl ? { refundPolicy: who.refundUrl } : {}), governs: "The terms and refund policy of this server's operator govern.", perRail: `${baseUrl}${REFUND_TERMS_PATH}`, clauses: [] };
   return {
     terms: `${baseUrl}/terms`,
     termsVersion: TERMS_VERSION,

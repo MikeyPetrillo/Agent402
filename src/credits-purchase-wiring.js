@@ -11,17 +11,16 @@
 import { readCredential } from "./mpp-credential.js";
 import { keychainCallerOf, mintTempoChallenge, tempoChallengeNotOurs, proveTempoPullSender, validateTempoCredential, broadcastTempoCredential, tempoHighSSignature, tempoTransactionValidBeforeMs, tempoCurrencyLabels, tempoReceiptHeader } from "./mpp-tempo.js";
 import { candidateTxIds, pullMemoBound, tempoPushTransfer, tempoPullOutcome } from "./tempo-confirm.js";
-import { resolveTempoCurrency, tempoTokenLabel } from "./tempo-currencies.js";
+import { tempoCurrencyList, tempoTokenLabel } from "./tempo-currencies.js";
 import { createCreditsPurchase, createPurchaseStore, termsHashOf, PURCHASE_CHALLENGE_SECONDS, PURCHASE_OWED_WIRE, PURCHASE_RETENTION_YEARS } from "./credits-purchase.js";
 import { createPurchaseScreen, rescreenWalletFundedKeys } from "./credits-purchase-screen.js";
 import { creditsPurchaseHandlers } from "./credits-purchase-route.js";
-import { termsPage } from "./terms.js";
+import { termsText as termsTextOf } from "./terms.js";
 import { creditsTermsVersion, creditsApiPurchaseOn, creditsApiPurchaseSwitch, creditsApiPurchaseMissing } from "./credits-sales.js";
 
 /** The Tempo tokens the route's challenges name: the ones the Tempo method is set to take, in its order. */
 export function purchaseTokens(env = process.env) {
-  const raw = String(env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
-  return [...new Set(raw.map(resolveTempoCurrency))].map((a) => String(a).toLowerCase());
+  return tempoCurrencyList(env).map((a) => String(a).toLowerCase());
 }
 const signedTxOf = (credential) => { try { return readCredential(credential)?.payload?.signature || null; } catch { return null; } };
 /** The evidence key of a wind-down's owed row for the unspent share of one wallet payment (beside the payment's own hash). */
@@ -105,7 +104,7 @@ export async function settleWalletOwedByHand({ credits, ledgerRowOf }) {
  * @param {Function} d.recordSanctions  src/sanctions-events.js recordSanctionsEvent
  * @param {object} [d.io]               the Tempo calls, for a test: { validate, broadcast, prove, pullOutcome, pushTransfer }
  */
-export function createCreditsPurchaseService({ credits, replayGuard, verifyOriginalKey, secretKey, realm, baseUrl, packs, recordOwed, ledgerHolds, ledgerKnows = ledgerHolds, ledgerRowOf = async () => null, saleOf = async () => false, recordSanctions, termsText = () => termsPage(baseUrl), isOwnKey = () => false, rateLimited, countryOf = () => null, regionOf = () => null, isEuUk = () => false, whoOf = keychainCallerOf, store = createPurchaseStore(), screen = createPurchaseScreen(), io = {}, log = null }) {
+export function createCreditsPurchaseService({ credits, replayGuard, verifyOriginalKey, secretKey, realm, baseUrl, packs, recordOwed, ledgerHolds, ledgerKnows = ledgerHolds, ledgerRowOf = async () => null, saleOf = async () => false, recordSanctions, termsText = () => termsTextOf(baseUrl), isOwnKey = () => false, rateLimited, countryOf = () => null, regionOf = () => null, isEuUk = () => false, whoOf = keychainCallerOf, store = createPurchaseStore(), screen = createPurchaseScreen(), io = {}, log = null }) {
   if (typeof log !== "function") log = (...a) => console.warn(...a);
   const tokens = () => { const t = purchaseTokens(); return t.length ? t : null; };
   const ours = (ch) => tempoChallengeNotOurs(ch, { secretKey, realm });

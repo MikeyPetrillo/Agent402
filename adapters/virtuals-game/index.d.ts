@@ -19,12 +19,12 @@ export interface Agent402FunctionOptions {
   mppClient?: { createCredential(response: Response): Promise<string> | string } | null;
   /** A hex EVM spending key; the paying fetch is built from it (needs @x402/fetch, @x402/evm, viem). */
   walletKey?: string | null;
-  /** A prepaid credits key (a402_...); takes the place of walletKey when both are set. */
+  /** A prepaid credits key (a402_...); takes the place of walletKey when both are set. Unset, AGENT402_CREDITS_KEY is read when no wallet option (`walletKey`, `payFetch`, `x402Client`, `mppClient`) is passed; null reads neither. Whitespace is trimmed; any other malformed value throws a TypeError. */
   creditsKey?: string | null;
   /** Ceiling on one paid call in USD (default 5); 0 or "off" turns it off; a value that does not parse keeps the default. */
   maxPerCallUsd?: number | string | null;
   /** Ceiling on rolling 24-hour paid spend in USD (opt-in). */
-  dailyLimitUsd?: number | null;
+  dailyLimitUsd?: number | null; // left out: AGENT402_MAX_USD_PER_DAY
   /** Ceiling on rolling 24-hour paid spend to one seller host in USD (opt-in). */
   maxPerHostUsd?: number | null;
   /** Catalog tools to expose as their own functions (default FLAGSHIP_SLUGS; [] for none). */
@@ -71,3 +71,7 @@ export function agent402Functions(opts?: Agent402FunctionOptions): Promise<{ fun
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function agent402Worker(opts?: Agent402WorkerOptions): Promise<any>;
 export default agent402Worker;
+// The error family of agent402-client: every failure of a tool call is an
+// Agent402Error with a stable `code`, the same classes the client throws.
+export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
+export type { Agent402ErrorCode, CreditsBalance, ToolErrorResult } from "agent402-client";

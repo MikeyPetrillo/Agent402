@@ -839,7 +839,9 @@ export function createSellerLoad({
      *  (POST /api/reputation/recheck promises the next cycle), so the back-off
      *  is ours to set aside; a Retry-After, a spent day, a slow origin's
      *  interval and the wait the seller itself asked for (its revisit hint)
-     *  still hold it. Never throws, and an unreadable state crawls. */
+     *  still hold it. The read it lets through also asks the paywall
+     *  (src/x402-index.js PAYWALL_ASKED). Never throws, and an unreadable
+     *  state crawls. */
     async crawlPlan(origin, { landsOn = null, lane = "x402", asked = false } = {}) {
       try {
         if (this.slowWaiting(origin, lane)) { counts.skipped.slow++; return { skip: "slow", intervalMs: 0 }; }

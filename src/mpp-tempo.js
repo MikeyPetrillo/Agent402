@@ -67,26 +67,17 @@ import { SETTLE_FAULT, tempoRefusalFault } from "./settle-fault.js";
 import { markCoveredRunSettled } from "./inflight-cover.js";
 import { noteTempoMultisigSettled, withdrawTempoMultisigProof, tempoMultisigProven } from "./rail-cover.js";
 import { presentRunWindow } from "./evm-validity.js";
-import { challengeLifeShortfall, challengeLifeReason, presentChallengeWindow, transactionLifeReason, CAPTURE_ALLOWANCE_SECONDS, TEMPO_BROADCAST_ALLOWANCE_SECONDS, TEMPO_SPONSORED_BROADCAST_ALLOWANCE_SECONDS } from "./challenge-life.js";
+import { challengeLifeShortfall, challengeLifeReason, presentChallengeWindow, transactionLifeReason, tempoDefaultRunSeconds, CAPTURE_ALLOWANCE_SECONDS, TEMPO_BROADCAST_ALLOWANCE_SECONDS, TEMPO_SPONSORED_BROADCAST_ALLOWANCE_SECONDS } from "./challenge-life.js";
 import { createCallerPlaces } from "./caller-places.js";
 import { IN_PROCESS_CALLER, ANONYMOUS_CALLER } from "./dispatch-caller.js";
 import { limiterKey } from "./rate-limit.js";
 import { createCutRuns } from "./tempo-cut-runs.js";
 import { chargeSponsorAccount, chargeSponsorPolicy, isSponsoredChallengeRequest, sponsorChargeFor, runWithSponsorContext, runSponsoredBroadcast, withholdSponsorshipForCurrentClient, withSponsorBooking, PATH_USD_ADDRESS as SPONSOR_FEE_TOKEN } from "./tempo-charge-sponsor.js";
 import { signingHalted } from "./signing-halt.js";
-import { TEMPO_USDC_E_ADDRESS, TEMPO_OUSD_ADDRESS, resolveTempoCurrency, tempoTokenLabel } from "./tempo-currencies.js";
+import { TEMPO_USDC_E_ADDRESS, TEMPO_OUSD_ADDRESS, tempoCurrencyList, tempoTokenLabel } from "./tempo-currencies.js";
 import { isChargeableAnswer } from "./chargeable-answer.js";
 
-const DEFAULT_DECIMALS = 6; // matches every other stablecoin rail this repo settles (unconfirmed specifically for pathUSD — decimals() unread, this is the USDC-family convention, not a live lookup)
-
-// PathUSD — Tempo's predeployed-at-genesis, neutral quote-token stablecoin.
-// VERIFIED (2026-08-17) against Tempo's own server-integration example at
-// tempo.xyz/developers/docs/guide/machine-payments/server, which documents
-// this exact address as "PathUSD on Tempo" — not an mppx README placeholder
-// (an earlier version of this file treated it as unconfirmed and required
-// TEMPO_CURRENCY to be set explicitly with no default; that caution turned
-// out to be unnecessary once the primary source was actually read).
-const PATH_USD_ADDRESS = "0x20c0000000000000000000000000000000000000";
+const DEFAULT_DECIMALS = 6; // the decimals() of USDC.e, pathUSD and OUSD on Tempo mainnet (read from each token contract 2026-12-25)
 
 // Tempo mainnet (EVM chain id 4217) — mppx `defaults.chainId.mainnet`. Rides
 // every challenge as `methodDetails.chainId` so a client with an
@@ -97,25 +88,22 @@ const TEMPO_MAINNET_CHAIN_ID = 4217;
 function envRecipient() {
   return process.env.TEMPO_RECIPIENT_ADDRESS || process.env.WALLET_ADDRESS || "";
 }
-// TEMPO_CURRENCY is a CSV of TIP-20 token addresses; ONE tempo/charge
+// TEMPO_CURRENCY is a CSV of TIP-20 token addresses or names; ONE tempo/charge
 // challenge is minted per entry, in order, and a stock mppx client pays the
 // FIRST tempo challenge it can (it does not check balances across challenges,
 // and auto-swap is off by default), so put the currency your buyers hold
 // first. Measured 2026-08-18: 138 of 141 mpp.dev registry sellers quote
 // USDC.e (0x20C0…8b50, mppx's own mainnet default) and PathUSD is mppx's
-// TESTNET default - so the ecosystem's wallets hold USDC.e. The code default
-// stays PathUSD (the currency the daily canary is funded in) until the
-// operator flips the env; the canaries pay with autoSwap so a USDC.e-first
-// config can be proven before the flip.
+// TESTNET default - so the ecosystem's wallets hold USDC.e.
 // The names `usdc`, `pathusd` and `ousd` stand for their addresses
-// (src/tempo-currencies.js). OUSD is listed after USDC.e, not first: a stock
-// client pays the first challenge, and buyers that hold OUSD pick its
-// challenge wherever it sits.
+// (src/tempo-currencies.js). Unset, the list is USDC.e then OUSD
+// (TEMPO_DEFAULT_CURRENCY): OUSD after USDC.e, not first, since a stock
+// client pays the first challenge and buyers that hold OUSD pick its
+// challenge wherever it sits. Until 2.29.15 the unset value read as PathUSD
+// alone; an operator who wants that writes TEMPO_CURRENCY=pathusd.
 export { TEMPO_USDC_E_ADDRESS, TEMPO_OUSD_ADDRESS };
 function envCurrencies() {
-  const raw = (process.env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const list = raw.length ? raw : [PATH_USD_ADDRESS];
-  return [...new Set(list.map(resolveTempoCurrency))];
+  return tempoCurrencyList(process.env);
 }
 /** The labels of the Tempo tokens this server's challenges name, in order
  *  (TEMPO_CURRENCY, or its default): what copy says a Tempo payment takes. */
@@ -132,7 +120,7 @@ function envDecimals() {
 
 /** Rollout switch — mirrors MPP_SECRET_KEY's own env-gated-no-op posture.
  *  Call-time read, never cached, like every other rollout knob in this repo.
- *  Currency now has a verified default (PathUSD) so only the key and a
+ *  Currency has a default (USDC.e then OUSD) so only the key and a
  *  receiving address are required. */
 export function tempoEnabled() {
   return tempoConfigured() && (tempoSettlementMode() === "relay" || sanctionsScreenStatus() !== "missing");
@@ -145,7 +133,25 @@ export function tempoEnabled() {
  *  with the list while the gate stays mounted and refuses (screen-unavailable,
  *  503, nothing charged) anything presented meanwhile. */
 export function tempoConfigured() {
-  return !!((process.env.TEMPO_API_KEY || tempoSettlementMode() === "direct") && envRecipient());
+  const set = !!((process.env.TEMPO_API_KEY || tempoSettlementMode() === "direct") && envRecipient());
+  if (set && tempoWithheldOnTestnet()) { warnTestnetOnce(); return false; }
+  return set;
+}
+// A tempo/charge challenge names Tempo MAINNET (chain 4217) and is settled in
+// real dollar tokens. A server whose own NETWORK is a testnet takes test
+// money on every other rail, so there the Tempo method stays off unless the
+// operator opts in with TEMPO_ON_TESTNET=on: a buyer trying a test server is
+// never asked for a mainnet payment by default.
+const TESTNET_NETWORKS = new Set(["base-sepolia"]);
+/** True when NETWORK is a testnet and TEMPO_ON_TESTNET is not `on`. */
+export function tempoWithheldOnTestnet(env = process.env) {
+  return TESTNET_NETWORKS.has(String(env.NETWORK || "base").trim().toLowerCase()) && String(env.TEMPO_ON_TESTNET || "").trim().toLowerCase() !== "on";
+}
+let testnetWarned = false;
+function warnTestnetOnce() {
+  if (testnetWarned) return;
+  testnetWarned = true;
+  console.warn(`[mpp-tempo] Tempo is configured but NOT offered: NETWORK=${process.env.NETWORK} is a testnet and a tempo/charge challenge is a Tempo mainnet (chain 4217) payment in real funds. Set TEMPO_ON_TESTNET=on to offer it anyway.`);
 }
 /** How a Tempo credential is checked and settled. "relay" (default): Tempo's
  *  hosted relay validates and broadcasts it (/v1/mpp/validate, /v1/mpp/broadcast).
@@ -1066,11 +1072,14 @@ export function checkTempoCredentialBinding(authorizationHeader, { secretKey, re
     txValidBeforeMs = tempoTransactionValidBeforeMs(credential?.payload?.signature);
     if (txValidBeforeMs != null) {
       const allowanceSeconds = tempoBroadcastAllowanceSeconds(ch?.request);
-      const txShort = challengeLifeShortfall({ expiresAtMs: txValidBeforeMs, runSeconds: item.runSeconds, nowMs: now, allowanceSeconds });
+      // A route with no measured run whose handler pays upstream
+      // (item.defaultRun) is budgeted a short default one, so a transaction
+      // with only the allowance left is not run and then cut unpaid.
+      const txShort = challengeLifeShortfall({ expiresAtMs: txValidBeforeMs, runSeconds: item.runSeconds, defaultRunSeconds: item.defaultRun === true ? tempoDefaultRunSeconds(allowanceSeconds) : 0, nowMs: now, allowanceSeconds });
       if (txShort) return badRoute(transactionLifeReason(txShort), { transactionLife: true });
     }
   }
-  return { ok: true, challenge: ch, amountAtomic: amount, expectedAtomic: expected, payerHint, payloadType, verifiedSenderRequired, expiresAtMs: exp, txValidBeforeMs };
+  return { ok: true, challenge: ch, amountAtomic: amount, expectedAtomic: expected, payerHint, payloadType, verifiedSenderRequired, sharedClaim: item.sharedClaim === true, expiresAtMs: exp, txValidBeforeMs };
 }
 
 // ---------------------------------------------------------------------------
@@ -1687,6 +1696,9 @@ export const TEMPO_SENDER_UNVERIFIED = Object.freeze({
   detail: "This route accepts a Tempo pull credential only when its signature proves the paying account: signed by the account's own key, or by an access key that is active for that account on Tempo or that the transaction authorizes with the account's own key. This credential's signer could not be verified, so it was not sent for validation and nothing was charged.",
   hint: "Pay with a credential signed by the account's key, or by an access key that is active on chain or carries the account's authorization for it, or pay this route over another method offered in the WWW-Authenticate header.",
 });
+/** A post-handler broadcast the chain refused for a cause in the wallet: the
+ *  run is counted as unpaid (src/tempo-cut-runs.js). */
+const UNPAID_BROADCAST_CLASSES = new Set(["insufficient-funds", "simulation-failed"]);
 /** The same refusal on an ordinary route, where the credential WAS validated:
  *  a pull signed by an access key runs only once the chain confirms that key
  *  is the named account's, and it did not. Answered before any claim or
@@ -2449,7 +2461,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       // here would read as a verdict on the credential, which none was
       // given).
       if (replayGuard && replayKey) {
-        const verdict = await replayGuard.begin(replayKey, undefined, { requireShared: sharedClaimRequired({ longRunning: binding.longRunning === true, draining: drainSignal().aborted }) });
+        const verdict = await replayGuard.begin(replayKey, undefined, { requireShared: sharedClaimRequired({ longRunning: binding.longRunning === true, costly: binding.sharedClaim === true, draining: drainSignal().aborted }) });
         if (verdict === "unavailable") {
           logTempoRefusal(req, { cls: "replay-store", amountAtomic: amount, timings: { total: Date.now() - tStart }, detail: `before validate: ${binding.reason}; push credential, shared replay store did not answer; refused before the claim, nothing checked, claimed or booked` });
           res.setHeader("Retry-After", "5");
@@ -2609,7 +2621,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         // A blocked wallet's push transfer: never "not charged"; booked as
         // owed when the chain shows it landed (bookBlockedPush).
         if (binding.payloadType === "hash" && cls === "wallet-blocked") {
-          const owed = await bookBlockedPush(req, auth, v, binding.amountAtomic, { claim: { requireShared: sharedClaimRequired({ longRunning: binding.longRunning === true, draining: drainSignal().aborted }) } });
+          const owed = await bookBlockedPush(req, auth, v, binding.amountAtomic, { claim: { requireShared: sharedClaimRequired({ longRunning: binding.longRunning === true, costly: binding.sharedClaim === true, draining: drainSignal().aborted }) } });
           console.warn(`[mpp-tempo] push transfer not claimed: the wallet is blocked (${req.method} ${req.path} tx=${pushHashOf(auth) || "?"}) - ${owed ? "recorded as owed in the refund ledger" : "no transfer read, NOT recorded"}`);
           markMppProblem(req, res, blockedPushProblem(owed));
           return next();
@@ -2699,7 +2711,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         // credential (a push transfer is already final) run the handler on
         // each. With one container, or no shared store, the per-process
         // claim is the guarantee and a store outage does not stop sales.
-        const verdict = await replayGuard.begin(replayKey, undefined, { requireShared: sharedClaimRequired({ longRunning: binding.longRunning === true, draining: drainSignal().aborted }) });
+        const verdict = await replayGuard.begin(replayKey, undefined, { requireShared: sharedClaimRequired({ longRunning: binding.longRunning === true, costly: binding.sharedClaim === true, draining: drainSignal().aborted }) });
         if (verdict === "unavailable") {
           logTempoRefusal(req, { cls: "replay-store", amountAtomic: binding.amountAtomic, timings: { validate: tValidated - t0, total: Date.now() - tStart }, detail: "shared replay store did not answer; refused before the claim, nothing claimed or broadcast" });
           res.setHeader("Retry-After", "5");
@@ -3045,6 +3057,12 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
           const bcls = b.cls || "unknown";
           // What this refusal proves, for the settle breaker (src/settle-fault.js).
           req[SETTLE_FAULT] = tempoRefusalFault(bcls);
+          // The work was done and the chain would not take the payment for a
+          // cause in the wallet (its balance, or a transaction that no longer
+          // simulates): an unpaid run, counted like one its payment's life cut
+          // off, so this account's next payments settle before the work on
+          // every route with a settle point, whatever the breaker counts.
+          if (!before && cutKey && UNPAID_BROADCAST_CLASSES.has(bcls)) await cutRuns.cut(cutKey, price).catch(() => {});
           // A multisig pull the chain did not take, for a cause that is not
           // ours: its config is no longer taken as proven for the account.
           if (multisigPair && req[SETTLE_FAULT] !== "not-buyer") withdrawTempoMultisigProof(multisigPair.account, multisigPair.commitment);

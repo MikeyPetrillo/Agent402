@@ -225,10 +225,17 @@ try {
   // Requests the HTTP parser refuses: answered by the server itself, before
   // any middleware.
   {
-    const malformed = rawHeaders(await raw("GET / HTTP/1.1\r\nHost: localhost\r\nNo Colon Here\r\n\r\n"));
+    const malformedRaw = await raw("GET / HTTP/1.1\r\nHost: localhost\r\nNo Colon Here\r\n\r\n");
+    const malformed = rawHeaders(malformedRaw.slice(0, malformedRaw.indexOf("\r\n\r\n")));
+    const malformedBody = malformedRaw.slice(malformedRaw.indexOf("\r\n\r\n") + 4);
     ok(malformed.status === 400, `a malformed header line answers 400 (${malformed.status})`);
     ok(missingAlways(malformed.get).length === 0, `the parser's 400 carries the always-on headers (missing: ${missingAlways(malformed.get).join(", ") || "none"})`);
-    ok(malformed.get("connection") === "close" && malformed.get("content-length") === "0", "the parser's 400 closes the connection with an empty body");
+    // The parser's refusal carries the one error shape as a small JSON body
+    // with its length (src/security-headers.js clientErrorBody), and nothing after it.
+    let malformedJson = null;
+    try { malformedJson = JSON.parse(malformedBody); } catch { /* checked below */ }
+    ok(malformed.get("connection") === "close" && /^application\/json\b/.test(malformed.get("content-type") || "") && malformed.get("content-length") === String(Buffer.byteLength(malformedBody)) && malformedBody.length > 0 && malformedBody.length < 600, `the parser's 400 closes the connection with a short JSON body of the length it states (${malformed.get("content-length")} bytes)`);
+    ok(malformedJson?.ok === false && malformedJson.error === "bad-request" && malformedJson.errorCode === "invalid_input" && typeof malformedJson.hint === "string" && !("charged" in malformedJson), `that body is the one error shape, and claims nothing about a charge it could not read (${malformedBody.slice(0, 120)})`);
     const big = rawHeaders(await raw(`GET / HTTP/1.1\r\nHost: localhost\r\nX-Fill: ${"a".repeat(40_000)}\r\n\r\n`));
     ok(big.status === 431, `a header block past the limit answers 431 (${big.status})`);
     ok(missingAlways(big.get).length === 0, `the parser's 431 carries the always-on headers (missing: ${missingAlways(big.get).join(", ") || "none"})`);

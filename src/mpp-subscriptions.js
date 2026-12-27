@@ -123,7 +123,7 @@ import { chargeSponsorReserveUsd, chargeSponsorshipWord } from "./tempo-charge-s
 import { screenAddresses, screenFunding, maskAddress, TEMPO_SCREEN_REFUSED_DETAIL } from "./sanctions-screen.js";
 import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
-import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
+import { TEMPO_PATH_USD_ADDRESS, tempoCurrencyList } from "./tempo-currencies.js";
 import { readSponsorFeeTokens, sponsorDrawableUsd, sponsorTokenUsd } from "./tempo-sponsor-fee-token.js";
 import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
@@ -492,8 +492,7 @@ function envRecipient() {
   return (process.env.TEMPO_RECIPIENT_ADDRESS || process.env.WALLET_ADDRESS || "").trim();
 }
 function envCurrency() {
-  const raw = (process.env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean)[0] || PATH_USD_ADDRESS;
-  return resolveTempoCurrency(raw);
+  return tempoCurrencyList(process.env)[0];
 }
 /**
  * THE GAS SPONSOR, and why this rail cannot run without one.

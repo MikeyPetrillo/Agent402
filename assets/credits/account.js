@@ -39,7 +39,15 @@
   }
   function usd(n) { return "$" + Number(n || 0).toFixed(2); }
   // Cents, and the fractions of a cent a balance holds (up to four places): $4.998, never $5.00.
-  function usdFine(n) { var v = Number(n || 0); return "$" + v.toFixed(4).replace(/(\.\d\d\d*?)0+$/, "$1"); }
+  // Cut, never rounded up: a balance is never shown as more than it holds.
+  function usdFine(n) { var v = Math.floor(Number(n || 0) * 1e4 + 1e-3) / 1e4; return "$" + v.toFixed(4).replace(/(\.\d\d\d*?)0+$/, "$1"); }
+  // The thanks page's button (assets/js/credits-thanks.js), for a key issued here.
+  function copyKeyButton(key) {
+    return h("button", { class: "btn btn-secondary", type: "button", onclick: function (e) {
+      var b = e.currentTarget, no = function () { b.textContent = "Not copied: select the key above"; };
+      try { navigator.clipboard.writeText(key).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); }, no); } catch (x) { no(); }
+    } }, ["Copy key"]);
+  }
   function callsText(n) { n = Number(n) || 0; return n + (n === 1 ? " call" : " calls"); }
   function post(path, body) {
     return fetch(API + path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) })
@@ -65,7 +73,7 @@
     var pack = listedPack(chosenPack), h1 = document.querySelector(".page-head h1"), lede = document.querySelector(".page-head .lede");
     if (pack && h1 && lede) {
       h1.textContent = "Buy $" + Number(pack.usd) + " of credits";
-      lede.textContent = "Sign in with your email, then pay by " + (root.getAttribute("data-pay") || "card") + ".";
+      lede.textContent = "Sign in with your email, then pay by " + (root.getAttribute("data-pay") || "card") + ". No password and no crypto needed.";
     }
     var form = document.getElementById("acct-signin-form");
     if (!form) return;
@@ -205,13 +213,13 @@
       var keyBox = h("div");
       card.appendChild(h("div", { class: "acct-section" }, [
         h("h3", { text: "Your key" }),
-        h("p", { text: "Keys are stored only as a hash, so the key itself cannot be shown again. Lost it? Issue a new key within ten minutes of signing in: it is shown once, here, and the old key stops working at once. The balance and its history stay." }),
+        h("p", { text: "Your key is the long password your apps and code send to pay from this balance. We keep only a scrambled copy of it, so we cannot show it again. Lost it? Issue a new key within ten minutes of signing in: it is shown once, here, and the old key stops working at once. The balance and its history stay." }),
         h("div", { class: "acct-row" }, [h("button", { class: "btn btn-secondary", type: "button", onclick: function (e) {
           if (!window.confirm("Issue a new key? The current key stops working at once.")) return;
           var btn = e.currentTarget; btn.disabled = true;
           post("/new-key", { key: b.keyId }).then(function (j) {
             btn.disabled = false;
-            if (j.key) { keyBox.textContent = ""; keyBox.appendChild(h("pre", { class: "acct-key", text: j.key })); keyBox.appendChild(h("p", { text: "Copy it now: it is not stored and will not be shown again." })); return; }
+            if (j.key) { keyBox.textContent = ""; keyBox.appendChild(h("pre", { class: "acct-key", text: j.key })); keyBox.appendChild(h("div", { class: "acct-row" }, [copyKeyButton(j.key)])); keyBox.appendChild(h("p", { text: "Copy it now: it is not stored and will not be shown again." })); return; }
             msg(card, j.error || "Could not issue a new key.", true);
           }).catch(function () { btn.disabled = false; msg(card, "Could not issue a new key.", true); });
         } }, ["Issue a new key"])]),
@@ -245,8 +253,9 @@
             .catch(function () { btn.disabled = false; msg(card, "Could not revoke the key.", true); });
         } }, ["Revoke the key"])]),
       ]));
+      var lowUsd = typeof b.lowNoticeUsd === "number" ? b.lowNoticeUsd : lowNoticeUsd;
       var cb = h("input", { type: "checkbox", checked: b.lowNotice ? true : null, onchange: function () { post("/low-notice", { key: b.keyId, on: cb.checked }); } });
-      card.appendChild(h("div", { class: "acct-section" }, [h("label", { class: "acct-check" }, [cb, typeof lowNoticeUsd === "number" ? "Low-balance and spending-limit emails (balance under " + usd(lowNoticeUsd) + ", or a call refused by the daily limit)" : "Low-balance and spending-limit emails"])]));
+      card.appendChild(h("div", { class: "acct-section" }, [h("label", { class: "acct-check" }, [cb, typeof lowUsd === "number" ? "Low-balance and spending-limit emails (balance under " + usd(lowUsd) + (typeof b.lowNoticeUsd === "number" && b.lowNoticeUsd < lowNoticeUsd ? ", a quarter of what you last added" : "") + ", or a call refused by the daily limit)" : "Low-balance and spending-limit emails"])]));
     }
     // A revoked or switched-off balance keeps its unspent balance refundable.
     if (!open && !b.refund && b.balanceUsd > 0) card.appendChild(refundSection(b, card));
@@ -257,33 +266,66 @@
     if (b.feedback && /^mailto:/.test(String(b.feedback.href || ""))) card.appendChild(h("p", { class: "note" }, ["Questions or feedback? ", h("a", { href: b.feedback.href, text: b.feedback.email })]));
     return card;
   }
-  // A new balance: each purchase issues its own key, shown once after paying.
-  function startCheckout(card, btn, pack) {
+  // A purchase adds to a balance the buyer already holds (the same key keeps
+  // working), or opens a new balance with a key of its own, shown once after paying.
+  function startCheckout(card, btn, pack, addTo) {
     if (btn) btn.disabled = true;
     msg(card, "Opening checkout...");
-    post("/buy", saleSource ? { pack: pack, source: saleSource } : { pack: pack }).then(function (j) {
+    var asked = addTo ? post("/top-up", { key: addTo, pack: pack }) : post("/buy", saleSource ? { pack: pack, source: saleSource } : { pack: pack });
+    asked.then(function (j) {
       if (j.url) { location.href = j.url; return; }
       if (btn) btn.disabled = false; msg(card, j.error || "Could not start checkout.", true);
     }).catch(function () { if (btn) btn.disabled = false; msg(card, "Could not start checkout.", true); });
   }
-  function buyBlock(packs, cont, useNote) {
+  // The balances a purchase can add to: open, bought (a starter balance takes
+  // no top-up), newest first.
+  function addable(balances) {
+    return (balances || []).filter(function (b) { return b && !b.disabled && !b.refund && b.starter !== true; })
+      .sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+  }
+  // Where a pack goes when the buyer has not said: the newest balance with
+  // room for it under the cap, else a balance of its own ("").
+  function defaultTarget(balances, packUsd) {
+    var fit = addable(balances).filter(function (b) { return Number(b.roomUsd) + 1e-9 >= Number(packUsd); })[0];
+    return fit ? fit.keyId : "";
+  }
+  if (typeof window !== "undefined") window.a402CreditsBuyTarget = { addable: addable, defaultTarget: defaultTarget };
+  function buyBlock(packs, cont, useNote, balances) {
     var want = cont || chosenPack;
     var card = h("div", { class: "acct-card" });
+    var mine = addable(balances);
+    var usdOf = function (id) { for (var i = 0; i < packs.length; i++) if (packs[i].id === id) return packs[i].usd; return 0; };
     var sel = h("select", { id: "buy-pack", disabled: packs.length ? null : true }, packs.length ? packs.map(function (p) { return h("option", { value: p.id, selected: p.id === want ? true : null, text: usd(p.usd) }); }) : [h("option", { text: "Not on sale" })]);
+    // A returning buyer adds to the balance they hold unless they choose otherwise.
+    var to = mine.length ? h("select", { id: "buy-to" }, mine.map(function (b) { return h("option", { value: b.keyId, text: balanceName(b) + " (" + usdFine(b.balanceUsd) + " left)" }); }).concat([h("option", { value: "", text: "A separate balance with its own key" })])) : null;
+    var chose = false;
+    function aim() { if (to && !chose) to.value = defaultTarget(balances, usdOf(sel.value)); }
+    if (to) { to.addEventListener("change", function () { chose = true; }); sel.addEventListener("change", aim); }
     card.appendChild(h("div", { class: "acct-section", style: "margin-top:0" }, [
       h("h2", { text: "Buy credits" }),
-      h("p", { text: "A purchase issues a new key holding the pack, shown once after you pay and emailed to you. Your bank may ask you to confirm the payment." }),
+      h("p", { text: mine.length
+        ? "Adding to a balance you hold keeps its key, so nothing you have set up needs to change. A separate balance comes with a new key of its own, shown once after you pay and emailed to you. Your bank may ask you to confirm the payment."
+        : "Your credits come with a key: the long password your apps and code send to pay from the balance. It is shown once after you pay and emailed to you. Your bank may ask you to confirm the payment." }),
       useNote ? h("p", { text: useNote }) : null,
       h("div", { class: "acct-row" }, [
         h("label", { for: "buy-pack" }, ["Pack", sel]),
+        to ? h("label", { for: "buy-to" }, ["Add to", to]) : null,
         h("button", { class: "btn btn-primary", type: "button", disabled: packs.length ? null : true, onclick: function (e) {
-          startCheckout(card, e.currentTarget, sel.value);
+          var b = to && to.value ? mine.filter(function (x) { return x.keyId === to.value; })[0] : null;
+          if (b && Number(b.roomUsd) + 1e-9 < usdOf(sel.value)) { msg(card, "That balance has room for " + usd(b.roomUsd) + " more. Pick a smaller pack, or a separate balance.", true); return; }
+          startCheckout(card, e.currentTarget, sel.value, b ? b.keyId : "");
         } }, ["Buy with a card"]),
       ]),
     ]));
     card.appendChild(h("div", { class: "acct-msg", "aria-live": "polite" }));
-    // Signed in with a pack chosen before signing in: its checkout opens now.
-    if (cont) startCheckout(card, card.querySelector(".btn-primary"), cont);
+    aim();
+    // Signed in with a pack chosen before signing in: a buyer with no balance
+    // to add to goes straight to its checkout; one who holds a balance with
+    // room chooses here, with adding to it already selected.
+    if (cont) {
+      if (to && to.value) msg(card, "You chose " + usd(usdOf(cont)) + ". It is set to add to your balance; press the button to pay.");
+      else startCheckout(card, card.querySelector(".btn-primary"), cont, "");
+    }
     return card;
   }
   // ---- connected apps (the connector sign-in; absent while it is off) ---------
@@ -349,6 +391,8 @@
     if (c.held === true) return why + ". The top-up was not added.";
     return why + ". " + (c.refunded === true ? "The top-up was not added and was refunded in full." : c.awaitingApproval === true ? "The top-up was not added and will be refunded in full in USDC to the wallet that paid, once we approve the refund." : "The top-up was not added and will be refunded in full to the payment method that paid.");
   }
+  // What a top-up that landed said, kept across the redraw that follows it.
+  var addedNote = "";
   function render(s) {
     root.textContent = "";
     var head = h("div", { class: "acct-head" }, [
@@ -356,12 +400,13 @@
       h("button", { class: "btn btn-secondary btn-sm", type: "button", onclick: function () { post("/sign-out").then(function () { location.reload(); }); } }, ["Sign out"]),
     ]);
     root.appendChild(head);
+    if (addedNote) root.appendChild(h("p", { class: "acct-msg", role: "status", text: addedNote }));
     var topup = new URLSearchParams(location.search).get("topup");
     if (topup) {
       var note = h("p", { class: "acct-msg", "aria-live": "polite", text: "Adding your top-up..." });
       root.appendChild(note);
       fetch("/api/credits/claim?session=" + encodeURIComponent(topup)).then(function (r) { return r.json(); }).then(function (c) {
-        if (c.status === "topped_up") { justAdded = c.keyId || ""; note.textContent = usd(c.addedUsd) + " added. Balance now " + usdFine(c.balanceUsd) + "."; history.replaceState(null, "", location.pathname); load(); return; }
+        if (c.status === "topped_up") { justAdded = c.keyId || ""; addedNote = usd(c.addedUsd) + " added. Balance now " + usdFine(c.balanceUsd) + "."; note.textContent = addedNote; history.replaceState(null, "", location.pathname); load(); return; }
         note.className = "acct-msg bad";
         note.textContent = topupNotAdded(c);
       }).catch(function () {});
@@ -387,7 +432,7 @@
     }
     root.appendChild(apps);
     connectedApps(apps);
-    var buy = buyBlock(s.packs || [], s.continuePack || "", s.useNote);
+    var buy = buyBlock(s.packs || [], s.continuePack || "", s.useNote, allBalances);
     root.insertBefore(buy, s.continuePack ? apps : null);
     var list = h("div", { class: "acct-bal" });
     root.appendChild(list);

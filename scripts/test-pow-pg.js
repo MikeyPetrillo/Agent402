@@ -9,8 +9,13 @@
 //      refresh has run, in both directions, with a fresh solve as the control;
 //      and the window the design leaves (both accept before either refreshes)
 //      is counted, not hidden.
-// verifySolution stays synchronous throughout: the gate in src/server.js
-// calls it inline.
+//   4. the gate's path, claimSolution: the shared table decides before the
+//      call is served, so two containers given one solution at the same
+//      moment serve it once; the claim's added time is measured against the
+//      synchronous check; and a table that does not answer inside the bound
+//      serves a pure-CPU tool on the local check and refuses a `failClosed`
+//      one.
+// verifySolution stays synchronous throughout, for a caller that cannot wait.
 // Requires STATE_DATABASE_URL (CI fails without it; locally it skips).
 //
 //   node scripts/test-pow-pg.js
@@ -21,6 +26,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-pow-pg" });
 const sdb = await import("../src/state-db.js");
 
@@ -113,6 +119,83 @@ try {
   ok(a.verifySolution(sp, a.PROBE_POW_SLUG).probe === true, "a probe challenge is accepted by A");
   await a.powReplayFlush(); await b.powReplaySync();
   ok(b.verifySolution(sp, a.PROBE_POW_SLUG).reason === "challenge already used", "and refused by B after its refresh");
+
+  // ---- 4. claimSolution: the shared table decides before serving ----------------
+  const c4 = a.issueChallenge("hash");
+  const s4 = solve(c4);
+  const hits4 = a.powReplayStatus().windowHits + b.powReplayStatus().windowHits;
+  const both = await Promise.all([a.claimSolution(s4, "hash"), b.claimSolution(s4, "hash")]);
+  ok(both.filter((r) => r.ok === true).length === 1, `two containers given one solution at once serve it once (${JSON.stringify(both.map((r) => r.ok))})`);
+  ok(both.find((r) => !r.ok)?.reason === "challenge already used", "the other is refused as already used, before anything is served");
+  ok(a.powReplayStatus().windowHits + b.powReplayStatus().windowHits === hits4, "no second serving is counted: there was none");
+  ok(a.powReplayStatus().claims.refused + b.powReplayStatus().claims.refused === 1, "the refusal is counted as decided by the shared table");
+  ok((await a.claimSolution(s4, "hash")).reason === "challenge already used" && (await b.claimSolution(s4, "hash")).reason === "challenge already used", "and a later replay is refused on both");
+  ok((await b.claimSolution(`${c4.token.slice(0, -2)}xx:1`, "hash")).reason === "bad signature", "control: an unsigned token is refused by the local checks, with no round trip");
+  // Twenty solutions, each sent to both containers at once: one serving each.
+  let served = 0;
+  for (let i = 0; i < 20; i++) {
+    const s = solve(a.issueChallenge("hash"));
+    const pair = await Promise.all(i % 2 ? [b.claimSolution(s, "hash"), a.claimSolution(s, "hash")] : [a.claimSolution(s, "hash"), b.claimSolution(s, "hash")]);
+    served += pair.filter((r) => r.ok).length;
+  }
+  ok(served === 20, `twenty solutions raced on two containers are served twenty times, never more (${served})`);
+
+  // The claim's added time on the free path: the same redemptions through the
+  // synchronous check (local table only) and through the claim (one INSERT).
+  const N = 200;
+  const timed = async (fn) => {
+    const ms = [];
+    for (let i = 0; i < N; i++) { const s = solve(a.issueChallenge("hash")); const t0 = performance.now(); const r = await fn(s); ms.push(performance.now() - t0); if (!r.ok) throw new Error(`redemption ${i} refused: ${r.reason}`); }
+    ms.sort((x, y) => x - y);
+    return { p50: ms[Math.floor(N * 0.5)], p95: ms[Math.floor(N * 0.95)], max: ms[N - 1] };
+  };
+  const syncT = await timed((s) => a.verifySolution(s, "hash"));
+  await a.powReplayFlush();
+  const claimT = await timed((s) => a.claimSolution(s, "hash"));
+  const f = (x) => x.toFixed(2);
+  console.log(`# claim latency over ${N} redemptions (ms): local check p50 ${f(syncT.p50)} p95 ${f(syncT.p95)}; shared claim p50 ${f(claimT.p50)} p95 ${f(claimT.p95)} max ${f(claimT.max)}; added p50 ${f(claimT.p50 - syncT.p50)} p95 ${f(claimT.p95 - syncT.p95)}`);
+  // A loaded CI runner is slow; the bound here is the claim's own wait, which
+  // a claim that answered can never pass. The printed figures are the measure.
+  ok(claimT.p50 < 50, `the shared claim adds little to a free call: p50 ${f(claimT.p50)} ms against ${f(syncT.p50)} ms`);
+  ok(a.powReplayStatus().claims.unanswered === 0 && a.powReplayStatus().claims.maxWaitMs < a.powReplayStatus().claims.boundMs, "every claim so far was answered inside the bound");
+
+  // A table that does not answer: another session holds the table locked, so
+  // the INSERT waits. The claim gives up at its bound (set short here).
+  process.env.POW_PG_CLAIM_MS = "150";
+  process.env.POW_DB_PATH = join(dir, "pow-c.db");
+  const c = await import("../src/pow.js?c");
+  ok(await c.powReplayReady(), "container C (short claim bound) loads");
+  const pg = await import("pg");
+  const holder = new pg.default.Client({ connectionString: process.env.STATE_DATABASE_URL });
+  await holder.connect();
+  const cCpu = c.issueChallenge("hash"), cPaid = c.issueChallenge("hash");
+  const sCpu = solve(cCpu), sPaid = solve(cPaid);
+  let lateRows;
+  try {
+    await holder.query("BEGIN");
+    await holder.query(`LOCK TABLE ${S()} IN ACCESS EXCLUSIVE MODE`);
+    const t0 = performance.now();
+    const cpu = await c.claimSolution(sCpu, "hash");
+    const waited = performance.now() - t0;
+    ok(cpu.ok === true, "store unanswered: a pure-CPU tool is served on the local check");
+    ok(waited >= 140 && waited < 2000, `and the wait is the bound, not the store's (${Math.round(waited)} ms against 150)`);
+    ok(c.verifySolution(sCpu, "hash").reason === "challenge already used", "its local mark stands, so this container refuses the replay");
+    const paid = await c.claimSolution(sPaid, "hash", { failClosed: true });
+    ok(paid.ok === false && paid.storeUnanswered === true && paid.reason === c.POW_STORE_UNANSWERED_REASON, "store unanswered: a tool with a cost per call is refused, not served");
+    ok((await c.claimSolution(sPaid, "hash", { failClosed: true })).reason === "challenge already used", "and its challenge stays used here: it is never served later on a claim nobody confirmed");
+    const st = c.powReplayStatus().claims;
+    ok(st.unanswered === 2 && st.failedClosed === 1 && st.shared === 0, `both are counted, the refused one as failed closed (${JSON.stringify(st)})`);
+  } finally {
+    await holder.query("ROLLBACK").catch(() => {});
+    await holder.end().catch(() => {});
+  }
+  // The writes that outlived their wait land once the table answers, so the
+  // other containers refuse both challenges from then on.
+  await waitUntil(async () => (lateRows = (await dbHas(cCpu.challenge)) && (await dbHas(cPaid.challenge))), { deadlineMs: 30_000, stepMs: 50 }).catch(() => {});
+  ok(lateRows === true, "both late writes reach the shared table once it answers");
+  ok((await a.claimSolution(sCpu, "hash")).reason === "challenge already used" && (await a.claimSolution(sPaid, "hash", { failClosed: true })).reason === "challenge already used", "and another container refuses both");
+  const cOk = await c.claimSolution(solve(c.issueChallenge("hash")), "hash", { failClosed: true });
+  ok(cOk.ok === true && c.powReplayStatus().claims.shared === 1, "control: with the table answering again a fail-closed tool is served");
 } finally {
   await sdb.__dropStateSchema();
   await sdb.closeStateDb();

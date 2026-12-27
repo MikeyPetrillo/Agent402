@@ -116,7 +116,7 @@ const SECTIONS = [
   {
     h: "Getting removed",
     p: [
-      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the listed domain and we will remove the origin from the index and stop crawling it; we need no reason. We act on a request to remove an origin, read it more slowly or stop buying from it only with such an email or, when no address at the domain can write to us, a note we name in our reply, served on the origin. Nothing else, an issue on our repository included, changes a listing.`,
+      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the listed domain and we will remove the origin from the index and stop crawling it; we need no reason. We act on a request to remove an origin, read it more slowly or stop buying from it only with such an email or, when no address at the domain can write to us, a note we name in our reply, served on the origin. You can also do it with a one-word file on the origin: see <a href="/sell#manage">Manage your listing</a>. Nothing else changes a listing.`,
       `A robots.txt rule limits later reads but does not remove a listing: the row keeps what we last read.`,
     ],
   },
@@ -132,7 +132,7 @@ const SECTIONS = [
   {
     h: "Corrections",
     p: [
-      `If a row about your service is wrong, tell us and we will fix it.`,
+      `If a row about your service is wrong, tell us and we fix it.`,
     ],
   },
 ];
@@ -172,7 +172,7 @@ export function crawlerPage(baseUrl, { unpaidQuoteBudget = unpaidQuoteBudgetPerH
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:var(--measure);">Our crawler.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Who we are, what we read, and how to be removed. If you found this page from a User-Agent in your logs, that was us.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Who we are, what we read, and how to be removed. If you came from a User-Agent in your logs, that was us.</p>
   </div>
 </header>
 ${sections.map((s) => `

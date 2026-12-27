@@ -30,11 +30,17 @@
 // is to notice a regression, not to audit everything every time.
 //
 //   TARGET_URL=http://127.0.0.1:PORT node scripts/report-quality-audit.mjs \
-//     [--only research-max,dossier] [--out report.json]
+//     [--only research-max,dossier] [--out report.json] [--max-usd 3]
+//
+// SPEND CAP. --max-usd (or REPORT_QUALITY_MAX_USD) bounds one run by the list
+// prices of the reports it asks for (scripts/lib/report-quality-cap.js): a
+// report that would take the run past it is not asked for, and the run fails
+// so it never reads as graded. Without one, every selected report runs.
 import { writeFileSync } from "node:fs";
 import { RESEARCH_TIERS } from "../src/tools/research-deep-kit.js";
 import { REPORT_TIERS } from "../src/report-tiers.js";
 import { installPublicLog, forPublicFile } from "./lib/public-log.js";
+import { planUnderCap, readCap } from "./lib/report-quality-cap.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -78,11 +84,19 @@ const expectationsFor = (slug) => {
   return t ? { cap: t.maxUpstreamUsd, price: Number(String(t.price ?? "0").replace("$", "")) } : {};
 };
 
-const subjects = ONLY.length ? SUBJECTS.filter((s) => ONLY.includes(s.slug)) : SUBJECTS;
-if (!subjects.length) { console.error(`no subjects matched --only ${ONLY.join(",")}`); process.exit(2); }
+const selected = ONLY.length ? SUBJECTS.filter((s) => ONLY.includes(s.slug)) : SUBJECTS;
+if (!selected.length) { console.error(`no subjects matched --only ${ONLY.join(",")}`); process.exit(2); }
+const CAP = readCap(arg("--max-usd") ?? process.env.REPORT_QUALITY_MAX_USD);
+if (CAP instanceof Error) { console.error(CAP.message); process.exit(2); }
+const plan = planUnderCap(selected, expectationsFor, CAP);
+const subjects = plan.run;
 
-console.log(`report quality: ${subjects.length} report(s) against ${TARGET}\n`);
+console.log(`report quality: ${subjects.length} report(s) against ${TARGET}${CAP === null ? "" : ` (spend cap $${CAP.toFixed(2)}, list-price bound of this run $${plan.boundUsd.toFixed(2)})`}\n`);
 const results = [];
+for (const c of plan.capped) {
+  results.push({ slug: c.slug, verdict: "capped", detail: c.why });
+  console.log(`  CAPPED      ${c.slug}: not asked for, ${c.why}`);
+}
 
 for (const s of subjects) {
   const exp = expectationsFor(s.slug);
@@ -144,8 +158,10 @@ for (const s of subjects) {
 }
 
 const thin = results.filter((r) => r.verdict === "thin");
-const broken = results.filter((r) => r.verdict === "unreachable" || r.verdict === "rejected");
-console.log(`\n=== ${results.length} graded · ${results.filter((r) => r.verdict === "ok").length} ok · ${thin.length} thin · ${results.filter((r) => r.verdict === "refused").length} refused · ${broken.length} broken ===`);
+// A capped report was not graded: the run fails, so it never reads as a clean one.
+const broken = results.filter((r) => r.verdict === "unreachable" || r.verdict === "rejected" || r.verdict === "capped");
+const cappedCount = results.filter((r) => r.verdict === "capped").length;
+console.log(`\n=== ${results.length - cappedCount} graded${cappedCount ? ` · ${cappedCount} capped (not asked for)` : ""} · ${results.filter((r) => r.verdict === "ok").length} ok · ${thin.length} thin · ${results.filter((r) => r.verdict === "refused").length} refused · ${broken.length} broken ===`);
 if (OUT) { writeFileSync(OUT, JSON.stringify(forPublicFile({ at: new Date().toISOString(), target: TARGET, results }), null, 2)); console.log(`wrote ${OUT}`); }
 // A THIN report is the thing this exists to catch, so it fails the run. A
 // REFUSED one is the pipeline behaving correctly and does not.

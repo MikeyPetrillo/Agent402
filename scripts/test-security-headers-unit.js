@@ -7,7 +7,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import express from "express";
 import net from "node:net";
-import { securityHeaders, headIsHtml, clientErrorHead, answerClientError, refuseRepeatedHost, hostFieldCount, withFontDataSource } from "../src/security-headers.js";
+import { securityHeaders, headIsHtml, clientErrorHead, clientErrorBody, answerClientError, refuseRepeatedHost, hostFieldCount, withFontDataSource } from "../src/security-headers.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -153,7 +153,19 @@ ok(statusOf("HPE_HEADER_OVERFLOW") === "431 Request Header Fields Too Large", `a
 ok(["HPE_INVALID_METHOD", undefined, "toString", "__proto__", 7].every((c) => statusOf(c) === "400 Bad Request"), "any other parser error, or a code that is no own key, answers 400");
 {
   const head = clientErrorHead("HPE_INVALID_METHOD").toLowerCase();
-  ok(ALWAYS.every((n) => head.includes(`\r\n${n}: `)) && head.includes("\r\ncontent-length: 0\r\n") && head.includes("\r\nconnection: close\r\n") && head.endsWith("\r\n\r\n"), "the parser answer carries the three headers, an empty body and closes");
+  ok(ALWAYS.every((n) => head.includes(`\r\n${n}: `)) && /\r\ncontent-length: [1-9]\d*\r\n/.test(head) && head.includes("\r\ncontent-type: application/json; charset=utf-8\r\n") && head.includes("\r\nconnection: close\r\n\r\n{"), "the parser answer carries the three headers, an empty body and closes");
+}
+// The parser answer has a body in the one error shape: an over-long query
+// used to read a 431 with nothing in it.
+{
+  const parts = (code) => { const raw = clientErrorHead(code); const at = raw.indexOf("\r\n\r\n"); return { head: raw.slice(0, at), body: raw.slice(at + 4) }; };
+  for (const code of ["HPE_HEADER_OVERFLOW", "HPE_CHUNK_EXTENSIONS_OVERFLOW", "ERR_HTTP_REQUEST_TIMEOUT", "HPE_INVALID_METHOD", "__proto__", undefined]) {
+    const { head, body } = parts(code);
+    let json = null; try { json = JSON.parse(body); } catch { /* reported below */ }
+    const declared = Number(/content-length: (\d+)/i.exec(head)?.[1]);
+    ok(json?.ok === false && typeof json.error === "string" && json.errorCode === "invalid_input" && /No payment on this request was read\.$/.test(json.hint || "") && !("charged" in json) && declared === Buffer.byteLength(body) && body === clientErrorBody(code), `the parser answer for ${String(code)} carries a JSON body with a hint, at its declared length (${body.slice(0, 80)})`);
+  }
+  ok(JSON.parse(parts("HPE_HEADER_OVERFLOW").body).error === "request-header-fields-too-large" && /JSON body with POST/.test(JSON.parse(parts("HPE_HEADER_OVERFLOW").body).hint), "a header block past the limit says to send long input in a body");
 }
 // Nothing is written into an answer already under way, or to a socket that
 // can no longer take one; the socket is destroyed in every case.

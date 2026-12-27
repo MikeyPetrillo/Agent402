@@ -89,6 +89,10 @@ ok(read("README.md").includes(`servers/${encodeURIComponent(NAME)}/versions/late
   const ALLOWED = new Map([
     [".github/workflows/deploy.yml", { line: /^\s*EARLIER_NAME=\S+$/, max: 2, why: "the job that marks it moved" }],
     ["README.md", { line: /^\[!\[[^\]]*\]\(https:\/\/[^)]*\/badge\/[^)]*\)\]\(https:\/\/[^)]*\)$/, max: 1, why: "an outside badge keyed on it (Independent records)" }],
+    // The same outside record as the README badge: its page and badge addresses
+    // are keyed on the earlier name by the site that keeps them, and the page of
+    // where the service is listed links it (src/listed-page.js).
+    ["src/listed-places.json", { line: /^\s*\{ "name": "[^"]+", "url": "https:\/\/[^"]+", "kind": "mcp-directory", "badge": "https:\/\/[^"]*\/badge\/[^"]+" \},?$/, max: 1, why: "the same outside record, on the page of where the service is listed" }],
     ["CHANGELOG.md", { line: /./, max: Infinity, why: "release history" }],
     ["CHANGELOG-archive.md", { line: /./, max: Infinity, why: "release history" }],
     ["src/changelog.js", { line: /./, max: Infinity, why: "release history" }],
@@ -109,7 +113,13 @@ ok(read("README.md").includes(`servers/${encodeURIComponent(NAME)}/versions/late
   ok(files.length > 500, `the scan read the tracked tree (${files.length} files)`);
   ok(stray.length === 0, `the earlier registry name is written only on a listed line${stray.length ? `; elsewhere: ${stray.slice(0, 8).join(", ")}` : ""}`);
   for (const [f, rule] of ALLOWED) ok((counts.get(f) || 0) <= rule.max, `${f}: at most ${rule.max} line(s) hold it, ${rule.why} (${counts.get(f) || 0})`);
-  ok((counts.get(".github/workflows/deploy.yml") || 0) === 2 && (counts.get("README.md") || 0) === 1, "control: the scan finds the listed lines it expects (the job's two, the badge's one)");
+  ok((counts.get(".github/workflows/deploy.yml") || 0) === 2 && (counts.get("README.md") || 0) === 1 && (counts.get("src/listed-places.json") || 0) === 1, "control: the scan finds the listed lines it expects (the job's two, the badge's one, the listed page's one)");
+  {
+    // The listed page's rule is that one record's line alone: the earlier name in
+    // another entry's address, or in an entry with no badge, is still a stray.
+    const rule = ALLOWED.get("src/listed-places.json").line;
+    ok(!rule.test(`    { "name": "Other", "url": "https://other.example/s/${EARLIER}", "kind": "directory" },`) && !rule.test(`    { "name": "Registry", "url": "https://registry.example/v0/servers/${EARLIER}", "kind": "registry" },`), "control: the listed page's rule takes no other kind of entry holding the earlier name");
+  }
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

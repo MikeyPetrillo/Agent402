@@ -1,6 +1,6 @@
 # Payments and x402
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Agent402's payments toolkit is **non-custodial**: it helps an agent move its
 *own* USDC with its *own* key. These tools never hold, receive, sign, or send
@@ -43,7 +43,7 @@ Nothing here holds a balance on your behalf.
 
 ## Notes
 
-- Tools are **wallet-only** (no proof-of-work tier) everywhere. They are payable
+- Tools are **paid-only** (no proof-of-work tier) everywhere. They are payable
   on the hosted MCP connector in the call (over x402 or MPP), on the paid HTTP routes, and through
   `agent402-mcp`. See [[MCP Connector]].
 - USDC addresses are the native deployments per chain. The EIP-712 domain is
@@ -79,7 +79,7 @@ proof-of-work. Open source and self-hosted: no platform lock-in, no card process
 required, no merchant-of-record, no signup.
 
 - **Product page · pricing · live install:** [agent402.tools/tollbooth](https://agent402.tools/tollbooth)
-- **Run it yourself (MIT, npm):** `npm i agent402-tollbooth` · [`tollbooth/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth) · [tollbooth/README.md](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/README.md)
+- **Run it yourself (MIT, npm):** `npm i agent402-tollbooth` · [`tollbooth/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth) · [tollbooth/README.md](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/README.md) · [every setting](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/REFERENCE.md)
 
 Runs as Express middleware, a Next.js / Vercel Edge middleware, a Cloudflare
 Worker, a reverse proxy, or a WordPress plugin (beta). Drop-in templates in

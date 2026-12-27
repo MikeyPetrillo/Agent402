@@ -37,12 +37,23 @@ Loaded when a connector or front-door file is read.
   is paid in the call over MPP as a task, and public copy says so). Every text the connector writes
   about paying in the call reads `payWires` (`connectorWires()`, src/connector-pay.js, never in
   FREE_MODE), the account the pages read (`scripts/test-connector-pay-copy.js`).
-  A tools/call whose `_meta` holds a plausible payment (`metaCarriesPayment`: an MPP credential that
-  decodes within the HTTP header limit, checked before it is serialized or decoded, or an x402 payment on an
-  offered network) is counted on its own per-IP transport bucket
-  (`AGENT402_MCP_PAID_REQ_PER_MIN`/`_HOUR`, default 5x the normal one); unless the call then reaches a
-  paywall replay (`reachesPaidReplay`), the handler also holds it to the normal bucket, so a credential
-  on a discovery tool buys nothing. Every connector limiter (the transport buckets and the free-tier
+  **A paying call meets no request count** (`scripts/test-mcp-paying-calls.js`), as a paid call to an HTTP route
+  meets none. A tools/call that goes to a paywall with a way to pay (`payingCallOf`: a plausible payment in
+  `_meta` that a paywall replay reads, `metaCarriesPayment` and `reachesPaidReplay`, or a paid tool under a
+  connector grant) is left off the transport bucket and counted by its outcome: nothing when the route's gates took
+  the payment (`noteLoopbackAccepted` at the server's dispatch point, read by `loopbackCallAccepted`; an answer
+  under 400 counts as taken too), one hit on the refused-payment bucket (`mcp-refused-payment`,
+  `AGENT402_MCP_PAID_REQ_PER_MIN`/`_HOUR`, default 5x the normal one) when they did not and the answer is a 4xx
+  (`paymentRefused`: the paywall's 401 or 402, a used authorization, a refused-credential or coverage 429, a cap
+  the user set, an input refused before the payment was read) or no paywall was asked. Past that bucket such a
+  call is 429 before a server is built. A call the gates accepted, whatever its handler answered, a 5xx, an
+  undecided or failed settlement and a replay that never answered are not counted. A request with a paying call
+  does not wait behind `AGENT402_MCP_MAX_CONCURRENT` (unpaid requests only): it has a ceiling of its own
+  (`AGENT402_MCP_PAYING_MAX_CONCURRENT`, default 8x), and a caller's calls whose payment no gate has taken yet,
+  in flight at once, are held to the room left in its refused-payment bucket (503, `Retry-After: 5`, not counted);
+  a call leaves that number when its payment is taken (`openLoopbackCall(onAccepted)`). A payment-shaped call that reaches no paywall (a discovery tool, an
+  unknown tool, a credential that does not decode) is an unpaid request. The replay carries the caller's address,
+  so the HTTP gates bound refused payments there as on the route itself. Every connector limiter (the transport buckets and the free-tier
   tool budget) counts a request signed in through the connector sign-in on its account (the credits key
   its grant pays from) and every other request on its address, an IPv6 caller as its /64
   (`connectorLimitKey`): an account's bucket has one address's figures, so the people of an app behind a
@@ -120,12 +131,14 @@ Loaded when a connector or front-door file is read.
   capped per browser (the sign-in cookie it presents names its owner), per address and per wider network (an
   IPv6 /48): a requester over a cap lets go of its own oldest there, or its new request is refused (429),
   never another requester's. Per app, each requester network (a /64) holds at most its share (the smaller
-  of the per-address and per-app caps; its own oldest gives way) and a full app lets go of the oldest
-  request of the network holding the most there, so a newcomer is never refused for rows others hold; a
-  full map refuses no one and lets go of the oldest request of the network or app holding the most. Code
+  of the per-address and per-app caps), counted the same way. A full app and a full map make room in one
+  order: an expired request, then the requester's own oldest, then the oldest request nobody has acted on
+  (no code mailed, no one signed in) of the holder with the most; a sign-in with a mailed code still good
+  or a person signed in is never let go for another requester. A full app with only such sign-ins admits
+  the newcomer past its cap; a full map with only such sign-ins refuses it (429). Code
   mail (`sendCode`) meters the requester: a per (mailbox, network) share; the mailbox's day ceiling holds
   first sends too, past it a network's first send of the day comes from a fixed per-mailbox allowance the
-  size of the ceiling; one network takes at most `GLOBAL_SHARE` (5%) of the service-wide hourly budget, and
+  size of the ceiling, taken once per wider network (`wideNetworkKey`); a browser holding a live balance-page session for that mailbox (`a402_acct`, also set for `/oauth` while the connector sign-in is on) passes the full ceiling on its own share and a per-mailbox owner count (`send-mailbox-owner-day`; `ownerEmail` in `requestSignIn` on the balance page); one network takes at most `GLOBAL_SHARE` (5%) of the service-wide hourly budget (a /64 and the /48 it sits in each hold one share), and
   once that is spent a network with no send today still gets one code; shared counters are read first and
   counted only for mail that goes out. The balance page's sign-in email (a code and a link) is limited per (mailbox, network)
   with a mailbox ceiling across askers and a fixed first-ask allowance past it, and its service-wide send

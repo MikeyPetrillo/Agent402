@@ -177,6 +177,7 @@ try {
   ok(c2.status === 200 && !c2.json?.result?.isError && d2.status === 200, "control: the bought balance pays the same two calls");
   const sold = await waitUntil(() => ledgerRows(bt.keyId).length >= 2, { stepMs: 100, deadlineMs: 10000 });
   ok(sold && ledgerRows(bt.keyId).some((r) => r.slug === "sql-guard" && r.rail === "credits"), `control: the bought balance's call is a sales-ledger row (${JSON.stringify(ledgerRows(bt.keyId))})`);
+
   await waitUntil(() => posthogSettled().length > phMid, { stepMs: 50, deadlineMs: 5000 });
   const statsEnd = leaves(await (await fetch(`${B}/api/stats`)).json());
   const dailyEnd = await dailyPaid();
@@ -203,6 +204,29 @@ try {
   const paidTraffic = (a, b) => moved(a, b).filter((k) => /paid|buyer/i.test(k));
   ok(paidTraffic(traffic0, trafficMid).length === 0, `the traffic store reads no paid receipt for the starter call (moved: ${paidTraffic(traffic0, trafficMid).join(", ") || "none"})`);
   ok(paidTraffic(trafficMid, trafficEnd).length > 0, `control: it reads the bought call as paid (moved: ${paidTraffic(trafficMid, trafficEnd).join(", ")})`);
+
+  // ---- a key pays a tool under either method, and a failed call takes nothing ----
+  {
+    const key = await keyFor("buyer-boot@example.com", bt.keyId);
+    const H = { authorization: `Bearer ${key}`, "user-agent": "starter-boot-test/1" };
+    const left = async () => (await (await fetch(`${B}/api/credits/balance`, { headers: H })).json()).balanceUsd;
+    const before = await left();
+    const g = await fetch(`${B}/api/sql-guard?sql=SELECT%201`, { headers: H });
+    ok(g.status === 200 && Number(g.headers.get("x-credits-balance")) < before, `a GET of a POST tool is paid from the key (${g.status}, ${g.headers.get("x-credits-balance")})`);
+    const p = await fetch(`${B}/api/qr`, { method: "POST", headers: { ...H, "content-type": "application/json" }, body: JSON.stringify({ text: "hi" }) });
+    ok(p.status === 200, `a POST of a GET tool is paid from the key (${p.status})`);
+    const held = await left();
+    const bad = await fetch(`${B}/api/sql-guard`, { headers: H }), body = await bad.json();
+    ok(bad.status === 400 && body.charged === false && Number(bad.headers.get("x-credits-balance")) === held && (await left()) === held, `a refused call says charged: false and names the untouched balance (${bad.headers.get("x-credits-balance")} of ${held})`);
+    const head = await fetch(`${B}/api/sql-guard`, { method: "HEAD", headers: H });
+    ok(head.status === 402 && (await left()) === held, `control: a HEAD, which carries no answer, is left to the paywall and takes nothing (${head.status})`);
+    const mail = mails.find((m) => /credits key/.test(m.subject || ""));
+    const cmd = (/^curl .*$/m.exec(mail?.text || "") || [""])[0];
+    ok(/^curl -X POST /.test(cmd) && !/\?/.test(cmd) && /-d '\{"domain":"example\.com"\}'$/.test(cmd), "the emailed command uses the tool's own method and holds nothing a shell expands");
+    const found = async (q) => (await (await fetch(`${B}/api/find?q=${encodeURIComponent(q)}`)).json()).results || [];
+    const paid = (await found("check a sql query is read only")).find((r) => r.slug === "sql-guard"), kept = (await found("memory write")).find((r) => r.slug === "memory-write");
+    ok(paid?.creditsPay === true && kept?.creditsPay === false, `a search result says whether a credits key pays for the tool (${paid?.creditsPay}, ${kept?.creditsPay})`);
+  }
 } catch (e) {
   fail++;
   console.error(`NOT OK - booted half threw: ${e?.stack || e}\n${srv.log().slice(-3000)}`);

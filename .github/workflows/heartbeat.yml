@@ -836,7 +836,9 @@ jobs:
       # Consumed marks the shared store missed (src/replay-guard.js): status
       # reads pending until the next retry pass lands the mark, so this pages
       # on alert=sustained (pending held ten minutes without a break). ok
-      # closes; pending inside the grace period does neither.
+      # closes; pending inside the grace period does neither. The word also
+      # reads local, and alert=sustained after ten minutes of it, while
+      # payment claims keep falling back to one process's own claim.
       - name: Replay store check (alarm on consumed marks pending past the grace period)
         if: always()
         continue-on-error: true

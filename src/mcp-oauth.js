@@ -35,8 +35,10 @@
 // lets go of the oldest app that never signed anyone in), the pending
 // sign-ins (capped per browser, per client address, per wider network and
 // per app: a requester over a cap lets go of its own oldest, or its new one
-// is refused, never another requester's; a full map lets go of the oldest of
-// the network or app holding the most and refuses no one), and the grants
+// is refused, never another requester's; a full app or a full map lets go of
+// an expired request, then the requester's own, then the oldest request
+// nobody has acted on from the holder with the most, and never a sign-in
+// with a mailed code still good or a person signed in), and the grants
 // with their codes and tokens (made only by a person signed in by email).
 // An app that never completed a sign-in is let go after a short idle.
 // Tokens carry a tag keyed by this server, so a made-up token is refused
@@ -47,6 +49,7 @@
 // and per emailed code, so parallel guesses meet both bounds together and no
 // one else's guesses refuse an email's owner. Thresholds come from the private table;
 // a refusal never says which check refused.
+import { slowDownText } from "./wait-words.js";
 import { mailboxKey } from "./mailbox-key.js";
 import { PLAIN_TOOL_NAMES_VALUE } from "./mcp-flagship.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -64,7 +67,7 @@ import { cryptoWithheldForRequest } from "./credits-crypto-region.js";
 import { starterOffered, STARTER_READY_TEXT, STARTER_CENTS, STARTER_USD, STARTER_NO_CASH_SENTENCE, starterMailboxKey } from "./credits-starter.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf } from "./rate-limit.js";
 import { sellablePacks } from "./credits.js";
-import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
+import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE, mailOffText } from "./credits-account.js";
 import { consentPage, consentErrorPage, OAUTH_CONSENT_PATH } from "./mcp-oauth-page.js";
 import { START_APPS_PATH } from "./next-step-copy.js";
 import { CLAUDE_DIRECTORY_PATH, CLAUDE_DIRECTORY_DOCS_PATH } from "./claude-directory.js";
@@ -256,7 +259,7 @@ export function buildConnectedEmail({ appName, capUsd, manageUrl, starter = fals
  * @param {object} [d.starter]      createStarterGrants() (src/credits-starter.js); none = no starter balance is given
  * @param {Buffer|string} d.secret
  */
-export function createMcpOAuth({ credits, account = null, store, clientStore = null, requestStore = null, starter = null, secret, baseUrl, sendEmail, limits = shared, now = () => Date.now(), log = console.log, record = noteSignInEvent }) {
+export function createMcpOAuth({ credits, account = null, store, clientStore = null, requestStore = null, starter = null, secret, baseUrl, sendEmail, mailOn = () => true, limits = shared, now = () => Date.now(), log = console.log, record = noteSignInEvent }) {
   const local = createMemoryLimits({ keyCap: 20_000 });
   // Its own key, derived from the one handed in, so no other surface's token verifies here.
   const own = secret ? createHmac("sha256", secret).update("mcp-oauth").digest() : null;
@@ -604,7 +607,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
 
   // ---- the consent request -------------------------------------------------------
   const csrfOf = (rid, cookie) => mac("csrf", `${rid}|${digest(cookie)}`);
-  async function sendCode(rid, email, ip, appName) {
+  async function sendCode(rid, email, ip, appName, { owner = false } = {}) {
     // Every address gets a code, as every address gets a sign-in link on the
     // balance page: a purchase is made signed in, so a first purchase starts
     // here the same way. The answer is the same for every address. Resolves
@@ -621,9 +624,18 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     //   - the mailbox's day ceiling across requesters, first sends included;
     //     past it a network's first send of the day comes from a fixed
     //     per-mailbox allowance (the same size as the ceiling), so the mail a
-    //     mailbox gets is bounded however many networks ask;
+    //     mailbox gets is bounded however many networks ask. That first send
+    //     is taken once per wider network (wideNetworkKey), so rotating
+    //     addresses inside one cannot spend the allowance an owner's own
+    //     network needs. A browser signed in to the mailbox on the balance
+    //     page (`owner`) has shown it is the owner's: past the ceiling it is
+    //     held to its own share above and to one more ceiling's worth for the
+    //     mailbox across every network a signed-in browser asks from, so
+    //     strangers' asks cannot fill the ceiling against it;
     //   - the service-wide hourly budget: one network takes at most
-    //     GLOBAL_SHARE of it, and once it is spent a network with no send
+    //     GLOBAL_SHARE of it, and so does the /48 an IPv6 /64 sits in, so
+    //     rotating /64s inside one /48 takes one share in all. Once it is
+    //     spent a network with no send
     //     today still gets one code, so draining it stops no one else. That
     //     first send is counted per wider network too (an IPv6 /48, an IPv4
     //     /24: wideNetworkKey), so rotating addresses inside one allocation
@@ -637,15 +649,21 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const charged = [];
     const charge = async (name, key, windowMs) => { const v = await add(name, key, 1, windowMs); charged.push([name, key, windowMs]); return v; };
     const refuse = async () => { await Promise.all(charged.map(([n, k, w]) => add(n, k, -1, w))).catch(() => {}); return "limited"; };
+    const wideNet = wideNetworkKey(String(ip || "?"));
     const mineToday = await charge("send-email-day", mine, DAY_MS);
     if (mineToday > perDay) return refuse();
+    const wideMineToday = await charge("send-email-wide-day", `${mailbox}|${wideNet}`, DAY_MS);
     if (await charge("send-mailbox-day", mailbox, DAY_MS) > perDay) {
-      // Past the mailbox's ceiling: a network's first send of the day, from the fixed allowance.
-      if (mineToday > 1 || await charge("send-mailbox-cold-day", mailbox, DAY_MS) > perDay) return refuse();
+      // Past the mailbox's ceiling: a wider network's first send of the day, from the fixed allowance.
+      if (owner) { if (await charge("send-mailbox-owner-day", mailbox, DAY_MS) > perDay) return refuse(); }
+      else if (mineToday > 1 || wideMineToday > 1 || await charge("send-mailbox-cold-day", mailbox, DAY_MS) > perDay) return refuse();
     }
     const globalMax = cfg.sendsGlobalPerHour();
-    if (await charge("send-net-hour", net, HOUR_MS) > Math.max(1, Math.ceil(globalMax * GLOBAL_SHARE))) return refuse();
-    const wideNet = wideNetworkKey(String(ip || "?"));
+    const shareMax = Math.max(1, Math.ceil(globalMax * GLOBAL_SHARE));
+    if (await charge("send-net-hour", net, HOUR_MS) > shareMax) return refuse();
+    // The same share for the /48 an IPv6 /64 sits in (an IPv4 address stands alone).
+    const site = wideNetKey(ip);
+    if (site !== net && await charge("send-site-hour", site, HOUR_MS) > shareMax) return refuse();
     const netToday = await charge("send-net-day", net, DAY_MS);
     const wideToday = await charge("send-wide-day", wideNet, DAY_MS);
     if (await charge("send-global", "all", HOUR_MS) > globalMax && (netToday > 1 || wideToday > 1)) return refuse();
@@ -712,7 +730,12 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const unauthorized = (res, path, invalid, slowed = false) => {
       noStore(res).set("WWW-Authenticate", challenge(path, invalid)).set("Access-Control-Allow-Origin", "*").set("Access-Control-Expose-Headers", slowed ? "WWW-Authenticate, Retry-After" : "WWW-Authenticate");
       if (slowed) res.set("Retry-After", "60");
-      return res.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: invalid ? "The access token is expired or revoked. Sign in again." : "Sign in to pay for tool calls from your Agent402 credits." }, id: null });
+      // A caller that is no MCP client (a script, a person following a link
+      // from a doc) reads where a person signs in and buys credits: the page,
+      // in a Link header and in the error's data. The code, the message and
+      // the challenge an MCP client reads are unchanged.
+      res.set("Link", `<${baseUrl}/credits>; rel="help"`);
+      return res.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: invalid ? "The access token is expired or revoked. Sign in again." : "Sign in to pay for tool calls from your Agent402 credits.", data: { hint: `This address is a connector for an app, not a page: add it to your AI app as a connector and sign in there. To buy credits or read your balance in a browser, open ${baseUrl}/credits.`, credits: `${baseUrl}/credits`, setup: `${baseUrl}/start#apps`, charged: false } }, id: null });
     };
     // The consent answers: never framed, forms only to this site, the card
     // checkout and the app's own return address.
@@ -847,39 +870,47 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
           const own = oldestFirst((r) => ownerOf(r) === owner);
           while (own.length >= cfg.pendingPerAddress()) delete b.reqs[own.shift()[0]];
           // The shared caps on the requester's own network (the address, its
-          // wider network): a requester over one lets go of its own oldest
-          // there, or its new request is refused; another requester's is
-          // never let go.
-          for (const [pick, cap] of [[(r) => r.net === net, cfg.pendingPerAddress()], [(r) => r.wide === wide, cfg.pendingPerNetwork()]]) {
+          // wider network, and the address's share of this app's sign-ins): a
+          // requester over one lets go of its own oldest there, or its new
+          // request is refused; another requester's is never let go.
+          const inApp = (r) => r.clientId === clientId;
+          const appShare = Math.max(1, Math.min(cfg.pendingPerAddress(), cfg.pendingPerClient()));
+          for (const [pick, cap] of [[(r) => r.net === net, cfg.pendingPerAddress()], [(r) => r.wide === wide, cfg.pendingPerNetwork()], [(r) => inApp(r) && r.net === net, appShare]]) {
             const group = oldestFirst(pick);
             const mine = mineIn(group);
             let n = group.length;
             while (n >= cap && mine.length) { delete b.reqs[mine.shift()[0]]; n--; }
             if (n >= cap) { refused = true; return SKIP_UPDATE; }
           }
-          // The app: each requester network holds at most its own share of the
-          // app's sign-ins (its oldest gives way), and when the app is full the
-          // network holding the most gives up its oldest, so a newcomer is
-          // never refused because of rows others hold.
-          const inApp = (r) => r.clientId === clientId;
-          const appShare = Math.max(1, Math.min(cfg.pendingPerAddress(), cfg.pendingPerClient()));
-          const ownInApp = oldestFirst((r) => inApp(r) && r.net === net);
-          while (ownInApp.length >= appShare) delete b.reqs[ownInApp.shift()[0]];
-          for (let rows = oldestFirst(inApp); rows.length >= cfg.pendingPerClient(); rows = oldestFirst(inApp)) {
-            const byNet = new Map();
-            for (const row of rows) { const k = String(row[1].net); if (!byNet.has(k)) byNet.set(k, []); byNet.get(k).push(row); }
+          // Making room in a full app or a full map, one order for both: a
+          // request that has expired; then this requester's own oldest; then
+          // the oldest request nobody has acted on (no code mailed, no one
+          // signed in) of the holder with the most such requests. A sign-in
+          // someone is in the middle of (a mailed code still good, or a
+          // person signed in and choosing) is never let go for another
+          // requester.
+          const underway = (r) => Boolean(r.email) || r.otp?.exp > t;
+          const makeRoom = (pick, holderOf) => {
+            const rows = oldestFirst(pick);
+            const gone = rows.find(([, r]) => !(r?.exp > t)) || rows.find(([, r]) => ownerOf(r) === owner);
+            if (gone) { delete b.reqs[gone[0]]; return true; }
+            const byHolder = new Map();
+            for (const row of rows) { if (underway(row[1])) continue; const k = String(holderOf(row[1])); if (!byHolder.has(k)) byHolder.set(k, []); byHolder.get(k).push(row); }
             let largest = null;
-            for (const list of byNet.values()) if (!largest || list.length > largest.length || (list.length === largest.length && (Number(list[0][1].at) || 0) < (Number(largest[0][1].at) || 0))) largest = list;
+            for (const list of byHolder.values()) if (!largest || list.length > largest.length || (list.length === largest.length && (Number(list[0][1].at) || 0) < (Number(largest[0][1].at) || 0))) largest = list;
+            if (!largest) return false;
             delete b.reqs[largest[0][0]];
-          }
-          // A full map makes room only from requests that have expired or
-          // that this requester holds; another requester's live sign-in is
-          // never let go, and with neither to give up the new one is refused.
-          if (Object.keys(b.reqs).length >= cfg.pendingMax()) {
-            for (const [k, r] of Object.entries(b.reqs)) if (!(r?.exp > t)) delete b.reqs[k];
-            const mineAll = oldestFirst((r) => ownerOf(r) === owner);
-            while (Object.keys(b.reqs).length >= cfg.pendingMax() && mineAll.length) delete b.reqs[mineAll.shift()[0]];
-            if (Object.keys(b.reqs).length >= cfg.pendingMax()) { refused = true; return SKIP_UPDATE; }
+            return true;
+          };
+          // The app: a full app makes room in that order, so a newcomer is
+          // not refused because of rows others hold. When every request in it
+          // is underway the newcomer is admitted past the app's cap; the
+          // map's own cap below still bounds what is stored.
+          while (oldestFirst(inApp).length >= cfg.pendingPerClient() && makeRoom(inApp, (r) => r.net));
+          // A full map makes room the same way; with only sign-ins that are
+          // underway left, the new one is refused.
+          while (Object.keys(b.reqs).length >= cfg.pendingMax()) {
+            if (!makeRoom(() => true, (r) => r.wide)) { refused = true; return SKIP_UPDATE; }
           }
           b.reqs[rid] = { clientId, clientName: client.name, redirectUri, challenge: q.code_challenge, state, resource, net, wide, owner, cookie: digest(cookie), at: t, exp: t + cfg.requestTtlMs() };
           return true;
@@ -980,7 +1011,11 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       if (action === "email") {
         const email = normEmail(req.body?.email);
         if (!validEmail(email)) return render(res, rid, p, { error: "Enter the email address that holds your credits.", status: 400 });
-        const sent = await sendCode(rid, email, ip, p.client.name).catch((e) => { log(`[mcp-oauth] code send failed: ${String(e?.message || e).slice(0, 120)}`); return false; });
+        if (!mailOn()) return render(res, rid, p, { error: mailOffText(), status: 503 });
+        // A live balance-page session in this browser for the same mailbox.
+        const held = account ? await Promise.resolve(account.sessionEmail(readCookie(req, ACCOUNT_COOKIE))).catch(() => null) : null;
+        const owner = typeof held === "string" && !!held && mailboxKey(normEmail(held)) === mailboxKey(email);
+        const sent = await sendCode(rid, email, ip, p.client.name, { owner }).catch((e) => { log(`[mcp-oauth] code send failed: ${String(e?.message || e).slice(0, 120)}`); return false; });
         note("connector-code", { outcome: sent === "limited" ? "limited" : sent && sent !== "gone" ? "ok" : "fail", ip, subject: `email:${email}` });
         const again = await pending(req, rid);
         if (!again) return expired(res);
@@ -1030,7 +1065,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         // through the same checkout the balance page starts: the purchase
         // checks, card authentication and limits in credits.createCheckout.
         if (!r.email) return render(res, rid, p, { error: "Sign in with your email first.", status: 400 });
-        if (await over("buy", netKey(ip), cfg.sendsPerIp())) return render(res, rid, p, { error: "Too many requests. Try again later.", status: 429, retryAfter: cfg.windowMs() / 1000 });
+        if (await over("buy", netKey(ip), cfg.sendsPerIp())) return render(res, rid, p, { error: slowDownText(cfg.windowMs() / 1000), status: 429, retryAfter: cfg.windowMs() / 1000 });
         try {
           const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}` }, country: saleLocationOf(req).buyerCountry, door: "connector", noCrypto: resourceGroupOf(r.resource) === "directory" || cryptoWithheldForRequest(req) });
           return noStore(res).redirect(303, co.url);

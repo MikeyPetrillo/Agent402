@@ -41,7 +41,7 @@ const BODY_TARGET_PAGES = ["/", "/tools", "/tools/image-thumbnail", "/tools/cate
   "/playground", "/integrations", "/integrations/openai", "/marketplace", "/marketplace/tools", "/base", "/mpp-marketplace",
   "/leaderboard", "/revenue", "/docs", "/docs/Paying-with-MPP", "/guides/x402-vs-mpp", "/blog/decide-plans-for-agents",
   "/learn/mpp", "/what-is-x402", "/pricing", "/reports", "/reports/sample/dossier", "/monitors",
-  "/sell", "/tollbooth", "/company", "/status", "/start", "/quickstart", "/privacy", "/terms",
+  "/sell", "/sell/status-words", "/marketplace/seller", "/tollbooth", "/company", "/listed", "/status", "/start", "/quickstart", "/privacy", "/terms",
   "/accessibility", "/weather", "/ai-chat", "/images-and-video", "/faq", "/free-tools", "/free-tools/aqi-calculator", "/free-tools/x402-payment-tester", "/x402-stats"];
 if (/<loc>[^<]*\/decide<\/loc>/.test(await (await fetch(`${BASE}/sitemap.xml`)).text().catch(() => ""))) BODY_TARGET_PAGES.push("/decide");
 
@@ -189,7 +189,7 @@ try {
           if (!res || res.status() !== 200) { ok(false, `${path}: answers 200 for the body target check (${res && res.status()})`); continue; }
           const small = await page.evaluate(() => {
             const inter = [...document.querySelectorAll("a[href], button, input, select, textarea, summary, [role=button]")].filter((e) => e.offsetParent !== null);
-            const bad = inter.filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 24 || r.height < 24) && !(e.tagName === "A" && e.closest("p, li, td, dd")); });
+            const bad = inter.filter((e) => { const r = e.getBoundingClientRect(); /* a 24px box can measure 23.99 at a fractional offset */ return r.width > 0 && (r.width < 23.95 || r.height < 23.95) && !(e.tagName === "A" && e.closest("p, li, td, dd")); });
             return { n: inter.length, bad: bad.map((e) => { const r = e.getBoundingClientRect(); return `${e.tagName.toLowerCase()} "${(e.textContent || e.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 20)}" ${Math.round(r.width)}x${Math.round(r.height)}`; }) };
           });
           ok(small.n > 0 && small.bad.length === 0, `${path} at ${width}px: ${small.n} targets outside running text are at least 24x24${small.bad.length ? ` (${small.bad.length} are not: ${list(small.bad, 8)})` : ""}`);
@@ -474,6 +474,22 @@ try {
     await page.waitForTimeout(80);
     const c1 = await read();
     ok(c0 && (c0.r || c0.l) && /gradient/.test(c0.mask || "") && c1 && c1.l && !c1.r, `tab bar @375: a bar that hides items fades at the hidden edge, and the fade moves when it scrolls to the end (${JSON.stringify([c0, c1])})`);
+    await ctx.close();
+  }
+
+  // Above a phone the section tabs wrap: on the last Tools tabs no tab is out
+  // of view and the bar does not scroll sideways.
+  for (const width of [1440, 1280, 1024, 768]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 800 } });
+    const page = await ctx.newPage();
+    const off = [];
+    for (const path of ["/tools", "/speech", "/playground"]) {
+      await page.goto(`${BASE}${path}`, { waitUntil: "load" });
+      await page.waitForTimeout(80);
+      const r = await page.evaluate(() => { const el = document.querySelector(".ml-tabs-in"); if (!el) return { none: true }; const vw = document.documentElement.clientWidth; return { over: el.scrollWidth - el.clientWidth, at: el.scrollLeft, out: [...el.querySelectorAll("a")].filter((a) => { const b = a.getBoundingClientRect(); return b.left < 0 || b.right > vw + 1 || b.width === 0; }).map((a) => a.textContent.trim()) }; });
+      if (r.none || r.over > 1 || r.at > 0 || r.out.length) off.push(`${path} ${JSON.stringify(r)}`);
+    }
+    ok(off.length === 0, `section tabs @${width}: every tab is in view and the bar does not scroll sideways${off.length ? ` (${list(off)})` : ""}`);
     await ctx.close();
   }
 

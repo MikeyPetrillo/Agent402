@@ -125,7 +125,7 @@ try {
   ok(names.length === 4 + built.slugs.length && new Set(names).size === names.length && names.every((n) => /^[a-z0-9_]{1,64}$/.test(n)), "one function per listed flagship, every name unique and in GAME's name form");
   for (const s of built.specs) ok(s.description.length > 30 && Array.isArray(s.args) && s.args.every((a) => a.name && a.description), `${s.name}: description and described args`);
   const weather = built.specs.find((s) => s.name === "agent402_weather_current");
-  ok(weather && weather.args.length > 0 && /Wallet-only|Free tier/.test(weather.description), "a flagship function carries its input fields as args and says how it is paid");
+  ok(weather && weather.args.length > 0 && /Paid, |Free tier/.test(weather.description), "a flagship function carries its input fields as args and says how it is paid");
   const none = await agent402FunctionSpecs({ baseUrl: BASE, slugs: [] });
   ok(none.specs.length === 4 && none.slugs.length === 0, "slugs: [] gives the four catalog functions alone");
   const byName = Object.fromEntries(built.specs.map((s) => [s.name, s]));
@@ -187,7 +187,7 @@ try {
   const before = seen.requests;
   const noWallet = (await agent402FunctionSpecs({ baseUrl: STUB, slugs: [] })).specs.find((s) => s.name === "agent402_call");
   const nw = await noWallet.executable({ slug: "dear", params: "{}" });
-  ok(nw.status === "failed" && /wallet-only/.test(nw.feedback) && /nothing was signed or charged/.test(nw.feedback), "a wallet-only tool with no way to pay fails and says nothing was charged");
+  ok(nw.status === "failed" && /is paid and this worker has no way to pay/.test(nw.feedback) && !/wallet-only/.test(nw.feedback) && /nothing was signed or charged/.test(nw.feedback), "a wallet-only tool with no way to pay fails and says nothing was charged");
   const { generatePrivateKey } = await import("viem/accounts");
   const capped = (await agent402FunctionSpecs({ baseUrl: STUB, slugs: [], walletKey: generatePrivateKey() })).specs.find((s) => s.name === "agent402_call");
   const cr = await capped.executable({ slug: "dear", params: "{}" });

@@ -211,7 +211,8 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   (`withSectionCrumb`, applied to the visible trail and the BreadcrumbList alike), and a page that
   renders no trail gets one from the shell. A section with more than one page (Tools, Reports,
   Marketplace, Sell) shows its own pages as tabs under the header (`sectionTabs`, `.ml-tabs`:
-  44px, the current tab underlined in the accent, a sideways strip on a phone); a tab never
+  44px, the current tab underlined in the accent, a sideways strip on a phone, wrapped to a
+  second row above a phone so no tab is out of view); a tab never
   leaves its section. Docs has its sidebar instead (`scripts/test-seo-structure.js`,
   `scripts/test-nav-chains.js`).
 - **Sections own URLs.** `sectionFor(path)` maps a path to Tools, Reports, Marketplace, Sell,

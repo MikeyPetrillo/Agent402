@@ -146,7 +146,8 @@ await refusesBeforeQuery("dkim-lookup", () => tool(NETWORK_TOOLS, "dkim-lookup")
   ok(fits(most).length === most && fits(most + 1).length === most + 1 && fits(most + 1).split(".").every((l) => l.length >= 1 && l.length <= 63), "(control) the long selectors are made of labels a DNS name allows");
   for (const [label, selector] of [["a label of 63 characters", "a".repeat(63)], ["the longest name that fits", fits(most)], ["an underscore and a hyphen", "_s-1"]]) {
     const r = await answerOf(selector);
-    ok(r.status === 200 && r.asked.length === 1 && r.asked[0] === `${selector}._domainkey.example.com`, `dkim-lookup looks up ${label} (${r.status}, asked ${r.asked.length})`);
+    // Two queries of the one name: the record, and whether the name is an alias (dns-resolve.js).
+    ok(r.status === 200 && r.asked.length === 2 && r.asked.every((q) => q === `${selector}._domainkey.example.com`), `dkim-lookup looks up ${label} (${r.status}, asked ${r.asked.length})`);
   }
 }
 

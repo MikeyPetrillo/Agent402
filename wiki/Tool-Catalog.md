@@ -1,6 +1,6 @@
 # Tool Catalog
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 **500+ endpoints, 80+ of them multi-tool [[Skill Packs|Skill-Packs]].** Most tools are deterministic code with full input/output schemas; the model-backed ones (the `/v1` model gateway and judgment routes, the report products, and the media, speech, embedding and `answer` tools) carry `modelBacked: true` in `/api/pricing` and are priced as such. Discover them machine-readably (don't hardcode this page):
 
@@ -12,7 +12,7 @@
 
 ## The headline tools
 
-These exist because an agent mid-task cannot give itself a browser, a paid search index, or a disk. Most are wallet-only; the API-kit and image-transform rows are pure-CPU and also payable with proof-of-work:
+These exist because an agent mid-task cannot give itself a browser, a paid search index, or a disk. Most are paid-only; the API-kit and image-transform rows are pure-CPU and also payable with proof-of-work:
 
 | Tool | Price | What it does |
 |---|---|---|
@@ -95,9 +95,9 @@ When the job is a whole report rather than a call, the `/v1` report routes sell 
 
 `unit-convert` accepts the other spelling of a unit (plural or singular, British spellings, spaces or underscores, the `statute-` prefix); an unknown unit is still a 400.
 
-`judge` and `decisions` ($0.001 each, listed when the judgment upstream is configured) are model-backed, wallet-only typed judgments: a choice from your named options, a position on levels you describe, or a yes/no as a probability. The image, locate and long-document preview routes are on [[LLM Gateway|LLM-Gateway]].
+`judge` and `decisions` ($0.001 each, listed when the judgment upstream is configured) are model-backed, paid-only typed judgments: a choice from your named options, a position on levels you describe, or a yes/no as a probability. The image, locate and long-document preview routes are on [[LLM Gateway|LLM-Gateway]].
 
-`loop-gate` ($0.001, wallet-only) is the same judgment shaped for an agent's loop: send the goal, the iteration that just finished, and optionally a budget, a cap on iterations, the earlier iterations and constraints; get back `continue`, `stop` or `escalate` with a reason, a confidence and the checks behind it (goal met, budget exceeded, iterations exhausted, repeating, stuck, constraint breached) plus a typed next step. The budget and iteration checks are decided in code before any model call, at the same price; a repeated output and three near-identical outputs in a row are found lexically first; the rest is model-backed.
+`loop-gate` ($0.001, paid-only) is the same judgment shaped for an agent's loop: send the goal, the iteration that just finished, and optionally a budget, a cap on iterations, the earlier iterations and constraints; get back `continue`, `stop` or `escalate` with a reason, a confidence and the checks behind it (goal met, budget exceeded, iterations exhausted, repeating, stuck, constraint breached) plus a typed next step. The budget and iteration checks are decided in code before any model call, at the same price; a repeated output and three near-identical outputs in a row are found lexically first; the rest is model-backed.
 
 Why would an agent pay $0.001 instead of writing the code? Because writing, testing, and debugging a CSV parser mid-task burns 10–100× that in tokens, and some sandboxes can't execute code at all.
 

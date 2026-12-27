@@ -25,6 +25,7 @@
 // a paid call, or for another key or purchase, is counted like any request,
 // and so is a request refused before its purchase is known: a key in the URL,
 // no Idempotency-Key, a body this route does not take.
+import { slowDownText, BAD_KEY_SLOW_DOWN } from "./wait-words.js";
 import { mppProblem, sendMppProblem } from "./mpp-problem.js";
 import { limitedWithRetryAfter } from "./rate-limit.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -132,7 +133,7 @@ export function creditsPurchaseHandlers({ engine, credits, selling, served = sel
   };
   const badKey = async (req, res, malformed) => {
     const busy = await credits.badKeyHeld(req.ip); credits.noteBadKey(req.ip);
-    if (busy) { res.set("Retry-After", String(credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ error: "Too many requests with a credits key from this client. Try again later.", reason: "rate_limited" }); }
+    if (busy) { res.set("Retry-After", String(credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ error: BAD_KEY_SLOW_DOWN, reason: "rate_limited" }); }
     return res.status(401).json({ error: malformed ? `Send your credits key as ${CREDITS_PURCHASE_KEY_HEADER}: a402_... (or Authorization: Bearer a402_...).` : "Unknown credits key.", code: malformed ? "key_required" : "unknown_key" });
   };
   const keyInUrl = (req) => Object.keys(req.query || {}).some((k) => /^(key|api[-_]?key|x-api-key|credits[-_]?key)$/i.test(k)) || /a402_[A-Za-z0-9_-]{20,}/.test(String(req.originalUrl || req.url || ""));
@@ -165,7 +166,7 @@ export function creditsPurchaseHandlers({ engine, credits, selling, served = sel
       // here; one for a purchase is judged below, once the key is known.
       const paying = credential ? purchaseChallengeOf(credential) : null;
       const limited = () => !req.__checkoutRateChecked && limitedWithRetryAfter(res, verdictOf(rateLimited(req)));
-      const slowDown = () => res.status(429).json({ error: "Too many requests, please slow down." });
+      const slowDown = () => res.status(429).json({ error: slowDownText(res) });
       // A key in the URL is refused before the key is read, so it is counted here too.
       if ((!paying || keyInUrl(req)) && limited()) return slowDown();
       const who = await authed(req, res);

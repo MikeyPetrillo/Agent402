@@ -114,6 +114,7 @@
           li.appendChild(a); li.appendChild(el("span", t.price || ""));
           hits.appendChild(li);
         });
+        if (rows.length) hits.appendChild(el("li", "These run from your connected AI app: ask it for the tool by name. A tool's page shows the call for developers."));
         rebind();
       }).catch(function () { if (mine === turn) say(found, "The search did not answer. Try again in a moment.", true); });
     });

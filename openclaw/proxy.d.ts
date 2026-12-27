@@ -5,6 +5,16 @@ import type { RouteTable } from "./models.js";
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 export const DEFAULT_UPSTREAM: string;
+/** The names the gateway address is set under, in the order they are read. */
+export const URL_NAMES: readonly string[];
+/** The gateway address: `option`, else the first of URL_NAMES that is set, else the hosted service; `from` says which. */
+export function resolveUpstream(option?: string | null, opts?: { from?: string; env?: Record<string, string | undefined> }): { upstream: string; from: string; conflict: string };
+/** A request that got no answer, as an Error that names the address, why, and what to check. */
+/** Whether a key from the environment or a stored file may be used at `upstream`, an address from a flag or the plugin config: only at the hosted service or an address the environment names. */
+export function envKeysGoTo(upstream?: string | null, opts?: { env?: Record<string, string | undefined> }): boolean;
+export function noAnswerError(e: unknown, upstream: string): Error;
+/** ": it has a space or a line break inside it" for a pasted key with one, else "". */
+export function keySpaceNote(key: unknown): string;
 export const PKG_VERSION: string;
 export const MESSAGES_UPSTREAM_PATH: string;
 /** The gateway's Responses route per tier. */
@@ -62,6 +72,10 @@ export interface RunningProxy {
   close(): Promise<void>;
 }
 
+/** A credits key as people paste it: the spaces and quotes around it and a leading "Bearer" are dropped. */
+export function cleanCreditsKey(raw: unknown): string;
+/** Whether a value has a credits key's form. */
+export function isCreditsKeyForm(key: unknown): boolean;
 export function startProxy(opts?: ProxyOptions): Promise<RunningProxy>;
 export function loadRoutes(upstream: string, fetchImpl?: FetchLike, opts?: { pricing?: "metered" | "flat" }): Promise<RouteTable>;
 /** An upstream refusal carrying an x402 offer, in the OpenAI error shape; null for any other body. */

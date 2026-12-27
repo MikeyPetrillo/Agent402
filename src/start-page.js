@@ -12,7 +12,7 @@
 // free tool, so a phone user sees the connection work with no wallet.
 //
 // Each offer reads the switch that sells it: the card report line only while
-// the storefront is on (humanCheckoutEnabled), the credits line only while
+// the storefront is on (cardCheckoutOffered), the credits line only while
 // credits are on sale (creditsSalesEnabled), and the credits connector address
 // only while credits are on sale and the connector sign-in is on
 // (creditsConnectorOn), and the Lightning line only while a Lightning wire is on
@@ -21,11 +21,11 @@
 import { defaultPayerParagraph, LOCAL_WALLET_ID, TELEMETRY_OPT_OUT } from "./default-payer.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
-import { mcpInstallHints, claudeCodeNpmCommand, AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { mcpInstallHints, claudeCodeNpmCommand, ownMcpEnv, AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 import { isComputePayable } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayPhrase, creditsPayShort, creditsCryptoOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayPhrase, creditsPayPlain, creditsPayShort, creditsCryptoOn } from "./credits-sales.js";
 import { SPEND_PATH } from "./credits-spend.js";
-import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
+import { HUMAN_PRODUCTS, cardCheckoutOffered } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
 import { BASE_NO_GAS_PLAIN } from "./base-no-gas.js";
 import { WALLET_NEW_COMMAND, RECEIPTS_COMMAND } from "./get-a-wallet.js";
@@ -139,7 +139,7 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       promptLabel: "Ask this to check the connection:",
       prompt: START_FIRST_PROMPT.text,
       success: `It works when Claude answers with a hash that starts with ${START_FIRST_ANSWER_PREFIX}.`,
-      pay: connector ? null : "Paid tools are paid per call in USDC from a crypto wallet that you set up once on a computer.",
+      pay: connector ? null : creditsOnSale ? `Paid tools are paid per call from prepaid credits you buy by ${creditsPayPlain()}, or in USDC from a crypto wallet. Either one is set up once on a computer.` : "Paid tools are paid per call in USDC from a crypto wallet that you set up once on a computer.",
       spend: creditsOnSale ? `${START_SPEND_SENTENCE} ${SPEND_PATH}.` : null,
     },
     { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url, note: connector ? "Then choose Connect and sign in with your email." : null, open: true },
@@ -161,7 +161,7 @@ export const SETUP_DAY_CAP_SENTENCE = "No daily budget is written or applied by 
 export function walletSetup(baseUrl) {
   const install = mcpInstallHints(baseUrl);
   const npmServer = install.cursorNpmMcpJson.mcpServers.agent402;
-  const config = entry({ command: npmServer.command, args: npmServer.args });
+  const config = entry({ command: npmServer.command, args: npmServer.args, ...(Object.keys(ownMcpEnv(baseUrl)).length ? { env: ownMcpEnv(baseUrl) } : {}) });
   return {
     setup: `${install.npm} setup`,
     apps: [
@@ -172,6 +172,8 @@ export function walletSetup(baseUrl) {
       { id: "wallet-opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeNpmJson.mcp.agent402) },
     ],
     warning: install.walletWarning,
+    // The pinned package downloads on its first start: the one step to take after a version change (the install hints' own sentence).
+    afterVersionChange: install.afterVersionChange,
   };
 }
 
@@ -216,7 +218,7 @@ function creditsKeyPanel() {
  * and `storefront` default to this boot's switches, and a test passes them to
  * render each variant.
  */
-export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled(), connector = creditsConnectorOn(), storefront = humanCheckoutEnabled() } = {}) {
+export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled(), connector = creditsConnectorOn(), storefront = cardCheckoutOffered() } = {}) {
   const canonical = `${baseUrl}${START_PATH}`;
   const title = "Start here - add Agent402 to Claude, Codex, Grok Build or OpenCode";
   // The card clause reads the same switches as the body's card offers.
@@ -321,6 +323,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       <div class="st-grid ml-grid" style="margin-bottom:var(--sp-4);">
       ${walletCards}
       </div>
+      <p class="ml-measure" ${P} data-st-version-change>${proseHtml(mcpInstallHints(baseUrl).afterVersionChange, esc)}</p>
       <p class="ml-measure" ${P}>${esc(BASE_NO_GAS_PLAIN)}</p>
       ${otherWalletLines}
       <h3 id="${LOCAL_WALLET_ID}" style="font-size:var(--fs-lg);font-weight:600;margin:var(--sp-5) 0 var(--sp-2);color:var(--ink);">Pay other x402 sellers from the same wallet</h3>

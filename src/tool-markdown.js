@@ -8,6 +8,8 @@
 import { maxOf } from "./spread-safe.js";
 import { CATEGORIES, curlExample, displayPrice, exampleQueryString, priceWords, toolLine, toolList, toolMarkdownPath } from "./pages.js";
 import { binaryTypesOf } from "./tool-media-type.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
+import { paysThirdParty } from "./third-party-routes.js";
 import { railsOrFor, x402EvmOnly } from "./rails.js";
 import { trimToBudget } from "./tool-output-examples.js";
 import { fromPriceLabel } from "./quoted-from.js";
@@ -87,8 +89,11 @@ function payLines(tool, { computePayable, mpp, baseUrl }) {
   const how = x402EvmOnly(tool)
     ? `Pay ${payWhat} over x402 with ${hasOnly ? railsOrFor(tool) : "USDC on an EVM chain"}${tool.longRunning ? orMpp : ""}.`
     : `Pay ${payWhat} over x402${orMpp}.`;
+  // The card way first, while credits are on sale and pay this route.
+  const byCard = creditsSalesEnabled() && !(tool.identityBound || paysThirdParty(tool));
   const lines = [
-    how,
+    ...(byCard ? [`Pay ${payWhat} by card, with no wallet: buy prepaid credits at ${baseUrl}/credits and send the key as \`Authorization: Bearer a402_<key>\`. The price comes off the balance only when the call succeeds.`] : []),
+    byCard ? how.replace(/^Pay .*? over x402/, "Or pay from a wallet over x402") : how,
     "Send the request with no payment: the 402 answer names the price and every accepted way to pay. Sign one and send the same request again with the payment header.",
   ];
   if (computePayable) lines.push(`Or call it free with proof-of-work, no wallet: fetch a challenge from \`${baseUrl}/api/pow/challenge?slug=${tool.slug}\`, find a nonce whose sha256 meets its difficulty, and resend with \`X-Pow-Solution: <token>:<nonce>\`.`);

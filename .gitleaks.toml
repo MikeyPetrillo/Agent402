@@ -227,6 +227,13 @@ regexes = [
   # commit that carries the file reports them again under its own id.
   '''^-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBg\\n-----END PRIVATE KEY----- ok` \}, "private_key", "MIIEvQIBADANBg"\],\n    \["armor, no end line", \{ message: `-----begin openssh private key-----$''',
   '''^b3BlbnNzaC1rZXktdjE$''',
+  # Test fixtures, pinned exactly: a public Solana address held in a variable
+  # named key (scripts/test-x402-audit.js), a made-up owner secret
+  # (scripts/test-tollbooth-owner.js) and the sample WebSocket handshake nonce
+  # of RFC 6455 (tollbooth/proxy.test.js). No credential.
+  '''^9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM$''',
+  '''^owner-test-secret-0123456789abcdef$''',
+  '''^dGhlIHNhbXBsZSBub25jZQ==$''',
 ]
 # No stopwords: the former HS256-header stopword hid every HS256 JWT (see the
 # fixture regexes above).

@@ -9,7 +9,7 @@
     "test": "node run.js"
   },
   "dependencies": {
-    "agent402-tollbooth": "^0.3.1",
+    "agent402-tollbooth": "^0.15.0",
     "express": "^4.21.0",
     "zod": "4.6.6"
   }

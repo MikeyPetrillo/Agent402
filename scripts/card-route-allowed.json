@@ -1,0 +1,5 @@
+[
+  { "file": "wiki/Memory-and-Coordination.md", "has": "All memory tools are wallet-only", "why": "Memory is identity-bound: the signed payer address is the owner of the stored state, so a credits key cannot pay it." },
+  { "file": "wiki/x402-Index-and-Router.md", "has": "`POST /api/route/execute`", "why": "The route-execute tiers buy from an outside seller with a wallet payment; prepaid credits and cards do not pay them." },
+  { "file": "docs/base-mcp-plugin.md", "has": "You must have a funded Base wallet", "why": "This file is the plugin for a wallet app's MCP server: every call in it is signed by that app's wallet." }
+]

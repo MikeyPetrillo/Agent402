@@ -12,6 +12,13 @@
 import { pathToFileURL } from "node:url";
 import { readFileSync, writeFileSync } from "node:fs";
 import { WHY_POINTS } from "../src/why.js";
+import { RAILS, hostedRails } from "../src/rails.js";
+import { markGatedRailOffered } from "../src/gated-rails.js";
+
+// The wiki is static text: it states the hosted service's rails (src/rails.js
+// hostedRails(): RAILS plus each counted gated rail), so the points are read
+// with those rails in the offer. Served pages follow their own server's offer.
+for (const r of hostedRails()) if (!RAILS.includes(r)) markGatedRailOffered(r.caip2);
 
 const SITE = "https://agent402.tools";
 const FILE = new URL("../wiki/Why-Pay-Here.md", import.meta.url);
@@ -25,7 +32,7 @@ export function whyWikiMarkdown() {
   const n = WHY_POINTS.length;
   const head = `# Why pay here
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (\`/api/pricing\` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 ${cap(count(n))} things that are different about paying here. Every claim links to the surface that proves it: what the server does, measured on the server, on the open protocols anyone can build on, x402 and MPP. The live version is ${SITE}/docs#why; this page is generated from the same list (\`src/why.js\`) by \`scripts/why-wiki.js\`.
 `;

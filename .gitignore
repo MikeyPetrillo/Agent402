@@ -20,6 +20,10 @@ agent-address.txt
 *.sqlite
 *.sqlite3
 
+# A checkout's own state directory (src/data-root.js): the default place for the
+# file stores when no AGENT402_DATA_DIR or /data volume names one.
+/data/
+
 # Private, machine-local Claude Code memory (never committed)
 CLAUDE.local.md
 

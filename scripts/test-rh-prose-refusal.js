@@ -18,7 +18,7 @@ import { SettleError } from "@x402/core/types";
 
 process.env.PAYMENT_SETTLE_FALLBACK = "true";
 const { registerFacilitatorFailureHooks, isListedPassOnRefusal, markGracefulRefusals, gracefulRefusalOf } = await import("../src/payments.js");
-const { isPaymentVerdictReason, isUsedAuthorizationReason } = await import("../src/settle-verdict.js");
+const { isPaymentVerdictReason, isPaymentVerdictCode, isBuyerSettleVerdict, isUsedAuthorizationReason } = await import("../src/settle-verdict.js");
 const { isAmbiguousSettleFailure } = await import("../src/robinhood-outage.js");
 const { __resetSettlementClaims } = await import("../src/settlement-claims.js");
 
@@ -113,6 +113,13 @@ await check("a prose verdict about the buyer is a verdict; the settler's own tro
 await check("a balance verdict names the buyer's balance; a node's bare funds or fee message is the settler's own wallet", () => {
   for (const r of ["ERC20: transfer amount exceeds balance", "Insufficient balance", "invalid_exact_evm_insufficient_balance", "insufficient_funds"]) assert.equal(isPaymentVerdictReason(r), true, r);
   for (const r of ["insufficient funds", "Insufficient funds", "insufficient funds for gas * price + value", "insufficient funds for transfer", "Insufficient funds to pay the network fee", "Insufficient balance for the network fee", "max fee per gas less than block base fee"]) assert.equal(isPaymentVerdictReason(r), false, r);
+});
+await check("a code naming the facilitator's own gas balance is not a verdict on the buyer; the buyer's balance code still is", () => {
+  const SETTLER = "invalid_exact_evm_facilitator_insufficient_balance";
+  for (const f of [isPaymentVerdictReason, isPaymentVerdictCode, isBuyerSettleVerdict]) {
+    assert.equal(f(SETTLER), false, `${f.name} ${SETTLER}`);
+    for (const r of ["invalid_exact_evm_insufficient_balance", "insufficient_funds", "invalid_exact_evm_payload_signature"]) assert.equal(f(r), true, `${f.name} ${r}`);
+  }
 });
 await check("a used authorization, as a code or in words, is its own class", () => {
   for (const r of [NONCE_USED, FIAT_USED, "EIP3009: authorization is used or canceled", "Authorization already used", "nonce has already been used", "invalid_exact_evm_nonce_already_used"]) assert.equal(isUsedAuthorizationReason(r), true, r);

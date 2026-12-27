@@ -14,7 +14,7 @@
 //   node scripts/test-rails.js                       # offline only
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-rails.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { RAILS, RAILS_AMP, RAILS_OR, RAILS_PAREN, RAILS_SHORT, RAIL_CHAIN_NAMES, RAILS_OS, RAILS_NOTE, railKey, GATED_RAILS, RETIRED_RAILS, liveRails } from "../src/rails.js";
+import { RAILS, RAILS_AMP, RAILS_OR, RAILS_PAREN, RAILS_SHORT, RAIL_CHAIN_NAMES, RAILS_OS, RAILS_NOTE, railKey, GATED_RAILS, RETIRED_RAILS, liveRails, hostedRails } from "../src/rails.js";
 import { NETWORKS, RETIRED_PAYMENT_NETWORKS } from "../src/payments.js";
 import { railsCoveredByLiveView } from "../src/revenue-live.js";
 import { CAIP2_PATTERN, ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2, canonicalAvmNetwork } from "../src/avm-network.js";
@@ -41,7 +41,11 @@ const retiredCaip2 = new Set(RETIRED_RAILS.map((r) => r.caip2));
 for (const [name, caip2] of settleable) {
   ok(railCaip2.has(caip2) || gatedCaip2.has(caip2) || (retiredCaip2.has(caip2) && RETIRED_PAYMENT_NETWORKS.includes(name)), `payments.js network "${name}" (${caip2}) has a RAILS, GATED_RAILS or RETIRED_RAILS entry - copy layer knows about it`);
 }
-for (const r of GATED_RAILS) ok(!railCaip2.has(r.caip2), `gated rail ${r.name} is not in RAILS, so no static copy names it`);
+for (const r of GATED_RAILS) ok(!railCaip2.has(r.caip2), `gated rail ${r.name} is not in RAILS: served copy names it only while it is offered`);
+// Counted and settled are separate facts: a counted gated rail is in the
+// hosted service's static count (hostedRails()) and still outside RAILS.
+ok(hostedRails().length === RAILS.length + GATED_RAILS.filter((r) => r.counted).length && GATED_RAILS.filter((r) => r.counted).every((r) => hostedRails().includes(r) && !RAILS.includes(r) && !liveRails().includes(r)),
+  "a counted gated rail is in the hosted list, outside RAILS, and off the served list until it is offered");
 {
   // The mechanism holds with no gated rail today: a synthetic one is added
   // for the check and removed after.
@@ -79,7 +83,9 @@ for (const [label, str] of [["RAILS_AMP", RAILS_AMP], ["RAILS_OR", RAILS_OR], ["
 for (const r of RAILS) ok(RAILS_OS.includes(r.name), `RAILS_OS names ${r.name}`);
 for (const r of RAILS.filter((x) => x.asset !== "USDC")) ok(RAILS_OS.includes(r.asset), `RAILS_OS marks ${r.name} as ${r.asset}`);
 ok(RAILS_SHORT.includes("USDG") && RAILS_SHORT.includes("Robinhood"), "RAILS_SHORT carries the non-USDC rail");
-ok(RAIL_CHAIN_NAMES.length === RAILS.length, "RAIL_CHAIN_NAMES covers every rail");
+// RAIL_CHAIN_NAMES follows the live offer (the probe rail above joined it, and
+// an offer is never withdrawn), so it names every rail and no chain twice.
+ok(RAILS.every((r) => RAIL_CHAIN_NAMES.includes(r.name)) && new Set(RAIL_CHAIN_NAMES).size === RAIL_CHAIN_NAMES.length, "RAIL_CHAIN_NAMES covers every rail");
 ok(railsCoveredByLiveView(), "/revenue live view has a read-config for every rail — new rails can't be invisible there");
 
 // The daily revenue-digest guard used to live here. It was removed with the

@@ -6,6 +6,7 @@
 // A module of its own so the route's answers (which engine errors reach the
 // buyer, in which shape) are tested through HTTP with a stub engine
 // (scripts/test-mpp-subscription-activation-owed.js, section 11).
+import { slowDownText } from "./wait-words.js";
 import { mppProblem, sendMppProblem } from "./mpp-problem.js";
 import { tempoRefusalProblem } from "./mpp-tempo.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -27,7 +28,7 @@ const verdictOf = (v) => (typeof v === "boolean" ? { limited: v } : v);
 
 export function mppSubscribeHandler({ engine, rateLimited, isCanary, salesOn = monitorSalesEnabled, originOf = buyerOriginOf, warn = console.warn }) {
   return async (req, res) => {
-    if (!req.__checkoutRateChecked && limitedWithRetryAfter(res, verdictOf(rateLimited(req)))) return res.status(429).json({ error: "Too many requests, please slow down." });
+    if (!req.__checkoutRateChecked && limitedWithRetryAfter(res, verdictOf(rateLimited(req)))) return res.status(429).json({ error: slowDownText(res) });
     res.set("Cache-Control", "no-store");
     // Winding down (src/wind-down.js): no challenge is minted and no
     // credential is taken, so no new subscription starts. The rail canary's

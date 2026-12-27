@@ -294,7 +294,7 @@ try {
   ok(Boolean(link) && /balance page<\/a>/.test(html), "choose step: the balance page is a link to /credits/account");
   const pcard = html.slice(html.indexOf('class="pcard"'), html.indexOf("</section>"));
   ok(!/\bkeys?\b/i.test(pcard.replace(/<[^>]+>/g, " ")), "choose step: the person is told nothing about a key");
-  ok(/cannot read or move the balance/.test(html), "choose step: the promise the 402 keeps (the balance is never told to the app)");
+  ok(/It can see this balance and what it spent today\. It cannot move the balance or buy from outside sellers\./.test(html), "choose step: says what the app can read (credits.balance) and what it cannot do");
   // A balance is named by the day it was bought, never by its hex id.
   const radio = (html.match(/<input type="radio" name="keyId" value="([0-9a-f]{12})"[^>]*>([^<]*)<\/label>/) || []);
   ok(radio[1] && /Balance bought [A-Z][a-z]{2} \d{1,2}, \d{4}/.test(radio[2]) && !radio[2].includes(radio[1]), `choose step: the balance is named by its purchase day, not its id ("${(radio[2] || "").trim()}")`);

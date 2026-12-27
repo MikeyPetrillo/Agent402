@@ -279,7 +279,8 @@ function requiredShape(paymentRequired, { message, meta, settleReceipt, outputSc
 /**
  * The payment-required tool result. `paymentRequired` is a v2 PaymentRequired
  * (usually paymentRequiredFromHeader of the route's 402). `message` adds a
- * readable sentence after the JSON block. `mppMeta` is the `_meta` object an
+ * readable sentence after the JSON block; `lead` is the short plain sentence
+ * the JSON block itself opens with, as its `error` (withLead). `mppMeta` is the `_meta` object an
  * MPP challenge result carries (for example {"org.paymentauth/payment-required": ...});
  * its entries ride along unchanged, so one result offers both wires.
  * `outputSchema` is the one the called tool lists (undefined or null: none);
@@ -287,9 +288,29 @@ function requiredShape(paymentRequired, { message, meta, settleReceipt, outputSc
  * validates against it (fitsListedOutputSchema).
  * null when `paymentRequired` is not a valid v2 PaymentRequired. Never throws.
  */
-export function buildPaymentRequiredResult(paymentRequired, { message, mppMeta, outputSchema } = {}) {
+export function buildPaymentRequiredResult(paymentRequired, { message, lead, mppMeta, outputSchema } = {}) {
   if (!isPaymentRequiredV2(paymentRequired)) return null;
-  return requiredShape(paymentRequired, { message, meta: mppMeta, outputSchema });
+  return requiredShape(withLead(paymentRequired, lead), { message, meta: mppMeta, outputSchema });
+}
+
+/** The longest plain sentence a PaymentRequired's `error` carries here. */
+export const PAYMENT_REQUIRED_LEAD_MAX = 600;
+/**
+ * `paymentRequired` with `lead` as its `error`, written right after
+ * x402Version so the JSON of the first text block opens with a sentence a
+ * person can read: an app with no x402 client shows that block as it is, and
+ * several KB of accepts used to come before the first plain word. The object
+ * is still the PaymentRequired (error is its human-readable field; a client
+ * reads accepts, resource and extensions, which are untouched). A new object:
+ * the offer handed in (often a kept one) is never changed. No lead, an empty
+ * one, or one that would not leave a valid PaymentRequired: the object as given.
+ */
+function withLead(paymentRequired, lead) {
+  const text = typeof lead === "string" ? lead.trim().slice(0, PAYMENT_REQUIRED_LEAD_MAX) : "";
+  if (!text) return paymentRequired;
+  const { x402Version, error: _was, ...rest } = paymentRequired;
+  const out = { x402Version, error: text, ...rest };
+  return isPaymentRequiredV2(out) ? out : paymentRequired;
 }
 
 /**

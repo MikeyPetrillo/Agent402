@@ -49,7 +49,7 @@
 // SHARED_LIMITS_PREFIX (tests running against one Redis set a prefix per run).
 // A key is whatever the control counts under: a payer digest, a wallet, a
 // chain, "all". No value stored here is a credential.
-import { getSharedRedisClient, connectionState } from "./shared-limit.js";
+import { getSharedRedisClient, getSkippableRedisClient, noteStoreNoAnswer, connectionState } from "./shared-limit.js";
 import { withLoopTimeout } from "./loop-deadline.js";
 
 export const SHARED_LIMITS_WORDS = ["on", "memory", "degraded"];
@@ -302,8 +302,9 @@ return out`;
 // Measured in loop time (src/loop-deadline.js): a command whose answer came
 // back while boot work held the loop is read, not booked as a store that did
 // not answer (which read the word degraded for a minute on a healthy Redis).
+const TIMED_OUT = "shared-limits: command timed out";
 function withTimeout(p, ms) {
-  return withLoopTimeout(p, ms, () => new Error("shared-limits: command timed out"));
+  return withLoopTimeout(p, ms, () => new Error(TIMED_OUT));
 }
 const parseSummary = (r) => {
   const count = Number(r?.[0]) || 0, sum = Number(r?.[1]) || 0;
@@ -326,6 +327,8 @@ export function createRedisLimits(getClient = getSharedRedisClient, { opTimeoutM
       onResult?.(out);
       return out;
     } catch (e) {
+      // One command with no answer in time: the counters skip the store for a short time (src/shared-limit.js).
+      if (e?.message === TIMED_OUT) noteStoreNoAnswer(c);
       const r = { ok: false, error: String(e?.message || e).slice(0, 120) };
       onResult?.(r);
       return r;
@@ -462,7 +465,8 @@ const noteResult = (r, now = Date.now()) => {
   state.lastFailAt = now;
   state.lastError = String(r?.error || "unknown").slice(0, 120);
 };
-const impl = MODE === "redis" ? createRedisLimits(getSharedRedisClient, { onResult: noteResult }) : createMemoryLimits();
+// The counters skip a store that stopped answering (getSkippableRedisClient); a claim that must be shared does not.
+const impl = MODE === "redis" ? createRedisLimits(getSkippableRedisClient, { onResult: noteResult }) : createMemoryLimits();
 
 /** The process's shared store (Redis-backed, or memory when none is configured). */
 export const shared = {

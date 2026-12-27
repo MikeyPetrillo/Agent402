@@ -8,6 +8,7 @@
 // the live catalog at render time, so a retired slug drops off the page
 // instead of linking to a 404.
 import { LEGAL_ENTITY_SENTENCE } from "./legal-entity.js";
+import { isHostedService } from "./operator-identity.js";
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { siteOrgRef } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
@@ -41,8 +42,8 @@ const payFetch = wrapFetchWithPayment(fetch, payClient);`;
 // reported financials (public-domain SEC data), paid per call from a wallet. The free tier sits directly under it.
 export const NO_WALLET_NOTE = "The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet:";
 const FILINGS_THEN_FACTS = "List Apple's latest 10-K filings, then report its revenue and total assets from the filed financials.";
-const perSlugPaid = (fn) => `// SEC filings, then the filed financials: both paid per call from the wallet
-const { tools, execute } = await ${fn}({ slugs: ["edgar-filings", "edgar-company-facts"], freeOnly: false, fetch: payFetch, x402Client: payClient });`;
+const perSlugPaid = (fn, helper = "execute") => `// SEC filings, then the filed financials: both paid per call from the wallet
+const { tools, ${helper} } = await ${fn}({ slugs: ["edgar-filings", "edgar-company-facts"], freeOnly: false, fetch: payFetch, x402Client: payClient });`;
 const META_NO_WALLET = `// the same four tools with no fetch: agent402_call pays pure-CPU tools with proof-of-work
 const tools = await agent402Tools();`;
 
@@ -50,13 +51,13 @@ const tools = await agent402Tools();`;
 // says the same true thing.
 const PER_SLUG_EXPOSES = [
   "One native tool per catalog slug you pass in `slugs` (a short list gives the model better tool selection).",
-  "With no `slugs`, a small default set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools; `catalog_call` runs any other catalog tool. `fullCatalog: true` lists every catalog tool, and `freeOnly` (the default for a `slugs` or `fullCatalog` list) keeps only the compute-payable ones.",
+  "With no `slugs`, a small default set: `catalog_search`, `catalog_find` and `catalog_call`, plus the flagship tools; `catalog_call` runs any other catalog tool. `fullCatalog: true` lists every catalog tool, and `freeOnly` keeps only the compute-payable ones (the default for `fullCatalog`, and for `slugs` with no way to pay set).",
   "An `execute(name, args)` function that runs a tool call and pays for it underneath.",
   "`baseUrl` points the adapter at a self-hosted Agent402 instance.",
 ];
 const PER_SLUG_PAYMENT = [
   "Free tools: compute-payable tools settle with a sha256 proof-of-work solved in-process. No wallet, no API key.",
-  "Wallet-only tools (the flagships, browser, network, memory, live data): with `freeOnly: false` on a `slugs` or `fullCatalog` list, pass `fetch` (an `@x402/fetch` fetch) and `x402Client` (the @x402/core client it wraps) to pay in USDC over x402, and `mppClient` (an mppx client) to pay over MPP. The same 402 carries both offers. Under the spending caps (`maxPerCallUsd`, $5 by default) each payment is held to the amount signed, and a 402 with no signer for it is refused before any payment is sent.",
+  "Paid tools (the flagships, browser, network, memory, live data): with `freeOnly: false` on a `slugs` or `fullCatalog` list, pass `fetch` (an `@x402/fetch` fetch) and `x402Client` (the @x402/core client it wraps) to pay in USDC over x402, and `mppClient` (an mppx client) to pay over MPP. The same 402 carries both offers. Under the spending caps (`maxPerCallUsd`, $5 by default) each payment is held to the amount signed, and a 402 with no signer for it is refused before any payment is sent.",
   "Prices come from the live catalog at /api/pricing and are quoted in every 402 before anything is signed.",
 ];
 const META_EXPOSES = [
@@ -68,7 +69,7 @@ const META_EXPOSES = [
 ];
 const META_PAYMENT = [
   "Pure-CPU tools: `agent402_call` fetches a proof-of-work challenge and solves it in-process, so no wallet is needed.",
-  "Wallet-only tools: pass `fetch`, an `@x402/fetch` fetch, and `x402Client`, the @x402/core client it wraps, to pay in USDC over x402 on whichever chain your wallet is funded for; pass `mppClient`, an mppx client, to pay over MPP.",
+  "Paid tools: pass `fetch`, an `@x402/fetch` fetch, and `x402Client`, the @x402/core client it wraps, to pay in USDC over x402 on whichever chain your wallet is funded for; pass `mppClient`, an mppx client, to pay over MPP.",
   "Spending caps: `maxPerCallUsd` (default 5) and the opt-in `dailyLimitUsd` apply to every paid call. Under a cap the adapter pays itself: an x402 offer through `x402Client` and an MPP charge through `mppClient` (an mppx client), each held to the amount signed; a 402 with no signer for it is refused before any payment is sent. `maxPerCallUsd: \"off\"` (or 0) with no `dailyLimitUsd` turns the caps off.",
   "Unpaid lookups (find, route, about) use `fetchImpl` and pay nothing.",
 ];
@@ -84,14 +85,14 @@ const META_PAYMENT = [
 export const ADAPTER_CONFIG = {
   "per-slug": [
     { option: "slugs", type: "string[]", desc: "Load only these tools (a short list gives the model better tool selection).", example: `agent402Tools({ slugs: ["hash", "markdown-to-html"] })` },
-    { option: "freeOnly", type: "boolean", desc: "Default true: keep only compute-payable tools, paid with proof-of-work. Set false to include wallet-only tools.", example: `agent402Tools({ slugs: ["extract", "hash"], freeOnly: false, fetch: payFetch, x402Client: payClient })` },
-    { option: "fetch", type: "typeof fetch", desc: "An @x402/fetch fetch that pays wallet-only tools over x402, passed with x402Client.", example: `agent402Tools({ freeOnly: false, fetch: payFetch, x402Client: payClient })` },
+    { option: "freeOnly", type: "boolean", desc: "Keep only compute-payable tools, paid with proof-of-work. Left out: true with no credits key or wallet set, and for fullCatalog; a slugs list with a way to pay keeps the paid tools it names.", example: `agent402Tools({ slugs: ["extract", "hash"], freeOnly: false, fetch: payFetch, x402Client: payClient })` },
+    { option: "fetch", type: "typeof fetch", desc: "An @x402/fetch fetch that pays paid tools over x402, passed with x402Client.", example: `agent402Tools({ freeOnly: false, fetch: payFetch, x402Client: payClient })` },
     { option: "x402Client", type: "x402Client", desc: "The @x402/core client the fetch wraps, so the spending caps hold to what it signs. While a cap is set, an x402 offer without it is refused before any payment is sent.", example: `agent402Tools({ freeOnly: false, fetch: payFetch, x402Client: payClient })` },
     { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential) that pays MPP charges under the spending caps. While a cap is set, an MPP offer without it is refused before any payment is sent.", example: `agent402Tools({ freeOnly: false, mppClient })` },
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Tools({ baseUrl: "https://my-agent402.example.com" })` },
   ],
   worker: [
-    { option: "walletKey", type: "string", desc: "A hex spending key that pays wallet-only tools over x402 (needs @x402/fetch, @x402/evm and viem).", example: `agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY })` },
+    { option: "walletKey", type: "string", desc: "A hex spending key that pays paid tools over x402 (needs @x402/fetch, @x402/evm and viem).", example: `agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY })` },
     { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential) that pays MPP charges while a ceiling is set (the $5 per-call default included), each priced from its challenge before the signer runs; with every ceiling turned off and a wallet set, calls are paid through the x402 wallet alone.", example: `agent402Worker({ mppClient })` },
     { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse any single payment above this, checked on the payment that is signed (default 5).", example: `agent402Worker({ maxPerCallUsd: 0.05 })` },
     { option: "dailyLimitUsd", type: "number", desc: "Refuse once the worker's rolling 24-hour paid spend would pass this (opt-in).", example: `agent402Worker({ dailyLimitUsd: 1 })` },
@@ -99,7 +100,7 @@ export const ADAPTER_CONFIG = {
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Worker({ baseUrl: "https://my-agent402.example.com" })` },
   ],
   meta: [
-    { option: "fetch", type: "typeof fetch", desc: "An @x402/fetch fetch that agent402_call uses for wallet-only tools over x402, passed with x402Client.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
+    { option: "fetch", type: "typeof fetch", desc: "An @x402/fetch fetch that agent402_call uses for paid tools over x402, passed with x402Client.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
     { option: "x402Client", type: "x402Client", desc: "The @x402/core client, so the spending caps hold to what it signs. While a cap is set, an x402 offer without it is refused before any payment is sent.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
     { option: "mppClient", type: "Mppx", desc: "An mppx client (or any signer with createCredential): an MPP charge is checked against what the caps leave before it signs. While a cap is set, an MPP offer without it is refused before any payment is sent.", example: `agent402Tools({ mppClient, dailyLimitUsd: 2 })` },
     { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse a paid call once what it pays would pass this, checked on the amount x402Client or mppClient signs (default 5; 0 or \"off\" turns it off).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 })` },
@@ -134,7 +135,7 @@ import { agent402Toolkit } from "agent402-function-calling";
 ${X402_FETCH}
 
 const openai = new OpenAI();
-${perSlugPaid("agent402Toolkit")}
+${perSlugPaid("agent402Toolkit", "toolMessages")}
 
 const messages = [{ role: "user", content: "${FILINGS_THEN_FACTS}" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -142,10 +143,8 @@ for (let turn = 0; turn < 4; turn++) {
   const msg = res.choices[0].message;
   messages.push(msg);
   if (!msg.tool_calls?.length) { console.log(msg.content); break; }
-  for (const call of msg.tool_calls) {
-    const result = await execute(call.function.name, JSON.parse(call.function.arguments));
-    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
-  }
+  // runs every function call; a failed one (an empty wallet, a refused input) is that call's tool message
+  messages.push(...(await toolMessages(msg)));
 }`,
     noWalletExample: `// free tier: every tool listed here is compute-payable (proof-of-work, no wallet)
 const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "markdown-to-html", "text-stats", "uuid"] });`,
@@ -173,16 +172,15 @@ import { agent402Tools } from "agent402-messages-tools";
 ${X402_FETCH}
 
 const client = new Anthropic();
-${perSlugPaid("agent402Tools")}
+${perSlugPaid("agent402Tools", "toolResults")}
 
 const messages = [{ role: "user", content: "${FILINGS_THEN_FACTS}" }];
 for (let turn = 0; turn < 4; turn++) {
   const res = await client.messages.create({ model: "claude-opus-5-5", max_tokens: 1024, tools, messages });
   messages.push({ role: "assistant", content: res.content });
-  const uses = res.content.filter((b) => b.type === "tool_use");
-  if (!uses.length) { console.log(res.content.find((b) => b.type === "text")?.text); break; }
-  const results = [];
-  for (const b of uses) results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(await execute(b.name, b.input)) });
+  // runs every tool_use block; a failed one (an empty wallet, a refused input) is a tool_result with is_error
+  const results = await toolResults(res);
+  if (!results.length) { console.log(res.content.find((b) => b.type === "text")?.text); break; }
   messages.push({ role: "user", content: results });
 }`,
     noWalletExample: `// free tier: every tool listed here is compute-payable (proof-of-work, no wallet)
@@ -294,7 +292,7 @@ toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signe
     ],
     payment: [
       "Pure-CPU tools (hashing, encoding, QR, markdown, JSON) settle with proof-of-work: no wallet, no API key.",
-      "Wallet-only tools need `x402_fetch`; without it, calling one raises an error naming what is missing, and the free tier keeps working.",
+      `Paid tools need one of two things: \`credits_key\`, ${CREDITS_HELD} (\`a402_...\`) that needs no wallet, or \`x402_fetch\` to pay from a wallet. With neither, calling one raises an error naming what is missing, and the free tier keeps working.`,
       "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` apply to every paid call. Passing `x402_client` (the x402 client `x402_fetch` signs with) holds them to the amount signed; without it they hold to the amount the call's 402 quotes, checked before `x402_fetch` runs. `max_per_call_usd=0` with no `daily_limit_usd` turns the caps off.",
     ],
     tools: ["hash", "search", "stock-quote", "extract", "uuid"],
@@ -360,7 +358,7 @@ const agent = new LlmAgent({
 });`,
     walletExample: `${X402_FETCH}
 
-// agent402_call pays wallet-only tools through this fetch
+// agent402_call pays paid tools through this fetch
 const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });`,
     exposes: META_EXPOSES,
     payment: META_PAYMENT,
@@ -450,7 +448,7 @@ const { tools } = await agent402Tools({
     pkg: "agent402-action-provider",
     formerly: "agent402-agentkit",
     dir: "adapters/agentkit",
-    what: "An AgentKit action provider. An agent with a CDP, Privy, ZeroDev or viem-backed wallet gets three actions and pays for wallet-only tools over x402 in USDC on Base, signed by its own wallet provider. The signer is derived the same way AgentKit's own x402 provider derives it (`toSigner()` plus `readContract`).",
+    what: "An AgentKit action provider. An agent with a CDP, Privy, ZeroDev or viem-backed wallet gets three actions and pays for paid tools over x402 in USDC on Base, signed by its own wallet provider. The signer is derived the same way AgentKit's own x402 provider derives it (`toSigner()` plus `readContract`).",
     install: "npm install agent402-action-provider @coinbase/agentkit @x402/fetch @x402/evm zod",
     lang: "ts",
     example: `import { AgentKit, CdpEvmWalletProvider } from "@coinbase/agentkit";
@@ -476,14 +474,14 @@ await agent402ActionProvider({
 });`,
     exposes: [
       "`agent402_find` (free): a task in, the best-matching tools out, with price and whether a wallet is needed.",
-      "`agent402_call`: calls a tool by slug; free-tier tools pay with proof-of-work, wallet-only tools pay over x402 from the wallet provider.",
+      "`agent402_call`: calls a tool by slug; free-tier tools pay with proof-of-work, paid tools pay over x402 from the wallet provider.",
       "`agent402_about` (free): what the service is, how it is paid, live tool counts.",
       "`agent402Actions()` returns the raw action list for hosts that wrap actions themselves.",
     ],
     payment: [
       "x402 in USDC on Base, signed by the AgentKit wallet provider. The key never leaves the provider.",
       "`maxPerCallUsd` (default 5; 0 or \"off\" turns it off), `dailyLimitUsd` and `maxPerHostUsd` (both opt-in) are measured against one client per wallet provider, so a daily ceiling holds across calls.",
-      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays wallet-only tools without a wallet.`,
+      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays paid tools without a wallet.`,
     ],
     tools: ["crypto-price", "search", "answer", "hash", "route-execute"],
     guides: ["pay-with-coinbase-agentic-wallet", "create-agent-wallet"],
@@ -526,7 +524,7 @@ bun add @x402/fetch @x402/evm viem
       "An `AGENT402` provider that tells the agent each turn which payment mode is configured. Keys never appear in results or provider text.",
     ],
     payment: [
-      `\`AGENT402_CREDITS_KEY\`: ${CREDITS_HELD}; wallet-only tools are debited only on a successful call.`,
+      `\`AGENT402_CREDITS_KEY\`: ${CREDITS_HELD}; paid tools are debited only on a successful call.`,
       "`AGENT402_WALLET_KEY`: an EVM key paying USDC over x402 (optional peers `@x402/fetch @x402/evm viem`).",
       "Neither set: the proof-of-work free tier still works.",
       "`AGENT402_MAX_PER_CALL_USD` (default 5; 0 or off turns it off) and the opt-in `AGENT402_DAILY_LIMIT_USD` are enforced per runtime before any request is sent; every paid call carries an `Idempotency-Key`.",
@@ -572,15 +570,15 @@ const worker = await agent402Worker({ slugs: [] });`,
     exposes: [
       "`agent402_search` (free): catalog tools whose text contains every query word; a capped list says so in fields.",
       "`agent402_find` (free): a task in, the best-matching tools out, with price, input schema and a ready example.",
-      "`agent402_call`: runs a tool by slug; free-tier tools pay with proof-of-work, wallet-only tools pay over x402.",
+      "`agent402_call`: runs a tool by slug; free-tier tools pay with proof-of-work, paid tools pay over x402.",
       "`agent402_about` (free): what the service is, live tool counts and this worker's spend.",
       "One function per flagship tool the server lists; `agent402FunctionSpecs()` returns every function as a plain object with no framework dependency.",
     ],
     payment: [
       "Free tier: compute-payable tools settle with a sha256 proof-of-work solved in-process. No wallet, no API key.",
-      "Wallet-only tools: `walletKey` (a hex spending key; peers `@x402/fetch @x402/evm viem`) or your own `payFetch` and `x402Client` pay in USDC over x402.",
+      "Paid tools: `walletKey` (a hex spending key; peers `@x402/fetch @x402/evm viem`) or your own `payFetch` and `x402Client` pay in USDC over x402.",
       "`maxPerCallUsd` (default 5; 0 or \"off\" turns it off) is checked on the payment that is signed; `dailyLimitUsd` and `maxPerHostUsd` are opt-in and count every call the worker makes.",
-      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays wallet-only tools on Agent402's own services without a wallet.`,
+      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays paid tools on Agent402's own services without a wallet.`,
     ],
     tools: ["weather-current", "render", "pdf-to-markdown", "hash", "dns-lookup"],
     guides: ["agent-hosts", "create-agent-wallet"],
@@ -595,7 +593,7 @@ const worker = await agent402Worker({ slugs: [] });`,
     pkg: "agent402-worker-functions",
     registry: "pypi",
     dir: "adapters/virtuals-game-py",
-    what: "The Python package: a `WorkerConfig` whose action space holds game_sdk `Function`s for the four catalog functions (search, find, call, about) and the flagship tools. Pure-CPU tools are free through the built-in proof-of-work; wallet-only tools settle in USDC through a signing callable you pass in.",
+    what: "The Python package: a `WorkerConfig` whose action space holds game_sdk `Function`s for the four catalog functions (search, find, call, about) and the flagship tools. Pure-CPU tools are free through the built-in proof-of-work; paid tools take a credits key, or USDC through a signing callable you pass in.",
     install: `pip install "agent402-worker-functions[game]"`,
     lang: "python",
     example: `import os
@@ -627,7 +625,7 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
     ],
     payment: [
       "Pure-CPU tools settle with proof-of-work: no wallet, no API key.",
-      "Wallet-only tools need `x402_fetch`; without it a call to one fails with `payment_required` before any payment is made, and the free tier keeps working.",
+      `Paid tools need one of two things: \`credits_key\`, ${CREDITS_HELD} (\`a402_...\`) that needs no wallet, or \`x402_fetch\` to pay from a wallet. With neither, a call to one fails with \`payment_required\` before any payment is made, and the free tier keeps working.`,
       "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` apply to every paid call. Passing `x402_client` (the x402 client `x402_fetch` signs with) holds them to the amount signed; without it they hold to the amount the call's 402 quotes, checked before `x402_fetch` runs. `max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off.",
     ],
     tools: ["weather-current", "render", "hash", "uuid", "dns-lookup"],
@@ -733,7 +731,7 @@ const verdict = await a.call("sql-guard", { sql: "UPDATE users SET plan = 'pro' 
     ],
     payment: [
       "Free pure-CPU tools: built-in proof-of-work, no wallet.",
-      "Wallet-only tools: pass `mppClient`, an mppx client, to pay over MPP (USDC on Base or Celo, or natively on Tempo), and `x402Client`, the @x402/core client behind an `@x402/fetch` fetch, to pay over x402. Under the spending caps ($5 per call by default) the client pays with them itself, held to the amount signed.",
+      "Paid tools: pass `mppClient`, an mppx client, to pay over MPP (USDC on Base or Celo, or natively on Tempo), and `x402Client`, the @x402/core client behind an `@x402/fetch` fetch, to pay over x402. Under the spending caps ($5 per call by default) the client pays with them itself, held to the amount signed.",
       `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays from its balance, debited only on ${SUCCESS_ANSWER}.`,
     ],
     tools: ["extract", "hash", "sql-guard", "whois", "search"],
@@ -816,7 +814,7 @@ AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write
 
 # a coding agent, or any OpenAI or Anthropic client? run the proxy alone;
 # install it with its wallet peers in one folder and run it from there
-npm i agent402-model-provider @x402/fetch @x402/evm viem
+npm i agent402-model-provider
 npx agent402-model-provider start   # first run: makes a wallet key file (0600) and prints the address to fund with USDC on Base
 # then http://127.0.0.1:8412/v1 (chat completions, Responses) and http://127.0.0.1:8412 (Messages), model "default"`,
     exposes: [
@@ -893,7 +891,7 @@ const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid 
  *  Strands page names AgentCore too, so it carries AWS's notice as well. */
 export function integrationMarkNotice(i) {
   if (!i?.markOwner) return "";
-  const own = `Product names on this page are trademarks of their owners. ${i.pkg} is an independent package published by ${LEGAL_ENTITY_SENTENCE}; it is not affiliated with, sponsored by or endorsed by ${i.markOwner}.`;
+  const own = `Product names on this page are trademarks of their owners. ${i.pkg} is an independent package published by ${isHostedService() ? LEGAL_ENTITY_SENTENCE : "the Agent402 open source project"}; it is not affiliated with, sponsored by or endorsed by ${i.markOwner}.`;
   return i.slug === "strands" ? `${own} ${AWS_MARK_NOTICE}` : own;
 }
 

@@ -188,6 +188,7 @@ const PATTERN_SAMPLES = {
   "^\\/api\\/convert\\/[a-z0-9-]+-to-[a-z0-9-]+$": "/api/convert/zz-to-yy",
   "^\\/docs\\/[^/]+$": "/docs/zz-unknown",
   "^\\/e\\/(.*)$": "/e/zz-unknown",
+  "^\\/marketplace\\/seller\\/(.+)$": "/marketplace/seller/zz-unknown.example",
   "^\\/tools\\/([a-z0-9-]+)\\.md$": "/tools/zz-unknown.md",
   "^\\/tools\\/convert-[a-z0-9-]+-to-[a-z0-9-]+$": "/tools/convert-zz-to-yy",
 };

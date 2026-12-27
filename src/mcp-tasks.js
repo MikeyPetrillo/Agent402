@@ -651,7 +651,10 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       let text;
       try { text = JSON.stringify(rec); } catch { return false; }
       try { privateWriteAtomic(recPath(rec.taskId), text); } catch { return false; } // private to this user, never through a link (src/private-file.js)
-      known.set(rec.taskId, stateOf(writeMeta(rec, Buffer.byteLength(text))));
+      // What this process alone knows of the record (never written): whether
+      // its result was handed to a reader, and who started it.
+      const prev = known.get(rec.taskId);
+      known.set(rec.taskId, { ...stateOf(writeMeta(rec, Buffer.byteLength(text))), ...(prev?.read && rec.status === "completed" ? { read: true } : {}), ...(prev?.by ? { by: prev.by } : {}) });
       return true;
     }
 
@@ -735,12 +738,32 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     }
     const pruneTimer = setInterval(pruneExpired, 60_000);
     pruneTimer.unref?.();
-    /** Room for one more record: past FILE_RECORDS_MAX the oldest ones whose
+    /** Room for one more record. Past FILE_RECORDS_MAX the oldest ones whose
      *  payment was refused go first, then the oldest that ended with no
      *  answer and nothing charged, so calls that cost nothing cannot fill the
-     *  store for everyone. Any other record (an answer, one that may have been
-     *  charged, a live run) never goes before its life ends, so a store full
-     *  of those refuses. */
+     *  store for everyone. Then the oldest finished answers a reader already
+     *  took (noteRead). Last, the finished records of whoever holds the most
+     *  of them (the caller that started them, as far as this process knows;
+     *  else the tool they ran): that holder's records with no answer first,
+     *  oldest first, then its oldest unread answers, so one party filling the
+     *  store gives up its own records before anyone else's. A record still
+     *  working never goes, so a store refuses only when every record in it
+     *  is a live run. */
+    const oldestFirst = (a, b) => (a[1].createdAtMs || 0) - (b[1].createdAtMs || 0);
+    const evict = (id, rec) => {
+      // A finished answer nobody read: if its run was paid for (a sale under
+      // the run's own key), the charge is booked for refund review.
+      if (rec.status === "completed" && !rec.read && !rec.removed && !rec.nothingTaken && isRunKey(rec.runKey) && typeof chargeOf === "function") {
+        const sinceMs = Number(rec.createdAtMs) - ORPHAN_SALE_LEAD_MS, untilMs = Math.min(now(), Number(rec.createdAtMs) + RUN_TIMEOUT_MS + ORPHAN_SALE_TAIL_MS);
+        void Promise.resolve().then(() => chargeOf({ slug: rec.slug, runKey: rec.runKey, payer: null, sinceMs, untilMs })).then((sale) => {
+          if (!sale || typeof sale !== "object") return;
+          try { onChargedFailure?.({ slug: rec.slug, receipt: { success: true, transaction: sale.tx, network: sale.network, payer: sale.payer ?? null }, priceUsd: sale.priceUsd, requestId: `task-${id}` }); } catch { /* never break a create */ }
+          log(`[${label}] an unread ${rec.slug} answer gave way to a new record in a full store; its payment is recorded for refund review`);
+        }).catch(() => {});
+      }
+      forgetResultSize(id);
+      unlinkRecord(id);
+    };
     function makeRoom() {
       if (known.size < FILE_RECORDS_MAX) return true;
       pruneExpired();
@@ -750,7 +773,30 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
           if (goes(rec) && !runs.has(id)) { forgetResultSize(id); unlinkRecord(id); }
         }
       }
+      if (known.size < FILE_RECORDS_MAX) return true;
+      const done = [...known].filter(([id, rec]) => isTerminal(rec.status) && !runs.has(id)).sort(oldestFirst);
+      for (const [id, rec] of done) {
+        if (known.size < FILE_RECORDS_MAX) return true;
+        if (rec.status === "completed" && rec.read) evict(id, rec);
+      }
+      while (known.size >= FILE_RECORDS_MAX) {
+        const held = new Map();
+        for (const e of done) { if (!known.has(e[0])) continue; const who = e[1].by ? `by:${e[1].by}` : `tool:${e[1].slug}`; if (!held.has(who)) held.set(who, []); held.get(who).push(e); }
+        // The holder of the most; between equals, one with a record that
+        // holds no answer, then the one whose record is oldest.
+        const spare = (list) => list.find(([, r]) => r.status !== "completed") || null;
+        let most = null;
+        for (const list of held.values()) if (!most || list.length > most.length || (list.length === most.length && spare(list) && !spare(most))) most = list;
+        if (!most) break;
+        const [id, rec] = spare(most) || most[0];
+        evict(id, rec);
+      }
       return known.size < FILE_RECORDS_MAX;
+    }
+    /** A finished answer was handed to a reader (tasks/get, a job poll). */
+    function noteRead(id) {
+      const rec = known.get(String(id || ""));
+      if (rec && rec.status === "completed") rec.read = true;
     }
 
     /**
@@ -758,10 +804,14 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
      * a tasks/get for that id would resolve, so this writes to disk FIRST and
      * reports failure rather than handing out a handle that does not exist.
      */
-    function create({ slug, controller = null, runKey = null, extra = null } = {}) {
+    /* `caller`: who started the run, as the caller's own limiter key. Kept
+     * in this process's memory only (never in the record or its state file),
+     * for makeRoom's last tier. */
+    function create({ slug, controller = null, runKey = null, extra = null, caller = null } = {}) {
       if (!makeRoom()) return null;
       const rec = newRecord(slug, runKey, extra);
       if (!write(rec)) return null;             // fail closed: no handle without durability
+      if (typeof caller === "string" && caller) known.get(rec.taskId).by = caller.slice(0, 120);
       if (controller) runs.set(rec.taskId, controller);
       return rec;
     }
@@ -885,6 +935,8 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
       activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes, getMeta, resultSizeOf,
+      /** Makes room for one more record now (makeRoom); false only when every record is a live run. */
+      hasRoom: makeRoom, noteRead,
       orphansChecked: () => orphansChecked,
       /** How many state reads came from a state file, and how many read the record and wrote one. */
       metaStats: () => ({ reads: metaReads, rebuilds: metaRebuilds }),

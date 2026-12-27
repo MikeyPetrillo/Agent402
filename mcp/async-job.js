@@ -35,10 +35,11 @@ export function shouldRequestAsync(advice, mode = "auto") {
 }
 
 export class AsyncJobPendingError extends Error {
-  constructor(message, { jobUrl, slug, job } = {}) {
+  constructor(message, { jobUrl, slug, job, gone = false } = {}) {
     super(message);
     this.name = "AsyncJobPendingError";
-    Object.assign(this, { jobUrl, slug, job: job || null, mayBeCharged: true });
+    // `gone`: the link no longer has the run, so it cannot be collected.
+    Object.assign(this, { jobUrl, slug, job: job || null, mayBeCharged: true, ...(gone ? { gone: true } : {}) });
   }
 }
 
@@ -155,7 +156,7 @@ export async function awaitJob(res, { baseUrl, fetchImpl, timeoutMs = DEFAULT_AS
       continue;
     }
     if (g.status === 404 || g.status === 410) {
-      throw new AsyncJobPendingError(`the job for "${slug}" is ${g.status === 410 ? "expired" : "unknown"} at ${jobUrl}`, { jobUrl, slug, job: doc });
+      throw new AsyncJobPendingError(`the job for "${slug}" is ${g.status === 410 ? "expired" : "unknown"} at ${jobUrl}`, { jobUrl, slug, job: doc, gone: true });
     }
     failures = 0;
     try { doc = await g.json(); } catch { doc = {}; }

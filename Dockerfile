@@ -22,7 +22,7 @@
 # runs better-sqlite3's node-gyp build even though the package ships
 # prebuilds), and the runtime image gets only the resulting node_modules, no
 # compiler and no npm cache.
-FROM node:24.24.0-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS deps
+FROM node:24.24.0-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
@@ -34,7 +34,7 @@ RUN { npm ci --omit=dev || { s=$?; echo "npm ci failed (exit $s); npm debug log:
       for f in "${HOME:-/root}"/.npm/_logs/*-debug-0.log; do [ -f "$f" ] && tail -n 200 "$f" >&2; done; exit $s; }; } \
   && node -e "new (require('better-sqlite3'))(':memory:').prepare('select 1').get()"
 
-FROM node:24.24.0-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+FROM node:24.24.0-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 WORKDIR /app
 ENV NODE_ENV=production
@@ -185,7 +185,15 @@ EXPOSE 3000
 # :25-:35 and :55-:59 each hour. 6 GB gives about twice the room at a few
 # hundred MB more peak heap; the container's memory limit is far above it
 # (scripts/test-heap-headroom.js).
-ENV NODE_OPTIONS="--max-semi-space-size=64 --max-old-space-size=6144"
+#
+# The ceiling is a build argument so a small host can lower it without editing
+# this file: `docker build --build-arg NODE_OLD_SPACE_MB=1024 .` for a machine
+# with 2 GB of memory (keep it under about three quarters of the container's
+# memory). It can also be replaced at run time: `docker run -e
+# NODE_OPTIONS="--max-old-space-size=1024" ...`. The default is the hosted
+# service's figure.
+ARG NODE_OLD_SPACE_MB=6144
+ENV NODE_OPTIONS="--max-semi-space-size=64 --max-old-space-size=${NODE_OLD_SPACE_MB}"
 # glibc gives each thread that calls malloc at once its own arena, sized from
 # the host's core count, and freed arena pages are rarely returned to the OS.
 # Two arenas keep native allocations (libvips, zlib, the browser bridge) in a

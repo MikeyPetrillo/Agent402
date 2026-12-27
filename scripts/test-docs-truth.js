@@ -104,7 +104,7 @@ function docFiles() {
   };
   walk(join(ROOT, "wiki"));
   walk(join(ROOT, "docs"));
-  for (const f of ["README.md", "llms-install.md", "mcp/README.md", "client/README.md", "tollbooth/README.md"]) {
+  for (const f of ["README.md", "llms-install.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "tollbooth/REFERENCE.md"]) {
     const p = join(ROOT, f);
     if (existsSync(p)) out.push(p);
   }
@@ -126,6 +126,8 @@ ok(onOtherHost("[![x](https://vet402.com/api/badge/host/agent402.tools.svg)]", "
 ok(!onOtherHost("see https://agent402.tools/api/nope", "see https://agent402.tools".length) && !onOtherHost("call `/api/nope`", "call `".length), "control: a path on our host, or a bare path, is still checked");
 
 const KNOWN_NON_CATALOG = new Set([
+  // The card processor's webhook, mounted with STRIPE_SECRET_KEY set (src/server.js).
+  "/api/stripe/webhook",
   // --- /v1, added when the route scan was widened past /api on 2026-08-24 ---
   // Free and informational, not priced catalog entries (same class as the /api
   // surfaces below).
@@ -161,7 +163,7 @@ const KNOWN_NON_CATALOG = new Set([
   // Free signed-receipt check (src/receipt-signing.js RECEIPT_VERIFY_PATH), outside CATALOG.
   "/api/receipts/verify",
   "/api/cacheable", "/api/cache-stats", "/api/pow", "/api/pow/challenge", "/api/skill-packs.json",
-  "/api/index/register", "/api/x402-economy", "/api/gateway-status", "/api/selfcheck",
+  "/api/index/register", "/api/index/check", "/api/index/validate", "/api/index/owner-choice", "/api/x402-economy", "/api/gateway-status", "/api/selfcheck",
   "/api/wish", "/api/route/execute", "/api/skill-packs",
   "/api/health", "/api/route/external-debug", "/api/market",
   "/api/mpp-index", "/api/mpp-leaderboard", "/api/mpp-index/register",
@@ -334,6 +336,9 @@ for (const file of files) {
     if (packSlugs.has(m[1])) continue;
     // A repository path (blob/main/skills/<dir>/...) is a file, not a pack page.
     if (/github\.com\/[^\s)]*\/(?:blob|tree)\/main$/.test(text.slice(Math.max(0, (m.index ?? 0) - 80), m.index ?? 0))) continue;
+    // A folder on the reader's machine or in a checkout (~/.claude/skills/<name>,
+    // ~/.openclaw/skills/<name>, ./skills/<dir>) is where a skill file goes, not a pack page.
+    if (/(?:\.claude|\.openclaw|\.)$/.test(text.slice(Math.max(0, (m.index ?? 0) - 10), m.index ?? 0))) continue;
     badSlugLinks++;
     if (badSlugLinks <= 12) console.error(`  dead pack link: ${rel} -> /skills/${m[1]}`);
   }

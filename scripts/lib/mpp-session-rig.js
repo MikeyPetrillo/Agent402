@@ -9,6 +9,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { tempo as tempoChain } from "viem/chains";
 import { Challenge, Credential } from "mppx";
 import { Session } from "mppx/tempo";
+import { tempo as tempoClient } from "mppx/client";
 import { createFakeTempo } from "./fake-tempo-escrow.js";
 
 export const TREASURY = "0x1111111111111111111111111111111111111111";
@@ -37,7 +38,7 @@ export const clientOn = (chain) => (account) => createClient({ account, chain: t
  *  402's session challenge, and sends the credential the mppx client makes. */
 export function makeBuyer(chain, { maxDeposit = "1" } = {}) {
   const account = privateKeyToAccount(generatePrivateKey());
-  const method = Session.Client.session({ account, getClient: async () => clientOn(chain)(account), maxDeposit });
+  const method = tempoClient.session({ account, getClient: async () => clientOn(chain)(account), maxDeposit });
   const sessionChallengeOf = (res) => {
     let list = [];
     try { list = Challenge.deserializeList(res.headers.get("www-authenticate") || ""); } catch { list = []; }

@@ -238,10 +238,12 @@ ok((await cr.approveRefundRequest("0123456789ab")).status === "not_listed" && (a
   ok(wd2.status === "refunded" && sentTo("pi_cs_wd2").length === 1, `...and the wind-down pass sends it (${wd2.status})`);
 }
 {
-  // A fraud warning on a USDC payment with automatic refunds on: nothing is
+  // A fraud warning on a USDC payment with automatic refunds on, for a case the
+  // card network stopped itself (the one kind sent without review, src/card-case.js): nothing is
   // sent without review, the day total is given back, and the review stays owed.
+  const BLOCK = { caseType: "block" };
   const c = await buy("cs_fw1", { pack: SMALL, charge: usdc(wallet(23)) });
-  const fw = await cr.fraudWarning("pi_cs_fw1");
+  const fw = await cr.fraudWarning("pi_cs_fw1", BLOCK);
   ok(fw.owed === true && fw.auto !== true && sentTo("pi_cs_fw1").length === 0, `a fraud warning on a USDC payment sends nothing automatically; the refund is owed for approval (${JSON.stringify(fw)})`);
   ok((await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state === "owed" && (await cr.refundRequestsOwed()).includes(c.keyId), "the fraud review stays owed and the key is on the owed list");
   // The fraud review's approval sends a USDC share only with `live`.
@@ -250,12 +252,17 @@ ok((await cr.approveRefundRequest("0123456789ab")).status === "not_listed" && (a
   const ap = await cr.approveFraudRefund(c.keyId, { live: true });
   ok(ap.status === "refunded" && sentTo("pi_cs_fw1").length === 1 && (await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state === "approved", `the operator's fraud-refund approval with live sends it and closes the review (${ap.status})`);
   // Control: the same warning on a card payment is refunded automatically, as before.
+  // A warning that names no such case sends nothing on a card either: it is owed for approval.
+  const n = await buy("cs_fw0", { pack: SMALL });
+  const fwn = await cr.fraudWarning("pi_cs_fw0");
+  ok(fwn.owed === true && fwn.auto !== true && sentTo("pi_cs_fw0").length === 0 && (await cr.fraudReviews()).find((x) => x.keyId === n.keyId)?.state === "owed", `control: a fraud warning that names no blocked case sends nothing on a card payment (${JSON.stringify(fwn)})`);
+  ok((await cr.approveFraudRefund(n.keyId)).status === "refunded" && sentTo("pi_cs_fw0").length === 1, "...and a person's approval sends it");
   const k = await buy("cs_fw2", { pack: SMALL });
-  const fwc = await cr.fraudWarning("pi_cs_fw2");
+  const fwc = await cr.fraudWarning("pi_cs_fw2", BLOCK);
   ok(fwc.auto === true && fwc.status === "refunded" && sentTo("pi_cs_fw2").length === 1 && (await cr.fraudReviews()).find((x) => x.keyId === k.keyId)?.state === "sent-on-warning", `control: a fraud warning on a card payment is still refunded automatically (${JSON.stringify(fwc)})`);
   // The general approval route's function closes a fraud review too.
   const m = await buy("cs_fw3", { pack: SMALL, charge: usdc(wallet(24)) });
-  await cr.fraudWarning("pi_cs_fw3");
+  await cr.fraudWarning("pi_cs_fw3", BLOCK);
   const apm = await cr.approveRefundRequest(m.keyId);
   ok(apm.status === "refunded" && sentTo("pi_cs_fw3").length === 1 && (await cr.fraudReviews()).find((x) => x.keyId === m.keyId)?.state === "approved", `approving the waiting request of a key under a fraud review closes the review as well (${apm.status})`);
 }
@@ -418,7 +425,7 @@ ok((await cr.refundsOwedWord(0)) === "ok", "with every approval made, nothing is
   const reqSend = sends.find((i) => inFn(i) === "requestRefundOf");
   const hold = src.lastIndexOf("if (charge.stablecoin && !approved) {", reqSend);
   ok(hold > fnAt("requestRefundOf") && /\n        continue;\n      \}/.test(src.slice(hold, reqSend)), "the holder's request reaches its send only past the stablecoin hold, which continues without sending");
-  same([...src.matchAll(/requestRefundOf\(([^)]*)\)/g)].map((m) => m[1]).filter((a) => /approved/.test(a)).sort(), ["hash, { cause = null, approved = false } = {}", "hit.hash, { approved: live === true }", "hit.hash, { approved: true }", "hits[0].hash, { cause: \"winddown\", approved: true }"], "an approved send is made only by the approval, the wind-down pass, and the fraud review when its route is given live: true");
+  same([...src.matchAll(/requestRefundOf\(([^)]*)\)/g)].map((m) => m[1]).filter((a) => /approved/.test(a)).sort(), ["hash, { cause = null, approved = false, mail = false } = {}", "hit.hash, { approved: live === true }", "hit.hash, { approved: true }", "hits[0].hash, { cause: \"winddown\", approved: true }"], "an approved send is made only by the approval, the wind-down pass, and the fraud review when its route is given live: true");
   ok(/async function approveFraudRefund\(keyId, \{ live = false \} = \{\}\)/.test(src) && /return approveFraudRefund\(keyId, \{ live: true \}\);/.test(src) && /_credits\.approveFraudRefund\(keyId, \{ live: req\.body\?\.live === true \}\)/.test(readFileSync(new URL("../src/server/operator-credits.js", import.meta.url), "utf8")), "the fraud review's approval is not live unless its caller says so: the route reads the boolean, and the approval route (itself live) passes it");
 }
 

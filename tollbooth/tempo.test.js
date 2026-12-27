@@ -1,9 +1,9 @@
 // Native MPP on Tempo for the tollbooth (0.9.0) - offline, stub relay.
-// Run from the repo root (uses mppx from the root node_modules only to prove
-// our dependency-free challenge interoperates with the reference codec).
+// Uses mppx (a devDependency, or the repository's own install) only to prove
+// our dependency-free challenge interoperates with the reference codec.
 import express from "express";
 import { Challenge } from "mppx";
-import { createTollbooth, tempoConfig, mintTempoChallenges, parseTempoCredential, checkTempoBinding, toBaseUnits, tempoFromEnv, TEMPO_USDC_E } from "./index.js";
+import { createTollbooth, tempoConfig, mintTempoChallenges, parseTempoCredential, checkTempoBinding, toBaseUnits, tempoFromEnv, resolveTempoToken, TEMPO_USDC_E, TEMPO_PATHUSD, TEMPO_OUSD, TEMPO_TOKENS, TEMPO_DEFAULT_CURRENCIES } from "./index.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -27,7 +27,9 @@ const cfg = tempoConfig({ apiKey: "k", recipient: RECIPIENT, splits: [{ recipien
 const www = mintTempoChallenges({ price: "$0.001", realm: "site.test", secretKey: SECRET, tempo: cfg });
 ok(typeof www === "string" && /^Payment /.test(www), "mint: WWW-Authenticate value minted");
 const parsed = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": www }));
-ok(parsed.length === 1 && parsed[0].method === "tempo" && parsed[0].intent === "charge", "mint: mppx parses our challenge as tempo/charge");
+ok(parsed.length === 2 && parsed.every((c) => c.method === "tempo" && c.intent === "charge"), "mint: mppx parses our challenges as tempo/charge");
+ok(parsed[0].request.currency === TEMPO_USDC_E && parsed[1].request.currency === TEMPO_OUSD && parsed[0].request.amount === parsed[1].request.amount, "mint: with no currency set, USDC.e is offered first and OUSD second, at the same amount");
+ok(Challenge.verify(parsed[1], { secretKey: SECRET }), "mint: the OUSD challenge carries its own HMAC-bound id");
 ok(Challenge.verify(parsed[0], { secretKey: SECRET }), "mint: mppx Challenge.verify agrees with our HMAC id binding");
 const req0 = parsed[0].request;
 ok(req0.amount === "1000" && req0.currency === TEMPO_USDC_E && req0.recipient === RECIPIENT && req0.methodDetails?.chainId === 4217 && req0.decimals === undefined, `mint: wire request is base units, no decimals, methodDetails.chainId (${JSON.stringify(req0).slice(0, 120)})`);
@@ -35,8 +37,37 @@ ok(Array.isArray(req0.methodDetails?.splits) && req0.methodDetails.splits[0].rec
 ok(mintTempoChallenges({ price: "$0.0001", realm: "site.test", secretKey: SECRET, tempo: cfg }) === null, "mint: a price the splits would exceed mints NOTHING (never an unpayable challenge)");
 ok(mintTempoChallenges({ price: "$0.001", realm: "site.test", secretKey: SECRET, tempo: tempoConfig({ apiKey: "k", recipient: RECIPIENT, currencies: [TEMPO_USDC_E, "0x20c0000000000000000000000000000000000000"] }) }).split(", Payment ").length === 2, "mint: one challenge per configured currency");
 
+// ---- currencies: names, the default pair, and what a seller set ----
+{
+  const base = { apiKey: "k", recipient: RECIPIENT };
+  const list = (over) => tempoConfig({ ...base, ...over }).currencies.join();
+  ok(list({}) === [TEMPO_USDC_E, TEMPO_OUSD].join() && TEMPO_DEFAULT_CURRENCIES.join() === list({}), "currencies: the default is USDC.e then OUSD");
+  ok(list({ currency: TEMPO_USDC_E }) === TEMPO_USDC_E && list({ currency: TEMPO_PATHUSD }) === TEMPO_PATHUSD, "currencies: a seller who set `currency` offers that one token only");
+  ok(list({ currencies: [TEMPO_PATHUSD, TEMPO_USDC_E] }) === [TEMPO_PATHUSD, TEMPO_USDC_E].join() && list({ currencies: [TEMPO_USDC_E] }) === TEMPO_USDC_E, "currencies: a seller who set `currencies` offers exactly those, in that order");
+  ok(list({ currencies: [TEMPO_USDC_E], currency: TEMPO_OUSD }) === TEMPO_USDC_E, "currencies: `currencies` still wins over `currency`");
+  ok(list({ currencies: ["usdc", "pathusd", "ousd"] }) === [TEMPO_USDC_E, TEMPO_PATHUSD, TEMPO_OUSD].join() && list({ currency: " OUSD " }) === TEMPO_OUSD && list({ currencies: ["Usdc"] }) === TEMPO_USDC_E, "currencies: the names usdc, pathusd and ousd stand for their addresses, in any case");
+  ok(list({ currencies: ["usdc", TEMPO_USDC_E.toLowerCase(), "ousd"] }) === [TEMPO_USDC_E, TEMPO_OUSD].join(), "currencies: a token listed twice mints one challenge");
+  ok(resolveTempoToken("ousd") === TEMPO_OUSD && resolveTempoToken("0xabc") === "0xabc" && resolveTempoToken("dai") === "dai", "currencies: an address or an unknown word is kept as written");
+  let bad = null;
+  try { tempoConfig({ ...base, currencies: ["usdc", "dai"] }); } catch (e) { bad = e; }
+  ok(/usdc, pathusd, ousd/.test(bad?.message || ""), "currencies: a name that is not listed throws at config time, naming the ones that are");
+  bad = null;
+  try { tempoConfig({ ...base, currencies: [] }); } catch (e) { bad = e; }
+  ok(bad, "currencies: an empty list still throws");
+  ok(TEMPO_TOKENS.map((t) => `${t.name}:${t.address}:${t.decimals}`).join() === `usdc:${TEMPO_USDC_E}:6,pathusd:${TEMPO_PATHUSD}:6,ousd:${TEMPO_OUSD}:6`, "currencies: the table names three six-decimal tokens");
+  const only = tempoConfig({ ...base, currency: "usdc" });
+  const both = mintTempoChallenges({ price: "$0.001", realm: "site.test", secretKey: SECRET, tempo: tempoConfig(base) });
+  const ousdCh = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": both }))[1];
+  const raw = (name) => both.split(", Payment ")[1].match(new RegExp(`${name}="([^"]+)"`))[1];
+  const ousdCred = parseTempoCredential(`Payment ${b64url(JSON.stringify({ challenge: { id: ousdCh.id, realm: ousdCh.realm, method: "tempo", intent: "charge", request: raw("request"), expires: raw("expires"), opaque: raw("opaque") }, payload: { type: "transaction", signature: "0xab" } }))}`);
+  ok(checkTempoBinding(ousdCred, { secretKey: SECRET, realm: "site.test", price: "$0.001", tempo: tempoConfig(base) }).ok === true, "binding: the OUSD challenge of a default gate binds");
+  ok(/currency is not one this gate offers/.test(checkTempoBinding(ousdCred, { secretKey: SECRET, realm: "site.test", price: "$0.001", tempo: only }).reason || ""), "binding: an OUSD challenge does not pay a gate whose seller set USDC.e alone");
+}
+
 // credential builder (payload shape a tempo client sends; the stub relay validates it)
-const credFor = (challenge, over = {}) => `Payment ${b64url(JSON.stringify({ challenge: { ...challenge, ...over }, payload: { type: "transaction", signature: `0x${"ab".repeat(70)}` } }))}`;
+// Each challenge gets a signed transaction of its own, as a wallet makes them.
+const signedFor = (ch) => `0x${Buffer.from(String(ch.id)).toString("hex")}${"ab".repeat(70)}`;
+const credFor = (challenge, over = {}) => `Payment ${b64url(JSON.stringify({ challenge: { ...challenge, ...over }, payload: { type: "transaction", signature: signedFor({ ...challenge, ...over }) } }))}`;
 const chObj = { id: parsed[0].id, realm: parsed[0].realm, method: "tempo", intent: "charge", request: www.match(/request="([^"]+)"/)[1], expires: parsed[0].expires, opaque: parsed[0].opaque };
 const cred = parseTempoCredential(credFor(chObj));
 ok(cred && cred.challenge.id === chObj.id && cred.payload.type === "transaction", "parseTempoCredential: well-formed tempo credential parses");
@@ -50,13 +81,16 @@ ok(/realm/.test(checkTempoBinding(cred, { secretKey: SECRET, realm: "other.test"
 ok(tempoFromEnv({}) === null, "env: no TOLLBOOTH_TEMPO_API_KEY -> off");
 const envCfg = tempoFromEnv({ TOLLBOOTH_TEMPO_API_KEY: "k", TOLLBOOTH_TEMPO_RECIPIENT: RECIPIENT, TOLLBOOTH_TEMPO_SPLITS: `${FEE_TO}:0.0002` });
 ok(envCfg.apiKey === "k" && envCfg.recipient === RECIPIENT && envCfg.splits[0].amount === "0.0002", "env: key, recipient, splits parse");
+ok(tempoConfig(envCfg).currencies.join() === [TEMPO_USDC_E, TEMPO_OUSD].join(), "env: with no TOLLBOOTH_TEMPO_CURRENCY the gate offers USDC.e then OUSD");
+ok(tempoConfig(tempoFromEnv({ TOLLBOOTH_TEMPO_API_KEY: "k", TOLLBOOTH_TEMPO_RECIPIENT: RECIPIENT, TOLLBOOTH_TEMPO_CURRENCY: "usdc" })).currencies.join() === TEMPO_USDC_E, "env: TOLLBOOTH_TEMPO_CURRENCY=usdc offers USDC.e alone");
+ok(tempoConfig(tempoFromEnv({ TOLLBOOTH_TEMPO_API_KEY: "k", TOLLBOOTH_TEMPO_RECIPIENT: RECIPIENT, TOLLBOOTH_TEMPO_CURRENCY: `pathusd, ${TEMPO_OUSD}` })).currencies.join() === [TEMPO_PATHUSD, TEMPO_OUSD].join(), "env: TOLLBOOTH_TEMPO_CURRENCY takes names and addresses, in order");
 
 // ---- gate end to end (tempo-only, no x402 middleware) ----
 const calls = { validate: [], broadcast: [] };
-let broadcastOk = true, validateOk = true;
+let broadcastOk = true, validateOk = true, broadcastError = "relay HTTP 400 invalid_payment";
 const relay = {
   async validate(input) { calls.validate.push(input); return validateOk ? { ok: true } : { ok: false, error: "relay HTTP 400 invalid_payment" }; },
-  async broadcast(input, { idempotencyKey }) { calls.broadcast.push({ input, idempotencyKey }); return broadcastOk ? { ok: true, receipt: { method: "tempo", reference: `0x${"cd".repeat(32)}`, timestamp: new Date().toISOString() } } : { ok: false, error: "relay HTTP 503 temporarily_unavailable" }; },
+  async broadcast(input, { idempotencyKey }) { calls.broadcast.push({ input, idempotencyKey }); return broadcastOk ? { ok: true, receipt: { method: "tempo", reference: `0x${"cd".repeat(32)}`, timestamp: new Date().toISOString() } } : { ok: false, error: broadcastError }; },
 };
 const app = express();
 let handlerRuns = 0, handlerStatus = 200;
@@ -91,17 +125,40 @@ ok(handlerRuns === 1, "gate: handler ran exactly once");
 const again = await fetch(`${url}/paid`, { headers: { Authorization: credFor(liveChObj) } });
 const againBody = await again.json();
 ok(again.status === 402 && againBody.problem?.type === "https://paymentauth.org/problems/invalid-challenge" && /already used/.test(againBody.problem.detail) && handlerRuns === 1 && calls.broadcast.length === 1, "gate: replaying a spent credential -> 402 invalid-challenge problem, handler not run, nothing broadcast");
+// one signed transaction, sent with a second challenge
+const swapped = JSON.parse(Buffer.from(credFor(liveChObj).split(" ")[1], "base64url").toString());
+swapped.challenge = await (async () => { const r = await fetch(`${url}/paid`); const w = r.headers.get("www-authenticate"); const c = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": w }))[0]; return { id: c.id, realm: c.realm, method: "tempo", intent: "charge", request: w.match(/request="([^"]+)"/)[1], expires: c.expires, opaque: c.opaque }; })();
+const reuse = await fetch(`${url}/paid`, { headers: { Authorization: `Payment ${b64url(JSON.stringify(swapped))}` } });
+ok(reuse.status === 402 && handlerRuns === 1 && calls.broadcast.length === 1, "gate: one signed transaction pays once, whichever challenge it is sent with");
 // handler failure -> no broadcast
 const fresh = async () => { const r = await fetch(`${url}/paid`); const w = r.headers.get("www-authenticate"); const c = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": w }))[0]; return { id: c.id, realm: c.realm, method: "tempo", intent: "charge", request: w.match(/request="([^"]+)"/)[1], expires: c.expires, opaque: c.opaque }; };
 handlerStatus = 500;
 const failed = await fetch(`${url}/paid`, { headers: { Authorization: credFor(await fresh()) } });
 ok(failed.status === 500 && calls.broadcast.length === 1, "gate: a failing handler is never broadcast (buyer not charged), its own status passes through");
 handlerStatus = 200;
-// broadcast failure after success -> 402, body discarded
+// broadcast failure after success: the relay has said this of a payment that
+// settled, so no verdict is read from it
 broadcastOk = false;
 const bfail = await fetch(`${url}/paid`, { headers: { Authorization: credFor(await fresh()) } });
 const bfailBody = await bfail.json();
-ok(bfail.status === 402 && bfailBody.problem?.type === "https://paymentauth.org/problems/verification-failed" && bfailBody.result === undefined && /temporarily_unavailable/.test(bfailBody.problem.detail), `gate: broadcast failure after a successful handler -> 402 verification-failed, handler body discarded, relay reason surfaced (${bfail.status} ${JSON.stringify(bfailBody).slice(0, 300)})`);
+ok(bfail.status === 503 && bfailBody.charged === "unknown" && bfailBody.result === undefined, `gate: a relay that refuses the broadcast for a reason that does not say nothing was sent -> 503, outcome not known, handler body discarded (${bfail.status} ${JSON.stringify(bfailBody).slice(0, 300)})`);
+// no answer to the broadcast (a 5xx): the transaction may still land, so the
+// buyer is not told "not charged", and the same credential sent again goes out
+// as the same broadcast, once.
+{
+  broadcastError = "relay HTTP 503 temporarily_unavailable";
+  const auth = { headers: { Authorization: credFor(await fresh()) } };
+  const n0 = calls.broadcast.length;
+  const u = await fetch(`${url}/paid`, auth);
+  const ub = await u.json();
+  ok(u.status === 503 && ub.charged === "unknown" && /may have been charged/.test(ub.message) && ub.result === undefined && u.headers.get("retry-after") === "30" && u.headers.get("cache-control") === "no-store", `gate: a broadcast with no answer -> 503, outcome not known, never "not charged" (${u.status} ${JSON.stringify(ub).slice(0, 160)})`);
+  broadcastOk = true;
+  const a = await fetch(`${url}/paid`, auth);
+  const sent = calls.broadcast.slice(n0);
+  ok(a.status === 200 && (await a.json()).result === "ok" && sent.length === 2 && sent[0].idempotencyKey === sent[1].idempotencyKey, `gate: the same credential again is served, broadcast under the same idempotency key (${a.status})`);
+  const third = await fetch(`${url}/paid`, auth);
+  ok(third.status === 402 && calls.broadcast.length === n0 + 2, "gate: and once served it is spent");
+}
 broadcastOk = true;
 // validate failure -> 402, handler never runs
 validateOk = false;
@@ -138,6 +195,18 @@ ok(tampered.status === 402 && (await tampered.json()).problem?.type === "https:/
   ok(pa.status === 200 && pb.status === 200 && handlerRuns === runsBefore + 2, `gate: both same-millisecond credentials are accepted (${pa.status}, ${pb.status})`);
   const pc = await fetch(`${url}/paid`, { headers: { Authorization: credFor(a, { opaque: b.opaque }) } });
   ok(pc.status === 402 && (await pc.json()).problem?.type === "https://paymentauth.org/problems/invalid-challenge", "gate: a credential whose opaque was swapped no longer HMAC-verifies");
+}
+{
+  // The same default gate is paid by a wallet that holds only OUSD: it picks the second challenge.
+  const again = (await fetch(`${url}/paid`)).headers.get("www-authenticate") || "";
+  const list = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": again }));
+  ok(list.length === 2 && list[0].request.currency === TEMPO_USDC_E && list[1].request.currency === TEMPO_OUSD, "gate: a default gate's 402 offers USDC.e then OUSD");
+  const part = again.split(", Payment ")[1];
+  const raw = (name) => part.match(new RegExp(`${name}="([^"]+)"`))[1];
+  const before = calls.broadcast.length;
+  const r = await fetch(`${url}/paid`, { headers: { Authorization: credFor({ id: list[1].id, realm: list[1].realm, method: "tempo", intent: "charge", request: raw("request"), expires: raw("expires"), opaque: raw("opaque") }) } });
+  await r.arrayBuffer();
+  ok(r.status === 200 && r.headers.get("x-tollbooth-paid") === "mpp-tempo" && calls.broadcast.length === before + 1 && calls.broadcast.at(-1).input.challenge.request.currency === TEMPO_OUSD, `gate: a credential for the OUSD challenge is served and broadcast in OUSD (got ${r.status})`);
 }
 server.close();
 
@@ -182,7 +251,12 @@ server.close();
   const chReq = (amount = "1000") => b64url(JSON.stringify({ amount, currency: TEMPO_USDC_E, recipient: RECIPIENT, methodDetails: { chainId: 4217 } }));
   const CH_ID = "ch-tempo-confirm-test";
   const cred = (over = {}) => ({ challenge: { id: over.id ?? CH_ID, request: over.request ?? chReq() }, payload: over.payload ?? { type: "transaction", signature: SUBMITTED } });
-  const { encode: encodeMemo } = await import("../node_modules/mppx/dist/tempo/Attribution.js");
+  // mppx's own memo encoder, a file its exports do not name: found beside
+  // wherever "mppx" resolves from here (this folder's install, or the
+  // repository's), never by a fixed path to one node_modules.
+  const mppxEntry = import.meta.resolve("mppx");
+  const mppxRoot = mppxEntry.slice(0, mppxEntry.lastIndexOf("/node_modules/mppx/") + "/node_modules/mppx/".length);
+  const { encode: encodeMemo } = await import(`${mppxRoot}dist/tempo/Attribution.js`);
   const memoFor = (id) => encodeMemo({ challengeId: id, serverId: "site.test", clientId: "buyer" });
   const TRANSFER_WITH_MEMO = "0x57bc7354aa85aed339e000bccffabbc529466af35f0772c8f8ee1145927de7f0";
   const receiptFor = ({ status = "0x1", token = TEMPO_USDC_E, to = RECIPIENT, amount = 1000n, memo = memoFor(CH_ID), withMemoEvent = true } = {}) => {
@@ -235,10 +309,10 @@ server.close();
     const w = r.headers.get("www-authenticate");
     const c = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": w }))[0];
     const res4 = await fetch(`${s4.url}/p`, { headers: { Authorization: credFor({ id: c.id, realm: c.realm, method: "tempo", intent: "charge", request: w.match(/request="([^"]+)"/)[1], expires: c.expires, opaque: c.opaque }) } });
-    ok(res4.status === 402 && (await res4.json()).problem?.type === "https://paymentauth.org/problems/verification-failed", "gate: confirm:false disables the fallback entirely (402 as before)");
+    ok(res4.status === 503 && (await res4.json()).charged === "unknown", "gate: confirm:false disables the fallback entirely (the outcome is not known)");
     s4.server.close();
   }
-  // Gate: default confirm with the suite's fake signature must answer 402
+  // Gate: default confirm with the suite's fake signature must answer
   // WITHOUT any RPC fetch (no candidates -> no network in offline runs).
   {
     let rpcCalls = 0;
@@ -250,7 +324,7 @@ server.close();
     const w = r.headers.get("www-authenticate");
     const c = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": w }))[0];
     const res5 = await fetch(`${s5.url}/p`, { headers: { Authorization: credFor({ id: c.id, realm: c.realm, method: "tempo", intent: "charge", request: w.match(/request="([^"]+)"/)[1], expires: c.expires, opaque: c.opaque }) } });
-    ok(res5.status === 402 && rpcCalls === 0, "gate: default confirm derives no candidates from a non-0x76 signature and never touches the RPC (offline-safe)");
+    ok(res5.status === 503 && rpcCalls === 0, "gate: default confirm derives no candidates from a non-0x76 signature and never touches the RPC (offline-safe)");
     s5.server.close();
   }
 }

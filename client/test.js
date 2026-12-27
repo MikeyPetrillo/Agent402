@@ -239,7 +239,7 @@ function guardedSeller({ priceOf, answer = () => new Response(JSON.stringify({ o
     c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.01" }]]);
     let e = null; try { await c.call("cheap"); } catch (err) { e = err; }
     ok(e && e.status === 402 && e.slug === "cheap" && e.paid === false, "a wallet-only refusal with no payer carries status 402, the slug and paid:false on the Error");
-    ok(/wallet-only/.test(e?.message || ""), "...and the message still says what to construct");
+    ok(/creditsKey[\s\S]*x402Client[\s\S]*mppClient/.test(e?.message || "") && !/wallet-only/.test(e.message), "...and the message says what to construct, a credits key first, and does not call the tool wallet-only");
   }
 
   // daily cap sums across calls and blocks the one that would cross it
@@ -335,7 +335,98 @@ function guardedSeller({ priceOf, answer = () => new Response(JSON.stringify({ o
 // quotes; anything else is refused naming the variable and the form, never
 // the value. The helper is the same file the MCP package ships.
 {
-  const { normalizeEvmKey, evmKeyOrNull, EVM_KEY_FORM } = await import("./index.js");
+  const { normalizeEvmKey, evmKeyOrNull, EVM_KEY_FORM, normalizeCreditsKey } = await import("./index.js");
+  for (const raw of [undefined, null, "", "  "]) {
+    let e = null; try { normalizeEvmKey(raw, "MY_KEY"); } catch (err) { e = err; }
+    ok(e && /^MY_KEY is not set/.test(e.message) && !/is set but/.test(e.message), `an unset wallet key (${JSON.stringify(raw) ?? "undefined"}) is said to be not set (${e?.message})`);
+  }
+  // A credits key: trimmed, or refused at construction by the same TypeError.
+  const ck = `a402_${"c".repeat(40)}`;
+  ok(new Agent402({ creditsKey: ` ${ck}\n` }).creditsKey === ck && [undefined, null, ""].every((v) => new Agent402({ creditsKey: v }).creditsKey === null) && normalizeCreditsKey(`${ck}\t`) === ck, "creditsKey: whitespace around it is trimmed; undefined, null and an empty string are no key");
+  for (const raw of [`"${ck}"`, `\'${ck}\'`, `Bearer ${ck}`, `"bearer ${ck}"\n`, `\u201c${ck}\u201d`]) ok(new Agent402({ creditsKey: raw }).creditsKey === ck, "creditsKey: quotes and a leading Bearer around a pasted key are dropped");
+  for (const raw of [`${ck.slice(0, 9)} ${ck.slice(9)}`, "a402_short", 42]) {
+    let e = null; try { new Agent402({ creditsKey: raw }); } catch (err) { e = err; }
+    ok(e instanceof TypeError && /^creditsKey is not a prepaid credits key/.test(e.message) && !e.message.includes("cccc"), `creditsKey: a malformed key is a TypeError that does not print it (${e?.message})`);
+    ok(/a space or a line break inside it/.test(e.message) === (typeof raw === "string" && raw.includes(" ")), "creditsKey: a space inside the key is named, and only then");
+  }
+  // The environment's settings: read when the option is left out, never over an option or a wallet.
+  {
+    const names = ["AGENT402_CREDITS_KEY", "AGENT402_URL", "AGENT402_BASE_URL", "AGENT402_UPSTREAM", "AGENT402_MAX_PER_CALL", "AGENT402_MAX_PER_CALL_USD", "AGENT402_MAX_USD_PER_DAY", "AGENT402_DAILY_LIMIT_USD"];
+    const had = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+    const withEnv = (env, fn) => { for (const n of names) delete process.env[n]; Object.assign(process.env, env); try { return fn(); } finally { for (const n of names) { if (had[n] === undefined) delete process.env[n]; else process.env[n] = had[n]; } } };
+    const other = `a402_${"d".repeat(40)}`, payFetch = async () => { throw new Error("unused"); };
+    withEnv({ AGENT402_CREDITS_KEY: `"${ck}"`, AGENT402_URL: "http://127.0.0.1:9/" }, () => {
+      const c = new Agent402();
+      ok(c.creditsKey === ck && c.baseUrl === "http://127.0.0.1:9", "AGENT402_CREDITS_KEY and AGENT402_URL are read when no option is passed");
+      ok(new Agent402({ creditsKey: other }).creditsKey === other && new Agent402({ creditsKey: null }).creditsKey === null && new Agent402({ fetch: payFetch }).creditsKey === null && new Agent402({ mppClient: { createCredential: () => "" } }).creditsKey === null && new Agent402({ baseUrl: "https://x.example" }).baseUrl === "https://x.example", "an explicit option or a wallet wins over the environment");
+    });
+    // The environment's key goes to the hosted service or an address the environment names, never to one only code names.
+    {
+      const said = [], was = console.warn; console.warn = (m) => said.push(String(m));
+      const keyAt = (env, baseUrl) => withEnv({ AGENT402_CREDITS_KEY: ck, ...env }, () => new Agent402({ baseUrl }).creditsKey);
+      try {
+        ok(keyAt({}, "https://agent402.tools/") === ck && keyAt({ AGENT402_URL: "http://127.0.0.1:9" }, "http://127.0.0.1:9/") === ck && keyAt({ AGENT402_UPSTREAM: "http://127.0.0.1:7" }, "http://127.0.0.1:7") === ck && said.length === 0, "the environment's key is used at the hosted service and at an address the environment names");
+        ok(["https://other.example", "https://agent402.tools.other.example", "https://agent402.tools@other.example", "http://agent402.tools", "http://127.0.0.1:9"].every((u) => keyAt({ AGENT402_URL: "http://127.0.0.1:8" }, u) === null) && keyAt({}, "https://other.example") === null, "it is not used at another host, port or scheme passed in code");
+        ok(said.filter((m) => /AGENT402_CREDITS_KEY is not sent to https:\/\/other\.example, because that address was passed in code\. To use a key there, pass \{ creditsKey \}/.test(m)).length === 1 && !said.some((m) => m.includes(ck)), `a warning says so once for a host, without the key (${said[0]})`);
+        said.length = 0;
+        ok(withEnv({ AGENT402_CREDITS_KEY: ck }, () => new Agent402({ baseUrl: "https://third.example", creditsKey: ck }).creditsKey) === ck && withEnv({ AGENT402_CREDITS_KEY: ck }, () => new Agent402({ baseUrl: "https://third.example", creditsKey: null }).creditsKey) === null && said.length === 0, "a creditsKey passed beside the address is used, and null is none, with no warning");
+        const sent = [];
+        const hosts = async (url, init) => { sent.push(init?.headers?.Authorization ?? null); return Response.json({}); };
+        process.env.AGENT402_CREDITS_KEY = ck;
+        let b; try { b = await (await import("./index.js")).creditsBalance({ baseUrl: "https://third.example", fetchImpl: hosts }); } finally { delete process.env.AGENT402_CREDITS_KEY; }
+        ok(b.reason === "not-set" && /passed in code/.test(b.message) && sent.length === 0, `creditsBalance: the same rule, and nothing is sent (${b.message})`);
+      } finally { console.warn = was; if (had.AGENT402_CREDITS_KEY !== undefined) process.env.AGENT402_CREDITS_KEY = had.AGENT402_CREDITS_KEY; }
+    }
+    // One set of names for the address, in one order: an address set under any of them never falls through to the live service.
+    {
+      const said = [], was = console.warn; console.warn = (m) => said.push(String(m));
+      try {
+        const at = (env) => withEnv(env, () => new Agent402().baseUrl);
+        ok(at({ AGENT402_BASE_URL: "http://127.0.0.1:8/" }) === "http://127.0.0.1:8" && at({ AGENT402_UPSTREAM: "http://127.0.0.1:7" }) === "http://127.0.0.1:7" && said.length === 0, "AGENT402_BASE_URL or AGENT402_UPSTREAM alone is the address, with no warning");
+        ok(at({ AGENT402_URL: "http://127.0.0.1:9/", AGENT402_BASE_URL: "http://127.0.0.1:9" }) === "http://127.0.0.1:9" && said.length === 0, "two names with one address say nothing");
+        ok(at({ AGENT402_URL: "http://127.0.0.1:9", AGENT402_BASE_URL: "http://127.0.0.1:8", AGENT402_UPSTREAM: "http://127.0.0.1:7" }) === "http://127.0.0.1:9" && at({ AGENT402_BASE_URL: "http://127.0.0.1:8", AGENT402_UPSTREAM: "http://127.0.0.1:7" }) === "http://127.0.0.1:8" && said.length === 2 && /using AGENT402_URL$/.test(said[0]) && /using AGENT402_BASE_URL$/.test(said[1]), `AGENT402_URL, then AGENT402_BASE_URL, then AGENT402_UPSTREAM; a second one that differs is named (${said[0]})`);
+        let e = null; try { at({ AGENT402_BASE_URL: "localhost:3000" }); } catch (err) { e = err; }
+        ok(e instanceof TypeError && /^AGENT402_BASE_URL is not an http/.test(e.message), `an address that is not one is refused by its name (${e?.message})`);
+      } finally { console.warn = was; }
+    }
+    const caps = (env, opts) => withEnv(env, () => { const { limits } = new Agent402(opts).spendingSummary(); return [limits.maxPerCallUsd, limits.dailyLimitUsd].join(); });
+    const quiet = console.warn; console.warn = () => {};
+    try {
+      ok(caps({}) === "5," && caps({ AGENT402_MAX_PER_CALL: "2", AGENT402_MAX_PER_CALL_USD: "0.5" }) === "0.5," && caps({ AGENT402_MAX_PER_CALL: "0.5", AGENT402_MAX_PER_CALL_USD: "off" }) === "0.5,", `a cap set under both names takes the lower (${caps({ AGENT402_MAX_PER_CALL: "2", AGENT402_MAX_PER_CALL_USD: "0.5" })})`);
+      ok(caps({ AGENT402_MAX_USD_PER_DAY: "3", AGENT402_DAILY_LIMIT_USD: "1" }) === "5,1" && caps({ AGENT402_MAX_USD_PER_DAY: "0" }) === "5,0" && caps({ AGENT402_MAX_PER_CALL: "off", AGENT402_MAX_USD_PER_DAY: "off" }) === ",", "the daily cap is read the same way; 0 a day pays nothing");
+      ok(caps({ AGENT402_MAX_PER_CALL: "five", AGENT402_MAX_USD_PER_DAY: "x" }) === "5,0", "a cap that is not an amount never removes the limit");
+      ok(caps({ AGENT402_MAX_PER_CALL: "1", AGENT402_MAX_USD_PER_DAY: "1" }, { maxPerCallUsd: 3, dailyLimitUsd: null }) === "3,", "an option passed in code wins");
+    } finally { console.warn = quiet; }
+  }
+  // The free key check, and what a refused key says.
+  {
+    const { creditsBalance, toolErrorResult } = await import("./index.js");
+    const answer = (status, body) => async (url, init) => { answer.auth = new Headers(init.headers).get("authorization"); answer.url = String(url); return new Response(JSON.stringify(body), { status }); };
+    const at = (status, body, creditsKey = ck) => creditsBalance({ creditsKey, baseUrl: "http://svc.test", fetchImpl: answer(status, body) });
+    const good = await at(200, { balanceUsd: 4.99 }, `Bearer ${ck}`);
+    ok(good.valid === true && good.balanceUsd === 4.99 && answer.url === "http://svc.test/api/credits/balance" && answer.auth === `Bearer ${ck}` && /\$4\.99 is left/.test(good.message), `creditsBalance: a key that works, and what is left (${good.message})`);
+    const reasons = [(await at(401, { error: "x" })).reason, (await at(200, { balanceUsd: 1, disabled: true })).reason, (await at(200, { balanceUsd: 0, refund: { state: "refunded" } })).reason, (await at(200, {}, "a402_short")).reason, (await at(200, {}, null)).reason];
+    ok(reasons.join() === "unknown,disabled,refunded,malformed,not-set", `creditsBalance: why a key does not work (${reasons})`);
+    let e = null; try { await at(503, { error: "busy" }); } catch (err) { e = err; }
+    ok(e instanceof (await import("./index.js")).Agent402Error && e.status === 503 && e.paid === false, `creditsBalance: an answer that is neither throws (${e?.message})`);
+    ok((await new Agent402({ creditsKey: ck, baseUrl: "http://svc.test", fetchImpl: answer(200, { balanceUsd: 2 }) }).balance()).balanceUsd === 2, "client.balance() reads the client's own key");
+    const row = { slug: "paid", path: "/api/paid", method: "POST", price: "$0.01", computePayable: false };
+    const refused = async (body, opts = { creditsKey: ck }) => { const c = new Agent402({ baseUrl: "http://svc.test", cache: false, ...opts, fetchImpl: async (u) => (String(u).endsWith("/api/pricing") ? new Response(JSON.stringify({ endpoints: [row] })) : new Response(JSON.stringify(body), { status: 402 })) }); try { await c.call("paid", {}); return null; } catch (err) { return err; } };
+    for (const reason of ["unknown", "malformed", "disabled", "frozen"]) {
+      const err = await refused({ reason, error: "The key is refused.", balanceUsd: 0, topup: "http://svc.test/credits" });
+      ok(!/top ?up|add credits/i.test(err.message + toolErrorResult(err).error.nextStep), `a ${reason} key is not told to top up (${err.message} | ${toolErrorResult(err).error.nextStep})`);
+    }
+    const low = await refused({ reason: "insufficient", error: "Not enough.", balanceUsd: 0.001, topup: "http://svc.test/credits" });
+    ok(/add credits at http:\/\/svc\.test\/credits\/account/.test(low.message) && new Set(`${low.message} ${toolErrorResult(low).error.nextStep}`.match(/https?:\/\/[^\s;,)]*[^\s;,).]/g)).size === 1, `control: a low balance is, at one address (${low.message} | ${toolErrorResult(low).error.nextStep})`);
+    const bound = await refused({ reason: "third-party-purchase", error: "This tool buys from an outside seller." });
+    ok(/takes a wallet payment, not a credits key/.test(bound.message) && /This tool takes a wallet payment, not a credits key/.test(toolErrorResult(bound).error.nextStep), `a tool a credits key does not pay for says so in plain words (${bound.message})`);
+    const none = await refused({}, { creditsKey: null });
+    ok(none.code === "WALLET_REQUIRED" && /http:\/\/svc\.test\/credits/.test(none.message) && /AGENT402_CREDITS_KEY/.test(none.message), `WALLET_REQUIRED names the page that sells credits (${none.message})`);
+  }
+  for (const slug of [5, undefined, null, {}]) {
+    let e = null; try { await new Agent402({ fetchImpl: async () => { throw new Error("reached the network"); } }).call(slug); } catch (err) { e = err; }
+    ok(e instanceof TypeError && /slug/.test(e.message), `call(${JSON.stringify(slug)}): a slug that is not a string is a TypeError, before any request (${e?.message})`);
+  }
   const hex = "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
   for (const raw of [`0x${hex}`, hex, `  ${hex}\n`, `"0x${hex}"`, `0X${hex.toUpperCase()}`]) ok(normalizeEvmKey(raw) === `0x${hex}`, `a key given as ${JSON.stringify(raw.slice(0, 6))}... reads as the same key`);
   let e = null;
@@ -407,7 +498,73 @@ function guardedSeller({ priceOf, answer = () => new Response(JSON.stringify({ o
   ok((await verifyReceipt(jws, { keys: doc.keys, body: body + " " })).reason === "response_mismatch", "verifyReceipt: other bytes fail");
   const pkg = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "package.json"), "utf8"));
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.js"), "utf8");
-  ok(pkg.files.includes("receipt.js") && !/verifyReceipt\(/.test(src), "receipt.js ships, and the client never verifies on its own (no default behavior change)");
+  const uses = src.split("verifyReceipt(").length - 1;
+  const inVerify = src.indexOf("verifyReceipt(") > src.indexOf("async callWithReceipt(") && src.indexOf("verifyReceipt(") < src.indexOf("async estimate(");
+  ok(pkg.files.includes("receipt.js") && uses === 1 && inVerify, "receipt.js ships, and the client verifies only when callWithReceipt's verify() is called (no default behavior change)");
+
+  // callWithReceipt: the receipt, the settlement and what verifyReceipt needs,
+  // beside the answer call() returns. A credits-paid call here; the receipt
+  // rides whatever rail paid.
+  const KEY = `a402_${"r".repeat(40)}`;
+  const answers = { "/api/hash": '{"hash":"abc","n":1}', "/api/whois": '{"domain":"example.com"}' };
+  const settle = { success: true, transaction: "0xfeed", network: "eip155:8453", payer: "0x00000000000000000000000000000000000000aa" };
+  const sent = [];
+  const receiptFor = (method, path, input, text) => srv.signReceipt(srv.buildReceiptRecord({ method, path: path.split("?")[0], requestSha256: srv.requestDigest(method, path, input), responseSha256: srv.responseDigest(Buffer.from(text)), rail: "credits", settlement: "debit-1", priceUsd: 0.002 }), signer);
+  const stub = async (url, init = {}) => {
+    const u = new URL(String(url));
+    const json = (status, text, headers = {}) => new Response(text, { status, headers: { "content-type": "application/json", ...headers } });
+    if (u.pathname === "/api/pricing") return json(200, JSON.stringify({ endpoints: [
+      { slug: "hash", path: "/api/hash", method: "POST", price: "$0.002", computePayable: false },
+      { slug: "whois", path: "/api/whois", method: "GET", price: "$0.002", computePayable: false },
+      { slug: "bare", path: "/api/bare", method: "POST", price: "$0.002", computePayable: false },
+    ] }));
+    if (u.pathname === "/.well-known/agent402-receipt-key.json") return json(200, JSON.stringify(doc));
+    const authed = (init.headers?.Authorization || "") === `Bearer ${KEY}`;
+    if (!authed) return json(402, JSON.stringify({ error: "payment required" }));
+    sent.push(`${init.method} ${u.pathname}${u.search}`);
+    if (u.pathname === "/api/bare") return json(200, '{"ok":true}');
+    const text = answers[u.pathname];
+    const input = init.body ? JSON.parse(init.body) : undefined;
+    return json(200, text, { "Agent402-Receipt": receiptFor(init.method, `${u.pathname}${u.search}`, input, text), "PAYMENT-RESPONSE": Buffer.from(JSON.stringify(settle)).toString("base64") });
+  };
+  const c = new Agent402({ baseUrl: "https://x.test", fetchImpl: stub, creditsKey: KEY, maxPerCallUsd: "off" });
+  const plain = await c.call("hash", { text: "a" }, { cache: false });
+  ok(JSON.stringify(plain) === '{"hash":"abc","n":1}', "call() still resolves to the body alone");
+  const out = await c.callWithReceipt("hash", { text: "a" }, { cache: false });
+  ok(JSON.stringify(out.result) === JSON.stringify(plain) && typeof out.receipt === "string" && out.receipt.split(".").length === 3 && out.cached === false, "callWithReceipt: the same answer, with the Agent402-Receipt header beside it");
+  ok(out.paymentResponse?.transaction === "0xfeed" && out.paymentResponse.network === "eip155:8453" && out.paymentReceipt === null, "callWithReceipt: the decoded settlement (PAYMENT-RESPONSE) is beside it");
+  ok(out.request.method === "POST" && out.request.path === "/api/hash" && JSON.stringify(out.request.body) === '{"text":"a"}', "callWithReceipt: the request sent is named as the receipt digests it");
+  const v = await out.verify();
+  ok(v.valid === true && v.record.rail === "credits" && v.record.settlement === "debit-1", `callWithReceipt: verify() checks the receipt against the published keys, the bytes received and the request sent (${v.reason})`);
+  ok((await out.verify({ keys: doc.keys })).valid === true, "callWithReceipt: verify({ keys }) skips the key fetch");
+  const other = await verifyReceipt(out.receipt, { keys: doc.keys, request: { method: "POST", path: "/api/hash", body: { text: "b" } } });
+  ok(other.reason === "request_mismatch", "control: the same receipt against another request fails");
+  const got = await c.callWithReceipt("whois", { domain: "example.com" }, { cache: false });
+  const gv = await got.verify({ keys: doc.keys });
+  ok(got.request.method === "GET" && got.request.path === "/api/whois?domain=example.com" && got.request.body === undefined && gv.valid === true, `callWithReceipt: a GET's receipt verifies over its path and query (${gv.reason})`);
+  const json402 = (status, b) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+  const bare = await c.callWithReceipt("bare", {}, { cache: false });
+  const bv = await bare.verify();
+  ok(bare.result?.ok === true && bare.receipt === null && bare.paymentResponse === null && bv.valid === false && bv.reason === "no_receipt", "callWithReceipt: an answer with no receipt header says so (receipt null, verify reason no_receipt)");
+  ok(bv.serverSigns === true && /sent none/.test(bv.detail), `callWithReceipt: with no receipt from a server that publishes keys, verify() says the server signs (${bv.detail})`);
+  const docOf = (reply) => bare.verify({ fetchImpl: async () => reply });
+  const off = await docOf(json402(200, { signing: false, keys: [] }));
+  ok(off.valid === false && off.reason === "no_receipt" && off.serverSigns === false && /not signing receipts/.test(off.detail), `callWithReceipt: a server that signs no receipts is said not to (${off.detail})`);
+  const unread = await docOf(json402(500, {}));
+  ok(unread.serverSigns === null && /could not be read/.test(unread.detail), "callWithReceipt: where that cannot be read, verify() says so");
+  const first = await c.callWithReceipt("hash", { text: "cached" });
+  const before = sent.length;
+  const again = await c.callWithReceipt("hash", { text: "cached" });
+  ok(first.cached === false && again.cached === true && again.receipt === null && sent.length === before && JSON.stringify(again.result) === JSON.stringify(first.result), "callWithReceipt: an answer from the client's cache made no request and carries no receipt");
+  // The README's receipt examples run as printed: every block that reads
+  // `res.headers` makes `res` itself, and the SDK example uses callWithReceipt.
+  const readme = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "README.md"), "utf8");
+  const section = readme.slice(readme.indexOf("## Checking a signed receipt"));
+  const blocks = [...section.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
+  const orphan = blocks.filter((b) => /\bres\.(headers|text|arrayBuffer|body)\b/.test(b) && !/\b(const|let) res\b/.test(b) && !/^\/\/ res: /m.test(b));
+  ok(blocks.some((b) => /await a\.callWithReceipt\(/.test(b) && /await verify\(\)/.test(b)) && orphan.length === 0, `README: the receipt examples define the response they read (${orphan.length} block(s) read an undefined res)`);
+  const [p1, p2] = await Promise.all([c.callWithReceipt("hash", { text: "p1" }, { cache: false }), c.callWithReceipt("whois", { domain: "p2.example" }, { cache: false })]);
+  ok(p1.request.path === "/api/hash" && p2.request.path === "/api/whois?domain=p2.example" && (await p1.verify({ keys: doc.keys })).valid && (await p2.verify({ keys: doc.keys })).valid, "callWithReceipt: two calls at once each keep their own receipt");
 }
 
 // Offline: verifyOffer checks an offer signed the way the server signs it
@@ -788,6 +945,9 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
         ["a redirect", () => new Response(null, { status: 307, headers: { location: "https://elsewhere.example/" } }), 0.001],
         ["a 502", () => jsonResp(502, { error: "upstream failed" }), 0.001],
         ["a 502 saying charged: false", () => jsonResp(502, { error: "upstream failed", charged: false }), 0],
+        ["a 503 whose sentence says nothing was charged", () => jsonResp(503, { error: "Prepaid credits are unavailable right now; nothing was charged. Retry shortly." }), 0],
+        ["a 503 that says so only on a condition", () => jsonResp(503, { error: "The run failed. If it had settled it is refunded, otherwise nothing was charged." }), 0.001],
+        ["a 502 that says so beside charged: true", () => jsonResp(502, { error: "Nothing was charged.", charged: true }), 0.001],
         ["a 400", () => jsonResp(400, { error: "bad input" }), 0],
       ];
       for (const [label, answer, heldUsd] of cases) {
@@ -2055,14 +2215,14 @@ const fakeRouter = () => {
   try { await c2.call("paid", { a: 1 }); } catch (e) { err2 = e; }
   ok(err2 && !(err2 instanceof WalletRequiredError) && err2.code !== "WALLET_REQUIRED" && err2.status === 500, `control: a 500 with no wallet is not a WalletRequiredError (${err2?.name}, ${err2?.status})`);
   // Every named error is one family: an Agent402Error with a stable code, its
-  // own class and name kept, still an Error; a passed-through server failure
-  // is not in it.
+  // own class and name kept, still an Error; a server's error answer is in
+  // it too, with the class of its status.
   {
     const mod = await import("./index.js");
     const { Agent402Error, ERROR_CODES } = mod;
     ok(typeof Agent402Error === "function" && Object.isFrozen(ERROR_CODES), "Agent402Error and ERROR_CODES are exported");
     ok(err instanceof Agent402Error && err.code === ERROR_CODES.WalletRequiredError, "a WalletRequiredError is an Agent402Error");
-    ok(err2 && !(err2 instanceof Agent402Error), "control: a passed-through 500 is not an Agent402Error");
+    ok(err2 instanceof Agent402Error && err2 instanceof mod.ServerError && err2.code === "SERVER_ERROR" && err2.body?.error === "boom" && err2.reason === null && /boom/.test(err2.message), `a server's 500 is a ServerError with its body (${err2?.name}, ${err2?.code}, ${err2?.message})`);
     const named = Object.keys(mod).filter((k) => /Error$/.test(k) && k !== "Agent402Error" && typeof mod[k] === "function");
     ok(named.length === Object.keys(ERROR_CODES).length && named.every((k) => ERROR_CODES[k]), `every exported error class has a code (${named.join(", ")})`);
     ok(new Set(Object.values(ERROR_CODES)).size === named.length, "the codes are distinct");
@@ -2075,11 +2235,42 @@ const fakeRouter = () => {
       GatewayPendingError: () => new mod.GatewayPendingError("extract", "header"),
       RequestTimeoutError: () => new mod.RequestTimeoutError(1000, "extract"),
       AsyncJobPendingError: () => new mod.AsyncJobPendingError("still running", { jobUrl: "https://example.com/job", slug: "extract" }),
+      InsufficientFundsError: () => mod.errorOfAnswer("short", { status: 402, slug: "extract", body: { reason: "insufficient-funds", needs: { usd: 0.001 } } }),
+      PaymentRefusedError: () => mod.errorOfAnswer("refused", { status: 402, slug: "extract", body: { reason: "authorization-expired" } }),
+      BadInputError: () => mod.errorOfAnswer("bad", { status: 400, slug: "extract", body: { error: "Invalid URL" } }),
+      UnknownToolError: () => new mod.UnknownToolError("nope"),
+      RateLimitedError: () => mod.errorOfAnswer("slow down", { status: 429, slug: "extract", retryAfterSeconds: 7 }),
+      ServerError: () => mod.errorOfAnswer("boom", { status: 503, slug: "extract" }),
+      RequestFailedError: () => mod.errorOfAnswer("gone", { status: 410, slug: "extract" }),
+      NetworkError: () => mod.agent402ErrorOf(Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) }), { slug: "extract" }),
+      CallFailedError: () => mod.agent402ErrorOf(new Error("the signer threw"), { slug: "extract" }),
     };
     for (const k of named) {
       const e = made[k]?.();
       ok(e instanceof mod[k] && e instanceof Agent402Error && e instanceof Error && e.name === k && e.code === ERROR_CODES[k] && typeof e.message === "string" && e.message.length > 0 && typeof e.stack === "string",
         `${k}: an Agent402Error named ${k} with code ${ERROR_CODES[k]} (${e?.name}, ${e?.code})`);
+    }
+    // Every member carries code, status, reason and body (null where there is none).
+    for (const k of named) {
+      const e = made[k]();
+      ok(typeof e.code === "string" && "status" in e && "reason" in e && "body" in e && (e.status === null || Number.isInteger(e.status)), `${k} carries code, status, reason and body (${e.status}, ${e.reason})`);
+    }
+    ok(made.InsufficientFundsError().reason === "insufficient-funds" && made.InsufficientFundsError().needs?.usd === 0.001 && made.RateLimitedError().retryAfterSeconds === 7 && made.UnknownToolError().status === 404,
+      "the reason, the needs, the wait and the unknown tool's 404 are read off the error");
+    ok(new Set(["InsufficientFundsError", "BadInputError", "UnknownToolError", "ServerError", "WalletRequiredError"].map((k) => made[k]().code)).size === 5, "no funds, bad input, unknown tool, server error and wallet required are five codes");
+    ok(made.BadInputError() instanceof mod.RequestFailedError && !(made.BadInputError() instanceof mod.ServerError), "a status class is a RequestFailedError and not its sibling");
+    {
+      // A wrong argument stays a TypeError; an error from another copy of
+      // errors.js is an instance of this copy's same-named classes.
+      const te = new TypeError("maxUsd must be a non-negative number of USD");
+      ok(mod.agent402ErrorOf(te) === te, "a wrong-argument TypeError is passed through as it is");
+      const other = await import(`./errors.js?copy=${Date.now()}`);
+      const foreign = other.errorOfAnswer("short", { status: 402, body: { reason: "insufficient-funds" } });
+      ok(other.Agent402Error !== Agent402Error && foreign instanceof Agent402Error && foreign instanceof mod.InsufficientFundsError && foreign instanceof mod.RequestFailedError && !(foreign instanceof mod.BadInputError) && !(new Error("x") instanceof Agent402Error) && !({} instanceof Agent402Error),
+        "instanceof holds across two copies of errors.js, class by class");
+      const shown = mod.toolErrorResult(foreign, { slug: "extract" });
+      ok(shown.ok === false && shown.error.code === "INSUFFICIENT_FUNDS" && shown.error.status === 402 && shown.error.reason === "insufficient-funds" && shown.error.slug === "extract" && /funded/.test(shown.error.nextStep) && JSON.stringify(shown).length < 1200,
+        `toolErrorResult is a small plain object naming the code and the next step (${JSON.stringify(shown)})`);
     }
     const job = made.AsyncJobPendingError();
     ok(job.jobUrl === "https://example.com/job" && job.mayBeCharged === true && job.slug === "extract", "AsyncJobPendingError keeps its own fields");
@@ -2273,6 +2464,22 @@ const fakeRouter = () => {
     const fromOld = await c.collectJob(e.jobUrl);
     ok(fromOld.clip === "done", "a server that sends only the original status (completed) is still collected");
     oldServer = false;
+    // The same call made again while its paid run is still going collects that
+    // run: nothing is signed a second time, and the caps count it once.
+    {
+      const own = new GuardX402Client();
+      own.setSpendControls(false);
+      registerGuardEvm(own, { signer: guardAccount(guardKey()) });
+      const again = new Agent402({ baseUrl: base, fetch: wrapGuardPay(fetch, own), x402Client: own, fetchImpl: fetch, tlsDistrust: false, dailyLimitUsd: 0.6 });
+      again._sleep = async () => {};
+      jobPlan = ["running"]; seen.prefer.length = 0;
+      const first = await again.call("slow", { prompt: "again" }, { asyncTimeoutMs: 1 }).catch((x) => x);
+      jobPlan = ["running", "succeeded"]; seen.polls = 0;
+      const second = await again.call("slow", { prompt: "again" });
+      const paidSends = seen.prefer.filter((p) => p[1] === "respond-async").length;
+      ok(first instanceof AsyncJobPendingError && second.clip === "done" && paidSends === 1, `the same call made again collects the paid run and does not pay twice (${first?.name}, ${paidSends} paid)`);
+      ok(second.clip === (await again.call("slow", { prompt: "again" })).clip && seen.prefer.filter((p) => p[1] === "respond-async").length === 1, "and a third is answered from memory");
+    }
     foreignLocation = true;
     e = null; try { await c.call("slow", { prompt: "w" }); } catch (x) { e = x; }
     ok(e instanceof AsyncJobPendingError && /another origin/.test(e.message), "a job link on another origin is never followed");

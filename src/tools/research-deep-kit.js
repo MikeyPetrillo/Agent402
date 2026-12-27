@@ -10,8 +10,9 @@
 // deterministic (LLM + live web) → WALLET_ONLY, lenient
 // NETWORK test set, never cached (the web moves). Gated on OPENROUTER_API_KEY
 // (503 without it), independent of Stripe keys.
-import { completeSynthesis, proseOf, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
+import { completeSynthesis, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
 import { reportStepMs } from "../report-deadline.js";
+import { checkedReportProse } from "../report-rewrite.js";
 import { checkReportGrounding, checkCitedClaims, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { fetchOpenRouter, throwUpstreamError, RERANK_MODEL, bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { extractArticle } from "./extract.js";
@@ -413,21 +414,33 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     // default, and reasoning tokens would eat the max_tokens budget before the
     // report is written (smoke test 2026-08-20: a 76-char "I'll write the
     // report now…" stub that still 200'd). We want every token on the report.
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: synthModel, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(synthModel) }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort, tookMs } = await completeSynthesis((note) => reportChat({ model: synthModel, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(synthModel) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
-    const prose0 = proseOf(sd, cutShort);
-    if (!prose0) throw bad(`Synthesis produced no report.${notChargedHere()}`, 502);
-    // Citation density, in code with no model call (src/report-citations.js):
-    // a list stays with the sentence that introduces it, a sentence that
-    // repeats a figure or a quote gets the [n] whose source text holds it, and
-    // the paragraphs that still cite nothing are counted in meta.
-    const dense = densifyCitations(prose0, (n) => (sources[n - 1] ? `${sources[n - 1].body || ""} ${sources[n - 1].snippet || ""}` : null), sources.length);
-    const audit = auditCitations(dense.prose, sources, good.map((r) => r.answer).join(" "));
-    // Links only to listed sources, no images or HTML (src/report-grounding.js).
-    const prose = sanitizeReportProse(audit.prose, sources);
-    // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const wh = nameWithholder();
-    const grounding = checkReportGrounding(prose, promptOf(sourceBlockOf(wh)), { withheldNames: wh.names });
+    // One draft's steps, from the model's text to the checked prose.
+    const finishDraft = (prose0) => {
+      if (!prose0) return { prose: "" };
+      // Citation density, in code with no model call (src/report-citations.js):
+      // a list stays with the sentence that introduces it, a sentence that
+      // repeats a figure or a quote gets the [n] whose source text holds it, and
+      // the paragraphs that still cite nothing are counted in meta.
+      const dense = densifyCitations(prose0, (n) => (sources[n - 1] ? `${sources[n - 1].body || ""} ${sources[n - 1].snippet || ""}` : null), sources.length);
+      const audit = auditCitations(dense.prose, sources, good.map((r) => r.answer).join(" "));
+      // Links only to listed sources, no images or HTML (src/report-grounding.js).
+      const prose = sanitizeReportProse(audit.prose, sources);
+      // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
+      const wh = nameWithholder();
+      return { prose, dense, audit, grounding: checkReportGrounding(prose, promptOf(sourceBlockOf(wh)), { withheldNames: wh.names }) };
+    };
+    // Figures the check cannot find get one rewrite inside the tier's
+    // ceilings (src/report-rewrite.js).
+    const checked = await checkedReportProse({
+      sd, cutShort, tookMs, prompt: synthPrompt, spentUsd: spent, capUsd: t.maxUpstreamUsd, maxTokens: t.synthMaxTokens, timeoutMs: SYNTH_TIMEOUT_MS, slug: tierSlug,
+      call: (messages, max_tokens) => reportChat({ model: synthModel, messages, max_tokens, reasoning: reportReasoning(synthModel) }, SYNTH_TIMEOUT_MS, user),
+      finish: finishDraft,
+      empty: () => bad(`Synthesis produced no report.${notChargedHere()}`, 502),
+    });
+    spent += checked.spentUsd;
+    const { prose, dense, audit, grounding } = checked;
     // Names and dates in each cited sentence, traced to the text of the
     // sources it cites (src/report-grounding.js checkCitedClaims): listed,
     // never rewritten.

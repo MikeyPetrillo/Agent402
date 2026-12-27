@@ -188,9 +188,9 @@ const offers = (p) => p.allowed_payment_method_types.join();
   const w = rig(), a = await w.open(1); w.pay(a.sid, { card: true }); await w.event("completed", a.sid);
   const got = await w.get(a.id);
   ok(got.status === "waiting" && !("paidWith" in got) && !("usdcFrom" in got) && !("coin" in got) && got.billing.postalCode === "27601", "paid by card: a card ad, with nothing about USDC kept on it");
-  ok(/A refund goes back to your card, once we approve it\./.test(w.mails[0].text) && !/USDC|automatically/.test(w.mails[0].text), "its receipt is the card's");
+  ok(/A person here approves the refund, and we send it back to your card within 2 business days of declining the ad, or of that deadline\./.test(w.mails[0].text) && !/USDC|automatically/.test(w.mails[0].text), "its receipt is the card's");
   await w.ads.decline(a.id, { why: "kind" });
-  ok(w.sends() === 0 && (await w.get(a.id)).refunds[0].state === "approval" && /we owe you your whole payment\. We send it back to your card within 2 business days of 2027-01-04 12:00 UTC\. That time does not apply while the payment is disputed, while a sanctions check holds the refund, or if the card processor refuses it\./.test(w.mails.at(-1).text), "declined: its price is owed back to the card, and nothing is sent");
+  ok(w.sends() === 0 && (await w.get(a.id)).refunds[0].state === "approval" && /we owe you your whole payment\. We send it back to your card by Wednesday, January 6, 2027 \(2027-01-06 12:00 UTC\)\. That time does not apply while the payment is disputed, while a sanctions check holds the refund, or if the card processor refuses it\./.test(w.mails.at(-1).text), "declined: its price is owed back to the card, and nothing is sent");
   const x = rig(), b = await x.open(1); x.pay(b.sid, { card: true, address: { country: "CA" } }); await x.event("completed", b.sid);
   ok((await x.get(b.id)).reason === "country" && x.sends() === 0 && (await x.ads.report()).refundsOwed[0].why === "country", "a card billed in another country is owed back in full, and waits the same way");
   const y = rig({ SELLER_ADS_USDC: "" }), c = await y.open(1); y.pay(c.sid, { card: true }); await y.event("completed", c.sid);
@@ -250,7 +250,7 @@ const offers = (p) => p.allowed_payment_method_types.join();
     ok(!("refundsOwed" in (await l.ads.report())) && l.sends() === 0 && (await l.ads.status(b.id, b.token)).refunds[0].state === "returned by the bank" && (await thrown(() => l.ads.approveRefund(b.id, live)))?.statusCode === 409, "decided against us: the bank returned it, and nothing more is owed or sent"); }
   // What the seller's page says of an owed refund stays true: refused by the processor, and past the time we named.
   { const w = rig(), a = await ways.declined(w), said = async () => (await w.ads.status(a.id, a.token)).refunds[0].state;
-    ok(await said() === "owed to you. A person here approves it, and we send it to the card that paid within 2 business days of 2027-01-04. " + C.SELLER_AD_SEND_EXCEPT.slice(0, -1), "a declined ad's page names the time for sending and what it does not cover");
+    ok(await said() === "owed to you. A person here approves it, and we send it to the card that paid by Wednesday, January 6, 2027 (2027-01-06 12:00 UTC). " + C.SELLER_AD_SEND_EXCEPT.slice(0, -1), "a declined ad's page names the time for sending and what it does not cover");
     w.t += 3 * DAY; ok(/later than the time we named/.test(await said()), "past it, the page says so");
     w.refundFails = 1; await res(w, a.id); ok(/still owed to you\. The card processor has not confirmed it/.test(await said()), "refused by the processor, it says that it is still owed"); }
   // The promise, in both settings of the read-first switch and with USDC on and off.
@@ -281,7 +281,7 @@ const offers = (p) => p.allowed_payment_method_types.join();
     await w.fail(h); await w.ads.tick(); ok((await w.ads.report()).refundsOwed?.[0]?.amount === PRICE / 100 && w.sends() === 0 && await res(w, a.id) === "sent", "that refund fails later: it is owed again, and an approval sends it"); }
   // The time for an ad nobody read runs from the end of its wait, however late the minute job comes.
   { const w = rig(), a = await cardPaid(w), end_ = Date.parse((await w.get(a.id)).reviewBy); w.t = end_ + 2 * DAY; await w.ads.tick(); const r = (await w.ads.report()).refundsOwed[0];
-    ok(r.since === new Date(end_).toISOString() && r.sendBy === C.refundSendBy({ why: "not_read", at: end_ && new Date(end_).toISOString() }) && w.mails.at(-1).text.includes(`within 2 business days of ${new Date(end_).toISOString().slice(0, 10)}`), "a server away for two days does not move the date we named");
+    ok(r.since === new Date(end_).toISOString() && r.sendBy === C.refundSendBy({ why: "not_read", at: end_ && new Date(end_).toISOString() }) && w.mails.at(-1).text.includes(`by ${C.dayWords(r.sendBy)}. `), "a server away for two days does not move the date we named");
     const v = rig(), b = await cardPaid(v); await v.ads.approve(b.id); await v.ads.setPaused(b.id, true); const from = v.t; v.t += 9 * DAY; await v.ads.tick(); ok((await v.ads.report()).refundsOwed[0].since === new Date(from + 7 * DAY).toISOString(), "nor does it for an ad paused past its limit"); }
   // A second payment for an ad whose own payment is disputed.
   { const w = rig(), a = await cardPaid(w); await w.ads.approve(a.id);
@@ -463,7 +463,7 @@ for (const [what, how, why, cents, currency] of [
   const w = rig(), a = await w.paid(1);
   const r = await w.ads.decline(a.id, { why: "kind" });
   ok(r.ad.status === "refused" && r.ad.refunds[0].state === "approval" && w.sends() === 0, "declined: it does not run, and nothing is sent");
-  ok(w.mails.at(-1).text.includes("we owe you your whole payment. We send it back in USDC to the wallet that paid within 2 business days of 2027-01-04 12:00 UTC. " + C.SELLER_AD_SEND_EXCEPT), "its seller is told it is owed, where it goes and when we send it");
+  ok(w.mails.at(-1).text.includes("we owe you your whole payment. We send it back in USDC to the wallet that paid by Wednesday, January 6, 2027 (2027-01-06 12:00 UTC). " + C.SELLER_AD_SEND_EXCEPT), "its seller is told it is owed, where it goes and when we send it");
   for (let i = 0; i < 40; i++) { w.t += 6 * HOUR; await w.ads.tick(); }
   await w.make().tick();
   ok(w.sends() === 0 && (await w.get(a.id)).refunds[0].state === "approval", "ten days of the minute job send nothing");
@@ -753,7 +753,7 @@ for (const [what, how, why, cents, currency] of [
     ok(a.c.payWith.join() === "card,usdc" && b.c.payWith.join() === "card" && forged.c.payWith.join() === "card" && w.creates().map(offers).join(" ") === "card,crypto card card", "the checkout route decides from the CDN's own headers: offered from North Carolina, not from New York, and not on headers a client chose");
     w.pay(sid); await w.event("completed", sid);
     const no = await call("POST", "/__operator/seller-ads/refund-approve", { id: a.id, live: true });
-    const dec = await call("POST", "/__operator/seller-ads/decline", { id: a.id, reason: "words" }, op);
+    const dec = await call("POST", "/__operator/seller-ads/decline", { id: a.id, reason: "words", words: "several carriers" }, op);
     ok(no.status === 404 && dec.j.status === "refused" && dec.j.refunds[0].state === "approval" && w.sends() === 0, "the approval is the operator's alone, and a decline's answer says its refund waits for one");
     ok((await call("GET", "/__operator/seller-ads.json", null, op)).j.refundsOwed[0].to.business === "Seller 1, Inc.", "the operator's list shows who is owed");
     for (const live of [undefined, false, "true", 1, [true]]) { const r = await call("POST", "/__operator/seller-ads/refund-approve", { id: a.id, live }, op); ok(r.j.live === false && r.j.sent === false && r.j.refunds[0].result === "owed" && w.sends() === 0, `live ${JSON.stringify(live)}: shows what is owed and sends nothing`); }
@@ -965,7 +965,7 @@ for (const [what, how, why, cents, currency] of [
     });
     await each("declined after a part by hand", async () => {
       const w = rig(), a = await paid(w); w.hand(a.pi, 300); await w.refunded(a.pi, 300); const r = await w.ads.decline(a.id, { why: "words" });
-      ok(/It did not run, and we owe you \$7\.00\. The other \$3\.00 of your payment already went back to you\. We send it back to your card within 2 business days/.test(last(w)) && !/whole payment/.test(last(w)) && r.refund.cents === 700 && await total(w) === 700, "a waiting ad declined after 3 was refunded by hand: the mail and the answer name the 7 that is owed");
+      ok(/It did not run, and we owe you \$7\.00\. The other \$3\.00 of your payment already went back to you\. We send it back to your card by \w+day, /.test(last(w)) && !/whole payment/.test(last(w)) && r.refund.cents === 700 && await total(w) === 700, "a waiting ad declined after 3 was refunded by hand: the mail and the answer name the 7 that is owed");
       const v = rig(), b = await paid(v); v.hand(b.pi, 300); await v.refunded(b.pi, 300); v.t += 3 * DAY + MIN; await v.ads.tick(); ok(/we owe you \$7\.00\. The other \$3\.00/.test(last(v)), "one whose wait ended unread: the same");
       const x = rig(), c = await ran(x); x.hand(c.pi, 100); await x.refunded(c.pi, 100); await x.ads.setPaused(c.id, true); x.t += 400 * DAY; await x.ads.tick(); ok(/come to \$5\.72, and \$1\.00 already went back to you\. We owe you \$4\.72/.test(x.mails.find((m) => m.kind === "ended")?.text), "one paused past its limit: the same");
     });
@@ -983,7 +983,7 @@ for (const [what, how, why, cents, currency] of [
         ok(text.includes(says) && r.refund.cents === owes_ && await total(w) === owes_ && told(w) === 0 && w.mails.filter((m) => m.kind === "ended").length === 1 && w.sends() === 0, `${how}: ended after ${usd} by hand whose event had not arrived: the mail and the answer name the ${owes_ / 100} that is owed, and the event changes nothing`);
       }
       const d = rig(), b = await pay(d); d.hand(b.pi, 300); const r = await d.ads.decline(b.id, { why: "words" });
-      ok(last(d).includes(`we owe you $7.00. The other $3.00 of your payment already went back to you. We send it back ${back} within`) && r.refund.cents === 700 && await total(d) === 700, `${how}: declined, the same`);
+      ok(last(d).includes(`we owe you $7.00. The other $3.00 of your payment already went back to you. We send it back ${back} by `) && r.refund.cents === 700 && await total(d) === 700, `${how}: declined, the same`);
       const e = rig(), c = await pay(e); e.hand(c.pi); await e.ads.decline(c.id, { why: "words" }); await e.ads.tick();
       ok(/your whole payment was refunded\./.test(last(e)) && e.mails.filter((m) => ["refused", "refunded"].includes(m.kind)).length === 1 && await total(e) === 0, `${how}: declined after all of it went back: one mail, and nothing is owed`);
       const u = rig(), n = await pay(u); u.hand(n.pi, 300); u.t += 3 * DAY + MIN; await u.ads.tick(); ok(/we owe you \$7\.00\. The other \$3\.00/.test(last(u)), `${how}: not read in time, the same`);
@@ -1373,7 +1373,7 @@ for (const [what, how, why, cents, currency] of [
   const w = rig(), a = await w.paid(1); w.t += DAY; await w.ads.tick(); await w.ads.decline(a.id, { why: "other" }); await w.ads.tick();
   const said = [terms, priv, sell, html, C.SELLER_AD_USDC_WHERE, C.SELLER_AD_USDC_REFUND_LINE, script, ...w.creates().map((p) => p.custom_text.submit.message), ...w.mails.map((m) => m.subject + m.text), ...w.notes.map((m) => m.subject + m.text)];
   ok(said.length > 10 && said.every((x) => !/[\u2013\u2014]/.test(x)), "no text of these carries an em or en dash");
-  ok(w.mails[0].text.includes("it does not run and your whole payment is owed back to you. The same holds if we decline it. A refund goes back in USDC to the wallet that paid, once we approve it.") && !/refunded to your card/.test(w.mails[0].text), "the receipt promises no automatic refund and no card");
+  ok(w.mails[0].text.includes("it does not run and your whole payment is owed back to you. The same holds if we decline it. A person here approves the refund, and we send it back in USDC to the wallet that paid within 2 business days of declining the ad, or of that deadline.") && !/refunded to your card/.test(w.mails[0].text), "the receipt promises no automatic refund and no card");
   const p = rig(), b = await p.paid(1, { token: "usdp" }); await p.ads.tick(); await p.ads.decline(b.id, { why: "other" });
   ok(/the token was USDP/.test(p.notes[0].text) && /in the stablecoin that paid/.test(p.mails.at(-1).text), "paid in another dollar stablecoin the payment page took: we are told which, and the refund names it as what paid");
   S.noteSellerAdRecords(true, true);

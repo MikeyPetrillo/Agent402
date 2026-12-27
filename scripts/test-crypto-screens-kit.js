@@ -18,7 +18,7 @@ import { maxOf } from "./lib/spread-safe.js";
 //   - wording: no advice, rating or trade-direction words in any description,
 //     flag or published example.
 
-import { CRYPTO_SCREENS_TOOLS, KEY_ONLY_SCREEN_SLUGS, SCREENS_MAX_TTL_MS, SCREEN_TTL, SCREEN_READS, readsPerDay, FUNDING_PAGE_CAP, FUNDING_PER_PAGE, UNKNOWN_ID_MAX, UNKNOWN_ID_TTL_MS, ANSWER_MEMO_MAX, resetScreensMemory, __test } from "../src/tools/crypto-screens-kit.js";
+import { CRYPTO_SCREENS_TOOLS, KEY_ONLY_SCREEN_SLUGS, SCREENS_MAX_TTL_MS, SCREEN_TTL, SCREEN_READS, readsPerDay, FUNDING_PAGE_CAP, FUNDING_PER_PAGE, UNKNOWN_ID_MAX, UNKNOWN_ID_TTL_MS, ANSWER_MEMO_MAX, DEX_BOARD_PAGES, DEX_BOARD_POOLS, resetScreensMemory, __test } from "../src/tools/crypto-screens-kit.js";
 import { clearCryptoMarketsCache, resetCgRateLimit, TTL, cgGet } from "../src/tools/crypto-markets-kit.js";
 import { COINGECKO_CREDIT, COINGECKO_API_URL, attributionTailOf } from "../src/data-attribution.js";
 import { METERED_SLUGS } from "../src/metered-slugs.js";
@@ -110,7 +110,7 @@ ok(JSON.stringify(SCREEN_TTL) === JSON.stringify({ funding: 30 * MINUTE, depeg: 
   const perDay = Object.fromEntries(SLUGS.map((s) => [s, readsPerDay(s)]));
   const total = Object.values(perDay).reduce((a, b) => a + b, 0);
   console.log(`  reads a day, one caller per tool polling without pause: ${JSON.stringify(perDay)} total ${total}`);
-  ok(Object.keys(SCREEN_READS).sort().join() === [...SLUGS].sort().join() && JSON.stringify(perDay) === JSON.stringify({ "funding-screener": 1152, "stablecoin-depeg-watch": 96, "exchange-spread": 288, "defi-screener": 48, "chain-board": 100, "dex-volume-board": 240, "dex-pool-health": 336 }), "reads a day per tool are (documents read) x (1440 / window minutes)");
+  ok(Object.keys(SCREEN_READS).sort().join() === [...SLUGS].sort().join() && JSON.stringify(perDay) === JSON.stringify({ "funding-screener": 1152, "stablecoin-depeg-watch": 96, "exchange-spread": 288, "defi-screener": 48, "chain-board": 100, "dex-volume-board": 48, "dex-pool-health": 336 }), "reads a day per tool are (documents read) x (1440 / window minutes)");
   ok(SCREEN_READS["funding-screener"][0][1] === FUNDING_PAGE_CAP && FUNDING_PER_PAGE === 250, `funding-screener's documents per call are its page cap (${FUNDING_PAGE_CAP} pages of ${FUNDING_PER_PAGE})`);
   // The production day (COINGECKO_DAILY_MAX 3000 on the deployment) less the
   // reserve kept for the other CoinGecko tools is the screens' ceiling: one
@@ -560,11 +560,14 @@ const TICKERS = { name: "Ethereum", tickers: [
   tick("g", "Venue G", "USDT", 2000, 999, { is_anomaly: true }),
   tick("h", "Venue H", "USDT", null, 5),                  // no price
 ] };
-routes = [[path("/coins/ethereum/tickers"), () => jsonRes(200, TICKERS)], [path("/coins/solo/tickers"), () => jsonRes(200, { name: "Solo", tickers: [tick("a", "Venue A", "USDT", 5, 1)] })]];
+// The coin's own document, asked for its tickers alone: the paged ticker list
+// (/coins/{id}/tickers) is never read.
+const coinTickers = (id) => (u) => u.pathname === `/api/v3/coins/${id}` && u.searchParams.get("tickers") === "true" && u.searchParams.get("market_data") === "false";
+routes = [[coinTickers("ethereum"), () => jsonRes(200, { ...TICKERS, description: { en: "a long text the tool never reads" } })], [coinTickers("solo"), () => jsonRes(200, { name: "Solo", tickers: [tick("a", "Venue A", "USDT", 5, 1)] })]];
 reset();
 {
   const out = await h("exchange-spread")({ coin: "Ethereum" });
-  ok(calls.length === 1 && calls[0].url.searchParams.get("order") === "volume_desc", "one read of the coin's tickers, largest first");
+  ok(calls.length === 1 && calls[0].url.pathname === "/api/v3/coins/ethereum" && calls[0].url.searchParams.get("tickers") === "true" && calls[0].url.searchParams.get("localization") === "false" && !calls.some((c) => /\/tickers$/.test(c.url.pathname)), "one read: the coin's own document with its 100 largest tickers, never the paged ticker list");
   ok(out.coin === "ethereum" && out.name === "Ethereum" && out.venuesCompared === 5 && out.excluded.stale === 1 && out.excluded.anomalous === 1, "five venues compared; stale and anomalous tickers counted and left out");
   ok(!("medianPriceUsd" in out) && !("volumeWeightedPriceUsd" in out), "no venue or median price is answered");
   const by = Object.fromEntries(out.venues.map((v) => [v.venue, v]));
@@ -598,7 +601,7 @@ reset();
   }
   // An upstream failure is not a verdict on the id: nothing is remembered.
   const saved = routes;
-  routes = [[(u) => u.pathname === "/api/v3/coins/flaky-coin/tickers", () => jsonRes(500, {})]];
+  routes = [[(u) => u.pathname === "/api/v3/coins/flaky-coin", () => jsonRes(500, {})]];
   await throws(h("exchange-spread")({ coin: "flaky-coin" }), 502, "an upstream failure on the tickers");
   const afterFail = calls.length;
   await throws(h("exchange-spread")({ coin: "flaky-coin" }), 502, "the same coin after a failed read");
@@ -691,19 +694,28 @@ const PAGE2 = { data: [poolRow("gamma", "0xc1", "C / D", 50, 400, 1, 1), poolRow
 routes = [[(u) => u.pathname === "/api/v3/onchain/networks/base/pools", (u) => jsonRes(200, u.searchParams.get("page") === "1" ? PAGE1 : u.searchParams.get("page") === "2" ? PAGE2 : { data: [] })]];
 reset();
 {
-  const out = await h("dex-volume-board")({ network: "Base", pools: 40 });
-  ok(calls.length === 2 && calls.every((c) => c.url.searchParams.get("sort") === "h24_volume_usd_desc" && c.url.searchParams.get("include") === "dex"), "40 pools is two page reads, by 24h volume, with DEX names");
-  ok(out.network === "base" && out.poolsRead === 4 && /4 largest pools/.test(out.scope), "a pool seen on two pages counts once; the scope is stated");
-  ok(!("volume24hUsd" in out.totals) && !("liquidityUsd" in out.totals) && out.totals.turnover === 1 && out.totals.dexes === 3, "totals over the pools read: turnover and the DEX count, never a summed volume or liquidity");
+  // The board reads the first pool page and no page past it (the source
+  // serves its pool lists' first page alone on the lower plans).
+  ok(DEX_BOARD_PAGES === 1 && DEX_BOARD_POOLS === 20 && readsPerDay("dex-volume-board") === 48, "the board is one page of 20 pools, one document per cache window");
+  const out = await h("dex-volume-board")({ network: "Base" });
+  ok(calls.length === 1 && calls[0].url.searchParams.get("page") === "1" && calls[0].url.searchParams.get("sort") === "h24_volume_usd_desc" && calls[0].url.searchParams.get("include") === "dex", `the board is one page read: page 1, by 24h volume, with DEX names (${calls.length})`);
+  ok(out.network === "base" && out.poolsRead === 3 && /3 largest pools/.test(out.scope) && !("poolsRequested" in out) && !("note" in out), "the scope states the pools read; no note when nothing more was asked for");
+  ok(!("volume24hUsd" in out.totals) && !("liquidityUsd" in out.totals) && near(out.totals.turnover, 1.58) && out.totals.dexes === 2, "totals over the pools read: turnover and the DEX count, never a summed volume or liquidity");
   noSourceFigure("dex-volume-board", out);
-  ok(near(out.totals.topDexSharePct, 80) && out.totals.hhi === Math.round(80 ** 2 + 15 ** 2 + 5 ** 2) && out.flags.join() === "concentrated", "top share, concentration index and the flag above half");
+  ok(near(out.totals.topDexSharePct, 84.21) && out.totals.hhi === Math.round((800 / 950 * 100) ** 2 + (150 / 950 * 100) ** 2) && out.flags.join() === "concentrated", "top share, concentration index and the flag above half");
   const a = out.dexes[0];
-  ok(a.dex === "alpha" && a.name === "Alpha DEX" && a.rank === 1 && near(a.volumeSharePct, 80) && near(a.liquiditySharePct, 30) && near(a.turnover, 2.67) && a.pools === 2, "a DEX row: volume share, liquidity share, turnover, pool count");
+  ok(a.dex === "alpha" && a.name === "Alpha DEX" && a.rank === 1 && near(a.volumeSharePct, 84.21) && near(a.liquiditySharePct, 50) && near(a.turnover, 2.67) && a.pools === 2, "a DEX row: volume share, liquidity share, turnover, pool count");
   ok(near(a.buyTradeSharePct, 70) && a.topPool.address === "0xa1" && near(a.topPool.shareOfDexVolumePct, 75), "buy share of trades and the DEX's largest pool");
-  ok(out.matched === 3 && out.complete === true, "list fields");
-  const one = await h("dex-volume-board")({ network: "base", pools: 40, limit: 1 });
-  ok(one.dexes.length === 1 && one.truncated === true && calls.length === 2, "a capped list says so, from the cache");
-  await throws(h("dex-volume-board")({ network: "base", pools: 30 }), 400, "pools must be a multiple of 20", /20, 40, 60, 80 or 100/);
+  ok(out.matched === 2 && out.complete === true, "list fields");
+  const one = await h("dex-volume-board")({ network: "base", pools: 20, limit: 1 });
+  ok(one.dexes.length === 1 && one.truncated === true && calls.length === 1, "a capped list says so, from the cache");
+  // A former size (40 to 100) is still answered: over the 20 the board reads, and the answer says so.
+  for (const pools of [40, 60, 80, 100]) {
+    const more = await h("dex-volume-board")({ network: "base", pools });
+    ok(more.poolsRead === 3 && more.poolsRequested === pools && /20 largest pools by 24h volume and no more/.test(more.note) && JSON.stringify(more.dexes) === JSON.stringify(out.dexes), `pools=${pools} is answered over the pools the board reads, with poolsRequested and a note`);
+  }
+  ok(calls.length === 1 && calls.every((c) => c.url.searchParams.get("page") === "1"), `no size asks the source for a page past the first (${calls.map((c) => c.url.searchParams.get("page")).join()})`);
+  await throws(h("dex-volume-board")({ network: "base", pools: 30 }), 400, "pools is 20 (or a former size)", /"pools" is 20/);
   await throws(h("dex-volume-board")({ network: "base", pools: 120 }), 400, "pools above 100");
   await throws(h("dex-volume-board")({}), 400, "network is required");
   await throws(h("dex-volume-board")({ network: "a/b" }), 400, "a path-shaped network never reaches the URL");
@@ -719,7 +731,7 @@ reset();
   await throws(h("dex-volume-board")({ network: "NOPE-NET", pools: 20 }), 422, "the same unknown network in another case", /network "nope-net"/);
   ok(calls.length === 1, `an unknown network sent again makes no upstream read (${calls.length - 1} more)`);
   const known = await h("dex-volume-board")({ network: "base", pools: 100 });
-  ok(known.poolsRead === 4 && calls.length === 6, `a known network is still read in full: five pages for pools=100 (${calls.length - 1})`);
+  ok(known.poolsRead === 3 && calls.length === 2 && calls[1].url.searchParams.get("page") === "1", `a known network with pools=100 is one page read, the first (${calls.length - 1})`);
   // An upstream failure is not a verdict on the network id: nothing is remembered.
   reset();
   routes = [[(u) => u.pathname.startsWith("/api/v3/onchain/networks/flaky/"), () => jsonRes(500, {})]];
@@ -935,7 +947,7 @@ ok(calls.every((c) => Object.keys(c.headers).every((k) => !/^x-cg-/i.test(k))), 
   routes = [
     [path("/derivatives"), (u) => pagedRes(fullPage(Number(u.searchParams.get("page") || 1)), { next: true })], // every page full and above the floor: the cap is reached
     [(u) => u.pathname === "/api/v3/coins/markets" && u.searchParams.get("category") === "stablecoins", () => jsonRes(200, STABLES)],
-    [path("/coins/ethereum/tickers"), () => jsonRes(200, TICKERS)],
+    [coinTickers("ethereum"), () => jsonRes(200, TICKERS)],
     [(u) => u.pathname === "/api/v3/coins/markets" && u.searchParams.get("category") === "decentralized-finance-defi", () => jsonRes(200, DEFI)],
     [path("/coins/markets"), () => jsonRes(200, MARKETS)],
     [path("/asset_platforms"), () => jsonRes(200, PLATFORMS)],
@@ -953,7 +965,7 @@ ok(calls.every((c) => Object.keys(c.headers).every((k) => !/^x-cg-/i.test(k))), 
   Date.now = realNow;
   const want = Object.fromEntries(SLUGS.map((s) => [s, readsPerDay(s)]));
   ok(JSON.stringify(spent) === JSON.stringify(want), `a day of one-minute polls spends each tool's stated reads (${JSON.stringify(spent)})`);
-  ok(calls.length === 2260, `a day of one-minute polls of all seven tools, one fixed input each, is ${calls.length} upstream reads (not a ceiling: inputs that change each call miss the cache; the screens' share of the day bounds those, test-coingecko-rate.js)`);
+  ok(calls.length === 2068, `a day of one-minute polls of all seven tools, one fixed input each, is ${calls.length} upstream reads (not a ceiling: inputs that change each call miss the cache; the screens' share of the day bounds those, test-coingecko-rate.js)`);
   ok(__test.memoCounts.computed === 864 && __test.memoCounts.kept === 1440 * 7 - 864, `and an answer was worked out only when one of its documents was read again (${__test.memoCounts.computed} of ${1440 * 7} calls)`);
   reset();
 }
@@ -964,7 +976,7 @@ ok(calls.every((c) => Object.keys(c.headers).every((k) => !/^x-cg-/i.test(k))), 
 // ----------------------------------------------------------------------------
 {
   reset();
-  routes = [[path("/derivatives"), () => jsonRes(200, DERIVATIVES)], [path("/coins/ethereum/tickers"), () => jsonRes(200, TICKERS)]];
+  routes = [[path("/derivatives"), () => jsonRes(200, DERIVATIVES)], [coinTickers("ethereum"), () => jsonRes(200, TICKERS)]];
   process.env.COINGECKO_MAX_PER_MIN = "1";
   resetCgRateLimit();
   const first = await raw("funding-screener")({ coin: "ETH" });

@@ -17,6 +17,7 @@
 //   * the transfer amount is integer base units, never a float
 import { createHash } from "node:crypto";
 import { installPublicLog, figure } from "./lib/public-log.js";
+import { tokenAccountsByOwner } from "../src/solana-token-accounts.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) money figures print as words.
 installPublicLog();
 
@@ -186,7 +187,7 @@ console.log(`send: ${USD} USDC (${units} base units)  ceiling $${MAX}`);
 if (MEMO) console.log(`memo: ${MEMO}\n      (${memoBytes.length} bytes, public and permanent on-chain)`);
 
 const accountsOf = async (owner) =>
-  (await rpc("getTokenAccountsByOwner", [owner, { mint: USDC_MINT }, { encoding: "jsonParsed" }])).value;
+  (await tokenAccountsByOwner(rpc, owner, { mint: USDC_MINT })).value;
 
 const [srcAccts, dstAccts] = await Promise.all([accountsOf(FROM), accountsOf(TO)]);
 if (!srcAccts.length) { console.error("the burner holds no USDC token account"); process.exit(1); }

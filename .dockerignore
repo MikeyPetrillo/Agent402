@@ -14,6 +14,8 @@ playwright-report
 *.log
 tmp
 .DS_Store
+# A checkout's own state directory (src/data-root.js): never part of an image.
+/data
 
 # Docs that are not served. wiki/ IS copied - it is the source for /docs.
 docs

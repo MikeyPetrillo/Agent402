@@ -132,26 +132,33 @@ export function installRequestTimingFetch() {
 // MPP_SECRET_KEY, the hangup and discovery digests' order), so every replica
 // gives one caller the same key and a count merged across replicas still
 // counts callers, not replicas. Domain-separated from those digests by its
-// label. With none set, a per-process key (one replica is still right).
+// label. With none set the key is per process, and it says so: it ends in
+// "@" and a mark of this process, so a count merged across replicas reads one
+// caller seen by two processes as one (distinctCallers, src/unanswered-rule.js)
+// instead of two.
 let processCallerSalt = null;
 function callerSalt(env = process.env) {
   const s = String(env.HANGUP_FORGIVE_SALT || env.POW_SECRET || env.MPP_SECRET_KEY || "").trim();
-  if (s) return s;
+  if (s) return { salt: s, mark: "" };
   if (!processCallerSalt) processCallerSalt = randomBytes(16).toString("hex");
-  return processCallerSalt;
+  return { salt: processCallerSalt, mark: `@${createHmac("sha256", processCallerSalt).update("caller-key-process").digest("hex").slice(0, 8)}` };
 }
 export function callerKeyOf(req) {
   const ip = String(req?.ip || req?.socket?.remoteAddress || "");
-  return ip ? createHmac("sha256", callerSalt()).update(`caller-key|${ip}`).digest("hex").slice(0, 12) : null;
+  if (!ip) return null;
+  const { salt, mark } = callerSalt();
+  return createHmac("sha256", salt).update(`caller-key|${ip}`).digest("hex").slice(0, 12) + mark;
 }
 /** A buyer's key for counting distinct buyers (the failure monitor's seller
  *  spread): a keyed hash of the verified payer when the request names one,
  *  else of the client address (callerKeyOf). Never an address. An EVM payer
- *  is read in one case; any other address is hashed as given. */
+ *  is read in one case; any other address is hashed as given. Marked with the
+ *  process as a caller key is when no shared secret is set. */
 export function buyerKeyOf(req, payer = null) {
   const p = typeof payer === "string" ? payer.trim() : "";
-  if (p) return createHmac("sha256", callerSalt()).update(`buyer-key|${/^0x[0-9a-f]{40}$/i.test(p) ? p.toLowerCase() : p}`).digest("hex").slice(0, 12);
-  return callerKeyOf(req);
+  if (!p) return callerKeyOf(req);
+  const { salt, mark } = callerSalt();
+  return createHmac("sha256", salt).update(`buyer-key|${/^0x[0-9a-f]{40}$/i.test(p) ? p.toLowerCase() : p}`).digest("hex").slice(0, 12) + mark;
 }
 /** The current request's caller key, or null outside a request. */
 export function currentCallerKey() { return als.getStore()?.callerKey ?? null; }

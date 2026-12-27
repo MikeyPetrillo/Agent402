@@ -74,6 +74,18 @@ process.env.MODEL_CATALOG_URL = "http://127.0.0.1:9/api/v1/models";
   process.env.OPENROUTER_API_KEY ||= "test-key-never-used";
   const { validateRequest, meteredModelRefusal, RETIRING_MODELS } = await import("../src/tools/llm-gateway-kit.js");
   ok(meteredModelRefusal("auto") === null && meteredModelRefusal("default") === null, "ids with no vendor keep their own answers");
+  // Ids a tier stopped serving because their listed price is above its bound
+  // (rate-free: the tier lists alone decide, so this runs without the table).
+  {
+    const { tierAllows, tierFor, reasoningProfile } = await import("../src/tools/llm-gateway-kit.js");
+    const said = (model, slug) => { try { validateRequest({ model, messages: [{ role: "user", content: "hi" }] }, slug, { clamp: false }); return ""; } catch (x) { return `${x.statusCode} ${x.message}`; } };
+    const FLASH = "google/gemini-3.5-flash-lite", PRIME = "qwen/qwen3.8-max-prime", CODER = "qwen/qwen-2.5-coder-32b-instruct";
+    ok(!tierAllows("v1-chat-nano", FLASH) && tierFor(FLASH) === "v1-chat" && /^400 .*is served by the v1-chat tier - call \/v1\/chat\/completions /.test(said(FLASH, "v1-chat-nano")), "gemini-3.5-flash-lite left nano: named there, the 400 names the base route");
+    ok(!tierAllows("v1-chat", PRIME) && !tierAllows("v1-chat", PRIME + ":nitro") && tierAllows("v1-chat-metered", PRIME) && tierAllows("v1-chat", "qwen/qwen4-max"), "qwen3.8-max-prime is refused by name on base and kept on metered; the qwen/ family stays on base");
+    ok(said(PRIME, "v1-chat") === '400 Model "qwen/qwen3.8-max-prime" is served by the v1-chat-metered tier - call /v1/metered/chat/completions (quoted per request from $0.001) instead.', "named on base, the 400 names the metered route once: " + said(PRIME, "v1-chat"));
+    ok(["v1-chat-auto", "v1-chat-grounded"].every((t) => !tierAllows(t, CODER) && /^400 .*is served by the v1-chat tier /.test(said(CODER, t)) && tierAllows(t, "deepseek/deepseek-chat")) && tierAllows("v1-chat", CODER), "qwen-2.5-coder-32b-instruct left auto and grounded (the 400 names base); deepseek-chat stays");
+    ok(["anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6"].every((id) => reasoningProfile(id)?.id === id && reasoningProfile(id).mandatory === true && !reasoningProfile(id).efforts.includes("none")), "Opus 5.6 and Sonnet 5.6 have their own mandatory reasoning rows");
+  }
   const retiring = Object.keys(RETIRING_MODELS || {})[0];
   ok(!retiring || meteredModelRefusal(retiring) === null, `a retiring id is left to its own fallback even when unlisted (${retiring})`);
   const sug = meteredModelRefusal("openai/gpt-not-a-model-xyz") || "";

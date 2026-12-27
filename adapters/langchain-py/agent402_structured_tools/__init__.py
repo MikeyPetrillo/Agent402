@@ -78,22 +78,31 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
 import inspect
 import re
 import threading
 import time
 import warnings
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 import json as _json
 from typing import Any, Callable, Optional
 
 import requests
 
+from ._shared import (
+    UNSET as _UNSET, Agent402Error, AsyncJobPendingError, BadInputError, CallFailedError, InsufficientFundsError,
+    NetworkError, OpenJobs, PaymentRedirectError, PaymentRefusedError, RateLimitedError, RequestFailedError, ResponseTooLargeError,
+    ServerError, SpendingLimitError, UnknownToolError, WalletRequiredError, base_url_setting, credits_key_setting as _credits_key,
+    credits_refusal, daily_limit_setting, error_of_answer, max_per_call_setting, network_error, read_credits_balance,
+    said_of, tool_error_result, wants_job,
+)
+
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-structured-tools-py/{__version__}"
@@ -107,21 +116,6 @@ DEFAULT_MAX_PER_CALL_USD = 5.0
 MAX_POW_DIFFICULTY = 28
 _MAX_POW_TRIES_FACTOR = 64
 _DAY_SECONDS = 24 * 60 * 60
-
-
-class SpendingLimitError(RuntimeError):
-    """A paid call refused before anything was paid. `limit` names the cap."""
-
-    def __init__(self, message: str, limit: str, slug: str, price_usd: Optional[float] = None, cap: Optional[float] = None,
-                 reason: Optional[str] = None):
-        super().__init__(message)
-        self.limit = limit
-        self.slug = slug
-        self.price_usd = price_usd
-        self.cap = cap
-        # "x402-client-required", "mpp-client-required" or "payment-client-required":
-        # a cap is set and the 402 needs a signer that was not passed.
-        self.reason = reason
 
 
 def _per_call_ceiling(value: Any) -> Optional[float]:
@@ -606,14 +600,56 @@ def _solve_pow(challenge: Any, difficulty: Any, token: Any) -> str:
     raise RuntimeError(f"proof-of-work search stopped after {max_tries} hashes without a {difficulty}-bit solution: the challenge is not solvable as stated")
 
 
+def _list_usd(price: Any) -> float:
+    try:
+        return float(re.sub(r"[^0-9.]", "", str(price if price is not None else "")) or 0)
+    except ValueError:
+        return 0.0
+
+
+def _free_request(method: str, base: str, path: str, **kw: Any) -> Any:
+    """One free read of the service. A request that reached no answer names the
+    host it tried and says nothing was paid (NetworkError)."""
+    try:
+        return getattr(requests, method.lower())(f"{base}{path}", timeout=_TIMEOUT, stream=True,
+                                                 headers={"Accept": "application/json", "User-Agent": _USER_AGENT}, **kw)
+    except (requests.ConnectionError, requests.Timeout) as e:
+        raise network_error(e, f"{base}{path}", method) from e
+
+
+# A sentence that says so outright. One that hedges (a condition, a refund, a
+# settlement) is not read as proof: when unsure, the amount stays counted.
+_NOT_CHARGED = re.compile(r"(?:^|[.;:!?,]\s+|\band\s+)nothing was charged(?: for this call)?(?=[.;,!]|\s*$)", re.I)
+_HEDGED = re.compile(r"\b(?:if|unless|otherwise|unknown|unconfirmed|may|might|could|owed|refund(?:ed)?|settled|pending)\b", re.I)
+
+
+def _says_not_charged(r: Any) -> bool:
+    """True when a failed answer states that nothing was charged: "charged":
+    false, or, with no such field, a plain sentence. Anything else is False."""
+    try:
+        body = _json_of(r)
+    except Exception:  # noqa: BLE001
+        return False
+    if not isinstance(body, dict):
+        return False
+    if "charged" in body:
+        return body["charged"] is False
+    words = [body[k] for k in ("error", "message", "detail", "hint") if isinstance(body.get(k), str)]
+    return any(_NOT_CHARGED.search(w) for w in words) and not any(_HEDGED.search(w) for w in words)
+
+
 # --- core client --------------------------------------------------------------
 class _Client:
-    def __init__(self, base_url: str = DEFAULT_BASE, x402_fetch: Optional[Callable] = None,
-                 max_per_call_usd: Any = None, daily_limit_usd: Any = None, x402_client: Any = None, mpp_client: Any = None):
-        self.base = str(base_url).rstrip("/")
+    def __init__(self, base_url: Optional[str] = None, x402_fetch: Optional[Callable] = None,
+                 max_per_call_usd: Any = None, daily_limit_usd: Any = None, x402_client: Any = None, mpp_client: Any = None,
+                 credits_key: Any = _UNSET, with_receipt: bool = False, async_timeout_seconds: Any = None):
+        self.with_receipt = bool(with_receipt)
+        self.base = str(base_url_setting(base_url, DEFAULT_BASE)).rstrip("/")
+        self._jobs = OpenJobs(self.base, _USER_AGENT, _json_of, async_timeout_seconds)
         self.x402_fetch = x402_fetch
-        self.max_per_call = _per_call_ceiling(max_per_call_usd)
-        self.daily = _daily_limit(daily_limit_usd)
+        self.credits_key = _credits_key(credits_key, x402_fetch is not None or x402_client is not None or mpp_client is not None, base_url)
+        self.max_per_call = _per_call_ceiling(max_per_call_setting(max_per_call_usd))
+        self.daily = _daily_limit(daily_limit_setting(daily_limit_usd))
         self._paid: list[tuple[float, float]] = []  # (monotonic time, USD counted)
         # One check-and-record at a time: tools may run on several threads,
         # and two calls must never both pass against the same total.
@@ -635,6 +671,32 @@ class _Client:
 
     def _capped(self) -> bool:
         return self.max_per_call is not None or self.daily is not None
+
+    def _credits_send(self, slug: str, entry: dict, direct: Callable) -> Any:
+        """Pay a wallet-only call from the prepaid credits key. `direct(headers)`
+        sends one request that never follows a redirect. The server holds the
+        call's price against the key's balance and debits only on a final 200.
+        Under a cap the price is read first from the unpaid 402 (never under
+        the list price) and counted before the key is sent; it is given back
+        only on an answer that says nothing was debited (a 4xx, or a 5xx that
+        states nothing was charged)."""
+        held = None
+        if self._capped():
+            pre = direct(None)
+            if pre.status_code != 402:
+                return pre
+            usd = _list_usd(entry.get("price"))
+            env, version = _read_402(pre)
+            if env is not None:
+                usds = [u for u in (_accept_usd(a, version) for a in env["accepts"]) if u is not None]
+                if usds:
+                    usd = max(usd, min(usds))
+            held = self._check_spend(slug, usd)
+        r = direct({"Authorization": f"Bearer {self.credits_key}"})
+        if held is not None and (400 <= r.status_code < 500 or (r.status_code >= 500 and _says_not_charged(r))):
+            with self._spend_lock:
+                self._paid = [p for p in self._paid if p is not held]
+        return r
 
     def _call_entry(self) -> Optional[list]:
         """The rolling-24-hour entry of the paid call running on this thread,
@@ -1036,15 +1098,15 @@ class _Client:
         return self._signed_send(slug, lambda: self._pay_402(slug, http, env, getattr(pre, "url", ""), direct))
 
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
-        r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT, stream=True,
-                         headers={"Accept": "application/json", "User-Agent": _USER_AGENT})
-        r.raise_for_status()
+        r = _free_request("GET", self.base, path, params=params)
+        if not r.ok:
+            raise _failure(f"GET {path} answered HTTP {r.status_code}", r)
         return _json_of(r)
 
     def _post(self, path: str, body: dict) -> Any:
-        r = requests.post(f"{self.base}{path}", json=body, timeout=_TIMEOUT, stream=True,
-                          headers={"Accept": "application/json", "User-Agent": _USER_AGENT})
-        r.raise_for_status()
+        r = _free_request("POST", self.base, path, json=body)
+        if not r.ok:
+            raise _failure(f"POST {path} answered HTTP {r.status_code}", r)
         return _json_of(r)
 
     def find(self, task: str, limit: int = 5) -> Any:
@@ -1057,11 +1119,13 @@ class _Client:
         return self._get("/.well-known/x402")
 
     def call(self, slug: str, params: Optional[dict] = None) -> Any:
+        if not isinstance(slug, str):
+            raise TypeError(f"call takes the tool's slug as a string (got {type(slug).__name__})")
         params = params or {}
         pricing = self._get("/api/pricing")
         entry = next((e for e in pricing.get("endpoints", []) if e.get("slug") == slug), None)
         if not entry:
-            raise ValueError(f'unknown tool "{slug}": use agent402_find or agent402_route to discover one')
+            raise UnknownToolError(f'unknown tool "{slug}": use agent402_find or agent402_route to discover one', slug=slug, status=404)
 
         method, path = entry["method"], entry["path"]
         idem = "a402lcpy-" + hashlib.sha256(
@@ -1073,13 +1137,35 @@ class _Client:
                 loc = r.headers.get("Location")
                 to = urljoin(url, loc) if loc else None
                 hint = f"; if that is the address you meant, use {urlsplit(to).scheme}://{urlsplit(to).netloc} as base_url" if to else ""
-                raise RuntimeError(
+                raise PaymentRedirectError(
                     f'refusing to follow a redirect on a paid call to "{slug}": {url} answered HTTP {r.status_code}'
-                    f'{" pointing to " + to if to else ""}. Paid requests never follow redirects{hint}.'
+                    f'{" pointing to " + to if to else ""}. Paid requests never follow redirects{hint}.', slug=slug, status=r.status_code, location=to,
                 )
 
+        # A paid run of this very call that is still going: collected, free.
+        started = self._jobs.resume(idem, slug)
+        if started is not None:
+            if not started.ok:
+                raise _failure(f'call "{slug}" failed: HTTP {started.status_code}', started, slug)
+            return self._delivered(started, method, path, params)
+
         def send(extra_headers: Optional[dict] = None, fetch: Optional[Callable] = None, preflight: bool = False):
+            """One request. One that pays asks a slow route for a job and
+            returns the job's own answer; one that reached no answer names the
+            host, and whether a payment left with it."""
+            paying = bool(extra_headers) or fetch is not None
+            try:
+                r = send_once(extra_headers, fetch, preflight, paying and wants_job(entry))
+            except (requests.ConnectionError, requests.Timeout) as e:
+                if isinstance(e, Agent402Error):
+                    raise
+                raise network_error(e, f"{self.base}{path}", method, slug=slug, paid="unknown" if paying and "X-Pow-Solution" not in (extra_headers or {}) else False) from e
+            return self._jobs.finish(idem, slug, r) if paying else r
+
+        def send_once(extra_headers: Optional[dict], fetch: Optional[Callable], preflight: bool, job: bool):
             headers = {"Idempotency-Key": idem, "Accept": "application/json", "User-Agent": _USER_AGENT}
+            if job:
+                headers["Prefer"] = "respond-async"
             if extra_headers:
                 headers.update(extra_headers)
             url = f"{self.base}{path}"
@@ -1110,7 +1196,11 @@ class _Client:
         # instance) and raise a clear, actionable error if it's rejected. Mirrors
         # the JS adapter's payFetch behavior exactly.
         if not entry.get("computePayable"):
-            if self.x402_fetch is None and self.x402_client is None and self._mpp_sign is None:
+            if self.credits_key is not None:
+                r = self._credits_send(slug, entry, lambda h: send(h, preflight=True))
+                if r.status_code == 402:
+                    raise credits_refusal(slug, _failure_body(r), self.base)
+            elif self.x402_fetch is None and self.x402_client is None and self._mpp_sign is None:
                 r = send()
             elif not self._capped() and self.x402_fetch is not None:
                 r = send(fetch=self.x402_fetch)
@@ -1130,14 +1220,23 @@ class _Client:
                     raise self._signer_refusal(slug, self._need(pre))
                 else:
                     r = pre
+            if not r.ok and (self.credits_key is not None or r.status_code != 402):
+                # Not a missing way to pay: the server's own answer. What was sent
+                # with it is not known to be unpaid unless the server says so.
+                sent = self.credits_key is not None or self.x402_fetch is not None or self.x402_client is not None or self._mpp_sign is not None
+                raise _failure(f'call "{slug}" failed: HTTP {r.status_code}', r, slug,
+                               paid="unknown" if sent and r.status_code >= 500 and not _says_not_charged(r) else False)
+            if not r.ok and (self.x402_fetch is not None or self.x402_client is not None or self._mpp_sign is not None):
+                raise _failure(f'the payment for "{slug}" was not accepted: HTTP {r.status_code}', r, slug, paid="unknown")
             if not r.ok:
-                raise RuntimeError(
-                    f'tool "{slug}" is wallet-only (live data) and the call was not accepted '
-                    f'(HTTP {r.status_code}). Construct the toolkit with x402_fetch=<callable> '
-                    f'that signs USDC payment, or pick a free pure-CPU tool (agent402_find '
-                    f'shows which are free).'
+                raise WalletRequiredError(
+                    f'tool "{slug}" is paid and there is no way to pay for it yet (HTTP {r.status_code}). '
+                    + (f'Construct the toolkit with credits_key=<a prepaid credits key, a402_..., bought by card at {self.base}/credits where they are on sale> '
+                       '(or set AGENT402_CREDITS_KEY), or with ' if _credits_pay_for(entry) else 'It takes a wallet payment, not a credits key: construct the toolkit with ')
+                    + 'x402_fetch=<callable> that signs USDC payment, or pick a free pure-CPU tool (agent402_find '
+                    'shows which are free).', slug=slug, status=402, body=_failure_body(r),
                 )
-            return _answer_of(r)
+            return self._delivered(r, method, path, params)
 
         # Compute-payable tool: try unpaywalled (FREE_MODE) first, then pay with
         # server-issued proof-of-work, no wallet required.
@@ -1145,8 +1244,17 @@ class _Client:
         if not r.ok:
             chal = self._get("/api/pow/challenge", {"slug": slug})
             r = send({"X-Pow-Solution": _solve_pow(chal.get("challenge"), chal.get("difficulty"), chal.get("token"))})
-        r.raise_for_status()
-        return _answer_of(r)
+        if not r.ok:
+            raise _failure(f'call "{slug}" failed: HTTP {r.status_code}', r, slug)
+        return self._delivered(r, method, path, params)
+
+    def _delivered(self, r: Any, method: str, path: str, params: dict) -> Any:
+        """The answer; with with_receipt, {"result": answer, ...} beside the
+        signed receipt and settlement of the response that delivered it."""
+        result = _answer_of(r)
+        if not self.with_receipt:
+            return result
+        return {"result": result, **_receipt_fields(r, method, path, params)}
 
 
 _TEXTUAL_TYPES = ("application/xml", "application/javascript", "application/x-ndjson", "application/yaml", "application/x-yaml")
@@ -1158,10 +1266,8 @@ _TEXTUAL_TYPES = ("application/xml", "application/javascript", "application/x-nd
 _MAX_ANSWER_BYTES = 96 * 1024 * 1024
 
 
-class ResponseTooLarge(RuntimeError):
-    """An answer larger than the ceiling; it was not read."""
-
-    code = "RESPONSE_TOO_LARGE"
+# The name this error had before it joined the family.
+ResponseTooLarge = ResponseTooLargeError
 
 
 def _too_large(r: Any, n: int) -> ResponseTooLarge:
@@ -1242,15 +1348,126 @@ def _answer_of(r: Any) -> Any:
     return {"contentType": ctype, "encoding": "base64", "data": base64.b64encode(bytes(raw)).decode("ascii"), "size": len(raw)}
 
 
+def _failure_body(r: Any) -> Any:
+    """A failed answer's body: its JSON, else its text, read under
+    _MAX_ANSWER_BYTES; None for one past the ceiling or not readable."""
+    try:
+        raw = _answer_bytes(r)
+        if raw is None:
+            return r.json()
+        text = bytes(raw).decode("utf-8-sig", "replace")
+        try:
+            return _json.loads(text)
+        except ValueError:
+            return text[:300] or None
+    except Exception:  # noqa: BLE001 - the status says enough
+        return None
+
+
+def _failure(message: str, r: Any, slug: Optional[str] = None, **fields: Any) -> Agent402Error:
+    """The error for a failed answer: `message`, what the server said, and the
+    class, code and reason its status and body name."""
+    body = _failure_body(r)
+    said = said_of(body)
+    return error_of_answer(f"{message}{': ' + said if said else ''}", r.status_code, body, headers=getattr(r, "headers", None), slug=slug, **fields)
+
+
+def credits_balance(credits_key: Any = _UNSET, base_url: Optional[str] = None) -> dict:
+    """Whether a prepaid credits key works and what is left on it: `credits_key`,
+    else AGENT402_CREDITS_KEY. Free: nothing is paid. Returns {valid, reason,
+    balanceUsd, message, balancePage, details}; `reason` says why a key does not
+    pay: "not-set", "malformed", "unknown", "disabled" or "refunded"."""
+    return read_credits_balance(credits_key, base_url, _USER_AGENT, _json_of)
+
+
 def _flatten(params: dict) -> dict:
     return {k: (_json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in params.items()}
 
 
+def _credits_pay_for(row: dict) -> bool:
+    """False for a catalog row a credits key does not pay for: a tool bound to
+    the paying wallet, or one that buys from an outside seller, as far as the
+    row says so."""
+    if row.get("computePayable") is True:
+        return True
+    if row.get("creditsPay") is False or row.get("identityBound") is True or row.get("category") == "memory" or row.get("slug") == "decide-execute":
+        return False
+    methods = row.get("paymentMethods")
+    return not (isinstance(methods, list) and "credits" not in methods)
+
+
 # --- framework-agnostic specs -------------------------------------------------
-def agent402_tool_specs(base_url: str = DEFAULT_BASE, x402_fetch: Optional[Callable] = None,
+def _receipt_fields(r: Any, method: str, path: str, params: Optional[dict]) -> dict:
+    """What with_receipt adds beside a delivered answer: the signed receipt
+    (the Agent402-Receipt header, a compact JWS; None when the server signed
+    none), the decoded x402 settlement (PAYMENT-RESPONSE; None on another
+    rail), the MPP Payment-Receipt header, the request the receipt's digest
+    covers, and bodySha256, the sha256 of the answer's bytes as delivered
+    (what the receipt's responseSha256 covers). The same fields as
+    agent402-client's callWithReceipt result, all plain JSON values."""
+    headers = getattr(r, "headers", None) or {}
+
+    def get(name: str) -> Optional[str]:
+        v = headers.get(name) or headers.get(name.lower())
+        return v.strip() if isinstance(v, str) and v.strip() else None
+
+    def decoded(v: Optional[str]) -> Optional[dict]:
+        if not v:
+            return None
+        try:
+            out = _json.loads(base64.b64decode(v + "=" * (-len(v) % 4)).decode("utf-8"))
+        except Exception:  # noqa: BLE001 - an unreadable header is no settlement
+            return None
+        return out if isinstance(out, dict) else None
+
+    try:
+        raw = _answer_bytes(r)
+    except Exception:  # noqa: BLE001 - the answer was already read under the ceiling
+        raw = None
+    sent = getattr(getattr(r, "request", None), "path_url", None)
+    if not isinstance(sent, str) or not sent.startswith("/"):
+        query = urlencode(_flatten(params or {})) if method == "GET" else ""
+        sent = f"{path}?{query}" if query else path
+    request: dict = {"method": "GET" if method == "GET" else "POST", "path": sent}
+    if method != "GET":
+        request["body"] = params or {}
+    return {
+        "receipt": get("Agent402-Receipt"),
+        "paymentResponse": decoded(get("PAYMENT-RESPONSE") or get("X-PAYMENT-RESPONSE")),
+        "paymentReceipt": get("Payment-Receipt"),
+        "request": request,
+        "cached": False,
+        "bodySha256": hashlib.sha256(raw).hexdigest() if raw is not None else None,
+    }
+
+
+def _error_as_result(run: Callable, slug_of: Callable = lambda a: None) -> Callable:
+    """`run` with a failed call returned as tool_error_result(e), so a model
+    reads why. A wrong argument (a TypeError) is still raised."""
+    @functools.wraps(run)
+    def safe(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return run(*args, **kwargs)
+        except TypeError:
+            raise
+        except Exception as e:  # noqa: BLE001 - the model reads it
+            return tool_error_result(e, slug_of(kwargs))
+    return safe
+
+
+def agent402_tool_specs(base_url: Optional[str] = None, x402_fetch: Optional[Callable] = None,
                         max_per_call_usd: Any = None, daily_limit_usd: Any = None,
-                        x402_client: Any = None, mpp_client: Any = None) -> list[dict]:
-    c = _Client(base_url, x402_fetch, max_per_call_usd, daily_limit_usd, x402_client, mpp_client)
+                        x402_client: Any = None, mpp_client: Any = None, credits_key: Any = _UNSET,
+                        with_receipt: bool = False, return_errors: bool = False, async_timeout_seconds: Any = None) -> list[dict]:
+    """The four tools as plain dicts: name, description, JSON Schema and an
+    `execute` callable. A failed call raises an Agent402Error; with
+    return_errors=True it returns tool_error_result(e) instead."""
+    c = _Client(base_url, x402_fetch, max_per_call_usd, daily_limit_usd, x402_client, mpp_client, credits_key, with_receipt, async_timeout_seconds)
+    specs = _specs_of(c)
+    return [{**s, "execute": _error_as_result(s["execute"], lambda a: a.get("slug"))} for s in specs] if return_errors else specs
+
+
+def _specs_of(c: _Client) -> list[dict]:
     return [
         {
             "name": "agent402_find",
@@ -1273,7 +1490,7 @@ def agent402_tool_specs(base_url: str = DEFAULT_BASE, x402_fetch: Optional[Calla
         },
         {
             "name": "agent402_call",
-            "description": "Call an Agent402 tool by slug. Pays automatically: pure-CPU tools settle via built-in proof-of-work (no wallet); wallet-only tools settle via the x402 fetch you configured. Returns the parsed JSON result.",
+            "description": "Call an Agent402 tool by slug. Pays automatically: pure-CPU tools settle via built-in proof-of-work (no wallet); paid tools settle from the prepaid credits key (bought by card) or the wallet you configured. Returns the parsed JSON result.",
             "schema": {"type": "object", "properties": {
                 "slug": {"type": "string", "description": 'Tool slug, e.g. "hash" or "extract"'},
                 "params": {"type": "object", "description": "Tool input matching the tool's inputSchema (use agent402_find to discover)"},
@@ -1294,9 +1511,17 @@ class Agent402Toolkit:
     """LangChain-native toolkit. `get_tools()` returns StructuredTool objects that
     LangChain agents use directly."""
 
-    def __init__(self, base_url: str = DEFAULT_BASE, x402_fetch: Optional[Callable] = None,
-                 max_per_call_usd: Any = None, daily_limit_usd: Any = None, x402_client: Any = None, mpp_client: Any = None):
-        self.base_url = base_url
+    def __init__(self, base_url: Optional[str] = None, x402_fetch: Optional[Callable] = None,
+                 max_per_call_usd: Any = None, daily_limit_usd: Any = None, x402_client: Any = None, mpp_client: Any = None,
+                 credits_key: Any = _UNSET, with_receipt: bool = False, return_errors: bool = False, async_timeout_seconds: Any = None):
+        self.base_url = base_url_setting(base_url, DEFAULT_BASE)
+        # return_errors=True: a failed call is the tool's result, a dict that
+        # names the code, the reason and what to do, so the model reads why.
+        self.return_errors = bool(return_errors)
+        self.async_timeout_seconds = async_timeout_seconds
+        self.with_receipt = bool(with_receipt)
+        # Read once, here: a malformed key is an error at construction.
+        self.credits_key = _credits_key(credits_key, x402_fetch is not None or x402_client is not None or mpp_client is not None, base_url)
         self.x402_fetch = x402_fetch
         self.max_per_call_usd = max_per_call_usd
         self.daily_limit_usd = daily_limit_usd
@@ -1305,14 +1530,15 @@ class Agent402Toolkit:
         if mpp_client is not None and _mpp_signer(mpp_client) is None:
             raise TypeError("mpp_client must be an MPP signer: an object with create_credential(challenge) or a callable, returning the Authorization value")
         # Check the settings now, so a typo is an error at construction.
-        _per_call_ceiling(max_per_call_usd)
-        _daily_limit(daily_limit_usd)
+        _per_call_ceiling(max_per_call_setting(max_per_call_usd))
+        _daily_limit(daily_limit_setting(daily_limit_usd))
+        OpenJobs("", "", _json_of, async_timeout_seconds)
 
     def get_tools(self) -> list:
         from langchain_core.tools import StructuredTool
         from pydantic import BaseModel, Field
 
-        c = _Client(self.base_url, self.x402_fetch, self.max_per_call_usd, self.daily_limit_usd, self.x402_client, self.mpp_client)
+        c = _Client(self.base_url, self.x402_fetch, self.max_per_call_usd, self.daily_limit_usd, self.x402_client, self.mpp_client, self.credits_key, self.with_receipt, self.async_timeout_seconds)
 
         class FindArgs(BaseModel):
             task: str = Field(description='What you want to do, e.g. "extract the article from this URL"')
@@ -1330,20 +1556,27 @@ class Agent402Toolkit:
         class AboutArgs(BaseModel):
             pass
 
-        # Read for their descriptions only, so built with no wallet: the x402
-        # client gets one guard, the one `c` registered.
-        specs = agent402_tool_specs(self.base_url)
-        desc = {s["name"]: s["description"] for s in specs}
+        desc = {s["name"]: s["description"] for s in _specs_of(c)}
+        shown = _error_as_result if self.return_errors else (lambda run, slug_of=None: run)
         return [
-            StructuredTool.from_function(func=lambda task, limit=5: c.find(task, limit),
+            StructuredTool.from_function(func=shown(lambda task, limit=5: c.find(task, limit)),
                                          name="agent402_find", description=desc["agent402_find"], args_schema=FindArgs),
-            StructuredTool.from_function(func=lambda query, top=5, include="all": c.route(query, top, include),
+            StructuredTool.from_function(func=shown(lambda query, top=5, include="all": c.route(query, top, include)),
                                          name="agent402_route", description=desc["agent402_route"], args_schema=RouteArgs),
-            StructuredTool.from_function(func=lambda slug, params=None: c.call(slug, params),
+            StructuredTool.from_function(func=shown(lambda slug, params=None: _for_model(c.call(slug, params)), lambda a: a.get("slug")),
                                          name="agent402_call", description=desc["agent402_call"], args_schema=CallArgs),
-            StructuredTool.from_function(func=lambda: c.about(),
+            StructuredTool.from_function(func=shown(lambda: c.about()),
                                          name="agent402_about", description=desc["agent402_about"], args_schema=AboutArgs),
         ]
 
 
-__all__ = ["Agent402Toolkit", "agent402_tool_specs", "SpendingLimitError", "DEFAULT_MAX_PER_CALL_USD", "MAX_POW_DIFFICULTY", "MAX_VALIDITY_SECONDS", "__version__", "DEFAULT_BASE"]
+def _for_model(out: Any) -> Any:
+    """A list answer as JSON text: LangChain reads a list a tool returns as
+    message content blocks, which an answer's rows are not."""
+    return _json.dumps(out) if isinstance(out, list) else out
+
+
+__all__ = ["Agent402Toolkit", "agent402_tool_specs", "credits_balance", "tool_error_result", "Agent402Error", "AsyncJobPendingError", "BadInputError",
+           "CallFailedError", "InsufficientFundsError", "NetworkError", "PaymentRedirectError", "PaymentRefusedError", "RateLimitedError", "RequestFailedError",
+           "ResponseTooLargeError", "ServerError", "SpendingLimitError", "UnknownToolError", "WalletRequiredError",
+           "DEFAULT_MAX_PER_CALL_USD", "MAX_POW_DIFFICULTY", "MAX_VALIDITY_SECONDS", "__version__", "DEFAULT_BASE"]

@@ -516,9 +516,31 @@ ok(POSITIVE.length >= 25 && NEGATIVE.length >= 25 && new Set([...POSITIVE, ...NE
     bought.length = 0;
     let e = null, out = null;
     try { out = await ext.handler({ task: q, include: "external", params: { symbol: "AAPL" } }, REQ); } catch (err) { e = err; }
+    // Listed and the pick on /api/route, so a buyer can pay it directly; the
+    // router does not resell licensed market data from a seller it has not
+    // cleared (src/licensed-market-data.js), and says where the sellers are.
     ok(pickOf(r) === "stock-price-history" && r.results[0].seller === "https://bars.example" && r.capabilityGapCovered === true && !r.weakMatches
-      && !e && bought.length === 1 && /^https:\/\/bars\.example\//.test(bought[0]) && out?.receipt?.seller === "https://bars.example",
-    `stock positive "${q}": the seller named for it is the pick on route and the one bought (route ${r.results[0]?.seller}, bought ${bought.join() || (e ? `${e.statusCode} ${String(e.message).slice(0, 80)}` : "none")})`);
+      && e?.statusCode === 404 && bought.length === 0 && !out && /does not buy them/.test(e.message) && /data license it has not read and cleared/.test(e.message)
+      && /Nothing was charged\./.test(e.message) && e.message.includes("/marketplace/tools?q=stock+price+history") && !e.message.includes("bars.example"),
+    `stock positive "${q}": the seller named for it is the pick on route and is not bought (route ${r.results[0]?.seller}, bought ${bought.join() || (e ? `${e.statusCode} ${String(e.message).slice(0, 80)}` : "none")})`);
+  }
+  // The operator's clearance list is the one thing that lets the router buy
+  // it: with that seller cleared, the named seller is bought as before.
+  {
+    const { MARKET_DATA_CLEARED_ENV, __digestForTests } = await import("../src/licensed-market-data.js");
+    const savedCleared = process.env[MARKET_DATA_CLEARED_ENV];
+    process.env[MARKET_DATA_CLEARED_ENV] = __digestForTests("bars.example");
+    try {
+      for (const q of STOCK_POSITIVE.slice(0, 4)) {
+        bought.length = 0;
+        let e = null, out = null;
+        try { out = await ext.handler({ task: q, include: "external", params: { symbol: "AAPL" } }, REQ); } catch (err) { e = err; }
+        ok(!e && bought.length === 1 && /^https:\/\/bars\.example\//.test(bought[0]) && out?.receipt?.seller === "https://bars.example",
+          `cleared seller, "${q}": the seller named for it is the one bought (${bought.join() || (e ? `${e.statusCode} ${String(e.message).slice(0, 80)}` : "none")})`);
+      }
+    } finally {
+      if (savedCleared === undefined) delete process.env[MARKET_DATA_CLEARED_ENV]; else process.env[MARKET_DATA_CLEARED_ENV] = savedCleared;
+    }
   }
   for (const q of STOCK_NEGATIVE) {
     const r = sroute(q, { top: 10 });
@@ -786,12 +808,13 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
   // category rule (src/route-category.js) reads the same names. Every other
   // family is bought as named.
   {
-    const HAND_OFF = { sms: "messaging", "voice-call": "messaging", "physical-mail": "messaging", "youtube-transcript": "source", reddit: "source", "google-maps": "source", "flight-fares": "source", "flight-tracking": "source", "hotel-prices": "source", "parcel-status": "source", "email-finder": "personal", "person-enrichment": "personal" };
-    const WHY = { messaging: /agreed to be contacted/, source: /does not allow automated access or resale/, personal: /does not buy personal data about an individual/ };
+    const HAND_OFF = { sms: "messaging", "voice-call": "messaging", "physical-mail": "messaging", "youtube-transcript": "source", reddit: "source", "google-maps": "source", "flight-fares": "source", "flight-tracking": "source", "hotel-prices": "source", "parcel-status": "source", "email-finder": "personal", "person-enrichment": "personal", "stock-price": "licensed", "stock-price-history": "licensed" };
+    const WHY = { messaging: /agreed to be contacted/, source: /does not allow automated access or resale/, personal: /does not buy personal data about an individual/, licensed: /data license it has not read and cleared/ };
     for (const g of CAPABILITY_GAPS) {
       const want = HAND_OFF[g.id];
       ok(want ? typeof g.handOff === "string" && WHY[want].test(g.handOff) && (g.routeListed === false) === (want === "personal") : g.handOff === undefined,
         `${g.id}: ${want ? `hand-off only (${want})` : "not a hand-off family"}`);
+      ok((g.licensed === true) === (want === "licensed"), `${g.id}: ${want === "licensed" ? "a seller can be cleared of it" : "no clearance list lifts it"}`);
     }
     for (const q of ["robocall a list", "bulk sms", "send bulk sms to these numbers", "robocall a list of numbers", "mass text messages", "make an outbound phone call", "mail a postcard", "youtube video transcript", "reddit posts search", "google maps reviews for a restaurant", "find work email of a person", "work email lookup", "enrich a person by email", "lead enrichment"]) {
       ok(!!handOffGap(q), `"${q}" is a hand-off-only job (${capabilityGap(q)?.id ?? "none"})`);
@@ -844,7 +867,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     }
     for (const row of [{ slug: "detect-carrier", name: "Detect the carrier from a tracking number" }, { slug: "tracking-number-checksum", name: "Tracking number check digit" },
       { slug: "npm-package-tracker", name: "Track npm packages" }, { slug: "preflight-status", name: "Pre-flight status" }, { slug: "flight-game", name: "Flight game history" }, { slug: "airport-weather", name: "Airport weather" },
-      { slug: "airport-lookup", name: "Airport codes" }, { slug: "hotel-filings", name: "Hotel stock prices" }, { slug: "air-quality", name: "Air quality" }, { slug: "parcel-tax", name: "Land parcel status" },
+      { slug: "airport-lookup", name: "Airport codes" }, { slug: "hotel-filings", name: "Hotel company filings" }, { slug: "air-quality", name: "Air quality" }, { slug: "parcel-tax", name: "Land parcel status" },
       { slug: "tool", name: "Tool", description: "flight search hotel prices track a package" }]) {
       ok(handOffFamilyOf(row) === null, `CONTROL a listing ${row.slug} / "${row.name}" is bought as before (${handOffFamilyOf(row)?.id ?? "none"})`);
     }

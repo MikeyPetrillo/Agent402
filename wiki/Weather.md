@@ -1,6 +1,6 @@
 # Weather
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]].
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]].
 
 Weather an agent can act on, one call at a time: current conditions anywhere, the forecast and the windows inside it, the odds of frost or heavy rain, energy output, sea state, flood and climate risk. Every tool takes coordinates or a place name, and every answer names its source and the time it was read. Prices are on each tool's page and on [`/api/pricing`](https://agent402.tools/api/pricing).
 

@@ -44,7 +44,11 @@ ok(read("SECURITY.md").includes(`**${SECURITY}**`) && !read("SECURITY.md").inclu
 ok(read("src/security-page.js").includes(`mailto:${SECURITY}`) && new RegExp(`SECURITY_CONTACT_EMAIL[^\\n]*"${SECURITY.replace(".", "\\.")}"`).test(serverSource()), "/security and the security.txt default name the security address");
 ok(read("src/trust-page.js").includes("COMPANY_MAILBOXES.security"), "/trust sends a vulnerability report to the security address");
 // Support, privacy, legal and corrections go to the help address.
-const helpSurfaces = ["README.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CLA.md", "TRADEMARKS.md", "NOTICE", ".github/PULL_REQUEST_TEMPLATE.md", "wiki/FAQ.md", "wiki/Seller-Reputation.md", "src/privacy.js", "src/terms.js", "src/pages.js", "src/seo.js", "src/site-org.js", "src/acp.js", "src/discovery.js", "src/crawler-page.js", "src/ledger-chrome.js", "src/payments.js", "src/market-page.js"];
+const helpSurfaces = ["README.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CLA.md", "TRADEMARKS.md", "NOTICE", ".github/PULL_REQUEST_TEMPLATE.md", "wiki/FAQ.md", "wiki/Seller-Reputation.md", "src/privacy.js", "src/terms.js", "src/pages.js", "src/seo.js", "src/site-org.js", "src/discovery.js", "src/crawler-page.js", "src/ledger-chrome.js", "src/wallet-blocklist-extra.js", "src/market-page.js"];
+// The commerce manifest and the blocked-wallet refusal read the address through
+// the operator identity (the hosted service's help address; a server run by
+// someone else names its own operator's).
+ok(/support_email: operatorIdentity\(baseUrl\)\.contactEmail/.test(read("src/acp.js")) && /message: WALLET_BLOCKED_DETAIL/.test(read("src/payments.js")) && (await import("../src/operator-identity.js")).operatorIdentity("https://agent402.tools", {}).contactEmail === HELP, "the commerce manifest and the blocked-wallet refusal name the help address through the operator identity");
 const noHelp = helpSurfaces.filter((f) => !read(f).includes(HELP));
 ok(noHelp.length === 0, `each contact surface names the help address (${noHelp.join(", ") || `${helpSurfaces.length} read`})`);
 

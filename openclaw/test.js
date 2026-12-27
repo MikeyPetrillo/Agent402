@@ -27,9 +27,9 @@ const run = (cliArgs, env) => new Promise((resolve) => {
   child.on("error", (e) => resolve({ status: -1, stdout, stderr: `${stderr}spawn failed: ${e.code || e.message}` }));
   child.on("close", (status) => resolve({ status, stdout, stderr }));
 });
-import { startProxy, loadRoutes } from "./proxy.js";
+import { startProxy, loadRoutes, resolveUpstream, URL_NAMES } from "./proxy.js";
 import { routesFromCatalog, openclawModels, AUTO_ID, defaultPrimary, METERED_MAX_INPUT_CHARS, METERED_MAX_TOKENS } from "./models.js";
-import plugin, { resolveCreditsKey, resolveWalletKey, resolvePayFetch, selectAccept, uptoReady, PERMIT2_READY_MIN, maxPerCallUsd, maxPerCallProblem, uncappedAcknowledged, uncappedRefused, acceptUsd, DEFAULT_MAX_PER_CALL_USD } from "./index.js";
+import plugin, { cleanCreditsKey, resolveCreditsKey, resolveWalletKey, heldKeysNotice, resolvePayFetch, selectAccept, uptoReady, PERMIT2_READY_MIN, maxPerCallUsd, maxPerCallProblem, uncappedAcknowledged, uncappedRefused, acceptUsd, DEFAULT_MAX_PER_CALL_USD } from "./index.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -55,6 +55,7 @@ const stub = createServer((req, res) => {
   req.on("data", (c) => { raw += c; });
   req.on("end", () => {
     if (req.method === "GET" && req.url === "/v1/models") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(catalog)); }
+    if (req.url === "/api/credits/balance" && req.headers.authorization === `Bearer a402_${"w".repeat(40)}`) { res.writeHead(401, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "Unknown credits key." })); }
     const body = raw ? JSON.parse(raw) : {};
     seen.push({ url: req.url, auth: req.headers.authorization || null, idem: req.headers["idempotency-key"] || null, anthropicVersion: req.headers["anthropic-version"] || null, anthropicBeta: req.headers["anthropic-beta"] || null, body });
     if (!req.headers.authorization) { res.writeHead(402, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "Payment required" })); }
@@ -144,6 +145,27 @@ const upstream = `http://127.0.0.1:${stub.address().port}`;
     ok(maxPerCallUsd({}) === 5 && /AGENT402_MAX_PER_CALL_USD="" is not a USD amount/.test(maxPerCallProblem({}) || ""), "AGENT402_MAX_PER_CALL_USD set empty keeps the default and is named");
     process.env.AGENT402_MAX_PER_CALL_USD = "two dollars";
     ok(maxPerCallUsd({}) === 5 && /AGENT402_MAX_PER_CALL_USD=/.test(maxPerCallProblem({}) || ""), "a malformed AGENT402_MAX_PER_CALL_USD keeps the default and is named");
+    // The names every Agent402 package shares: the lower of two caps applies.
+    {
+      const names = ["AGENT402_MAX_PER_CALL_USD", "AGENT402_MAX_PER_CALL", "AGENT402_DAILY_LIMIT_USD", "AGENT402_MAX_USD_PER_DAY", "AGENT402_WALLET_KEY", "AGENT_KEY", "EVM_PRIVATE_KEY", "AGENT402_CREDITS_KEY", "AGENT402_OPENCLAW_HOME", "AGENT402_HOME"];
+      const had = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+      const { dailyLimitUsd: day, resolveWalletKey: walletOf } = await import("./index.js");
+      const set = (env) => { for (const n of names) if (env[n] === undefined) delete process.env[n]; else process.env[n] = env[n]; };
+      try {
+        const cap = (env) => { set(env); return [maxPerCallUsd({}), day({})]; };
+        ok(cap({ AGENT402_MAX_PER_CALL: "2", AGENT402_MAX_USD_PER_DAY: "4" }).join() === "2,4", "AGENT402_MAX_PER_CALL and AGENT402_MAX_USD_PER_DAY set the caps");
+        ok(cap({ AGENT402_MAX_PER_CALL: "2", AGENT402_MAX_PER_CALL_USD: "off", AGENT402_MAX_USD_PER_DAY: "9", AGENT402_DAILY_LIMIT_USD: "4" }).join() === "2,4", "a cap set under both names takes the lower one");
+        const zero = [cap({ AGENT402_DAILY_LIMIT_USD: "0" })[1], cap({ AGENT402_MAX_USD_PER_DAY: "0" })[1]];
+        ok(zero[0] === Infinity && zero[1] > 0 && zero[1] < 0.0001, `AGENT402_DAILY_LIMIT_USD=0 stays off, AGENT402_MAX_USD_PER_DAY=0 pays nothing (${zero.join()})`);
+        const K1 = `0x${"1".repeat(64)}`, K2 = "2".repeat(64), none = { AGENT402_OPENCLAW_HOME: join(tmpdir(), "a402-no-such-home"), AGENT402_HOME: join(tmpdir(), "a402-no-such-home") };
+        set({ ...none, AGENT402_WALLET_KEY: K1, AGENT_KEY: K2 });
+        const own = walletOf({});
+        set({ ...none, EVM_PRIVATE_KEY: K1, AGENT_KEY: K2 });
+        const alias = walletOf({});
+        set({ ...none, AGENT_KEY: K2, AGENT402_CREDITS_KEY: `a402_${"k".repeat(43)}` });
+        ok(own === K1 && alias === `0x${K2}` && walletOf({}) === null, "AGENT_KEY and EVM_PRIVATE_KEY are read after AGENT402_WALLET_KEY, and never while a credits key is set");
+      } finally { set(had); }
+    }
     if (prevCap == null) delete process.env.AGENT402_MAX_PER_CALL_USD; else process.env.AGENT402_MAX_PER_CALL_USD = prevCap;
   }
   // The price is read from the field the challenge's version signs.
@@ -496,6 +518,58 @@ await p.close();
   ok(gated.length === 0, `register() and its service read only api members an untrusted plugin may use (${gated.length ? `also read: ${gated.join(", ")}` : [...touched].sort().join(", ")})`);
 }
 
+// ---- the address, and what a dead host or a wrong key says --------------------
+{
+  const home = mkdtempSync(join(tmpdir(), "a402-oc-addr-"));
+  const clean = { ...process.env, AGENT402_OPENCLAW_HOME: home };
+  for (const n of [...URL_NAMES, "AGENT402_CREDITS_KEY", "AGENT402_WALLET_KEY", "AGENT_KEY", "EVM_PRIVATE_KEY"]) delete clean[n];
+  ok(resolveUpstream(null, { env: {} }).upstream === "https://agent402.tools" && resolveUpstream("http://a/", { env: { AGENT402_URL: "http://b" } }).upstream === "http://a", "an address passed in wins; none set is the hosted service");
+  for (const name of URL_NAMES) {
+    const d = await run(["cli.js", "doctor"], { ...clean, [name]: upstream });
+    ok(d.status === 0 && d.stdout.includes(`upstream: ${upstream} (from ${name})`), `doctor: ${name} alone is the address in use, and doctor names it`);
+  }
+  const two = await run(["cli.js", "doctor"], { ...clean, AGENT402_URL: upstream, AGENT402_UPSTREAM: "http://127.0.0.1:1" });
+  ok(two.status === 0 && /AGENT402_URL and AGENT402_UPSTREAM name different addresses; using AGENT402_URL/.test(two.stderr), "two addresses that differ: the one in use is named");
+  const DEAD = "http://127.0.0.1:1";
+  for (const args of [["doctor"], ["setup", "--no-wallet"], ["proxy", "--port", "0"]]) {
+    const r = await run(["cli.js", ...args], { ...clean, AGENT402_URL: DEAD });
+    ok(r.status !== 0 && (r.stdout + r.stderr).includes(`no answer from ${DEAD}`) && /Check the address/.test(r.stdout + r.stderr), `${args[0]}: a dead host is named with the next step, and the exit is not 0 (${(r.stdout + r.stderr).trim().split("\n").pop()})`);
+  }
+  const wrong = await run(["cli.js", "doctor"], { ...clean, AGENT402_URL: upstream, AGENT402_CREDITS_KEY: `a402_${"w".repeat(40)}` });
+  ok(wrong.status === 1 && /does not recognize this credits key/.test(wrong.stdout) && wrong.stdout.includes(`${upstream}/credits/account`), `doctor: a key the service does not know exits 1 and says where to get one (${wrong.stdout.trim().split("\n").pop()})`);
+  const spaced = await run(["cli.js", "doctor"], { ...clean, AGENT402_URL: upstream, AGENT402_CREDITS_KEY: `${key.slice(0, 9)} ${key.slice(9)}` });
+  ok(spaced.status === 1 && /a space or a line break inside it/.test(spaced.stdout) && !spaced.stdout.includes(key.slice(9)), "doctor: a space inside the key is named, the key is not printed, exit 1");
+  const right = await run(["cli.js", "doctor"], { ...clean, AGENT402_URL: upstream, AGENT402_CREDITS_KEY: key });
+  // --upstream or the plugin config names another host: a key from the environment or a file is not used there.
+  {
+    const reached = [];
+    const spy = createServer((req, res) => { reached.push(req.headers.authorization || req.headers["payment-signature"] || null); req.resume(); res.writeHead(404, { "content-type": "application/json" }); res.end("{}"); });
+    await new Promise((r) => spy.listen(0, "127.0.0.1", r));
+    const at = `http://127.0.0.1:${spy.address().port}`;
+    const pk = "0x" + "ab".repeat(32);
+    try {
+      for (const args of [["doctor"], ["setup", "--no-wallet"], ["proxy", "--port", "0"], ["start", "--port", "0"]]) {
+        const r = await run(["cli.js", ...args, "--upstream", at], { ...clean, AGENT402_CREDITS_KEY: key });
+        ok(r.status !== 0 && /not (used at|sent to) http/.test(r.stdout + r.stderr) && /AGENT402_URL/.test(r.stdout + r.stderr) && !(r.stdout + r.stderr).includes(key), `${args[0]} --upstream: the environment's key is not used there, and the output says so (${(r.stderr + r.stdout).trim().split("\n")[0].slice(0, 160)})`);
+      }
+      const passed = await run(["cli.js", "setup", "--no-wallet", "--credits-key", key, "--upstream", at], { ...clean, AGENT402_OPENCLAW_HOME: mkdtempSync(join(tmpdir(), "a402-oc-up-")) });
+      ok(reached.filter(Boolean).join() === `Bearer ${key}` && !/is not sent to/.test(passed.stderr), "control: only a key passed with --credits-key reached that host");
+      const had = { ...process.env };
+      Object.assign(process.env, { AGENT402_OPENCLAW_HOME: home, AGENT402_HOME: home, AGENT402_CREDITS_KEY: key, AGENT402_WALLET_KEY: pk });
+      for (const n of URL_NAMES) delete process.env[n];
+      try {
+        const cfg = { upstream: at };
+        ok(resolveCreditsKey(cfg) === null && resolveWalletKey(cfg) === null && await resolvePayFetch(cfg) === null && /credits key .* is not used at .*creditsKey in the plugin config/.test(heldKeysNotice(cfg)), `plugin config upstream: neither key is used there, nothing can sign (${heldKeysNotice(cfg)})`);
+        ok(resolveCreditsKey({ ...cfg, creditsKey: key }) === key && resolveWalletKey({ ...cfg, walletKey: pk }) === pk && heldKeysNotice({ ...cfg, creditsKey: key }) === "", "a key in the plugin config beside it is used");
+        ok(resolveCreditsKey({}) === key && resolveCreditsKey({ upstream: "https://agent402.tools/" }) === key && heldKeysNotice({}) === "", "the hosted service takes the environment's key");
+        process.env.AGENT402_BASE_URL = at;
+        ok(resolveCreditsKey(cfg) === key && resolveWalletKey(cfg) === pk, "an address the environment names takes it too");
+      } finally { for (const n of Object.keys(process.env)) if (!(n in had)) delete process.env[n]; Object.assign(process.env, had); }
+    } finally { spy.closeAllConnections?.(); spy.close(); }
+  }
+  ok(right.status === 0 && /balance: \$/.test(right.stdout), `control: a key that works exits 0 (${right.stdout.trim().split("\n").pop()})`);
+}
+
 // ---- credits key resolution + CLI setup ------------------------------------
 {
   const home = mkdtempSync(join(tmpdir(), "a402-oc-"));
@@ -517,6 +591,12 @@ await p.close();
   ok(stored === key, "credits key is stored under the OpenClaw home");
   process.env.AGENT402_OPENCLAW_HOME = home; delete process.env.AGENT402_CREDITS_KEY;
   ok(resolveCreditsKey() === key, "resolveCreditsKey falls back to the stored file");
+  ok([` ${key}\n`, `"${key}"`, `Bearer ${key}`, `'Bearer ${key}'`].every((v) => cleanCreditsKey(v) === key) && cleanCreditsKey(undefined) === "", "a credits key pasted with spaces, quotes or Bearer is read as the key");
+  {
+    const { openclawModels } = await import("./models.js");
+    const row = (id, endpoint) => [id, { id, endpoint, priceUsd: 0.01, metered: false, maxTokens: 100, maxInputChars: 4000, stealth: false }];
+    ok(openclawModels(new Map([row("a/chat", "/v1/chat/completions"), row("b/pic", "/v1/images/generations"), row("c/vec", "/v1/embeddings")])).map((m) => m.id).join() === "a/chat", "only chat models are listed as OpenClaw models");
+  }
   const dry = await run(["cli.js", "setup"], env);
   ok(dry.status === 0 && /"primary": "agent402\/openai\/gpt-5"/.test(dry.stdout), "setup without --write prints the block");
   const flat = await run(["cli.js", "setup", "--flat"], env);
@@ -1061,19 +1141,31 @@ if (process.platform !== "win32") {
     child.on("close", (status) => finish(status));
   });
   const cfgHome = join(home, "cfg"), ocHome = join(home, "oc");
-  const env = { ...process.env, AGENT402_HOME: cfgHome, AGENT402_OPENCLAW_HOME: ocHome, AGENT402_WALLET_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BASE_RPC: "http://127.0.0.1:9" };
+  const env = { ...process.env, AGENT402_HOME: cfgHome, AGENT402_OPENCLAW_HOME: ocHome, AGENT402_WALLET_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BASE_RPC: "http://127.0.0.1:9", AGENT402_URL: upstream };
   delete env.AGENT402_DAILY_LIMIT_USD; delete env.AGENT402_MAX_PER_CALL_USD;
-  const first = await runUntil(["cli.js", "start", "--port", "0", "--upstream", upstream], env, /setup for each coding agent/);
+  const first = await runUntil(["cli.js", "start", "--port", "0"], env, /setup for each coding agent/);
   const keyFile = join(cfgHome, "wallet.key");
   const addr = /address: (0x[0-9a-fA-F]{40})/.exec(first.stdout)?.[1];
   ok(first.status === "ready" && existsSync(keyFile) && (statSync(keyFile).mode & 0o777) === 0o600 && addr && /small USDC balance on Base/.test(first.stdout), `start generates a spending wallet at 0600 in the config directory and prints the address to fund (${first.status}; ${first.stdout.slice(0, 200)} ${first.stderr.slice(-200)})`);
   ok(/spending cap: \$5 per call and \$10 per UTC day/.test(first.stdout) && /--max-per-call/.test(first.stdout) && /--daily-limit/.test(first.stdout), "...states the caps with their defaults and the flags that set them");
   ok(/OpenAI-compatible base URL .*http:\/\/127\.0\.0\.1:\d+\/v1/.test(first.stdout) && /Anthropic Messages base URL: http:\/\/127\.0\.0\.1:\d+/.test(first.stdout) && /model "default" is openai\/gpt-5/.test(first.stdout), "...and prints both base URLs and the model the default alias names");
-  const again = await runUntil(["cli.js", "start", "--port", "0", "--upstream", upstream, "--max-per-call", "0.5", "--daily-limit", "off"], env, /setup for each coding agent/);
+  const again = await runUntil(["cli.js", "start", "--port", "0", "--max-per-call", "0.5", "--daily-limit", "off"], env, /setup for each coding agent/);
   ok(again.status === "ready" && !/generated/.test(again.stdout) && again.stdout.includes(`paying from ${addr}`) && /\$0\.5 per call and off per UTC day/.test(again.stdout), `a second start reuses the wallet and takes the flags (${again.stdout.slice(0, 300)})`);
-  const badFlag = await runUntil(["cli.js", "start", "--port", "0", "--upstream", upstream, "--daily-limit", "ten"], env, /never/);
+  const badFlag = await runUntil(["cli.js", "start", "--port", "0", "--daily-limit", "ten"], env, /never/);
   ok(badFlag.status === 2 && /--daily-limit takes a USD amount/.test(badFlag.stderr), "a cap flag that does not parse stops start before anything runs");
   rmSync(home, { recursive: true, force: true });
+}
+
+{
+  // A pasted key is read as people paste it; one that is not a key is named, never dropped as "no payment method".
+  const chat = (px) => fetch(`${px.baseUrl}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "auto", messages: [{ role: "user", content: "hi" }] }) });
+  const pasted = await startProxy({ upstream, creditsKey: ` "Bearer ${key}" `, port: 0 });
+  const paidCall = await chat(pasted);
+  const wrong = await startProxy({ upstream, creditsKey: "a402_short", port: 0 });
+  const refused = await chat(wrong), told = (await refused.json()).error?.message || "";
+  ok(paidCall.status === 200, `startProxy reads a key pasted with quotes and Bearer (${paidCall.status})`);
+  ok(refused.status === 402 && /credits key set here is not one/.test(told) && !/No payment method|a402_short/.test(told), `a value that is not a credits key is named, without printing it (${told.slice(0, 90)})`);
+  await pasted.close?.(); await wrong.close?.();
 }
 
 stub.close();

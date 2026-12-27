@@ -112,8 +112,10 @@ export async function attestationDigest(value) {
 /**
  * The marks a token spent before the digest above was the mark (2.28.6): the
  * SHA-256 of the header text as sent. Read beside the mark, never written: the
- * text of this request and the usual spellings of its token, the value quoted
- * or bare. They can go once
+ * text of this request and the usual spellings of its token (the scheme and
+ * the parameter name in each usual case, the value quoted or bare, padded or
+ * not, in either base64 alphabet). A spelling outside those (extra spaces,
+ * added auth-params) that differs from this request's is not read. They can go once
  * AAT_SPENT_TTL_SECONDS have passed since that release.
  */
 export async function formerAttestationDigests(value) {
@@ -121,7 +123,8 @@ export async function formerAttestationDigests(value) {
   const text = String(value), raw = parsePrivateTokenCredential(text);
   if (typeof raw === "string") return [];
   const std = Buffer.from(raw).toString("base64"), url = std.replace(/\+/g, "-").replace(/\//g, "_");
-  const spelled = [text, ...[url, url.replace(/={1,2}$/, ""), std, std.replace(/={1,2}$/, "")].flatMap((t) => [`PrivateToken token="${t}"`, `PrivateToken token=${t}`])];
+  const heads = ["PrivateToken", "privatetoken", "PRIVATETOKEN"].flatMap((scheme) => ["token", "TOKEN", "Token"].map((param) => `${scheme} ${param}=`));
+  const spelled = [text, ...[url, url.replace(/={1,2}$/, ""), std, std.replace(/={1,2}$/, "")].flatMap((t) => heads.flatMap((h) => [`${h}"${t}"`, `${h}${t}`]))];
   return [...new Set(spelled)].map((t) => createHash("sha256").update(t).digest("hex"));
 }
 

@@ -21,6 +21,7 @@
 // else is kept.
 import { coverageReady, creditsPay, fixedPriceUsd } from "./credits-coverage.js";
 import { creditsConnectorOn } from "./credits-sales.js";
+import { CHARGED_OWED_WORDS } from "./settle-first-copy.js";
 import { codeBlock, esc, urlSeams } from "./ledger-chrome.js";
 import { openGrantHandle, openLoopbackCall, closeLoopbackCall, cutLoopbackCall, onceCallerDone } from "./mcp-loopback.js";
 import { keptAnswerBytes } from "./idempotency.js";
@@ -224,7 +225,7 @@ export function createCreditsStart({ catalog, baseUrl, loopback, balanceOf = asy
       cutLoopbackCall(callId);
       const took = deciding ? await charged(charge) : { chargedMicro: 0 };
       log(`[credits-start] ${c.slug} ended without an answer (${String(e?.name || "error")})`);
-      return refuse(504, `It did not finish in time. ${took?.chargedMicro === 0 ? "Nothing was taken from your balance." : "If it was charged, the amount is owed back to you and reviewed within 7 days."}`);
+      return refuse(504, `It did not finish in time. ${took?.chargedMicro === 0 ? "Nothing was taken from your balance." : `If it was charged, ${CHARGED_OWED_WORDS}`}`);
     }
     // A debited answer the page left before reading is owed, unless the same
     // press reads it again from the kept copy.

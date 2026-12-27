@@ -35,7 +35,7 @@ const seller = (origin, price, payTo = PAYTO) => [origin, {
   manifest: { name: "Catalog audit", homepage: origin }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
   payToByNetwork: { "eip155:8453": payTo },
   evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
-  tools: [{ seller: origin, method: "POST", route: "/v1/catalog-audit", slug: "catalog-audit", name: "Catalog audit", description: "Validate a product catalog feed", category: "data", tags: [], price, networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": payTo } }],
+  tools: [{ seller: origin, method: "POST", route: "/v1/catalog-audit", slug: "catalog-audit", name: "Catalog audit", description: "Validate a product catalog feed", category: "data", tags: [], price, networks: ["eip155:8453"], networksVerifiedAt: Date.now(), payToByNetwork: { "eip155:8453": payTo } }],
 }];
 const CHEAP = "https://unproven-cheap.example";
 const PRICEY = "https://unproven-pricey.example";

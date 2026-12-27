@@ -13,11 +13,12 @@
 import { loadTesseract } from "./lazy-deps.js";
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
-import { admissionCallerOf } from "../dispatch-caller.js";
+import { placeCallerOf } from "../dispatch-caller.js";
 import { createCallerTurns, TurnRefused } from "../caller-turns.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
 import { freeModeOn } from "../payer.js";
+import { hasPaidRecord } from "../paid-record.js";
 import { notChargedOn } from "../not-charged.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
@@ -541,7 +542,13 @@ export const DECODE_FAILURE = /attempting to read image|pixRead|Aborted\(|ERR_OU
 //     in the engine gives way with a retryable 503 and the waiting one is
 //     read. A caller's first image in that window is never asked to give
 //     way: it runs to the limit above even while others wait, so ordinary
-//     demand never ends one caller's one long image;
+//     demand never ends one caller's one long image. ON THE LARGE LANE that
+//     holds for a caller with a paid record (ocrLargeFirstRunWhole: a signed
+//     payer or Tempo sender with a paid sale, a credits key); a caller with
+//     none gives way on its first large image as a returning caller does,
+//     once another caller's image waits, and is refused nothing. So parties
+//     that never pay cannot each hold the one large engine for a whole run
+//     while paying callers wait out their time;
 //   - until its caller's connection closes: an abandoned image leaves the
 //     engine, or the line, at once.
 // Every one of those answers is uncharged, so the engine time such an image
@@ -670,11 +677,32 @@ function watchClient(req, left) {
   return () => responseOff(res, "close", onClose);
 }
 
+/** Does this caller's first large image run whole (never asked to give way)?
+ *  True for a caller with a paid record: a signed payer or a Tempo sender the
+ *  paid record holds (src/paid-record.js hasPaidRecord, which reads an
+ *  unreadable ledger as paid), or a prepaid credits key. A caller that names
+ *  none of those (an address, a payment that signs no payer) has no record
+ *  to read. On a free server nobody can pay, so every caller's does. */
+export function ocrLargeFirstRunWhole(who) {
+  if (freeModeOn()) return true;
+  const keys = Array.isArray(who) ? who : typeof who === "string" ? [who] : [];
+  return keys.some((k) => {
+    if (typeof k !== "string") return false;
+    if (k.startsWith("credits:")) return true;
+    const m = /^(?:payer|tempo):(.+)$/.exec(k);
+    return !!m && hasPaidRecord(m[1]);
+  });
+}
+/** Take a turn on a lane under the rule above. */
+function takeTurn(lane, who, opts) {
+  return turns.acquire(lane, who, { ...opts, firstRunWhole: lane !== LARGE_LANE || ocrLargeFirstRunWhole(who) });
+}
+
 /** Test hook for the engines' turns. */
 export const __ocrLargeTest = {
   /** Take a turn on the large lane; resolves to its release function. */
   acquire(waitMs = limits.waitMs, who = null, bytes = 0) {
-    const pending = turns.acquire(LARGE_LANE, who, { waitMs, bytes });
+    const pending = takeTurn(LARGE_LANE, who, { waitMs, bytes });
     const out = pending.then((turn) => Object.assign((how) => turn.release(how), { turn }), (e) => { throw e instanceof TurnRefused && e.why !== "left" ? (e.why === "own" ? ownImagesWaitError(true) : largeBusyError()) : e; });
     out.cancel = () => pending.cancel();
     return out;
@@ -692,7 +720,7 @@ export const __ocrLargeTest = {
  *  caller an in-process executor runs this call for (src/dispatch-caller.js),
  *  else one shared key, so a place is never held uncounted. */
 function ocrCallerOf(req) {
-  return admissionCallerOf(req);
+  return placeCallerOf(req);
 }
 
 /** How long this request's call can still be answered and settled: its
@@ -721,7 +749,7 @@ async function doRecognize(buf, lang, fmt, pixels = 0, who = null, req = null, h
   const left = callLeftMs(req);
   const windowEnd = left === null ? Infinity : Date.now() + left;
   if (clientLeft(req)) throw clientGone();
-  const pending = turns.acquire(large ? LARGE_LANE : laneOf(lang), who, { waitMs: Math.min(limits.waitMs, windowEnd - Date.now() - OCR_MIN_RUN_MS), bytes: heldBytes });
+  const pending = takeTurn(large ? LARGE_LANE : laneOf(lang), who, { waitMs: Math.min(limits.waitMs, windowEnd - Date.now() - OCR_MIN_RUN_MS), bytes: heldBytes });
   // A caller that leaves gives up its place in line, then its engine.
   let onLeft = () => pending.cancel();
   const unwatch = watchClient(req, () => onLeft());

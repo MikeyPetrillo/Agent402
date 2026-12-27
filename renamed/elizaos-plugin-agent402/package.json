@@ -21,7 +21,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "agent402-actions-plugin": "^0.4.0"
+    "agent402-actions-plugin": ">=0.4.0 <1.0.0"
   },
   "keywords": [
     "agent402",

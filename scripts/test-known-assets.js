@@ -218,6 +218,13 @@ ok(knownAsset("eip155:8453", BASE.toLowerCase()) && !knownAsset("stellar:pubnet"
     const mod = await import(join(ROOT, "client/index.js"));
     ok([...mod.TEMPO_DOLLAR_TOKENS].map((x) => x.toLowerCase()).sort().join() === want, "client prices MPP tempo challenges from the server's Tempo dollar tokens");
   }
+  {
+    // agent402-mcp's pay.fetch: the same tokens, each with the server's decimals.
+    const mod = await import(join(ROOT, "mcp/mpp-pay.js"));
+    ok([...mod.TEMPO_DOLLAR_TOKENS].map((x) => x.toLowerCase()).sort().join() === want, "mcp prices MPP tempo charges from the server's Tempo dollar tokens");
+    ok(SERVER_TEMPO.every((t) => { const m = mod.tempoChargeToken(t.address.toLowerCase()); return m && m.decimals === t.decimals && m.symbol === t.label && m.address === t.address; }), "mcp's Tempo token table carries the server's address, label and decimals for each");
+    ok(mod.tempoChargeToken("0x20c0000000000000000000000000000000000001") === null && mod.tempoOption({ method: "tempo", intent: "charge", request: { amount: "1000", currency: "0x20c0000000000000000000000000000000000001", recipient: "0x1111111111111111111111111111111111111111" } }) === null, "control: mcp prices no Tempo token outside the table");
+  }
   for (const p of ["adapters/langchain-py/agent402_structured_tools/__init__.py", "adapters/virtuals-game-py/agent402_worker_functions/__init__.py"]) {
     const m = readFileSync(join(ROOT, p), "utf8").match(/^_TEMPO_DOLLAR_TOKENS = \(([^)]*)\)$/m);
     const got = m ? [...m[1].matchAll(/"(0x[0-9a-fA-F]{40})"/g)].map((x) => x[1].toLowerCase()).sort().join() : null;

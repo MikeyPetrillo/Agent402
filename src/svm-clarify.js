@@ -29,6 +29,7 @@
 
 import { defaultSolanaRpcs } from "./rpc-terms.js";
 import { readJsonCapped } from "./capped-body.js";
+import { tokenAccountsByOwner } from "./solana-token-accounts.js";
 
 // Endpoints whose terms permit commercial use (src/rpc-terms.js).
 const SOLANA_RPCS = defaultSolanaRpcs();
@@ -42,17 +43,21 @@ const AMBIGUOUS = /(timed?[_ ]?out|confirmation|broadcast_failed|unknown_error)/
 async function atomicBalanceOf(payer, mint, { rpcs, fetchImpl, timeoutMs }) {
   for (const rpc of rpcs) {
     try {
-      const res = await fetchImpl(rpc, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0", id: 1, method: "getTokenAccountsByOwner",
-          params: [payer, { mint }, { encoding: "jsonParsed" }],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!res.ok) continue;
-      const value = (await readJsonCapped(res))?.result?.value;
+      const call = async (method, params) => {
+        const res = await fetchImpl(rpc, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const j = await readJsonCapped(res);
+        if (j?.error) throw Object.assign(new Error(String(j.error.message || j.error.code).slice(0, 160)), { code: j.error.code });
+        return j?.result;
+      };
+      const accounts = await tokenAccountsByOwner(call, payer, { mint });
+      // The associated account alone is not every account of the mint: no sum can be made from it.
+      const value = accounts?.associatedOnly ? null : accounts?.value;
       if (!Array.isArray(value)) continue;
       let total = 0n;
       for (const acct of value) {

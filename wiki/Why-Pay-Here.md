@@ -1,6 +1,6 @@
 # Why pay here
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Seven things that are different about paying here. Every claim links to the surface that proves it: what the server does, measured on the server, on the open protocols anyone can build on, x402 and MPP. The live version is https://agent402.tools/docs#why; this page is generated from the same list (`src/why.js`) by `scripts/why-wiki.js`.
 
@@ -30,7 +30,7 @@ The same wallet pays for flat LLM tiers and a metered tier on four wires (OpenAI
 
 ## 04 / No wallet: Some calls need no wallet.
 
-Proof-of-work pays for the pure-CPU tools, cards over MPP pay any route priced at $0.50 or more, and card checkout sells the finished reports, beside USDC or USDG on 11 chains and native MPP on Tempo. An agent with a wallet never needs an account.
+Proof-of-work pays for the pure-CPU tools, cards over MPP pay any route priced at $0.50 or more, and card checkout sells the finished reports, beside USDC, USDG or USD1 on twelve chains and native MPP on Tempo. An agent with a wallet never needs an account.
 
 - Ways to pay: https://agent402.tools/pricing
 - Card checkout: https://agent402.tools/reports

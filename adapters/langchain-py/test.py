@@ -8,6 +8,7 @@ installed, so the core test runs with just `requests`.
 
     AGENT402_BASE_URL=http://localhost:3091 python adapters/langchain-py/test.py
 """
+import json
 import os
 import sys
 
@@ -73,7 +74,7 @@ try:
     ok(len(tools) == 4 and hasattr(tools[0], "name"),
        f"get_tools() returns 4 LangChain StructuredTools ({[t.name for t in tools]})")
 except ImportError:
-    print("skip - langchain-core not installed; spec path already verified")
+    ok(not os.environ.get("CI"), "langchain-core is not installed: the LangChain path is skipped here, and never under CI")
 
 # Offline: a paid call never follows a redirect. Two loopback origins; the
 # seller redirects the paid route to the other one, which counts what reaches
@@ -1311,6 +1312,242 @@ try:
     ok(_env_small[0] is not None and _env_small[1] == 1, f"control: a small 402 inside the ceiling names its offer ({_env_small[1]})")
 finally:
     _bound_mod._MAX_ANSWER_BYTES = _saved_max
+
+# Offline: a prepaid credits key pays a wallet-only tool. The option, the
+# AGENT402_CREDITS_KEY variable (only with no option and no wallet option),
+# credits_key=None, a malformed key (refused, never printed), the credits
+# gate's own refusal, and both caps (the key is never sent over a cap).
+import base64 as _b64_ck  # noqa: E402
+import json as _json_ck  # noqa: E402
+import threading as _threading_ck  # noqa: E402
+from http.server import BaseHTTPRequestHandler as _Handler_ck, ThreadingHTTPServer as _Server_ck  # noqa: E402
+
+_CK_KEY = "a402_" + "k" * 40
+_CK_EMPTY = "a402_" + "e" * 40
+_ck_seen = []
+
+
+class _CreditsStub(_Handler_ck):
+    def log_message(self, *_):
+        pass
+
+    def _send(self, status, body, headers=None):
+        data = _json_ck.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path.startswith("/api/pricing"):
+            return self._send(200, {"endpoints": [{"slug": "paid", "name": "Paid", "method": "POST", "path": "/api/paid", "price": "$0.002",
+                                                   "computePayable": False, "category": "test", "description": "A wallet-only tool"}]})
+        return self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("content-length") or 0))
+        auth = self.headers.get("Authorization")
+        _ck_seen.append(auth)
+        if auth == f"Bearer {_CK_KEY}":
+            return self._send(200, {"ok": True, "paidBy": "credits"}, {
+                "Agent402-Receipt": _CK_RECEIPT,
+                "PAYMENT-RESPONSE": _b64_ck.b64encode(_json_ck.dumps({"success": True, "transaction": "0xfeed"}).encode()).decode()})
+        if auth == f"Bearer {_CK_EMPTY}":
+            return self._send(402, {"error": "insufficient credits", "balanceUsd": 0, "topup": "https://agent402.tools/credits"})
+        if auth in _CK_FAIL:
+            return self._send(503, {"error": _CK_FAIL[auth]})
+        required = {"x402Version": 2, "error": "payment required", "accepts": [{
+            "scheme": "exact", "network": "eip155:8453", "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "amount": "2000",
+            "payTo": "0x" + "1" * 40, "maxTimeoutSeconds": 60}]}
+        return self._send(402, required, {"PAYMENT-REQUIRED": _b64_ck.b64encode(_json_ck.dumps(required).encode()).decode()})
+
+
+# Failures after the key was sent, by the key: one that states nothing was
+# charged, one that says it only on a condition, one that does not say.
+_CK_DOWN, _CK_HEDGED, _CK_SILENT = ("a402_" + c * 40 for c in "dhs")
+_CK_FAIL = {f"Bearer {_CK_DOWN}": "Prepaid credits are unavailable right now; nothing was charged. Retry shortly.",
+            f"Bearer {_CK_HEDGED}": "The run failed. If it had settled it is refunded, otherwise nothing was charged.",
+            f"Bearer {_CK_SILENT}": "upstream failed"}
+_CK_RECEIPT = "aGVhZA.cmVjb3Jk.c2ln"  # a stand-in: its signature checks are agent402-client's
+_CK_BODY_SHA = __import__("hashlib").sha256(_json_ck.dumps({"ok": True, "paidBy": "credits"}).encode()).hexdigest()
+_ck_srv = _Server_ck(("127.0.0.1", 0), _CreditsStub)
+_threading_ck.Thread(target=_ck_srv.serve_forever, daemon=True).start()
+_CK_BASE = f"http://127.0.0.1:{_ck_srv.server_address[1]}"
+_ck_had = os.environ.pop("AGENT402_CREDITS_KEY", None)
+_ck_url_had = os.environ.get("AGENT402_URL")
+os.environ["AGENT402_URL"] = _CK_BASE  # the environment's key goes to an address the environment names
+
+
+def _ck_err(fn):
+    try:
+        fn()
+        return None
+    except Exception as e:  # noqa: BLE001
+        return e
+
+
+
+def _ck_session(opts):
+    call = {s["name"]: s for s in agent402_tool_specs(base_url=_CK_BASE, **opts)}["agent402_call"]["execute"]
+    return lambda params: call(slug="paid", params=params)
+
+
+def _ck_call(opts):
+    return _ck_session(opts)({"q": "x"})
+
+
+def _ck_paid(out):
+    return isinstance(out, dict) and out.get("paidBy") == "credits"
+
+
+def _ck_refused(fn):
+    """The message of the error a call raised, None when it answered."""
+    e = _ck_err(fn)
+    return None if e is None else str(e)
+
+
+try:
+    del _ck_seen[:]
+    _ck_out = _ck_call({"credits_key": _CK_KEY})
+    ok(_ck_paid(_ck_out) and _ck_seen[-1] == f"Bearer {_CK_KEY}", "credits_key pays a wallet-only tool with Authorization: Bearer <key>")
+    ok(all(h is None for h in _ck_seen[:-1]), "any earlier read of the price carries no key")
+
+    os.environ["AGENT402_CREDITS_KEY"] = _CK_KEY
+    try:
+        del _ck_seen[:]
+        ok(_ck_paid(_ck_call({})) and _ck_seen[-1] == f"Bearer {_CK_KEY}", "AGENT402_CREDITS_KEY pays when no option is passed")
+        del _ck_seen[:]
+        _ck_off = _ck_refused(lambda: _ck_call({"credits_key": None}))
+        ok(_ck_off is not None and "credits_key" in _ck_off and f"Bearer {_CK_KEY}" not in _ck_seen, f"credits_key=None leaves the variable unread, and the refusal names credits_key ({_ck_off})")
+        del _ck_seen[:]
+        _ck_refused(lambda: _ck_call({"x402_fetch": lambda method, url, **kw: __import__("requests").request(method, url, **kw), "max_per_call_usd": "off"}))
+        ok(f"Bearer {_CK_KEY}" not in _ck_seen, "with a wallet option passed the variable is not read")
+    finally:
+        del os.environ["AGENT402_CREDITS_KEY"]
+
+    _ck_bad = _ck_err(lambda: _ck_call({"credits_key": "a402_short-SECRETVALUE"}))
+    ok(isinstance(_ck_bad, ValueError) and "credits_key" in str(_ck_bad) and "SECRETVALUE" not in str(_ck_bad), f"a malformed credits_key is refused without printing it ({_ck_bad})")
+    os.environ["AGENT402_CREDITS_KEY"] = "not-a-key-SECRETVALUE"
+    try:
+        _ck_bad_env = _ck_err(lambda: _ck_call({}))
+        ok(isinstance(_ck_bad_env, ValueError) and "AGENT402_CREDITS_KEY" in str(_ck_bad_env) and "SECRETVALUE" not in str(_ck_bad_env), "a malformed AGENT402_CREDITS_KEY is refused by name, without printing it")
+    finally:
+        del os.environ["AGENT402_CREDITS_KEY"]
+    from agent402_structured_tools._shared import _env_key_goes_to as _ck_goes
+    _ck_two_hosts = ['https://evil.example\\@agent402.tools', 'https://agent402.tools\\@evil.example', 'https://evil.example\t@agent402.tools', 'https://agent402.tools @evil.example', 'https://agent402.tools\n.evil.example']
+    ok(_ck_goes('https://agent402.tools') and _ck_goes('https://agent402.tools/') and not any(_ck_goes(u) for u in _ck_two_hosts), 'an address two readers can take for two hosts gets no key from the environment')
+
+    _ck_low = _ck_refused(lambda: _ck_call({"credits_key": _CK_EMPTY}))
+    ok(_ck_low is not None and "refused by credits: insufficient credits (balance $0)" in _ck_low and _CK_EMPTY not in _ck_low, f"a 402 from the credits gate carries the server's reason and balance, never the key ({_ck_low})")
+
+    ok(f"add credits at {_CK_BASE}/credits/account" in _ck_low and "agent402.tools/credits" not in _ck_low, f"a low balance names one address, the balance page ({_ck_low})")
+
+    ok(_ck_paid(_ck_call({"credits_key": f"  {_CK_KEY}\n"})), "whitespace around the key is trimmed")
+    ok(all(_ck_paid(_ck_call({"credits_key": raw})) for raw in (f'"{_CK_KEY}"', f"Bearer {_CK_KEY}", f"'bearer {_CK_KEY}' ")), "quotes and a leading Bearer around a pasted key are dropped")
+    for _ck_raw in (f"{_CK_KEY[:20]} {_CK_KEY[20:]}", 42):
+        _ck_e = _ck_err(lambda: _ck_call({"credits_key": _ck_raw}))
+        ok(isinstance(_ck_e, ValueError) and "credits_key is not a prepaid credits key" in str(_ck_e) and "kkkk" not in str(_ck_e), f"a key that is malformed otherwise is refused without printing it ({_ck_e})")
+
+    for _ck_key, _ck_label, _ck_held in ((_CK_DOWN, "a 503 that says nothing was charged", False),
+                                         (_CK_HEDGED, "control: a 503 that says so only on a condition", True),
+                                         (_CK_SILENT, "control: a 503 that does not say", True)):
+        _ck_try = _ck_session({"credits_key": _ck_key, "daily_limit_usd": 0.003})
+        _ck_one = _ck_refused(lambda: _ck_try({"q": "one"}))
+        _ck_two = _ck_refused(lambda: _ck_try({"q": "two"}))
+        ok("503" in _ck_one and _CK_FAIL[f"Bearer {_ck_key}"] in _ck_one and "wallet" not in _ck_one and ("daily_limit_usd" in _ck_two) is _ck_held,
+           f"{_ck_label} {'stays counted' if _ck_held else 'holds nothing'} against the daily limit ({_ck_one}; then: {_ck_two[:80]})")
+
+    _ck_slug = _ck_err(lambda: {s["name"]: s for s in agent402_tool_specs(base_url=_CK_BASE)}["agent402_call"]["execute"](slug=5, params={}))
+    ok(isinstance(_ck_slug, TypeError) and "string" in str(_ck_slug), f"a slug that is not a string is a TypeError ({_ck_slug})")
+
+    _ck_dead = str(_ck_err(lambda: {s["name"]: s for s in agent402_tool_specs(base_url="http://127.0.0.1:1")}["agent402_call"]["execute"](slug="hash", params={})))
+    ok("127.0.0.1:1 " in _ck_dead and "Nothing was paid" in _ck_dead, f"a dead host is named, and nothing was paid ({_ck_dead})")
+
+    _ck_none = _ck_refused(lambda: _ck_call({}))
+    ok("wallet-only" not in _ck_none and 0 < _ck_none.index("credits_key") < _ck_none.index("x402_fetch"), f"with no way to pay the credits key is named first ({_ck_none[:120]})")
+
+    del _ck_seen[:]
+    _ck_capped = _ck_refused(lambda: _ck_call({"credits_key": _CK_KEY, "max_per_call_usd": 0.001}))
+    ok(_ck_capped is not None and "max_per_call_usd" in _ck_capped and f"Bearer {_CK_KEY}" not in _ck_seen, f"a call priced over max_per_call_usd is refused before the key is sent ({_ck_capped})")
+    del _ck_seen[:]
+    _ck_day = _ck_session({"credits_key": _CK_KEY, "max_per_call_usd": 0.01, "daily_limit_usd": 0.003})
+    _ck_first = _ck_day({"q": "one"})
+    _ck_second = _ck_refused(lambda: _ck_day({"q": "two"}))
+    ok(_ck_paid(_ck_first) and _ck_second is not None and "daily_limit_usd" in _ck_second and _ck_seen.count(f"Bearer {_CK_KEY}") == 1,
+       f"credits calls count toward daily_limit_usd: the second $0.002 call is refused under a $0.003 day ({_ck_second})")
+
+    # with_receipt: the answer beside the signed receipt and settlement of the
+    # response that delivered it; off by default.
+    _rc = _ck_call({"credits_key": _CK_KEY, "with_receipt": True})
+    ok(isinstance(_rc, dict) and _ck_paid(_rc.get("result")) and _rc.get("receipt") == _CK_RECEIPT and (_rc.get("paymentResponse") or {}).get("transaction") == "0xfeed",
+       f"with_receipt resolves a call to the answer, the Agent402-Receipt header and the decoded settlement ({sorted(_rc) if isinstance(_rc, dict) else _rc})")
+    ok(sorted(_rc) == ["bodySha256", "cached", "paymentReceipt", "paymentResponse", "receipt", "request", "result"] and _rc["cached"] is False and _rc["paymentReceipt"] is None,
+       "the result has agent402-client's callWithReceipt fields, as plain JSON values")
+    ok(_rc["request"] == {"method": "POST", "path": "/api/paid", "body": {"q": "x"}} and _rc["bodySha256"] == _CK_BODY_SHA,
+       f"request is what was sent and bodySha256 digests the answer's bytes as delivered ({_rc['request']})")
+    ok(_json_ck.loads(_json_ck.dumps(_rc)) == _rc, "the whole result serializes as JSON")
+    _rc_plain = _ck_call({"credits_key": _CK_KEY})
+    ok(_ck_paid(_rc_plain) and "receipt" not in _rc_plain, "control: without with_receipt a call resolves to the answer alone")
+    from agent402_structured_tools import Agent402Toolkit as _Tk_ck
+    ok(_Tk_ck(base_url=_CK_BASE, credits_key=_CK_KEY, with_receipt=True).with_receipt is True and _Tk_ck(base_url=_CK_BASE, credits_key=_CK_KEY).with_receipt is False,
+       "Agent402Toolkit takes with_receipt, off by default")
+    from agent402_structured_tools import _receipt_fields as _rf_ck
+
+    class _GetStub:
+        headers = {"content-type": "application/json"}
+        content = b'{"a":1}'
+    _rg = _rf_ck(_GetStub(), "GET", "/api/x", {"q": "a b", "n": 2})
+    ok(_rg["request"] == {"method": "GET", "path": "/api/x?q=a+b&n=2"} and _rg["receipt"] is None and _rg["paymentResponse"] is None and _rg["bodySha256"] == __import__("hashlib").sha256(b'{"a":1}').hexdigest(),
+       f"a GET's request carries its query and no body; an answer with no receipt header has receipt None ({_rg['request']})")
+finally:
+    os.environ.pop("AGENT402_URL", None)
+    if _ck_url_had is not None:
+        os.environ["AGENT402_URL"] = _ck_url_had
+    if _ck_had is not None:
+        os.environ["AGENT402_CREDITS_KEY"] = _ck_had
+    _ck_srv.shutdown()
+
+# What both Python adapters answer the same way, and the README's card-only agent.
+from pathlib import Path as _Path  # noqa: E402
+sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "scripts" / "lib"))
+import python_adapter_suite as _suite  # noqa: E402
+import agent402_structured_tools as _mod_ps  # noqa: E402
+
+
+def _build_ps(**opts):
+    run = {s["name"]: s["execute"] for s in agent402_tool_specs(**opts)}["agent402_call"]
+
+    def call(slug, params):
+        try:
+            return run(slug=slug, params=params), None
+        except Exception as e:  # noqa: BLE001
+            return None, e
+    return call
+
+
+_ps_dir = _Path(__file__).resolve().parent
+_ps = _suite.run(ok, _mod_ps, _build_ps, _ps_dir, throws=True)
+_ps_told = {s["name"]: s["execute"] for s in agent402_tool_specs(base_url=_ps.url, credits_key=_suite.KEY, return_errors=True)}["agent402_call"](slug="wrong", params={})
+ok(_ps_told["ok"] is False and _ps_told["error"]["code"] == "PAYMENT_REFUSED" and _ps_told["error"]["reason"] == "unknown" and _ps_told["error"]["slug"] == "wrong" and "not recognized" in _ps_told["error"]["nextStep"],
+   f"return_errors=True hands the model the code, the reason and what to do ({_ps_told['error']['nextStep']})")
+try:
+    import langchain  # noqa: F401
+    import langchain_openai  # noqa: F401
+    _native = {t.name: t for t in Agent402Toolkit(base_url=_ps.url, credits_key=_suite.KEY, return_errors=True).get_tools()}["agent402_call"]
+    _via = {s: _native.invoke({"type": "tool_call", "id": "1", "name": "agent402_call", "args": {"slug": s, "params": {}}}).content for s in ("nulls", "list", "none", "big", "png", "wrong")}
+    ok(json.loads(_via["nulls"]) == _suite.ANSWERS["nulls"] and json.loads(_via["list"]) == _suite.ANSWERS["list"] and json.loads(_via["big"]) == _suite.ANSWERS["big"]
+       and json.loads(_via["png"])["encoding"] == "base64" and json.loads(_via["wrong"])["error"]["code"] == "PAYMENT_REFUSED",
+       f"through LangChain's own tool call the model receives every answer whole, and an error it can read (null: {_via['none']!r})")
+    _ex = _suite.readme_block(_ps_dir, "Quickstart")
+    _ps.paid = 0
+    _r = _suite.run_readme(_ps_dir, _ex, {"AGENT402_URL": _ps.url, "AGENT402_CREDITS_KEY": _suite.KEY, "OPENAI_API_KEY": "x", "OPENAI_BASE_URL": f"{_ps.url}/v1"})
+    ok('credits_key=os.environ.get("AGENT402_CREDITS_KEY")' in _ex and _r.returncode == 0 and "DONE the protocol pays" in _r.stdout and _ps.paid == 1 and '"next": null' in str(_ps.model_saw[0]),
+       f"the README quickstart, run as printed with a credits key and a scripted model, buys one search and answers ({_r.stdout[-120:]!r}{_r.stderr[-600:]})")
+except ImportError as _e:
+    ok(not os.environ.get("CI"), f"{_e.name} is not installed: the LangChain agent is skipped here, and never under CI")
 
 print(f"\n{'FAILED' if failed else 'OK'}: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

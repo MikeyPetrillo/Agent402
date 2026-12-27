@@ -182,7 +182,7 @@ function assertAccess(label, text, powCount, wires) {
   {
     ok(paidWiresPhrase() === `${coins} over x402 or MPP (Tempo settles in its own stablecoins)`, "unit: Tempo on, the access line scopes Tempo's own coins");
     ok(/Tempo push payment/.test(tempoAgents), "unit: Tempo on, the recovery line names the Tempo push exception");
-    ok(/or Tempo \(pathUSD, native\)/.test(llmsSummary()), "unit: Tempo on (its default currency, pathUSD), the llms.txt summary names Tempo with pathUSD");
+    ok(/or Tempo \(USDC\.e or OUSD, native\)/.test(llmsSummary()), "unit: Tempo on (its default currencies, USDC.e then OUSD), the llms.txt summary names Tempo with both");
     process.env.TEMPO_CURRENCY = "usdc,pathusd";
     ok(/or Tempo \(USDC\.e or pathUSD, native\)/.test(llmsSummary()), "unit: Tempo on with USDC.e and pathUSD configured, the llms.txt summary names both");
   }
@@ -200,7 +200,7 @@ function assertAccess(label, text, powCount, wires) {
   const files = [];
   const walk = (dir) => { if (!existsSync(dir)) return; for (const n of readdirSync(dir)) { const f = join(dir, n); const st = statSync(f); if (st.isDirectory()) { if (n !== "node_modules" && n !== "generated") walk(f); } else if (/\.(js|mjs|md|txt)$/.test(n)) files.push(f); } };
   for (const d of ["src", "wiki", "docs"]) walk(join(ROOT, d));
-  for (const f of ["README.md", "mcp/README.md", "mcp/index.js", "client/README.md", "tollbooth/README.md", "openclaw/README.md"]) if (existsSync(join(ROOT, f))) files.push(join(ROOT, f));
+  for (const f of ["README.md", "mcp/README.md", "mcp/index.js", "client/README.md", "tollbooth/README.md", "tollbooth/REFERENCE.md", "openclaw/README.md"]) if (existsSync(join(ROOT, f))) files.push(join(ROOT, f));
   let claims = 0;
   const bare = [];
   for (const f of files) {
@@ -445,7 +445,9 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   }
 
   // The unpaid 402: the access line and the guide lead the body; the header carries none of it.
-  const r = await fetch(`${B}${row.path}?q=test`);
+  // A bare probe: input the tool refuses is answered 400 before any 402
+  // (src/unpaid-input-check.js), so the price is asked with no input at all.
+  const r = await fetch(`${B}${row.path}`);
   const body402 = JSON.parse(await r.text());
   const hdr = decode(r);
   ok(r.status === 402 && !!hdr, `${tag} unpaid ${ROUTE} -> 402 with PAYMENT-REQUIRED (${r.status})`);
@@ -584,6 +586,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     // listing address), the Onramp link, the returning-wallet and cheaper-retry
     // prices, the answer contracts and every credits sales option.
     LINK_IDENTITY_PERK: "on", SPONSORED_LISTINGS: "on",
+    SELLER_ADS: "on", STRIPE_WEBHOOK_SECRET: "whsec_front_door_placeholder", EMAIL_FROM: "ads@agent402.test", RESEND_API_KEY: "re_front_door_placeholder",
     AWS_MARKETPLACE_QUOTE_KEY: Buffer.from(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"),
     AWS_MARKETPLACE_QUOTE_KEY_ID: "front-door-q1", AWS_MARKETPLACE_PRODUCT_ID: "prod-frontdoortest01", AWS_MARKETPLACE_SLUGS: "",
     AWS_MARKETPLACE_LISTING_URL: "https://aws.amazon.com/marketplace/pp/prodview-77f44jq2e4kki",
@@ -595,7 +598,8 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   const { leadSentence } = await import("../src/positioning.js");
   const { frontDoorLead, cardPaySentence } = await import("../src/front-door-copy.js");
   const llmsFull = await (await fetch(`${B}/llms-full.txt`)).text();
-  ok(llms.includes(`> ${frontDoorLead({ mpp: true, card: true })} ${cardPaySentence(BASE_URL, { card: true, connector: true, short: true })} `), "prod: /llms.txt opens with the front door's lead, the card first while credits are on sale, and the connector sign-in");
+  ok(llms.includes(`> ${frontDoorLead({ mpp: true, card: true })} ${cardPaySentence(BASE_URL, { card: true, connector: true, short: true })} `), "prod: /llms.txt opens with the front door's lead, the card first while credits are on sale, and the /credits sign-in");
+  ok(!/sign in at \S*\/mcp\/credits/.test(llms) && llms.includes(`By card: sign in at ${BASE_URL}/credits, send Authorization: Bearer a402_<key>.`), "prod: /llms.txt sends a card buyer to /credits, a page, never to the connector address");
   ok(llmsFull.includes(`> ${frontDoorLead({ mpp: true, card: true })} ${cardPaySentence(BASE_URL, { card: true, connector: true })} ${leadSentence({ mpp: true, receipts: true })}`), "prod: /llms-full.txt carries the lead, the card sentence and the lead sentence with both wires and the receipt clause (the key is loaded)");
   ok(/or Tempo \(USDC\.e or pathUSD, native\)/.test(llms) && /`stripe` charge/.test(llms) && /\*\*MPP: start here\.\*\*/.test(llms), "prod: /llms.txt carries Tempo with both currencies, the card method and the MPP start-here block");
   ok(FIRST_CALL_FREE_COPY.test(llms) && /Prices by chain: /.test(llms) && /publishes each settlement on its public index/.test(llms) && /Ink/.test(llms), "prod: /llms.txt carries the allowance clause, the chain premium and the public index lines");
@@ -605,6 +609,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   ok(/\*\*MPP sessions, one deposit for many calls/.test(llms) && /\/guides\/mpp-sessions/.test(llms) && /\*\*Signed offers\.\*\*/.test(llms), "prod: /llms.txt carries the MPP sessions and signed offers lines");
   ok(/`lightning` charge/.test(llms) && /- Regions: /.test(llms) && /listed on the hosted connector/.test(llms), "prod: /llms.txt carries the Lightning method, the regions line and the hosted sellers.list");
   ok(/Link agent attestation token/.test(llms) && /^Ads: /m.test(llms) && /AWS Marketplace/.test(llms), "prod: /llms.txt carries the Link token perk clause, the ads paragraph and the AWS bill line, so the bound is read with each of them in the text");
+  ok(/^Sell to agents: [^\n]* Optional labeled ad: [^\n]*: \/sell\/ads$/m.test(llms), "prod: /llms.txt carries the seller ad on its Sell line, so the bound is read with it too");
   // Bring your own key: the switch is on in this boot, but the line renders
   // only while a tool takes a key (upstreamKeyAnyTool, src/upstream-key.js).
   // This tree lists none, so neither index says anything about own keys; the

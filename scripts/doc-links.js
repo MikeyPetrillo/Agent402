@@ -34,6 +34,7 @@ export function docFiles(root = ROOT) {
   const md = (dir) => { try { return readdirSync(join(root, dir)).filter((f) => f.endsWith(".md")).map((f) => `${dir}/${f}`); } catch { return []; } };
   out.push(...md("wiki"), ...md("docs"));
   for (const pkg of ["mcp", "client", "tollbooth", "openclaw", "facilitator"]) if (existsSync(join(root, pkg, "README.md"))) out.push(`${pkg}/README.md`);
+  if (existsSync(join(root, "tollbooth/REFERENCE.md"))) out.push("tollbooth/REFERENCE.md");
   try { for (const a of readdirSync(join(root, "adapters"))) if (existsSync(join(root, "adapters", a, "README.md"))) out.push(`adapters/${a}/README.md`); } catch { /* no adapters */ }
   return out;
 }

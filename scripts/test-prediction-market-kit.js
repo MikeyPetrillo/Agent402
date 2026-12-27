@@ -15,6 +15,7 @@ process.env.KALSHI_TOOLS = "on";
 import { PREDICTION_MARKET_TOOLS, __test } from "../src/tools/prediction-market-kit.js";
 
 import { readFileSync } from "node:fs";
+import { urlMatches } from "./lib/url-host.js";
 const { asNumber, shapeKalshiMarket, shapeKalshiLiveData, shapeWeatherPoint, shapeWeatherCalibration, WEATHER_CITIES } = __test;
 
 const h = (slug) => PREDICTION_MARKET_TOOLS.find((t) => t.slug === slug).handler;
@@ -234,8 +235,9 @@ if (process.env.PREDICTION_LIVE_TEST === "1") {
   // string, the unknown-city 422 and the calibrations option.
   const json = (body, status = 200) => ({ ok: status < 400, status, headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json" : null) }, json: async () => body, text: async () => JSON.stringify(body) });
   let urls = [];
+  const seenUrls = [];
   globalThis.fetch = async (url) => {
-    const u = String(url); urls.push(u);
+    const u = String(url); urls.push(u); seenUrls.push(u);
     if (u.includes("/events?")) return json({ events: [{ event_ticker: "KXBTC-26SEP1817", title: "BTC price range on Sep 18, 2026 at 5pm EDT?", strike_date: "2026-09-18T21:00:00Z" }] });
     if (u.includes("/live_data/events/KXBTC-26SEP1817")) return json(btcLive);
     if (u.includes("/live_data/weather/nowhere")) return json({ error: { code: "invalid_parameter:_unknown_weather_index_city_\"nowhere\"", message: "invalid parameter: unknown weather index city \"nowhere\"; supported cities: [miami]" } }, 400);
@@ -268,7 +270,87 @@ if (process.env.PREDICTION_LIVE_TEST === "1") {
     ok(e.statusCode === 400 && m.includes("bad city") && m.length < 400 && !m.includes(process.env.PROBE_RELAY_TOKEN) && !m.includes("\u200b") && !m.includes("<html>"), `kalshi: a hostile upstream error keeps its status and reason, bounded, redacted and screened (${e.statusCode}, ${m.length} chars)`);
   }
   delete process.env.PROBE_RELAY_TOKEN;
+  ok(seenUrls.length >= 6 && seenUrls.every((u) => urlMatches(u, "external-api-read.kalshi.com", "/trade-api/v2/", { scheme: "https" })), `every read above went to Kalshi's read host (${seenUrls.length} reads)`);
   globalThis.fetch = realFetch;
+}
+
+// ----------------------------------------------------------------------------
+// The read host and its one fallback. Kalshi's changelog of 2026-12-24 moves
+// REST GETs to external-api-read.kalshi.com; the trading host still answers
+// GETs during the move. A read goes to the read host; the trading host is
+// tried once, only when the read host fails as a host, and only its 2xx counts.
+// ----------------------------------------------------------------------------
+{
+  const { KALSHI, KALSHI_TRADING } = __test;
+  ok(KALSHI === "https://external-api-read.kalshi.com/trade-api/v2" && KALSHI_TRADING === "https://external-api.kalshi.com/trade-api/v2", "reads use the read host; the trading host is the named fallback, same path prefix");
+  const realFetch = globalThis.fetch;
+  const realWarn = console.warn;
+  console.warn = () => {};
+  const resp = (body, status = 200, extra = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...extra } });
+  const market = (ticker) => ({ markets: [{ ticker, yes_bid_dollars: "0.4700" }], cursor: null });
+  const isRead = (u) => u.startsWith(`${KALSHI}/`), isTrading = (u) => u.startsWith(`${KALSHI_TRADING}/`);
+  // Each case uses its own limit, so each is its own URL (and its own
+  // last-good cache entry): no case is answered by another's cached copy.
+  const run = async (limit, onRead, onTrading) => {
+    const calls = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url); calls.push(u);
+      if (isRead(u)) return onRead(calls.filter(isRead).length);
+      if (isTrading(u)) return onTrading(calls.filter(isTrading).length);
+      throw new Error(`unexpected host: ${u}`);
+    };
+    let out = null, err = null;
+    try { out = await h("kalshi-markets")({ status: "open", limit }); } catch (e) { err = e; }
+    return { out, err, calls, read: calls.filter(isRead), trading: calls.filter(isTrading) };
+  };
+  const down = () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); };
+  try {
+    let r = await run(11, () => resp(market("READ-A")), () => resp(market("TRADE-A")));
+    ok(r.out?.markets?.[0]?.ticker === "READ-A" && r.read.length === 1 && r.trading.length === 0, `a healthy read host answers alone: no read reaches the trading host (${r.calls.length} calls)`);
+
+    r = await run(12, down, () => resp(market("TRADE-B")));
+    ok(r.out?.markets?.[0]?.ticker === "TRADE-B" && !r.out.stale && r.read.length === 1 && r.trading.length === 1, `read host unreachable: the trading host answers, one read each, not marked stale (${r.err?.message || "served"})`);
+    ok(r.trading[0] === r.read[0].replace(KALSHI, KALSHI_TRADING) && r.trading[0].includes("/markets?") && r.trading[0].includes("limit=12"), "the fallback read is the same path and query on the trading host");
+
+    r = await run(13, () => resp({ error: "unavailable" }, 503), () => resp(market("TRADE-C")));
+    ok(r.out?.markets?.[0]?.ticker === "TRADE-C" && r.read.length === 1 && r.trading.length === 1, "read host 503: the trading host answers at once, with no second read-host call");
+
+    // The trading host after its GETs end: its refusal is dropped, and the
+    // read host's own retry (Retry-After honored) decides.
+    r = await run(14, (n) => (n === 1 ? resp({ error: "unavailable" }, 503, { "retry-after": "0.01" }) : resp(market("READ-D"))), () => resp({ error: { code: "forbidden" } }, 403));
+    ok(r.out?.markets?.[0]?.ticker === "READ-D" && r.read.length === 2 && r.trading.length === 1, `trading host refuses GETs: its answer is never served, the read host's retry is (${r.err?.message || "served"})`);
+
+    r = await run(15, down, () => resp({ error: { code: "forbidden" } }, 403));
+    ok(r.err?.statusCode === 503 && r.err.upstreamFailure === "unreachable" && r.read.length === 1 && r.trading.length === 1, `both hosts failing: the read host's own failure is the answer (${r.err?.statusCode} ${r.err?.upstreamFailure})`);
+
+    r = await run(16, down, down);
+    ok(r.err?.statusCode === 503 && r.err.upstreamFailure === "unreachable" && r.trading.length === 1, "both hosts unreachable: one fallback read, then the read host's failure");
+
+    r = await run(17, () => resp({ error: { code: "not_found", message: "not found" } }, 404), () => resp(market("TRADE-G")));
+    ok(r.err?.statusCode === 404 && r.read.length === 1 && r.trading.length === 0, "a 4xx from the read host is a real answer: no fallback read");
+
+    r = await run(18, (n) => (n === 1 ? resp({ error: "slow down" }, 429, { "retry-after": "0.01" }) : resp(market("READ-H"))), () => resp(market("TRADE-H")));
+    ok(r.out?.markets?.[0]?.ticker === "READ-H" && r.read.length === 2 && r.trading.length === 0, "a 429 is retried on the read host and never sent to the trading host");
+
+    // A copy cached from the read host is still what an outage of both serves.
+    await run(19, () => resp(market("READ-I")), down);
+    r = await run(19, down, down);
+    ok(r.out?.stale === true && r.out.markets[0].ticker === "READ-I" && r.trading.length === 1, "both hosts down with a recent good copy: the copy is served, marked stale");
+
+    // A settled list says that it holds a recent period only (the source shortens it and moves older markets elsewhere).
+    const asked = [];
+    globalThis.fetch = async (url) => { asked.push(String(url)); return resp({ markets: [], cursor: null }); };
+    const settled = await h("kalshi-markets")({ status: "settled", limit: 21 });
+    ok(asked.length === 1 && new URL(asked[0]).searchParams.get("status") === "settled" && settled.count === 0 && /limited recent period/.test(settled.note) && /historical\/cutoff/.test(settled.note) && !/\b60\b/.test(settled.note), "a settled list carries a note: it holds a recent period only, and names where the source publishes its cutoff");
+    globalThis.fetch = async () => resp(market("READ-S"));
+    const full = await h("kalshi-markets")({ status: "settled", limit: 22 });
+    ok(full.count === 1 && typeof full.note === "string", "the note is on a settled list that has markets too: older ones are absent, not none");
+    for (const status of ["open", "closed", "unopened", undefined]) {
+      globalThis.fetch = async () => resp({ markets: [], cursor: null });
+      const o = await h("kalshi-markets")({ ...(status ? { status } : {}), limit: 23 + ["open", "closed", "unopened", undefined].indexOf(status) });
+      ok(!("note" in o), `CONTROL: a list asked with status ${status ?? "unset"} carries no such note`);
+    }
+  } finally { globalThis.fetch = realFetch; console.warn = realWarn; }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

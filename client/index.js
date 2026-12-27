@@ -29,8 +29,8 @@ export { resetRetryFetch, isConnectionReset } from "./reset-retry.js";
 import { resetRetryFetch, isConnectionReset } from "./reset-retry.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS } from "./async-job.js";
 export { AsyncJobPendingError } from "./async-job.js";
-import { Agent402Error, ERROR_CODES } from "./errors.js";
-export { Agent402Error, ERROR_CODES } from "./errors.js";
+import { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, InsufficientFundsError, PaymentRefusedError, BadInputError, FUNDING_REASONS, errorOfAnswer, errorClassFor, agent402ErrorOf, saysNotCharged, noteHost, creditsRefusal } from "./errors.js";
+export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, FUNDING_REASONS, errorClassFor, errorOfAnswer, agent402ErrorOf, isNetworkFailure, saysNotCharged, noteHost, toolErrorResult } from "./errors.js";
 // AsyncJobPendingError lives in async-job.js, a file kept identical to the
 // MCP package's copy, so it joins the family here: its class and prototype
 // are parented to Agent402Error (its constructor's super call then runs the
@@ -38,18 +38,29 @@ export { Agent402Error, ERROR_CODES } from "./errors.js";
 Object.setPrototypeOf(AsyncJobPendingError, Agent402Error);
 Object.setPrototypeOf(AsyncJobPendingError.prototype, Agent402Error.prototype);
 Object.defineProperty(AsyncJobPendingError.prototype, "code", { value: ERROR_CODES.AsyncJobPendingError, writable: true, configurable: true, enumerable: false });
+import { verifyReceipt, RECEIPT_HEADER, RECEIPT_KEYS_PATH } from "./receipt.js";
 export { verifyReceipt, verifyStreamedReceipt, splitStreamedReceipt, receiptRequestDigest, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT, verifyOffer, offerAcceptDigest, OFFER_HEADER, OFFER_KEYS_PATH } from "./receipt.js";
+import { normalizeCreditsKey, creditsKeySetting, baseUrlSetting, maxPerCallSetting, dailyLimitSetting, readCreditsBalance } from "./settings.js";
+export { normalizeCreditsKey, creditsKeyText, creditsKeySetting, envKeyGoesTo, baseUrlSetting, maxPerCallSetting, dailyLimitSetting, SETTING_NAMES } from "./settings.js";
 import { solvePowSync, solvePowAsync, checkPowChallenge } from "./pow-solver.js";
 // An EVM private key read with or without its 0x prefix, surrounding
 // whitespace or quotes: privateKeyToAccount(normalizeEvmKey(process.env.AGENT_KEY)).
-export { normalizeEvmKey, evmKeyOrNull, EVM_KEY_FORM } from "./wallet-key.js";
+import { normalizeEvmKey as evmKeyOf, EVM_KEY_FORM } from "./wallet-key.js";
+export { evmKeyOrNull, EVM_KEY_FORM } from "./wallet-key.js";
+/** The key as "0x" + 64 hex characters. A missing or empty value throws that
+ *  the name is not set; any other value that is not a key throws the expected
+ *  form, never the value. */
+export function normalizeEvmKey(raw, name = "AGENT_KEY") {
+  if (raw == null || String(raw).trim() === "") throw new Error(`${name} is not set; set it to ${EVM_KEY_FORM}`);
+  return evmKeyOf(raw, name);
+}
 export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-solver.js";
 
 // Keep in lockstep with package.json. Every request the SDK issues carries
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.15.2";
+const VERSION = "0.15.3";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token
@@ -331,7 +342,69 @@ function noClientRefusal(slug, limits, need = "{ x402Client } (for x402) and/or 
 
 const usdOf = (n) => Number(n.toFixed(6));
 
+/**
+ * Whether a credits key works and what is left on it, free: the `creditsKey`
+ * option, else AGENT402_CREDITS_KEY. Resolves to { valid, reason, balanceUsd,
+ * message, balancePage, details } (./settings.js readCreditsBalance); a host
+ * that does not answer, or answers neither, throws in the Agent402Error family.
+ */
+export async function creditsBalance(opts = {}) {
+  const fetchImpl = opts.fetchImpl ?? distrustFetch();
+  const named = async (url, init) => {
+    let r; try { r = await fetchImpl(url, init); } catch (e) { throw noteHost(e, url); }
+    return { status: r.status, ok: r.ok, json: () => boundedJsonOf(r, DEFAULT_MAX_RESPONSE_BYTES) };
+  };
+  try { return await readCreditsBalance({ ...opts, fetchImpl: named, userAgent: userAgentOf(opts.userAgent) }); } catch (e) { throw agent402ErrorOf(e, { unpaid: true }); }
+}
+
+/** False for a catalog row a credits key does not pay for: a route bound to
+ *  the paying wallet, or one that buys from an outside seller, as far as the
+ *  row says so. */
+export function creditsPayFor(row) {
+  if (!row || typeof row !== "object") return true;
+  if (row.computePayable === true) return true;
+  if (row.creditsPay === false || row.identityBound === true || row.category === "memory" || row.slug === "decide-execute") return false;
+  return !(Array.isArray(row.paymentMethods) && !row.paymentMethods.includes("credits"));
+}
+
+/** The input fields a 402 says a call needs and `params` leaves out, read from
+ *  the input schema in its bazaar extension; [] when it names none. A call
+ *  that carries a field the schema does not list is left to the server (it
+ *  may be another name for a required one). */
+function missingInputOf(env, params) {
+  const input = env?.extensions?.bazaar?.schema?.properties?.input?.properties;
+  const schema = input?.body ?? input?.queryParams;
+  if (!schema || typeof schema !== "object" || !Array.isArray(schema.required)) return [];
+  if (!schema.properties || typeof schema.properties !== "object") return [];
+  const given = params && typeof params === "object" && !Array.isArray(params) ? params : {};
+  if (Object.keys(given).some((k) => given[k] !== undefined && !Object.prototype.hasOwnProperty.call(schema.properties, k))) return [];
+  return schema.required.filter((k) => typeof k === "string" && k.length <= 100 && given[k] === undefined).slice(0, 20);
+}
+/** The refusal of such a call, before anything is signed. */
+function missingInputError(slug, missing) {
+  return new BadInputError(`call "${slug}" needs ${missing.map((k) => JSON.stringify(k)).join(", ")} in its input. Nothing was signed or paid`, { status: null, slug, paid: false, reason: "missing-input", missing });
+}
+// The statuses a server answers a refused input with (BadInputError).
+const REFUSED_INPUT_STATUSES = new Set([400, 413, 414, 415, 422]);
+
+/** A find() row with the free path named: `free` is true when call() runs the
+ *  tool with no wallet and no charge, by solving a proof-of-work (the row's
+ *  `computePayable`), and `freeVia` says how ("proof-of-work", else null).
+ *  `price` stays what the same call costs when it is paid for instead. A row
+ *  that already says, or carries no `computePayable`, is left as it is. */
+export function withFreeField(row) {
+  if (!row || typeof row !== "object" || typeof row.computePayable !== "boolean" || "free" in row) return row;
+  return { ...row, free: row.computePayable, freeVia: row.computePayable ? "proof-of-work" : null };
+}
+
 /** The request a tool call makes: its URL, and a method with a JSON body or none. */
+/** A PAYMENT-RESPONSE header (base64 JSON) as its object; null when it is
+ *  absent or cannot be read. */
+function decodedSettlement(header) {
+  if (!header) return null;
+  try { const v = JSON.parse(Buffer.from(header, "base64").toString("utf8")); return v && typeof v === "object" ? v : null; } catch { return null; }
+}
+
 function requestOf(baseUrl, tool, params) {
   const url = `${baseUrl}${tool.path}`;
   if (tool.method !== "GET") return { url, init: { method: tool.method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(params) } };
@@ -342,7 +415,7 @@ function requestOf(baseUrl, tool, params) {
 export class Agent402 {
   /**
    * @param {object} [opts]
-   * @param {string} [opts.baseUrl="https://agent402.tools"]
+   * @param {string} [opts.baseUrl]          the service address (default AGENT402_URL, else https://agent402.tools)
    * @param {typeof fetch} [opts.fetch]      an x402-wrapped fetch for wallet-only tools (optional)
    * @param {boolean} [opts.cache=true]      cache results in memory (deterministic tools)
    * @param {typeof fetch} [opts.fetchImpl]  plain fetch (defaults to global fetch through distrustFetch)
@@ -364,8 +437,10 @@ export class Agent402 {
    *                                         enforced on the payment that is signed (see guardX402Client)
    * @param {string[]} [opts.payNetworks]    accepted for compatibility and not read: under a cap, a paid call
    *                                         through a pre-wrapped `fetch` needs its x402Client
-   * @param {string} [opts.creditsKey]       a prepaid credits key (a402_...) - pays wallet-only tools on
-   *                                         Agent402's own services when no payFetch is given
+   * @param {string|null} [opts.creditsKey]  a prepaid credits key (a402_...) - pays for paid tools on
+   *                                         Agent402's own services when no payFetch is given. Left out,
+   *                                         AGENT402_CREDITS_KEY is read when no wallet option is passed
+   *                                         (`fetch`, `x402Client`, `mppClient`, `gateway`); null reads neither
    * @param {{signer: {address: string, signTypedData: function}, networks?: string[]}} [opts.gateway]
    *        Pay the Circle Gateway batched accept where a 402 offers one: `signer` is an
    *        EIP-712 signer (a viem account: `address` and `signTypedData`) that holds a USDC
@@ -392,8 +467,8 @@ export class Agent402 {
    * @param {number|null} [opts.timeoutMs=120000] how long each request may take before it is
    *        abandoned (RequestTimeoutError); null waits as long as the connection stays open
    */
-  constructor({ baseUrl = DEFAULT_BASE_URL, fetch: payFetch, cache = true, fetchImpl = undefined, tlsDistrust = true,
-    maxPerCallUsd = undefined, dailyLimitUsd = null, maxPerHostUsd = null, maxTotalUsd = null, creditsKey = null, x402Client = null, mppClient = null, payNetworks = null,
+  constructor({ baseUrl = undefined, fetch: payFetch, cache = true, fetchImpl = undefined, tlsDistrust = true,
+    maxPerCallUsd = undefined, dailyLimitUsd = undefined, maxPerHostUsd = null, maxTotalUsd = null, creditsKey = undefined, x402Client = null, mppClient = null, payNetworks = null,
     maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES, outputValidator = null,
     respondAsync = "auto", asyncTimeoutMs = DEFAULT_ASYNC_TIMEOUT_MS, onProgress = null, gateway = null, userAgent = null, retryResets = true,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, walletSigner = null, network = null } = {}) {
@@ -417,7 +492,7 @@ export class Agent402 {
     this.networkHint = networkHintValue(network ?? (Array.isArray(x402Client?.[NETWORK_PREFERENCE]) ? x402Client[NETWORK_PREFERENCE][0] : null));
     this.asyncTimeoutMs = numOrNull(asyncTimeoutMs) ?? DEFAULT_ASYNC_TIMEOUT_MS;
     this.onProgress = typeof onProgress === "function" ? onProgress : null;
-    this.creditsKey = typeof creditsKey === "string" && /^a402_[A-Za-z0-9_-]{32,64}$/.test(creditsKey) ? creditsKey : null;
+    this.creditsKey = creditsKeySetting(creditsKey, { wallet: Boolean(payFetch || x402Client || mppClient || gateway), baseUrl });
     if (fetchImpl === undefined) {
       fetchImpl = globalThis.fetch;
       if (typeof fetchImpl === "function" && tlsDistrust !== false) fetchImpl = distrustFetch(fetchImpl);
@@ -428,18 +503,26 @@ export class Agent402 {
     // retrying over a payment wrapper would sign a fresh authorization.
     if (retryResets !== false) fetchImpl = resetRetryFetch(fetchImpl);
     this.retryResets = retryResets !== false;
-    this.baseUrl = String(baseUrl).replace(/\/$/, "");
+    this.baseUrl = String(baseUrlSetting(baseUrl, { fallback: DEFAULT_BASE_URL })).replace(/\/$/, "");
     this.payFetch = payFetch || null;
     this.timeoutMs = timeoutMs === null ? null : (numOrNull(timeoutMs) || DEFAULT_REQUEST_TIMEOUT_MS);
     // Wrap the plain fetch so every request identifies the SDK (see USER_AGENT
     // above) and is abandoned after timeoutMs. Caller-supplied init.headers
     // still win on a key collision, and a caller's own signal wins over the
     // timeout.
-    this.f = timedFetch((url, init = {}) => fetchImpl(url, { ...init, headers: { "User-Agent": this.userAgent, ...(init.headers || {}) } }), () => this.timeoutMs);
+    // What callWithReceipt keeps of the call running under it (none otherwise).
+    this._receiptCtx = new AsyncLocalStorage();
+    // A request that got no answer notes the host it was sent to (noteHost).
+    this.f = timedFetch(async (url, init = {}) => {
+      try { return await fetchImpl(url, { ...init, headers: { "User-Agent": this.userAgent, ...(init.headers || {}) } }); } catch (e) { throw noteHost(e, url); }
+    }, () => this.timeoutMs);
     this._catalog = null;
     // The wait between shed-503 retries of a discovery read (tests replace it).
     this._sleep = sleepMs;
     this._cache = cache ? new Map() : null;
+    // Paid runs still going when this client stopped waiting: the same call
+    // made again collects its run, and is not paid for a second time.
+    this._openJobs = new Map();
     // Salt for the default Idempotency-Key: one per client instance, so the key
     // for (slug, params) is stable across call() invocations on THIS client
     // (an agent framework retrying a lost response gets the replay) and still
@@ -460,8 +543,8 @@ export class Agent402 {
     // authorization can still be redeemed) until it can no longer settle and
     // the rolling window has passed it.
     this._spend = {
-      maxPerCall: perCallCeilingOf(maxPerCallUsd),
-      daily: numOrNull(dailyLimitUsd),
+      maxPerCall: perCallCeilingOf(maxPerCallSetting(maxPerCallUsd)),
+      daily: numOrNull(dailyLimitSetting(dailyLimitUsd)),
       perHost: numOrNull(maxPerHostUsd),
       total: numOrNull(maxTotalUsd),
       past: 0, // settled spend older than the rolling window, dropped from `log`
@@ -501,6 +584,15 @@ export class Agent402 {
    * own 402 whatever the preflight said. Returns the client.
    */
   guardX402Client(client) {
+    // A call this client makes with a required input field left out is not
+    // signed for (the payment fetch's own 402 names the fields).
+    client.onBeforePaymentCreation?.(async ({ paymentRequired } = {}) => {
+      const ctx = this._signCtx.getStore();
+      const missing = ctx ? missingInputOf(paymentRequired, ctx.params) : [];
+      if (!missing.length) return undefined;
+      ctx.missing = missing;
+      return { abort: true, reason: `the input leaves out ${missing.join(", ")}; nothing was signed` };
+    });
     guardSigning(client, {
       allowance: () => this._signAllowance().cap,
       onSign: (usd) => {
@@ -542,10 +634,12 @@ export class Agent402 {
       if (r?.status !== 402) return r;
       const env = await challengeEnvelope(r.clone ? r.clone() : r).catch(() => null);
       const accepts = acceptsOf(env);
+      const ctx = this._signCtx.getStore();
+      const missing = missingInputOf(env, ctx?.params);
+      if (missing.length) throw missingInputError(slug, missing);
       const mppOpts = mppChallengesOf(r).map(mppOption).filter(Boolean);
       const allow = this._signAllowance();
       const x402Fits = (() => { const q = accepts ? quoteOf(accepts) : null; return q && q.min != null && q.min <= allow.cap + 1e-9; })();
-      const ctx = this._signCtx.getStore();
       const resend = (headers) => this.f(url, { ...init, headers: { ...(init.headers || {}), ...headers } });
       if (this.x402Client && accepts && (x402Fits || !this.mppClient || !mppOpts.length)) {
         const payload = await this.x402Client.createPaymentPayload(env.accepts ? env : { x402Version: env.x402Version, ...env, accepts });
@@ -564,7 +658,7 @@ export class Agent402 {
           if (e?.mppRefusal && ctx) ctx.refusal = { ...e.mppRefusal, reason: e.mppRefusal.reason === "over-cap" ? "over-cap" : e.mppRefusal.reason };
           throw e;
         }
-        if (ctx) ctx.sent.push({ usd: paid.usd, until: paid.until });
+        if (ctx) { ctx.sent.push({ usd: paid.usd, until: paid.until }); ctx.mppSent = true; }
         return resend(paid.headers);
       }
       throw noClientRefusal(slug, limits, clientsNeeded(r, accepts));
@@ -718,21 +812,24 @@ export class Agent402 {
   async _discoveryGet(label, path) {
     let r;
     let attempts = 0;
+    let shedReadBody = false;
     for (;;) {
       attempts++;
-      r = await this.f(`${this.baseUrl}${path}`);
+      try { r = await this.f(`${this.baseUrl}${path}`); } catch (e) { throw agent402ErrorOf(e, { unpaid: true }); }
       if (r.ok) return r;
       if (attempts >= DISCOVERY_ATTEMPTS) break;
+      // A 503 with no Retry-After header has its body read for the hint, up
+      // to the ceiling: that read is the one read of it.
+      shedReadBody = r.status === 503 && retryAfterOf(r) == null;
       const wait = await shedRetryWaitMs(r, DISCOVERY_MAX_WAIT_MS, this.maxResponseBytes);
       if (wait == null) break;
+      shedReadBody = false;
       await this._sleep(wait);
     }
     const surface = path.split("?")[0];
-    const err = new Error(`${label} failed: HTTP ${r.status} from ${surface}${attempts > 1 ? ` after ${attempts} attempts` : ""}`);
-    err.status = r.status;
-    err.surface = surface;
-    err.attempts = attempts;
-    throw err;
+    const body = shedReadBody ? null : await readJsonQuietly(r, Math.min(this.maxResponseBytes, ERROR_ANSWER_MAX_BYTES));
+    throw errorOfAnswer(`${label} failed: HTTP ${r.status} from ${surface}${attempts > 1 ? ` after ${attempts} attempts` : ""}`,
+      { status: r.status, body, surface, attempts, retryAfterSeconds: retryAfterOf(r) });
   }
 
   async _loadCatalog() {
@@ -740,15 +837,20 @@ export class Agent402 {
     const r = await this._discoveryGet("could not load catalog", "/api/pricing");
     const j = await boundedJsonOf(r, this.maxResponseBytes);
     const m = new Map();
-    for (const e of j.endpoints || []) m.set(e.slug, { method: e.method, path: e.path, computePayable: e.computePayable, price: e.price, quoted: e.quoted === true || Boolean(e.pricedByModel), async: e.async && typeof e.async === "object" ? e.async : null });
+    for (const e of j.endpoints || []) m.set(e.slug, { method: e.method, path: e.path, computePayable: e.computePayable, price: e.price, quoted: e.quoted === true || Boolean(e.pricedByModel), async: e.async && typeof e.async === "object" ? e.async : null, creditsPay: creditsPayFor(e) });
     this._catalog = m;
     return m;
+  }
+
+  /** Whether this client's credits key works and what is left on it. Free: nothing is paid. */
+  async balance() {
+    return creditsBalance({ creditsKey: this.creditsKey, baseUrl: this.baseUrl, fetchImpl: this.f, ...(this.timeoutMs ? { timeoutMs: this.timeoutMs } : {}) });
   }
 
   /** Resolve a task description to the best-matching tools (route, price, schema, example). */
   async find(task, { k = 5 } = {}) {
     const r = await this._discoveryGet("find", `/api/find?q=${encodeURIComponent(task)}&k=${k}`);
-    return (await boundedJsonOf(r, this.maxResponseBytes)).results || [];
+    return ((await boundedJsonOf(r, this.maxResponseBytes)).results || []).map(withFreeField);
   }
 
   /**
@@ -893,7 +995,17 @@ export class Agent402 {
    * still holds).
    * `timeoutMs` replaces the client's per-request timeout for the call.
    */
-  async call(slug, params = {}, { idempotencyKey, cache = true, maxResponseBytes, outputValidator, respondAsync, asyncTimeoutMs, onProgress, maxUsd, timeoutMs } = {}) {
+  async call(slug, params = {}, options = {}) {
+    if (typeof slug !== "string") throw new TypeError(`call takes the tool's slug as a string (got ${slug === null ? "null" : typeof slug})`);
+    // Every failure leaves as a member of the Agent402Error family (a wrong
+    // argument stays the TypeError it is): see ./errors.js agent402ErrorOf.
+    // An error of a call whose payment left is marked paid: "unknown" before
+    // it gets here (markOutcomeUnknown); one that could not be marked (frozen)
+    // is never said to be unpaid.
+    try { return await this._call(slug, params, options); } catch (e) { throw agent402ErrorOf(e, { slug, unpaid: !Object.isFrozen(e) }); }
+  }
+
+  async _call(slug, params = {}, { idempotencyKey, cache = true, maxResponseBytes, outputValidator, respondAsync, asyncTimeoutMs, onProgress, maxUsd, timeoutMs } = {}) {
     // The contract for this one call: a per-call validator replaces the
     // client's; null or absent keeps the client's. Refused before any work.
     const validator = outputValidator == null ? this.outputValidator : normalizeOutputValidator(outputValidator, "call");
@@ -912,7 +1024,7 @@ export class Agent402 {
     };
     const cat = await this._loadCatalog();
     const tool = cat.get(slug);
-    if (!tool) throw new Error(`unknown tool "${slug}" - use client.find(task) to discover one`);
+    if (!tool) throw new UnknownToolError(slug);
 
     const cacheKey = resultCacheKey(slug, params, validator);
     // Only an explicit truthy `cache` (or the option left out) reads and fills
@@ -951,6 +1063,13 @@ export class Agent402 {
       if (this.walletSigner && (paid || tool.computePayable === false)) Object.assign(headers, await this._walletProofHeaders(tool));
       if (this.networkHint && (paid || tool.computePayable === false)) headers[NETWORK_HINT_HEADER] = this.networkHint;
       const { url, init: request } = requestOf(this.baseUrl, tool, params);
+      // callWithReceipt keeps what was sent, as the receipt's request digest
+      // reads it: the body as the server parses it.
+      const kept = this._receiptCtx.getStore();
+      if (kept && !kept.request) {
+        const at = url.indexOf("/", url.indexOf("://") + 3);
+        kept.request = { method: request.method, path: at >= 0 ? url.slice(at) : "/", ...(typeof request.body === "string" ? { body: JSON.parse(request.body) } : {}) };
+      }
       if (request.headers) Object.assign(headers, request.headers);
       // A request that can carry a payment never follows a redirect: followed,
       // it would answer a 402 from another origin with a signature to that
@@ -970,21 +1089,39 @@ export class Agent402 {
     // answers 202 with a job link, and the answer is collected from it (free)
     // when ready. Payment still settles only on the delivered answer.
     const asyncHeaders = shouldRequestAsync(tool.async, respondAsync ?? this.respondAsync) ? { Prefer: "respond-async" } : {};
-    const collect = (r) => awaitJob(r, {
-      baseUrl: this.baseUrl, fetchImpl: pollFetch, slug, sleep: this._sleep,
-      timeoutMs: numOrNull(asyncTimeoutMs) ?? this.asyncTimeoutMs,
-      onProgress: typeof onProgress === "function" ? onProgress : this.onProgress,
-    });
+    const collect = async (r) => {
+      try {
+        const done = await awaitJob(r, {
+          baseUrl: this.baseUrl, fetchImpl: pollFetch, slug, sleep: this._sleep,
+          timeoutMs: numOrNull(asyncTimeoutMs) ?? this.asyncTimeoutMs,
+          onProgress: typeof onProgress === "function" ? onProgress : this.onProgress,
+        });
+        this._openJobs.delete(cacheKey);
+        return done;
+      } catch (e) {
+        if (caching && e instanceof AsyncJobPendingError && e.jobUrl && !e.gone) this._openJobs.set(cacheKey, e.jobUrl);
+        else this._openJobs.delete(cacheKey);
+        throw e;
+      }
+    };
+    // The same call made while its paid run is still going: that run is
+    // collected (free). Its price is already counted against the caps.
+    const openJob = caching ? this._openJobs.get(cacheKey) : null;
+    if (openJob) {
+      const r = await collect(new Response(JSON.stringify({ statusUrl: openJob, pollIntervalSeconds: 1 }), { status: 202, headers: { "content-type": "application/json" } }));
+      if (!r.ok) throw await this._failure(slug, r);
+      return this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: true });
+    }
 
     // Wallet-only tool → settle in USDC via the provided x402 fetch.
     if (!tool.computePayable) {
       // The Circle Gateway batched accept, when this client signs for it and
       // the 402 offers one; otherwise the paths below, as without the option.
       if (this.gateway) {
-        const paid = await this._gatewayCall(slug, tool, { paidSend, asyncHeaders, collect, cacheKey, cache: caching, validator, maxResponseBytes, limits });
+        const paid = await this._gatewayCall(slug, tool, { params, paidSend, asyncHeaders, collect, cacheKey, cache: caching, validator, maxResponseBytes, limits });
         if (paid !== NO_GATEWAY_ACCEPT) return paid;
         if (!this.payFetch && !this.x402Client && !this.mppClient && !this.creditsKey) {
-          throw Object.assign(new Error(`call "${slug}" failed: HTTP 402 - the seller offers no Circle Gateway batched accept${this.gateway.networks ? ` on ${this.gateway.networks.join(", ")}` : ""} for this route, so the gateway signer cannot pay it; construct with { fetch: payFetch } to pay a plain accept`), { status: 402, slug, paid: false });
+          throw new PaymentRefusedError(`call "${slug}" failed: HTTP 402 - the seller offers no Circle Gateway batched accept${this.gateway.networks ? ` on ${this.gateway.networks.join(", ")}` : ""} for this route, so the gateway signer cannot pay it; construct with { fetch: payFetch } to pay a plain accept`, { status: 402, slug, paid: false, reason: "no-gateway-accept" });
         }
       }
       if (this.payFetch || this.x402Client || this.mppClient) {
@@ -1016,10 +1153,10 @@ export class Agent402 {
           warnAdvisoryCaps();
           const r0 = await collect(await paidSend(asyncHeaders));
           if (r0?.status === 402) throw noClientRefusal(slug, limits, clientsNeeded(r0, await challengeAccepts(r0).catch(() => null)));
-          if (!r0.ok) throw this._fail(slug, r0, await this._failureDetail(slug, r0));
+          if (!r0.ok) throw await this._failure(slug, r0);
           return this._deliverResponse(slug, r0, cacheKey, caching, validator, { maxResponseBytes, paid: false });
         }
-        const usd = await this._quotedUsd(paidSend, listUsd, { slug, mode: guarded ? "guarded" : "wallet", limits, mpp: own && !!this.mppClient });
+        const usd = await this._quotedUsd(paidSend, listUsd, { slug, params, mode: guarded ? "guarded" : "wallet", limits, mpp: own && !!this.mppClient });
         // Reserve the amount synchronously (before the await) so concurrent calls
         // can't each observe the pre-commit total and collectively blow a rolling
         // cap. With the signing guard on, the reservation is replaced by the
@@ -1027,7 +1164,7 @@ export class Agent402 {
         // recorded as sent (ctx.sent). Without it the payment fetch is opaque:
         // any request it made may have carried a signature.
         const reservation = this._spendReserve(host, usd, slug, listUsd, { always: guarded, limits });
-        const ctx = { reservation, limits, signedUsd: null, refusal: null, sent: [], lastPayload: null };
+        const ctx = { slug, params, reservation, limits, signedUsd: null, refusal: null, sent: [], lastPayload: null };
         const sentPayment = () => !guarded || ctx.sent.length > 0;
         let settled = false;
         try {
@@ -1066,7 +1203,7 @@ export class Agent402 {
               if (!r.ok) throw chargedFailure(slug, r, charged, await this._failureDetail(slug, r), { resent });
               return await this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: true });
             }
-            throw this._fail(slug, r, await this._failureDetail(slug, r));
+            throw await this._failure(slug, r);
           }
           // A call the built-in host served under its first-call allowance
           // was verified and not settled, so it is no settled spend; the
@@ -1086,13 +1223,16 @@ export class Agent402 {
           // authorization the seller may still redeem, so its amount is held.
           // Only a call that sent no payment gives its reservation back.
           if (!settled) {
-            if (sentPayment()) markOutcomeUnknown(e, slug, this._spendHold(reservation, guarded ? ctx.sent : null, { ownHost: this._unsettledAnswer(e) }), { seen: guarded });
+            // A payment the built-in host refused for the wallet's balance was
+            // checked and never settled: nothing was paid, so nothing is held.
+            if (sentPayment() && !this._refusedUnfunded(e, ctx)) markOutcomeUnknown(e, slug, this._spendHold(reservation, guarded ? ctx.sent : null, { ownHost: this._unsettledAnswer(e) }), { seen: guarded });
             else this._spendRelease(reservation);
           }
           // A refusal recorded while signing explains a payment that did not
           // go through. Once the answer was accepted (settled), the error is
           // the delivery's own (an oversized or invalid body, or the buyer
           // validator's verdict) and is thrown as it is.
+          if (ctx.missing && !settled && !ctx.sent.length) throw missingInputError(slug, ctx.missing);
           if (ctx.refusal && !settled) {
             const d = ctx.refusal;
             throw new SpendingLimitError(d.reason === "unknown-asset"
@@ -1125,20 +1265,21 @@ export class Agent402 {
         // The gate debits a key only on a final 200, but once the key left
         // this process an answer that never arrived (a dropped connection, a
         // timeout, a redirect), a job still running, or a 5xx that does not
-        // say charged: false may stand for a debit, so its amount is held.
-        // Only a definite answer (a 4xx, or a 5xx with charged: false) gives
-        // the reservation back.
+        // say so may stand for a debit, so its amount is held.
+        // Only a definite answer (a 4xx, or a 5xx that states nothing was
+        // charged: saysNotCharged) gives the reservation back.
         let answered = false;
         try {
           const r = await collect(await paidSend({ Authorization: `Bearer ${this.creditsKey}`, ...asyncHeaders }));
           if (r.status === 402) {
             answered = true;
             const body = await boundedJsonOf(r, this.maxResponseBytes).catch(() => ({}));
-            throw this._fail(slug, r, `call "${slug}" refused by credits: ${body.error || "payment required"}${body.balanceUsd != null ? ` (balance $${body.balanceUsd})` : ""} ${body.topup ? ` - top up at ${body.topup}` : body.topupNote ? ` - ${body.topupNote}` : ""}`);
+            const { message, page } = creditsRefusal(slug, body, this.baseUrl);
+            throw this._fail(slug, r, body, message, { credits: true, ...(page ? { balancePage: page } : {}) });
           }
           if (!r.ok) {
             answered = r.status < 500 || (await notChargedOf(r, this.maxResponseBytes));
-            throw this._fail(slug, r, await this._failureDetail(slug, r));
+            throw await this._failure(slug, r);
           }
           this._spendSettle(reservation);
           settled = true;
@@ -1153,19 +1294,24 @@ export class Agent402 {
       }
       const r = await send(); // no wallet - succeeds only on a FREE_MODE instance
       if (r.ok) return this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: false });
-      if (r.status === 402) throw new WalletRequiredError(slug);
-      throw this._fail(slug, r, `call "${slug}" failed: HTTP ${r.status} - wallet-only tool; ${WALLET_REQUIRED_HINT}`);
+      // The 402 of a wallet-only tool with no way to pay. Any other answer is
+      // the server's own (a refused input is its 400, with its message).
+      if (r.status === 402) throw new WalletRequiredError(slug, tool.creditsPay !== false ? WalletRequiredError.messageFor(slug, this.baseUrl) : `call "${slug}" needs payment: HTTP 402 - ${WalletRequiredError.WALLET_ONLY_HINT}`, { body: await readJsonQuietly(r, this.maxResponseBytes) });
+      throw await this._failure(slug, r);
     }
 
     // Free (compute-payable) tool: succeeds plainly on a FREE_MODE instance,
     // otherwise pay with a proof-of-work (fetched from /api/pow/challenge - the
     // Agent402 server signals it via the X-Pow-Challenge header, not the 402 body).
     let r = await send();
+    // An input the server refuses outright is its answer: no proof-of-work
+    // would change it, so none is solved.
+    if (REFUSED_INPUT_STATUSES.has(r.status)) throw await this._failure(slug, r);
     if (!r.ok) {
       const chal = await this._powChallenge(slug);
       r = await send({ "X-Pow-Solution": await Agent402.solvePowAsync(chal) });
     }
-    if (!r.ok) throw this._fail(slug, r, await this._failureDetail(slug, r, " after proof-of-work"));
+    if (!r.ok) throw await this._failure(slug, r, " after proof-of-work");
     return this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: false });
   }
 
@@ -1181,7 +1327,7 @@ export class Agent402 {
       timeoutMs: numOrNull(timeoutMs) ?? this.asyncTimeoutMs,
       onProgress: typeof onProgress === "function" ? onProgress : this.onProgress,
     });
-    if (!r.ok) throw this._fail("job", r, await this._failureDetail("job", r));
+    if (!r.ok) throw await this._failure("job", r);
     return this._readJson(r, { maxBytes: maxResponseBytes, slug: "job", paid: true });
   }
 
@@ -1199,12 +1345,14 @@ export class Agent402 {
    * settle and the rolling window has passed it; only a signer that throws
    * releases the reservation.
    */
-  async _gatewayCall(slug, tool, { paidSend, asyncHeaders, collect, cacheKey, cache, validator, maxResponseBytes, limits = this._spend }) {
+  async _gatewayCall(slug, tool, { params, paidSend, asyncHeaders, collect, cacheKey, cache, validator, maxResponseBytes, limits = this._spend }) {
     const pre = await paidSend();
     if (pre?.status !== 402) return NO_GATEWAY_ACCEPT;
     const env = await challengeEnvelope(pre);
     const accept = gatewayAcceptOf(acceptsOf(env), this.gateway.networks, this.gateway.verifyingContracts);
     if (!accept) return NO_GATEWAY_ACCEPT;
+    const missing = missingInputOf(env, params);
+    if (missing.length) throw missingInputError(slug, missing);
     const host = hostOf(this.baseUrl);
     const listUsd = parseUsd(tool.price);
     // The amount the accept asks for, read from the field the challenge's
@@ -1246,9 +1394,12 @@ export class Agent402 {
         await this._sleep(Math.min(Math.max(0, retryAfterSec) * 1000, GATEWAY_PENDING_MAX_WAIT_MS));
         r = await collect(await paidSend(paidHeaders));
       }
-      if (r.status === 402) throw this._fail(slug, r, gatewayRefusalMessage(slug, body, accept, this.gateway.signer.address));
-      if (!r.ok) throw this._fail(slug, r, await this._failureDetail(slug, r));
+      if (r.status === 402) throw this._fail(slug, r, body, gatewayRefusalMessage(slug, body, accept, this.gateway.signer.address));
+      if (!r.ok) throw await this._failure(slug, r);
     } catch (e) {
+      // The built-in host refused it for the deposit's balance: checked, not
+      // settled, so nothing is held.
+      if (this._refusedUnfunded(e)) { this._spendRelease(reservation); throw e; }
       if (this._unsettledAnswer(e)) this._spendHold(reservation, sent, { ownHost: true });
       markOutcomeUnknown(e, slug, heldUsd);
       throw e;
@@ -1279,6 +1430,17 @@ export class Agent402 {
   /** Read a delivered answer (bounded), check it against the contract, and
    *  only then admit it to the cache. */
   async _deliverResponse(slug, response, cacheKey, cache, validator, { maxResponseBytes, paid } = {}) {
+    const kept = this._receiptCtx.getStore();
+    if (kept) {
+      // callWithReceipt: the answer's bytes are read once (under the same
+      // ceiling) and kept beside the receipt and settlement headers, then
+      // parsed from those bytes exactly as a plain call parses the stream.
+      const bytes = await this._readBytes(response, { maxBytes: maxResponseBytes, slug, paid });
+      const get = (name) => { const v = response?.headers?.get?.(name); return typeof v === "string" && v.trim() ? v.trim() : null; };
+      kept.delivered = { bytes, receipt: get(RECEIPT_HEADER), paymentResponse: decodedSettlement(get("payment-response") || get("x-payment-response")), paymentReceipt: get("payment-receipt") };
+      const text = () => Buffer.from(bytes).toString("utf8");
+      response = { headers: response.headers, status: response.status, ok: response.ok, body: null, text: async () => text(), json: async () => JSON.parse(text()), arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+    }
     const body = await this._readAnswer(response, { maxBytes: maxResponseBytes, slug, paid });
     await this._assertOutput(slug, body, validator, { paid, cacheHit: false });
     return this._store(cacheKey, body, cache);
@@ -1310,17 +1472,22 @@ export class Agent402 {
    *  A capped call with a payment fetch and no x402Client never reaches here:
    *  it is refused on its 402 (see call()).
    *  @returns {Promise<number>} the quoted amount, or `listUsd` when there is no readable 402 */
-  async _quotedUsd(send, listUsd, { slug = "", mode = "guarded", limits = this._spend, mpp = false } = {}) {
+  async _quotedUsd(send, listUsd, { slug = "", params = null, mode = "guarded", limits = this._spend, mpp = false } = {}) {
     if (!this._spendCapsConfigured(limits)) return listUsd;
     let q = null;
     try {
       const pre = await send();
       if (pre?.status !== 402) return listUsd;
-      const accepts = await challengeAccepts(pre);
-      q = quoteOf(accepts);
+      const env = await challengeEnvelope(pre);
+      // A wallet signs for the input it sends: one with a required field left
+      // out is refused here. A credits key is debited on a delivered answer
+      // only, so the server's own answer is the one it gets.
+      const missing = mode === "credits" ? [] : missingInputOf(env, params);
+      if (missing.length) throw missingInputError(slug, missing);
+      q = quoteOf(acceptsOf(env));
     } catch (e) {
       // A redirect is refused here, before anything is reserved or signed.
-      if (e instanceof PaymentRedirectError || e instanceof SpendingLimitError) throw e;
+      if (e instanceof PaymentRedirectError || e instanceof SpendingLimitError || e instanceof BadInputError) throw e;
       return listUsd; /* no readable 402: the advertised price */
     }
     if (!q) return listUsd;
@@ -1424,14 +1591,35 @@ export class Agent402 {
    *  `paid` ride on the Error, so a 402 is not something to regex out of the
    *  message. `paid: false` here; a failure after a payment header was sent
    *  is re-marked `paid: "unknown"` (markOutcomeUnknown) by the paid path. */
-  _fail(slug, r, message) {
-    return Object.assign(new Error(message), { status: r?.status, slug, paid: false });
+  _fail(slug, r, body, message, { said = null, ...fields } = {}) {
+    const b = body && typeof body === "object" ? body : null;
+    const Class = errorClassFor(r?.status, b, said);
+    return new Class(message, { status: r?.status, slug, paid: false, body: b, retryAfterSeconds: retryAfterOf(r), ...fields });
   }
 
-  async _failureDetail(slug, r, when = "") {
+  /** The error for a failed answer, read once: the server's own words in the
+   *  message, its parsed body on `body`. */
+  async _failure(slug, r, when = "") {
+    const out = { body: null };
+    const message = await this._failureDetail(slug, r, when, out);
+    return this._fail(slug, r, out.body, message, { said: out.said });
+  }
+
+  /** True when a sent payment was refused by the built-in host because the
+   *  paying wallet cannot cover it (HTTP 402, reason "insufficient-funds" or
+   *  "no-token-account"): the payment was checked, not settled, and the host
+   *  says the attempt moved no money. An MPP payment, which may already be on
+   *  chain, and any other seller's word are not read this way. */
+  _refusedUnfunded(e, ctx) {
+    return isDefaultOrigin(this.baseUrl) && e instanceof InsufficientFundsError && FUNDING_REASONS.includes(e.body?.reason) && e.status === 402 && e.paid === false && !ctx?.mppSent;
+  }
+
+  /** The message for a failed answer; with \`out\`, its parsed body is left on \`out.body\`. */
+  async _failureDetail(slug, r, when = "", out = null) {
     let detail = "";
+    let body = null;
     try {
-      const body = await boundedJsonOf(r, this.maxResponseBytes);
+      body = await boundedJsonOf(r, this.maxResponseBytes);
       // A refused payment that says what went wrong carries that sentence in
       // `detail` (an RFC 9457 problem) or `hint` (an x402 refusal), with no
       // `error`; a seller's plain error keeps its place first.
@@ -1439,6 +1627,13 @@ export class Agent402 {
       if (msg != null) detail = ` - ${typeof msg === "string" ? msg : JSON.stringify(msg)}`;
       if (body?.expected != null) detail += ` (expected: ${JSON.stringify(body.expected)})`;
     } catch { /* not JSON: the status is the whole story */ }
+    // A stock x402 seller leaves the body empty and names the refusal in its
+    // PAYMENT-REQUIRED header.
+    if (!detail && r?.status === 402) {
+      const said = decodeChallengeHeader(r.headers?.get?.("payment-required"))?.error;
+      if (typeof said === "string" && said) { detail = ` - ${said.slice(0, 500)}`; if (out) out.said = said; }
+    }
+    if (out) out.body = body && typeof body === "object" ? body : null;
     return `call "${slug}" failed${when}: HTTP ${r.status}${detail}`;
   }
 
@@ -1531,6 +1726,52 @@ export class Agent402 {
   }
 
   /**
+   * call(), with the proof of what was paid for beside the answer:
+   * `{ result, receipt, paymentResponse, paymentReceipt, request, cached, verify }`.
+   * `receipt` is the Agent402-Receipt header of the delivered answer (a
+   * compact JWS; null when the server signs none for it: an unpaid call, a
+   * server without a receipt key), `paymentResponse` the decoded x402
+   * settlement (PAYMENT-RESPONSE; null on another rail), `paymentReceipt` the
+   * MPP Payment-Receipt header as sent (null on another rail), and `request`
+   * the method, path and body sent. `verify(opts?)` checks the receipt
+   * against the server's published keys, the bytes received and the request
+   * sent (verifyReceipt; `opts.keys` skips the key fetch) and resolves to
+   * `{ valid, reason, kid?, record? }`, `reason: "no_receipt"` without one,
+   * with `serverSigns` (false when the server's published receipt keys say it
+   * is not signing receipts, true when they say it is, null when that could
+   * not be read) and a `detail` sentence that says so.
+   * An answer served from this client's cache made no request, so it carries
+   * no receipt (`cached: true`); pass `{ cache: false }` to buy afresh.
+   */
+  async callWithReceipt(slug, params = {}, options = {}) {
+    const kept = { request: null, delivered: null };
+    const result = await this._receiptCtx.run(kept, () => this.call(slug, params, options));
+    const d = kept.delivered;
+    const receipt = d?.receipt ?? null;
+    const verify = async (opts = {}) => (receipt
+      ? verifyReceipt(receipt, { baseUrl: this.baseUrl, fetchImpl: this.f, body: d.bytes, ...(kept.request ? { request: kept.request } : {}), ...opts })
+      : { valid: false, reason: "no_receipt", ...(await this._receiptSigning(opts, !d)) });
+    return { result, receipt, paymentResponse: d?.paymentResponse ?? null, paymentReceipt: d?.paymentReceipt ?? null, request: kept.request, cached: !d, verify };
+  }
+
+  /** Why an answer has no receipt, read from the server's published receipt
+   *  keys: { serverSigns, detail }. */
+  async _receiptSigning({ keys = null, baseUrl = this.baseUrl, fetchImpl = this.f } = {}, cached = false) {
+    if (cached) return { serverSigns: null, detail: "The answer came from this client's cache, so no receipt came with it; pass { cache: false } to buy afresh." };
+    let serverSigns = Array.isArray(keys) ? keys.length > 0 : null;
+    if (serverSigns == null) {
+      try {
+        const r = await fetchImpl(`${String(baseUrl).replace(/\/$/, "")}${RECEIPT_KEYS_PATH}`);
+        if (r.status === 404 || r.status === 410) serverSigns = false;
+        else if (r.ok) { const doc = await boundedJsonOf(r, ERROR_ANSWER_MAX_BYTES); if (typeof doc?.signing === "boolean") serverSigns = doc.signing; else if (Array.isArray(doc?.keys)) serverSigns = doc.keys.length > 0; }
+      } catch { /* not readable: null */ }
+    }
+    return { serverSigns, detail: serverSigns === false ? "This server is not signing receipts, so no answer of it carries one."
+      : serverSigns ? "The server signs receipts and sent none with this answer (an unpaid call gets none)."
+      : "No receipt came with this answer, and whether the server signs receipts could not be read." };
+  }
+
+  /**
    * Price a list of calls without paying for any: `[{ slug, params }]` in,
    * `{ totalUsd, calls: [{ slug, usd, basis }], withinTotal }` out. A
    * fixed-price tool is priced from the catalog (`basis: "list"`), a
@@ -1545,7 +1786,7 @@ export class Agent402 {
     const rows = [];
     for (const { slug, params = {} } of calls) {
       const tool = cat.get(slug);
-      if (!tool) throw new Error(`unknown tool "${slug}" - use client.find(task) to discover one`);
+      if (!tool) throw new UnknownToolError(slug);
       const listUsd = parseUsd(tool.price);
       if (tool.computePayable) rows.push({ slug, usd: 0, basis: "free" });
       else if (!tool.quoted) rows.push({ slug, usd: listUsd, basis: "list" });
@@ -1648,31 +1889,6 @@ export class OutputValidationError extends Agent402Error {
   }
 }
 
-const WALLET_REQUIRED_HINT = "construct with { x402Client } (the @x402/core client, beside the @x402/fetch payment fetch that wraps it, for x402) and/or { mppClient } (an mppx client, for MPP), which pay under the spending caps, or { creditsKey } (a prepaid credits key; routes that buy from an outside seller need a wallet)";
-
-/** A wallet-only tool was called with no way to pay: no `fetch` that pays over
- *  x402 or MPP and no `creditsKey`. Nothing was signed and nothing was charged.
- *  `code` is "WALLET_REQUIRED", so a caller can branch without reading the text. */
-export class WalletRequiredError extends Agent402Error {
-  constructor(slug) {
-    super(`call "${slug}" needs payment: HTTP 402 - wallet-only tool; ${WALLET_REQUIRED_HINT}`);
-    this.name = "WalletRequiredError";
-    this.code = ERROR_CODES.WalletRequiredError;
-    this.slug = slug;
-    this.status = 402;
-    this.paid = false;
-  }
-}
-
-export class SpendingLimitError extends Agent402Error {
-  constructor(message, details = {}) {
-    super(message);
-    this.name = "SpendingLimitError";
-    Object.assign(this, details);
-    this.code = ERROR_CODES.SpendingLimitError;
-  }
-}
-
 /** A Circle Gateway batched payment the seller had not confirmed after the
  *  resends. `paymentHeader` is the signed payment: resend the same request
  *  with it as PAYMENT-SIGNATURE to be served once Gateway confirms it, with
@@ -1698,13 +1914,13 @@ const NO_GATEWAY_ACCEPT = Symbol("no-gateway-accept");
  *  before the call ran (charged: true, retry: "same-payment"), or null. Read
  *  from a copy, so the answer's own body is still there for its message. */
 /** True when a failed answer says in its body that nothing was charged
- *  (charged: false). Read from a copy. */
+ *  (saysNotCharged in ./errors.js). Read from a copy. */
 async function notChargedOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
   try {
     const copy = typeof r?.clone === "function" ? r.clone() : null;
     if (!copy) return false;
     const body = await boundedJsonOf(copy, cap);
-    return !!body && typeof body === "object" && body.charged === false;
+    return saysNotCharged(body);
   } catch { return false; }
 }
 async function settledFirstFailureOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
@@ -1723,8 +1939,8 @@ function chargedFailure(slug, r, body, detail, { resent = false } = {}) {
   const note = resent
     ? "The payment was taken before the call ran and the same payment, sent once more, failed too; it is recorded as owed and refunded after review, which happens within 7 days"
     : "The payment was taken before the call ran; send the same payment again to have it run at no further charge, or it is recorded as owed and refunded after review, which happens within 7 days";
-  return Object.assign(new Error(`${detail}. ${note}${body?.refundStatusUrl ? ` (refund status: ${body.refundStatusUrl})` : ""}.`), {
-    status: r?.status, slug, paid: true, charged: true, refundOwed: body?.refundOwed !== false, retry: "same-payment", resent,
+  return errorOfAnswer(`${detail}. ${note}${body?.refundStatusUrl ? ` (refund status: ${body.refundStatusUrl})` : ""}.`, {
+    status: r?.status, slug, body, paid: true, charged: true, refundOwed: body?.refundOwed !== false, retry: "same-payment", resent,
     ...(typeof body?.transaction === "string" ? { transaction: body.transaction } : {}),
     ...(typeof body?.refundStatusUrl === "string" ? { refundStatusUrl: body.refundStatusUrl } : {}),
   });
@@ -1775,8 +1991,16 @@ export class BinaryAnswer {
   }
 }
 
-async function readJsonQuietly(r) {
-  try { return await boundedJsonOf(typeof r?.clone === "function" ? r.clone() : r); } catch { return null; }
+/** The most of an error answer's body that is read for the error it becomes. */
+const ERROR_ANSWER_MAX_BYTES = 1024 * 1024;
+async function readJsonQuietly(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
+  try { const v = await boundedJsonOf(typeof r?.clone === "function" ? r.clone() : r, cap); return v && typeof v === "object" ? v : null; } catch { return null; }
+}
+/** A Retry-After header given in seconds, or null. */
+function retryAfterOf(r) {
+  const h = r?.headers?.get?.("retry-after");
+  const n = h != null && String(h).trim() !== "" ? Number(h) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 function normalizeGateway(value) {

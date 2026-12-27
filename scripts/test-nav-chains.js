@@ -85,7 +85,7 @@ setNavIndexProvider(null);
   const { sectionFor, renderPathStore } = await import("../src/ledger-chrome.js");
   const want = { "/tools": "tools", "/tools/hash": "tools", "/tools/category/llm/": "tools", "/skills/x": "tools", "/playground?slug=x": "tools", "/weather": "tools",
     "/reports": "reports", "/reports/insider/TSLA": "reports", "/monitors": "reports", "/marketplace/tools": "marketplace", "/base": "marketplace", "/solana": "marketplace",
-    "/leaderboard": "marketplace", "/revenue": "marketplace", "/mpp-marketplace": "marketplace", "/sell": "sell", "/tollbooth": "sell", "/contribute": "sell",
+    "/leaderboard": "marketplace", "/revenue": "marketplace", "/mpp-marketplace": "marketplace", "/sell": "sell", "/sell/status-words": "sell", "/marketplace/seller/seller.example": "marketplace", "/tollbooth": "sell", "/contribute": "sell",
     "/docs/MCP": "docs", "/start": "docs", "/guides/x": "docs", "/blog/x": "docs", "/learn/x": "docs", "/glossary": "docs", "/changelog": "docs", "/decide": "decide",
     "/pricing": null, "/company": null, "/privacy": null, "/": null, "/credits/account": null, "/toolsx": null, "": null, "tools": null };
   const wrong = Object.entries(want).filter(([p, w]) => sectionFor(p) !== w).map(([p, w]) => `${p}: ${sectionFor(p)} (want ${w})`);

@@ -6,6 +6,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { sellPage, catalogPriceOf } from "../src/sell.js";
+import { SERP_TITLE_MAX } from "../src/seo-meta.js";
 import { X402_TOOLS } from "../src/tools/x402-kit.js";
 import { buildSellerPayabilityTool } from "../src/tools/seller-payability-kit.js";
 import { routingProofSentence } from "../src/routing-proof.js";
@@ -25,6 +26,10 @@ const text = decodeEntities(stripTags(html)).replace(/\s+/g, " ");
 // 2026-11 trim: a plain H1 and one-sentence opening replaced the slogan, and
 // each call to action appears once (the hero's register and tollbooth buttons).
 ok(/<h1[^>]*>Sell your API to AI agents<\/h1>/.test(html) && !/Agents are buying/.test(html), "hero H1 says what the page is for, no slogan");
+{
+  const title = decodeEntities((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "");
+  ok(title.length > 0 && title.length <= SERP_TITLE_MAX, `the page title fits a search result line (${title.length} of ${SERP_TITLE_MAX}): "${title}"`);
+}
 {
   const ctaHrefs = pageCtaHrefs(html);
   ok(ctaHrefs.length > 0 && new Set(ctaHrefs).size === ctaHrefs.length, `one call to action per target (${ctaHrefs.join(", ")})`);
@@ -103,7 +108,7 @@ ok(text.includes("/api/index?seller=<your host>"), "the per-seller dispatch verd
 {
   ok(/Four places buyers find you; the router chooses among the sellers listed for the task\./.test(text) && !/then judged fit|in the order above/.test(text), "the buyers section says the router chooses among listed sellers and shows no ranking order");
 }
-ok(text.includes("Settled Base USDC volume shows on the public on-chain leaderboard"), "the leaderboard claim is scoped to Base USDC (src/leaderboard.js)");
+ok(text.includes("Settled Base USDC volume shows on the leaderboard"), "the leaderboard claim is scoped to Base USDC (src/leaderboard.js)");
 ok(!/Gas is sponsored by the facilitator on EVM chains/.test(text) && text.includes("x402 exact scheme on EVM chains"), "the gas claim is scoped to the x402 exact scheme");
 ok(!/Coinbase/.test(text), "no third-party company name in the copy");
 ok(!/never off the roster|on the next pass/.test(text), "listing and registration timing say what the crawler does");

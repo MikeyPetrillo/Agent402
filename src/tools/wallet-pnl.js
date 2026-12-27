@@ -5,7 +5,13 @@
 //   1. The wallet's ERC-20 Transfer logs for the committed token list
 //      (src/tools/wallet-evm-list.js), in and out, and the Uniswap v3 Swap
 //      events that paid the wallet directly, walked newest first in block
-//      ranges under a read budget (PNL_LOG_READS_MAX). A range the lane
+//      ranges, PNL_LOG_CONCURRENCY at once, under a read budget. On the
+//      keyed lane a range is at most GETLOGS_MAX_BLOCKS blocks
+//      (src/evm-log-ranges.js) and the budget is PNL_LOG_RANGES_MAX ranges
+//      (PNL_LOG_READS_MAX calls): the whole requested window, since `days`
+//      is held to what that many ranges cover at the chain's block time
+//      (pnlMaxDays). On a lane without that bound the walk starts at the
+//      whole window under PNL_LOG_READS_UNKEYED calls. A range the lane
 //      refuses as too wide is split; when the budget is spent the window that
 //      was read is what the answer covers, and it says so (window.coversRequested).
 //   2. The listed tokens' balances and USDC pool prices at the block before
@@ -38,15 +44,26 @@
 // (reconciled: false). Facts computed from chain state, not advice.
 import {
   ABI, call, multicall, headBlock, countingRpc, findUsdcPools, poolStateCalls, priceFromPoolState, POOL_STATE_CALLS,
-  units, unitsString, usd, isoOfSeconds, toTag, hasKeyedLane, USDC_PRICE_BASIS,
+  units, unitsString, usd, isoOfSeconds, toTag, hasKeyedLane, walletRpcLanes, USDC_PRICE_BASIS,
 } from "./wallet-evm-reads.js";
 import { MULTICALL3, WALLET_CHAINS } from "./wallet-evm-list.js";
 import { blockMs } from "../chain-block-time.js";
 import { partialFields } from "../partial-answer.js";
+import { GETLOGS_MAX_BLOCKS, laneLogBlocks } from "../evm-log-ranges.js";
 
 export const PNL_DEFAULT_DAYS = 7;
 export const PNL_MAX_DAYS = 30;
-export const PNL_LOG_READS_MAX = 18;     // eth_getLogs calls (three per range)
+// THE LOG BUDGET. On the keyed lane one range is at most GETLOGS_MAX_BLOCKS
+// blocks, three eth_getLogs calls each, so a window costs calls in proportion
+// to its blocks: 7 days of Base at 2 s is 302,400 blocks, 31 ranges, 93
+// calls. PNL_LOG_RANGES_MAX is the most one answer reads; `days` is held to
+// what that covers at the chain's block time now (pnlMaxDays), so a request
+// that is accepted is read whole. A lane without that bound keeps the walk
+// it had: the whole window first, narrowed on refusal, PNL_LOG_READS_UNKEYED calls.
+export const PNL_LOG_RANGES_MAX = 48;
+export const PNL_LOG_READS_MAX = 3 * PNL_LOG_RANGES_MAX; // eth_getLogs calls (three per range)
+export const PNL_LOG_READS_UNKEYED = 18;
+export const PNL_LOG_CONCURRENCY = 4;    // ranges read at once
 export const PNL_PRICE_BLOCKS_MAX = 8;   // historical price reads, one per block
 export const PNL_EVENTS_MAX = 3000;      // Transfer logs processed
 export const PNL_NATIVE_RECEIPTS_MAX = 6; // receipts read for native coin legs
@@ -54,7 +71,9 @@ export const PNL_TRADES_SHOWN = 25;
 // This tool's bounded share of the keyed ceiling (src/upstream-hard-caps.js).
 export const PNL_SHARE = "wallet-pnl";
 // head + logs + pools + opening + closing + receipts + price blocks
-export const PNL_READS_MAX = 1 + PNL_LOG_READS_MAX + 1 + 1 + 1 + PNL_NATIVE_RECEIPTS_MAX + PNL_PRICE_BLOCKS_MAX;
+const PNL_OTHER_READS = 1 + 1 + 1 + 1 + PNL_NATIVE_RECEIPTS_MAX + PNL_PRICE_BLOCKS_MAX;
+export const PNL_READS_MAX = PNL_LOG_READS_MAX + PNL_OTHER_READS;
+export const PNL_READS_MAX_UNKEYED = PNL_LOG_READS_UNKEYED + PNL_OTHER_READS;
 // keccak256("Deposit(address,uint256)") and ("Withdrawal(address,uint256)"), the wrapped native token's events.
 export const WRAP_DEPOSIT_TOPIC = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
 export const WRAP_WITHDRAWAL_TOPIC = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
@@ -82,65 +101,97 @@ function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
 
+const blockTimeMs = (chain) => (chain === "ethereum" ? 12_000 : blockMs(chain));
 /** Blocks covering `days` at the chain's block time now. */
 export function windowBlocks(chain, days) {
-  const ms = chain === "ethereum" ? 12_000 : blockMs(chain);
-  return Math.max(1, Math.ceil((days * 86_400_000) / ms));
+  return Math.max(1, Math.ceil((days * 86_400_000) / blockTimeMs(chain)));
 }
+/** The longest window, in whole days, a call reads on `chain`: PNL_MAX_DAYS,
+ *  held on the keyed lane to what PNL_LOG_RANGES_MAX ranges cover at the
+ *  chain's block time now (at least 1). */
+export function pnlMaxDays(chain, env = process.env) {
+  if (!hasKeyedLane(env)) return PNL_MAX_DAYS;
+  const days = Math.floor((PNL_LOG_RANGES_MAX * GETLOGS_MAX_BLOCKS * blockTimeMs(chain)) / 86_400_000);
+  return Math.max(1, Math.min(PNL_MAX_DAYS, days));
+}
+/** The window a call without `days` reads on `chain`. */
+export const pnlDefaultDays = (chain, env = process.env) => Math.min(PNL_DEFAULT_DAYS, pnlMaxDays(chain, env));
 
 /**
- * Walk [fromBlock, toBlock] newest first under the log-read budget. Resolves
- * { transfers, swapTxs, coveredFrom, ranges, stopReason, capped }.
+ * Walk [fromBlock, toBlock] newest first under the log-read budget.
+ *   maxReads     eth_getLogs calls this walk may send (three per range)
+ *   span         the widest range, in blocks (inclusive): the keyed lane's
+ *                GETLOGS_MAX_BLOCKS by default; Infinity starts at the whole
+ *                window and narrows on a lane's refusal
+ *   concurrency  ranges read at once (each is three calls)
+ * Ranges are folded newest first and only as an unbroken run from the head:
+ * a range that fails ends the run there, and what was read below it in the
+ * same wave is not counted. Resolves
+ * { transfers, swapTxs, coveredFrom, ranges, stopReason, capped, reads }.
  */
-export async function walkLogs(rpc, chain, address, fromBlock, toBlock, { maxReads = PNL_LOG_READS_MAX, maxEvents = PNL_EVENTS_MAX } = {}) {
+export async function walkLogs(rpc, chain, address, fromBlock, toBlock, { maxReads = PNL_LOG_READS_MAX, maxEvents = PNL_EVENTS_MAX, span: maxSpan = GETLOGS_MAX_BLOCKS, concurrency = 1 } = {}) {
   const c = WALLET_CHAINS[chain];
   const tokens = c.tokens.map((t) => t.address);
   const me = pad(address);
-  const start = rpc.counter.calls;
   const transfers = [];
   const swapTxs = new Set();
-  let hi = toBlock, span = toBlock - fromBlock + 1, ranges = 0, stopReason = null, capped = false, retried = false;
-  while (hi >= fromBlock) {
-    if (rpc.counter.calls - start + 3 > maxReads) { stopReason = "log read budget spent"; break; }
-    const lo = Math.max(fromBlock, hi - span + 1);
-    const range = { fromBlock: toTag(lo), toBlock: toTag(hi) };
-    let got;
-    try {
-      got = await Promise.all([
-        rpc("eth_getLogs", [{ ...range, address: tokens, topics: [TRANSFER_TOPIC, null, me] }]),
-        rpc("eth_getLogs", [{ ...range, address: tokens, topics: [TRANSFER_TOPIC, me] }]),
-        rpc("eth_getLogs", [{ ...range, topics: [V3_SWAP_TOPIC, null, me] }]),
-      ]);
-    } catch (e) {
-      if (e?.shareSpent) throw e;
-      if (RANGE_REFUSAL.test(String(e?.message)) && span > 1) { span = Math.max(1, Math.ceil(span / 4)); continue; }
-      // Any other failure gets one more try of the same range (a lane's
-      // momentary throttle), then ends the walk.
-      if (!retried && Number(e?.statusCode) !== 400) { retried = true; continue; }
-      stopReason = Number(e?.statusCode) === 400 ? "the lane refused the log read" : "a log read did not complete";
-      break;
+  const atOnce = Math.max(1, Math.min(PNL_LOG_CONCURRENCY, Math.floor(concurrency) || 1));
+  let hi = toBlock, span = Math.max(1, Math.min(toBlock - fromBlock + 1, maxSpan)), ranges = 0, reads = 0, stopReason = null, capped = false, retried = false;
+  const readRange = ([lo, top]) => {
+    const range = { fromBlock: toTag(lo), toBlock: toTag(top) };
+    reads += 3;
+    return Promise.all([
+      rpc("eth_getLogs", [{ ...range, address: tokens, topics: [TRANSFER_TOPIC, null, me] }]),
+      rpc("eth_getLogs", [{ ...range, address: tokens, topics: [TRANSFER_TOPIC, me] }]),
+      rpc("eth_getLogs", [{ ...range, topics: [V3_SWAP_TOPIC, null, me] }]),
+    ]);
+  };
+  walk: while (hi >= fromBlock) {
+    // The next ranges below `hi`, as many as the budget and the wave allow.
+    const wave = [];
+    for (let top = hi; top >= fromBlock && wave.length < atOnce && reads + 3 * (wave.length + 1) <= maxReads; ) {
+      const lo = Math.max(fromBlock, top - span + 1);
+      wave.push([lo, top]);
+      top = lo - 1;
     }
-    if (!got.every(Array.isArray)) { stopReason = "a log read answered no list"; break; }
-    ranges++;
-    retried = false;
-    const seen = new Set();
-    for (const l of [...got[0], ...got[1]]) {
-      const id = `${l?.transactionHash}|${l?.logIndex}`;
-      if (seen.has(id)) continue; // a self-transfer is in both lists
-      seen.add(id);
-      const b = Number.parseInt(l?.blockNumber, 16);
-      if (!(b >= lo && b <= hi) || !Array.isArray(l.topics) || l.topics.length < 3) continue;
-      const token = String(l.address || "").toLowerCase();
-      if (!tokens.includes(token)) continue;
-      let value;
-      try { value = BigInt(l.data === "0x" ? 0 : l.data); } catch { continue; }
-      transfers.push({ block: b, logIndex: Number.parseInt(l.logIndex, 16) || 0, tx: String(l.transactionHash).toLowerCase(), token, from: addrOfTopic(l.topics[1]), to: addrOfTopic(l.topics[2]), value });
+    if (!wave.length) { stopReason = "log read budget spent"; break; }
+    const settled = await Promise.allSettled(wave.map(readRange));
+    const spent = settled.find((x) => x.status === "rejected" && x.reason?.shareSpent);
+    if (spent) throw spent.reason;
+    for (let i = 0; i < wave.length; i++) {
+      const [lo, top] = wave[i];
+      if (settled[i].status === "rejected") {
+        const e = settled[i].reason;
+        if (RANGE_REFUSAL.test(String(e?.message)) && span > 1) { span = Math.max(1, Math.ceil(span / 4)); continue walk; }
+        // Any other failure gets one more try of the same range (a lane's
+        // momentary throttle), then ends the walk.
+        if (!retried && Number(e?.statusCode) !== 400) { retried = true; continue walk; }
+        stopReason = Number(e?.statusCode) === 400 ? "the lane refused the log read" : "a log read did not complete";
+        break walk;
+      }
+      const got = settled[i].value;
+      if (!got.every(Array.isArray)) { stopReason = "a log read answered no list"; break walk; }
+      ranges++;
+      retried = false;
+      const seen = new Set();
+      for (const l of [...got[0], ...got[1]]) {
+        const id = `${l?.transactionHash}|${l?.logIndex}`;
+        if (seen.has(id)) continue; // a self-transfer is in both lists
+        seen.add(id);
+        const b = Number.parseInt(l?.blockNumber, 16);
+        if (!(b >= lo && b <= top) || !Array.isArray(l.topics) || l.topics.length < 3) continue;
+        const token = String(l.address || "").toLowerCase();
+        if (!tokens.includes(token)) continue;
+        let value;
+        try { value = BigInt(l.data === "0x" ? 0 : l.data); } catch { continue; }
+        transfers.push({ block: b, logIndex: Number.parseInt(l.logIndex, 16) || 0, tx: String(l.transactionHash).toLowerCase(), token, from: addrOfTopic(l.topics[1]), to: addrOfTopic(l.topics[2]), value });
+      }
+      for (const l of got[2]) if (l?.transactionHash) swapTxs.add(String(l.transactionHash).toLowerCase());
+      hi = lo - 1;
+      if (transfers.length >= maxEvents) { capped = true; stopReason = "event cap reached"; break walk; }
     }
-    for (const l of got[2]) if (l?.transactionHash) swapTxs.add(String(l.transactionHash).toLowerCase());
-    hi = lo - 1;
-    if (transfers.length >= maxEvents) { capped = true; stopReason = "event cap reached"; break; }
   }
-  return { transfers, swapTxs, coveredFrom: hi + 1, ranges, stopReason, capped };
+  return { transfers, swapTxs, coveredFrom: hi + 1, ranges, stopReason, capped, reads };
 }
 
 /** The listed tokens' balances, the block's timestamp and every pool's
@@ -343,9 +394,15 @@ export async function walletPnl(address, chain, days, { env = process.env, jsonR
   const head = await headBlock(rpc);
   const requestedFrom = Math.max(1, head.number - windowBlocks(chain, days) + 1);
   const priced = c.tokens.filter((t) => t.address !== c.usdc.address).map((t) => t.address);
+  // The lane decides the walk: the keyed lane's range bound and the budget
+  // that covers the window, or the walk a lane without that bound had.
+  const laneBound = laneLogBlocks(walletRpcLanes(chain, env));
+  const keyedWalk = Number.isFinite(laneBound);
   const [poolsByToken, logs] = await Promise.all([
     findUsdcPools(rpc, chain, priced, head.tag),
-    walkLogs(rpc, chain, address, requestedFrom, head.number),
+    walkLogs(rpc, chain, address, requestedFrom, head.number, keyedWalk
+      ? { maxReads: PNL_LOG_READS_MAX, span: laneBound, concurrency: PNL_LOG_CONCURRENCY }
+      : { maxReads: PNL_LOG_READS_UNKEYED, span: Infinity, concurrency: 1 }),
   ]);
   if (logs.ranges === 0) throw bad(`wallet-pnl could not read ${chain}'s logs on this deployment (${logs.stopReason})`, 503);
   const openingTag = toTag(logs.coveredFrom - 1);
@@ -418,7 +475,7 @@ export async function walletPnl(address, chain, days, { env = process.env, jsonR
     },
     tokenList: c.tokens.map((t) => t.symbol),
     method: PNL_METHOD,
-    reads: { rpcCalls: rpc.counter.calls, max: PNL_READS_MAX },
+    reads: { rpcCalls: rpc.counter.calls, max: keyedWalk ? PNL_READS_MAX : PNL_READS_MAX_UNKEYED },
     fetchedAt: new Date().toISOString(),
   };
 }

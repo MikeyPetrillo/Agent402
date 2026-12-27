@@ -1,6 +1,6 @@
 # Contributing
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 The fastest, most valuable contribution is a new tool; bug fixes and docs are just as welcome. The full guide is [CONTRIBUTING.md](https://github.com/MikeyPetrillo/Agent402/blob/main/CONTRIBUTING.md); this page is the short version.
 
@@ -38,8 +38,10 @@ and it's live: routed, schema-published, MCP-exposed, and covered by the
   price: "$0.001",                       // free via proof-of-work once listed in src/free-tier.js
   description: "Reverse a string. Example: {\"text\":\"abc\"} → {\"reversed\":\"cba\"}",
   discovery: {
+    bodyType: "json",                    // a POST body: without it the 402 describes a GET
+    input: { text: "abc" },              // the example a buyer is shown; CI sends it
     inputSchema: { properties: { text: { type: "string" } }, required: ["text"] },
-    example: { text: "abc" },            // CI calls this and checks it works
+    output: { example: { reversed: "cba" } },
   },
   handler: (input) => {
     if (typeof input.text !== "string") { const e = new Error('"text" required'); e.statusCode = 400; throw e; }
@@ -49,6 +51,6 @@ and it's live: routed, schema-published, MCP-exposed, and covered by the
 ```
 
 That's the whole contract: `handler(input)` returns a JSON-serializable object
-(or throws an `Error` with `.statusCode` for a 4xx). A new tool is wallet-only;
+(or throws an `Error` with `.statusCode` for a 4xx). A new tool is paid-only;
 a pure-CPU tool joins the free proof-of-work tier when its slug is added to
 `FREE_TIER_SLUGS` in `src/free-tier.js`. See [CONTRIBUTING.md](https://github.com/MikeyPetrillo/Agent402/blob/main/CONTRIBUTING.md) for the full walkthrough.

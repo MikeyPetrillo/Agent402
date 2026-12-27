@@ -59,7 +59,7 @@ try {
   // bounded per-seller memo, keyed by the resolved host, never the raw query.
   // A seller view past the build cap answers the plain page as its memo holds
   // it (the same key), built once through the memo only when never built.
-  ok(/const plainKey = `market:\$\{chainKey\}:\$\{all\}`;\s*const plainHtmlOf = \(\) => memoSurfaceAsync\(plainKey, 60_000, \(\) => buildChainPage\(chainKey, null, all\)\);\s*const plainPage = async \(\) => htmlCache\(res, 120, 600\)\.send\(await plainHtmlOf\(\)\);/.test(src)
+  ok(/const plainKey = `market:\$\{chainKey\}:\$\{all\}`;\s*const plainHtmlOf = \(\) => memoSurfaceAsync\(plainKey, 60_000, \(\) => buildChainPage\(chainKey, null, all\)\);\s*const plainPage = async \(\) => sendAdPage\(req, res, await plainHtmlOf\(\), "chain", /.test(src)
     && /if \(!req\.query\.seller\) return plainPage\(\);/.test(src), "the plain chain page is served from the page memo");
   ok(/const kept = surfaceMemo\.get\(plainKey\);\s*const plainHtml = kept \? kept\.value : await plainHtmlOf\(\);/.test(src), "a busy seller view answers the plain page from the same memo, building it only when never built");
   ok(/resolveMarketSeller\(chainKey, getIndexSnapshot\(\), req\.query\.seller\)[\s\S]{0,80}if \(!selectedSeller \|\| selectedSeller\.local \|\| !selectedSeller\.host\) return plainSellerPage\(\);/.test(src)

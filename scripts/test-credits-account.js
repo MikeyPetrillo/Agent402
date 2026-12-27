@@ -31,7 +31,7 @@ delete process.env.CREDITS_BALANCE_MAX_USD;
 looseCreditsChecks();
 
 const { createCredits, hashKey, CREDIT_PACKS, LOW_BALANCE_MICRO } = await import("../src/credits.js");
-const { createCreditsAccount, mountCreditsAccount, accountSecretFrom, historyCsv, SIGN_IN_ANSWER, SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, ACCOUNT_COOKIE, NEW_KEY_FRESH_SIGN_IN_MS, buildLowBalanceEmail } = await import("../src/credits-account.js");
+const { createCreditsAccount, mountCreditsAccount, accountSecretFrom, historyCsv, SIGN_IN_ANSWER, SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, ACCOUNT_COOKIE, NEW_KEY_FRESH_SIGN_IN_MS, buildLowBalanceEmail, buildRefundEmail, buildNewKeyEmail, CARD_REFUND_TIMING } = await import("../src/credits-account.js");
 const { createJsonDocument } = await import("../src/json-document.js");
 const { createLimiter } = await import("../src/rate-limit.js");
 
@@ -69,9 +69,10 @@ const stripe = {
     list: async ({ payment_intent }) => ({ data: Object.values(made).filter((r) => r.payment_intent === payment_intent).map((r) => ({ ...r })) }),
   },
 };
-const lows = [], receipts = [], newKeys = [];
+const lows = [], receipts = [], newKeys = [], refundNotes = [];
+let refundNoteThrows = false;
 const cr = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: () => {}, now: () => clock,
-  onLowBalance: (n) => lows.push(n), onReceipt: (r) => receipts.push(r), onNewKey: (n) => newKeys.push(n) });
+  onLowBalance: (n) => lows.push(n), onReceipt: (r) => receipts.push(r), onNewKey: (n) => newKeys.push(n), onRefund: (n) => { refundNotes.push(n); if (refundNoteThrows) throw new Error("mail down"); } });
 const recOf = (key) => JSON.parse(readFileSync(join(DIR, `k_${hashKey(key)}.json`), "utf8"));
 const spend = (key, usd, slug = "whois") => { const a = cr.authorize(key, usd); if (!a.ok) throw new Error(`authorize ${a.reason}`); return cr.settle(a.hash, a.heldMicro, slug); };
 
@@ -160,6 +161,39 @@ ok(cr.balance(V.key).balanceUsd === 20 && !cr.balance(V.key).disabled, "a top-up
 cr.disableByPaymentIntent("pi_v1", "refunded", { amountRefundedCents: 2000, fullyRefunded: true });
 ok(cr.balance(V.key).balanceUsd === 0 && cr.balance(V.key).disabled, "once every payment is refunded in full the key is disabled");
 
+// ---- (3b) the one email about a refund the holder asked for ----------------------
+{
+  const mine = (k) => refundNotes.filter((n) => n.keyId === k);
+  ok(mine(T.keyId).length === 1 && mine(T.keyId)[0].state === "done" && mine(T.keyId)[0].refundedUsd === 88 && mine(T.keyId)[0].email === "Buyer@X.com", "a refund that went through raises one notice, state done, with the amount");
+  await cr.requestRefundFor(T.keyId, "buyer@x.com"); await cr.requestRefund(T.key);
+  ok(mine(T.keyId).length === 1, "asking again, from the page or with the key, raises no second one");
+  ok(mine(U.keyId).length === 1 && mine(U.keyId)[0].state === "retry", "a refund that failed and was retried raised one, at the first request");
+  paid("cs_m1", "credits-5", "pi_m1", "m@x.com");
+  const M = await cr.claim("cs_m1");
+  const h = cr.authorize(M.key, 1);
+  await cr.requestRefund(M.key);
+  ok(mine(M.keyId).length === 0, "a request that moved nothing (a call in flight) raises none");
+  cr.release(h.hash, h.heldMicro);
+  refundStatus = "pending"; refundNoteThrows = true;
+  const m1 = await cr.requestRefund(M.key);
+  refundStatus = "succeeded"; refundNoteThrows = false;
+  ok(m1.status === "pending" && m1.refundUsd === 5 && charges.pi_m1.amount_refunded === 500, "a notice that throws changes neither the refund nor its answer");
+  ok(mine(M.keyId).length === 1 && mine(M.keyId)[0].state === "sent", "the API request raises it too; a refund the card processor holds reads sent");
+  await cr.requestRefund(M.key);
+  ok(mine(M.keyId).length === 1, "...and it is not raised again after the failed mail");
+  const urls = { keyId: "0123456789ab", accountUrl: "https://a.test/credits/account", termsUrl: "https://a.test/terms#refunds" };
+  const mails = {
+    done: buildRefundEmail({ state: "done", refundedUsd: 4.99, ...urls }), sent: buildRefundEmail({ state: "sent", refundUsd: 5, ...urls }),
+    waiting: buildRefundEmail({ state: "waiting", refundUsd: 5, awaitingUsd: 5, ...urls }), retry: buildRefundEmail({ state: "retry", refundUsd: 5, finalUsd: 2, ...urls }),
+  };
+  ok(/\$4\.99 sent/.test(mails.done.subject) && /on its way/.test(mails.sent.subject) && /waiting for our approval/.test(mails.waiting.subject) && /not sent yet/.test(mails.retry.subject) && /Ask again/.test(mails.retry.text) && /\$2\.00 of this key's balance/.test(mails.retry.text) && !/balance is closed/.test(mails.retry.text), "each state says the amount and where the refund stands");
+  ok(Object.values(mails).every((m) => !/\d+ (business |working )?(day|hour|week)|\u2014/i.test(m.text)), "no email states a time of its own");
+  const terms = (await import("../src/terms.js")).termsPage?.("https://agent402.tools");
+  if (terms) ok(terms.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").includes(CARD_REFUND_TIMING), "the one timing sentence is the one /terms publishes");
+  else ok(false, "the terms page rendered");
+  ok(!/from your balance page/.test(buildNewKeyEmail(urls).text) && /login command in a terminal/.test(buildNewKeyEmail(urls).text), "the new-key email is true of a key issued by a terminal login too");
+}
+
 // ---- (4) low-balance notice --------------------------------------------------------
 paid("cs_l1", "credits-20", "pi_l1", "l@x.com");
 const L = await cr.claim("cs_l1");
@@ -183,8 +217,23 @@ paid("cs_l4", "credits-20", "pi_l4", "l4@x.com");
 const L4 = await cr.claim("cs_l4");
 spend(L4.key, 19);
 ok(lows.length === 2 && receipts.length === receipts.filter((r) => r.email !== "l4@x.com").length, "with sales off no notice and no receipt is sent");
-ok(LOW_BALANCE_MICRO === 2_000_000, "the notice threshold is $2.00");
+ok(LOW_BALANCE_MICRO === 2_000_000, "the notice line is $2.00 at most");
 on();
+{
+  const { lowBalanceLineMicro, balanceText } = await import("../src/credits-figures.js");
+  ok([2, 5, 10, 20, 100].map((d) => lowBalanceLineMicro(d * 1e6) / 1e6).join() === "0.5,1.25,2,2,2" && lowBalanceLineMicro(400_000) === 500_000 && lowBalanceLineMicro(0) === 2_000_000, "the line is a quarter of the last load, from $0.50 to $2.00");
+  const n0 = lows.length;
+  paid("cs_s2", "credits-2", "pi_s2", "small@x.com");
+  const S = await cr.claim("cs_s2");
+  spend(S.key, 0.002); spend(S.key, 1.4);
+  ok(lows.length === n0, "a $2 pack sends no notice from its first call");
+  spend(S.key, 0.1);
+  ok(lows.length === n0 + 1 && lows.at(-1).balanceUsd === 0.498 && lows.at(-1).lineUsd === 0.5, "it sends one under $0.50, while calls still go through");
+  ok((await cr.balancesForEmail("small@x.com"))[0].lowNoticeUsd === 0.5 && (await cr.balancesForEmail("l@x.com"))[0].lowNoticeUsd === 2, "the page reads each balance's own line");
+  const m = buildLowBalanceEmail({ ...lows.at(-1), accountUrl: "u", unsubscribeUrl: "v" });
+  ok(/\$0\.498 left/.test(m.subject) && /a quarter of what you last added to it \(at least \$0\.50, at most \$2\.00\); for this balance that is \$0\.50/.test(m.text), `the mail states the rule and the real balance (${m.subject})`);
+  ok(balanceText(1.998) === "$1.998" && balanceText(1.99999) === "$1.9999" && balanceText(2) === "$2.00" && balanceText(0.29) === "$0.29" && balanceText(0) === "$0.00" && balanceText(0.00005) === "less than $0.0001", "a balance is never shown as more than it holds");
+}
 
 // ---- (5) a new key for a lost one ---------------------------------------------------
 paid("cs_k1", "credits-20", "pi_k1", "k@x.com");
@@ -241,6 +290,11 @@ ok(mail.length === 2 && mail.map((m) => m.to).sort().join() === "k@x.com,nobody@
 { const k = mail.find((m) => m.to === "k@x.com"); mail.length = 0; mail.push(k); }
 ok(!/a402_/.test(mail[0].text + mail[0].html), "the sign-in email carries no key");
 ok(acct.requestSignIn("not-an-email", "1.1.1.1").status === 400, "a malformed address is refused");
+{
+  const quiet = createCreditsAccount({ credits: cr, baseUrl: "https://agent402.tools", secret: accountSecretFrom("sk_test_fixture"), sendEmail: async () => { throw new Error("sent"); }, mailOn: () => false, store, now: () => clock, log: () => {} });
+  const none = quiet.requestSignIn("k@x.com", "9.9.9.9");
+  ok(none.status === 503 && /cannot send email, so no sign-in code was sent/.test(none.message) && !none.work, "with no mail provider the sign-in says no code was sent");
+}
 acct.requestSignIn("k@x.com", "1.1.1.1");
 ok(acct.requestSignIn("k@x.com", "1.1.1.1").status === 429 && acct.requestSignIn("nobody@x.com", "1.1.1.1").status === 200, "requests are limited per address for one asker");
 ok(acct.requestSignIn("k@x.com", "2.2.2.2").status === 200, "another asker's requests for that address never spend this one's share (the owner is not locked out)");
@@ -282,6 +336,17 @@ for (const [label, per] of [["the minimum limits", 1], ["random limits", 2 + Mat
   const many = Array.from({ length: 40 }, (_, i) => a.requestSignIn(owner, `172.${16 + i}.0.1`).status);
   const admitted = stranger.filter((c) => c === 200).length + 1 + many.filter((c) => c === 200).length;
   ok(admitted === per * 2 + per, `${label}: forty more networks cannot push the mailbox past its ceiling and first-ask allowance (${admitted} admitted)`);
+  // After those networks the ceiling and the allowance are spent. A browser
+  // already signed in to the mailbox is the owner's and still gets its link;
+  // a new network with no session, and a session for another mailbox, do not.
+  {
+    ok(a.requestSignIn(owner, "198.18.7.1").status === 429, `${label}: setup, a new network with no session is refused once many networks have asked`);
+    ok(a.requestSignIn(owner, "198.18.8.1", { ownerEmail: "someone-else@x.com" }).status === 429, `${label}: a browser signed in to another mailbox is refused the same way`);
+    const first = a.requestSignIn(owner, "198.18.9.1", { ownerEmail: owner.replace("@", "+Home@").toUpperCase() }).status;
+    ok(first === 200, `${label}: after many networks, a browser signed in to the mailbox still gets its link (${first})`);
+    const more = Array.from({ length: per + 3 }, (_, i) => a.requestSignIn(owner, `198.19.${i}.1`, { ownerEmail: owner }).status);
+    ok(1 + more.filter((c) => c === 200).length === per, `${label}: the owner's pass is bounded for the mailbox across networks (${[first, ...more].join(",")})`);
+  }
   // The first-ask allowance is spent once per wide network (an IPv4 /24, an
   // IPv6 /48): rotating /64s inside one /48 (or addresses inside one /24)
   // takes one first ask in all, so it cannot spend the allowance an owner's
@@ -531,6 +596,40 @@ ok(refundR.status === 200 && refundJ.status === "refunded" && refundJ.refundedUs
 }
 const out = await req("/credits/account/sign-out", { method: "POST", headers: { ...C, ...SAME } });
 ok(out.status === 200 && /Max-Age=0/.test(out.headers.get("set-cookie")) && (await req("/credits/account/session.json", { headers: C })).status === 401, "signing out clears the cookie and ends the session");
+// The balance page reads its own session cookie on a sign-in request: a
+// signed-in browser passes a mailbox ceiling strangers filled. And while the
+// connector sign-in is on, a sign-in sets the session cookie for /oauth too.
+{
+  let connector = false;
+  const tag = `own-http-${Math.random()}`;
+  const a3 = createCreditsAccount({ credits: cr, baseUrl: "https://agent402.tools", secret: accountSecretFrom("sk_test_fixture"), sendEmail: async () => true, store,
+    ipLimiter: createLimiter(`t-ip-${tag}`, { perMin: 1000, perHour: 1000 }), emailLimiter: createLimiter(`t-e-${tag}`, { perMin: 5, perHour: 5 }),
+    mailboxLimiter: createLimiter(`t-m-${tag}`, { perMin: 1, perHour: 1 }), coldLimiter: createLimiter(`t-c-${tag}`, { perMin: 1, perHour: 1 }), log: () => {} });
+  const app3 = express();
+  app3.use(express.json());
+  mountCreditsAccount(app3, { express, account: a3, credits: cr, baseUrl: "https://agent402.tools", salesOn: () => true, clientIp: (r) => String(r.headers["x-test-ip"] || r.ip), connectorOn: () => connector,
+    page: { account: pageOf("account"), verify: pageOf("verify"), notice: pageOf("notice"), noticeOff: pageOf("noticeOff") }, writeLimiter: createLimiter(`t-w-${tag}`, { perMin: 1000, perHour: 1000 }), packs: () => [], capUsd: () => 100 });
+  const s3 = await new Promise((r) => { const x = app3.listen(0, "127.0.0.1", () => r(x)); });
+  const B3 = `http://127.0.0.1:${s3.address().port}`;
+  const post3 = (path, body, headers = {}, form = false) => fetch(`${B3}${path}`, { method: "POST", redirect: "manual", headers: { "content-type": form ? "application/x-www-form-urlencoded" : "application/json", ...SAME, ...headers }, body: form ? new URLSearchParams(body).toString() : JSON.stringify(body) });
+  const signIn3 = async (email) => (await post3("/credits/account/verify", { t: a3.signInToken(email) }, {}, true)).headers.getSetCookie();
+  const mine = `own3-${Math.floor(Math.random() * 1e6)}@x.com`;
+  const plain = await signIn3(mine);
+  ok(plain.length === 1 && /; Path=\/credits\/account; /.test(plain[0]), `with the connector sign-in off, a sign-in sets the session cookie for the balance page alone (${plain.length})`);
+  connector = true;
+  const both = await signIn3(mine), other = await signIn3("other3@x.com");
+  ok(both.length === 2 && /; Path=\/credits\/account; /.test(both[0]) && new RegExp(`^${ACCOUNT_COOKIE}=[A-Za-z0-9_-]{43}; Path=/oauth; HttpOnly; SameSite=Strict; Max-Age=\\d+; Secure$`).test(both[1]) && both[0].split(";")[0] === both[1].split(";")[0],
+    `with it on, the same session cookie is also set for /oauth, HttpOnly, SameSite=Strict and Secure (${both.map((c) => c.replace(/=[A-Za-z0-9_-]{43}/, "=<sid>")).join(" | ")})`);
+  const ask = async (ip, cookie = null) => (await post3("/credits/account/sign-in", { email: mine }, { "x-test-ip": ip, ...(cookie ? { cookie } : {}) })).status;
+  const fill = [await ask("203.0.113.31"), await ask("203.0.114.31")];
+  ok(fill.join() === "200,200" && await ask("203.0.115.31") === 429, `setup: two stranger networks spend the mailbox's ceiling and its first-ask allowance, and a third is refused (${fill})`);
+  ok(await ask("203.0.116.31", other[0].split(";")[0]) === 429, "a browser signed in to another mailbox is refused too");
+  ok(await ask("203.0.117.31", both[0].split(";")[0]) === 200, "the browser signed in to that mailbox still gets its sign-in link");
+  const out3 = (await post3("/credits/account/sign-out", {}, { cookie: both[0].split(";")[0] })).headers.getSetCookie();
+  ok(out3.length === 2 && out3.every((c) => /Max-Age=0/.test(c)) && /Path=\/oauth;/.test(out3[1]), "signing out clears the cookie on both paths");
+  ok(await ask("203.0.118.31", both[0].split(";")[0]) === 429, "and the signed-out cookie passes nothing");
+  s3.close();
+}
 // The low-balance email's own link.
 const offLink = new URL(acct.noticeOffLink(L.keyId));
 ok((await req(`${offLink.pathname}?key=${L.keyId}&k=bad`)).status === 400, "a forged notice-off link is refused");

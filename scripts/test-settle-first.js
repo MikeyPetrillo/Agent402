@@ -232,6 +232,55 @@ if (ONLY.includes("1")) {
     `rotation, the budget mode: the same 500 wallets are served ${after.servedUnpaid} unpaid runs, exactly the runs that crossed the $${meter.settleFirstBudgetUsd()} budget at $${COST} each; after that ${after.settledFirst} payments were asked to settle first and none ran unpaid; no new wallet is refused its first call`);
   await ok(always.servedUnpaid === 0 && always.refusedOnFirstCall === 0, `rotation, GATEWAY_SETTLE_FIRST=always: no run is served unpaid (${always.servedUnpaid})`);
 
+  // ---- rotation by wallets that have each paid once ---------------------------
+  // A wallet with a paid sale on the books is served after the handler. Once
+  // the budget is crossed, one holding an unsettled run of its own cause has
+  // its next payment settled first: no wallet takes a second unpaid run.
+  {
+    await resetAll();
+    const W = 500, pw = (i) => "0x" + (0x5000 + i).toString(16).padStart(40, "0");
+    for (let i = 1; i <= W; i++) paid.add(pw(i));
+    let servedUnpaid = 0, secondUnpaidOverBudget = 0, refusedOnFirstCall = 0, overAt = null;
+    quiet(); console.log = () => {};
+    for (let i = 1; i <= W; i++) {
+      for (let k = 0; k < 50; k++) {
+        const r = reqOf(pw(i));
+        if (!(await consult(r))) { if (k === 0) refusedOnFirstCall++; break; }
+        const over = meter.settleFirstBudgetMode({ now: clock }).on;
+        if (over && overAt === null) overAt = i;
+        const a = await admit(r);
+        if (!a.due) { servedUnpaid++; if (over && k >= 1) secondUnpaidOverBudget++; }
+        a.release();
+        failed(r);
+      }
+    }
+    loud();
+    const crossing = Math.round(meter.settleFirstBudgetUsd() / COST);
+    await ok(overAt !== null && secondUnpaidOverBudget === 0 && refusedOnFirstCall === 0 && servedUnpaid === crossing + (W - overAt),
+      `rotation by ${W} wallets with paid history: past the $${meter.settleFirstBudgetUsd()} budget (crossed at wallet ${overAt}) no wallet is served a second unpaid run (${secondUnpaidOverBudget}); ${servedUnpaid} unpaid runs in all, the ${crossing} that crossed the budget and one for each wallet after; none is refused its first call`);
+    // Over the budget still: a paid wallet with no unsettled run is served after its handler.
+    const clean = "0x" + "c1".repeat(20); paid.add(clean);
+    const cleanPlan = await b.gatewaySettleFirstPlan(reqOf(clean), { now: clock });
+    await ok(meter.settleFirstBudgetMode({ now: clock }).on && cleanPlan.due === null && cleanPlan.neverSettled === false, "over the budget, a paid wallet holding no unsettled run is not due and reserves nothing");
+    // Under the budget: a paid wallet's one unsettled run changes nothing, and it is never refused for it.
+    await resetAll();
+    quiet();
+    const r1 = reqOf(clean); const in1 = await consult(r1); const p1 = await b.gatewaySettleFirstPlan(r1, { now: clock }); failed(r1);
+    const r2 = reqOf(clean); const in2 = await consult(r2); const p2 = await b.gatewaySettleFirstPlan(r2, { now: clock });
+    loud();
+    await ok(in1 && in2 && p1.due === null && p2.due === null && p2.neverSettled === false, "under the budget, a paid wallet holding one unsettled run is served after its handler as before, and is not refused");
+    // The mode turned on by hand: the same wallet's next payment settles first (reason and mode named), and a settled call clears it.
+    process.env.GATEWAY_SETTLE_FIRST = "always";
+    const p3 = await b.gatewaySettleFirstPlan(reqOf(clean), { now: clock });
+    settled(r2);
+    const p4 = await b.gatewaySettleFirstPlan(reqOf(clean), { now: clock });
+    delete process.env.GATEWAY_SETTLE_FIRST;
+    await ok(p3.due?.reason === "unsettled-runs" && p3.due.mode === "always" && p3.neverSettled === false && p4.due === null, `budget mode on: a paid wallet holding one unsettled run is due (${p3.due?.reason}, ${p3.due?.mode}); after a settled call it is not`);
+    for (let i = 1; i <= W; i++) paid.delete(pw(i));
+    paid.delete(clean);
+    await resetAll();
+  }
+
   // ---- one new wallet, calls in flight together -------------------------------
   // All admitted before any of them ends: the meter sees them only through
   // what is at risk in flight.
@@ -343,25 +392,28 @@ if (ONLY.includes("1")) {
   // ---- a wallet WITH history whose runs do not settle: only the buyer's cause counts ----
   const PAYER = "0x" + "ab".repeat(20), NONCE = "0x" + "11".repeat(32);
   paid.add(PAYER);
-  async function unsettledRuns(reason, N = 200) {
+  async function unsettledRuns(reason, N = 200, { fresh = false } = {}) {
     await b._gatewaySettleBreakerReset();
-    let served = 0, first = 0, refusedAt = null;
+    let served = 0, first = 0, refusedAt = null, firstReason = null;
     for (let i = 1; i <= N; i++) {
-      const r = reqOf(PAYER, { nonce: NONCE });
+      const r = reqOf(PAYER, fresh ? {} : { nonce: NONCE });
       if (!(await consult(r))) { if (refusedAt === null) refusedAt = i; continue; }
-      if (await b.gatewaySettleFirstDue(r)) first++; else served++;
+      const due = await b.gatewaySettleFirstDue(r);
+      if (due) { first++; firstReason ??= due.reason; } else served++;
       failed(r, reason);
     }
-    return { served, first, refusedAt };
+    return { served, first, refusedAt, firstReason };
   }
   quiet();
   process.env.GATEWAY_SETTLE_FIRST = "off";
   const oursOff = await unsettledRuns("timeout");
   delete process.env.GATEWAY_SETTLE_FIRST;
-  const oursOn = await unsettledRuns("timeout");
-  const facilitatorOn = await unsettledRuns("circle_http_503");
-  const facilitator5xxOn = await unsettledRuns("gateway_http_502");
-  const networkOn = await unsettledRuns("network_error");
+  const oursOn = await unsettledRuns("timeout", 200, { fresh: true });
+  const facilitatorOn = await unsettledRuns("circle_http_503", 200, { fresh: true });
+  const facilitator5xxOn = await unsettledRuns("gateway_http_502", 200, { fresh: true });
+  const networkOn = await unsettledRuns("network_error", 200, { fresh: true });
+  // The same four with ONE signed authorization presented again each time.
+  const oursSame = await unsettledRuns("timeout"), facilitatorSame = await unsettledRuns("circle_http_503"), facilitator5xxSame = await unsettledRuns("gateway_http_502"), networkSame = await unsettledRuns("network_error");
   const unknownOn = await unsettledRuns("settlement_failed");
   const buyerOn = await unsettledRuns("insufficient_funds");
   const expiredOn = await unsettledRuns("authorization_expired");
@@ -381,6 +433,32 @@ if (ONLY.includes("1")) {
   // still does, at the same threshold.
   await ok(facilitator5xxOn.served === 200 && facilitator5xxOn.first === 0 && facilitator5xxOn.refusedAt === null,
     `settle first, a facilitator's 5xx (gateway_http_502): all ${facilitator5xxOn.served} are served after the handler, ${facilitator5xxOn.first} settle first, and the key is never refused`);
+  // One signed authorization that keeps failing to settle for a cause that is
+  // not the buyer's is still never refused, and the wallet's other payments
+  // are untouched (above). After SETTLE_FIRST_UNSETTLED_MAX such runs that same
+  // authorization settles before the upstream call when shown again, so it
+  // cannot be presented without end for served, unpaid runs.
+  for (const [what, r] of [["our timeout", oursSame], ["a facilitator's HTTP error", facilitatorSame], ["a facilitator's 5xx", facilitator5xxSame], ["a network error", networkSame]]) {
+    await ok(r.served === b.SETTLE_FIRST_UNSETTLED_MAX && r.first === 200 - b.SETTLE_FIRST_UNSETTLED_MAX && r.firstReason === "authorization-reused" && r.refusedAt === null,
+      `one authorization presented 200 times, each failing to settle for ${what}: ${r.served} runs are served, the other ${r.first} settle first (${r.firstReason}), and nobody is refused`);
+  }
+  {
+    // The count is the authorization's alone: a new authorization from the
+    // same wallet is served after its handler, and a route that cannot settle
+    // first refuses nobody for it.
+    await b._gatewaySettleBreakerReset();
+    quiet();
+    for (let i = 0; i < 3; i++) { const r = reqOf(PAYER, { nonce: NONCE }); await consult(r); failed(r, "timeout"); }
+    loud();
+    const again = await b.gatewaySettleFirstPlan(reqOf(PAYER, { nonce: NONCE })), other = await b.gatewaySettleFirstPlan(reqOf(PAYER));
+    const { unsettledWalletRefusal } = await import("../src/tools/room-types-multi.js");
+    await ok(again.due?.reason === "authorization-reused" && again.due.mode === null && other.due === null && unsettledWalletRefusal(again) === null && (await consult(reqOf(PAYER, { nonce: NONCE }))) === true,
+      `the count is that authorization's alone (${again.due?.reason}); the wallet's next authorization is not due (${other.due}), and no route refuses the wallet for it`);
+    const server = serverSource();
+    const plan = server.slice(server.indexOf("async function settleFirstPlanFor("), server.indexOf("async function refuseUnsettledWallet("));
+    await ok(/if \(kind !== "exact" && !tempo\) \{\s*(?:\/\/[^\n]*\n\s*)*if \(due\.reason === "authorization-reused"\) return null;/.test(plan), "a payment that cannot settle first is never asked for another one because of failures that were not its buyer's");
+    await b._gatewaySettleBreakerReset();
+  }
   await ok(networkOn.served === 200 && networkOn.first === 0 && networkOn.refusedAt === null,
     `settle first, a network error reaching the facilitator: all ${networkOn.served} are served after the handler, ${networkOn.first} settle first, and the key is never refused`);
   await ok(unknownOn.first === 0 && unknownOn.served === b.UNKNOWN_MAX_FAILS && unknownOn.refusedAt === b.UNKNOWN_MAX_FAILS + 1,

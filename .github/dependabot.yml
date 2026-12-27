@@ -87,7 +87,7 @@ updates:
       # still comes in. The change that installs a new minor moves this line
       # with it (scripts/test-dependency-holds.js fails otherwise).
       - dependency-name: "mppx"
-        versions: [">=0.24.0"]
+        versions: [">=0.25.0"]
   # One entry per ecosystem and directory (Dependabot refuses two that overlap),
   # so the plugin scanner's own cadence is a group of its own in this entry: it
   # releases almost daily, and in the shared group every release reopened the
@@ -114,3 +114,36 @@ updates:
           - "*"
         exclude-patterns:
           - "hashgraph-online/ai-plugin-scanner-action"
+  # Base images. Every Dockerfile pins `node:<version>-<variant>@sha256:...`,
+  # and a tag's digest moves when its OS layers are rebuilt, so without this
+  # entry nothing proposed the newer layers. The Node version is held here: it
+  # is one value across .nvmrc, the engines floor and every image
+  # (scripts/test-dockerfile-node-patch.js), and it moves in one deliberate
+  # change, so this entry proposes digest refreshes of the pinned tag only.
+  # Weekly, with the same cooldown as the Actions entry, in one grouped PR.
+  - package-ecosystem: "docker"
+    directories:
+      - "/"
+      - "/mcp"
+      - "/services/backup-vault"
+      - "/services/lightning-wallet"
+      - "/tollbooth/deploy/docker"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "node"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+    groups:
+      # One PR for every base-image update.
+      docker-base-images:
+        patterns:
+          - "*"

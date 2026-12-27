@@ -13,6 +13,7 @@
 // exactly the image's NODE_OPTIONS and reads the ceiling the runtime reports,
 // with a control that the same probe reads the lower default without the flag.
 // Offline, no server.
+import { imageNodeOptions } from "./lib/dockerfile-env.js";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -32,7 +33,7 @@ const PASS_MB = 1000;
 const CEILING_MAX_MB = 12288;
 
 const dockerfile = readFileSync(join(root, "Dockerfile"), "utf8");
-const imageOptions = /^ENV NODE_OPTIONS="([^"]*)"/m.exec(dockerfile)?.[1];
+const imageOptions = imageNodeOptions(dockerfile);
 ok(typeof imageOptions === "string", `the image sets NODE_OPTIONS (${imageOptions})`);
 ok(/(^|\s)--max-semi-space-size=64(\s|$)/.test(imageOptions || ""), "the image keeps its 64 MB young-generation semi-space");
 

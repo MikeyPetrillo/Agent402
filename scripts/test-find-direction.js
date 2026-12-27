@@ -196,7 +196,7 @@ const PINNED = [
   ["freeze frames of my animation", "html-frames"],
   ["smart contract", "contract-abi"],
   ["audit a contract", "skill-contract-audit"],
-  ["scrape a website", "skill-structured-scrape"],
+  ["scrape a website", "extract"], // the page reader (src/phrase-aliases.js); the pack still rides along as the first pack
   ["decode a JWT", "jwt-decode"],
   ["convert anything to markdown", "html-to-markdown"],
   ["trip planning", "skill-trip-planner"], // the pack that cites it; scripts/test-find-ranking.js pins the same

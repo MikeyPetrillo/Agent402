@@ -5,7 +5,7 @@
 // down the CHAIN_PAGES entries added alongside them. No server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { moveStyleAttributes } from "../src/style-attributes.js";
-import { marketSellers, marketSellersAll, marketPage, marketPanelHtml, CHAIN_PAGES, RETIRED_CHAIN_PAGES, marketFilterBar, sellParagraphHtml, dispatchBadge, routerChainsProse, withPremium } from "../src/market-page.js";
+import { marketSellers, marketSellersAll, marketPage, marketPanelHtml, CHAIN_PAGES, RETIRED_CHAIN_PAGES, marketFilterBar, sellParagraphHtml, dispatchBadge, routerChainsProse, withPremium, chainBoardPath } from "../src/market-page.js";
 import { sitemapPages, sitemapXml, llmsTxt } from "../src/seo.js";
 import { serviceManifest } from "../src/discovery.js";
 import { readFileSync } from "node:fs";
@@ -232,7 +232,23 @@ for (const c of NEW_CHAINS) {
   // Another chain is not measured by the Base leaderboard: no Base tx under its name.
   const poly = marketPage("polygon", "https://agent402.tools", { snapshot: { sellers: [LOCAL, { ...A, networks: ["eip155:137"], payToByNetwork: { "eip155:137": payTo } }] }, rail: null, activity: null, leaderboardSnap, wallet: "0x1" });
   ok(!/999\s*tx/.test(poly.replace(/&middot;|·/g, " ")) && !/>999</.test(poly), "polygon: a Base-leaderboard figure never renders under Polygon");
-  ok(/measured on Base only/.test(poly) && /Sellers accepting Polygon/.test(poly), "polygon: the terminal caption says per-seller settlements are measured on Base only");
+  ok(/This table carries no per-seller settlement counts for Polygon\. Pick a seller to scan its Polygon wallet\./.test(poly) && !/measured on Base only/.test(poly) && /Sellers accepting Polygon/.test(poly), "polygon: the terminal caption says this table carries no per-seller counts, and claims nothing about other chains");
+  {
+    // A chain with a seller board of its own (Solana's, a ranked EVM chain's)
+    // links it: "measured on Base only" was untrue there.
+    const capOf = (html) => (html.match(/This table carries no per-seller settlement counts[^<]*(?:<a [^>]*>[^<]*<\/a>)?[^<]*/) || [""])[0];
+    const sol = marketPage("solana", "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, rail: null, activity: null });
+    const celo = marketPage("celo", "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, rail: null, activity: null });
+    ok(/for Solana; Solana sellers are ranked by settled USDC on the <a href="\/leaderboard#solana"/.test(capOf(sol)) && !/Base only/.test(sol), `solana: the caption links the Solana board (${capOf(sol)})`);
+    ok(/for Celo; Celo sellers are ranked by settled USDC on the <a href="\/leaderboard#celo"/.test(capOf(celo)) && !/Base only/.test(celo), `celo: the caption links the Celo board (${capOf(celo)})`);
+    ok(chainBoardPath("polygon") === "" && chainBoardPath("base") === "" && chainBoardPath("solana") === "/leaderboard#solana" && chainBoardPath("celo") === "/leaderboard#celo", "a chain no board ranks links none");
+    const was = { s: process.env.SOLANA_LEADERBOARD, c: process.env.CELO_BOARD };
+    process.env.SOLANA_LEADERBOARD = "off"; process.env.CELO_BOARD = "off";
+    try { ok(chainBoardPath("solana") === "" && chainBoardPath("celo") === "", "a board whose switch is off is not linked"); }
+    finally { for (const [k, v] of [["SOLANA_LEADERBOARD", was.s], ["CELO_BOARD", was.c]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+    const base = marketPage("base", "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, rail: null, activity: null });
+    ok(/Calls are settled calls on Base/.test(base) && !/carries no per-seller settlement counts/.test(base), "control: Base keeps its measured caption");
+  }
 }
 
 // Market filter bar — shared chain tabs + sort + search, wired client-side.

@@ -13,7 +13,7 @@
 //     unset (control: a malformed key is still named).
 //
 //   node mcp/test-bundle.js   (also run by mcp/test.js)
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -111,6 +111,24 @@ try {
     ok(held === none, "settings left as the host's placeholders read exactly as no settings");
     const bad = await info({ AGENT_KEY: "0xfeedfacecafe" });
     ok(bad !== none, "CONTROL: a set but malformed key still reads differently");
+    // The bundle as a host unpacks it starts: the package's files are under
+    // server/ and package.json is one folder up, so the server reads its
+    // version from there. (The dependencies are this checkout's, linked in.)
+    const unpacked = join(dir, "unpacked");
+    const built = await buildBundle({ out: join(dir, "start.mcpb"), skipInstall: true });
+    for (const e of unzip(readFileSync(built.out))) { mkdirSync(dirname(join(unpacked, e.name)), { recursive: true }); writeFileSync(join(unpacked, e.name), e.data); }
+    symlinkSync(join(HERE, "node_modules"), join(unpacked, "node_modules"), "junction");
+    const e = { PATH: process.env.PATH, AGENT402_URL: `http://127.0.0.1:${stub.address().port}`, AGENT402_KEY_STORE: "off", AGENT402_CONFIG_DIR: cfg, AGENT402_TELEMETRY: "off" };
+    const c = new Client({ name: "agent402-bundle-start-test", version: "0.0.0" });
+    let started = null;
+    try {
+      await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(unpacked, "server", "index.js")], env: e, stderr: "pipe" }));
+      started = { version: c.getServerVersion()?.version, tools: (await c.listTools()).tools.length };
+    } catch (err) { started = { error: String(err?.message || err) }; } finally { await c.close().catch(() => {}); }
+    ok(!started.error && String(started.version || "").startsWith(pkg.version) && started.tools > 0, `the unpacked bundle starts and lists its tools at this version (${JSON.stringify(started)})`);
+    const { spawnSync } = await import("node:child_process");
+    const help = spawnSync(process.execPath, [join(unpacked, "server", "index.js"), "setup", "--help"], { env: e, encoding: "utf8" });
+    ok(help.status === 0 && help.stdout.includes(`agent402-mcp@${pkg.version} setup`), "its commands name this version too");
   } finally { stub.close(); rmSync(cfg, { recursive: true, force: true }); }
 }
 

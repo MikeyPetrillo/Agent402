@@ -18,6 +18,7 @@
 // fire-and-forget on both; with the database on, recordChargedFailure and
 // recordUpstreamSpend (the two money-adjacent rows) flush at once and resolve
 // when the row has landed, and statsFlush() awaits everything queued.
+import { serviceName } from "./own-copy.js";
 import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
 import { openPrivateDatabase } from "./private-file.js";
@@ -307,6 +308,7 @@ function openSqlite(file) {
     dailyCalls: () => allDaily.all(),
     dailyUpstreamSpend: () => dailySpend.all(),
     dailyUpstreamCalls: (upstream) => dailyUpstream.all(upstream),
+    readDailyUpstream: async (upstream) => dailyUpstream.all(upstream),
     healthy() { getMeta.get("firstServed"); return true; },
   };
 }
@@ -705,6 +707,11 @@ function openPg(file) {
     dailyCalls: () => [...dailyCalls.values()].map((r) => ({ ...r })).sort(by2("day", "method")),
     dailyUpstreamSpend: () => [...spend.values()].map((r) => ({ ...r })).sort(by2("day", "source")),
     dailyUpstreamCalls: (upstream) => [...upstreamCalls.values()].filter((r) => r.upstream === upstream).map((r) => ({ day: r.day, caller: r.caller, n: r.n })).sort(by2("day", "caller")),
+    // From the table, not the mirror: the mirror holds the other containers' counts only as they were at boot.
+    readDailyUpstream: async (upstream) => {
+      await readyP();
+      return (await stateQuery(`SELECT day, caller, n FROM ${T("daily_upstream_calls")} WHERE upstream = $1`, [upstream])).rows.map((r) => ({ day: r.day, caller: r.caller, n: Number(r.n) }));
+    },
     // No synchronous probe exists on this backend: healthy once the first
     // load landed. A failed write is not a liveness failure: the queue keeps
     // the batch and the server keeps answering, so /health stays 200 and the
@@ -937,14 +944,21 @@ function paidWithLabel(method) {
   return method === "pow" ? "proof-of-work" : method === "heartbeat" ? "heartbeat" : method === "free" ? "free (no payment gate)" : method === "trial" ? "trial" : method === "credits" ? "credits" : method === "starter" ? "starter credit (promotional)" : "usdc";
 }
 
-export function getStats({ wallet, walletName, network, toolCount, baseUrl, prices }) {
+/** The public call ranking's head. `offered` is an object keyed by the slugs
+ *  the catalog lists now; with it, a slug the catalog does not list is left out. */
+function offeredTopTools(offered) {
+  if (!offered) return S.topTools();
+  return S.toolsFull().filter((r) => Object.hasOwn(offered, r.slug)).slice(0, TOP_TOOLS_SHOW);
+}
+
+export function getStats({ wallet, walletName, network, toolCount, baseUrl, prices, offered = null }) {
   const num = (k) => S.counter(k);
   const priceOf = (slug) => (prices && Number(prices[slug])) || 0;
   const estimatedRevenueUsd = +S.paidAll().reduce((s, r) => s + r.n * priceOf(r.slug), 0).toFixed(4);
   const firstServed = parseInt(S.meta("firstServed") ?? Date.now(), 10);
   const explorer = network === "base-sepolia" ? "https://sepolia.basescan.org" : "https://basescan.org";
   return {
-    service: "Agent402.Tools",
+    service: serviceName(),
     summary: "A live node in the machine-to-machine economy: autonomous agents pay per call in USDC (or with compute) and get the result - no human, no signup.",
     tools: toolCount,
     payment: { protocol: "x402", network, currency: "USDC" },
@@ -1039,10 +1053,14 @@ export function getStats({ wallet, walletName, network, toolCount, baseUrl, pric
     // is a "which tools to clone" signal - the same class of leak /api/sales
     // was reduced to stop giving away. The full per-tool breakdown (paid
     // count, revenue, price) stays operator-only via getOperatorBreakdown.
-    topTools: S.topTools(),
+    // With `offered` (the live catalog's slugs), the ranking holds only tools
+    // this server offers now: a tool whose switch is off, or a retired one,
+    // keeps its count in the store and takes no place here, so no reader of
+    // the ranking takes it for a tool it can call.
+    topTools: offeredTopTools(offered),
     // A ranking is not a catalog, and the cut has to be readable: `topTools`
     // is the head of a list this endpoint never returns in full.
-    topToolsScope: { rankedBy: "raw call volume, free and paid combined", limit: TOP_TOOLS_SHOW, toolsWithAnyCalls: toolsWithCalls() },
+    topToolsScope: { rankedBy: "raw call volume, free and paid combined", ...(offered ? { of: "tools this server offers now" } : {}), limit: TOP_TOOLS_SHOW, toolsWithAnyCalls: toolsWithCalls() },
     estimatedRevenueUsd, // sum of price × USDC-purchase count (counters; chain is source of truth)
     // Priced at TODAY's catalog price, not at what each call actually sold
     // for: tools have been repriced repeatedly (78 of them in one pass), a
@@ -1185,6 +1203,31 @@ const FREE_ROUTING_SET = new Set(FREE_ROUTING_SURFACES);
 export function recordFreeRoutingAnswer(surface) {
   if (!FREE_ROUTING_SET.has(surface)) return;
   recordUpstreamCall(FREE_ROUTING_KEY, surface);
+}
+// Tool searches as /sell/ads and GET /api/seller-ads state them
+// (src/ad-audience.js says which are counted): a count per UTC day and search
+// surface, in the same table under a name of its own. `counting` marks a day
+// this server was counting, so a day with no search reads as one with none,
+// and a day before the counter existed never does. No query, caller or
+// address is read here.
+const TOOL_SEARCH_KEY = "tool-search";
+const COUNTING = "counting";
+export const TOOL_SEARCH_SURFACES = Object.freeze(["api-find", "well-known-search", "search-page", "mcp-catalog-find", "mcp-catalog-search"]);
+/** Count one tool search. Best-effort; an unknown surface name is ignored. */
+export function recordToolSearch(surface) {
+  if (TOOL_SEARCH_SURFACES.includes(surface)) recordUpstreamCall(TOOL_SEARCH_KEY, surface);
+}
+/** Mark today as a day on which searches are counted. */
+export function markToolSearchCounting() { recordUpstreamCall(TOOL_SEARCH_KEY, COUNTING); }
+/** `{ [day]: { counting, searches } }`, every container's counts. Rejects when the store cannot be read. */
+export async function toolSearchDays() {
+  const days = {};
+  for (const r of await S.readDailyUpstream(TOOL_SEARCH_KEY)) {
+    const d = (days[r.day] ||= { counting: false, searches: 0 });
+    if (r.caller === COUNTING) d.counting = true;
+    else if (TOOL_SEARCH_SURFACES.includes(r.caller)) d.searches += Number(r.n) || 0;
+  }
+  return days;
 }
 /** Per surface: answers today (UTC), over the last 7 and 30 UTC days (today
  *  included) and all time, plus the last 30 days' rows. Counts only. */

@@ -1,6 +1,6 @@
 # Skill Packs
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 **80+ curated multi-tool workflows.** Each pack solves a real job that no single tool covers (auditing a domain, working up a time series, decoding an opaque blob, pulling the macro backdrop) and ships as a single MCP **prompt**. An agent calls `prompts/get { name: "<pack>", arguments: { … } }` and gets back a ready-to-run plan with the right Agent402 tools wired in (in the right order, with the right inputs).
 
@@ -221,3 +221,26 @@ A task-shaped query to `catalog.search` (the hosted connector's search tool; the
 
 All 80+ packs at [`/skills`](https://agent402.tools/skills) · JSON index at [`/api/skill-packs.json`](https://agent402.tools/api/skill-packs.json) ·
 on MCP the packs appear under `prompts/list` so any MCP-aware client picks them up automatically.
+
+## Install Agent402 as a skill file
+
+A skill file tells an agent host when Agent402 fits a task and how to call it.
+It is one file, kept in a folder named `agent402` inside the host's skills
+folder. The site serves its sheet at
+[`/SKILL.md`](https://agent402.tools/SKILL.md):
+
+```bash
+# Claude Code, every project (for one project: .claude/skills/agent402/ inside it)
+mkdir -p ~/.claude/skills/agent402 && curl -fsSL https://agent402.tools/SKILL.md -o ~/.claude/skills/agent402/SKILL.md
+# OpenClaw (shared skills folder; then: openclaw gateway restart)
+mkdir -p ~/.openclaw/skills/agent402 && curl -fsSL https://agent402.tools/SKILL.md -o ~/.openclaw/skills/agent402/SKILL.md
+```
+
+OpenClaw also has a skill of its own in the repository,
+[`skills/openclaw/agent402`](https://github.com/MikeyPetrillo/Agent402/blob/main/skills/openclaw/agent402/SKILL.md).
+From a checkout: `openclaw skills install ./skills/openclaw/agent402 --global`.
+
+In Claude Code the plugin brings a skill and the MCP server together. Its
+[README](https://github.com/MikeyPetrillo/Agent402/blob/main/plugins/agent402/README.md)
+gives the two install commands, and says what the plugin's connector runs free
+and how a paid call is paid.

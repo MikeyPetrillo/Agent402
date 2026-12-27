@@ -22,6 +22,8 @@
 //        "operational" — silence is not health.
 //     3. Percentages always carry their observation count, because 100% of
 //        three probes and 100% of three thousand are different claims.
+import { serviceName } from "./own-copy.js";
+import { isHostedService } from "./operator-identity.js";
 import { minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import {
@@ -35,10 +37,11 @@ import { mppLightningEnabled } from "./lightning-config.js";
 import { mppSessionsConfigured, mppSessionCurrencyLabels } from "./mpp-sessions.js";
 import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
 import { creditsApiPurchaseOn } from "./credits-sales.js";
-import { resolveTempoCurrency, tempoTokenLabel, TEMPO_PATH_USD_ADDRESS } from "./tempo-currencies.js";
+import { tempoCurrencyList, tempoTokenLabel } from "./tempo-currencies.js";
 
 import { REPO_URL } from "./repo-link.js";
 import { proseHtml } from "./prose-html.js";
+import { uptimePercentText } from "./uptime-percent.js";
 const REPO = REPO_URL;
 const HEARTBEAT_RUNS = `${REPO}/actions/workflows/heartbeat.yml`;
 const CANARY_RUNS = `${REPO}/actions/workflows/paid-canary.yml`;
@@ -87,15 +90,23 @@ const DAILY = 26 * 3600_000; // a day plus slack for a late scheduled run
 // scripts/paid-canary.js). Observations arrive once per canary run (up to
 // 3x/day via its cron), so DAILY is the right staleness bound, same as the
 // existing "settlement" component below.
-const railComponentOf = (r) => ({
+// A gated rail (offered, with no settled payment on the books yet) is not
+// described as proven: its row says a reading shows once the canary has one.
+// The daily paid check is the hosted service's. A self-hosted copy's rows and
+// notes say what a reading needs, not that one is taken.
+const HOSTED = isHostedService();
+const PROVEN = HOSTED ? ", proven daily by the paid canary." : ". Shown as measured once this server's operator records a paid check.";
+const railComponentOf = (r, gated = false) => ({
   key: `rail_${railKey(r)}`,
   label: r.name,
-  blurb: `Real ${r.asset} settlement on ${r.name}, proven daily by the paid canary.`,
+  blurb: gated
+    ? `${r.asset} settlement on ${r.name}. A paid canary reading shows here once one is recorded.`
+    : `Real ${r.asset} settlement on ${r.name}${PROVEN}`,
   asset: r.asset,
   staleAfterMs: DAILY,
 });
 export const RAIL_COMPONENTS = [
-  ...RAILS.map(railComponentOf),
+  ...RAILS.map((r) => railComponentOf(r)),
   // Tempo is NOT in RAILS (it settles over its own native MPP relay, never
   // @x402/express — see src/mpp-tempo.js), so it can't derive from the map
   // above. Added by hand, same shape/cadence as every other rail row, keyed
@@ -105,7 +116,7 @@ export const RAIL_COMPONENTS = [
   {
     key: "rail_mpp-tempo",
     label: "Tempo (native MPP)",
-    blurb: "Real USDC.e settlement over Tempo's own MPP relay, proven daily by the paid canary.",
+    blurb: `Real USDC.e settlement over Tempo's own MPP relay${PROVEN}`,
     asset: "USDC.e",
     staleAfterMs: DAILY,
   },
@@ -119,7 +130,7 @@ export const RAIL_COMPONENTS = [
 export const CASHCAT_RAIL_COMPONENT = Object.freeze({
   key: "rail_robinhood-cashcat",
   label: "Robinhood Chain (CASHCAT)",
-  blurb: "Real CASHCAT settlement on Robinhood Chain through Permit2, proven daily by the paid canary.",
+  blurb: `Real CASHCAT settlement on Robinhood Chain through Permit2${PROVEN}`,
   asset: "CASHCAT",
   staleAfterMs: DAILY,
 });
@@ -137,7 +148,7 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
   Object.freeze({
     key: "rail_mpp",
     label: "Base (MPP)",
-    blurb: "Real USDC settlement on Base over the MPP wire, proven daily by the paid canary.",
+    blurb: `Real USDC settlement on Base over the MPP wire${PROVEN}`,
     asset: "USDC",
     staleAfterMs: DAILY,
     on: () => mppShimEnabled() && challengeEnabledForChain(8453),
@@ -145,7 +156,7 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
   Object.freeze({
     key: "rail_mpp-celo",
     label: "Celo (MPP)",
-    blurb: "Real USDC settlement on Celo over the MPP wire, proven daily by the paid canary.",
+    blurb: `Real USDC settlement on Celo over the MPP wire${PROVEN}`,
     asset: "USDC",
     staleAfterMs: DAILY,
     on: () => mppShimEnabled() && challengeEnabledForChain(42220),
@@ -155,7 +166,7 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
     // canary's channel leg (scripts/canary-batch-leg.js), shown while offered.
     key: "rail_base-batch",
     label: "Base (payment channel)",
-    blurb: "Real USDC settlement on Base through an x402 payment channel, proven daily by the paid canary.",
+    blurb: `Real USDC settlement on Base through an x402 payment channel${PROVEN}`,
     asset: "USDC",
     staleAfterMs: DAILY,
     on: () => batchOfferedNetworks().includes("eip155:8453"),
@@ -163,7 +174,7 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
   Object.freeze({
     key: "rail_lightning",
     label: "Lightning (bitcoin)",
-    blurb: "Real bitcoin settlement over Lightning, proven daily by the paid canary.",
+    blurb: `Real bitcoin settlement over Lightning${PROVEN}`,
     asset: "BTC",
     staleAfterMs: DAILY,
     on: () => mppLightningEnabled(),
@@ -171,8 +182,8 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
   Object.freeze({
     key: "rail_mpp-session",
     label: "Tempo (MPP sessions)",
-    blurb: "Real settlement on Tempo from an MPP session channel, proven daily by the paid canary.",
-    // The currencies the session offer names (pathUSD by default), read at render.
+    blurb: `Real settlement on Tempo from an MPP session channel${PROVEN}`,
+    // The currencies the session offer names (USDC.e on the default list), read at render.
     get asset() { return mppSessionCurrencyLabels().join(", "); },
     staleAfterMs: DAILY,
     on: () => mppSessionsConfigured(),
@@ -183,12 +194,11 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
     // while that route sells.
     key: "rail_credits-topup",
     label: "Tempo (credits top-up)",
-    blurb: "Real stablecoin settlement of a credits top-up on Tempo over MPP, proven daily by the paid canary.",
+    blurb: `Real stablecoin settlement of a credits top-up on Tempo over MPP${PROVEN}`,
     // The tokens the route's challenges name, read at render: TEMPO_CURRENCY,
-    // or the Tempo method's default when it is unset (src/mpp-tempo.js envCurrencies).
+    // or its default when it is unset (src/tempo-currencies.js tempoCurrencyList).
     get asset() {
-      const listed = String(process.env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
-      return [...new Set((listed.length ? listed : [TEMPO_PATH_USD_ADDRESS]).map((c) => { const a = resolveTempoCurrency(c); return tempoTokenLabel(a) || a; }))].join(", ");
+      return [...new Set(tempoCurrencyList(process.env).map((a) => tempoTokenLabel(a) || a))].join(", ");
     },
     staleAfterMs: DAILY,
     on: () => creditsApiPurchaseOn(),
@@ -213,7 +223,7 @@ export const CANARY_LEGS_NOT_ROWS = Object.freeze({
 
 /** Every rail row /status can show, whatever its switch reads now. */
 export function allRailComponents() {
-  return [...RAIL_COMPONENTS, ...GATED_RAILS.map(railComponentOf), CASHCAT_RAIL_COMPONENT, ...SWITCHED_RAIL_COMPONENTS];
+  return [...RAIL_COMPONENTS, ...GATED_RAILS.map((r) => railComponentOf(r, true)), CASHCAT_RAIL_COMPONENT, ...SWITCHED_RAIL_COMPONENTS];
 }
 
 /** The rail rows shown now: every rail, plus CASHCAT while its accept is on,
@@ -266,7 +276,7 @@ export const COMPONENTS = [
   { key: "mcp", label: "MCP connector", blurb: "The hosted /mcp endpoint agents connect through.", staleAfterMs: QUARTER_HOURLY },
   { key: "paywall", label: "Paywall engaged", blurb: "Paid tools still answer 402 when unpaid, so nothing is given away by accident.", staleAfterMs: QUARTER_HOURLY },
   { key: "rails", label: "Payment rails", blurb: "The chains advertised in a live 402 challenge.", staleAfterMs: QUARTER_HOURLY },
-  { key: "settlement", label: "Settlement (paid canary)", blurb: "A daily purchase paying real stablecoins across every supported chain (USDC, USDG on Robinhood Chain, USDC.e on Tempo).", staleAfterMs: DAILY },
+  { key: "settlement", label: HOSTED ? "Settlement (paid canary)" : "Settlement (paid check)", blurb: !HOSTED ? "A paid purchase the operator runs and records." : "A daily purchase paying real stablecoins across every supported chain (USDC, USDG on Robinhood Chain, USDC.e on Tempo).", staleAfterMs: DAILY },
 ];
 
 const WINDOWS = [
@@ -383,7 +393,7 @@ export function statusSnapshot({ baseUrl = "", nowMs = Date.now(), historyDays =
   const firstObs = store.earliestObservation();
 
   return {
-    service: "Agent402.Tools",
+    service: serviceName(),
     generatedAt: new Date(nowMs).toISOString(),
     overall: overallState(components, railComponents),
     measurement: {
@@ -426,7 +436,8 @@ export function statusSnapshot({ baseUrl = "", nowMs = Date.now(), historyDays =
 const DOT = { operational: "ok", degraded: "warn", outage: "bad", unknown: "unk" };
 const WORD = { operational: "Operational", degraded: "Degraded", outage: "Outage", unknown: "Not measured" };
 
-const fmtPct = (v) => (v === null || v === undefined ? "n/a" : `${v >= 99.995 ? "100" : v.toFixed(v >= 99.9 ? 3 : 2)}%`);
+// 100% only when no probe failed (src/uptime-percent.js).
+const fmtPct = (v, down) => uptimePercentText(v, { down });
 const plural = (n) => (n === 1 ? "" : "s");
 
 const agoStr = (iso) => {
@@ -444,7 +455,7 @@ function bars(daily) {
       const title =
         d.observed === 0
           ? `${d.date}: no observation`
-          : `${d.date}: ${fmtPct(d.pct)} of ${d.observed} probe${plural(d.observed)}${d.down ? `, ${d.down} failed` : ""}`;
+          : `${d.date}: ${fmtPct(d.pct, d.down)} of ${d.observed} probe${plural(d.observed)}${d.down ? `, ${d.down} failed` : ""}`;
       return `<i class="b ${cls}" title="${esc(title)}"></i>`;
     })
     .join("");
@@ -495,7 +506,7 @@ function componentRow(c) {
   ${
     c.observed > 0
       ? `<div class="bars">${bars(c.daily)}</div>
-  <div class="comp-f"><span>${STRIP_DAYS} days ago</span><span class="up-n">${w.observed ? `${fmtPct(w.pct)} <em>of ${w.observed} probe${plural(w.observed)}</em>` : "<em>no probes yet</em>"}</span><span>today</span></div>`
+  <div class="comp-f"><span>${STRIP_DAYS} days ago</span><span class="up-n">${w.observed ? `${fmtPct(w.pct, w.down)} <em>of ${w.observed} probe${plural(w.observed)}</em>` : "<em>no probes yet</em>"}</span><span>today</span></div>`
       : `<p class="nomeasure">Not yet measured. No observations are recorded for this check, so no availability is claimed for it.</p>`
   }
 </div>`;
@@ -516,7 +527,7 @@ function railRow(c) {
   ${
     c.observed > 0
       ? `<td data-l="${STRIP_DAYS} days" class="rail-bars"><div class="bars">${bars(c.daily)}</div></td>
-  <td data-l="Settled" class="mono">${w.observed ? `${fmtPct(w.pct)} <span class="faint">of ${w.observed} probe${plural(w.observed)}</span>` : `<span class="faint">no probes yet</span>`}</td>`
+  <td data-l="Settled" class="mono">${w.observed ? `${fmtPct(w.pct, w.down)} <span class="faint">of ${w.observed} probe${plural(w.observed)}</span>` : `<span class="faint">no probes yet</span>`}</td>`
       : `<td data-l="${STRIP_DAYS} days" class="rail-bars"><span class="faint">Not yet measured</span></td>
   <td data-l="Settled" class="mono"><span class="faint">no availability claimed</span></td>`
   }
@@ -719,7 +730,7 @@ export function statusPage(baseUrl, stats, snap) {
     api && api.observed
       ? `<ul class="wins">${WINDOWS.map((w) => {
         const u = api.windows[w.key];
-        return `<li><b>${esc(w.label)}</b> · ${u.observed ? `${fmtPct(u.pct)} <span class="faint">of ${u.observed} probe${plural(u.observed)}</span>` : `<span class="faint">no probes yet</span>`}</li>`;
+        return `<li><b>${esc(w.label)}</b> · ${u.observed ? `${fmtPct(u.pct, u.down)} <span class="faint">of ${u.observed} probe${plural(u.observed)}</span>` : `<span class="faint">no probes yet</span>`}</li>`;
       }).join("")}</ul>`
       : "";
 
@@ -731,13 +742,13 @@ export function statusPage(baseUrl, stats, snap) {
 
 <section>
 <h1 class="ml-h1-display st-h1">Service status</h1>
-<p class="st-sub">Measured from outside this server. <a href="${esc(HEARTBEAT_RUNS)}" rel="noopener">Every heartbeat run is public</a>.</p>
+<p class="st-sub">${HOSTED ? `Measured from outside this server. <a href="${esc(HEARTBEAT_RUNS)}" rel="noopener">Every heartbeat run is public</a>.` : "Readings this server's operator records from outside it."}</p>
 
 <div class="hero">
   <span class="dot ${DOT[snap.overall]}"></span>
   <span class="hw">${esc(headline)}</span>
   <p class="hm">${measuringSince
-    ? `Probed every few minutes by two independent observers since ${esc(measuringSince)}, across ${snap.measurement.totalObservations.toLocaleString()} recorded observation${plural(snap.measurement.totalObservations)}.`
+    ? `${HOSTED ? "Probed every few minutes by two independent observers" : "Observed"} since ${esc(measuringSince)}, across ${snap.measurement.totalObservations.toLocaleString()} recorded observation${plural(snap.measurement.totalObservations)}.`
     : "No observations recorded yet, so no availability is claimed."}</p>
   ${heroExtra}
 </div>
@@ -752,7 +763,7 @@ ${windowList}
 ${snap.components.map(componentRow).join("\n")}
 
 <h2 id="rails">Payment rails</h2>
-<p class="lead">Real settlement in each rail's asset, proven daily by the paid canary. Each rail is graded on its own: one failing never counts as a service outage above.</p>
+<p class="lead">Real settlement in each rail's asset${PROVEN} Each rail is graded on its own: one failing never counts as a service outage above.</p>
 ${railTable(snap.railComponents)}
 </section>
 
@@ -764,16 +775,16 @@ ${liveSection(snap.live, stats)}
 
 <section>
 <h2 id="method">How this is measured</h2>
-<p class="lead">Two observers outside the service record every probe; this page only stores and renders what they saw.</p>
+<p class="lead">${HOSTED ? "Two observers outside the service record every probe; this" : "Probes the operator runs report here; this"} page only stores and renders what they saw.</p>
 <details class="method">
 <summary>Measurement rules</summary>
 <ul>
-<li><b>The observers sit outside the service.</b> An outside probe checks production every 5 minutes and a scheduled heartbeat checks it again; each records what it saw, and this page only stores and renders those observations.</li>
+<li><b>The observers sit outside the service.</b> ${HOSTED ? "An outside probe checks production every 5 minutes and a scheduled heartbeat checks it again; each" : "Each probe the operator runs"} records what it saw, and this page only stores and renders those observations.</li>
 <li><b>An outage appears as a gap.</b> When production is down the probe cannot report in either, so the record shows missing observations rather than a tidy row of failures. Gaps are never counted as uptime or as downtime: each percentage is taken over the probes that reported.</li>
 <li><b>Percentages carry their denominator.</b> 100% of three probes is a weaker claim than 100% of three thousand, and the page shows which one you are reading.</li>
 <li><b>Stale means unknown, not healthy.</b> A component whose most recent observation has aged out is reported as not measured. The paid call path has two observers; each one's reading and age is listed on its card, and one that has gone quiet is shown as not current.</li>
 <li><b>One observer cannot clear another's failure.</b> The two observers walk different proof-of-work challenges on the paid call path, so a failure either one records stands until that same observer sees the path work again.</li>
-<li><b>Payment is proven with real money.</b> A daily canary buys tools across every supported chain and settles genuine USDC. <a href="${esc(CANARY_RUNS)}" rel="noopener">Runs are public</a>.</li>
+${HOSTED ? `<li><b>Payment is proven with real money.</b> A daily canary buys tools across every supported chain and settles genuine USDC. <a href="${esc(CANARY_RUNS)}" rel="noopener">Runs are public</a>.</li>` : ""}
 <li><b>Incidents are derived, not authored.</b> The table above is computed from failed probes, so a bad day cannot be edited out.</li>
 </ul>
 </details>
@@ -789,7 +800,7 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({
     title: "Status - Agent402 x402 + MCP server uptime",
     description:
-      "Availability for Agent402.Tools, measured every few minutes by two independent observers outside production, with uptime history and incidents.",
+      HOSTED ? "Availability for Agent402.Tools, measured every few minutes by two independent observers outside production, with uptime history and incidents." : "Availability of this server from the readings its operator records, with uptime history and incidents.",
     canonical: `${baseUrl}/status`,
     baseUrl,
     activePath: "/status",

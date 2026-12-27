@@ -36,8 +36,9 @@
 // A changed fingerprint is what triggers a paid re-run + alert, exactly like
 // probeDomain / probeRecalls.
 import { stepProgress } from "../job-progress.js";
-import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
+import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse, sourceLine, quotedMaterial, nameWithholder, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { rewriteUnsupported } from "../report-rewrite.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { SOLANA_INTEL_TOOLS, MINTS } from "./solana-intel-kit.js";
 import { addCredit, RUGCHECK_ATTRIBUTION } from "../data-attribution.js";
@@ -45,7 +46,7 @@ import { markUntrusted } from "./provenance.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
-import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, markdownText, markdownTokenLabel, quotedTokenLabel, tokenLabel } from "../token-claims.js";
+import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, tokenClaimViolations, markdownText, markdownTokenLabel, quotedTokenLabel, tokenLabel } from "../token-claims.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
@@ -395,17 +396,28 @@ ${quotedMaterial("NAMED FACTS", riskBlock)}`;
     // a draft that judges it is written once more with the violation named,
     // and a second one that still does is withheld (502, not charged).
     const draft = async (claimNote) => {
-      const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + claimNote + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
+      const { sd, calls: synthCalls, cutShort, tookMs } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + claimNote + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
       spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
       // Links only to listed sources, no images or HTML (src/report-grounding.js).
       const prose = sanitizeReportProse(stripLeadingTitle(proseOf(sd, cutShort)), numbered);
       if (!prose) throw bad(`Token brief synthesis produced nothing.${notChargedHere()}`, 502);
-      return { prose };
+      return { prose, sd, tookMs, prompt: synthPrompt + claimNote };
     };
-    const { prose, rewrites } = await checkedTokenProse(draft, { names: [name, symbol], label: "token brief" });
+    const drafted = await checkedTokenProse(draft, { names: [name, symbol], label: "token brief" });
+    const { rewrites } = drafted;
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const withheldLabel = nameWithholder();
-    const grounding = checkReportGrounding(prose, promptOf(withheldLabel), { withheldNames: withheldLabel.names });
+    const groundingOf = (text) => { const withheldLabel = nameWithholder(); return checkReportGrounding(text, promptOf(withheldLabel), { withheldNames: withheldLabel.names }); };
+    // Figures the check cannot find get one rewrite inside the tier's
+    // ceilings (src/report-rewrite.js); a rewrite that judges the token is
+    // never used.
+    const checked = await rewriteUnsupported({
+      first: { prose: drafted.prose, grounding: groundingOf(drafted.prose) }, draftText: textOf(drafted.sd), sd: drafted.sd, tookMs: drafted.tookMs, prompt: drafted.prompt,
+      spentUsd: spent, capUsd: t.maxUpstreamUsd, maxTokens: t.synthMaxTokens, timeoutMs: SYNTH_TIMEOUT_MS, slug: tierSlug,
+      call: (messages, max_tokens) => reportChat({ model: reportSynthModel(), messages, max_tokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user),
+      finish: (text) => { const again = sanitizeReportProse(stripLeadingTitle(text), numbered); return tokenClaimViolations(again, { names: [name, symbol] }).length ? null : { prose: again, grounding: groundingOf(again) }; },
+    });
+    spent += checked.spentUsd;
+    const { prose, grounding } = checked;
 
     // The minter's name and symbol enter the delivered markdown as inert text
     // (src/token-claims.js markdownTokenLabel): no heading, link, code or

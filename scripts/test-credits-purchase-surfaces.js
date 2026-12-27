@@ -126,7 +126,7 @@ ok(S.creditsApiPurchaseOn() === false && selling(() => S.creditsApiPurchaseOn())
   ok(row.on() === false && !ST.switchedRailKeysOn().includes("rail_credits-topup") && !ST.railComponentsNow().some((c) => c.key === "rail_credits-topup"), "switched off, /status has no such row");
   const on = selling(() => ({ on: row.on(), keys: ST.switchedRailKeysOn(), now: ST.railComponentsNow().map((c) => c.key), asset: row.asset }));
   ok(on.on === true && on.keys.includes("rail_credits-topup") && on.now.includes("rail_credits-topup"), "selling, the row is shown");
-  ok(on.asset === "pathUSD", `with no token list set it names the Tempo method's default token (${on.asset})`);
+  ok(on.asset === "USDC.e, OUSD", `with no token list set it names the Tempo method's default tokens (${on.asset})`);
   const two = selling(() => row.asset, { TEMPO_CURRENCY: "usdc,pathusd,usdc" });
   ok(two === "USDC.e, pathUSD", `with a list set it names each token once, by its label, in order (${two})`);
   const canary = readFileSync(join(ROOT, "scripts/paid-canary.js"), "utf8");

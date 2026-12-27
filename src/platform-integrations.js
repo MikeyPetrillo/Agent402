@@ -38,9 +38,9 @@ export const PLATFORM_INTEGRATIONS = Object.freeze([
     slug: "grok-build",
     mark: "GROK_BUILD_MARK_NOTICE",
     name: "Grok Build (formerly Cursor)",
-    line: "The hosted MCP connector in Grok Build's mcp.json, or the agent402-mcp package to pay from your own wallet.",
+    line: "The hosted MCP connector in Grok Build's mcp.json, or the agent402-mcp package to pay with a credits key or from your own wallet.",
     surface: "/mcp · agent402-mcp",
-    llms: "add the hosted MCP connector to the mcp.json Grok Build (formerly Cursor) reads, or the agent402-mcp package with AGENT_KEY to pay wallet-only tools from your own wallet",
+    llms: "add the hosted MCP connector to the mcp.json Grok Build (formerly Cursor) reads, or the agent402-mcp package to pay with a credits key (AGENT402_CREDITS_KEY) or from your own wallet (AGENT_KEY)",
   }),
   // Coding agents that take a custom model base URL (src/coding-harness-pages.js):
   // each points at the agent402-model-provider proxy, which pays per call from

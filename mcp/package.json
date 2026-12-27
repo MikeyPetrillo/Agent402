@@ -1,6 +1,6 @@
 {
   "name": "agent402-mcp",
-  "version": "0.23.10",
+  "version": "0.24.0",
   "mcpName": "tools.agent402/agent402",
   "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
   "homepage": "https://agent402.tools",
@@ -9,13 +9,14 @@
     "url": "git+https://github.com/MikeyPetrillo/Agent402.git",
     "directory": "mcp"
   },
-  "description": "Agentic Finance MCP server: your AI acts on live pages, market data, barcodes, images and voice, paid per call by card or over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails: skill packs too, USDC or USDG on 11 chains, or free via proof-of-work. Catalog: live pages, market data, barcodes, images and voice, PDFs, US macro series, weather, chain reads, live crypto data, deterministic stats & forecasting, compression, payments. Open source, self-hostable.",
+  "description": "Agentic Finance MCP server: your AI acts on live pages, market data, barcodes, images and voice, paid per call by card or over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls.",
   "type": "module",
   "bin": {
     "agent402-mcp": "index.js"
   },
   "scripts": {
-    "bundle": "node build-bundle.js"
+    "bundle": "node build-bundle.js",
+    "test": "node -e \"const t=['test.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\""
   },
   "files": [
     "index.js",
@@ -34,6 +35,7 @@
     "local-files.js",
     "setup.js",
     "wallet-new.js",
+    "login.js",
     "init.js",
     "stdio-call.js",
     "README.md",
@@ -57,7 +59,9 @@
     "solana-rpc.js",
     "mpp-session-pay.js",
     "held-payments.js",
-    "fund-link.js"
+    "fund-link.js",
+    "settings.js",
+    "wallet-balance.js"
   ],
   "engines": {
     "node": ">=22"
@@ -97,7 +101,7 @@
     "@x402/evm": "2.34.0",
     "@x402/fetch": "2.34.0",
     "@x402/svm": "2.34.0",
-    "mppx": "0.23.5",
+    "mppx": "0.24.2",
     "viem": "2.58.10"
   },
   "overrides": {

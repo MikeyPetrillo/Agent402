@@ -8,7 +8,9 @@
 //     PAYMENT_NETWORKS or not.
 //  2. On, and PayAI lists it: the accept is in the token at the exact price,
 //     PayAI alone verifies and settles it, the sale is booked at that price,
-//     and it carries no upto or channel accept.
+//     it carries no upto or channel accept, and every route that carries the
+//     multi-chain offer carries it (a regular accept, never left off for a
+//     listing's room).
 //  3. On, and only another facilitator lists it, or PayAI does not answer, or
 //     the token setting names none we know: not offered, the paywall intact.
 //   node scripts/test-bnb-rail.js
@@ -177,7 +179,8 @@ async function boot({ rail = "on", networks = "base,polygon", payai = true, paya
         const p = r.headers.get("payment-required"); let bytes = 20;
         r.headers.forEach((v, k) => { bytes += k.length + v.length + 4; });
         await r.text();
-        if (p) rows.push({ slug: e.slug, bytes, tokens: JSON.parse(Buffer.from(p, "base64").toString()).accepts.filter((a) => a.network === BNB).map((a) => a.asset) });
+        const all = p ? JSON.parse(Buffer.from(p, "base64").toString()).accepts : [];
+        if (p) rows.push({ slug: e.slug, bytes, multi: new Set(all.filter((a) => a.network !== BNB).map((a) => a.network)).size > 1, tokens: all.filter((a) => a.network === BNB).map((a) => a.asset) });
       }
     }));
     return rows;
@@ -203,7 +206,7 @@ for (const [label, opts] of [["off", { rail: "" }], ["off, listed in PAYMENT_NET
     const base = b.accepts.find((x) => x.network === BASE_NET && x.scheme === "exact");
     check(mine.length === 1 && a.scheme === "exact" && a.asset === USD1.asset && a.extra?.name === USD1.name && a.extra?.version === USD1.version && a.payTo === TREASURY, `on: one exact accept in ${USD1.symbol}, its own signing domain, to the treasury, and no upto or channel accept (${mine.map((x) => x.scheme)})`);
     check(!!a && BigInt(a.amount) === BigInt(base.amount) * 10n ** 12n, `on: the amount is Base's price at 18 decimals (${a?.amount} vs ${base?.amount})`);
-    check(!!a && JSON.stringify({ ...a, amount: "9".repeat(21) }).length + 1 <= bnb.bnbAcceptJsonBytes(USD1), "on: the accept fits the bytes a route's budget is charged for it");
+    check(!!a && JSON.stringify({ ...a, amount: "9".repeat(21) }).length + 1 <= bnb.bnbAcceptJsonBytes(USD1), "on: the accept is no larger than the bytes counted for it (bnbAcceptJsonBytes)");
     const paid = a ? await b.pay(a) : {};
     check(paid.status === 200 && b.st.payai.settles === 1 && b.st.payai.verifies === 1 && b.st.payai.last.amount === a.amount && b.st.cdp.settles + b.st.cdp.verifies === 0, `on: PayAI verifies and settles exactly that amount; the facilitator tried first on Base, which also lists it, is never asked (${paid.status})`);
     await new Promise((r) => setTimeout(r, 1000)); // the sale is written after the answer
@@ -217,13 +220,20 @@ for (const [label, opts] of [["off", { rail: "" }], ["off, listed in PAYMENT_NET
   } finally { if (failed > before) console.log(b.srv.log().slice(-2500)); b.stop(); }
 }
 {
-  // The accept is on the routes it fits beside, and no 402 is wider for it.
+  // A regular accept: on every route whose 402 carries the multi-chain offer
+  // (never left off for a listing's room), and the widest 402 is wider by
+  // that one accept and no more.
   const widest = async (opts) => { const b = await boot(opts); try { return { rows: await b.sweep(), old: await b.offerTo("agent402-client/0.13.1") }; } finally { b.stop(); } };
   const off = await widest({ rail: "" }), on = await widest({});
   const max = (r) => maxOf(r.rows.map((x) => x.bytes));
   const has = (r, ...assets) => r.rows.filter((x) => x.tokens.join() === assets.join()).length;
-  check(has(off) === off.rows.length && has(on, USD1.asset) > 0 && has(on) > 0 && has(on, USD1.asset) + has(on) === on.rows.length, `on ${has(on, USD1.asset)} of ${on.rows.length} routes, the ones it fits beside`);
-  check(max(on) <= max(off), `the widest 402 grows by nothing (${max(off)} header bytes off, ${max(on)} on)`);
+  const multi = on.rows.filter((x) => x.multi), without = multi.filter((x) => x.tokens.join() !== USD1.asset).map((x) => x.slug);
+  check(has(off) === off.rows.length && multi.length > 400 && without.length === 0, `on every route that carries the multi-chain offer, ${multi.length} of ${on.rows.length}${without.length ? ` (missing on ${without.slice(0, 5).join(", ")})` : ""}`);
+  const single = on.rows.filter((x) => !x.multi && x.tokens.length).map((x) => x.slug);
+  check(single.length === 0, `and on no route that offers one network only${single.length ? ` (${single.slice(0, 5).join(", ")})` : ""}`);
+  // One accept in base64: four header bytes for every three of its JSON.
+  const acceptHeaderBytes = Math.ceil(bnb.bnbAcceptJsonBytes(USD1) * 4 / 3) + 3;
+  check(max(on) > max(off) && max(on) - max(off) <= acceptHeaderBytes, `the widest 402 is wider by that one accept, at most ${acceptHeaderBytes} header bytes (${max(off)} off, ${max(on)} on)`);
   check(!on.old.some((a) => a.network === BNB) && on.old.some((a) => a.network === BASE_NET), "an older buyer package is offered the other chains only");
 }
 for (const [label, opts, why] of [

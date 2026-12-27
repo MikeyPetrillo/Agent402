@@ -91,13 +91,17 @@ ok(hi === si, "hosted and stdio initialize instructions are byte-identical");
   const { HOSTED_CONNECTOR_WIRES } = await import("../mcp/output-schemas.js");
   const hostedLine = (t) => t.split("\n").find((l) => l.startsWith("Hosted connector")) || "";
   for (const x402 of [false, true]) for (const mpp of [false, true]) {
+    for (const o of [{ cardConnector: true }, { creditsKey: false }]) {
+      const h = hostedLine(hostedInstructions("https://example.test", { x402, mpp, ...o }));
+      ok(h === hostedLine(stdioInstructions("https://example.test", { x402, mpp, ...o })) && (o.cardConnector ? /other tools paid from prepaid credits, with no wallet, at https:\/\/example\.test\/mcp\/credits, or/.test(h) : !/credits/.test(h)), `both copies' hosted line names the credits connector first where it is offered, and no credits key where the server takes none (${h.slice(0, 130)})`);
+    }
     ok(hostedLine(hostedInstructions("https://example.test", { x402, mpp })) === hostedLine(stdioInstructions("https://example.test", { x402, mpp })),
       `the stdio package's hosted line matches the hosted connector's with x402 ${x402 ? "on" : "off"} and MPP ${mpp ? "on" : "off"}`);
   }
   ok(HOSTED_CONNECTOR_WIRES.x402 === true && HOSTED_CONNECTOR_WIRES.mpp === true, "the package names both wires for the hosted service");
   const published = hostedLine(stdioInstructions("https://example.test", HOSTED_CONNECTOR_WIRES));
   ok(published.includes("other tools paid in the call over x402 or MPP from a wallet)") && !/wallet on the npm package/.test(published), `the published hosted line names both wires (${published.slice(0, 100)})`);
-  ok(/const instructionsFor = \(stock\) => mcpInitializeInstructions\(BASE, \{ \.\.\.hostedConnectorWiresFor\(BASE\), demand: false, stock \}\);/.test(read("mcp/index.js")), "the stdio server renders its instructions with the wires of the server it points at, and without demand.request (it does not list it)");
+  ok(/const instructionsFor = \(stock, card = false, \{ creditsKey = true, cardConnector = false \} = \{\}\) => mcpInitializeInstructions\(BASE, \{ \.\.\.hostedConnectorWiresFor\(BASE\), demand: true, stock, card, credits: CREDITS_ONLY, freePow: PREFER_POW, creditsKey, cardConnector \}\);/.test(read("mcp/index.js")) && /name: META_MCP_NAMES\.request_tool,/.test(read("mcp/index.js")), "the stdio server renders its instructions with the wires of the server it points at, and names demand.request, which it lists");
   // market.quote is named only while it is listed: the text is rebuilt from
   // the first-class list after every catalog read (mcp/test.js reads both states).
   ok((read("mcp/index.js").match(/curated = requested\.map\(\(slug\) => catalog\.get\(slug\)\)\.filter\(Boolean\);\n\s*syncInstructions\(\);/g) || []).length === 2, "the stdio server rebuilds its instructions after each catalog read");
@@ -108,7 +112,7 @@ ok(hi === si, "hosted and stdio initialize instructions are byte-identical");
     "the hosted service's URL gets both wires");
   for (const self of ["https://my-agent402.example", "http://127.0.0.1:3000", "https://agent402.tools.evil.example", ""]) {
     const line = hostedLine(stdioInstructions(self || "https://x.example", hostedConnectorWiresFor(self)));
-    ok(!/x402|MPP/.test(line) && /others need a wallet on the npm package/.test(line), `a self-host URL's hosted line names no wire (${self || "empty"}: ${line.slice(0, 90)})`);
+    ok(!/x402|MPP/.test(line) && /other tools run on the npm package, most paid by a credits key and all by a wallet/.test(line), `a self-host URL's hosted line names no wire (${self || "empty"}: ${line.slice(0, 90)})`);
   }
 }
 ok(/positioning: `\$\{leadSentence\(\{ mpp: mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\) \}\)\} \$\{SUPPORT_LINE\} It is the applied layer of Agentic Finance/.test(read("src/mcp-http.js")), "hosted describe_server carries a positioning field that leads with the lead sentence and names Agentic Finance");
@@ -124,7 +128,7 @@ ok((read("mcp/index.js").match(/positioning: `[^`]*Agentic Finance[^`]*MPP/g) ||
   ok(!/<h1[^>]*>[^<]*Agentic Finance/.test(home), "homepage hero H1 is not the category name");
   ok(/title: "Agent402\.tools",/.test(read("src/pages.js")), "openapi.json title is the plain product name Agent402.tools");
   // The front door's lead (src/front-door-copy.js, its card sentence on its switch) opens it, then the first call and the lead sentence.
-  ok(/`\$\{frontDoorLead\(\{ mpp: Boolean\(mppShort\) \}\)\}\$\{cardPaySentence\(baseUrl\) \? ` \$\{cardPaySentence\(baseUrl\)\}` : ""\} \$\{frontDoorOneLine\(catalog\)\} \$\{leadSentence\(\{ mpp: Boolean\(mppShort\), receipts: receiptsServed\(\) \}\)\} \$\{SUPPORT_LINE\} /.test(read("src/pages.js")), "openapi.json description opens with the front door's lead, then the first call, the lead sentence (wires and receipts from their switches) and the supporting line");
+  ok(/`\$\{frontDoorLead\(\{ mpp: Boolean\(mppShort\) \}\)\}\$\{cardPaySentence\(baseUrl\) \? ` \$\{cardPaySentence\(baseUrl\)\}` : ""\} \$\{frontDoorOneLine\(originCatalog\)\} \$\{leadSentence\(\{ mpp: Boolean\(mppShort\), receipts: receiptsServed\(\) \}\)\} \$\{SUPPORT_LINE\} /.test(read("src/pages.js")), "openapi.json description opens with the front door's lead, then the first call, the lead sentence (wires and receipts from their switches) and the supporting line");
   {
     const line = read("src/pages.js").split("\n").find((l) => l.includes("${SUPPORT_LINE} The open-source")) || "";
     const n = (line.match(/500\+/g) || []).length;
@@ -140,7 +144,7 @@ ok((read("mcp/index.js").match(/positioning: `[^`]*Agentic Finance[^`]*MPP/g) ||
 // --- machine surfaces ---------------------------------------------------------------
 const llms = llmsTxt("https://example.test", {});
 ok(all3(llms.slice(0, 4000)), "llms.txt lead names Agentic Finance + MPP + x402");
-ok(/description: `Agent402\.Tools - pay-per-call tools[^`]*MPP[^`]*Agentic Finance/.test(serverSource()), "/api/pricing description leads with Agent402 and names MPP + Agentic Finance");
+ok(/description: `\$\{serviceName\(\)\} - pay-per-call tools[^`]*MPP[^`]*Agentic Finance/.test(serverSource()), "/api/pricing description leads with Agent402 and names MPP + Agentic Finance");
 ok(all3(read("src/discovery.js")), "/.well-known/x402 manifest source names Agentic Finance + MPP + x402");
 ok(hasAifi(read("src/agentic-finance.js")) && hasAifi(read("src/glossary.js")), "category + glossary pages exist");
 

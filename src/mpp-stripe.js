@@ -86,7 +86,7 @@ function stripeMethod() {
   return cachedMethod;
 }
 /** The client a capture goes through. Each capture gets a method of its own:
- *  mppx (0.23.5) keeps a record of every charge in the method, and refuses a
+ *  mppx (0.24.2) keeps a record of every charge in the method, and refuses a
  *  credential it has seen before anything is sent. What was sent, and whether
  *  it charged, is read from Stripe's own record and this gate's replay guard
  *  only, so "refused before any charge was attempted" below stays true. */
@@ -219,7 +219,7 @@ export function checkStripeCredentialBinding(authorizationHeader, { secretKey, r
   // challenge that would expire during the run is refused before it.
   const short = challengeLifeShortfall({ expiresAtMs: exp, runSeconds: item.runSeconds, defaultRunSeconds: STRIPE_DEFAULT_RUN_SECONDS, nowMs: now });
   if (short) return bad(challengeLifeReason(short));
-  return { ok: true, challenge: ch, amountCents: amount, expectedCents: expected, longRunning: item.longRunning === true, expiresAtMs: exp };
+  return { ok: true, challenge: ch, amountCents: amount, expectedCents: expected, longRunning: item.longRunning === true, sharedClaim: item.sharedClaim === true, expiresAtMs: exp };
 }
 
 /** Non-mutating pre-check, run BEFORE the handler: is this a well-formed,
@@ -534,9 +534,10 @@ export function createStripeGate({ validate = validateStripeCredential, settle =
         // The shared claim is required whenever another container may be
         // serving (src/replay-topology.js: more than one replica, a deploy's
         // overlap window, a drain) and always on a long-running or composite
-        // route: with the shared store configured but unreachable it is
+        // route or one whose run costs something real upstream (the item's
+        // sharedClaim): with the shared store configured but unreachable it is
         // refused before the handler runs, and nothing is captured.
-        const requireShared = sharedClaimRequired({ longRunning: binding.longRunning, draining: drainSignal().aborted });
+        const requireShared = sharedClaimRequired({ longRunning: binding.longRunning, costly: binding.sharedClaim === true, draining: drainSignal().aborted });
         const verdict = await replayGuard.begin(replayKey, undefined, { requireShared });
         if (verdict === "unavailable") return unavailable();
         if (verdict !== "ok") return sendMppProblem(res, mppProblem("invalid-challenge", `Challenge is invalid: this credential was already used or is in flight (${verdict}). Request the resource again for a fresh challenge.`));

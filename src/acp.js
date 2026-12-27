@@ -1,3 +1,5 @@
+import { serviceName } from "./own-copy.js";
+import { operatorIdentity } from "./operator-identity.js";
 // Stripe Agentic Commerce Protocol (ACP) — discovery surfaces
 //
 // ACP is an open standard (Stripe + OpenAI + Meta) that lets AI agents discover
@@ -39,7 +41,7 @@ export function acpFeed({ baseUrl, catalog, powSlugs }) {
   return {
     spec: "acp/1",
     merchant: {
-      name: "Agent402.Tools",
+      name: serviceName(),
       url: baseUrl,
       description: `Open-source, self-hostable x402 + MCP server: ${tools.length} pay-per-call tools for AI agents - browser, search, PDFs, OCR, finance, crypto, and more. Pay per call in USDC via x402, or free via proof-of-work.`,
     },
@@ -58,9 +60,11 @@ export function acpManifest({ baseUrl, network, networks, wallet, toolCount, pow
   return {
     spec: "acp/1",
     merchant: {
-      name: "Agent402.Tools",
+      name: serviceName(),
       url: baseUrl,
-      support_email: "help@agent402.tools",
+      // The hosted service's address on the hosted service; a server run by
+      // someone else names its operator's, or none.
+      ...(operatorIdentity(baseUrl).contactEmail ? { support_email: operatorIdentity(baseUrl).contactEmail } : {}),
       logo_url: `${baseUrl}/icon-192.png`,
     },
     service: {

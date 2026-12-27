@@ -9,7 +9,11 @@
 // lines keep their indentation, so every handler keeps its source text;
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
+import { slowDownText } from "../wait-words.js";
+import { isHostedService } from "../operator-identity.js";
+import { operatorNoticePage } from "../operator-pages.js";
 import express from "express";
+import { registerConvertedPage } from "../page-markdown.js";
 import { accessibilityPage } from "../accessibility-page.js";
 import { AGENTCORE_SLUG, agentcorePage } from "../agentcore-page.js";
 import { agenticFinancePage } from "../agentic-finance.js";
@@ -56,6 +60,7 @@ import { buyerScorecardAsync, firstRecordedTs, proofFeed, salesLedgerReady } fro
 import { midSentence, sampleJson, sampleMeta } from "../sample-reports.js";
 import { SCORECARD_MIN_GROUP, SCORECARD_MONTHS, SCORECARD_SAMPLES, createScorecard, sampleOk as scorecardSampleOk, scorecardBody, scorecardNetworkKey, scorecardPage, scorecardPublishesTx } from "../scorecard.js";
 import { securityPage } from "../security-page.js";
+import { listedPage, LISTED_PATH } from "../listed-page.js";
 import { mountShortlinks } from "../shortlinks.js";
 import { siteOrgRef } from "../site-org.js";
 import { speechPage } from "../speech-page.js";
@@ -76,13 +81,18 @@ import { x402TestPage } from "../x402-test-page.js";
 export function registerSitePages(app, ctx) {
 const { BASE_URL, CATALOG, FREE_MODE, NETWORK, TOOL_PRICES, UNPAID_QUOTE_BUDGET, WALLET_ADDRESS, WALLET_ENS, clientIp, htmlCache, memoSurface, notFoundPage, operatorView, sessionReadLimiter, standingFigures } = ctx;
 // @inline-begin
-app.get("/privacy", (_req, res) => htmlCache(res, 300, 900).send(privacyPage(BASE_URL)));
-app.get("/dpa", (_req, res) => htmlCache(res, 300, 900).send(dpaPage(BASE_URL)));
+// Whether this is the hosted service (src/operator-identity.js). Any other
+// server keeps the legal, company, security and trust routes alive with a
+// short notice that names its own operator (src/operator-pages.js), instead
+// of showing the hosted company's documents as if they were its own.
+const HOSTED = isHostedService(BASE_URL);
+app.get("/privacy", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? privacyPage(BASE_URL) : operatorNoticePage(BASE_URL, "privacy")));
+app.get("/dpa", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? dpaPage(BASE_URL) : operatorNoticePage(BASE_URL, "dpa")));
 // The consent module asks this when the browser's time zone is not European
 // (src/consent-region.js): one bit from the CDN's country header, never cached.
 app.get("/api/consent-region", consentRegionRoute);
-app.get("/terms", (_req, res) => htmlCache(res, 300, 900).send(termsPage(BASE_URL)));
-app.get("/accessibility", (_req, res) => htmlCache(res, 300, 900).send(accessibilityPage(BASE_URL)));
+app.get("/terms", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? termsPage(BASE_URL) : operatorNoticePage(BASE_URL, "terms")));
+app.get("/accessibility", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? accessibilityPage(BASE_URL) : operatorNoticePage(BASE_URL, "accessibility")));
 app.get("/transparency", async (_req, res) => htmlCache(res, 300, 900).send(transparencyPage(BASE_URL, await repoTraffic().catch(() => null))));
 // /contact folded into /company (2026-09-09): one page for who we are and how to reach us.
 app.get("/contact", (_req, res) => res.redirect(301, "/company#contact"));
@@ -95,7 +105,7 @@ app.get("/what-is-x402", (_req, res) => htmlCache(res, 300, 900).send(whatIsX402
 })));
 app.get("/what-is-mpp", (_req, res) => htmlCache(res, 300, 900).send(whatIsMppPage(BASE_URL, CATALOG)));
 // The buyer path per rail (x402, MPP, credits, proof-of-work); prices from the live catalog.
-app.get("/how-to-pay", (_req, res) => htmlCache(res, 300, 900).send(howToPayPage(BASE_URL, CATALOG, { networks: publicNetworks(), capDropped: capDroppedSentence() })));
+registerConvertedPage(app, { path: "/how-to-pay", baseUrl: BASE_URL, htmlCache, render: () => howToPayPage(BASE_URL, CATALOG, { networks: publicNetworks(), capDropped: capDroppedSentence() }) });
 // Paying in bitcoin over Lightning: while every Lightning wire is off the page
 // is null and the request goes on to the unknown-path answer (src/lightning-page.js).
 app.get(LIGHTNING_PAGE_PATH, (_req, res, next) => { const html = lightningPage(BASE_URL, CATALOG); return html ? htmlCache(res, 300, 900).send(html) : next(); });
@@ -128,16 +138,20 @@ app.get("/why", (_req, res) => res.redirect(301, "/docs#why"));
 app.get("/x402-test", (_req, res) => htmlCache(res, 300, 900).send(x402TestPage(BASE_URL)));
 // Dev shortlinks (agent402.sh/<word> redirects here path-preserved) + the install script.
 mountShortlinks(app, BASE_URL);
-app.get("/security", (_req, res) => htmlCache(res, 300, 900).send(securityPage(BASE_URL)));
+app.get("/security", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? securityPage(BASE_URL) : operatorNoticePage(BASE_URL, "security")));
+// Where the service is listed: outside directories, registries and marketplaces (src/listed-page.js).
+app.get(LISTED_PATH, (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? listedPage(BASE_URL) : operatorNoticePage(BASE_URL, "listed")));
 // /refunds prints the terms' refund clauses from the refund terms document;
 // /support lists where each kind of question is answered (src/help-pages.js).
-app.get(REFUNDS_PATH, (_req, res) => htmlCache(res, 300, 900).send(refundsPage(BASE_URL, refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE }))));
+app.get(REFUNDS_PATH, (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? refundsPage(BASE_URL, refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE })) : operatorNoticePage(BASE_URL, "refunds")));
 app.get(SUPPORT_PATH, (_req, res) => htmlCache(res, 300, 900).send(supportPage(BASE_URL)));
-app.get("/trust", (_req, res) => htmlCache(res, 300, 900).send(trustPage(BASE_URL)));
-app.get("/company", (_req, res) => htmlCache(res, 300, 900).send(companyPage(BASE_URL)));
+app.get("/trust", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? trustPage(BASE_URL) : operatorNoticePage(BASE_URL, "trust")));
+app.get("/company", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? companyPage(BASE_URL) : operatorNoticePage(BASE_URL, "company")));
 // /company is the entity page, so /about answers there rather than as a second, thinner page.
 app.get("/about", (req, res) => { const q = req.originalUrl.indexOf("?"); res.redirect(301, `/company${q >= 0 ? req.originalUrl.slice(q) : ""}`); });
-app.get("/press", (_req, res) => htmlCache(res, 300, 900).send(pressPage(BASE_URL)));
+// The press kit and the list of outside listings belong to the hosted company:
+// a server run by someone else does not serve them as its own.
+app.get("/press", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? pressPage(BASE_URL) : operatorNoticePage(BASE_URL, "press")));
 // Who our crawler is, what it reads, and how to be removed. The crawler's own
 // User-Agent points here (src/tools/fetch-guard.js), so an operator who finds
 // it in their logs lands on the answer rather than on a source tree.
@@ -180,7 +194,7 @@ app.get("/reports/public/:publicId", async (req, res, next) => {
     return next();
   }
   res.vary("Accept");
-  if (limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return res.status(429).type("html").send("<p>Too many requests, please slow down.</p>");
+  if (limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return res.status(429).type("html").send(`<p>${slowDownText(res)}</p>`);
   res.set("Link", `</reports/public/${encodeURIComponent(raw)}.json>; rel="alternate"; type="application/json"`);
   const r = await readPublicReportFresh(String(req.params.publicId || ""));
   if (!r) return notFoundPage(res, { what: "Public report", href: "/reports", label: "All reports" });
@@ -200,7 +214,7 @@ app.get("/reports/public/:publicId", async (req, res, next) => {
   }));
 });
 app.get("/api/reports/public/:publicId", async (req, res) => {
-  if (limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return res.status(429).json({ status: "error", error: "Too many requests, please slow down." });
+  if (limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return res.status(429).json({ status: "error", error: slowDownText(res) });
   const r = await readPublicReportFresh(String(req.params.publicId || ""));
   if (!r) return res.status(404).json({ status: "not_found" });
   // A report a model wrote carries the AI mark here as on the buyer's own link.

@@ -56,7 +56,8 @@
 // in ALLOWANCE_EXTRA_SLUGS (the owner may name the set instead with
 // FIRST_CALL_ALLOWANCE_SLUGS), priced at or under FIRST_CALL_ALLOWANCE_MAX_USD
 // (default 0.01), and never a metered/quoted route, a route whose effect
-// outlives the answer, an identity-bound route or a long-running/async one.
+// outlives the answer, an identity-bound route or a long-running/async one,
+// nor a route that decodes HEIC while HEIC_DECODE is on (src/heic-switch.js).
 // Only plain x402 EVM exact: never Tempo, MPP, card, credits, upto, Permit2,
 // the Gateway batched option, a stream or an async-job replay. Our own wallets
 // and any wallet with a paid sale on the books never get one. A call that asks
@@ -65,6 +66,7 @@
 
 import { createHash } from "node:crypto";
 import { ALLOWANCE_STATE, allowanceOf, allowanceServed } from "./allowance-state.js";
+import { decodesHeicNow } from "./heic-switch.js";
 import { FLAGSHIP_SLUGS } from "./mcp-flagship.js";
 import { hasLastingEffect, hangupKeyDigest } from "./hangup-forgiveness.js";
 import { isLongRunningSlug } from "./composite-spend-guard.js";
@@ -135,6 +137,10 @@ export function allowanceRouteRefusal(def, cfg = firstCallAllowanceConfig()) {
   if (hasLastingEffect(slug) || def.spendsOwnWallet === true) return "lasting effect";
   if (identityBound(def)) return "identity-bound route";
   if (isLongRunningSlug(slug) || asyncProfileOf(def)) return "long-running route";
+  // A HEIC decode runs on a paid call only (src/inline-image.js), and a grant
+  // is never settled: the route takes no grant while it decodes HEIC, so a
+  // photo sent to it is settled as any other call.
+  if (decodesHeicNow(slug)) return "decodes HEIC";
   const micro = listMicroOf(def);
   if (!(micro > 0)) return "no price";
   if (micro > cfg.maxMicro) return "over the price cap";
@@ -362,11 +368,30 @@ function payerClassOf(req, { payer = undefined, synthetic = false, hasPaidSale }
     return v ? "returning" : "new";
   } catch { return "unknown"; }
 }
+// THE GRANT COUNT LOG. Like the refusals, this process's grant counts are gone
+// at the next deploy, so they are written to the log: the finished day's once
+// when the day turns, and the day so far at most once per REFUSAL_LOG_EVERY_MS
+// while grants keep arriving. Counts only: no route, no address, no payer.
+let grantLogAt = 0;
+/** One log line for a day's grant counts, or null when the day has none. */
+export function allowanceGrantCountsLogLine(day, { soFar = false } = {}) {
+  if (!day?.day || !(day.claimed || day.served || day.released)) return null;
+  return `[allowance] grants${soFar ? " so far" : ""} ${day.day}: claimed=${day.claimed}, served=${day.served}, given back=${day.released}`;
+}
 function noteLifecycle(what, now) {
   const day = dayOf(now);
-  if (lifecycleToday.day !== day) lifecycleToday = { day, claimed: 0, served: 0, released: 0 };
+  if (lifecycleToday.day !== day) {
+    try { const line = allowanceGrantCountsLogLine(lifecycleToday); if (line) { console.log(line); grantLogAt = now; } } catch { /* a log line never decides a claim */ }
+    lifecycleToday = { day, claimed: 0, served: 0, released: 0 };
+  }
   lifecycleToday[what]++;
+  try {
+    if (!grantLogAt) grantLogAt = now;
+    else if (now - grantLogAt >= REFUSAL_LOG_EVERY_MS) { grantLogAt = now; const line = allowanceGrantCountsLogLine(lifecycleToday, { soFar: true }); if (line) console.log(line); }
+  } catch { /* as above */ }
 }
+/** Test seam: one step of a grant's life (claimed, served or released) at `now`. */
+export function _noteAllowanceLifecycle(what, now) { if (["claimed", "served", "released"].includes(what)) noteLifecycle(what, now); }
 
 // Claimed grants by the payment that carries them: network, signed payer and
 // EIP-3009 nonce, the identity the settle hook can read from the payment
@@ -772,4 +797,4 @@ export async function firstCallAllowanceStatus({ now = Date.now(), returned = nu
 /** Test seam: how many claimed payments this process holds. */
 export function _allowanceClaimsHeld() { return claimsByPayment.size; }
 /** Test seam. */
-export function _resetFirstCallAllowance() { claimsByPayment.clear(); returnedCache = null; returnedInflight = null; lastStoreError = null; refusalLogAt = 0; deniedToday = { day: "", byReason: {} }; newWalletDeniedToday = { day: "", byReason: {}, unclassified: {} }; lifecycleToday = { day: "", claimed: 0, served: 0, released: 0 }; }
+export function _resetFirstCallAllowance() { claimsByPayment.clear(); returnedCache = null; returnedInflight = null; lastStoreError = null; refusalLogAt = 0; grantLogAt = 0; lifecycleToday = { day: "", claimed: 0, served: 0, released: 0 }; deniedToday = { day: "", byReason: {} }; newWalletDeniedToday = { day: "", byReason: {}, unclassified: {} }; lifecycleToday = { day: "", claimed: 0, served: 0, released: 0 }; }

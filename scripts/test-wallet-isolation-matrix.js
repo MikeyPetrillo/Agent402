@@ -115,7 +115,7 @@ export const PUBLIC_PARAM_ROUTES = new Set([
   "/ref/:slug", "/reports/sample/:product", "/api/reports/sample/:product", "/integrations/:slug", "/learn/:slug", "/api/wholesale/v1/:family",
   "/og/:id.svg", "/og/:id.png", "/reports/insider/:ticker", "/reports/fund/:manager", "/reports/dossier/:ticker", "/__operator/tweet-images/:id",
   "/tools/category/:cat", "/tools/:slug", "/tools/:slug/index.md", "/tools/:slug/card.png", "/guides/:slug", "/skills/:slug", "/skills/:slug/fixture",
-  "/api/skill-packs/:slug/fixture", "/api/skill-packs/:slug/prompt", "/docs/:slug", "/blog/:slug", "/badges/:style.svg", "/docs/adapters/:slug",
+  "/api/skill-packs/:slug/fixture", "/api/skill-packs/:slug/prompt", "/api/skill-packs/:slug/schema", "/docs/:slug", "/blog/:slug", "/badges/:style.svg", "/docs/adapters/:slug",
   "/sponsored/go/:id", "/forms/:id", "/r/:sessionId", "/m/:reportId", "/reports/public/:publicId", "/aws/:slug",
 ]);
 const TABLE_ROUTES = [

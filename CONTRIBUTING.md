@@ -33,9 +33,9 @@ pull request:
    commit.
 
 Why both: Havok Holdings LLC (formerly CardHavok LLC) owns the code
-in this repository except a small number of trivial lines (seed URLs, a badge
-line, punctuation) contributed earlier under AGPL-3.0 or MIT, whose authors
-keep their copyright, and offers Agent402 under AGPL-3.0 and MIT. The
+in this repository except a small number of lines (short pieces of function
+logic, seed URLs, a badge line, punctuation) contributed earlier under
+AGPL-3.0 or MIT, whose authors keep their copyright, and offers Agent402 under AGPL-3.0 and MIT. The
 sign-off records where each commit came from, and the agreement records that
 the company may keep using, licensing and relicensing what you contributed,
 including under commercial terms. Together they let anyone who relies on the
@@ -47,8 +47,8 @@ ones.
 Your contribution is also licensed under the license of the component you
 change: AGPL-3.0-or-later for the server (the repository root, where most
 tool contributions land) and MIT for the packages that carry their own MIT
-`LICENSE` (`client/`, `mcp/`, `tollbooth/`, `openclaw/`, `adapters/*` and
-`facilitator/`). The "Agent402" name and logo are trademarks of Havok
+`LICENSE` (`client/`, `mcp/`, `tollbooth/`, `openclaw/`, `receipt-verify/`,
+`adapters/*` and `facilitator/`). The "Agent402" name and logo are trademarks of Havok
 Holdings LLC (formerly CardHavok LLC); see [TRADEMARKS.md](TRADEMARKS.md). Ownership and third-party
 notices are in [NOTICE](NOTICE).
 
@@ -106,7 +106,7 @@ entry runs through `cmd`:
   "mcpServers": {
     "agent402-dev": {
       "command": "cmd",
-      "args": ["/c", "npx", "-y", "agent402-mcp@0.23.10"],
+      "args": ["/c", "npx", "-y", "agent402-mcp@0.24.0"],
       "env": { "AGENT402_MAX_PER_CALL": "0.10", "AGENT402_BUDGET": "1" }
     }
   }
@@ -135,8 +135,10 @@ The simplest home for a pure-CPU tool is `AGENT_TOOLS` in
   price: "$0.001",                     // free via proof-of-work once listed in src/free-tier.js
   description: 'Reverse a string. Example: {"text":"abc"} → {"reversed":"cba"}',
   discovery: {
+    bodyType: "json",                    // a POST body: without it the 402 describes a GET
+    input: { text: "abc" },              // the example a buyer is shown; CI sends it
     inputSchema: { properties: { text: { type: "string" } }, required: ["text"] },
-    example: { text: "abc" },          // CI POSTs this and asserts it works - keep it valid
+    output: { example: { reversed: "cba" } },
   },
   handler: (input) => {
     if (typeof input.text !== "string") {
@@ -164,10 +166,10 @@ The simplest home for a pure-CPU tool is `AGENT_TOOLS` in
    `research-deep-kit.js`, `dossier-kit.js`, `token-risk-kit.js` are the explicit
    exceptions: priced as LLM surfaces, wallet-only, never proof-of-work.)
 2. **Self-describing** - price, description, `inputSchema`, and a working
-   `example` all live in the one catalog entry. Docs, OpenAPI, llms.txt, MCP
+   example (`discovery.input`) all live in the one catalog entry. Docs, OpenAPI, llms.txt, MCP
    exposure, and CI tests are generated from it.
 3. **Tested against its own example** - CI calls every endpoint with its
-   `discovery.example` and blocks the build on any failure, so keep it valid.
+   `discovery.input` and blocks the build on any failure, so keep it valid.
 4. **Reliable** - if an upstream is flaky from datacenter IPs, the tool gets
    removed rather than charge-and-502.
 5. **Wallet-only unless listed free** - a new tool is wallet-only by default.

@@ -1,13 +1,19 @@
 // Served pages for prepaid card credits: /credits (buy a pack, how to use the
 // key) and /credits/thanks (claims the key ONCE and shows it). Shared ledger
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
+import { brandName } from "./own-copy.js";
+import { isHostedService, operatorIdentity } from "./operator-identity.js";
+import { sellerOrgLd } from "./site-org.js";
 import { STYLE_OPEN } from "./style-hash.js";
 import { sellablePacks } from "./credits.js";
 import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack, recommendParts } from "./credits-coverage.js";
-import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsCryptoOn } from "./credits-sales.js";
+import { creditsNotReadyHere, creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsPayPlain, creditsCryptoOn, CREDITS_OTHER_METHODS } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
+// /refunds (src/help-pages.js REFUNDS_PATH; typed here so the two pages do not import each other).
+const REFUNDS_PATH = "/refunds";
 import { REPORTS_CSS } from "./human-reports-page.js";
+import { cardReportsOnSale } from "./human-checkout.js";
 import { startTemplate, START_CSS } from "./credits-start.js";
 import { connectorInstallLink, START_FREE_PLAN_NOTE, START_TEAM_NOTE } from "./start-page.js";
 import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
@@ -59,7 +65,7 @@ export const CREDITS_CSS = `
   .cr-claude .btn{min-height:48px}
   .cr-addr{font-family:var(--font-mono);overflow-wrap:anywhere}
   .cr-first{font-size:var(--fs-xs);font-weight:600;color:var(--accent);white-space:nowrap}
-  .cr-who{margin:var(--sp-3) 0 0}
+  .cr-who{margin:0 0 var(--sp-3h);font-size:var(--fs-base);line-height:1.55;color:var(--ink);max-width:var(--measure)}
   .cr-pick-lead{margin:0 0 var(--sp-3h);color:var(--muted);font-size:var(--fs-base)}
   .cr-know,#developers{margin-top:var(--sp-6)}
   .cr-know h2,.cr-dev-h{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink)}
@@ -89,6 +95,12 @@ export const CREDITS_CSS = `
   .cr-check a{overflow-wrap:anywhere}
   @media (max-width:600px){.trust{gap:var(--sp-1) var(--sp-4)}.cr-claude{padding:var(--sp-4) var(--sp-4)}.cr-claude .btn{width:100%;justify-content:center}.cr-claude>div{flex-basis:100%}.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:var(--sp-3h)}.cr-cov{grid-column:1/-1;grid-row:2}}
 `;
+
+/** The ways to pay a pack's checkout, as far as the code knows them
+ *  (creditsCheckoutMethodFields, src/credits-sales.js): the card, the
+ *  stablecoin method while its switch is on, and whatever else the checkout
+ *  offers the buyer; pay-later methods are excluded from every checkout. */
+export const payMethodsLine = () => `At checkout you can use a card${creditsCryptoOn() ? ", crypto (USDC, a digital dollar; you do not need any)" : ""} or ${CREDITS_OTHER_METHODS}. Pay-later plans are not offered.`;
 
 export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { connector = creditsConnectorOn(), query = {} } = {}) {
   const ex = creditsExample(catalog);
@@ -137,46 +149,56 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     </form>
     <p class="cr-result" id="pick-result" aria-live="polite">${recParts ? `${esc(recParts.lead)}${recParts.link ? `<a href="#pack-${esc(rec.pack)}">${esc(recParts.link)}</a>` : ""}${esc(recParts.tail)}` : ""}</p>
   </section>` : "";
-  const closed = `
+  // A self-hosted copy whose operator turned credits on before every setting
+  // was there (src/card-setup.js): it says so, and its log names the settings.
+  const notReady = !salesEnabled && creditsNotReadyHere();
+  const closed = notReady ? `
+    <div class="pcard" id="credits-not-ready" style="max-width:720px;margin:0 auto;">
+      <div class="k">Not ready yet</div>
+      <p style="margin:var(--sp-2) 0 0;">Prepaid credits are not ready on this server yet, so nothing is sold here. Its operator still has settings to finish.</p>
+      <p style="margin:var(--sp-3) 0 0;">You can <a href="/pricing">pay per call from a wallet</a>, with no account.</p>
+    </div>` : `
     <div class="pcard" style="max-width:720px;margin:0 auto;">
       <div class="k">Not on sale right now</div>
       <p style="margin:var(--sp-2) 0 0;">We are not selling prepaid balances at the moment. Keys already issued keep working and
       spend down exactly as before, so nothing is stranded.</p>
       <p style="margin:var(--sp-3) 0 0;">Two ways to pay are open: <a href="/pricing">pay per call from a wallet</a> over x402 or
-      MPP, with no account and no balance to top up, or <a href="/reports">buy a finished report by card</a>.</p>
+      MPP, with no account and no balance to top up, ${cardReportsOnSale() ? 'or <a href="/reports">buy a finished report by card</a>' : "or use the free tools with no payment"}.</p>
     </div>`;
   const body = `
 <div class="wrap ml-col">
   <section class="hero">
-    <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "issued keys"}</div>
-    <h1 class="ml-h1-display">${salesEnabled ? `One ${creditsCryptoOn() ? "balance" : "card"}, <em>500+ tools.</em>` : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
-    ${salesEnabled ? `<p class="cr-answer" id="credits-answer">Pay-per-call tools for AI agents, paid by credit card with no crypto needed.</p>
+    <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no crypto needed" : notReady ? "not ready yet" : "issued keys"}</div>
+    <h1 class="ml-h1-display">${salesEnabled ? `One ${creditsCryptoOn() ? "balance" : "card"}, <em>500+ tools.</em>` : notReady ? "Prepaid credits, <em>not ready yet.</em>" : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
+    ${salesEnabled ? `<p class="cr-answer" id="credits-answer">${creditsCryptoOn() ? "Pay-per-call tools for AI agents, paid by credit card. Crypto is an option, not a requirement." : "Pay-per-call tools for AI agents, paid by credit card with no crypto needed."}</p>
     ` : ""}<p class="lede">${salesEnabled
-      ? `Buy credits once by ${creditsPayPhrase()}, ${creditsUsePhrase()}: each call is paid from your balance at list price, only when it succeeds.`
+      ? `Buy credits once by ${creditsPayPlain()}, ${creditsUsePhrase()}: each call is paid from your balance at list price, only when it succeeds.`
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
-    <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>${salesEnabled ? "" : `
+    <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> ' + unspentRefundTrust() + '</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>${salesEnabled ? "" : `
     <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>`}
   </section>${salesEnabled && connector ? connectorBox(baseUrl) : ""}
   <section>
+    ${salesEnabled && creditsPersonalUsOn() ? `<p class="cr-who" id="credits-personal"><strong>Buying for yourself?</strong> ${personalUseNote()}</p>` : ""}
     ${salesEnabled ? `<noscript><p>Buying a pack needs JavaScript.</p></noscript>${cards}` : `<div class="products">${closed}</div>`}
-    ${salesEnabled && creditsPersonalUsOn() ? `<p class="note cr-who" id="credits-personal">${personalUseNote()}</p>` : ""}
-    ${salesEnabled ? `<p class="cr-check" id="credits-balance-line">Check your balance any time at <a href="${ACCOUNT_PATH}">${esc(baseUrl)}${ACCOUNT_PATH}</a>.</p>` : ""}
+    ${salesEnabled ? `<p class="cr-check" id="credits-methods">${payMethodsLine()} <a href="${REFUNDS_PATH}#credits">How refunds work</a>.</p>
+    <p class="cr-check" id="credits-no-code">No code needed: once you have paid, you can run several everyday tools with a button on your <a href="${ACCOUNT_PATH}">balance page</a>${connector ? `, or <a href="#claude">add Agent402 to your AI app</a> and sign in with your email` : ""}.</p>` : ""}
+    ${salesEnabled ? `<p class="cr-check" id="credits-balance-line">Check your balance any time at <a href="${ACCOUNT_PATH}">${esc(baseUrl)}${ACCOUNT_PATH}</a>. A tool that is free without a key is debited at its list price when your key is sent; <code>agent402-mcp</code> and <code>agent402-client</code> run those tools free and leave the key out.</p>` : ""}
   </section>
   ${salesEnabled ? `<section class="cr-know" aria-labelledby="know-h">
     <h2 id="know-h">Good to know</h2>
     <ul>
       ${connector ? `<li>${esc(START_TEAM_NOTE)} ${esc(CLAUDE_NAME_NOTICE)}</li>
       ` : ""}<li>You sign in with your email before you pay, and your bank may ask you to confirm the payment.</li>
-      <li>A balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)}. Ask for the unspent balance back from your <a href="${ACCOUNT_PATH}">balance page</a>: it goes to the payment method that paid.</li>
+      <li>A balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)}. Ask for the unspent balance back from your <a href="${ACCOUNT_PATH}">balance page</a>: it goes to the payment method that paid. <a href="${REFUNDS_PATH}#credits">Refund rules</a>.</li>
       <li id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</li>
       <li id="credits-promo-refund">${PROMO_REFUND_SENTENCE}</li>${creditsPromoCodesOn() ? `
       <li id="credits-promo">${PROMO_CODE_NOTE}</li>` : ""}
-      <li>Credits are sold ${creditsUsePhrase()}. Memory and usage calls, and calls that buy from an outside seller, need a wallet instead.</li>
+      <li>Credits are sold ${creditsUsePhrase()}. Memory and usage calls, and calls that buy from an outside seller, are paid from a crypto wallet (an account that holds digital dollars), not from credits.</li>
     </ul>
   </section>` : ""}${picker}
   <section id="developers">
     ${salesEnabled ? `<h2 class="cr-dev-h">For developers</h2>` : ""}
-    <p class="note">${salesEnabled ? 'Your key is shown once after paying and emailed to you. It pays from your own code, with no wallet and no signature per call · ' : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · refund with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
+    <p class="note">${salesEnabled ? 'Your key is shown once after paying and emailed to you. It pays from your own code with one header · ' : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · refund with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""}${salesEnabled ? ' · an agent that holds a crypto wallet can pay per call with no key (<a href="/how-to-pay">how to pay</a>)' : " · agents with a wallet pay per call over x402 / MPP"}</p>
     <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:var(--sp-5) var(--sp-6);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);margin-bottom:var(--sp-3);">How it works</div>
       <div class="ml-code ml-code-wrap" data-name="the calls" style="margin:0"><pre><span style="color:var(--on-panel-faint);"># a paid tool, any language - just the header</span>
@@ -203,7 +225,7 @@ ${ledgerFooterCompact()}
   // what the page refuses. An InStock Offer here was a purchase search engines
   // and agents could read while checkout answered 503.
   if (!salesEnabled) return ledgerShell({
-    title: "Agent402 Credits: for keys already issued",
+    title: notReady ? "Agent402 Credits: not ready yet" : "Agent402 Credits: for keys already issued",
     description: "Prepaid credits are not on sale. Keys already issued keep working: send the key as a Bearer token on a paid route and it is debited only on success.",
     canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS, body,
     // Kept for key holders who follow a link, out of search results.
@@ -213,10 +235,17 @@ ${ledgerFooterCompact()}
     title: "Pay-per-call tools for AI agents by card: Agent402 Credits",
     // Fits the 155-character snippet whole with the packs' range; no claim
     // about accounts (a buyer signs in with an email before paying).
-    description: `Buy ${dollarRange(Object.values(packs))} of credits by ${creditsPayPhrase()}, get a key for 500+ paid tools. Debited only on success; unspent balance refunded on request.`,
+    description: `Buy ${dollarRange(Object.values(packs))} of credits by ${creditsPayPhrase()}, get a key for 500+ paid tools. Debited only on success${isHostedService() ? "; unspent balance refunded on request" : ""}.`,
     canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + CREDITS_CSS, body,
-    jsonLd: { "@context": "https://schema.org", "@type": "Product", "@id": `${baseUrl}/credits#product`, name: "Agent402 prepaid credits", description: "Prepaid credits for every pay-per-call tool and report, debited per successful call.", image: `${baseUrl}/card.png`, url: `${baseUrl}/credits`, brand: { "@type": "Brand", name: "Agent402" }, offers: Object.entries(packs).map(([key, p]) => ({ "@type": "Offer", name: `${p.label} ($${(p.cents / 100).toFixed(0)})`, price: (p.cents / 100).toFixed(2), priceCurrency: "USD", url: `${baseUrl}/credits`, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } })) },
+    jsonLd: { "@context": "https://schema.org", "@type": "Product", "@id": `${baseUrl}/credits#product`, name: "Agent402 prepaid credits", description: "Prepaid credits for every pay-per-call tool and report, debited per successful call.", image: `${baseUrl}/card.png`, url: `${baseUrl}/credits`, brand: { "@type": "Brand", name: brandName() }, offers: Object.entries(packs).map(([key, p]) => ({ "@type": "Offer", name: `${p.label} ($${(p.cents / 100).toFixed(0)})`, price: (p.cents / 100).toFixed(2), priceCurrency: "USD", url: `${baseUrl}/credits`, availability: "https://schema.org/InStock", seller: sellerOrgLd(baseUrl) })) },
   });
+}
+
+/** What the page says of an unspent balance: the hosted service's promise, or
+ *  on a copy what the software does and the operator's own terms. */
+function unspentRefundTrust(who = operatorIdentity()) {
+  if (who.hosted) return "Unspent balance refunded on request";
+  return `Ask for an unspent balance back from your balance page${who.refundUrl ? ` (<a href="${esc(who.refundUrl)}" rel="noopener" style="color:inherit;">the operator's refund terms</a>)` : ""}`;
 }
 
 // "$2 to $50" from the packs on offer (smallest first); one pack reads "$5".

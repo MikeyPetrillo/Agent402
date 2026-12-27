@@ -2,11 +2,36 @@
 
 Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
 
+One paid call by card, with no wallet and nothing to sign: a prepaid credits key, sold at [agent402.tools/credits](https://agent402.tools/credits) while packs are on sale (the page says whether they are; you sign in with an email code and pay at a card checkout), goes in one header. The key pays for most paid tools, the ones on Agent402's own services, and the list price comes off the balance only when the call succeeds. More: [Credits](https://github.com/MikeyPetrillo/Agent402/wiki/Credits).
+
+```bash
+curl -X POST https://agent402.tools/api/extract -H "Authorization: Bearer a402_YOUR_KEY" -H 'Content-Type: application/json' -d '{"url":"https://agent402.tools/guides/x402-in-5-minutes"}'
+```
+
+The same from a wallet: one paid call, $0.001 in USDC on Base, from a wallet that holds a few dollars of USDC and no ETH:
+
+```js
+// npm install @x402/fetch @x402/core @x402/evm viem
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { x402Client } from "@x402/core/client";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const client = new x402Client();
+registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
+const res = await wrapFetchWithPayment(fetch, client)("https://agent402.tools/api/uuid");
+console.log(await res.json(), res.headers.get("PAYMENT-RESPONSE"));
+```
+
+The server answers `402` with the price, the client signs, and the answer comes back with its settlement in the `PAYMENT-RESPONSE` header. From a wallet there is no API key and no signup: the wallet is the account. The same call over MPP: [Pay from a wallet](#pay-per-call-from-a-wallet). The idea behind it: [Agentic Finance](https://agent402.tools/agentic-finance).
+
 Live at **[agent402.tools](https://agent402.tools)**.
 
 ![A paid call on Agent402: the request, the 402 with its price, the signature, the settlement, the answer and the signed receipt](docs/media/agent402-call.gif)
 
 **Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls.**
+
+500+ ready tools on the same rails, plus metered models and finished reports, and reports by card too. The applied layer of Agentic Finance. MCP-native.
 
 - **Every rail on one server:** x402 across chains with facilitator fallbacks, MPP with Tempo and card, bitcoin over Lightning where the operator turns it on ([Lightning](https://github.com/MikeyPetrillo/Agent402/wiki/Lightning)), and proof of work for the pure-CPU tools.
 - **In the money path:** an x402 payment settles after a successful answer and an error cancels it, a hang-up before the answer can be forgiven, a charged failure is booked and repaid against the chain record, and a settled paid answer on the direct routes carries a signed receipt (a streamed one as a final event-stream comment line, or as a trailer when the request sends `TE: trailers`); a tool bought through a referral link carries none. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
@@ -14,13 +39,11 @@ Live at **[agent402.tools](https://agent402.tools)**.
 - **Pay other sellers from your own wallet:** The local install (agent402-mcp) can also pay other x402 sellers: there, pay.fetch signs a payment from the wallet on your computer straight to the seller's own address, after a free seller check and a sanctions screen. By default it pays at most $0.50 a call, $5.00 a day and $2.00 a day to one seller, pays on its own only under $0.05 to a seller our index knows, and asks you about everything else. Agent402 never receives or holds that payment and is not a party to that sale; credits and the hosted connector never pay another seller.
 - **Open source and self-hostable,** with [`agent402-tollbooth`](tollbooth/) for sites that charge agents per request and [`agent402-client`](client/), the buyer SDK.
 
-500+ ready tools on the same rails, plus metered models and finished reports, and reports by card too. The applied layer of Agentic Finance. MCP-native.
-
 Start with the weather: current conditions anywhere, and a risk brief that ranks many sites by the weather ahead ([agent402.tools/weather](https://agent402.tools/weather), [wiki/Weather](https://github.com/MikeyPetrillo/Agent402/wiki/Weather)). Alerts send a signed POST to your own URL when a price or a site's policy you watch changes ([agent402.tools/alerts](https://agent402.tools/alerts)).
 
 Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent402.tools) · [Why pay here](https://agent402.tools/docs#why) · [Receipts](https://agent402.tools/proof) · [Status](https://agent402.tools/status) · [Security](https://agent402.tools/security) · [Company](https://agent402.tools/company)
 
-**Try it in 30 seconds:** `npx -y agent402-mcp@0.23.10 init` (sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode), `claude mcp add agent402 -- npx -y agent402-mcp@0.23.10`, or paste `https://agent402.tools/mcp` into any MCP client. The free tier needs no wallet. Verified setup blocks for Grok Build, VS Code, Windsurf, Cline, Roo Code, Codex CLI, Gemini CLI, Continue, ElizaOS, Paperclip, HarnessRouter and AgentCore: [agent402.tools/guides/agent-hosts](https://agent402.tools/guides/agent-hosts) (shortlinks `agent402.sh/<host>`, e.g. `agent402.sh/cursor`).
+**Try it in 30 seconds:** `npx -y agent402-mcp@0.24.0 init` (sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode), `claude mcp add agent402 -- npx -y agent402-mcp@0.24.0`, or paste `https://agent402.tools/mcp` into any MCP client. The free tier needs no wallet, and paid tools take a credits key bought by card or a wallet. Verified setup blocks for Grok Build, VS Code, Windsurf, Cline, Roo Code, Codex CLI, Gemini CLI, Continue, ElizaOS, Paperclip, HarnessRouter and AgentCore: [agent402.tools/guides/agent-hosts](https://agent402.tools/guides/agent-hosts) (shortlinks `agent402.sh/<host>`, e.g. `agent402.sh/cursor`).
 
 **Who pays:** people pay per call by card from a prepaid credits key, in Claude through the `/mcp/credits` connector ([/credits](https://agent402.tools/credits) has the current terms); agents pay per call from a wallet (from $0.001; models quoted per request, an upto payment settling actual usage plus the per-request fixed part the quote carries); people buy finished reports ($2 to $5) and monitors ($5 a month) by card; sites charge crawlers with the tollbooth.
 
@@ -70,10 +93,9 @@ Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent
 > - **Route** - [`POST /api/route`](https://agent402.tools/api/route) is the **neutral Smart Order Router**: rank tools across every x402 seller crawled (auto-discovered from the x402 Bazaar on the Coinbase Developer Platform), health-aware, with `include=external` to exclude us. The response returns the top N and carries `matched` for how many scored.
 > - **Leaderboard** - [`GET /api/leaderboard`](https://agent402.tools/api/leaderboard) is the **public on-chain ranking** of x402 sellers by **Base USDC settled volume** - calls served, totalUsd, unique buyers per seller. It returns the **top N, never the whole board** (25 by default, 50 the ceiling; `totalSellers` carries the full count). Pipeline: Bazaar → `eth_getLogs` → per-call ceiling → aggregate by `payTo`. The snapshot refreshes every 12 hours.
 >
-> Plus the catalog - **500+ strong: search/answer as the MCP front door, then
-> 500+ tools and curated skill packs** (multi-tool workflows callable as MCP
-> prompts) - all runnable yourself, plus
-> [`agent402-tollbooth`](tollbooth) - an open pay-per-crawl gate for the other
+> Plus the catalog: **500+ tools and curated skill packs** (multi-tool
+> workflows callable as MCP prompts), all runnable yourself, and
+> [`agent402-tollbooth`](tollbooth), an open pay-per-crawl gate for the other
 > side of x402.
 >
 > **Two doors, two price lists.** Agents pay per call in USDC (x402 / MPP) or
@@ -90,7 +112,7 @@ Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent
 > report.
 >
 > **Two payment wires, one URL.** Every paid endpoint accepts **x402**
-> (`PAYMENT-SIGNATURE`, USDC on 10 chains or USDG on Robinhood Chain) **and MPP** (Machine Payments
+> (`PAYMENT-SIGNATURE`, USDC on 10 chains, USDG on Robinhood Chain or USD1 on BNB Chain) **and MPP** (Machine Payments
 > Protocol, the IETF-track `Payment` HTTP auth scheme co-authored by Tempo and
 > Stripe): the same 402 carries both, an [`mppx`](https://www.npmjs.com/package/mppx)
 > client pays out of the box, and MPP settles on Base and Celo (USDC), natively
@@ -113,11 +135,36 @@ Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent
 [![npm](https://img.shields.io/npm/v/agent402-runner-tools?label=openai-agents)](https://www.npmjs.com/package/agent402-runner-tools)
 [![npm](https://img.shields.io/npm/v/agent402-action-provider?label=agentkit)](https://www.npmjs.com/package/agent402-action-provider)
 
-**500+ strong - live web search and cited answers as the MCP front door, then ready-to-use web tools and multi-tool skill packs for your AI agent, from one server. Every one priced per call and settled on-chain. Browser
-rendering, web search, PDFs, images, OCR, live financial/crypto/macro data, SEC EDGAR, deterministic stats, forecasting, and options/bond pricing (Black-Scholes, YTM), compression, and 150+ pure-CPU utilities.** Run it yourself for free in 30 seconds (MCP **or**
-plain HTTP, no API keys, no signup - the free tier and x402/MPP payments never
-need a key; only a prepaid credits key is a bearer key), connect
-it to Claude/ChatGPT/any MCP client, and add your own tools in a few lines.
+## Which package for which framework
+
+Several packages export a function named `agent402Tools`, and it does not give the same thing in each: the last column says what. The [client README](https://github.com/MikeyPetrillo/Agent402/blob/main/client/README.md#when-a-call-fails) lists the error codes all of them share.
+
+| You use | Install | Earlier name | Framework versions (the peer range) | What the main export gives |
+|---|---|---|---|---|
+| Your own code, no framework | `agent402-client` | | | `new Agent402()`: `find()`, `call()` |
+| OpenAI API (Chat Completions, Responses) | `agent402-function-calling` | formerly `agent402-openai-tools` | `openai`: not a dependency, the tools are plain JSON | `agent402Toolkit()` (also exported as `agent402Tools`): an object, `{ tools, execute, client }`, one tool per catalog tool |
+| Claude Messages API | `agent402-messages-tools` | formerly `agent402-anthropic-tools` | `@anthropic-ai/sdk`: not a dependency, the tools are plain JSON | `agent402Tools()`: an object, `{ tools, execute, client }`, one tool per catalog tool |
+| LlamaIndex TS | `agent402-function-tools` | formerly `agent402-llamaindex` | `llamaindex` `>=0.12.0 <1` | `agent402Tools()`: an object, `{ tools, execute, client }`, one tool per catalog tool |
+| Strands Agents | `agent402-agent-loop-tools` | formerly `agent402-strands` | `@strands-agents/sdk` `>=1 <2` | `agent402Tools()`: an object, `{ tools, execute, client }`, one tool per catalog tool |
+| AI SDK (`ai`) | `agent402-stream-tools` | formerly `agent402-ai-sdk` | `ai` `>=3 <8` | `agent402Tools()`: the four meta tools as an object keyed by tool name, with no `execute` beside it |
+| OpenAI Agents SDK | `agent402-runner-tools` | formerly `agent402-openai-agents` | `@openai/agents` `>=0.0.1 <1` | `agent402Tools()`: the four meta tools as an array |
+| Agent Development Kit for TypeScript | `agent402-dev-kit-tools` | formerly `agent402-google-adk` | `@google/adk` `>=1 <3` | `agent402Tools()`: the four meta tools as an array |
+| LangChain.js and LangGraph | `agent402-structured-tools` | formerly `agent402-langchain` | `@langchain/core` `>=0.3 <2` | `agent402Tools()`: the four meta tools as an array |
+| AgentKit | `agent402-action-provider` | formerly `agent402-agentkit` | `@coinbase/agentkit` `>=0.10.0 <1` | `agent402ActionProvider()`: an action provider with three actions |
+| elizaOS | `agent402-actions-plugin` | formerly `elizaos-plugin-agent402` | `@elizaos/core` 1.x, and the 2.x line | `agent402Plugin`: a plugin with three actions |
+| GAME framework | `agent402-worker-functions` | | `@virtuals-protocol/game` `>=0.1.14 <0.2` | `agent402Worker()`: a worker; `agent402Functions()`: its functions |
+| OpenClaw | `agent402-model-provider` | formerly `agent402-openclaw` | | a model provider plugin and a local proxy |
+| LangChain for Python | `agent402-structured-tools` on PyPI | formerly `agent402-langchain` on PyPI | `langchain-core` `>=0.2` | `Agent402Toolkit().get_tools()`: a list of tools |
+| GAME framework for Python | `agent402-worker-functions` on PyPI | | `game-sdk` `==0.1.5` | `agent402_worker_config()`: a worker; `agent402_functions()`: its functions |
+
+One server holds the catalog, each tool priced per call: live web search and
+cited answers as the MCP front door, browser rendering, PDFs, images, OCR, live
+financial/crypto/macro data, SEC EDGAR, deterministic stats, forecasting,
+options/bond pricing (Black-Scholes, YTM), compression, and 150+ pure-CPU
+utilities. Run it yourself for free (MCP **or**
+plain HTTP, no API keys, no signup - the free tier and x402/MPP payments take
+no key; only a prepaid credits key is a bearer key), connect
+it to Claude/ChatGPT/any MCP client, and add your own tools.
 No language model writes a utility tool's answer, and every tool CI can run
 without a third-party key is re-tested against its own example before every release. The model-backed
 surfaces are explicit and priced as such: the `/v1` gateway (metered under a
@@ -125,11 +172,11 @@ quoted ceiling, or flat tiers) and the finished report products (`/v1/research`,
 
 > Optionally, the same server can charge per call over the [x402
 > protocol](https://x402.org) (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink,
-> Stellar & Algorand, plus USDG on Robinhood Chain - 11 chains) - so the instance you
+> Stellar & Algorand, plus USDG on Robinhood Chain and USD1 on BNB Chain - 12 chains) - so the instance you
 > self-host for free can also be a hosted, monetized one. Free mode is one
 > setting (`FREE_MODE=true`); a paid instance needs a payout wallet.
 
-🟢 **Hosted demo: [agent402.tools](https://agent402.tools)** · 📖 **[Wiki](https://github.com/MikeyPetrillo/Agent402/wiki)** · 📦 **[npm](https://www.npmjs.com/package/agent402-mcp)** · 🔌 **[MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=tools.agent402/agent402)** · 🧩 **[Hosted MCP connector](https://agent402.tools/integrations/mcp)** (`https://agent402.tools/mcp`)
+**Hosted demo: [agent402.tools](https://agent402.tools)** · **[Wiki](https://github.com/MikeyPetrillo/Agent402/wiki)** · **[npm](https://www.npmjs.com/package/agent402-mcp)** · **[MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=tools.agent402/agent402)** · **[Hosted MCP connector](https://agent402.tools/integrations/mcp)** (`https://agent402.tools/mcp`)
 
 ## Run it yourself in 30 seconds
 
@@ -145,33 +192,35 @@ Codex: `codex mcp add agent402 --url https://agent402.tools/mcp`. OpenCode: `{ "
 
 If your app refuses a dot in a tool name, use `https://agent402.tools/mcp?tool_names=underscore` as the address (in quotes in a terminal): it lists the same tools with underscores (`catalog_search` for `catalog.search`), and either spelling runs.
 
-The pure-CPU tools run free there. A wallet-only tool is payable in the same call over x402 or MPP, from an MCP client that holds a wallet ([MCP Connector](https://github.com/MikeyPetrillo/Agent402/wiki/MCP-Connector)).
-
 **Paying by card in Claude:** with a credits key issued to you, add this address instead and sign in with the email the key was issued to. Paid tools are then paid from the key's balance under a daily cap you set, with no wallet:
 
 ```
 https://agent402.tools/mcp/credits
 ```
 
+On the plain `/mcp` address the pure-CPU tools run free, and a paid tool is payable in the same call over x402 or MPP, from an MCP client that holds a wallet ([MCP Connector](https://github.com/MikeyPetrillo/Agent402/wiki/MCP-Connector)).
+
 **2. One command - run the MCP server locally** (the pure-CPU tools work with no key; it pays the tiny proof-of-work for you):
 
 ```bash
-npx -y agent402-mcp@0.23.10 init   # sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode, then makes one free check call
+npx -y agent402-mcp@0.24.0 init   # sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode, then makes one free check call
 ```
 
 `init` shows each config change before it makes it (`--yes` skips the questions), backs up any file it edits, and makes a new spending wallet on your computer only with `--wallet` or when you answer yes at the terminal. Or add it by hand:
 
 ```bash
 # Claude Code
-claude mcp add agent402 -- npx -y agent402-mcp@0.23.10
+claude mcp add agent402 -- npx -y agent402-mcp@0.24.0
 # Codex
-codex mcp add agent402 -- npx -y agent402-mcp@0.23.10
+codex mcp add agent402 -- npx -y agent402-mcp@0.24.0
+# Claude Code with paid tools by card: a402_YOUR_KEY stands for a credits key from agent402.tools/credits (a wallet instead: npx -y agent402-mcp@0.24.0 setup)
+claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.24.0
 ```
 
 OpenCode, in `~/.config/opencode/opencode.json`:
 
 ```json
-{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.23.10"], "enabled": true } } }
+{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.24.0"], "enabled": true } } }
 ```
 
 **3. Clone and host the whole thing** (all 500+ tools as an HTTP API + MCP, free mode, no payments; Node.js 24.24.0 or later, the `engines` field in `package.json`):
@@ -199,7 +248,7 @@ Every environment variable the server reads, with its purpose and default, is in
 
 ## Pay per call from a wallet
 
-Every paid route answers `402` with both an x402 offer and MPP challenges, so either client pays it. No API key, no signup: the wallet is the account.
+Every paid route answers `402` with both an x402 offer and MPP challenges, so either client pays it. No API key, no signup: the wallet is the account. To pay by card with no wallet, see the credits key at the top of this page.
 
 **MPP** (a dollar token on Tempo, listed first in the 402, or USDC on Base or Celo) with [`mppx`](https://www.npmjs.com/package/mppx):
 
@@ -212,17 +261,7 @@ const methods = [tempo.charge({ account }), evm.charge({ account, currencies: [e
 const res = await Mppx.create({ methods }).fetch("https://agent402.tools/api/uuid");
 ```
 
-**x402** (USDC on Base and other chains) with [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch):
-
-```js
-import { wrapFetchWithPayment } from "@x402/fetch"; import { x402Client } from "@x402/core/client"; import { registerExactEvmScheme } from "@x402/evm/exact/client";
-const client = new x402Client(); registerExactEvmScheme(client, { signer: (await import("viem/accounts")).privateKeyToAccount(process.env.AGENT_KEY) });
-const res = await wrapFetchWithPayment(fetch, client)("https://agent402.tools/api/uuid");
-```
-
-On Base, an x402 exact payment is a signature (EIP-3009): the facilitator submits it and pays the gas, so the paying wallet needs only USDC, no ETH.
-
-More: [Paying with MPP](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-MPP) · [Paying with x402](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-x402).
+**x402** (USDC on Base and other chains) with [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch): the example at the top of this page. On Base, an x402 exact payment is a signature (EIP-3009): the facilitator submits it and pays the gas, so the paying wallet needs only USDC, no ETH. More: [Paying with MPP](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-MPP) · [Paying with x402](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-x402).
 
 **On your AWS bill:** Agent402 tools are also sold in [AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-77f44jq2e4kki). An agent on Amazon Bedrock AgentCore pays per call through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice. Setup guide: [agent402.tools/aws/start](https://agent402.tools/aws/start). Amazon Web Services, AWS, AWS Marketplace and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates.
 
@@ -234,7 +273,8 @@ The long reference lives in the [wiki](https://github.com/MikeyPetrillo/Agent402
 - **LLM gateway (`/v1`):** The gateway is an Agent402 service: it prices each call before it runs (a flat tier price, or a quote from the request on the metered routes), routes `auto` chat calls to a model chosen for the task, falls back to the next model on a chat tier when one fails, and signs a receipt for each settled paid answer. Every route and price: [wiki/LLM-Gateway](https://github.com/MikeyPetrillo/Agent402/wiki/LLM-Gateway#llm-gateway-v1-chat-embeddings-rerank-images-speech-and-finished-reports-pay-per-call).
 - **Reports and monitors:** reports and recurring monitors sold by card: [wiki/Reports-and-Monitors](https://github.com/MikeyPetrillo/Agent402/wiki/Reports-and-Monitors#for-humans-reports-and-monitors).
 - **Decide:** describe a job, get a priced plan, run it: [wiki/Decide](https://github.com/MikeyPetrillo/Agent402/wiki/Decide#decide-describe-the-job-get-the-plan).
-- **Skill packs:** multi-tool workflows callable as one request or an MCP prompt: [wiki/Skill-Packs](https://github.com/MikeyPetrillo/Agent402/wiki/Skill-Packs#skill-packs-80-multi-tool-workflows).
+- **Skill packs:** 80+ multi-tool workflows, each callable as one request or an MCP prompt (the live list and count: [agent402.tools/skills](https://agent402.tools/skills)): [wiki/Skill-Packs](https://github.com/MikeyPetrillo/Agent402/wiki/Skill-Packs#skill-packs-80-multi-tool-workflows).
+- **Skill files:** Agent402 as an agent skill, one file in a folder named `agent402` inside the host's skills folder. For Claude Code: `mkdir -p ~/.claude/skills/agent402 && curl -fsSL https://agent402.tools/SKILL.md -o ~/.claude/skills/agent402/SKILL.md`; for OpenClaw the same file at `~/.openclaw/skills/agent402/SKILL.md`, or `openclaw skills install ./skills/openclaw/agent402 --global` from a checkout; the Claude Code plugin, a skill and the MCP server together: `/plugin marketplace add MikeyPetrillo/Agent402`, then `/plugin install agent402 --marketplace MikeyPetrillo/Agent402`: [wiki/Skill-Packs](https://github.com/MikeyPetrillo/Agent402/wiki/Skill-Packs#install-agent402-as-a-skill-file).
 - **Sell to agents:** list your own x402 or MPP endpoint free at [/sell](https://agent402.tools/sell) (`POST /api/index/register`, or `POST /api/mpp-index/register` for MPP), or charge AI crawlers on your own site with [the tollbooth](https://agent402.tools/tollbooth); how a seller is listed: [wiki/x402-Index-and-Router](https://github.com/MikeyPetrillo/Agent402/wiki/x402-Index-and-Router#how-a-seller-gets-into-the-index).
 - **Index and router:** Find, Route and the seller leaderboard over the whole x402 ecosystem: [wiki/x402-Index-and-Router](https://github.com/MikeyPetrillo/Agent402/wiki/x402-Index-and-Router#x402-index-find--route--leaderboard).
 - **Live payments view:** the `services/live` settlement visualizer: [wiki/Architecture](https://github.com/MikeyPetrillo/Agent402/wiki/Architecture#live-payments-view-serviceslive).
@@ -260,7 +300,7 @@ Grades, listings and purchase records kept by other services. Each runs its own 
 ## Official packages and endpoints
 
 <!-- official-surfaces:start (generated by scripts/gen-official-surfaces.js --write) -->
-These are the official Agent402.tools packages and endpoints, published by Havok Holdings LLC (formerly CardHavok LLC).
+These are the official Agent402.Tools packages and endpoints, published by Havok Holdings LLC (formerly CardHavok LLC).
 
 - **Site:** [agent402.tools](https://agent402.tools)
 - **Hosted MCP connector:** `https://agent402.tools/mcp`
@@ -277,8 +317,8 @@ The same list is shown at [agent402.tools/company#official](https://agent402.too
 ## Ownership and licensing
 
 - Havok Holdings LLC (formerly CardHavok LLC) owns the code in this repository
-  except a small number of trivial lines (seed URLs, a badge line, punctuation) contributed
-  earlier under AGPL-3.0 or MIT, whose authors keep their copyright (see [NOTICE](NOTICE)).
+  except a small number of lines (short pieces of function logic, seed URLs, a badge line,
+  punctuation) contributed earlier under AGPL-3.0 or MIT, whose authors keep their copyright (see [NOTICE](NOTICE)).
 - The server is AGPL-3.0-or-later and every published package is MIT (details under Legal
   below). For a commercial license to the code, write to
   [help@agent402.tools](mailto:help@agent402.tools) or see

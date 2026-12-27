@@ -16,7 +16,7 @@ import { decideConfig } from "../decide/config.js";
 import { setOgImageVersion } from "../ledger-chrome.js";
 import { socialCardText } from "../ledger-home.js";
 import { ogSectionIds, sectionCardSvg } from "../og-cards.js";
-import { RAILS } from "../rails.js";
+import { liveRails } from "../rails.js";
 import { hashMarkedStyles } from "../style-hash.js";
 import { MONITOR_PRODUCTS } from "../stripe-subscriptions.js";
 import { rasterizeSvg } from "../tools/render.js";
@@ -52,7 +52,7 @@ const cardSvg = (width = 1200, height = 630) => {
   <text x="100" y="506" font-size="19" font-family=${mono} fill="${BRAND.amber}">HTTP/2 402  <tspan fill="${BRAND.muted}">payment-required: usdc · base · 0.001</tspan></text>
   <text x="100" y="540" font-size="19" font-family=${mono} fill="${BRAND.accent}">HTTP/2 200  <tspan fill="${BRAND.muted}">payment-response: settled · tx 0x9ec4…</tspan></text>
   <text x="1100" y="472" font-size="15" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">${railsTag}</text>
-  <text x="1100" y="506" font-size="15" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">${RAILS.length} rails · USDC · USDG</text>
+  <text x="1100" y="506" font-size="15" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">${liveRails().length} rails · USDC · USDG</text>
   <text x="1100" y="540" font-size="15" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">${toolsTag}</text>
   </g>
 </svg>`;
@@ -88,7 +88,7 @@ const xHeaderSvg = (width = 1500, height = 500) => {
   <text x="170" y="115" font-size="50" font-weight="600" font-family=${display} letter-spacing="-1" fill="${BRAND.ink}">Agent402</text>
   <text x="88" y="238" font-size="80" font-weight="600" font-family=${display} letter-spacing="-3" fill="${BRAND.ink}">The web, priced per call.</text>
   <text x="88" y="292" font-size="30" font-family=${display} fill="${BRAND.muted}">${n.toLocaleString("en-US")} tools an agent can pay for and use, in one call.</text>
-  <text x="88" y="336" font-size="23" font-family=${mono} fill="${BRAND.faint}">x402 · MPP · prepaid card · ${RAILS.length} chains · USDC &amp; USDG</text>
+  <text x="88" y="336" font-size="23" font-family=${mono} fill="${BRAND.faint}">x402 · MPP · prepaid card · ${liveRails().length} chains · USDC &amp; USDG</text>
   <text x="1412" y="112" font-size="23" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">agent402.tools</text>
   <text x="1412" y="238" font-size="30" font-family=${mono} text-anchor="end" fill="${BRAND.amber}">HTTP/2 402</text>
   <text x="1412" y="288" font-size="30" font-family=${mono} text-anchor="end" fill="${BRAND.accent}">HTTP/2 200</text>
@@ -112,7 +112,7 @@ const ogSectionCache = new Map();
 const ogSectionCtx = () => ({
   BRAND, BRAND_DEFS, BRAND_FONT_STYLE,
   toolCount: Object.keys(CATALOG).length,
-  railCount: RAILS.length,
+  railCount: liveRails().length,
   price: (slug) => { const d = Object.values(CATALOG).find((t) => t && t.slug === slug); return d && typeof d.price === "string" ? d.price : null; },
   decide: CATALOG["POST /api/decide"] ? (() => { const d = decideConfig().prices; const f = (n) => `$${Number(n).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}`; return { quick: f(d.quick), full: f(d.full) }; })() : null,
   monitorPrice: (() => { const c = Number(Object.values(MONITOR_PRODUCTS)[0]?.price); return Number.isFinite(c) && c > 0 ? `$${(c / 100).toFixed(0)}` : "$5"; })(),

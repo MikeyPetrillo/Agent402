@@ -34,6 +34,8 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
 const ALLOWED = [
+  { file: "src/tool-overrides.js", names: ["TOOL_OVERRIDES_FILE", "TOOL_OVERRIDES_JSON", "FREE_MODE"], why: "a boot refusal, read by whoever set the overrides" },
+  { file: "src/own-tools.js", names: ["OPERATOR_TOOLS_DIR"], why: "a boot refusal, read by whoever set the folder" },
   { file: "src/backup.js", names: ["BACKUP_MAX_TOTAL_GB"], why: "the nightly backup job's own refusal, read in the operator's logs" },
   { file: "src/boot-profile.js", names: ["HEAP_SAMPLING"], why: "the operator's heap sampling report" },
   { file: "src/cache.js", names: ["REDIS_URL"], why: "a boot refusal" },
@@ -118,7 +120,8 @@ ok(named.length === 0, `no buyer-facing error in src/ names a setting (${named.l
 const stale = ALLOWED.flatMap((a) => a.names.filter((n) => !hits.some((h) => h.file === a.file && h.name === n)).map((n) => `${a.file} ${n}`));
 ok(stale.length === 0, `every allowed name still occurs where it is allowed (${stale.join("; ") || "all do"})`);
 // The list may only shrink: a new place that must name a setting is argued here.
-ok(ALLOWED.length <= 24, `the allowed list stays short (${ALLOWED.length})`);
+// 25 since src/own-tools.js: its message only stops a boot, as tool-overrides.js's does.
+ok(ALLOWED.length <= 25, `the allowed list stays short (${ALLOWED.length})`);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

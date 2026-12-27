@@ -69,15 +69,34 @@ const FIXTURE = {
 const legOf = (u, body) => (u.endsWith("/recipient/") ? "recipients" : u.includes("spending_over_time") ? "years" : u.includes("awarding_agency") ? "agencies" : u.includes("spending_by_award_count") ? "counts" : body.spending_level === "subawards" ? "subawards" : "awards");
 const realFetch = globalThis.fetch;
 const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
-let sent = [], synthCalls = 0, synthPrompt = "", prose = "";
+let sent = [], profileReads = [], synthCalls = 0, synthPrompt = "", synthBodies = [], prose = "";
+/** What a recipient profile answers unless a test says otherwise: a plain
+ *  business, no parent, and fields the kit must never keep. */
+const PROFILE = { business_types: ["category_business"], parents: [], alternate_names: [], duns: "123456789", parent_duns: "987654321", location: { address_line1: "1 Example Way" } };
 /** fetch: the award search from `answers` (a leg name -> a body, a Response or
- *  a function), the synthesis call from `prose`; anything else is refused. */
+ *  a function), a recipient profile from `answers.profiles` (an id -> a body,
+ *  or a function of the id; PROFILE otherwise), the synthesis call from
+ *  `prose` (or `answers.synth`, a function of the call's number and body);
+ *  anything else is refused. */
 const stub = (answers = FIXTURE) => {
-  sent = []; synthCalls = 0; synthPrompt = "";
+  sent = []; profileReads = []; synthCalls = 0; synthPrompt = ""; synthBodies = [];
   globalThis.fetch = async (url, init) => {
     const u = String(url);
-    if (u.includes("openrouter")) { synthCalls++; synthPrompt = JSON.parse(init.body).messages[0].content; return json(200, { choices: [{ message: { content: prose }, finish_reason: "stop" }], usage: { cost: 0.01 } }); }
+    if (u.includes("openrouter")) {
+      synthCalls++;
+      const body = JSON.parse(init.body);
+      synthBodies.push(body);
+      if (synthCalls === 1) synthPrompt = body.messages[0].content;
+      if (typeof answers.synth === "function") return json(200, answers.synth(synthCalls, body));
+      return json(200, { choices: [{ message: { content: prose }, finish_reason: "stop" }], usage: { cost: 0.01 } });
+    }
     if (!urlMatches(u, "api.usaspending.gov", "/api/v2/", { scheme: "https" })) throw new Error(`offline: ${u}`);
+    const profileId = /\/api\/v2\/recipient\/([^/]+)\/$/.exec(new URL(u).pathname)?.[1];
+    if (profileId) {
+      profileReads.push({ id: decodeURIComponent(profileId), method: init?.method || "GET" });
+      const a = typeof answers.profiles === "function" ? answers.profiles(decodeURIComponent(profileId)) : answers.profiles?.[decodeURIComponent(profileId)];
+      return a instanceof Response ? a : json(200, a || PROFILE);
+    }
     const body = JSON.parse(init?.body || "{}");
     const leg = legOf(u, body);
     sent.push({ leg, url: u, method: init?.method, body });
@@ -87,6 +106,12 @@ const stub = (answers = FIXTURE) => {
   };
 };
 const NOW = new Date("2026-12-01T12:00:00Z");
+// A profile id that names its UEI, so a test can answer each profile read.
+const hexOf = (uei) => Buffer.from(String(uei)).toString("hex").slice(0, 12).padEnd(12, "0");
+const profileIdOf = (uei, level = "C") => `ffca72e5-fba2-798a-6969-${hexOf(uei)}-${level}`;
+/** `answers.profiles` from a map of UEI -> the fields its profile adds to PROFILE. */
+const profilesOf = (byUei) => (id) => { const hit = Object.entries(byUei).find(([uei]) => id.includes(hexOf(uei))); return hit ? { ...PROFILE, ...hit[1] } : PROFILE; };
+const parentIs = (...ueis) => ({ parents: ueis.map((u) => ({ parent_uei: u, parent_duns: "987654321", parent_name: "x" })) });
 
 try {
   // ---------------------------------------------------------- 2. the probe
@@ -277,6 +302,8 @@ try {
     ok(named.grounding?.verdict === "ok" && named.grounding.unsupportedCount === 0, `a recipient named "3M CO", written "3M Co", is not an unsupported figure (${JSON.stringify(named.grounding?.unsupported)})`);
   }
 
+  const { toolErrorFields: toolFields } = await import("../src/tool-error-fields.js");
+  const kitSource = readFileSync(new URL("../src/tools/contractor-report-kit.js", import.meta.url), "utf8");
   // ---------------------------------------------------------- 5. refusals before the model
   const fails = async (answers, input = { recipient: "Example Systems" }) => { stub(answers); try { await handler(input); return null; } catch (e) { return e; } };
   const empty = { awards: { results: [] }, years: { results: [yearRow(2008, 0), yearRow(2026, 0)] }, agencies: { results: [] }, counts: { results: { contracts: 0, direct_payments: 0, grants: 0, idvs: 0, loans: 0, other: 0 } }, subawards: { results: [] }, recipients: { page_metadata: { total: 0 }, results: [] } };
@@ -302,12 +329,19 @@ try {
   {
     const { normOrgName, recipientMatch } = K;
     ok(normOrgName("The Example-Systems, Inc.") === "EXAMPLE SYSTEMS" && normOrgName("example systems L.L.C.") === "EXAMPLE SYSTEMS" && normOrgName("Example Systems Corporation") === "EXAMPLE SYSTEMS" && normOrgName("Example Systems Federal LLC") === "EXAMPLE SYSTEMS FEDERAL" && normOrgName("Inc") === "INC", "a name compares without case, punctuation, a leading THE or its legal suffixes, and is never emptied");
-    const profile = (name, uei, level = "C", amount = 1) => ({ id: "ffca72e5-fba2-798a-6969-2a6c45e9f985-" + level, duns: "123456789", uei, name, recipient_level: level, amount });
+    const profile = (name, uei, level = "C", amount = 1) => ({ id: profileIdOf(uei, level), duns: "123456789", uei, name, recipient_level: level, amount });
     // The subsidiary is listed first by the source (it holds the larger awards).
     const subsidiaryFirst = { ...FIXTURE, recipients: { page_metadata: { total: 3 }, results: [profile("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888", "C", 900), profile("EXAMPLE SYSTEMS, INC.", "ABC123DEF456", "C", 5), profile("Example Systems Inc", "QQQ111WWW222", "P", 4)] } };
     stub(subsidiaryFirst);
     const won = await probeContractor("Example Systems", { now: NOW });
-    ok(won.match.kind === "exact" && won.match.organization === "EXAMPLE SYSTEMS, INC." && String(won.match.ueis) === "ABC123DEF456,QQQ111WWW222" && won.match.organizations === 2, `the organization of exactly the searched name is the match, with every UEI it holds (${JSON.stringify(won.match)})`);
+    // The two records of that name are linked by nothing but the name: the
+    // report covers the first, and the other is a separate candidate.
+    ok(won.match.kind === "exact" && won.match.organization === "EXAMPLE SYSTEMS, INC." && String(won.match.ueis) === "ABC123DEF456" && won.match.organizations === 2 && String(won.figureUeis) === "ABC123DEF456" && JSON.stringify(won.match.unmerged) === '[{"name":"Example Systems Inc","uei":"QQQ111WWW222"}]' && won.match.linked === "one-uei", `the organization of exactly the searched name is the match, as one UEI: a second record of that name is not merged into it (${JSON.stringify(won.match)})`);
+    stub({ ...subsidiaryFirst, profiles: profilesOf({ ABC123DEF456: parentIs("ABC123DEF456", "QQQ111WWW222") }) });
+    const linkedWon = await probeContractor("Example Systems", { now: NOW });
+    ok(String(linkedWon.match.ueis) === "ABC123DEF456,QQQ111WWW222" && String(linkedWon.figureUeis) === "ABC123DEF456,QQQ111WWW222" && linkedWon.match.unmerged.length === 0 && linkedWon.match.linked === "parent-child", `the same two records are one recipient when a profile states the other as its parent (${JSON.stringify(linkedWon.match)})`);
+    stub(subsidiaryFirst);
+    await probeContractor("Example Systems", { now: NOW });
     ok(won.recipients.map((r) => r.uei).join() === "ABC123DEF456,QQQ111WWW222,ZZZ999YYY888", `its profiles are ranked ahead of a subsidiary the source listed first (${won.recipients.map((r) => r.name).join(" | ")})`);
     stub(subsidiaryFirst);
     prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
@@ -349,13 +383,15 @@ try {
   // children), twenty fiscal years, an award with no description, sub-award
   // records reported again at other amounts (one under a zero-padded id).
   {
-    const prof = (name, uei, level, amount) => ({ id: `ffca72e5-fba2-798a-6969-2a6c45e9f98${level === "P" ? "5" : "6"}-${level}`, duns: "123456789", uei, name, recipient_level: level, amount });
+    const prof = (name, uei, level, amount) => ({ id: profileIdOf(uei, level), duns: "123456789", uei, name, recipient_level: level, amount });
     const NW = { page_metadata: { total: 31 }, results: [prof("NORTHWIND AEROSPACE CORP", "NWP111AAA111", "P", 900), prof("NORTHWIND AEROSPACE CORPORATION", "NWC222BBB222", "C", 500), prof("Northwind Aerospace Corp.", "NWC333CCC333", "C", 300), prof("NORTHWIND AEROSPACE SERVICES LLC", "NWS444DDD444", "C", 100)] };
     const years = []; for (let fy = 2008; fy <= 2027; fy++) years.push(yearRow(fy, fy === 2027 ? 5000 : 1000 * fy, fy === 2013 ? -12 : 7));
     const nwAward = (i, o = {}) => ({ "Award ID": `NW000${i}C0001`, "Recipient Name": "NORTHWIND AEROSPACE CORPORATION", "Recipient UEI": "NWC222BBB222", "Award Amount": 9000000 - i, "Awarding Agency": "Department of Example", "Awarding Sub Agency": "Office of Example", "Contract Award Type": "DEFINITIVE CONTRACT", "Start Date": "2020-01-01", "End Date": "2030-01-01", Description: "ENGINEERING SERVICES", generated_internal_id: `CONT_AWD_NW000${i}C0001_0000_-NONE-_-NONE-`, ...o });
     const nwSub = (id, amount, prime) => ({ "Sub-Award ID": id, "Sub-Awardee Name": "NORTHWIND AEROSPACE CORPORATION", "Sub-Award Date": "2013-05-21", "Sub-Award Amount": amount, "Awarding Agency": "Department of Example", "Prime Award ID": prime, "Prime Recipient Name": "SOUTHWIND SYSTEMS CORPORATION", "Sub-Award Description": "MAJOR SYS/SUBSYS", prime_award_generated_internal_id: `CONT_AWD_${prime}_0000_-NONE-_-NONE-` });
     const SAMPLE = {
       ...FIXTURE, recipients: NW, years: { results: years },
+      // The award data links the three: each child record states the parent.
+      profiles: profilesOf({ NWC222BBB222: parentIs("NWC222BBB222", "NWP111AAA111"), NWC333CCC333: parentIs("NWP111AAA111") }),
       awards: { results: [nwAward(1, { Description: "" }), nwAward(2), nwAward(3, { "Recipient Name": "", "Recipient UEI": "NWC333CCC333" })] },
       subawards: { results: [nwSub("4839991", 1122457999, "PA1"), nwSub("4839991", 1122100566.23, "PA2"), nwSub("4839991", 1122100566, "PA2"), nwSub("0004839991", 721686079.7, "PA3"), nwSub("4944768", 693200824, "PA4"), nwSub("4839991", 638110394.5, "PA5"), nwSub("4944768", 574803840, "PA6")] },
     };
@@ -406,6 +442,161 @@ try {
     // With no fiscal-year heading in the prose, the table gets a section of its own.
     ok(/\n## OBLIGATIONS BY FISCAL YEAR\n\nEvery fiscal year on record \[2\]:\n\n\| Fiscal year /.test(K.placeFiscalYearTable("## Snapshot\nText.", K.fiscalYearTable({ years: [{ fy: 2024, contractsUsd: 1, totalUsd: 1 }], totals: { peakFy: 2024 }, currentFy: 2027 }), 2)) && K.placeFiscalYearTable("x", "", 2) === "x", "with no fiscal-year heading the table is its own section; with no years nothing is added");
   }
+
+  // ---------------------------------------------------------- 5d. organizations only: the person rule
+  // Every name here is made up or a public company's.
+  {
+    const { nameShape, recipientVerdict, linkedUeis } = await import("../src/contractor-person.js");
+    for (const n of ["DOE, JANE", "DOE, JANE Q.", "Doe, John, Jr", "Doe, Jane, MD", "DE LA CRUZ, JUAN", "O'Brien, Mary-Kate", "Jane Doe", "Jane Q. Doe", "Dr Jane Doe", "Zephyr Moonbeam Jr", "John Doe DBA Doe Plumbing", "John and Mary Doe", "DOE, JOHN & MARY", "DOE, JANE ESQ MEDIATOR", "John Deere", "Raymond James", "Morgan Stanley"]) {
+      ok(nameShape(n) === "person", `"${n}" reads as a person's name (${nameShape(n)})`);
+    }
+    for (const n of ["Raymond James & Associates, Inc.", "Raymond James Financial", "Deere & Company", "John Deere Construction & Forestry Company", "Lockheed Martin Corporation", "Johnson, Mitchell & Associates", "Doe, Teasdale LLP", "Jane Doe Consulting", "Jane Doe Living Trust", "George Mason University", "Anne Arundel County", "3M", "Science Applications International Corporation"]) {
+      ok(nameShape(n) === "organization", `"${n}" reads as an organization's name (${nameShape(n)})`);
+    }
+    for (const n of ["Lockheed Martin", "Booz Allen Hamilton", "General Dynamics", "Raytheon", "Northrop Grumman", "Smith & Jones", "Austin Powder", "Zephyr Moonbeam"]) {
+      ok(nameShape(n) === "unclear", `"${n}" is neither by its words alone (${nameShape(n)})`);
+    }
+    const v = (name, businessTypes, more = {}) => recipientVerdict({ name, businessTypes, ...more });
+    ok(v("EXAMPLE SYSTEMS INC", ["individuals"]).individual === true && v("DOE, JANE", ["individuals"]).reason === "typed-individual", "a record the award data types as an individual is one, whatever its name");
+    ok(v("DOE, JANE Q.", ["category_business", "small_business"]).individual === true && v("DOE, JANE", []).individual === true && v("JANE DOE", null).reason === "person-name-unread-profile", "a person-shaped name typed only as a small business is a sole proprietor under their own name, and an unread profile fails closed");
+    ok(v("DOE, JANE", ["sole_proprietorship", "corporate_entity_not_tax_exempt"]).individual === true && v("ZEPHYR MOONBEAM", ["sole_proprietorship", "small_business"]).individual === true, "a sole proprietorship under a name with no organization word is an individual, whatever else its types say");
+    ok(v("JOHN DEERE", ["category_business", "corporate_entity_not_tax_exempt"]).individual === false && v("RAYMOND JAMES", ["limited_liability_corporation"]).reason === "corporate-form", "John Deere and Raymond James are organizations when their records name a corporate form");
+    ok(v("RAYMOND JAMES", ["category_business"], { aliasIsOrg: true }).individual === false && v("MORGAN STANLEY", [], { parentOfOrg: true }).reason === "parent-of-organization", "so are they when another name on the profile is an organization's, or an organization-named record states them as its parent");
+    ok(v("RAYMOND JAMES", ["category_business", "small_business"]).individual === true && v("MORGAN STANLEY", []).individual === true, "a firm named like a person, with nothing in its records that says organization, is refused");
+    ok(v("LOCKHEED MARTIN", []).individual === false && v("EXAMPLE SYSTEMS INC", ["sole_proprietorship"]).individual === false && v("ZEPHYR MOONBEAM", ["category_business"]).individual === false, "an unclear name is an organization unless it is a sole proprietorship");
+    const P = new Map([["A", ["A", "X"]], ["B", ["B", "X"]], ["C", ["C"]], ["D", ["A"]], ["E", []]]);
+    ok(String(linkedUeis("A", ["B", "C", "D", "E"], P)) === "A,B,D" && String(linkedUeis("C", ["A", "B", "D", "E"], P)) === "C" && String(linkedUeis("E", ["A"], new Map())) === "E", "records are linked by a stated parent or a shared one, never by listing themselves as their own parent, and never with no profile read");
+
+    const person = (name, uei, level = "R", amount = 1) => ({ id: profileIdOf(uei || name, level), duns: "123456789", uei: uei || null, name, recipient_level: level, amount });
+    const SMALL = { business_types: ["category_business", "small_business"] };
+    const CORP = { business_types: ["category_business", "corporate_entity_not_tax_exempt"] };
+    const noName = (x, ...names) => names.every((n) => !JSON.stringify(x).toUpperCase().includes(n));
+
+    // A person's name, three same-name people under three UEIs and one with a suffix.
+    const people = { ...FIXTURE, recipients: { page_metadata: { total: 5 }, results: [person("DOE, JANE", "PPP111AAA111", "P", 489000), person("DOE, JANE", "PPP222BBB222"), person("DOE, JANE", "PPP333CCC333"), person("DOE, JANE ESQ MEDIATOR", "PPP444DDD444"), person("JANE DOE", null)] }, profiles: (id) => (id.includes(hexOf("JANE DOE")) ? { ...PROFILE, business_types: ["individuals"] } : { ...PROFILE, ...SMALL }) };
+    for (const asked of ["Doe, Jane", "DOE, JANE", "Jane Doe"]) {
+      e = await fails(people, { recipient: asked });
+      ok(e?.statusCode === 422 && e.hint === "individual-recipient" && e.charged === false && synthCalls === 0 && sent.length === 1 && sent[0].leg === "recipients", `"${asked}": a person's name is a free 422 before any award read and before the model (${e?.statusCode} ${e?.hint}, reads: ${sent.map((x) => x.leg).join(", ")})`);
+      ok(/covers organizations only/.test(e.message) && noName([e.message, e.candidates, e.fix], "DOE", "JANE", "PPP111AAA111") && e.candidates.length === 0, `its answer says the report covers organizations only and names nobody (${e.message})`);
+    }
+    ok(toolFields(e).hint === "individual-recipient" && toolFields(e).charged === false && typeof toolFields(e).fix === "string", "the answer's body carries the hint, charged false and the fix");
+    ok(kitSource.indexOf("throw individualRecipient(") > 0 && kitSource.indexOf("throw individualRecipient(") < kitSource.indexOf("reportChat({ model: reportSynthModel()"), "the refusal sits before the synthesis call, the run's settle point");
+    e = await fails({ ...people, recipients: down }, { recipient: "Jane Doe" });
+    ok(e?.statusCode === 422 && e.hint === "individual-recipient" && synthCalls === 0 && sent.every((x) => x.leg === "recipients"), "a person-shaped name whose profiles cannot be read is refused, not searched as text");
+
+    // A company named like a person. "John Deere" fits no exact organization:
+    // a free refusal that lists the organizations to ask again by.
+    const deere = { ...FIXTURE, recipients: { page_metadata: { total: 20 }, results: [person("DEERE & COMPANY", "DDD111AAA111", "P"), person("JOHN DEERE CONSTRUCTION & FORESTRY COMPANY", "DDD222BBB222", "C"), person("DEERE, JOHN", "DDD333CCC333")] }, profiles: profilesOf({ DDD111AAA111: CORP, DDD222BBB222: CORP, DDD333CCC333: SMALL }) };
+    e = await fails(deere, { recipient: "John Deere" });
+    ok(e?.statusCode === 422 && e.hint === "individual-recipient" && synthCalls === 0 && JSON.stringify(e.candidates) === JSON.stringify([{ name: "DEERE & COMPANY", ueis: ["DDD111AAA111"] }, { name: "JOHN DEERE CONSTRUCTION & FORESTRY COMPANY", ueis: ["DDD222BBB222"] }]), `"John Deere" with no organization of exactly that name: a free refusal that lists the organizations, and no individual (${JSON.stringify(e?.candidates)})`);
+    ok(/DEERE & COMPANY \(UEI DDD111AAA111\)/.test(e.message) && toolFields(e).candidates?.length === 2 && noName([e.message, e.candidates], "DEERE, JOHN", "DDD333CCC333"), "its message and body name the organizations to ask again by, never the person of a similar name");
+    stub(deere); prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
+    const byUei = await handler({ recipient: "DDD111AAA111" });
+    ok(synthCalls === 1 && byUei.meta.match.kind === "uei" && byUei.meta.organizations_only === true, "the way to proceed works: the organization's UEI is reported on");
+    // The same name as an organization's exact registered name is reported on,
+    // narrowed to that one record even with match any, with no same-name person beside it.
+    const james = { ...FIXTURE, recipients: { page_metadata: { total: 27 }, results: [person("JAMES, RAYMOND", "RRR333CCC333", "R", 900), person("RAYMOND JAMES", null, "R", 800), person("RAYMOND JAMES", "RRR111AAA111", "P", 700), person("RAYMOND JAMES & ASSOCIATES, INC.", "RRR222BBB222", "C", 600)] },
+      profiles: (id) => (id.includes(hexOf("RRR111AAA111")) ? { ...PROFILE, ...CORP } : id.includes(hexOf("RAYMOND JAMES")) ? { ...PROFILE, business_types: ["individuals"] } : id.includes(hexOf("RRR222BBB222")) ? { ...PROFILE, ...CORP } : { ...PROFILE, ...SMALL }),
+      awards: { results: [award(1, { "Recipient Name": "RAYMOND JAMES", "Recipient UEI": "RRR111AAA111" }), award(2, { "Recipient Name": "JAMES, RAYMOND", "Recipient UEI": "RRR333CCC333" })] } };
+    for (const match of ["exact", "any"]) {
+      stub(james); prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
+      const r = await handler({ recipient: "Raymond James", match });
+      const filt = sent.filter((x) => x.leg !== "recipients").map((x) => JSON.stringify(x.body.filters.recipient_search_text));
+      ok(synthCalls === 1 && r.meta.match.kind === "exact" && String(r.meta.match.figureUeis) === "RRR111AAA111" && filt.every((f) => f === '["RRR111AAA111"]'), `match ${match}: "Raymond James" as an organization's exact name is reported on, every read narrowed to its one UEI (${filt[0]})`);
+      ok(noName([r.report, synthPrompt, r.tables, r.meta], "JAMES, RAYMOND", "RRR333CCC333") && r.tables.find((t) => t.name === "recipients").rows.length === 2 && r.meta.individuals_left_out.profiles === 2, `match ${match}: the same-name people are in no list, table, prompt or meta field (${JSON.stringify(r.meta.individuals_left_out)})`);
+      ok(/This report covers organizations only: 2 matched recipient profiles and 1 award record that read as individuals are left out of its lists\./.test(r.report) && r.meta.individuals_left_out.awards === 1, "the report says, in code, that it left individuals out, and names none");
+    }
+    // A UEI: a sole proprietor's is refused, a company's is reported, and a
+    // profile that cannot be read falls back to the name on its award records.
+    const sole = { ...FIXTURE, recipients: { page_metadata: { total: 1 }, results: [person("DOE, JANE", "PPP111AAA111", "P")] }, profiles: profilesOf({ PPP111AAA111: { business_types: ["sole_proprietorship", "small_business"] } }), awards: { results: [award(1, { "Recipient Name": "DOE, JANE", "Recipient UEI": "PPP111AAA111" })] } };
+    e = await fails(sole, { recipient: "PPP111AAA111" });
+    ok(e?.statusCode === 422 && e.hint === "individual-recipient" && synthCalls === 0 && noName([e.message, e.candidates], "DOE", "JANE"), `a sole proprietor's UEI is refused before the model, with no name (${e?.statusCode} ${e?.hint})`);
+    e = await fails({ ...sole, recipients: down }, { recipient: "PPP111AAA111" });
+    ok(e?.statusCode === 422 && e.hint === "individual-recipient" && synthCalls === 0, "with the profile unread, a UEI whose award records name a person is refused");
+    stub({ ...FIXTURE, recipients: down }); prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
+    ok((await handler({ recipient: "ABC123DEF456" })).meta.match.kind === "uei" && synthCalls === 1, "control: with the profile unread, a UEI whose award records name a company is reported on");
+
+    // A text match that reaches individuals' records: their rows are left out
+    // of the awards, the sub-awards and the profiles, and counted.
+    const mixed = { ...FIXTURE, recipients: { page_metadata: { total: 9 }, results: [person("EXAMPLE SYSTEMS INC", "ABC123DEF456", "C"), person("EXAMPLE, SAM", "PPP555EEE555"), person("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888", "C")] }, profiles: profilesOf({ PPP555EEE555: SMALL }),
+      awards: { results: [award(1), award(2, { "Recipient Name": "EXAMPLE, SAM", "Recipient UEI": "PPP555EEE555" }), award(3), award(4, { "Recipient Name": "Jane Q. Doe", "Recipient UEI": "" })] },
+      subawards: { results: [{ ...FIXTURE.subawards.results[0] }, { ...FIXTURE.subawards.results[0], "Sub-Award ID": "S-0002", "Sub-Awardee Name": "DOE, JOHN" }] } };
+    stub(mixed); prose = "## Snapshot\nThe search matched 42 contract awards [4].";
+    const m = await handler({ recipient: "Example", match: "any" });
+    ok(m.meta.match.figures === "text" && JSON.stringify(m.meta.individuals_left_out) === '{"profiles":1,"awards":2,"subAwards":1}' && m.tables.find((t) => t.name === "awards").rows.length === 2 && m.tables.find((t) => t.name === "subawards").rows.length === 1, `a text match leaves every record naming an individual out of its lists and counts them (${JSON.stringify(m.meta.individuals_left_out)})`);
+    ok(noName([m.report, synthPrompt, m.tables, m.meta, m.sources], "EXAMPLE, SAM", "PPP555EEE555", "JANE Q", "DOE, JOHN"), "no individual's name or UEI is in the report, the prompt, the tables or the meta");
+    ok(/1 matched recipient profile, 2 award records and 1 sub-award record that read as individuals are left out of its lists\./.test(m.report) && /Never name or describe an individual\./.test(synthPrompt), "the report and the material both say individuals were left out");
+    e = await fails({ ...FIXTURE, recipients: { page_metadata: { total: 2 }, results: [person("EXAMPLE SYSTEMS HOLDING CORPORATION", "MBP111AAA222", "P"), person("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888", "C"), person("DOE, JANE", "PPP666FFF666")] }, profiles: profilesOf({ PPP666FFF666: SMALL }) }, { recipient: "Example Sys" });
+    ok(e?.hint === "ambiguous-recipient" && e.candidates.length === 2 && noName([e.message, e.candidates], "DOE, JANE", "PPP666FFF666"), "the similar-names list of an ambiguous name holds organizations only");
+
+    // The card door asks before it takes payment (contractorPrecheck).
+    const pre = async (answers, input) => { stub(answers); try { await K.contractorPrecheck(input); return null; } catch (err) { return err; } };
+    ok((await pre(FIXTURE, { recipient: "Lockheed Martin" })) === null && sent.length === 0 && profileReads.length === 0, "a name that does not read as a person's is passed with no read at all");
+    e = await pre(people, { recipient: "Doe, Jane" });
+    ok(e?.statusCode === 422 && e.hint === "individual-recipient" && noName([e.message], "DOE", "JANE") && sent.length === 1 && sent[0].leg === "recipients", "a person's name is refused before the session, from the free profile read alone");
+    ok(e.message === K.CARD_INDIVIDUAL_REFUSAL && e.message.length <= 200 && /organizations only/.test(e.message) && /UEI/.test(e.message) && !/charged/i.test(e.message), `its message fits the 200 characters the checkout page shows, with the way to proceed (${e.message.length})`);
+    ok((await pre(james, { recipient: "Raymond James" })) === null && (await pre(deere, { recipient: "John Deere" }))?.candidates?.length === 2, "Raymond James as an exact organization is passed; John Deere with no exact organization is refused with the organizations to ask by");
+    ok((await pre({ ...people, recipients: down }, { recipient: "Jane Doe" }))?.hint === "individual-recipient" && (await pre(sole, { recipient: "PPP111AAA111" }))?.hint === "individual-recipient" && (await pre(deere, { recipient: "DDD111AAA111" })) === null, "a failed lookup on a person-shaped name is a refusal; a sole proprietor's UEI is refused and a company's passed");
+    const checkoutSrc = readFileSync(new URL("../src/human-checkout.js", import.meta.url), "utf8");
+    ok(/if \(precheck\) await precheck\(p, input\);/.test(checkoutSrc) && checkoutSrc.indexOf("if (precheck) await precheck(p, input);") < checkoutSrc.indexOf("const session = await createWithConsent(stripe"), "the card checkout runs the precheck before it creates the payment session");
+    ok(/precheck: \(p, input\) => \(p\.slug === "contractor-report" \? contractorPrecheck\(\{ recipient: input \}\) : undefined\)/.test(serverSource()), "the server hands the contractor report's precheck to the card checkout");
+  }
+
+  // ---------------------------------------------------------- 5e. never merged on a name alone
+  {
+    const org = (name, uei, level = "C", amount = 1) => ({ id: profileIdOf(uei, level), duns: "123456789", uei, name, recipient_level: level, amount });
+    // Three records of one name under three UEIs the data does not link.
+    const three = { ...FIXTURE, recipients: { page_metadata: { total: 3 }, results: [org("ACME BUILDERS LLC", "AAA111AAA111", "R", 900), org("Acme Builders, L.L.C.", "BBB222BBB222", "R", 500), org("ACME BUILDERS LLC", "CCC333CCC333", "R", 100)] },
+      awards: { results: [award(1, { "Recipient Name": "ACME BUILDERS LLC", "Recipient UEI": "AAA111AAA111" }), award(2, { "Recipient Name": "ACME BUILDERS LLC", "Recipient UEI": "CCC333CCC333" })] } };
+    stub(three); prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
+    const r = await handler({ recipient: "Acme Builders" });
+    const filt = sent.filter((x) => x.leg !== "recipients").map((x) => JSON.stringify(x.body.filters.recipient_search_text));
+    ok(filt.length === 5 && filt.every((f) => f === '["AAA111AAA111"]') && String(r.meta.match.figureUeis) === "AAA111AAA111" && r.meta.match.linked === "one-uei", `three same-name UEIs with no link in the data: every figure is one UEI's, the first the search ranks (${filt[0]})`);
+    ok(JSON.stringify(r.meta.match.unmerged) === '[{"name":"Acme Builders, L.L.C.","uei":"BBB222BBB222"},{"name":"ACME BUILDERS LLC","uei":"CCC333CCC333"}]', `the other two are listed as separate, unmerged candidates (${JSON.stringify(r.meta.match.unmerged)})`);
+    ok(r.report.split("\n")[2].startsWith("**Name search, exact organization: figures for its 1 UEI** · ") && /2 other recipient records carry the same name under UEIs the award data does not link to the one reported here: UEI BBB222BBB222, UEI CCC333CCC333\. They are separate recipients and are not part of any figure in this report; ask again with one of those UEIs for a report on it\./.test(r.report), "the report says so in code, and how to ask for one of the others");
+    ok(/2 other recipient records of the same name sit under UEIs the data does not link to this one \(BBB222BBB222, CCC333CCC333\): separate recipients, in no figure below\./.test(synthPrompt) && /one recipient only where the SEARCH block says the award data links their UEIs/.test(synthPrompt), "the material and the rules tell the writer they are separate recipients");
+    ok(r.tables.find((t) => t.name === "awards").rows.every((row) => row[3] === "AAA111AAA111") && r.meta.awards_list.leftOutOtherUeis === 1, "an award under another same-name UEI is not in the list");
+    // The same three, linked by the data: one states the first as its parent,
+    // the third shares a parent with the first.
+    stub({ ...three, profiles: profilesOf({ AAA111AAA111: parentIs("AAA111AAA111", "PARENT000001"), BBB222BBB222: parentIs("AAA111AAA111"), CCC333CCC333: parentIs("CCC333CCC333", "PARENT000001") }) });
+    const linked = await handler({ recipient: "Acme Builders" });
+    ok(String(linked.meta.match.figureUeis) === "AAA111AAA111,BBB222BBB222,CCC333CCC333" && linked.meta.match.unmerged.length === 0 && linked.meta.match.linked === "parent-child" && /The award data links these UEIs as one recipient/.test(synthPrompt) && !/does not link/.test(linked.report), `the same three are one recipient when the profiles state a parent and child link (${linked.meta.match.figureUeis})`);
+    // A failed profile read links nothing.
+    stub({ ...three, profiles: () => new Response("down", { status: 503 }) });
+    const unread = await handler({ recipient: "Acme Builders" });
+    ok(String(unread.meta.match.figureUeis) === "AAA111AAA111" && unread.meta.match.unmerged.length === 2, "with the profiles unread nothing is linked: one UEI, the others unmerged");
+    ok(profileReads.length === 3 && profileReads.every((x) => x.method === "GET") && !/duns|address|Example Way|123456789|987654321/i.test(JSON.stringify(await (async () => { stub(three); return probeContractor("Acme Builders", { now: NOW }); })())), "each matched profile is read once, and no DUNS number or address of a profile is kept");
+    ok(JSON.stringify(K.profileFacts({ business_types: ["Small_Business", 7], parent_uei: "aaa111aaa111", parents: [{ parent_uei: "PARENT000001" }, { parent_uei: "bad" }], alternate_names: ["ACME BUILDERS OF OHIO INC"], duns: "123456789", location: { address_line1: "1 Example Way" } })) === '{"businessTypes":["small_business"],"parentUeis":["AAA111AAA111","PARENT000001"],"aliasIsOrg":true}', "a profile is read for its business types, the parent UEIs it states and whether an alias is an organization's, and nothing else");
+  }
+
+  // ---------------------------------------------------------- 5f. one rewrite for figures the check cannot find
+  {
+    const usage = (cost) => ({ cost, prompt_tokens: 8000, completion_tokens: 2000 });
+    const bad1 = "## Snapshot\nContract obligations were $749,000.25 [2]. The search matched 42 contract awards and roughly $987,654 a year [2].";
+    const good2 = "## Snapshot\nContract obligations were $749,000.25 [2]. The search matched 42 contract awards [4].";
+    // The first draft invents a figure; the rewrite removes it.
+    stub({ ...FIXTURE, synth: (n) => ({ choices: [{ message: { content: n === 1 ? bad1 : good2 }, finish_reason: "stop" }], usage: usage(0.05) }) });
+    let r = await handler({ recipient: "Example Systems" });
+    ok(synthCalls === 2 && r.grounding.verdict === "ok" && r.grounding.rewrite.state === "kept" && r.grounding.rewrite.firstVerdict === "unsupported_numbers" && r.grounding.rewrite.firstUnsupportedCount === 1 && r.grounding.rewrite.finalVerdict === "ok" && !/987,654/.test(r.report), `an unsupported figure gets one rewrite, checked again, and the corrected report ships (${JSON.stringify(r.grounding.rewrite)})`);
+    const again = synthBodies[1];
+    ok(again.messages.length === 3 && again.messages[0].content === synthPrompt && again.messages[1].role === "assistant" && again.messages[1].content === bad1 && /could not find this figure there/.test(again.messages[2].content) && /\$987,654/.test(again.messages[2].content) && /Use ONLY the material/.test(again.messages[2].content) && again.max_tokens <= CONTRACTOR_TIERS["contractor-report"].synthMaxTokens && again.model === synthBodies[0].model, "the rewrite shows the writer its draft, names the figure, allows only the material, and asks for no more tokens than the tier's cap");
+    // Still unsupported after the rewrite: the first draft ships, and the field says so. Never a third call.
+    stub({ ...FIXTURE, synth: () => ({ choices: [{ message: { content: bad1 }, finish_reason: "stop" }], usage: usage(0.05) }) });
+    r = await handler({ recipient: "Example Systems" });
+    ok(synthCalls === 2 && r.grounding.verdict === "unsupported_numbers" && r.grounding.rewrite.state === "discarded" && r.grounding.rewrite.finalUnsupportedCount === 1 && /987,654/.test(r.report), `a rewrite that is no better is discarded after exactly one try, and the report still says the figure is unsupported (${synthCalls} calls, ${r.grounding.rewrite.state})`);
+    // The tier's ceiling: a first call that leaves no room for a second is not rewritten.
+    stub({ ...FIXTURE, synth: () => ({ choices: [{ message: { content: bad1 }, finish_reason: "stop" }], usage: usage(0.27) }) });
+    r = await handler({ recipient: "Example Systems" });
+    ok(synthCalls === 1 && r.grounding.verdict === "unsupported_numbers" && r.grounding.rewrite.state === "skipped" && !("reason" in r.grounding.rewrite) && !/cost|budget|usd|\$0\./i.test(JSON.stringify(r.grounding.rewrite)), `a rewrite the tier's ceiling has no room for is skipped, and the answer carries no cost wording (${JSON.stringify(r.grounding.rewrite)})`);
+    // A rewrite that fails upstream never fails the report.
+    stub({ ...FIXTURE, synth: (n) => (n === 1 ? { choices: [{ message: { content: bad1 }, finish_reason: "stop" }], usage: usage(0.05) } : { error: { message: "upstream is down" } }) });
+    r = await handler({ recipient: "Example Systems" });
+    ok(synthCalls === 2 && r.grounding.rewrite.state !== "kept" && /987,654/.test(r.report) && r.grounding.verdict === "unsupported_numbers", `a rewrite that comes back with nothing leaves the first draft as the answer (${r.grounding.rewrite.state})`);
+    // A grounded draft is never rewritten.
+    stub({ ...FIXTURE, synth: () => ({ choices: [{ message: { content: good2 }, finish_reason: "stop" }], usage: usage(0.05) }) });
+    r = await handler({ recipient: "Example Systems" });
+    ok(synthCalls === 1 && r.grounding.rewrite.state === "not_needed" && r.grounding.verdict === "ok", "a draft the check passes is not rewritten");
+  }
 } finally { globalThis.fetch = realFetch; }
 
 // ------------------------------------------------------------ 6. wiring
@@ -445,7 +636,7 @@ try {
   {
     const { execFileSync } = await import("node:child_process");
     const root = fileURLToPath(new URL("..", import.meta.url));
-    const files = execFileSync("git", ["ls-files", "README.md", "llms-install.md", "wiki", "docs", "examples", "mcp/README.md", "client/README.md", "tollbooth/README.md", "adapters", "openclaw"], { cwd: root, encoding: "utf8" }).split("\n").filter((f) => f.endsWith(".md"));
+    const files = execFileSync("git", ["ls-files", "README.md", "llms-install.md", "wiki", "docs", "examples", "mcp/README.md", "client/README.md", "tollbooth/README.md", "tollbooth/REFERENCE.md", "adapters", "openclaw"], { cwd: root, encoding: "utf8" }).split("\n").filter((f) => f.endsWith(".md"));
     const NAMES = /contractor-report|federal contractor/i, SWITCH = /CONTRACTOR_REPORT/;
     const scanLines = (text) => String(text).split("\n").filter((l) => NAMES.test(l) && !SWITCH.test(l));
     ok(scanLines("run `contractor-report` for it").length === 1 && scanLines("with CONTRACTOR_REPORT=on, `contractor-report` is listed").length === 0, "control: a line that names the report without its switch is flagged, one that names the switch is not");

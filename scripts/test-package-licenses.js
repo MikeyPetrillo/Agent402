@@ -38,6 +38,12 @@ for (const dir of PACKAGES) {
   if (!pkg.private && pkg.name && dir !== "facilitator") ok(readme.includes("`" + pkg.name + "`"), `root README's license sentence names ${pkg.name} as an MIT package`);
   if (existsSync(new URL(`${dir}/README.md`, root))) ok(/MIT/.test(read(`${dir}/README.md`)), `${dir}/README.md states MIT`);
 }
+// NOTICE and CONTRIBUTING.md list the MIT directories too: each top-level package directory is named in both
+// (the adapters as one `adapters/*` entry).
+for (const file of ["NOTICE", "CONTRIBUTING.md"]) {
+  const text = read(file);
+  for (const dir of [...PACKAGES.filter((d) => !d.startsWith("adapters/")), "adapters/*"]) ok(new RegExp(`(^|[\\s\`(])${dir.replace(/[*]/g, "\\*")}(/|\\s|\`)`, "m").test(text), `${file} names ${dir} in its MIT list`);
+}
 ok(/every \*\*published npm package\*\* is MIT/.test(readme), "root README states the split in one sentence a reviewer can find");
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

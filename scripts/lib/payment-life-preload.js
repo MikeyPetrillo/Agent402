@@ -1,7 +1,7 @@
 // A server under test whose payments age fast, loaded with --import
 // (scripts/test-settle-first-routes.js):
 //   TEST_SVM_LIFE_SECONDS  the Solana transaction life src/rail-validity.js
-//                          counts, in place of its 45 s, so a run can outlast
+//                          counts, in place of its 28 s, so a run can outlast
 //                          it in seconds (the source line must match, or the
 //                          load fails);
 //   SIGUSR2                moves this process's clock ten minutes ahead, past
@@ -10,7 +10,7 @@ import { registerHooks } from "node:module";
 
 const life = Number(process.env.TEST_SVM_LIFE_SECONDS);
 if (life > 0) {
-  const LINE = "export const SVM_BLOCKHASH_LIFE_SECONDS = 45;";
+  const LINE = "export const SVM_BLOCKHASH_LIFE_SECONDS = 28;";
   registerHooks({
     load(url, context, next) {
       const out = next(url, context);

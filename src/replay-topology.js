@@ -18,7 +18,12 @@
 //     window from its start;
 //   - this container is draining (SIGTERM): its replacement is already live.
 // A long-running or composite route always needs it (its run outlives the
-// overlap window, so the window cannot vouch for it).
+// overlap window, so the window cannot vouch for it). So does a route whose
+// run costs something real upstream (`costly`: src/upstream-cost-class.js,
+// read from the tool's own definition): a second run of one payment there is
+// money spent that no later layer gives back, so it is refused before its
+// handler runs, with nothing charged, rather than served on a per-process
+// claim.
 import { leaseReplicas } from "./state-db.js";
 
 let bootedAt = Date.now();
@@ -48,6 +53,6 @@ export function mayHaveSiblings({ env = process.env, now = Date.now(), startedAt
 }
 
 /** requireShared for replayGuard.begin. */
-export function sharedClaimRequired({ longRunning = false, ...opts } = {}) {
-  return !!longRunning || mayHaveSiblings(opts);
+export function sharedClaimRequired({ longRunning = false, costly = false, ...opts } = {}) {
+  return !!longRunning || !!costly || mayHaveSiblings(opts);
 }

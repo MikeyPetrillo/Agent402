@@ -289,6 +289,11 @@ async function call(input) {
   const pngHeadB64 = (w, h) => pngHead(w, h).toString("base64");
   const hadFreeMode = process.env.FREE_MODE;
   delete process.env.FREE_MODE; // the gate verified the payment: the signed payer is the caller
+  // The wallets in these cases have each paid before (a paid record), so a
+  // wallet's first large image runs whole; a caller with no paid record is
+  // the case under "a large image's first run" below.
+  const paidRecord = await import("../src/paid-record.js");
+  paidRecord._setPaidRecordForTest(() => true);
 
   // --- the reproduction: one party's wallets and addresses, each with a slow
   // large image in the engine or waiting, against another payer's large image.
@@ -794,6 +799,34 @@ async function call(input) {
       const nb2 = await L.acquire(5_000, admissionCallerOf(paid(9, S))).then(() => null, (e) => e);
       ok(ownExcess(nb2), `...and holding a place, its next call is the one refused (got ${nb2?.statusCode})`);
       h0(); await drain([nb, ...hLine]);
+      // Two buyers behind one address whose payments name no signed payer (a
+      // Solana, Algorand or Stellar payment, a card): each payment is its own
+      // caller, so the second is a newcomer and not the first one's excess.
+      {
+        const { placeCallerOf } = await import("../src/dispatch-caller.js");
+        const sol = (n, ip = S) => { const headers = { "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }, payload: { transaction: `tx${n}` } })).toString("base64") }; return { ip, headers, header(k) { return headers[String(k).toLowerCase()]; } }; };
+        const card = (n, ip = S) => { const r = { ip, headers: { authorization: `Payment card${n}` }, header() { return undefined; } }; r.stripeSettling = true; return r; };
+        const k1 = placeCallerOf(sol(1)), k1again = placeCallerOf(sol(1)), k2 = placeCallerOf(sol(2));
+        ok(/^paid:[0-9a-f]{32}$/.test(k1[0]) && k1[1] === `ip:${S}` && k1[0] === k1again[0] && k1[0] !== k2[0] && k2[1] === `ip:${S}`, `a payment that names no payer is its own caller key, ahead of the shared address (${JSON.stringify(k1)})`);
+        ok(JSON.stringify(placeCallerOf(paid(8, S))) === JSON.stringify(admissionCallerOf(paid(8, S))) && JSON.stringify(placeCallerOf({ ip: S, headers: {}, header() { return undefined; } })) === JSON.stringify([`ip:${S}`]) && /^paid:/.test(placeCallerOf(card(1))[0]) && placeCallerOf(card(1))[0] !== placeCallerOf(card(2))[0] && JSON.stringify(placeCallerOf({ ip: S, headers: { authorization: "Payment x" }, header() { return undefined; } })) === JSON.stringify([`ip:${S}`]),
+          "a signed caller keeps its keys, an unpaid request keeps its address alone, a card payment its gate took is its own caller, and an Authorization header no gate took keys nothing");
+        {
+          const { readFileSync } = await import("node:fs");
+          const srcOf = (f) => readFileSync(new URL(`../src/tools/${f}`, import.meta.url), "utf8");
+          ok(/function ocrCallerOf\(req\) \{\s*return placeCallerOf\(req\);/.test(srcOf("ocr-kit.js")) && /const who = placeCallerOf\(req\);/.test(srcOf("stt-kit.js")), "the large-image line and the audio decode pool hold a request's place under those keys");
+        }
+        const s0 = await L.acquire(50, placeCallerOf(sol(10)));
+        const sLine = fillWith((i) => placeCallerOf(sol(11 + i)));
+        const sNew = got(L.acquire(5_000, placeCallerOf(sol(40))));
+        ok(await waitingStill([...sLine, sNew]) && L.state().waiting === SOFT + 1, `a second such buyer behind the same address is admitted over the bound, not refused as the first one's excess (${L.state().waiting} waiting)`);
+        // At the hard bound the address holding the most still gives up its newest place to a caller from elsewhere.
+        const sMore = crowd(OVER - 1);
+        await sleep(5);
+        const elsewhere = got(L.acquire(5_000, placeCallerOf(sol(41, "198.51.100.199"))));
+        const sShed = await settledWithin(sNew, 200, "still queued");
+        ok(sShed?.statusCode === 503 && L.state().waiting === HARD, `at the hard bound the newest place held under that address goes to a caller from another one (${sShed?.statusCode ?? sShed})`);
+        s0(); await drain([elsewhere, ...sMore, ...sLine]);
+      }
       ok(!L.state().busy && L.state().callers === 0, "every place is released after the shared-address cases");
       // A CDN request with no proof of its client's address and no signed
       // key names no caller. Such requests share no holding key: each is a
@@ -1000,6 +1033,64 @@ async function call(input) {
     ok(room.state("x").running === 0 && room.state("x").callers === 0, "the room empties after the ticket cases");
   }
 
+  // --- a large image's first run: a caller with a paid record keeps it whole,
+  // one with none gives way a turn after another caller's image waits ---
+  {
+    const { _setPaidRecordForTest } = paidRecord;
+    const { ocrLargeFirstRunWhole } = await import("../src/tools/ocr-kit.js");
+    L.reset?.();
+    const restore = L.limits?.({ turnMs: 150, waitMs: 6_000, runMaxMs: 5_000, retireMs: 200 }) ?? (() => {});
+    const hadFree = process.env.FREE_MODE;
+    delete process.env.FREE_MODE;
+    _setPaidRecordForTest((p) => p === wallet(901));
+    try {
+      /** `who` takes the large engine (its first image), then another caller's image waits. */
+      const probe = async (who, waiter) => {
+        const rel = await L.acquire(2_000, who);
+        const alone = rel.turn.yieldAt(150);
+        const other = waiter ? L.acquire(4_000, waiter) : null;
+        if (other) await sleep(20);
+        const seen = { fresh: rel.turn.fresh, alone, yieldAt: rel.turn.yieldAt(150), startedAt: rel.turn.startedAt };
+        rel();
+        if (other) (await other)();
+        return seen;
+      };
+      const unpaid = await probe(payer(900, "198.51.100.200"), payer(910, "198.51.100.210"));
+      ok(unpaid.alone === Infinity && Number.isFinite(unpaid.yieldAt) && unpaid.yieldAt - unpaid.startedAt >= 150 && unpaid.yieldAt - unpaid.startedAt < 400,
+        `a wallet with no paid record, on its first large image: never cut while nobody waits, and it gives way one turn after another caller's image waits (${unpaid.yieldAt - unpaid.startedAt} ms)`);
+      const paid = await probe(payer(901, "198.51.100.201"), payer(911, "198.51.100.211"));
+      ok(paid.fresh === true && paid.yieldAt === Infinity, "a wallet that has paid keeps its whole first large image while another caller waits");
+      const address = await probe(["ip:198.51.100.202"], payer(912, "198.51.100.212"));
+      ok(Number.isFinite(address.yieldAt), "a caller that names only an address has no paid record: its first large image gives way the same");
+      const credits = await probe(["credits:key-1", "ip:198.51.100.203"], payer(913, "198.51.100.213"));
+      ok(credits.fresh === true && credits.yieldAt === Infinity, "a prepaid credits key has paid: its first large image runs whole");
+      ok(ocrLargeFirstRunWhole([`payer:${wallet(901)}`]) === true && ocrLargeFirstRunWhole([`tempo:${wallet(901)}`]) === true && ocrLargeFirstRunWhole([`payer:${wallet(900)}`, "ip:198.51.100.1"]) === false && ocrLargeFirstRunWhole(["paid:abc", "ip:198.51.100.1"]) === false && ocrLargeFirstRunWhole(null) === false,
+        "the rule reads the caller's own keys: a signed payer or a Tempo sender with a paid sale, or a credits key");
+      process.env.FREE_MODE = "true";
+      ok(ocrLargeFirstRunWhole(["ip:198.51.100.1"]) === true, "control: a free server, where nobody can pay, keeps every caller's first image whole");
+      delete process.env.FREE_MODE;
+      // Refuses nobody: the unpaid wallet's image is admitted, and with a full
+      // line of paid wallets each is read.
+      const first = await L.acquire(2_000, payer(920, "198.51.100.220"));
+      const second = got(L.acquire(4_000, payer(921, "198.51.100.221")));
+      await sleep(20);
+      ok(L.state().waiting === 1 && L.state().busy === true, "nobody is refused for it: the next caller's image waits its turn");
+      first();
+      const rel2 = await second; if (typeof rel2 === "function") rel2();
+      {
+        const { readFileSync } = await import("node:fs");
+        const kit = readFileSync(new URL("../src/tools/ocr-kit.js", import.meta.url), "utf8");
+        const body = kit.slice(kit.indexOf("async function doRecognize("), kit.indexOf("if (out.cut)"));
+        ok(/takeTurn\(large \? LARGE_LANE : laneOf\(lang\), who,/.test(body) && /firstRunWhole: lane !== LARGE_LANE \|\| ocrLargeFirstRunWhole\(who\)/.test(kit), "an image's run takes its turn under that rule, on the large lane only");
+      }
+    } finally {
+      _setPaidRecordForTest(() => true);
+      if (hadFree === undefined) delete process.env.FREE_MODE; else process.env.FREE_MODE = hadFree;
+      restore();
+      L.reset?.();
+    }
+  }
+
   // --- who is asked to give way: the record of engine use (src/caller-turns.js) ---
   {
     const { createCallerTurns } = await import("../src/caller-turns.js");
@@ -1094,8 +1185,9 @@ async function call(input) {
     const after = await ocr.handler({ image: small.toString("base64"), lang: "tur" }, { headers: {}, ip: "203.0.113.21" });
     ok(after.text === "after", "the next image in that language is read by a fresh worker");
 
-    // A caller's FIRST image (no engine time on record) runs to the end even
-    // while another caller's image waits, and that one is read next.
+    // A caller's FIRST image (no engine time on record; a wallet that has
+    // paid) runs to the end even while another caller's image waits, and that
+    // one is read next.
     restore();
     const restore2 = L.limits({ turnMs: 150, waitMs: 2_000, runMaxMs: 5_000, retireMs: 200 });
     L.reset();
@@ -1103,7 +1195,7 @@ async function call(input) {
     const long = pngHead(4200, 4200); // the stand-in takes five turns' time on this one
     __ocrTest.inject("tur", quickThen(750, "long"));
     t0 = Date.now();
-    const firstTimer = ocr.handler({ image: long.toString("base64"), lang: "tur" }, { headers: {}, ip: "203.0.113.22" }).then((r) => r, (e) => e);
+    const firstTimer = ocr.handler({ image: long.toString("base64"), lang: "tur" }, paidReq(wallet(0xc22), "203.0.113.22")).then((r) => r, (e) => e);
     await sleep(100);
     const behind = ocr.handler({ image: big.toString("base64"), lang: "tur" }, { headers: {}, ip: "203.0.113.23" }).then((r) => ({ r, ms: Date.now() - t0 }), (e) => ({ r: e, ms: Date.now() - t0 }));
     const whole = await firstTimer;
@@ -1399,6 +1491,7 @@ async function call(input) {
     }
     ok(!L.state().busy && L.state().callers === 0, "every place is released after the caller cases");
   }
+  paidRecord._resetPaidRecordForTest();
   if (hadFreeMode === undefined) delete process.env.FREE_MODE; else process.env.FREE_MODE = hadFreeMode;
   L.reset();
 

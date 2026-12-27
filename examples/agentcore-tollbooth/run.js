@@ -105,7 +105,7 @@ try {
     console.error(`FAIL — expected paidVia=pow, got ${out.result.paidVia}`);
     process.exit(1);
   }
-  console.log("PASS — Strands agent paid the tollbooth over x402-style PoW and got the gated content.");
+  console.log("PASS: Strands agent paid the tollbooth over x402-style PoW and got the gated content.");
 } finally {
   server.close();
 }

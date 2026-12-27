@@ -11,17 +11,30 @@
 // Counts are derived from the live catalog (runtime surfaces stay exact); the
 // prose claim is the evergreen "500+". No secrets, no strategy - this is a
 // public instruction sheet an agent will read verbatim.
+import { isHostedService, operatorIdentity } from "./operator-identity.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { REPO_URL } from "./repo-link.js";
 import { UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { creditsSalesEnabled, creditsKeyQualifier, creditsPayPhrase } from "./credits-sales.js";
 import { isComputePayable, POW_DIFFICULTY, powCostPhrase } from "./pow.js";
-import { RAILS } from "./rails.js";
+import { liveRails } from "./rails.js";
 import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { tempoCurrencyPhrase } from "./mpp-tempo.js";
 import { meteredRoutesInline, meteredFromPrice, meteredQuoteSentence, meteredCurl, flatTiersLine } from "./metered-lead.js";
 import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 // (isComputePayable + POW_DIFFICULTY both live in pow.js - same import seo.js uses)
+
+/** The lines that put the served sheet where a host reads skills, one host
+ *  per pair (a comment, then its command). One source for the sheet's own
+ *  header and the /skills page; scripts/test-skill-snippets.js runs them. */
+export function skillInstallLines(baseUrl) {
+  return [
+    "# Claude Code, every project (for one project: .claude/skills/agent402/ inside it)",
+    `mkdir -p ~/.claude/skills/agent402 && curl -fsSL ${baseUrl}/SKILL.md -o ~/.claude/skills/agent402/SKILL.md`,
+    "# OpenClaw (shared skills folder; then: openclaw gateway restart)",
+    `mkdir -p ~/.openclaw/skills/agent402 && curl -fsSL ${baseUrl}/SKILL.md -o ~/.openclaw/skills/agent402/SKILL.md`,
+  ].join("\n");
+}
 
 function toolList(catalog) {
   return Object.values(catalog || {});
@@ -31,11 +44,11 @@ export function skillMd(baseUrl, catalog) {
   const tools = toolList(catalog);
   const powCount = tools.filter(isComputePayable).length;
   const total = tools.length;
-  // Chains read from RAILS, never typed: the EVM rails one EVM key pays on,
+  // Chains read from the live offer (src/rails.js liveRails), never typed: the EVM rails one EVM key pays on,
   // and the non-EVM rails that need their own key.
-  const evmUsdc = RAILS.filter((r) => r.chainId && r.asset === "USDC").map((r) => r.name);
-  const evmOther = RAILS.filter((r) => r.chainId && r.asset !== "USDC").map((r) => `${r.asset} on ${r.name}`);
-  const nonEvm = RAILS.filter((r) => !r.chainId).map((r) => r.name);
+  const evmUsdc = liveRails().filter((r) => r.chainId && r.asset === "USDC").map((r) => r.name);
+  const evmOther = liveRails().filter((r) => r.chainId && r.asset !== "USDC").map((r) => `${r.asset} on ${r.name}`);
+  const nonEvm = liveRails().filter((r) => !r.chainId).map((r) => r.name);
   // Which clients get the x402 offer alone (src/mpp-offer-gate.js); "" when
   // the gate is off or no MPP challenge is sent.
   const offerGate = mppOfferGateSentenceIfOffered();
@@ -65,8 +78,20 @@ ${baseUrl}. Every priced endpoint answers an unpaid call with HTTP 402: a
 machine-readable price and the ways this instance takes payment (x402, and MPP
 where it is enabled); a prepaid credits key${creditsKeyQualifier()} also works
 as a Bearer key ${creditsSalesEnabled() ? `(new keys are sold by ${creditsPayPhrase()} at ${baseUrl}/credits)` : "(new credits are not on sale)"}. There is no signup and no human in the loop: the
-payment is the identity. Maintainer: Havok Holdings LLC. Source:
+payment is the identity. ${isHostedService(baseUrl) ? "Maintainer: Havok Holdings LLC." : operatorIdentity(baseUrl).sentence} Source:
 ${REPO_URL}
+
+Install this sheet as a skill: it is one file, kept in a folder named
+\`agent402\` inside the host's skills folder.
+
+\`\`\`bash
+${skillInstallLines(baseUrl)}
+\`\`\`
+
+Any other host that reads Agent Skills takes the same file as
+\`<its skills folder>/agent402/SKILL.md\`. Start a new session so the host
+lists it. Reading it needs no install: the instructions below work as plain
+text.
 
 ## What I can accomplish
 
@@ -85,6 +110,9 @@ ${REPO_URL}
 - Run multi-tool workflows in one paid call (skill packs, \`POST /api/skill/<slug>\`).
 - Route a task to the best seller across the whole x402/MPP ecosystem and
   have it executed (\`POST /api/route/execute\`).
+- List your operator's own x402 API, free: \`POST /api/index/check\` with
+  \`{"origin":"https://<host>"}\` checks it, \`POST /api/index/register\` lists it,
+  and \`POST /api/index/owner-choice\` removes it (${baseUrl}/sell).
 
 ## Required inputs
 
@@ -93,7 +121,7 @@ Pick ONE payment mode. Ask the user which before spending money.
 | Mode | What you need | Covers |
 |------|---------------|--------|
 | Proof-of-work (free) | Nothing. CPU per call: ${powCostPhrase()}. | ${powCount} pure-compute tools |
-| x402 (USDC) | ${x402Need} | every tool on EVM; identity-bound and long-running routes take EVM only |
+${creditsSalesEnabled() ? `| Credits key (card) | A key that starts \`a402_\`, bought by a person by ${creditsPayPhrase()} at ${baseUrl}/credits. No wallet. An agent with no person present cannot buy one: ask your operator for the key. | most paid tools; not the identity-bound routes or the routes that buy from an outside seller |\n` : ""}| x402 (USDC) | ${x402Need} | every tool on EVM; identity-bound and long-running routes take EVM only |
 | MPP (USDC / Tempo) | An EVM private key with USDC on Base/Celo, or ${tempoCurrencyPhrase("/")} on Tempo | every tool on Base/Celo; Tempo is not offered on identity-bound or long-running routes |
 
 Gas is sponsored on EVM chains: the wallet only needs the stablecoin. Never
@@ -123,7 +151,7 @@ Run these in order. Do not skip steps.
 \`\`\`bash
 # free tier (proof-of-work tools only)
 claude mcp add agent402 -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
-# full catalog: store a wallet key (EVM, holding USDC) in the OS keychain once; setup asks for it at a hidden prompt
+${creditsSalesEnabled() ? `# paid by card: a credits key from ${baseUrl}/credits, no wallet\nclaude mcp add agent402 -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}\n` : ""}# full catalog: store a wallet key (EVM, holding USDC) in the OS keychain once; setup asks for it at a hidden prompt
 npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup
 claude mcp add agent402 -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
 \`\`\`
@@ -153,17 +181,37 @@ npm install agent402-client
 
 \`\`\`js
 import { Agent402 } from "agent402-client";
-const a = new Agent402();                 // free tier: proof-of-work solved for you
-const matches = await a.find("extract the article text from a url");
-const out = await a.call(matches[0].slug, matches[0].example);
+const a = new Agent402();                 // no wallet: proof-of-work is solved for you
+const matches = await a.find("hash a string");
+// computePayable: true = runs free with proof-of-work; false = needs a credits key or a wallet
+const free = matches.find((m) => m.computePayable);
+const out = await a.call(free.slug, free.example);
 \`\`\`
 
-To pay for wallet-only tools, hand the SDK the payment client for each wire;
+Free or paid is a field, not a guess: every \`find\` match and every
+\`/api/pricing\` row carries \`computePayable\`. A client built with no payment
+option runs the \`true\` ones; a \`false\` one stops at its unpaid 402, and the
+SDK says which payment option to add.
+
+${creditsSalesEnabled() ? `To pay by card, pass a credits key (it pays most paid tools, with no wallet):
+
+\`\`\`js
+const a = new Agent402({ creditsKey: process.env.AGENT402_CREDITS_KEY });
+\`\`\`
+
+To pay from a wallet` : "To pay for paid tools"}, hand the SDK the payment client for each wire;
 under its spending caps ($5 per call by default) it pays with them itself,
-held to the amount signed:
+held to the amount signed. Each wire has its own packages, and each block
+below runs on its own:
+
+\`\`\`bash
+npm install mppx viem                               # MPP
+npm install @x402/fetch @x402/core @x402/evm viem   # x402
+\`\`\`
 
 \`\`\`js
 // MPP (USDC on Base/Celo, or native Tempo)
+import { Agent402 } from "agent402-client";
 import { Mppx, evm, tempo } from "mppx/client";
 import { privateKeyToAccount } from "viem/accounts";
 const account = privateKeyToAccount(process.env.AGENT_KEY);
@@ -173,9 +221,11 @@ const a = new Agent402({ mppClient, maxPerCallUsd: 0.05 });
 
 \`\`\`js
 // x402: this registers the EVM scheme (USDC on the EVM chains); add the Solana, Stellar or Algorand scheme for those rails
+import { Agent402 } from "agent402-client";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import { x402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
 const client = new x402Client();
 client.setSpendControls?.(false); // @x402/core 2.23+ refuses anything over $1 or off the pegged-asset list by default; keep your own ceiling in code instead
 registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
@@ -185,7 +235,7 @@ const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client), x402Client:
 **Option C - plain HTTP (no packages).** See "Use Services" below; every tool
 is one HTTP call: the method and input shape are in \`/api/find\` and
 \`/api/pricing\` (most are \`POST\` with a JSON body, some are \`GET\` with a
-query string). Pay the 402 with an x402 or MPP client of
+query string). Pay the 402 ${creditsSalesEnabled() ? "with a credits key in one header\n(\`Authorization: Bearer a402_...\`), " : ""}with an x402 or MPP client of
 your choice, or solve proof-of-work by hand.
 
 ### Setup Rules
@@ -216,7 +266,8 @@ header instead of a payment.
 ## Use Services
 
 1. **Discover:** \`GET ${baseUrl}/api/find?q=<what you need>\` returns ranked
-   tools with \`route\`, \`price\`, \`inputSchema\`, \`example\`.
+   tools with \`route\`, \`price\`, \`inputSchema\`, \`example\` and
+   \`computePayable\` (\`true\`: free with proof-of-work; \`false\`: paid).
 2. **Dry-run:** call the route with an empty or example body and read the 402:
    the \`accepts\` array (x402) and the \`Payment\` challenges (MPP) carry the
    exact amount, asset and network. An unpaid 402 charges nothing.

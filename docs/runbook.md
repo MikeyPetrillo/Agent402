@@ -25,16 +25,49 @@ live in `.claude/rules/`.
 
 ## Roll back
 
-1. Find the last good build: the host's deployment history, or the `meta.build` that `/health`
-   reported before the release.
-2. Redeploy that build on the host, or revert the merge commit on a branch and ship the revert
-   through the normal flow (a revert is reviewed and tested like any change).
-3. Roll back the server before, or together with, the status Worker (`workers/status-probe`), never
-   the Worker alone: an older Worker misreads newer refusal words.
-4. Read the rule file for any subsystem the rolled-back range touched: `.claude/rules/ops.md` and
+What happens with no one acting: the deploy job waits for the new build to be live, then verifies
+it (`/health` answers, an unpaid call answers 402, the catalog and the connector read right). A
+build that fails to build or start ends as failed on the host, the previous build keeps serving,
+and the job says so. A build that goes live and then fails verification stays live: the job turns red, its
+summary names the build that served before, and nothing is rolled back for you. Rolling back is
+the drill below.
+
+1. Print the plan (it reads the public `/health` and the deploy runs, and runs nothing):
+   `node scripts/rollback-plan.js`. It names the build serving now, the build before it, and the
+   exact commands for both routes with the commits filled in.
+2. Read the rule file for any subsystem the range touched: `.claude/rules/ops.md` and
    `.claude/rules/payments.md` record, per change, what a rollback past it leaves behind (an
    alarm issue to close by hand, a document an older build ignores, a cap window per build).
-5. Re-read `/health` and `/api/gateway-status`, and watch the next heartbeat run.
+   Free seller ads: a build older than 2.29.15 does not know them, and books a refund nobody is
+   owed when one ends. Before going back past it, set `SELLER_ADS=closing` on the host, wait for
+   `/health`, and let every free ad end (running or waiting, `/__operator/seller-ads.json`). The
+   plan prints this first, and exits 2 while a free ad runs.
+3. Pick the route.
+   - Route A, redeploy the previous build on the host (minutes). The plan prints the call the
+     deploy job itself makes, with the previous commit:
+     `curl -s -X POST https://backboard.railway.app/graphql/v2 ... serviceInstanceDeployV2(environmentId, serviceId, commitSha: <previous commit>)`
+     with the host token and the two ids filled from the host. The host's dashboard does the same
+     from the service's deployment list. `main` is unchanged, so a variable write on the host or
+     any merge deploys `main`'s head again: write no variable and merge nothing until route B
+     has landed or the fix has.
+   - Route B, revert and ship it through the normal flow (a revert is reviewed and tested like any
+     change): `git revert --no-edit -m 1 <merge commit>` on the development branch, push, the
+     draft pull request, `scripts/merge-on-green.sh <pr>`.
+4. Roll back the server before, or together with, the status Worker (`workers/status-probe`), never
+   the Worker alone: an older Worker misreads newer refusal words.
+5. Check, in this order:
+   - `curl -s https://agent402.tools/health | jq -r .meta.build` names the previous build (route
+     A) or the revert's commit (route B);
+   - `curl -s https://agent402.tools/api/gateway-status | jq .` reads its normal words;
+   - an unpaid `POST /api/extract` answers 402;
+   - no new alarm issue after two runs of the status Worker (10 minutes), and the next heartbeat
+     run is green.
+6. Write the date below.
+
+Exercise this once a quarter on a quiet day with a change that is safe to take back (route A to
+the previous build, the checks, then route A forward to `main`'s head).
+
+Last exercised: (date, route, from build, to build, minutes until `/health` named it)
 
 ## Change a setting
 
@@ -96,6 +129,16 @@ no open alarm issue means healthy. A page means:
 | Security advisory in triage too long | The repository's Security tab |
 | Model drift | `model-drift.yml` output (redacted); a cost table edit, not a code change |
 
+Issues are the record, and they reach a person only as fast as that person reads GitHub. For
+production down and the money checks, the status Worker can also push: set its optional secret
+`ALERT_WEBHOOK_URL` (`wrangler secret put ALERT_WEBHOOK_URL` in `workers/status-probe`) to an https
+incoming-webhook address of a chat or paging service. Unset, nothing is sent. The push says which
+check opened or closed and when, never a reading, an amount, an address or a buyer
+(`workers/status-probe/README.md`). The scheduled workflow runs hours apart in practice, so an alarm
+only `heartbeat.yml` raises (the rail offer, listing validation, the canary wallet, the facilitator
+allowance and metering watches, serving health, advisories and dependency alerts, the served
+package version) is not pushed and is hours late.
+
 Never write an alarm off as noise: trace it to its cause before closing anything by hand.
 
 ## Refunds
@@ -119,6 +162,25 @@ which must require a reviewer and allow the `main` branch only. Until both
 exist the workflow stops, and `refundClick` on
 `GET /__operator/seller-ads.json` says what the server is missing.
 
+## Answer-quality checks
+
+Two checks grade what the paid model tools answer. Both spend real money on real upstreams, so
+neither runs in CI and neither runs by itself unless switched on.
+
+- `report-quality` (`spend.yml`) grades one rotating group of the paid reports each ISO week; four
+  weeks cover all ten. It runs on dispatch (`gh workflow run spend.yml --ref main -f
+  job=report-quality`), and weekly on Mondays once the repository variable `REPORT_QUALITY_WEEKLY`
+  is set to `on`. Unset, the schedule starts nothing. Every run waits for the `spending`
+  environment's approval: a scheduled run nobody approves grades nothing (earlier scheduled listing
+  passes ended canceled that way). One run is held to `REPORT_QUALITY_MAX_USD` (repository
+  variable, default 3.00) by the list prices of the reports it asks for; the four groups' list prices sum to 2.55, 2.80, 1.20
+  and 2.85, so about 9.40 for a full four-week cycle at most. A thin report opens "Scheduled check
+  needs review: report-quality".
+- `scripts/known-answer-run.mjs` checks model-backed tools against answers fixed in advance, on a
+  local boot with an audit key, under `KNOWN_ANSWER_MAX_USD` (default 3). It keeps its last results
+  in a private directory to tell a drop from a first failure, so it is run by hand: once a month,
+  and after any change to a model, a prompt or the cost table.
+
 ## Drain and restarts
 
 - A deploy overlaps the old and new containers, so there is no gap. On SIGTERM the server stops
@@ -136,11 +198,39 @@ exist the workflow stops, and `refundClick` on
   production, and `not-expiring` while a night past the retention period is still stored (the
   storage's lifecycle rule on `backups/` is missing, on the backup bucket or the vault), and each
   pages. The retention period is kept by those lifecycle rules, never by a delete from the server.
+- The public `backup` word also reads `unproven` in production when no vault is configured
+  (`BACKUP_VAULT_S3_*` unset on the server) or when the vault's copy or restore drill is not
+  current. The operator view (`GET /api/gateway-status` with the operator token, under `backup`, and
+  `GET /__operator/backup.json`) shows whether the vault is configured (`vault.configured`), when
+  the last backup succeeded and its size (`lastSuccess`, `lastRunBytes`, `storedBytes`), and the last
+  restore drill's date, night and result (`vault.lastDrill`, `vault.lastDrillPassAt`).
 - Restore with the app stopped: download the objects, then
   `node scripts/backup-restore.js --state-dir <day>/state` (the state database: schema first, then
   each table); a build that still keeps files on a volume also restores those with
   `node scripts/backup-restore.js <object-file> --unbundle <dir>`. Start the app and read
   `/health`.
+
+### Restore drill (monthly)
+
+The vault job (`scripts/backup-vault.js`, its own scheduled service) runs the drill by itself when
+no drill has passed in `BACKUP_DRILL_EVERY_DAYS` (30) days, or when the last one failed. A drill reads
+the newest night in the vault, holds every object to its recorded size and digest, decrypts it,
+restores the state tables into a throwaway database it starts in a temporary directory and removes
+after, and holds each table to the row count the backup recorded. It never touches the production
+database. The dated record is `status/latest.json` in the vault (`drill.at`, `drill.day`,
+`drill.result`, `lastDrillPassAt`), which the server reads hourly.
+
+Once a month:
+
+1. Read `vault.lastDrill` and `vault.lastDrillPassAt` in the operator view. A pass within 35 days
+   (`BACKUP_DRILL_STALE_DAYS`) and a public `backup` word of `ok` is the proof; write the date below.
+2. To run one by hand, start the vault service's job with the drill forced and the copy skipped:
+   `node scripts/backup-vault.js --drill --no-copy` (in that service, with its own variables; it
+   needs `initdb` and `pg_ctl`, which its image carries). It exits 0 on a pass.
+3. A failed drill names the tables that did not match in the job's log and turns the word to
+   `unproven`. The next run drills again unasked. Find the cause before closing the page.
+
+Last drill read by the owner: (date, night restored, result)
 
 ## Emergency levers
 
@@ -159,3 +249,10 @@ exist the workflow stops, and `refundClick` on
   turns off one subsystem; see [configuration.md](configuration.md) for every switch.
 - Never block, cap or pause a paying buyer to protect spend: protect spend with the per-chain and
   per-payer guards the code already enforces.
+
+## Self-hosting backups
+
+The steps above describe the hosted service. An operator of a self-hosted server follows the
+wiki instead: [Self-Hosting, "Backing up a self-hosted server"](../wiki/Self-Hosting.md#backing-up-a-self-hosted-server)
+covers what the data directory holds, a safe copy of the SQLite files while the server runs, the
+optional nightly offsite backup and its settings, restore, and a restore test.

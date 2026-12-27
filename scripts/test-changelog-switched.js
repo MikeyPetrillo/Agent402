@@ -35,7 +35,7 @@ const { upstreamKeyEnabled, upstreamKeyAnyTool, UPSTREAM_KEY_TOOLS } = await imp
 const { jobNotifyEnabled } = await import("../src/job-notify.js");
 const cashcat = await import("../src/cashcat-accept.js");
 const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
-const { sponsoredListingsEnabled, sellerAdsShown, sellerAdsUsdc } = await import("../src/sponsored-switch.js");
+const { sponsoredListingsEnabled, sellerAdsShown, sellerAdsUsdc, sellerAdsFreeWeeks } = await import("../src/sponsored-switch.js");
 const { burnEnabled } = await import("../src/tools/video-join-kit.js");
 const { formInboxOffered } = await import("../src/form-inbox-copy.js");
 const { batchJobsEnabled } = await import("../src/tools/batch-kit.js");
@@ -46,7 +46,8 @@ const SWITCHED = [
   // Credit sales (also needs the private table, which this suite's import provides).
   { route: "/credits/account", env: "CREDITS_SALES", on: "on", fn: creditsSalesEnabled, offs: [undefined, "", "off", "no"] },
   { route: "/mcp/credits", env: "MCP_OAUTH", on: "on", fn: creditsConnectorOn, also: { CREDITS_SALES: "on" } },
-  { route: "OUSD", env: "TEMPO_CURRENCY", on: "usdc,ousd", fn: tempoOusdShown, offs: [undefined, "", "usdc", "pathusd"], also: { TEMPO_API_KEY: "test-key", TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD" } },
+  // Unset or empty now reads as usdc,ousd (src/tempo-currencies.js), so only a list without ousd leaves it off.
+  { route: "OUSD", env: "TEMPO_CURRENCY", on: "usdc,ousd", fn: tempoOusdShown, offs: ["usdc", "pathusd", "usdc,pathusd"], also: { TEMPO_API_KEY: "test-key", TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD" } },
   { route: "Visa CLI", env: "WEB_BOT_AUTH", on: "on", fn: webBotAuthEnabled },
   // Bring your own key (src/upstream-key.js): off by default.
   // Job-done notices (src/job-notify.js): off unless JOB_NOTIFY=on exactly.
@@ -63,6 +64,10 @@ const SWITCHED = [
   // Seller ads (src/seller-ads.js): off unless SELLER_ADS=on exactly.
   { route: "/sell/ads", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes", "ON"] },
   { route: "we read each paid ad before it starts", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes", "ON"] },
+  { route: "different paying wallets the site had", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes", "ON"] },
+  // A free week by invitation (sellerAdsFreeWeeks): its switch, ads on sale with their keys, and ads read first.
+  { route: "a seller with an invitation code from us", env: "SELLER_ADS_FREE_WEEKS", on: "on", fn: sellerAdsFreeWeeks, also: { SELLER_ADS: "on", STRIPE_SECRET_KEY: "sk_test_stub", STRIPE_WEBHOOK_SECRET: "whsec_stub", EMAIL_FROM: "ads@agent402.test", RESEND_API_KEY: "re_stub" }, offs: [undefined, "", "off", "yes", "ON"] },
+  { route: "private page gives its open rate", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes", "ON"] },
   // USDC on a seller ad's checkout (sellerAdsUsdc): both switches, and ads read first.
   { route: "the checkout for a seller ad can also take USDC", env: "SELLER_ADS_USDC", on: "on", fn: sellerAdsUsdc, also: { SELLER_ADS: "on" }, offs: [undefined, "", "off", "yes", "ON"] },
   // USDC on the credits checkouts: its refunds and where it is not offered.

@@ -80,7 +80,12 @@ export async function callService(path, body, { timeoutMs = 30_000, fetchImpl = 
   if (!res.ok) {
     // Relay only our own service's 4xx wording; anything else is a generic 5xx.
     if (res.status >= 400 && res.status < 500 && typeof j?.error === "string") throw bad(j.error.slice(0, 300), res.status);
-    throw bad(`The decision service failed.${notChargedOn(req)} Retry shortly.`, res.status === 503 ? 503 : 502);
+    // The service's own 503 names its wait (its index still loading after a
+    // restart, or a full queue): the buyer's 503 repeats it as Retry-After.
+    const wait = res.status === 503 ? Math.ceil(Number(res.headers?.get?.("retry-after"))) : NaN;
+    const retry = wait >= 1 ? { retryAfter: Math.min(300, wait) } : {};
+    if (res.status === 503 && j?.loading === true) throw Object.assign(bad(`The decision service is starting and its index is still loading.${notChargedOn(req)} Retry shortly.`, 503), retry, { warming: true });
+    throw Object.assign(bad(`The decision service failed.${notChargedOn(req)} Retry shortly.`, res.status === 503 ? 503 : 502), retry);
   }
   return j;
 }

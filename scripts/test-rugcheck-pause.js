@@ -195,7 +195,9 @@ ok(rugcheckInputKey("https://api.rugcheck.xyz/v1/tokens/MINTA/report/summary") =
     ok(r.status === 503 && fac.verify === verifiesBefore, `a paid call while paused answers 503 before the payment gate verifies anything (verify ${verifiesBefore} -> ${fac.verify})`);
     r = await post("/api/sol-token-holders", { mint: mint("Bad", "C") });
     ok(r.status === 503, `the other RugCheck tools are paused too (${r.status})`);
-    r = await post("/api/sol-price", { mint: mint("Bad", "C") });
+    // An empty request: an unpaid call with a mint its tool refuses reads that
+    // 400 ahead of the gates (src/unpaid-input-check.js), and an empty one the 402.
+    r = await post("/api/sol-price", {});
     ok(r.status === 402, `a tool that does not read RugCheck still reaches the payment gate (${r.status})`);
     ok(fac.settle === 0, `no failed read was settled (settle calls ${fac.settle})`);
     ok(srv.log().includes("[rugcheck-pause]"), "the server logged the pause");

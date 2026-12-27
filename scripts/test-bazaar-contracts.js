@@ -256,6 +256,8 @@ try {
       // example may make it read as an internal-error leak.
       const graded = gradeX402Response({ href: `${base}${endpoint.path}`, protocol: "https:", status, cacheControl, bodyText, paymentRequiredHeader: encoded });
       const hygiene = (graded.checks || []).find((c) => c.id === "error-hygiene");
+      const terms = (graded.checks || []).find((c) => c.id === "terms-present");
+      if (terms?.status !== "pass") fail(route, `402 terms fail our own audit: ${terms?.detail || "check missing"}`);
       if (!hygiene || hygiene.status !== "pass") fail(route, `402 body fails error-hygiene: ${hygiene?.detail || "check missing"}`);
     }
     const listing = paymentRequired.resource || {};

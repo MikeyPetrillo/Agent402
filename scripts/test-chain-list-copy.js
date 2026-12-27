@@ -1,5 +1,7 @@
-// Typed chain lists and counts in the docs and package text match the live
-// rails (src/rails.js RAILS). Two rules:
+// Typed chain lists and counts in the docs and package text match the rails
+// the hosted service states (src/rails.js hostedRails(): RAILS plus each
+// counted gated rail; a request cannot rewrite these files, so they state the
+// hosted service's list, while served pages follow the live offer). Rules:
 //   1. a full x402 chain list (one sentence naming Base, Arc and Stellar) names
 //      every rail, so a graduated rail cannot be left out of one list;
 //   2. a typed chain count ("14 chains", "fourteen chains", "covers all
@@ -7,6 +9,9 @@
 //      the USDC rail count;
 //   3. an EVM list (a sentence saying EVM that names Base and Arc) names every
 //      EVM USDC rail.
+//   4. the count stays in step with the list: the hosted list is RAILS plus
+//      the counted gated rails and nothing else, the count every file states
+//      is that list's length, and a full list names exactly that many chains.
 // Subsets (EVM-only lists, chain-read tool networks, router chains) never name
 // all three markers, so they are not read as full lists.
 // Run: node scripts/test-chain-list-copy.js
@@ -14,7 +19,10 @@ import "./lib/offline-stores.js";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { RAILS } from "../src/rails.js";
+import { RAILS as SETTLED_RAILS, GATED_RAILS, hostedRails, liveRails, countWord, railCopyFor } from "../src/rails.js";
+
+// The list the static text is held to.
+const RAILS = hostedRails();
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
@@ -40,7 +48,22 @@ const USDC_ONLY = new Set(RAILS.filter((r) => r.asset !== "USDC").map(labelOf));
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
 const numOf = (s) => (/^\d+$/.test(s) ? Number(s) : WORDS.indexOf(String(s).toLowerCase()));
 
-let lists = 0, counts = 0;
+// --- the count stays in step with the list -------------------------------------
+{
+  const counted = GATED_RAILS.filter((r) => r.counted);
+  ok(RAILS.length === SETTLED_RAILS.length + counted.length && SETTLED_RAILS.every((r, i) => RAILS[i] === r) && counted.every((r) => RAILS.includes(r)),
+    `the hosted list is RAILS plus the counted gated rails (${SETTLED_RAILS.length} + ${counted.length} = ${RAILS.length})`);
+  ok(new Set(RAILS.map((r) => r.caip2)).size === RAILS.length && new Set(RAILS.map((r) => r.name)).size === RAILS.length, "no chain is counted twice");
+  ok(N === 12 && countWord(N) === "twelve", `the hosted service states ${N} networks (pinned: 12)`);
+  const bnb = RAILS.find((r) => r.caip2 === "eip155:56");
+  ok(bnb?.name === "BNB Chain" && bnb.asset === "USD1" && bnb.counted === true, "BNB Chain is counted, by its exact mark, with USD1");
+  ok(GATED_RAILS.includes(bnb) && !SETTLED_RAILS.includes(bnb), "and it is still a gated rail: counted is not the same fact as settled in production (its move into RAILS)");
+  ok(liveRails() === SETTLED_RAILS && liveRails().length === N - counted.length, `a server that does not offer it serves the smaller count (${N - counted.length}): served copy follows the live offer`);
+  const copy = railCopyFor(RAILS);
+  ok(copy.n === N && copy.count.includes(`${countWord(N)} chains`) && RAILS.every((r) => copy.amp.includes(r.name) && copy.or.includes(r.name)), `the derived copy for the hosted list counts ${countWord(N)} and names each chain (${copy.count})`);
+}
+
+let lists = 0, counts = 0, fullLists = 0;
 for (const f of FILES) {
   // Sentences: split on a period, newline pair or table cell boundary; markdown
   // quote markers and single line wraps stay inside the sentence.
@@ -51,6 +74,7 @@ for (const f of FILES) {
       // A USDC list may leave the non-USDC rails to the next sentence.
       const usdcList = /USDC on Base/.test(s) && !/USDG/.test(s);
       const missing = names.filter((n) => !(usdcList && USDC_ONLY.has(n.label)) && !n.re.test(s)).map((n) => n.label);
+      if (!usdcList) fullLists++;
       ok(missing.length === 0, `${f}: full chain list names every rail${missing.length ? ` (missing ${missing.join(", ")}): "${s.trim().slice(0, 120)}"` : ""}`);
     }
     if (/\bEVM\b/.test(s) && /\bBase\b/.test(s) && /\bArc\b/.test(s) && !/\bStellar\b.*\bAlgorand\b.*\b(?:USDC|x402)\b on/.test(s)) {
@@ -72,6 +96,7 @@ for (const f of FILES) {
   }
 }
 ok(lists >= 5, `found the full chain lists (${lists}); zero would mean the scan is blind`);
+ok(fullLists >= 5, `found lists that name all ${N} chains, BNB Chain included (${fullLists})`);
 ok(counts >= 3, `found the typed chain counts (${counts}); zero would mean the scan is blind`);
 
 console.log(`\ntest-chain-list-copy: ${pass} passed, ${fail} failed`);

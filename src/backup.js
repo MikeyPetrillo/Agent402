@@ -509,15 +509,16 @@ export async function readVaultStatus({ now = Date.now(), force = false } = {}) 
  *  drill: ok, failed (the last drill failed), overdue (no passing drill within
  *  BACKUP_DRILL_STALE_DAYS), none. */
 export function vaultWords(now = Date.now()) {
-  if (!vaultConfigured()) return { copy: "off" };
+  if (!vaultConfigured()) return { configured: false, copy: "off" };
   const d = vault.doc;
-  const out = { credential: vault.credential === true ? "read-only" : vault.credential === false ? "writable" : "unknown" };
+  const out = { configured: true, credential: vault.credential === true ? "read-only" : vault.credential === false ? "writable" : "unknown" };
   const drillWord = !d ? "none"
     : d.drill?.result === "failed" ? "failed"
     : (!d.lastDrillPassAt || now - Date.parse(d.lastDrillPassAt) > drillStaleDays() * 86_400_000) ? "overdue"
     : "ok";
   out.drill = drillWord;
-  if (d) Object.assign(out, { at: d.at, newestDay: d.newestDay, lastDrillPassAt: d.lastDrillPassAt });
+  // lastDrill: when the vault job last restored a night, which night, and how it went (operator view).
+  if (d) Object.assign(out, { at: d.at, newestDay: d.newestDay, lastDrillPassAt: d.lastDrillPassAt, lastDrill: d.drill ? { at: d.drill.at, day: d.drill.day, result: d.drill.result } : null });
   // The vault's copies are written at most COPY_WINDOW_DAYS after their night
   // and expire BACKUP_KEEP_DAYS minus that window after they are written, so
   // a vault night is held to the backup bucket's own period.
@@ -538,10 +539,15 @@ export function vaultWords(now = Date.now()) {
   }
   return out;
 }
-/** True when a vault is configured here and its copy or its drill is not current. */
+/** True when the protected copy or its drill is not current: a vault
+ *  configured here whose copy or drill is not ok, or no vault at all on a boot
+ *  whose backup is expected (production with a state database), where a
+ *  backup nothing has restored is not proof of one. A boot outside
+ *  production, and a self-host with no state database, is not held to a vault. */
 function vaultUnproven(now) {
   const w = vaultWords(now);
-  if (w.copy === "off" || w.copy === "unread") return false;
+  if (w.copy === "off") return backupExpected();
+  if (w.copy === "unread") return false;
   return w.copy !== "ok" || w.drill !== "ok";
 }
 
@@ -626,7 +632,9 @@ function saveStatus() {
   if (statusUnread()) { statusDirty = true; return; } // saved once the stored status is read
   void statusStore().save(status); // best-effort; a failed save is re-sent by the document
 }
-export const backupStatus = () => { loadStatus(); refreshStatus(); return { ...status, configured: backupConfigured(), encryptionKey: encKeyState(), vault: vaultWords() }; };
+/** The bytes the last run sent (gzip, before encryption), or null before any run here. */
+const lastRunBytes = () => (Array.isArray(status.lastUploaded) && status.lastAttempt ? status.lastUploaded.reduce((a, u) => a + (Number(u?.gzBytes) || 0), 0) : null);
+export const backupStatus = () => { loadStatus(); refreshStatus(); return { ...status, lastRunBytes: lastRunBytes(), configured: backupConfigured(), encryptionKey: encKeyState(), vault: vaultWords() }; };
 
 // The backup alarm as one word, never a number (/api/gateway-status; the
 // heartbeat pages on held / failed / stale / unencrypted / unconfigured /
@@ -645,7 +653,8 @@ export const backupStatus = () => { loadStatus(); refreshStatus(); return { ...s
 //           stored in the backup bucket (the last run's retention reading)
 //           or in the vault (its oldest night): the storage's lifecycle rule
 //           that keeps the published retention period is missing
-//   unproven a vault is configured (BACKUP_VAULT_S3_*) and its copy or its
+//   unproven no vault is configured (BACKUP_VAULT_S3_* unset) on a boot whose
+//           backup is expected (backupExpected), or one is configured and its copy or its
 //           monthly restore drill is not current: the job's status object is
 //           missing, older than BACKUP_VAULT_STALE_HOURS or holds no night
 //           from the last two days, the last drill failed, no drill passed
@@ -687,11 +696,13 @@ export function backupAlarmStatus(now = Date.now()) {
 
 /** The backup entry on /api/gateway-status: one word publicly; for the
  *  operator, whether the lifecycle rule is in place, whether this process's
- *  credential can delete, and the vault's words. */
+ *  credential can delete, when the last run succeeded and how much it sent
+ *  and the bucket holds, and the vault's words (configured or not, its copy,
+ *  its last restore drill's date, night and result). */
 export function backupGatewayStatus({ full = false, now = Date.now() } = {}) {
   const word = backupAlarmStatus(now);
   if (!full) return { status: word };
-  return { status: word, retention: status.retention ?? null, deleteRefused: status.deleteRefused ?? null, vault: vaultWords(now) };
+  return { status: word, retention: status.retention ?? null, deleteRefused: status.deleteRefused ?? null, lastSuccess: status.lastSuccess ?? null, lastRunBytes: lastRunBytes(), storedBytes: status.storedBytes ?? null, vault: vaultWords(now) };
 }
 
 let running = false;

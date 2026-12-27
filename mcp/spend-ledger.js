@@ -62,12 +62,17 @@ const RETRY_EVERY_MS = 100;
 const LOCK_STALE_MS = 10_000;
 
 export const DAY_CAP_ENV = "AGENT402_MAX_USD_PER_DAY";
+// Another accepted name for the daily cap; with both set the lower applies.
+export const DAY_CAP_ALIAS = "AGENT402_DAILY_LIMIT_USD";
 export const MONTH_CAP_ENV = "AGENT402_MAX_USD_PER_MONTH";
 // No daily or monthly cap is written or applied by default, for a new setup
 // or an existing one: `setup` and `wallet new` print a config with no cap and
 // one line saying how to set one (DAY_CAP_HOW), and the server says once at
 // start that none is set.
-export const DAY_CAP_HOW = `No daily spending cap is set. To set one that holds across restarts, add ${DAY_CAP_ENV}=<USD per UTC day> to the server's env (and ${MONTH_CAP_ENV} for a monthly one).`;
+// The line is read in terminals and in agent transcripts, and some of those
+// views show an angle bracket as an HTML entity, so the placeholder is a plain
+// word and no number is suggested (mcp/test-help.js).
+export const DAY_CAP_HOW = `No daily spending cap is set. To set one that holds across restarts, add ${DAY_CAP_ENV}=AMOUNT to the server's env, where AMOUNT is a number of US dollars per UTC day (and ${MONTH_CAP_ENV} for a monthly one).`;
 
 /** A cap from the environment: Infinity when unset, empty or "off". A value
  *  that is not a non-negative USD amount is named on `warn` and read as 0
@@ -95,9 +100,10 @@ const money = (n) => `$${Number(n).toFixed(4)}`;
 
 export class SpendLedger {
   /** @param {{file: string, dayCap?: number, monthCap?: number, now?: () => number}} o */
-  constructor({ file, dayCap = Infinity, monthCap = Infinity, now = () => Date.now() }) {
+  constructor({ file, dayCap = Infinity, daySetting = DAY_CAP_ENV, monthCap = Infinity, now = () => Date.now() }) {
     this.file = file;
     this.dayCap = dayCap;
+    this.daySetting = daySetting;
     this.monthCap = monthCap;
     this.now = now;
   }
@@ -129,7 +135,7 @@ export class SpendLedger {
       ? { capUsd: cap, spentUsd: usd(spentMicro), leftUsd: Math.max(0, usd(Math.round(cap * MICRO) - spentMicro)), resetsAt: new Date(resetsAt).toISOString(), setting: env }
       : null;
     return {
-      day: one(this.dayCap, t.dayMicro, nextDayStart(ms), DAY_CAP_ENV),
+      day: one(this.dayCap, t.dayMicro, nextDayStart(ms), this.daySetting),
       month: one(this.monthCap, t.monthMicro, nextMonthStart(ms), MONTH_CAP_ENV),
     };
   }
@@ -164,7 +170,7 @@ export class SpendLedger {
     let s;
     try { s = this.status(ms); } catch (e) { return ` ${e.message}.`; }
     const parts = [];
-    if (s.day) parts.push(`${DAY_CAP_ENV} $${s.day.capUsd}: ${money(s.day.leftUsd)} left today, resets ${s.day.resetsAt}`);
+    if (s.day) parts.push(`${this.daySetting} $${s.day.capUsd}: ${money(s.day.leftUsd)} left today, resets ${s.day.resetsAt}`);
     if (s.month) parts.push(`${MONTH_CAP_ENV} $${s.month.capUsd}: ${money(s.month.leftUsd)} left this month, resets ${s.month.resetsAt}`);
     return ` (${parts.join("; ")})`;
   }
@@ -508,5 +514,7 @@ function settle(file, q) {
 
 /** The ledger for this process's environment. */
 export function ledgerFromEnv({ env = process.env, dir, warn = () => {} } = {}) {
-  return new SpendLedger({ file: join(dir, "spend.json"), dayCap: capOf(env, DAY_CAP_ENV, warn), monthCap: capOf(env, MONTH_CAP_ENV, warn) });
+  const caps = [DAY_CAP_ENV, DAY_CAP_ALIAS].map((name) => [capOf(env, name, warn), name]);
+  const [dayCap, daySetting] = caps[1][0] < caps[0][0] ? caps[1] : caps[0];
+  return new SpendLedger({ file: join(dir, "spend.json"), dayCap, daySetting, monthCap: capOf(env, MONTH_CAP_ENV, warn) });
 }

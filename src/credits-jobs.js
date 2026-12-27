@@ -137,13 +137,31 @@ export const CREDITS_JOBS_PER_BALANCE = 8;
  * @param {string} o.baseUrl
  * @param {(slug: string) => object|null} [o.defOf]  the catalog def, for its name and run time
  */
-export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null, holdWaitMs = HOLD_WAIT_MS, refusalWaitMs = REFUSAL_WAIT_MS, log = console.log, readBudget = jobReadBudget }) {
+export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null, holdWaitMs = HOLD_WAIT_MS, refusalWaitMs = REFUSAL_WAIT_MS, log = console.log, readBudget = jobReadBudget, keyedMax = 5_000 }) {
   const running = new Map(); // grant id -> jobs in flight
   const runningByBalance = new Map(); // key id -> jobs in flight, across its grants
   // A call's idempotency key (under its grant, tool and input) -> its job: a
   // repeat is handed the same link, a file too large for the replay store included.
+  // An entry is kept only while its run is under way or has a result: a run
+  // that ended with none is forgotten (its retry is a new call either way).
+  // When the map is full, the balance holding the most entries gives up its
+  // own oldest: one balance's calls never push out another's entry.
   const keyed = new Map(); // digest -> Promise<job id | null>
-  const KEYED_MAX = 5_000;
+  const keyedOf = new Map(); // balance -> Set of its digests, oldest first
+  const KEYED_MAX = keyedMax;
+  const dropKeyed = (balance, key) => {
+    keyed.delete(key);
+    const own = keyedOf.get(balance);
+    if (own?.delete(key) && !own.size) keyedOf.delete(balance);
+  };
+  const makeRoomKeyed = () => {
+    while (keyed.size > KEYED_MAX) {
+      let most = null;
+      for (const [balance, own] of keyedOf) if (!most || own.size > keyedOf.get(most).size) most = balance;
+      if (most === null) { keyed.delete(keyed.keys().next().value); continue; }
+      dropKeyed(most, keyedOf.get(most).values().next().value);
+    }
+  };
   // A job -> the callers still being written its link. Its run is canceled only
   // once every one of them left without it.
   const callers = new Map(); // job id -> { open, gone, done(delivered, kind) }
@@ -166,15 +184,19 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
       return { again: true, rec: prior, url: urlOf(id) };
     }
     let made;
-    keyed.delete(key);
+    const balance = String(o.grant.keyId ?? o.grant.id);
+    dropKeyed(balance, key);
     const entry = new Promise((resolve) => { made = resolve; });
     keyed.set(key, entry);
-    if (keyed.size > KEYED_MAX) keyed.delete(keyed.keys().next().value);
+    if (!keyedOf.has(balance)) keyedOf.set(balance, new Set());
+    keyedOf.get(balance).add(key);
+    makeRoomKeyed();
+    const forget = () => { if (keyed.get(key) === entry) dropKeyed(balance, key); };
     let r;
-    try { r = await begin({ ...o, made, forget: () => { if (keyed.get(key) === entry) keyed.delete(key); } }); return r; } finally {
+    try { r = await begin({ ...o, made, forget }); return r; } finally {
       made(null);
       // A call that started nothing keeps no entry: its retry is a new call.
-      if (r?.refused && keyed.get(key) === entry) keyed.delete(key);
+      if (r?.refused) forget();
     }
   }
   async function begin({ def, params, ip, signal = null, grant, heartbeatToken, named = false, made = null, forget = null }) {
@@ -243,12 +265,14 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
         await jobs.fail(rec.taskId, { httpStatus: 504, message: voided ? "The run did not finish in time." : "The run could not be completed." },
           chargedMicro > 0 ? "The run was charged and its result could not be read. The charge is recorded as owed and repaid."
             : chargedMicro === 0 || (voided && !deciding) ? NOT_CHARGED : "If it was charged, the charge is recorded as owed and repaid.");
+        forget?.(); // a failed run: the key's retry is a new call, so its entry goes
         return null;
       }
       if (r.status !== 200) {
         closeLoopbackCall(callId);
         const why = typeof r.json?.error === "string" ? r.json.error : typeof r.json?.error?.message === "string" ? r.json.error.message : "";
         await jobs.fail(rec.taskId, { httpStatus: r.status, message: withoutChargeClaim(why.slice(0, 600)) || "The run could not be completed." }, NOT_CHARGED);
+        forget?.(); // as above
         return r;
       }
       await Promise.race([charged, later(CHARGE_WAIT_MS)]);

@@ -74,6 +74,8 @@ await import("./test-first-run.js");
 await import("./test-init.js");
 // 0-help) `npx agent402-mcp --help`: usage, exit 0, no service call (./test-help.js).
 await import("./test-help.js");
+// 0-login) `npx agent402-mcp login`, the stored credits key and the card-first refusals (./test-login.js).
+await import("./test-login.js");
 // 0-lazy) no payment library on the start-up path (./test-lazy-imports.js).
 await import("./test-lazy-imports.js");
 // 0-race) parallel paid calls against the spend caps (./test-spend-race.js).
@@ -93,6 +95,8 @@ await import("./test-solana-rpc.js");
 await import("./test-mpp-session.js");
 // 0-surface) pay.fetch's description names every way it pays; another live server's session holds count against the caps (./test-pay-fetch-surface.js).
 await import("./test-pay-fetch-surface.js");
+// 0-free) demand.request and decide.feedback post to their free public routes with no payment or key; a 402 this package cannot sign says what it can pay (./test-free-tools.js).
+await import("./test-free-tools.js");
 // 0-held) payments sent with no booked outcome stay held across a restart (./test-held-payments.js).
 await import("./test-held-payments.js");
 // 0-stage) files staged in the config folder never follow a planted link (./test-staged-write.js).
@@ -109,6 +113,8 @@ await import("./test-bundle.js");
 await import("./test-seller-text.js");
 // 0-files) local image files as tool input (./test-local-files.js).
 await import("./test-local-files.js");
+// 0-surface-first) what a first-time user meets: an empty wallet keeps the free tools, a paid refusal leads with one plain sentence, payment.info reads the balance, unknown commands exit 1, wallet export, and --help, the README and the listing agree (./test-surface.js; ./test-listing-bar.js is the listing bar it and the hosted check below share).
+await import("./test-surface.js");
 // 0-registry) mcp/server.json records the tools the connector describes, so
 // a change to them is a new registry version (scripts/mcp-registry-tools.js).
 {
@@ -277,11 +283,12 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
 
   const { createServer } = await import("node:http");
   const KEY = `a402_${"k".repeat(40)}`;
-  const seen = { prefer: null, auth: null, polls: 0 };
+  const seen = { prefer: null, auth: null, polls: 0, balance: 4.5 };
   const stub = createServer((req, res) => {
     const u = new URL(req.url, "http://stub");
     const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(body)); };
     if (u.pathname === "/api/pricing") return send(200, { credits: { onSale: false, how: "new credits are not on sale; a key already issued keeps working" }, endpoints: [{ slug: "slow-report", method: "POST", path: "/v1/slow-report", price: "$0.60", description: "A slow report", category: "Research", computePayable: false, async: { recommended: true, expectedSeconds: 90, maxSeconds: 180, prefer: "respond-async", statusUrl: "/api/jobs/{id}" } }] });
+    if (u.pathname === "/api/credits/balance") return seen.balance === 401 ? send(401, { error: "not recognized" }) : send(200, { balanceUsd: seen.balance });
     if (u.pathname === "/openapi.json") return send(200, { paths: { "/v1/slow-report": { post: { requestBody: { content: { "application/json": { schema: { type: "object", properties: { query: { type: "string" } } } } } } } } } });
     if (u.pathname === "/v1/slow-report") {
       seen.prefer = req.headers.prefer || null; seen.auth = req.headers.authorization || null; seen.polls = 0;
@@ -320,6 +327,13 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     const infoOut = await jobClient.callTool({ name: "payment.info", arguments: {} });
     const info = JSON.parse(text(infoOut));
     if (info.credits?.configured !== true || info.credits.onSale !== false || info.credits.topup || info.credits.buy || !/already issued/.test(String(info.credits.note))) fail(`payment.info in credits mode reads the sale switch from the catalog (got ${JSON.stringify(info.credits)})`);
+    // The assistant can say what is left, and a key the service does not know
+    // is never described as one that pays.
+    if (info.mode !== "credits" || info.creditsState !== "ready" || info.creditsBalanceUsd !== 4.5 || !/^Credits balance: \$4\.5\./.test(info.summary)) fail(`payment.info states the credits balance (${info.creditsState}, ${info.summary})`);
+    seen.balance = 401;
+    const deadKey = JSON.parse(text(await jobClient.callTool({ name: "payment.info", arguments: {} })));
+    if (deadKey.creditsState !== "unknown-key" || !/does not recognize the credits key/.test(deadKey.summary) || deadKey.summary.includes(KEY)) fail(`payment.info says when the service does not know the key (${deadKey.summary})`);
+    seen.balance = 4.5;
     if (/prepaid card credits|card credits key/i.test(JSON.stringify(info))) fail("payment.info never describes a credits key as a card purchase");
     const notes = [];
     const out = await jobClient.callTool({ name: "catalog.call", arguments: { slug: "slow-report", params: { query: "q" } } }, { onprogress: (p) => notes.push(p), timeout: 30_000 });
@@ -536,7 +550,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   try {
     await session(async (c) => {
       const short = await call(c);
-      if (!short.isError || !/Short on USDC\? A one-time link to buy it on Coinbase for this wallet/.test(text(short)) || !text(short).includes("https://pay.coinbase.com/") || /\bcard\b/i.test(text(short)) || !text(short).includes("Coinbase asks you to sign in to a Coinbase account, or to create one") || /may ask/i.test(text(short))) fail(`a refusal for this wallet's funds carries a one-time Buy USDC link, the Coinbase account sentence and no card claim (${text(short).slice(0, 400)})`);
+      if (!short.isError || !/Short on USDC\? A one-time link to buy it on Coinbase for this wallet/.test(text(short)) || !text(short).includes("https://pay.coinbase.com/") || /\bcard\b/i.test(short.content.find((k) => /Short on USDC\?/.test(k.text || ""))?.text ?? "card") || (text(short).match(/\bcard\b/gi) || []).length !== 1 || !/To pay by card with no wallet: get prepaid credits at/.test(text(short)) || !text(short).includes("Coinbase asks you to sign in to a Coinbase account, or to create one") || /may ask/i.test(text(short))) fail(`a refusal for this wallet's funds carries a one-time Buy USDC link, the Coinbase account sentence and no card claim about that link (the one card mention is the credits key) (${text(short).slice(0, 400)})`);
       if (st.mints.length !== 1 || st.mints[0].address !== wallet || st.mints[0].network !== "base") fail(`the link is made for this wallet, once (${JSON.stringify(st.mints)})`);
       if (st.asks.length !== 2 || Object.keys(st.asks[0]).sort().join(",") !== "address,network" || st.asks[0].address !== wallet || Object.keys(st.asks[1]).sort().join(",") !== "address,message,network,signature") fail(`the first request names this wallet only, and the second sends the challenge signed by it (${JSON.stringify(st.asks.map((a) => Object.keys(a)))})`);
       const info = await c.callTool({ name: "payment.info", arguments: {} });
@@ -611,7 +625,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   for (const k of ["AGENT_KEY", "SOLANA_AGENT_KEY", "AGENT402_CREDITS_KEY", "AGENT402_BUDGET", "AGENT402_MAX_PER_CALL", "AGENT402_NETWORKS", "AGENT402_TOOLS", "AGENT402_MEDIA_INLINE"]) delete base[k];
   const modes = [
     ["wallet", { AGENT_KEY: "0x" + "44".repeat(32), AGENT402_MAX_PER_CALL: "0.01" }, () => hits.sigs],
-    ["credits", { AGENT402_CREDITS_KEY: CREDITS }, () => hits.bearer],
+    ["credits", { AGENT402_CREDITS_KEY: CREDITS, AGENT402_PREFER_POW: "off" }, () => hits.bearer],
     ["proof-of-work", {}, () => hits.pow],
   ];
   const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
@@ -1103,7 +1117,7 @@ globalThis.fetch = (...a) => { if (!said && String(a[0]?.url || a[0]).includes("
     const l4 = leaks(good.all, [EVM_GOOD, CREDITS]).concat(["5eed5eed5eed", "CREDSENTINEL"].filter((x) => good.all.includes(x)));
     if (l4.length) fail(`a valid key echoed back by a seller must be redacted everywhere: ${l4.join(", ")}`);
     if (!/payment: USDC via x402 \(EVM wallet configured; max\/call \$1, session budget unlimited\)/.test(good.err)) fail(`a valid key is logged as configured, with no default session budget: ${good.err.slice(0, 600)}`);
-    if (!/\\"sessionBudgetUsd\\": \\"unlimited\\"/.test(good.out)) fail(`payment.info reports no session budget by default: ${good.out.slice(0, 600)}`);
+    if (!/\\"sessionBudgetUsd\\": ?\\"unlimited\\"/.test(good.out)) fail(`payment.info reports no session budget by default: ${good.out.slice(0, 600)}`);
     if (!/seller echo: \[redacted\]/.test(good.out)) fail(`control: the seller's echo reached the boundary and was redacted: ${good.out.slice(0, 400)}`);
     // A library that writes a configured key to the console (a preload makes
     // the catalog fetch log every key, through console.error and console.warn,
@@ -1111,7 +1125,7 @@ globalThis.fetch = (...a) => { if (!said && String(a[0]?.url || a[0]).includes("
     const logged = await run([CREDITS, EVM_GOOD], { AGENT402_CREDITS_KEY: CREDITS, AGENT_KEY: EVM_GOOD }, [`--import`, loudLib]);
     if (!/library says/.test(logged.err)) fail(`control: the library's console lines reached stderr: ${logged.err.slice(0, 300)}`);
     if (leaks(logged.all, [CREDITS, EVM_GOOD]).length || logged.all.includes("CREDSENTINEL") || logged.all.includes("5eed5eed5eed")) fail(`a key a library writes to the console must be redacted: ${logged.err.slice(0, 400)}`);
-    if (!/\\"wallet\\": \\"0x[0-9a-fA-F]{40}\\"/.test(good.out)) fail(`control: payment.info still reports the wallet address: ${good.out.slice(0, 300)}`);
+    if (!/\\"wallet\\": ?\\"0x[0-9a-fA-F]{40}\\"/.test(good.out)) fail(`control: payment.info still reports the wallet address: ${good.out.slice(0, 300)}`);
   } finally { stub.close(); rmSync(dir, { recursive: true, force: true }); }
   console.log("secrets never leave the process ✓ (malformed keys are named, not quoted; a seller's echo of any key is redacted in results, errors and stderr)");
 }
@@ -1158,6 +1172,37 @@ if (!up) fail("API instance did not become healthy");
   const r = await proofCall({ env: { ...process.env, AGENT402_URL: API } });
   if (!r.ok) fail(`init's proof call through the stdio server failed: ${r.reason}`);
   console.log("init proof call: catalog.call hash solved over proof-of-work through the stdio server ✓");
+}
+
+// The hosted connector's listing (this API instance's /mcp) meets the bar the
+// stdio listing meets in ./test-surface.js: a title that is not a slug, a
+// "Use when" line and all four annotation hints on every tool, read-only only
+// where a tool never charges or writes (./test-listing-bar.js). Its
+// flagships lead with the same "Use when" lines as the package's.
+{
+  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/client");
+  const { listingProblems } = await import("./test-listing-bar.js");
+  const { FLAGSHIP_USE_WHEN, FLAGSHIP_MCP_NAMES, FLAGSHIP_LISTING_TEXT } = await import("./output-schemas.js");
+  const hosted = await import("../src/mcp-flagship.js");
+  if (JSON.stringify(hosted.FLAGSHIP_USE_WHEN) !== JSON.stringify(FLAGSHIP_USE_WHEN) || JSON.stringify(hosted.FLAGSHIP_LISTING_TEXT) !== JSON.stringify(FLAGSHIP_LISTING_TEXT)) fail("the package and the hosted connector carry the same Use when lines (mcp/output-schemas.js, src/mcp-flagship.js)");
+  for (const plain of [false, true]) {
+    const hc = new Client({ name: "agent402-mcp-hosted-listing-test", version: "0.0.0" });
+    await hc.connect(new StreamableHTTPClientTransport(new URL(`${API}/mcp${plain ? "?tool_names=underscore" : ""}`)));
+    try {
+      const listed = (await hc.listTools()).tools;
+      const problems = listingProblems(listed);
+      if (problems.length) fail(`the hosted connector's ${plain ? "underscore " : ""}listing meets the same bar (${problems.join("; ")})`);
+      if (!plain) {
+        for (const [slug, name] of Object.entries(FLAGSHIP_MCP_NAMES)) {
+          const t = listed.find((x) => x.name === name);
+          if (t && !t.description.startsWith(FLAGSHIP_USE_WHEN[slug])) fail(`hosted ${name} leads with its Use when line (${t.description.slice(0, 160)})`);
+        }
+        const find = listed.find((x) => x.name === "catalog.find");
+        if (!/Use when you have one task/.test(find?.description || "")) fail("the hosted catalog.find says when to use it");
+        console.log(`hosted connector listing: ${listed.length} tools, each with a title, a Use when line and annotations \u2713`);
+      }
+    } finally { await hc.close().catch(() => {}); }
+  }
 }
 
 // 2) Connect a real MCP client to the server over stdio (no AGENT_KEY → PoW mode).
@@ -1235,10 +1280,13 @@ try {
     console.log("tool annotations: lookups read-only, catalog.call and memory.write destructive ✓");
   }
 
-  // The instructions name only tools this server lists: no demand.request.
+  // The instructions name only tools this server lists: demand.request is
+  // listed (a free pass-through to POST /api/wish), so they name it.
   {
     const instr = client.getInstructions() || "";
-    if (!/catalog\.search/.test(instr) || /demand\.request/.test(instr) || names.includes("demand.request")) fail(`the stdio instructions must not name demand.request, which it does not list: ${instr.slice(0, 400)}`);
+    if (!/catalog\.search/.test(instr) || !names.includes("demand.request") || !/demand\.request \(report a missing tool\)/.test(instr)) fail(`the stdio server lists demand.request and its instructions name it (listed: ${names.includes("demand.request")}): ${instr.slice(0, 400)}`);
+    const unlisted = [...new Set(instr.match(/\b(?:catalog|payment|server|sellers|router|pay|demand|decide|market|memory|pdf|macro|weather|browser|audio)\.[a-z]+\b/g) || [])].filter((n) => !names.includes(n));
+    if (unlisted.length) fail(`the stdio instructions name a tool this server does not list: ${unlisted.join(", ")}`);
     if (/market\.quote/.test(instr) !== names.includes("market.quote")) fail(`the stdio instructions name market.quote exactly when it is listed (listed: ${names.includes("market.quote")}): ${instr.slice(0, 400)}`);
     console.log("initialize instructions name no unlisted tool ✓");
   }
@@ -1394,7 +1442,12 @@ try {
   const rendered = await client.getPrompt({ name: "security-audit", arguments: { domain: "stripe.com" } });
   const promptText = rendered.messages?.[0]?.content?.text ?? "";
   if (!promptText.includes("stripe.com")) fail(`prompts/get should substitute domain into text: ${promptText.slice(0, 300)}`);
-  if (promptText.includes("example.com")) fail(`prompts/get should leave no unsubstituted placeholders: ${promptText.slice(0, 300)}`);
+  // The task text and the one-call line carry the caller's own value. The
+  // per-step lines print each tool's published example, and say so.
+  if (/\{\{\s*\w+\s*\}\}/.test(promptText)) fail(`prompts/get should leave no unsubstituted placeholders: ${promptText.slice(0, 300)}`);
+  const oneCall = promptText.split("\n").find((l) => l.includes('"slug":"skill-security-audit"')) || "";
+  if (!oneCall.includes("catalog.call") || !oneCall.includes("stripe.com") || oneCall.includes("example.com")) fail(`prompts/get one-call line should name catalog.call with the caller's domain: ${oneCall.slice(0, 300)}`);
+  if (promptText.includes("example.com") && !promptText.includes("published example")) fail(`prompts/get step examples should be labelled as examples: ${promptText.slice(0, 300)}`);
   if (!promptText.includes("cert-transparency")) fail(`prompts/get should name the tool plan: ${promptText.slice(0, 300)}`);
   console.log("prompts/get substitutes args and includes the tool plan ✓");
 

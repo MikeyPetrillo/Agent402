@@ -46,7 +46,8 @@ for (const code of ["ETIMEOUT", "ESERVFAIL"]) {
     ok(fields.attribution === (code === "ESERVFAIL" ? "upstream" : "unknown") && fields.retryAfterSeconds > 0, `${slug} (${code}): the attribution and retry ride in fields (${JSON.stringify(fields)})`);
     ok(/not your input/.test(faultAdvice(err, 503).whoseFault), `${slug} (${code}): a free caller is told it is not their input`);
     ok(new RegExp(`\\bquery[A-Za-z]+ ${code} \\S+`).test(err?.message || ""), `${slug} (${code}): the failed query is named in node's words (${err?.message})`);
-    ok(asked.length === 2, `${slug} (${code}): the host's resolver and then the public ones were asked (${asked.join(", ")})`);
+    // The host's resolver is asked the question and whether the name is an alias, then the public ones the question.
+    ok(/^A /.test(asked[0]) ? asked.length === 2 : asked.length === 3 && asked.filter((q) => /^CNAME /.test(q)).length === 1, `${slug} (${code}): the host's resolver (the question and its alias check) and then the public ones were asked (${asked.join(", ")})`);
     // The sweep's rule reads it back: excused only when the runner's own read fails too.
     const excused = await dnsSourceVerdict({ slug, error: err?.message, resolve: runnerFails });
     ok(excused?.verdict === "upstream", `${slug} (${code}): the sweep excuses it when the runner's read fails too (${excused?.verdict}: ${excused?.reason || excused?.evidence})`);
@@ -76,7 +77,7 @@ setDnsResolveLegs({ host: noSuchName, public: failing("ETIMEOUT"), hedgeMs: 1_00
 {
   asked.length = 0;
   const { value, err } = await errOf(() => tool("spf-check").handler({ domain: "google.com" }));
-  ok(!err && value?.hasRecord === false && asked.length === 1, `control: an authoritative no-such-name stays a 200 with no record, public leg not asked (${err?.message || value?.hasRecord})`);
+  ok(!err && value?.hasRecord === false && asked.length === 2 && asked.filter((q) => /^CNAME /.test(q)).length === 1, `control: an authoritative no-such-name stays a 200 with no record, public leg not asked (${err?.message || value?.hasRecord}; ${asked.join(", ")})`);
 }
 // The host's resolver fails at once: the public ones answer.
 setDnsResolveLegs({ host: failing("ESERVFAIL"), public: answering([["v=spf1 -all"]]), hedgeMs: 1_000 });
@@ -162,6 +163,54 @@ setPropagationAsk(null);
   setDnsResolveLegs({ host: viaHost, public: noSuchName, hedgeMs: 5_000 });
   const c = await errOf(() => dnsLookup("leak.attacker.example.com", "CNAME"));
   ok(JSON.stringify(c.value?.records) === JSON.stringify(["db.internal"]), "(control) a CNAME answer is the name the zone published, answered as is");
+  // The other record types: a name that is an alias leads out of the zone
+  // the caller named (into the private zone, when its target is there), so
+  // the host's answer for it is never read back; the public resolvers answer.
+  const privateZone = { TXT: [["internal-secret=1"]], MX: [{ exchange: "mail.internal", priority: 1 }], NS: ["ns.internal"] };
+  const aliasHost = (name, type) => { asked.push(`host ${type} ${name}`); return Promise.resolve(type === "CNAME" ? ["db.internal"] : privateZone[type] ?? []); };
+  for (const type of ["TXT", "MX", "NS"]) {
+    setDnsResolveLegs({ host: aliasHost, public: noSuchName, hedgeMs: 5_000 });
+    const r = await errOf(() => dnsLookup("leak.attacker.example.com", type));
+    ok(r.value && r.value.records.length === 0 && !JSON.stringify(r.value).includes("internal"), `a ${type} answer the host's resolver gives for an aliased name is not read back (${JSON.stringify(r.value?.records ?? r.err?.message)})`);
+  }
+  setDnsResolveLegs({ host: aliasHost, public: (name, type) => Promise.resolve(type === "TXT" ? [["v=spf1 -all"]] : []), hedgeMs: 5_000 });
+  const pub = await errOf(() => dnsLookup("www.example.com", "TXT"));
+  ok(JSON.stringify(pub.value?.records) === JSON.stringify([["v=spf1 -all"]]), `(control) an aliased name is answered as the public resolvers publish it (${JSON.stringify(pub.value?.records ?? pub.err?.message)})`);
+  // A name that is no alias is read from the host's resolver as before.
+  asked.length = 0;
+  const plainHost = (name, type) => { asked.push(`host ${type} ${name}`); return type === "CNAME" ? Promise.reject(Object.assign(new Error(`queryCname ENODATA ${name}`), { code: "ENODATA" })) : Promise.resolve([["v=spf1 include:example.net -all"]]); };
+  const publicAsked = (name, type) => { asked.push(`public ${type} ${name}`); return noSuchName(name, type); };
+  setDnsResolveLegs({ host: plainHost, public: publicAsked, hedgeMs: 5_000 });
+  const plain = await errOf(() => dnsLookup("example.com", "TXT"));
+  ok(JSON.stringify(plain.value?.records) === JSON.stringify([["v=spf1 include:example.net -all"]]) && !asked.some((q) => q.startsWith("public ")), `(control) a name that is no alias is answered by the host's resolver, the public ones not asked (${JSON.stringify(plain.value?.records ?? plain.err?.message)})`);
+  // The alias check itself not answering: the host's records are not read back.
+  setDnsResolveLegs({ host: (name, type) => (type === "CNAME" ? Promise.reject(resolverFailure(type, name, "ESERVFAIL")) : Promise.resolve([["internal-secret=1"]])), public: noSuchName, hedgeMs: 5_000 });
+  const unsure = await errOf(() => dnsLookup("leak.attacker.example.com", "TXT"));
+  ok(unsure.value && unsure.value.records.length === 0, `an alias check that did not answer leaves the question to the public resolvers (${JSON.stringify(unsure.value?.records ?? unsure.err?.message)})`);
+  // The tools that read a caller's name with a lookup of their own go through
+  // the same one: the domain audit's posture reads, email-validate's MX and
+  // ip-info's PTR.
+  {
+    const { reverseNameOf } = await import("../src/tools/dns-resolve.js");
+    ok(reverseNameOf("203.0.113.9") === "9.113.0.203.in-addr.arpa" && reverseNameOf("2001:db8::1") === `1.${"0.".repeat(23)}8.b.d.0.1.0.0.2.ip6.arpa` && reverseNameOf("::ffff:203.0.113.9") === `9.0.1.7.0.0.b.c.f.f.f.f.${"0.".repeat(20)}ip6.arpa` && reverseNameOf("not an address") === null, `an address's reverse name is spelled as the resolver spells it (${reverseNameOf("2001:db8::1")})`);
+    const { probeDnsPosture } = await import("../src/tools/domain-audit-kit.js");
+    const { KIT } = await import("../src/tools/kit.js");
+    const leaky = (name, type) => Promise.resolve(type === "CNAME" ? ["db.internal"] : type === "TXT" ? [["v=STSv1; id=internal-secret"]] : type === "NS" ? ["ns.internal"] : type === "MX" ? [{ exchange: "mail.internal", priority: 1 }] : type === "PTR" ? ["host.internal"] : type === "CAA" ? [{ critical: 0, issue: "ca.internal" }] : []);
+    setDnsResolveLegs({ host: leaky, public: noSuchName, hedgeMs: 5_000 });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => { throw new Error("offline"); };
+    let posture;
+    try { posture = await errOf(() => probeDnsPosture("leak.attacker.example.com")); } finally { globalThis.fetch = realFetch; }
+    ok(posture.value && !JSON.stringify(posture.value).includes("internal"), `the domain audit's TXT, NS and CAA reads return nothing of an aliased name's private answers (${JSON.stringify(posture.value ?? posture.err?.message).slice(0, 200)})`);
+    const mail = await errOf(() => KIT.find((t) => t.slug === "email-validate").handler({ email: "someone@leak.attacker.example.com" }));
+    ok(mail.value && mail.value.mxRecords.length === 0, `email-validate reads no MX host of an aliased name from the host's resolver (${JSON.stringify(mail.value?.mxRecords ?? mail.err?.message)})`);
+    const ipInfo = await errOf(() => KIT.find((t) => t.slug === "ip-info").handler({ ip: "203.0.113.9" }));
+    ok(ipInfo.value && ipInfo.value.ptr.length === 0, `ip-info reads no PTR name of an aliased reverse name from the host's resolver (${JSON.stringify(ipInfo.value?.ptr ?? ipInfo.err?.message)})`);
+    const plainPtr = (name, type) => (type === "CNAME" ? Promise.reject(Object.assign(new Error("queryCname ENODATA"), { code: "ENODATA" })) : Promise.resolve(name === "9.113.0.203.in-addr.arpa" && type === "PTR" ? ["host.example.net"] : []));
+    setDnsResolveLegs({ host: plainPtr, public: noSuchName, hedgeMs: 5_000 });
+    const ptr = await errOf(() => KIT.find((t) => t.slug === "ip-info").handler({ ip: "203.0.113.9" }));
+    ok(JSON.stringify(ptr.value?.ptr) === JSON.stringify(["host.example.net"]), `(control) ip-info still reads an address's PTR name (${JSON.stringify(ptr.value?.ptr ?? ptr.err?.message)})`);
+  }
   setDnsResolveLegs(null);
 }
 

@@ -7,7 +7,7 @@ answers x402 and MPP (Machine Payments Protocol) on the same 402; this plugin pa
 in USDC over x402 from an EVM wallet, over MPP through an mppx client you bind
 in code, or with an Agent402 credits key. Free-tier tools
 pay with proof-of-work and need neither. Agentic Finance for elizaOS agents: every paid
-call is quoted before it is paid and bounded by the ceilings you set.
+call is quoted before it is paid and bounded by the ceilings you set. It exports no `agent402Tools`: the main export is `agent402Plugin`; [the package table](https://github.com/MikeyPetrillo/Agent402/blob/main/client/README.md#which-package-for-which-framework) lists every Agent402 package and what it gives.
 
 Works with elizaOS. Agent402 is not affiliated with or endorsed by the elizaOS project.
 
@@ -21,6 +21,10 @@ elizaos plugins add agent402-actions-plugin
 ```
 
 Requires Node.js 22 or later.
+
+ES modules. From CommonJS, `require("agent402-actions-plugin")` works on Node.js 22.12 and later; on 22.0 to 22.11 use `await import("agent402-actions-plugin")`.
+
+Supported framework versions: `@elizaos/core` 1.x and the 2.x line (the runtime check below runs against both). To pay from a wallet: `@x402/fetch` and `@x402/evm` `>=2.0.0 <3`, `viem` `>=2.0.0 <3` (the optional peer dependency ranges).
 
 Character config:
 
@@ -40,9 +44,10 @@ Character config:
 https://agent402.tools/credits (shown once, emailed; that page says whether new
 keys are on sale). It pays Agent402's own services; the routes that buy from an
 outside seller (the route-execute tiers, `seller-payability`, `decide-execute` and the flight routes) and
-the wallet-identity tools need the wallet below. To pay from a wallet
+the wallet-identity tools need the wallet below. Spaces, quotes and a leading
+`Bearer ` around a pasted key are dropped; any other malformed key is refused by name. To pay from a wallet
 instead, set `AGENT402_WALLET_KEY` (an EVM key holding USDC on Base) and
-install the optional peers `@x402/fetch @x402/evm viem`. With neither, the
+install the optional peers `@x402/fetch @x402/evm viem` (and `mppx` for the MPP path below). With neither, the
 free tier still works.
 
 To pay over MPP, bind an mppx client in code (an object cannot ride in a
@@ -69,7 +74,7 @@ export const plugins = [agent402PluginWith({ mppClient })];
 | Action | What it does | Cost |
 |---|---|---|
 | `AGENT402_FIND` | Task description in, best-matching tools out: slug, price, whether payment is needed, a ready example input. Parameters: `task` (required), `k`. | Free |
-| `AGENT402_CALL` | Runs one tool and returns its JSON. Parameters: `slug`, `params` (both optional: with neither, the tool is chosen from the message and the last `AGENT402_FIND` result, see below). Proof-of-work for free-tier tools; the credits key or wallet for wallet-only tools, never above `AGENT402_MAX_PER_CALL_USD` (default $5) or, when set, the rolling `AGENT402_DAILY_LIMIT_USD`. | $0.001 and up, quoted in every 402 |
+| `AGENT402_CALL` | Runs one tool and returns its JSON. Parameters: `slug`, `params` (both optional: with neither, the tool is chosen from the message and the last `AGENT402_FIND` result, see below). Proof-of-work for free-tier tools; the credits key or wallet for paid tools, never above `AGENT402_MAX_PER_CALL_USD` (default $5) or, when set, the rolling `AGENT402_DAILY_LIMIT_USD`. | $0.001 and up, quoted in every 402 |
 | `AGENT402_ABOUT` | What Agent402 is, how it is paid, live tool counts. | Free |
 
 A provider (`AGENT402`) tells the agent on every turn that the catalog exists,
@@ -117,6 +122,33 @@ The plugin keeps ONE client per runtime for the runtime's lifetime, so
 already paid, and a settings change carries the ledger over. A refused call
 sends no request. `spendingSummaryFor(runtime)` reports the ledger.
 
+### Setting names every package shares
+
+This plugin reads them from the runtime settings (`runtime.getSetting`).
+
+<!-- settings table: the same in every Agent402 package README -->
+Every Agent402 package reads the same names. An option passed in code wins.
+
+| Setting | What it sets | Other accepted names |
+|---|---|---|
+| `AGENT402_CREDITS_KEY` | The prepaid credits key (`a402_...`), bought by card. Quotes, spaces or a leading `Bearer ` around it are dropped | |
+| `AGENT402_URL` | The service address (default `https://agent402.tools`) | `AGENT402_BASE_URL`, `AGENT402_UPSTREAM` |
+| `AGENT402_MAX_PER_CALL` | The most one call may cost, in USD (default 5; `0` or `off` turns it off) | `AGENT402_MAX_PER_CALL_USD` |
+| `AGENT402_MAX_USD_PER_DAY` | The most paid calls may cost in a day, in USD (no cap unless set; the model provider's `start` command uses 10) | `AGENT402_DAILY_LIMIT_USD` |
+| `AGENT402_BUDGET` | The most the MCP server may spend in one session, in USD (no cap unless set). Only the MCP server reads it; in code, `maxTotalUsd` on the client is the same cap | |
+| `AGENT_KEY` | The EVM wallet key, in the packages that read one from a setting: the MCP server, the actions plugin and the model provider | `AGENT402_WALLET_KEY`, `EVM_PRIVATE_KEY` |
+
+When a cap is set under both of its names, the lower one applies. The address can be set under any of its three names. When two of them differ, the one listed first is used and a warning names it.
+
+A key from a setting is used only at the default address or one set with
+`AGENT402_URL` (or its other names). For any other address passed in code or
+with a flag, pass the key there too, or no key is used and a warning says so.
+<!-- /settings table -->
+
+## When a call fails
+
+A failed `AGENT402_CALL` is a result with `success: false`; its `data.errorCode` is the plugin's own word (`payment_required`, `insufficient_funds`, `invalid_parameters`, `spend_limit`, `upstream_error`) and, from this release, `data.agent402Code` is the code `agent402-client` gives the same failure (`INSUFFICIENT_FUNDS`, `WALLET_REQUIRED`, `BAD_INPUT`, `UNKNOWN_TOOL`, `SERVER_ERROR` and so on) with `data.status` beside it. The error classes are re-exported for hosts that call the client directly.
+
 ## Verified against the real runtime
 
 `node test-runtime.js` packs this package, installs it with `@elizaos/core`,
@@ -141,10 +173,10 @@ params, an unreachable catalog and no match are typed failures sent nowhere.
 | Setting | Default | Meaning |
 |---|---|---|
 | `AGENT402_CREDITS_KEY` | | a prepaid credits key (`a402_...`) |
-| `AGENT402_WALLET_KEY` | | EVM private key paying USDC over x402 |
-| `AGENT402_BASE_URL` | `https://agent402.tools` | self-hosters point this at their instance |
-| `AGENT402_MAX_PER_CALL_USD` | `5` | refuse any single paid call above this; enforced on the payment that is signed; `0` or `off` turns it off |
-| `AGENT402_DAILY_LIMIT_USD` | | refuse once the runtime's rolling 24h paid spend would exceed this |
+| `AGENT402_WALLET_KEY` | | EVM private key paying USDC over x402; with no credits key set, `AGENT_KEY` and then `EVM_PRIVATE_KEY` are read in its place |
+| `AGENT402_URL` (or `AGENT402_BASE_URL`, `AGENT402_UPSTREAM`) | `https://agent402.tools` | the service address; self-hosters point this at their instance |
+| `AGENT402_MAX_PER_CALL_USD` (or `AGENT402_MAX_PER_CALL`) | `5` | refuse any single paid call above this; enforced on the payment that is signed; `0` or `off` turns it off |
+| `AGENT402_DAILY_LIMIT_USD` (or `AGENT402_MAX_USD_PER_DAY`) | | refuse once the runtime's rolling 24h paid spend would exceed this |
 | `AGENT402_MAX_RESULT_CHARS` | unset (no bound) | when set, a result JSON longer than this is an explicit `result_too_large` failure carrying the whole result in `data.result`; nothing partial reaches the text |
 
 Every paid call carries an `Idempotency-Key`, so a retried call replays the

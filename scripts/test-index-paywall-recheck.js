@@ -16,7 +16,10 @@
 //   * the re-check budget per cycle holds, and the next cycle's budget reaches
 //     the seller the last one could not;
 //   * a documentation template route is never the probed URL, and a stored
-//     failure measured on one is expired.
+//     failure measured on one is expired;
+//   * the read a seller's re-check request asked for probes the paywall too,
+//     from the same per-cycle re-check budget and under the same holds, and a
+//     scheduled read nobody asked for still waits its turn.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ownStoreEnv } from "./lib/own-stores.js";
 Object.assign(process.env, ownStoreEnv("paywall-recheck"));
@@ -37,6 +40,7 @@ const {
   paywallVerdictExpired, registerOrigin, sellerDetail, PAYWALL_REASONS, paywallWithReason,
   __setCrawlFetchForTest, __setProbeFetchForTest, __crawlSellerForTest, __testResetSubmitted, __resetRobotsCacheForTest,
   __resetForcedCrawlForTest, __resetPaywallProbeForTest, _cacheForTests,
+  __crawlScheduledForTest, __paywallBudgetsForTest, __paywallProbeTurnForTest, PAYWALL_ASKED,
 } = await import("../src/x402-index.js");
 
 let pass = 0, fail = 0;
@@ -260,6 +264,72 @@ const age = (origin, ms) => { const v = _cacheForTests().get(origin); v.paywall 
   ok(paywallWithReason({ ok: null, unknown: true, status: 422, url: "https://a.example.test/x", at: 1 })?.reason === "probe_malformed", "a stored no-verdict with a status reads probe_malformed");
   ok(paywallWithReason({ ok: true, status: 402, at: 1 })?.reason === undefined && paywallWithReason(null) === null, "a passing verdict and none carry no reason");
   ok(Object.keys(PAYWALL_REASONS).length === 7 && Object.isFrozen(PAYWALL_REASONS), "the vocabulary is fixed");
+}
+
+// 8. The read a re-check request asked for takes the paywall reading.
+{
+  // The loopback seller again (the section above ends on a probe that never completes).
+  __setProbeFetchForTest((url, opts) => {
+    const u = new URL(url);
+    if (/\bprobePaywall\b/.test(String(new Error().stack))) hits.set(u.hostname, (hits.get(u.hostname) || 0) + 1);
+    const target = new URL(loop);
+    target.pathname = `/${u.hostname}${u.pathname}`;
+    return fetch(target, { ...opts, redirect: "manual" });
+  });
+  // Each seller here is its own operator, so one's daily allowance (spent by
+  // the sections above on example.test) never holds another's read.
+  const own = (name) => { const o = `https://quote.${name}.test`; served.set(`${o}/.well-known/x402`, manifestFor(o)); return o; };
+  const scheduledRead = async (o, opts) => { __resetRobotsCacheForTest(); const skip = await __crawlScheduledForTest(o, opts); return { skip, v: _cacheForTests().get(o) }; };
+  // A seller with a passing verdict: nothing is expired, the rotation is not due.
+  const o = own("asked");
+  const first = await crawl(o, { forcePaywall: true });
+  ok(first?.paywall?.ok === true, "control: the seller holds a passing verdict");
+  const at0 = age(o, 2 * 3_600_000);
+  __resetPaywallProbeForTest({ cursor: 1 });
+  hits.set(hostOf(o), 0);
+  const plain = await crawl(o, { scheduled: true });
+  ok((hits.get(hostOf(o)) || 0) === 0 && plain.paywall.at === at0, "control: a scheduled read nobody asked for sends no paywall probe");
+  ok(__paywallBudgetsForTest().recheck === 2, "and spends none of the re-check budget");
+  const asked1 = await scheduledRead(o, { asked: true });
+  ok(asked1.skip === null && (hits.get(hostOf(o)) || 0) === 1, `the asked read sends one paywall probe (skip ${asked1.skip}, probes ${hits.get(hostOf(o)) || 0})`);
+  ok(asked1.v.paywall.ok === true && asked1.v.paywall.at > at0 && asked1.v.fetchedAt <= asked1.v.paywall.at + 60_000, "and stores a verdict taken after the request");
+  ok(__paywallBudgetsForTest().recheck === 1, `from the per-cycle re-check budget (${__paywallBudgetsForTest().recheck} left of 2)`);
+
+  // A seller that holds no reading at all: the asked read takes its first.
+  const n = own("askednew");
+  await crawl(n);
+  ok(_cacheForTests().get(n)?.paywall == null, "control: a seller read off its rotation turn holds no paywall reading");
+  __resetPaywallProbeForTest({ cursor: 1 });
+  const asked2 = await scheduledRead(n, { asked: true });
+  ok(asked2.v?.paywall?.ok === true && asked2.v.paywall.status === 402, `the asked read takes its first reading (skip ${asked2.skip}, ${JSON.stringify(asked2.v?.paywall)})`);
+
+  // The budget is the cycle's: with none left the asked read sends no probe.
+  const b = own("askedspent");
+  await crawl(b, { forcePaywall: true });
+  const atB = age(b, 2 * 3_600_000);
+  __resetPaywallProbeForTest({ cursor: 1, recheckBudget: 0, scoringBudget: 0 });
+  hits.set(hostOf(b), 0);
+  const spent = await scheduledRead(b, { asked: true });
+  ok(spent.skip === null && (hits.get(hostOf(b)) || 0) === 0 && spent.v.paywall.at === atB, `with the cycle's re-check budget spent the asked read sends no probe and keeps the verdict it held (skip ${spent.skip}, probes ${hits.get(hostOf(b)) || 0})`);
+
+  // The holds stand: a route that refused the shape of our request is not asked again inside its interval.
+  const h = own("askedheld");
+  mode.set(hostOf(h), 400);
+  const refused = await crawl(h, { forcePaywall: true });
+  ok(refused?.paywall?.ok === null && refused.paywall.status === 400, `control: the route refused our request's shape (${JSON.stringify(refused?.paywall)})`);
+  __resetPaywallProbeForTest({ cursor: 1 });
+  hits.set(hostOf(h), 0);
+  const held = await scheduledRead(h, { asked: true });
+  ok(held.skip === null && (hits.get(hostOf(h)) || 0) === 0 && held.v.paywall.at === refused.paywall.at, `an asked read does not repeat a probe the route refused inside the per-route interval (skip ${held.skip}, probes ${hits.get(hostOf(h)) || 0}, ${JSON.stringify(held.v.paywall)})`);
+  ok(__paywallBudgetsForTest().recheck === 2, "and a held probe spends no budget");
+
+  // The decision itself: asked is not a registration's force.
+  __resetPaywallProbeForTest({ cursor: 1, recheckBudget: 1 });
+  const passing = { paywall: { ok: true, status: 402, at: Date.now() - 3_600_000, url: "https://a.example.test/v1/quote" } };
+  ok(__paywallProbeTurnForTest(passing, { force: PAYWALL_ASKED, origin: "https://a.example.test" }) === true && __paywallBudgetsForTest().recheck === 0, "the decision: asked takes a turn and one unit of the budget");
+  ok(__paywallProbeTurnForTest(passing, { force: PAYWALL_ASKED, origin: "https://a.example.test" }) === false, "asked with the budget spent takes none");
+  ok(__paywallProbeTurnForTest(passing, { force: true, origin: "https://a.example.test" }) === true && __paywallBudgetsForTest().recheck === 0, "a registration still probes at once, outside the budget");
+  __resetPaywallProbeForTest({ cursor: 1 });
 }
 
 server.close();

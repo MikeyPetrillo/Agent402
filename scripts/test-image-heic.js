@@ -381,7 +381,9 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   // is queued behind it). Starts are recorded in slot order on the main thread.
   const starts = [];
   heif.__onHeicStartForTest((size) => starts.push(size));
-  const asCaller = (ip, fn) => runAsCallerOf({ ip, headers: {} }, fn);
+  // A paid caller (its gate's own flag): an unpaid call decodes no HEIC
+  // (scripts/test-heic-free-paths.js).
+  const asCaller = (ip, fn) => runAsCallerOf(Object.assign({ ip, headers: {} }, { tempoSettling: true }), fn);
   const a = asCaller("198.51.100.1", () => pdfTool.handler({ images: Array(3).fill(photo) }));
   const c = asCaller("198.51.100.3", () => pdfTool.handler({ images: Array(3).fill(photo) }));
   const until = Date.now() + 3000;

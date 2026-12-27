@@ -1,11 +1,13 @@
 name: Spend (owner dispatch)
-run-name: "Spend: ${{ inputs.job || 'listing-pass (weekly)' }}"
+run-name: "Spend: ${{ inputs.job || (github.event.schedule == '17 5 * * 1' && 'report-quality (weekly, when switched on)') || 'listing-pass (weekly)' }}"
 
 # The one workflow that spends on demand: a paid purchase from production or
 # an outside seller, a model or vendor call billed to us, or a transfer out of
-# a burner. Dispatch only, except one weekly schedule that starts the listing
-# pass; that run still waits for the `spending` approval like every other, so
-# nothing here spends unless the owner approves it:
+# a burner. Dispatch only, except two weekly schedules: one starts the listing
+# pass, and one starts report-quality when the repository variable
+# REPORT_QUALITY_WEEKLY is "on" (unset: it starts nothing). Each run still
+# waits for the `spending` approval like every other, so nothing here spends
+# unless the owner approves it:
 #
 #   gh workflow run spend.yml --ref main -f job=<name> [-f input=value ...]
 #
@@ -25,6 +27,13 @@ on:
   # them). It waits for the spending approval; every other job is skipped.
   schedule:
     - cron: "53 3 * * 3"
+    # The weekly report-quality run (grades this week's rotating group of paid
+    # reports). OFF unless the repository variable REPORT_QUALITY_WEEKLY is
+    # "on": without it this schedule starts a run whose every job is skipped.
+    # On, the run still waits for the spending approval, and is held to
+    # REPORT_QUALITY_MAX_USD (default 3.00) by the list prices of the reports
+    # it asks for; the largest weekly group's list prices sum to 2.85.
+    - cron: "17 5 * * 1"
   workflow_dispatch:
     inputs:
       job:
@@ -153,7 +162,7 @@ jobs:
   # labelled: it uses the dedicated OpenRouter AUDIT key, never prod's, so an
   # audit is separable from buyer traffic on the invoice.
   report-quality:
-    if: inputs.job == 'report-quality'
+    if: inputs.job == 'report-quality' || (github.event_name == 'schedule' && github.event.schedule == '17 5 * * 1' && vars.REPORT_QUALITY_WEEKLY == 'on')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: spending
@@ -222,6 +231,9 @@ jobs:
         env:
           TARGET_URL: http://127.0.0.1:3000
           AUDIT_ONLY: ${{ steps.pick.outputs.slugs }}
+          # The run's hard cap, by list prices (scripts/lib/report-quality-cap.js):
+          # a report that would take the run past it is not asked for.
+          REPORT_QUALITY_MAX_USD: ${{ vars.REPORT_QUALITY_MAX_USD || '3.00' }}
         run: node scripts/report-quality-audit.mjs --out quality.json
 
       - name: Upload the graded reports
@@ -239,7 +251,7 @@ jobs:
   # grade step's outcome from the job's outputs, read against its values.
   report-quality-page:
     needs: report-quality
-    if: always() && inputs.job == 'report-quality' && needs.report-quality.outputs.started == 'true'
+    if: always() && (inputs.job == 'report-quality' || (github.event_name == 'schedule' && github.event.schedule == '17 5 * * 1' && vars.REPORT_QUALITY_WEEKLY == 'on')) && needs.report-quality.outputs.started == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -528,7 +540,7 @@ jobs:
   # chosen routes. One issue, "Scheduled check needs review: listing-pass", stays open while a run
   # fails and closes on the next green run.
   listing-pass:
-    if: inputs.job == 'listing-pass' || github.event_name == 'schedule'
+    if: inputs.job == 'listing-pass' || (github.event_name == 'schedule' && github.event.schedule == '53 3 * * 3')
     runs-on: ubuntu-24.04
     # Four legs in one job, so one spending approval covers the run. The
     # largest gap (hundreds of routes on one leg) runs well past an hour.
@@ -625,7 +637,7 @@ jobs:
     needs: listing-pass
     # always() so a failed pass still pages; the job gate so another job's
     # dispatch (which skips the pass) never reads as a failed listing pass.
-    if: always() && (inputs.job == 'listing-pass' || github.event_name == 'schedule')
+    if: always() && (inputs.job == 'listing-pass' || (github.event_name == 'schedule' && github.event.schedule == '53 3 * * 3'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

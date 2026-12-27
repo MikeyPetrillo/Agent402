@@ -26,6 +26,8 @@ const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
+// The numeric leaves the free summary may carry.
+const SUMMARY_NUMBERS = /^(?:windowDays|metrics\.(?:manifestUptime|paywallUptime|responsiveness|priceMatchesListing)\.readings|metrics\.[A-Za-z]+\.readingsNeeded)$/;
 // Every numeric leaf of a value, with its path.
 const numbers = (v, path = "", out = []) => {
   if (typeof v === "number") out.push(path);
@@ -48,8 +50,17 @@ const shapes = {
 for (const [name, sh] of Object.entries(shapes)) {
   const full = R.reputationOf({ ...sh, now: NOW });
   const sum = R.reputationSummaryOf(full);
-  const nums = numbers(sum).filter((p) => p !== "windowDays");
-  ok(nums.length === 0, `summary (${name}): no number but the window (${nums.join(", ") || "none"})`);
+  // The only numbers: the window, and per metric the readings it holds and
+  // the minimum it needs; the delivery metric (a count of the router's
+  // purchases from the seller) never gives the number it holds.
+  const nums = numbers(sum).filter((p) => !SUMMARY_NUMBERS.test(p));
+  ok(nums.length === 0, `summary (${name}): no number but the window and each metric's readings held and needed (${nums.join(", ") || "none"})`);
+  ok(!("readings" in sum.metrics.delivery) && typeof sum.metrics.delivery.moreNeeded === "boolean" && !/\d/.test(sum.metrics.delivery.state), `summary (${name}): delivery says whether more are needed and never how many it holds (${sum.metrics.delivery.state})`);
+  for (const k of ["manifestUptime", "paywallUptime", "responsiveness", "priceMatchesListing"]) {
+    const m = sum.metrics[k], f = full.metrics[k];
+    ok(m.readings === f.sampleSize && m.readingsNeeded === f.minSampleSize && m.moreNeeded === (f.status !== "scored") && typeof m.state === "string" && m.state.includes(String(m.readings === 0 ? m.readingsNeeded : m.readings)), `summary (${name}): ${k} says its readings and what it needs (${m.state})`);
+  }
+  ok(typeof sum.verdictState === "string" && (sum.verdict === "not-enough-data") === /waiting for|not scored/.test(sum.verdictState), `summary (${name}): the verdict says what it waits for (${sum.verdictState})`);
   const bad = keys(sum).filter((k) => COUNT_KEY.test(k));
   ok(bad.length === 0, `summary (${name}): no score, sample, count, price or settlement key (${bad.join(", ") || "none"})`);
   ok(["high", "medium", "low", "not-enough-data"].includes(sum.verdict), `summary (${name}): the verdict is a word (${sum.verdict})`);
@@ -91,7 +102,7 @@ for (const [name, sh] of Object.entries(shapes)) {
   ok(WALLET_ONLY_SLUGS.has(tool.slug) && !FREE_TIER_SLUGS.has(tool.slug), "wallet-only and off the free tier");
   const d = tool.handler({ seller: "s.example" });
   ok(d.listed === true && d.seller === SELLER && d.reputation?.metrics?.manifestUptime?.sampleSize === 20 && d.reputation.metrics.delivery.score === 1, "the detail carries each metric's score and sample size");
-  ok(d.summary?.verdict === "high" && numbers(d.summary).filter((p) => p !== "windowDays").length === 0, "and the same summary the free route serves");
+  ok(d.summary?.verdict === "high" && numbers(d.summary).filter((p) => !SUMMARY_NUMBERS.test(p)).length === 0, "and the same summary the free route serves");
   ok(d.latency?.samples === 5 && d.latency.medianMs === 300 && Array.isArray(d.latency.buckets) && d.latency.buckets.reduce((a, b) => a + b.samples, 0) === 5 && d.latency.buckets.at(-1).overMs > 0, `latency in buckets with the median (${JSON.stringify(d.latency?.buckets)})`);
   ok(Array.isArray(d.history?.days) && d.history.days.length === 20 && d.history.days.at(-1).manifest.n === 1 && !("delivery" in d.history.days.at(-1)), `the day-by-day history (${d.history?.days?.length} days)`);
   {

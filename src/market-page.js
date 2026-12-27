@@ -14,7 +14,9 @@ import { maxOf, minOf } from "./spread-safe.js";
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
 import { moveStyleAttributes } from "./style-attributes.js";
 import { ledgerShell, ledgerFooterCompact, markExternalLinks, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
-import { x402RailsFor, RAILS } from "./rails.js";
+import { ownAddresses } from "./own-copy.js";
+import { isHostedService } from "./operator-identity.js";
+import { x402RailsFor, RAILS, railNotOffered } from "./rails.js";
 import { noSignupSentence } from "./credits-sales.js";
 import { onGatedRailOffered } from "./gated-rails.js";
 import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
@@ -38,6 +40,10 @@ const ROSTER_CSS = `
 .mlr-row.sel{border:2px solid var(--accent)}
 .mlr-name{font-weight:700;font-size:var(--fs-md)}
 .mlr-row>*{min-width:0}
+/* A link of its own, not running text: a 24 px target. */
+.mlr-status{display:inline-flex;align-items:center;min-height:24px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--accent);text-decoration:none}
+.mfb-pair{display:inline-flex;align-items:center;gap:var(--sp-2);white-space:nowrap}
+.mlr-status:hover{text-decoration:underline}
 .mlr-host{display:block;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .mlr-tools{color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-sm)}
 .mlr-stat{display:inline-flex;align-items:center;gap:var(--sp-1);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ok)}
@@ -81,9 +87,13 @@ import { marketTerminalHtml, TERMINAL_CSS, compactUsd, trendOf } from "./market-
 import { crawlIntervalLabel, reprobeLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
 
 import { repoUrl } from "./repo-link.js";
+import { rankedBoardKeysOn } from "./evm-chain-boards.js";
+import { solanaLeaderboardEnabled } from "./solana-leaderboard.js";
 import { publicIndexChains, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 import { routerChoiceSentence } from "./routing-proof.js";
+import { sellerStatusHref, SELLER_STATUS_PATH } from "./seller-status-words.js";
+import { sellerAdMention } from "./seller-ads-copy.js";
 
 // A human page names an outside seller as it wrote its name (escaped), from
 // the seller-provided envelope; the agent-facing JSON's displayName is the
@@ -414,6 +424,14 @@ onGatedRailOffered(joinGatedChainPage);
 // name. Per-seller settlement figures render on the chain the board measures
 // and nowhere else.
 export const LEADERBOARD_CHAIN = "base";
+/** Where a chain other than the leaderboard's own has a seller board of its
+ *  own on /leaderboard (Solana's, and each ranked EVM chain's, while its
+ *  switch is on), or "" for a chain no board ranks. The chain page's caption
+ *  links it, so it never says counts exist for Base alone. */
+export function chainBoardPath(chainKey) {
+  if (chainKey === "solana") return solanaLeaderboardEnabled() ? "/leaderboard#solana" : "";
+  return rankedBoardKeysOn().includes(chainKey) ? `/leaderboard#${chainKey}` : "";
+}
 
 // Chains the Smart Order Router can SPEND on (src/tools/route-execute.js
 // EXTERNAL_CHAIN_BY_NETWORK), in the names a reader knows. The router pays an
@@ -445,7 +463,7 @@ export function sellParagraphHtml(C) {
 // The host's on-chain tx count is our wallet's whole reading, our own canary
 // and volume runs included, unlike the host card's outside-buyer figures.
 const OWN_RUNS_TAG = " on-chain, our own runs included";
-export const canaryLineFor = (C) => `A paid canary buys tools over the ${C.chainName} rail daily - uptime proven with real settlements, not pings.`;
+export const canaryLineFor = (C) => (isHostedService() ? `A paid canary buys tools over the ${C.chainName} rail daily - uptime proven with real settlements, not pings.` : `This server accepts payment on ${C.chainName}. Settled payments are listed below.`);
 
 /** How many catalog tools take payment on `caip2`, by the same rules the 402
  *  builder applies (src/payments.js acceptsForItem): a tool that names its
@@ -495,8 +513,10 @@ let chainFactsReader = null;
 export function setChainPageFactsReader(fn) { chainFactsReader = typeof fn === "function" ? fn : null; }
 /** The chain keys whose page is thin right now. */
 export function thinChainKeys() {
-  if (!chainFactsReader) return [];
+  if (!chainFactsReader) return Object.keys(CHAIN_PAGES).filter((key) => railNotOffered(CHAIN_PAGES[key].caip2));
   return Object.keys(CHAIN_PAGES).filter((key) => {
+    // A self-hosted copy lists no chain it does not accept.
+    if (railNotOffered(CHAIN_PAGES[key].caip2)) return true;
     try { const f = chainFactsReader(key) || {}; return chainPageThin(key, f.snapshot, f.host); } catch { return false; }
   });
 }
@@ -563,8 +583,10 @@ export function marketFilterBar(chainKey, _baseUrl) {
   <div class="mfb" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);align-items:center;margin:var(--sp-5) 0 var(--sp-1);padding:var(--sp-3);border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <span class="mfb-label">Chain</span>
     <div class="mfb-tabs">${tabs.join("")}</div>${rowControls ? `
-    <span class="mfb-label" style="margin-left:var(--sp-1);">Sort</span>
-    <select class="mfb-sel" data-mfb-sort aria-label="Sort sellers by"><option value="calls">most settled</option><option value="usd">volume</option><option value="buyers">buyers</option><option value="tools">tools</option><option value="health">health</option></select>
+    <span class="mfb-pair"><span class="mfb-label" style="margin-left:var(--sp-1);">Sort</span>
+    <select class="mfb-sel" data-mfb-sort aria-label="Sort sellers by"><option value="calls">most settled</option><option value="usd">volume</option><option value="buyers">buyers</option><option value="tools">tools</option><option value="health">health</option></select></span>
+    <span class="mfb-pair"><span class="mfb-label" style="margin-left:var(--sp-1);">Health</span>
+    <select class="mfb-sel" data-mfb-health aria-label="Show sellers by health"><option value="">any</option><option value="1">healthy</option><option value="0">unreachable</option></select></span>
     <input class="mfb-search" data-mfb-search placeholder="search sellers" aria-label="Search sellers">` : ""}
   </div>
 ${rowControls ? `  <script src="/js/market-filter-bar.js"></script>` : ""}`;
@@ -834,7 +856,8 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
 // The seller's reputation, one line: what this server's own crawl and the
 // router's own paid calls measured (src/seller-reputation.js), as the free
 // summary: one word per metric (high, medium, low), "not enough data" under
-// its minimum sample. No score, sample size or count is on it.
+// its minimum sample. No score is on it (the readings held and needed are
+// in the summary's own fields, which this line does not show).
 // A re-check that read the listing and no paywall says so, and why.
 const RECHECK_REASON_LABELS = Object.freeze({
   probe_malformed: "our probe was not a well-formed request for the route",
@@ -863,7 +886,7 @@ export function sellerReputationLineHtml(seller, host) {
   const overall = rep.verdict !== "not-enough-data" ? `overall ${esc(rep.verdict)}` : "overall: not enough data";
   const issue = rep.measurementIssue ? ` &middot; ${rep.measurementIssue.days.length} day(s) left out: ${esc(rep.measurementIssue.status)}` : "";
   const rechecked = ` &middot; last re-checked ${rep.lastRecheckedAt ? esc(rep.lastRecheckedAt.slice(0, 10)) : "never"}${rep.recheck?.status === "not-measured" ? ` (paywall not measured: ${esc(RECHECK_REASON_LABELS[rep.recheck.reason] || "not probed since the request")})` : ""}`;
-  return `<div id="seller-reputation" style="padding:var(--sp-2) var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">reputation, our own measurements over ${REPUTATION_WINDOW_DAYS} days &middot; ${overall} &middot; ${parts.join(" &middot; ")}${issue}${rechecked}${repKey ? ` &middot; <a href="/api/reputation?seller=${encodeURIComponent(repKey)}" rel="nofollow" style="color:var(--accent-lit);text-decoration:none;">method and data &rarr;</a>` : ""}</div>`;
+  return `<div id="seller-reputation" style="padding:var(--sp-2) var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">reputation, our own measurements over ${REPUTATION_WINDOW_DAYS} days &middot; ${overall} &middot; ${parts.join(" &middot; ")}${issue}${rechecked}${repKey ? ` &middot; <a href="/api/reputation?seller=${encodeURIComponent(repKey)}" rel="nofollow" style="color:var(--accent-lit);text-decoration:none;">method and data &rarr;</a> &middot; <a href="${esc(sellerStatusHref(repKey))}" style="color:var(--accent-lit);text-decoration:none;">listing status &rarr;</a>` : ""}</div>`;
 }
 
 // The swappable panel = seller card (if a seller is picked) + Activity charts.
@@ -1006,7 +1029,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   const latest = own && own.tx ? own : null;
 
   const receiptHtml = latest
-    ? `<p style="margin:var(--sp-2) 0 0;">Our latest own settlement (canary): ${latest.usd != null ? `<strong>${usd(latest.usd)} ${esc(C.asset)}</strong> · ` : ""}<a href="${esc(latest.tx)}" rel="noopener">on-chain receipt</a>${latest.when ? ` · ${esc(latest.when)}` : ""}</p>`
+    ? `<p style="margin:var(--sp-2) 0 0;">Our latest own settlement${isHostedService() ? " (canary)" : ""}: ${latest.usd != null ? `<strong>${usd(latest.usd)} ${esc(C.asset)}</strong> · ` : ""}<a href="${esc(latest.tx)}" rel="noopener">on-chain receipt</a>${latest.when ? ` · ${esc(latest.when)}` : ""}</p>`
     : `<p style="margin:var(--sp-2) 0 0;color:var(--muted);">live receipts temporarily unavailable - settlements remain verifiable at <a href="${esc(walletExplorerUrl)}" rel="noopener">${esc(C.explorerUrl)}</a></p>`;
 
 
@@ -1072,7 +1095,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
         ${gatewayBatched ? manifestRow("batched option", ["Circle Gateway, no gas per payment", "after a USDC deposit,", "settled off chain in batches"]) : ""}
         ${publicIndexChains().includes(chainKey) ? manifestRow("public index", `<a href="/privacy#${PUBLIC_INDEX_ANCHOR}" style="color:var(--accent);text-decoration:none;">every settlement published</a>`) : ""}
         <div style="display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-2);"><span style="color:var(--muted);">explorer</span><span style="flex:1 1 16px;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><a href="${esc(walletExplorerUrl)}" rel="noopener" style="font-weight:700;color:var(--accent);text-decoration:none;margin:-4px 0 -4px auto;padding:var(--sp-1) 0;white-space:nowrap;">${esc(C.explorerUrl)}&nbsp;→</a></div>
-        <div style="display:flex;align-items:baseline;gap:var(--sp-2);"><span style="color:var(--muted);">daily canary</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:${canary.color};">${esc(canary.text)}</span></div>
+        <div style="display:flex;align-items:baseline;gap:var(--sp-2);"><span style="color:var(--muted);">${isHostedService() ? "daily canary" : "paid check"}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:${canary.color};">${esc(canary.text)}</span></div>
       </div>
       <div style="margin-top:var(--sp-3h);padding-top:var(--sp-2);border-top:1px dashed var(--dash);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);line-height:1.6;">agents: <code>GET /api/route?q=&lt;task&gt;&amp;network=${esc(C.networkParam)}</code></div>
     </div>`;
@@ -1186,7 +1209,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   // on-chain columns come from (or why they are empty on a rail the
   // leaderboard does not measure), and the cap with its ?all=1 escape.
   const terminalCaption = `
-  <p style="font-size:var(--fs-sm);color:var(--faint);margin:var(--sp-2) 0 0;">${measured ? `Calls are settled calls on ${esc(C.chainName)}${lbWindow ? `, last ${esc(lbWindow)}` : ""}, from the seller leaderboard.` : `Per-seller settlement counts are measured on ${esc(CHAIN_PAGES[LEADERBOARD_CHAIN].chainName)} only; pick a seller to scan its ${esc(C.chainName)} wallet.`} Every seller but this host is independent, found by the open crawl.</p>`;
+  <p style="font-size:var(--fs-sm);color:var(--faint);margin:var(--sp-2) 0 0;">${measured ? `Calls are settled calls on ${esc(C.chainName)}${lbWindow ? `, last ${esc(lbWindow)}` : ""}, from the seller leaderboard.` : `This table carries no per-seller settlement counts for ${esc(C.chainName)}${chainBoardPath(chainKey) ? `; ${esc(C.chainName)} sellers are ranked by settled ${esc(C.asset)} on the <a href="${chainBoardPath(chainKey)}" style="color:var(--ink);">leaderboard</a>` : ""}. Pick a seller to scan its ${esc(C.chainName)} wallet.`} Every seller but this host is independent, found by the open crawl.</p>`;
   const terminalCapNote = terminalCapped
     ? `<p class="chips-note ml-meta" style="font-size:var(--fs-xs);">${[`showing the top ${TERMINAL_ROW_CAP} of ${independentSellers.length} sellers`, `<a href="/${chainKey}?all=1" style="color:var(--muted);">show all &rarr;</a>`].map((t) => `<span>${t}</span>`).join("")}</p>`
     : "";
@@ -1196,7 +1219,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   <div class="ml-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-4h);align-items:start;">
     <div>
       <p style="font-size:var(--fs-base);line-height:1.65;">${sellParagraphHtml(C)}</p>
-      ${formHtml}
+      ${formHtml}${sellerAdMention({ style: "font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:var(--sp-4) 0 0;" })}
     </div>
     <div style="background:var(--panel);border:1px solid var(--hairline);border-radius:var(--radius);">
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-1) var(--sp-2);padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);letter-spacing:.06em;"><span>402 challenge · accepts[]</span><span>JSON</span></div>
@@ -1515,7 +1538,8 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
     <div${rowData(s)} class="mlr-row ml-roster-compact"${s.local ? ' style="background:var(--card-zebra);"' : ""}>
       <div>
         <a href="${safeHref(s.homepage)}" class="ml-tap" rel="noopener"${apiOriginTitle(s)} style="color:var(--ink);text-decoration:none;font-weight:700;">${esc(humanSellerName(s))}</a>${s.local ? ' <span class="mlr-badge">THIS HOST</span>' : ""}${s.mpp === true ? ' <span class="mlr-mpp" title="Also reachable over the native MPP wire">MPP</span>' : ""}
-        <div class="mlr-host" title="${esc(hostOf(s.homepage))}">${esc(hostOf(s.homepage))}</div>
+        <div class="mlr-host" title="${esc(hostOf(s.homepage))}">${esc(hostOf(s.homepage))}</div>${s.local || !s.origin ? "" : `
+        <a class="mlr-status" href="${esc(sellerStatusHref(s.origin))}">listing status</a>`}
       </div>
       <span style="font-family:var(--font-mono);font-size:var(--fs-sm);">${chainCell(s)}</span>
       <span class="mlr-tools">${s.toolsCapped === true && Number(s.toolsTotal) > Number(s.toolCount) ? `${(Number(s.toolCount) || 0).toLocaleString("en-US")} of ${Number(s.toolsTotal).toLocaleString("en-US")} tools` : `${Number(s.toolCount) || 0} tool${s.toolCount === 1 ? "" : "s"}`}${paidSuffix(s)}${txSuffix(s)}${endpointsNote(s)}</span>
@@ -1542,8 +1566,9 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
 
   const rosterHtml = `
   <h2 id="sellers" style="font-size:var(--fs-xl);font-weight:700;margin:var(--sp-7) 0 var(--sp-3h);border-bottom:1px solid var(--hairline);padding-bottom:var(--sp-2);">Every seller, every chain</h2>
-  <p style="font-size:var(--fs-sm);color:var(--faint);margin:-6px 0 var(--sp-3);">THIS HOST is run by Agent402; every other seller is independent, found by the open crawl. Chain is the networks a seller's 402 advertises, and tx the calls settled on Base${leaderboardSnap?.windowLabel ? ` in the last ${esc(leaderboardSnap.windowLabel)}` : ""}, from the seller leaderboard.</p>
+  <p style="font-size:var(--fs-sm);color:var(--faint);margin:-6px 0 var(--sp-3);">THIS HOST is ${isHostedService() ? "run by Agent402" : "this server"}; every other seller is independent, found by the open crawl. Chain is the networks a seller's 402 advertises, and tx the calls settled on Base${leaderboardSnap?.windowLabel ? ` in the last ${esc(leaderboardSnap.windowLabel)}` : ""}, from the seller leaderboard.</p>
   <div style="display:flex;flex-direction:column;gap:var(--sp-2);">${ROWS_MARK}</div>
+  <p data-mfb-empty hidden style="font-size:var(--fs-md);color:var(--muted);margin:var(--sp-3) 0 0;">No seller in this list matched. <a href="/marketplace/tools">Search every seller's tools</a>, or <a href="${SELLER_STATUS_PATH}">check one host's listing status</a>.</p>
   ${capNote}
   ${honesty}`;
 
@@ -1583,9 +1608,9 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
     <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;">The open index of paid APIs for agentic commerce. It lists ${baseSellerCount.toLocaleString("en-US")} independent sellers on Base alone, not counting this host, with what each charges and has settled.</p>
     <div style="margin:var(--sp-4h) 0 0;padding:var(--sp-4) var(--sp-4h);border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);margin-bottom:var(--sp-2);">START HERE · BUYER PATH</div>
-      <form action="/tools" method="get" class="mkt-search-wrap" style="display:flex;gap:var(--sp-2);margin-bottom:var(--sp-3);">
+      <form action="/marketplace/tools" method="get" class="mkt-search-wrap" role="search" style="display:flex;gap:var(--sp-2);margin-bottom:var(--sp-3);">
         <span aria-hidden="true" style="display:flex;align-items:center;padding:0 0 0 var(--sp-3);color:var(--faint);"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:block;"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4.5-4.5"></path></svg></span>
-        <input name="q" type="search" placeholder="e.g. pdf ocr" style="flex:1;min-width:0;border:none;background:transparent;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);padding:var(--sp-3) var(--sp-3);outline:none;" aria-label="What do you need?">
+        <input name="q" type="search" placeholder="e.g. pdf ocr" style="flex:1;min-width:0;border:none;background:transparent;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);padding:var(--sp-3) var(--sp-3);outline:none;" aria-label="Search every seller's tools">
         <button class="btn btn-secondary btn-sm" type="submit">Find</button>
       </form>
       <div class="ml-linkrow mkt-paths">
@@ -1614,16 +1639,16 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
       <span style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);">how to pay on each chain &rarr;</span>
     </a>` : "");
   const chainCards = [];
-  for (const [slug, name] of CHAIN_ORDER) {
+  for (const [slug, name, noPage] of CHAIN_ORDER) {
     yield;
     const chainSellers = marketSellers(slug, { sellers });
     const sellerCount = yield* marketOperatorCountSteps(slug, { sellers }, leaderboardSnap);
     const toolCount = chainSellers.reduce((sum, s) => sum + (Number(s.toolCount) || 0), 0);
     const asset = CHAIN_PAGES[slug]?.asset || "USDC";
-    chainCards.push(`<a href="/${slug}" title="${esc(chainChipTitle(name))}" style="display:block;padding:var(--sp-4) var(--sp-4h);border-right:1px solid var(--hairline);border-bottom:1px solid var(--hairline);background:var(--card);text-decoration:none;color:var(--muted);">
+    chainCards.push(`<${noPage ? "div" : `a href="/${slug}" title="${esc(chainChipTitle(name))}"`} style="display:block;padding:var(--sp-4) var(--sp-4h);border-right:1px solid var(--hairline);border-bottom:1px solid var(--hairline);background:var(--card);text-decoration:none;color:var(--muted);">
       <span style="display:flex;align-items:center;gap:var(--sp-2);margin-bottom:var(--sp-3);"><span style="font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;color:var(--ink);white-space:nowrap;">${esc(name)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);white-space:nowrap;margin-left:auto;">${asset}</span></span>
       <span style="display:flex;align-items:baseline;gap:var(--sp-1);font-family:var(--font-mono);font-size:var(--fs-sm);flex-wrap:wrap;"><span style="color:var(--ok);font-variant-numeric:tabular-nums;">${sellerCount.toLocaleString("en-US")}</span><span style="color:var(--faint);font-size:var(--fs-2xs);">seller${sellerCount === 1 ? "" : "s"}</span><span style="color:var(--muted);font-variant-numeric:tabular-nums;margin-left:var(--sp-1);">${toolCount.toLocaleString("en-US")}</span><span style="color:var(--faint);font-size:var(--fs-2xs);">tool${toolCount === 1 ? "" : "s"}</span></span>
-    </a>`);
+    </${noPage ? "div" : "a"}>`);
   }
   const chainGridHtml = chainCards.join("") + chainGridFiller(CHAIN_ORDER.length);
   yield;
@@ -1641,7 +1666,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-3h);color:var(--ink);">Route a task instead</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Describe the task and the Smart Order Router resolves it to a tool - from this index, ours or anyone else's - then runs it. ${esc(routerChoiceSentence())} It buys from external sellers and resells the result to you.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># free to resolve; running a result costs the router price in its executeVia
-</span>curl 'https://agent402.tools/api/route?q=ocr+an+image'`, { name: "the route call", html: true, wrap: true, style: "margin:0 0 var(--sp-3h)" })}
+</span>curl '${ownAddresses("https://agent402.tools/api/route")}?q=ocr+an+image'`, { name: "the route call", html: true, wrap: true, style: "margin:0 0 var(--sp-3h)" })}
       <a href="/guides/smart-order-router" class="ml-tap-up" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding-bottom:var(--sp-0h);">how the router works →</a>
     </div>
     <div style="padding:var(--sp-5);background:var(--card);">
@@ -1653,13 +1678,13 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
         `Each site is read ${reprobeLabel()}, to see that its manifest still answers. Its paid routes are checked separately and less often. Checks are never paid calls.`,
         "Rolling health feeds the Smart Order Router, which routes around sellers that are down.",
       ].map((body_, i) => `<div style="display:grid;grid-template-columns:26px 1fr;gap:var(--sp-3);padding:var(--sp-3) 0;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${String(i + 1).padStart(2, "0")}</span><span style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);">${esc(body_)}</span></div>`).join("")}</div>
-      <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:var(--sp-3h) 0 0;">No editorial gate and no pay-for-placement. A row can be corrected or withdrawn on request (see below), and a seller that stops answering is marked unreachable.</p>
+      <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:var(--sp-3h) 0 0;">No one approves a listing, and no one can pay to change a listing or its order; an ad is labeled and stands apart. A row can be corrected or withdrawn on request (see below), and a seller that stops answering is marked unreachable.</p>
     </div>
   </div>`;
 
   const MARKET_FAQS = [
     { q: "What is an x402 marketplace?", a: "A directory of services that accept x402 payments, so an AI agent can find something to buy and pay for it in one round trip. This index lists every seller it can crawl, not only our own tools." },
-    { q: "How does a seller get listed?", a: `By registering its origin with POST /api/index/register, which crawls it at once, or by appearing in the x402 Bazaar discovery listing, which the crawler re-reads ${discoveryIntervalLabel()}. Listing is free, with no review queue and no pay-for-placement.` },
+    { q: "How does a seller get listed?", a: `By registering its origin with POST /api/index/register, which crawls it at once, or by appearing in the x402 Bazaar discovery listing, which the crawler re-reads ${discoveryIntervalLabel()}. Listing is free, with no review queue. No one can pay to change a listing or its order; an ad is labeled and stands apart.` },
     { q: "What does crawl health mean?", a: "A rolling success rate across recent crawls of a seller's manifest and 402 challenge. One bad hour does not delist anyone, a new seller is not marked down for having no history, and the Smart Order Router uses it to route around sellers that are down." },
     { q: "My listing is wrong. How do I correct or remove it?", a: "Write to help@agent402.tools. Every figure here is a reading of public data (the seller's own manifest and 402 challenges, plus on-chain settlements) taken at the scan time shown, so it can go stale or fold to the wrong operator. We re-scan and correct a row on request, and withdraw one when the request comes from the origin itself: an email from an address at the listed domain, or a note we name in our reply, served on the origin." },
     { q: "Why do tool counts and settled volume disagree?", a: "Tool counts are what a seller advertises; settled volume is what buyers actually paid for. Both are shown so you can see the difference." },
@@ -1679,7 +1704,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
       <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary" href="/sell">List your API - free →</a>
         <a href="/leaderboard" style="background:transparent;border:1.5px solid var(--panel-rule-2);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-md);text-decoration:none;padding:var(--sp-3) var(--sp-5);">SEE THE LEADERBOARD</a>
-      </div>
+      </div>${sellerAdMention({ style: "font-size:var(--fs-sm);line-height:1.6;color:var(--on-panel-muted);margin:var(--sp-4) 0 0;max-width:var(--measure);", linkStyle: "color:var(--on-panel);" })}
     </div>
   </div>`;
 
@@ -1717,7 +1742,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
       "@type": "ItemList",
       "@id": `${baseUrl}/marketplace#chains`,
       name: "x402 marketplaces by settlement chain",
-      itemListElement: CHAIN_ORDER.map(([slug, name], i) => ({ "@type": "ListItem", position: i + 1, name, url: `${baseUrl}/${slug}` })),
+      itemListElement: CHAIN_ORDER.map(([slug, name, noPage], i) => ({ "@type": "ListItem", position: i + 1, name, ...(noPage ? {} : { url: `${baseUrl}/${slug}` }) })),
     },
     {
       "@context": "https://schema.org",

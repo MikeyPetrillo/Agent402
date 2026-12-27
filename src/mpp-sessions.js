@@ -82,18 +82,18 @@
 // metered and long-running routes (the caller's `sessionEligible`). Streams
 // (SSE, WebSocket), fee-sponsored opens, configurable-account vouchers,
 // reusable challenges and the HEAD bootstrap are not offered.
-import { randomUUID, createHash, createHmac } from "node:crypto";
+import { randomUUID, randomBytes, createHash, createHmac } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createMemoryLimits } from "./shared-limits.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { Challenge, Errors, Method, Receipt } from "mppx";
 import { readCredential } from "./mpp-credential.js";
-import { tempo } from "mppx/server";
+import { Mppx, tempo } from "mppx/server";
 import { Session } from "mppx/tempo";
 import { mppProblem, markMppProblem, sendMppProblem, PROBLEM_CONTENT_TYPE } from "./mpp-problem.js";
 import { createSessionStore, sessionStoreMode } from "./mpp-session-store.js";
-import { resolveTempoCurrency, tempoTokenLabel, TEMPO_PATH_USD_ADDRESS, TEMPO_OUSD_ADDRESS } from "./tempo-currencies.js";
+import { tempoCurrencyList, tempoTokenLabel, TEMPO_PATH_USD_ADDRESS, TEMPO_OUSD_ADDRESS } from "./tempo-currencies.js";
 import { FEE_MANAGER_USER_TOKENS_ABI, TEMPO_FEE_MANAGER_ADDRESS, selfPaidFeeToken } from "./tempo-sponsor-fee-token.js";
 import { usdToBaseUnits, usdToTokenDecimalString, baseUnitsToDecimalString } from "./base-units.js";
 import { relayPayerScreen } from "./payer-screen-rails.js";
@@ -152,8 +152,7 @@ function recipientOf(env = process.env) { return env.TEMPO_RECIPIENT_ADDRESS || 
 // OUSD is taken for single charges only: a session's deposit, vouchers, close
 // and refund have never been run in it, so no session offers it.
 function currenciesOf(env = process.env) {
-  const raw = String(env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const list = [...new Set(raw.map(resolveTempoCurrency))].filter((a) => a.toLowerCase() !== TEMPO_OUSD_ADDRESS.toLowerCase());
+  const list = tempoCurrencyList(env).filter((a) => a.toLowerCase() !== TEMPO_OUSD_ADDRESS.toLowerCase());
   return list.length ? list : [TEMPO_PATH_USD_ADDRESS];
 }
 /** The currencies a session offer names, as their labels (pathUSD, USDC.e);
@@ -242,9 +241,17 @@ function getEngine() {
     chargeOnAcceptance: true,
     store: recordingStore(store),
     getClient,
-    onSessionSettlement: recordSessionSettlement,
   });
-  engine = { account, store, getClient, methods: Array.isArray(methods) ? methods : [methods] };
+  const list = Array.isArray(methods) ? methods : [methods];
+  // mppx 0.24 took the settlement callback off the method: a settlement the
+  // method makes on its own (a scheduled one after a charge, a close) reaches
+  // 'settlement.success' on a server Mppx configured with it. This server
+  // verifies and broadcasts through the methods directly, so the instance
+  // exists to listen and issues no challenge; its key is random and unused.
+  // The engine holds it because a method keeps its listeners weakly.
+  const events = Mppx.create({ methods: list, secretKey: randomBytes(32).toString("hex"), realm: "agent402-session-settlements" });
+  events.on("settlement.success", recordSessionSettlement);
+  engine = { account, store, getClient, methods: list, events };
   return engine;
 }
 

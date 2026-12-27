@@ -54,6 +54,29 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(res.headers.get("allow") === null, "no spurious Allow header on a genuinely unmatched path");
 }
 
+// A free helper that is no catalog tool (POST /api/wish, POST
+// /api/receipts/verify) asked with GET used to read the 404 that says no tool
+// lives there. It answers 405 with Allow and a one-line hint
+// (src/wrong-method.js); an operator path still answers the one bare 404.
+for (const path of ["/api/wish", "/api/receipts/verify"]) {
+  const res = await fetch(`${BASE}${path}`, { method: "GET" });
+  const body = await res.json().catch(() => null);
+  ok(res.status === 405 && res.headers.get("allow") === "POST", `GET on POST-only ${path} -> 405 with Allow: POST (got ${res.status}, "${res.headers.get("allow")}")`);
+  ok(body?.ok === false && Array.isArray(body.allow) && body.allow.includes("POST") && /POST/.test(body.hint || "") && body.charged === false && body.errorCode === "invalid_input", `its body names the method to send and that nothing was charged (${JSON.stringify(body).slice(0, 160)})`);
+  const head = await fetch(`${BASE}${path}`, { method: "HEAD" });
+  ok(head.status === 405 && head.headers.get("allow") === "POST", `HEAD on ${path} -> 405 with Allow too (got ${head.status})`);
+}
+{
+  const res = await fetch(`${BASE}/api/wish`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ wish: "a tool that reads tide tables" }) });
+  ok(res.status !== 405 && res.status !== 404, `POST (the real method) on /api/wish is unaffected (got ${res.status})`);
+  const get = await fetch(`${BASE}/api/find?q=hash`);
+  const del = await fetch(`${BASE}/api/find`, { method: "DELETE" });
+  ok(get.status === 200 && del.status === 405 && String(del.headers.get("allow")).split(", ").includes("GET"), `a GET helper still answers GET, and DELETE on it is 405 with an Allow naming GET (got ${get.status}, ${del.status}, "${del.headers.get("allow")}")`);
+  const op = await fetch(`${BASE}/__operator/routes.json`, { method: "POST" });
+  const opBody = await op.json().catch(() => null);
+  ok(op.status === 404 && op.headers.get("allow") === null && JSON.stringify(opBody) === JSON.stringify({ ok: false, error: "not-found" }), `an operator path asked with another method answers the same bare 404 (got ${op.status} ${JSON.stringify(opBody)})`);
+}
+
 // A non-catalog page (marketing/HTML surface, not an /api tool) must be
 // completely unaffected by this catalog-scoped check.
 {

@@ -20,14 +20,17 @@ export const PACKAGE_RENAMES = Object.freeze([
   { registry: "npm", old: "elizaos-plugin-agent402", name: "agent402-actions-plugin", dir: "adapters/eliza", version: "0.4.0", shimVersion: "0.3.3" },
   { registry: "npm", old: "agent402-strands", name: "agent402-agent-loop-tools", dir: "adapters/strands", version: "0.3.0", shimVersion: "0.2.3" },
   { registry: "npm", old: "agent402-openclaw", name: "agent402-model-provider", dir: "openclaw", version: "0.7.0", shimVersion: "0.6.3" },
-  { registry: "pypi", old: "agent402-langchain", name: "agent402-structured-tools", dir: "adapters/langchain-py", version: "0.2.0", shimVersion: "0.1.7" },
+  { registry: "pypi", old: "agent402-langchain", name: "agent402-structured-tools", dir: "adapters/langchain-py", version: "0.2.0", shimVersion: "0.1.8" },
 ]);
 
 /** The directory that holds the forwarding release of an earlier name. */
 export const shimDir = (r) => `renamed/${r.old}${r.registry === "pypi" ? "-py" : ""}`;
 
-/** The caret range a forwarding release depends on: the new name's minor line. */
-export const forwardRange = (r) => `^${r.version}`;
+/** The range a forwarding release depends on: every release of the new name
+ *  from its first version up to 1.0. A caret on a 0.x version stops at the
+ *  next minor, so the earlier name went on installing the new name's first
+ *  line after the package had moved past it. */
+export const forwardRange = (r) => `>=${r.version} <1.0.0`;
 
 /** The one-time notice a forwarding release prints. */
 export const renameNotice = (r) => r.registry === "pypi"

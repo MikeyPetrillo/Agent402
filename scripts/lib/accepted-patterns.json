@@ -370,6 +370,9 @@
   "src/human-checkout.js": [
    "/^#\\s+(.+?)\\s*$/m"
   ],
+  "src/index-tools-page.js": [
+   "/[\\s,;:]+$/"
+  ],
   "src/mcp-flagship.js": [
    "/[,;:\\-\\s]+$/"
   ],
@@ -397,6 +400,9 @@
   ],
   "src/revenue-sources.js": [
    "/\\s*\\(.*\\)\\s*$/"
+  ],
+  "src/seller-ads-rules.js": [
+   "/(?<![\\p{L}\\p{N}])(?:(?:[Uu]nlike|[Oo]utperforms|[Aa]lternative\\s+to|[Rr]eplacement\\s+for)\\s+\\p{Lu}[\\p{L}\\p{N}-]*|\\p{Lu}[\\p{L}\\p{N}-]*\\s+(?:alternative|killer))(?![\\p{L}\\p{N}])/u"
   ],
   "src/settle-verdict.js": [
    "/\\b(?:nonce|authorization)\\b.*\\b(?:used|consumed|canceled|cancelled)\\b/i",
@@ -456,9 +462,6 @@
   ],
   "src/tools/weather-kit.js": [
    "/^(.{2,}?)\\s+([A-Z]{2})[.!]*$/"
-  ],
-  "src/index-tools-page.js": [
-   "/[\\s,;:]+$/"
   ]
  },
  "a name, code or message its source keeps short": {

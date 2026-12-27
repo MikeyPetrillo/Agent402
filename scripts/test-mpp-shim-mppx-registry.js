@@ -16,7 +16,7 @@
 //
 //   node scripts/test-mpp-shim-mppx-registry.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { Chains, Assets } from "mppx/evm";
+import { chains as Chains, assets as Assets } from "mppx/evm";
 import { challengeEnabledForChain } from "../src/mpp-shim.js";
 
 let pass = 0, fail = 0;

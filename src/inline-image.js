@@ -31,6 +31,7 @@ import { declaredDimensions } from "./tools/image-ops.js";
 import { heifLayout, assertHeifDecodable, decodeHeic } from "./tools/image-heif.js";
 import { heicDecodeEnabled, HEIC_CONVERT_TEXT } from "./heic-switch.js";
 import { notChargedHere } from "./not-charged.js";
+import { currentCallUnpaid } from "./dispatch-caller.js";
 
 export const INLINE_IMAGE_MIME = Object.freeze({
   png: "image/png", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
@@ -235,11 +236,13 @@ export async function decodableImage(buffer, { formats, field = "image", tool = 
   // is refused here, before the decoder module or its thread is loaded.
   if (!heicDecodeEnabled()) throw heicNotRead(field, tool, formats);
   if (!Array.isArray(formats) || !formats.includes("heic")) return buffer;
-  // A proof-of-work tool's unpaid call (src/dispatch-caller.js
-  // currentCallUnpaid) decodes no HEIC: the decode's cost is set by the
-  // pixels the file declares, not by its size, and the decode threads are the
-  // ones paid calls use. The same call paid is decoded.
-  if (unpaid === true) throw heicNeedsPaidCall(field, tool);
+  // An unpaid call (src/dispatch-caller.js currentCallUnpaid: proof of work,
+  // a trial, a free connector call, a first-call allowance grant) decodes no
+  // HEIC, whichever tool it reached: the decode's cost is set by the pixels
+  // the file declares, not by its size, and the decode threads are the ones
+  // paid calls use. Read here, so no tool has to pass it. The same call paid
+  // is decoded.
+  if (unpaid === true || currentCallUnpaid()) throw heicNeedsPaidCall(field, tool);
   return (await decodeHeic(buffer, { field, tool, maxPixels, maxSide, output, callBudget })).buffer;
 }
 
@@ -250,7 +253,7 @@ export function heicNotRead(field = "image", tool = "this tool", formats = null)
   return refuse(`"${field}" is HEIC; ${reads}. ${HEIC_CONVERT_TEXT}${notChargedHere()}`, 415, "unsupported-image-format");
 }
 
-/** The 415 a HEIC photo gets on an unpaid call to a proof-of-work tool. */
+/** The 415 a HEIC photo gets on an unpaid call. */
 export function heicNeedsPaidCall(field = "image", tool = "this tool") {
   return refuse(`"${field}" is HEIC; ${tool} decodes a HEIC photo on a paid call (x402 or MPP), not on a free or proof-of-work call. Pay for this call to send the photo as it is, or: ${HEIC_CONVERT_TEXT}${notChargedHere()}`, 415, "heic-needs-paid-call");
 }

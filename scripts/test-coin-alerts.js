@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "../src/json-document.js";
 import { createCoinAlerts, CHECK_EVERY_MS, checkEveryMs, __resetSeenCoins, SLOW_EVERY_MS, DARK_MS, MAX_COINS, MAX_IDS_CHARS, READS_PER_CHECK, readGroups, CANCEL_PATH, EVENT_CROSSED } from "../src/coin-alerts.js";
-import { verifySignature, SIGNATURE_HEADER, DELIVERY_HEADER, RETRY_DELAYS_MS } from "../src/price-webhooks.js";
+import { verifySignature, SIGNATURE_HEADER, DELIVERY_HEADER, RETRY_DELAYS_MS, PREPARING_WINDOW_MS, ownerDigest } from "../src/price-webhooks.js";
+import { createMemoryLimits } from "../src/shared-limits.js";
 import { coinAlertsEnabled, coinAlertsRun, COIN_ALERT_DAYS, COIN_ALERT_SLUG } from "../src/coin-alert-switch.js";
 import { COIN_ALERT_TOOLS } from "../src/tools/coin-alert-kit.js";
 import { makePriceWebhookHandler } from "../src/tools/price-webhook-kit.js";
@@ -97,6 +98,29 @@ try {
     const perDay = (groups, screens) => groups * (86_400_000 / checkEveryMs(groups, { screens }));
     eq([240, 2400, 24_000].map((x) => perDay(1, x) <= x / 4 && perDay(4, x) <= x / 4), [true, true, true], "one alert or many, a day of checks reads at most a quarter of what the paid tools share");
     eq(checkEveryMs(1, { screens: 2400 }), CHECK_EVERY_MS, "a day with room checks every few minutes");
+  }
+  { // Two server processes over one store: a burst split between them reads a price only for the room there is.
+    const env = { PRICE_WEBHOOK_SIGNING_KEY: KEY, PRICE_WEBHOOK_MAX_PER_PAYER: "2" };
+    const limits = createMemoryLimits();
+    const r = rig({ env, limits, limitsOn: true });
+    const other = r.make();
+    const burst = (who) => Promise.allSettled(Array.from({ length: 12 }, (_, i) => (i % 2 ? other : r.ca).register({ coin: "bitcoin", level: 100_000, url: URL1 }, { registrant: who })));
+    const at = await burst("payer:split");
+    eq([at.filter((x) => x.status === "fulfilled").length, r.reads.length, at.filter((x) => x.status === "rejected").every((x) => x.reason?.statusCode === 409)], [2, 2, true], "twelve sent at once to two processes read a price only for the two there is room for");
+    await new Promise((done) => setTimeout(done, 5));
+    const name = "ca-preparing";
+    const left = await Promise.all(["payer:split"].map((who) => limits.windowRead(name, ownerDigest(KEY, who), { windowMs: PREPARING_WINDOW_MS })));
+    eq(left.map((x) => x.sum), [0], "nothing is left counted once the registrations have ended");
+    const before = r.reads.length;
+    const pair = await Promise.allSettled([r.ca, other].map((ca) => ca.register({ coin: "bitcoin", level: 100_000, url: URL1 }, { registrant: "payer:pair" })));
+    eq([pair.filter((x) => x.status === "fulfilled").length, r.reads.length - before], [2, 2], "control: a payer with room for two, one sent to each process, keeps both");
+    // A shared store that does not answer leaves each process its own count: nobody with room is refused.
+    const warn = console.warn; console.warn = () => {};
+    const down = { windowAdd: async () => ({ ok: false, error: "down" }), windowRemove: async () => { throw new Error("down"); } };
+    const q = rig({ env, limits: down, limitsOn: true });
+    const kept = await Promise.allSettled(Array.from({ length: 2 }, () => q.ca.register({ coin: "bitcoin", level: 100_000, url: URL1 }, { registrant: "payer:down" })));
+    console.warn = warn;
+    eq(kept.filter((x) => x.status === "fulfilled").length, 2, "a shared store that does not answer refuses nobody with room");
   }
   { // A refused registration spends no source read.
     const r = rig({ env: { PRICE_WEBHOOK_SIGNING_KEY: KEY, PRICE_WEBHOOK_MAX_PER_PAYER: "2" } });

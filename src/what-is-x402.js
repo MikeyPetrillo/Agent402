@@ -11,10 +11,10 @@
 // counter keys — a local copy here would be a second list that could drift),
 // and the adoption table is the live leaderboard snapshot's top rows.
 import { siteOrgLd } from "./site-org.js";
-import { GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink } from "./ask402-links.js";
+import { GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink, guideText } from "./ask402-links.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
-import { serveSellerRow } from "./listing-text.js";
-import { RAILS } from "./rails.js";
+import { serveSellerRow } from "./own-copy.js";
+import { liveRails, resolveRailCountTokens, liveRailCount } from "./rails.js";
 import { CAIP2_NAMES } from "./stats.js";
 import { powCostPhrase } from "./pow.js";
 
@@ -25,16 +25,13 @@ import { proseHtml } from "./prose-html.js";
 const fmtUsd = (n) =>
   `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-// The rail count is RAILS' own length, spelled out, so the prose cannot
-// outlive a rail being added or dropped.
-const NUM_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"];
-const RAIL_COUNT = NUM_WORDS[RAILS.length] || String(RAILS.length);
-const railList = () => {
-  const usdc = RAILS.filter((r) => r.asset === "USDC").map((r) => r.name);
-  const other = RAILS.filter((r) => r.asset !== "USDC").map((r) => `${r.asset} on ${r.name}`);
-  return `USDC on ${usdc.slice(0, -1).join(", ")} and ${usdc.at(-1)}${other.length ? `, plus ${other.join(" and ")}` : ""}`;
-};
+// The rail count and list are the live offer's, written as tokens here and
+// resolved when the page is served (src/rails.js resolveRailCountTokens), so
+// this page says what every other page says.
+const RAIL_COUNT = "{{railCount}}";
+const railList = () => "{{railsAmp}}";
 
+const faqs = () => FAQS.map(([q, a]) => [q, resolveRailCountTokens(a)]);
 const STEPS = [
   ["01", "The agent asks for something", "A plain HTTP request with no credentials: there is no account to authenticate against."],
   ["02", "The server answers 402 with a price", "The response names the amount, the asset, the chain, and where to pay. It is machine-readable, so the caller needs no documentation to read the terms."],
@@ -80,7 +77,7 @@ const TOC = [
  * we actually have. */
 function railsByVolume(stats) {
   const byNet = stats?.toolCallsServed?.viaUSDCByNetwork || {};
-  return RAILS.map((r) => {
+  return liveRails().map((r) => {
     const key = CAIP2_NAMES[r.caip2] || r.name.toLowerCase();
     const n = Number(byNet[key]) || 0;
     return { name: r.name, asset: r.asset, caip2: r.caip2, n, calls: n ? fmtNum(n) : "·" };
@@ -138,7 +135,7 @@ export function whatIsX402Page(baseUrl, { stats, leaderboardSnapshot } = {}) {
     { "@type": "DefinedTerm", name: "Facilitator", description: "A service that verifies and settles an x402 or MPP payment authorization on chain, and which can sponsor gas so the payer needs only the stablecoin." },
     { "@type": "DefinedTerm", name: "Proof of work tier", description: "A payment alternative in which a caller solves a single-use, slug-scoped sha256 puzzle instead of paying, spending CPU rather than money." },
   ] };
-  const faqLd = { "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: FAQS.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
+  const faqLd = { "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: faqs().map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
 
   const extraCss = `
 .wx-scroll{overflow-x:auto}
@@ -171,7 +168,7 @@ table{border-collapse:collapse;width:100%}
       ).join("")
     : `<tr><td colspan="5" style="padding:var(--sp-4h) var(--sp-4h);color:var(--on-panel-faint);">unavailable: the leaderboard snapshot has not populated yet</td></tr>`;
 
-  const faqHtml = FAQS.map(([q, a]) =>
+  const faqHtml = faqs().map(([q, a]) =>
     `<article style="padding:var(--sp-5) 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-3);color:var(--ink);">${esc(q)}</h3><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${proseHtml(a, esc)}</p></article>`
   ).join("");
 
@@ -185,7 +182,7 @@ table{border-collapse:collapse;width:100%}
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);"><strong style="color:var(--ink);font-weight:700;">x402 is an open protocol that lets software pay for a single HTTP request in stablecoins.</strong> The server answers <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> with a price, the client signs a payment, and the same request completes.</p>
 <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);"><strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is a second protocol for that same handshake</strong>, carried in standard HTTP authentication headers.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-3);">No subscription, no checkout page, no account. Both protocols are the wire underneath <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>, agents that pay and get paid on their own; every term is defined in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. New to all of it? Start with the <a href="/101" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">ten-minute 101</a>.</p>
-<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">For an explainer on each protocol, read ${guideLink(GUIDE_EXPLAINERS.x402, "What is x402?")} and ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
+${guideText(`<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">For an explainer on each protocol, read ${guideLink(GUIDE_EXPLAINERS.x402, "What is x402?")} and ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>`)}
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
@@ -243,7 +240,7 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
 <section id="chains" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">04 / SETTLEMENT</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">Which chains settle x402 payments?</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Each server picks the chains it accepts. Agent402 settles x402 on ${RAIL_COUNT} chains, and the facilitator sponsors gas on EVM chains, so a caller needs only the stablecoin. Counts are settled calls per rail.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Each server picks the chains it accepts. Agent402 settles x402 on ${liveRailCount().word} chains, and the facilitator sponsors gas on EVM chains, so a caller needs only the stablecoin. Counts are settled calls per rail.</p>
   <div class="wx-scroll">
     <table style="font-size:var(--fs-base);border:1px solid var(--hairline);background:var(--card);">
       <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">chain</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">asset</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">caip-2</th><th scope="col" style="text-align:right;font-weight:700;padding:var(--sp-3) var(--sp-4h);">calls settled</th></tr></thead>

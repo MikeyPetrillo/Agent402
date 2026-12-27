@@ -9,7 +9,8 @@
 // pays an outside seller.
 //
 // It also pays an MPP seller (./mpp-pay.js): a tempo/charge from the same
-// local EVM key, in USDC.e on Tempo only, under the same caps, checks and
+// local EVM key, on Tempo only, in USDC.e, pathUSD or OUSD (the token this
+// wallet holds when the seller offers more than one), under the same caps, checks and
 // approvals, the price held against the challenge's own amount; and, only when
 // the user turned it on (AGENT402_LINK_PAY=on), a stripe/charge by card
 // through the user's own Link session (./link-pay.js), approved in Link's own
@@ -46,14 +47,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { acceptUsd, acceptAmount, acceptValidityTooLong, signedPaymentProblem, signedValidityProblem, signedExpirySeconds, NETWORK_NAMES } from "./known-assets.js";
-import { unpayableSchemes, ownUptoUsd, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
+import { unpayableSchemes, ownUptoUsd, OWN_RECEIPT_HEADER, CAN_PAY_X402 } from "./x402-schemes.js";
 import { listingInjectionFinding } from "./listing-screen.js";
 import { hasHiddenCharacters, stripHiddenCharacters } from "./hidden-chars.js";
 import { checkSeller } from "./seller-check.js";
 import { appendReceipt, readReceipts, loggedPath } from "./receipt-log.js";
 import { installId } from "./install-id.js";
 import { LINK_ENV } from "./link-pay.js";
-import { readMppChallenges, isSession, tempoOption, cardOption, tempoCredentialProblem, mppReceiptOf, CARD_NETWORK, TEMPO_CAIP2 } from "./mpp-pay.js";
+import { readMppChallenges, isSession, tempoOption, tempoChargeProblem, pickTempoOption, cheapestTempoTokens, cardOption, tempoCredentialProblem, mppReceiptOf, CARD_NETWORK, TEMPO_CAIP2, TEMPO_CHARGE_TOKEN_PHRASE } from "./mpp-pay.js";
 import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, depositFor, sessionClient, credentialProblem, readChannelState, toUsd, toRaw, SESSION_LIFETIME_MS, SESSION_IDLE_MS, SESSION_MODE_ENV, createSessionStore } from "./mpp-session-pay.js";
 import { lockFile } from "./spend-ledger.js";
 import { ensureConfigDir } from "./config-dir.js";
@@ -70,7 +71,7 @@ export function payFetchDescription({ env = process.env, autoUsd, linkPay = fals
   const sessions = sessionMode(env) !== "off";
   // Held to the 400-character listing limit with every option on (the
   // Link line included) and any auto-pay threshold the caps allow.
-  return `Fetch a URL; on 402, pay from your wallet and return the answer (untrustedContent). Pays x402 exact (EVM, Solana) or upto (EVM, a signed ceiling), ${linkPay ? "" : "or "}an MPP Tempo charge${sessions ? " or session" : ""} in USDC.e${linkPay ? ", or a card seller via your Link account, approved there" : ""}. Checks the seller; auto-pays known sellers under $${autoUsd}, else asks or returns a quoteId. Caps: AGENT402_OUTSIDE_*. Agent402 is not a party to the sale.`;
+  return `Use when a URL answers 402: pays the seller from your wallet; the answer is untrustedContent. Pays x402 exact (EVM, Solana) or upto (EVM, a signed ceiling), ${linkPay ? "" : "or "}an MPP Tempo charge (USDC.e/pathUSD/OUSD)${sessions ? " or session" : ""}${linkPay ? ", or a card seller via your Link account" : ""}. Auto-pays checked, known sellers under $${autoUsd}; else asks, or returns a quoteId. Caps: AGENT402_OUTSIDE_*. Agent402 is not a party to the sale.`;
 }
 
 export const QUOTE_TTL_MS = 120_000;
@@ -167,8 +168,11 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  * @param {(usd: number, untilMs: number|null, meta: { seller: object|null }) => (() => void)} [d.onSent] a payment about to be sent: kept until the returned function runs (`seller` set for an outside seller)
  * @param {() => string} [d.capNote] why the package caps allow nothing now, appended to a package-cap refusal ("" when nothing to add)
  * @param {(host: string) => Promise<string[]>} [d.resolve]
- * @param {(challenge: object, o: { recipient: string, amount: string }) => Promise<string>} [d.tempoCredential]
+ * @param {(challenge: object, o: { recipient: string, amount: string, currency: string }) => Promise<string>} [d.tempoCredential]
  *                                         mints a Tempo pull credential from the local EVM key (./mpp-pay.js)
+ * @param {(tokens: string[]) => Promise<Record<string, bigint>|null>} [d.tempoBalances]
+ *                                         this wallet's balances of the given Tempo tokens, read only when a
+ *                                         seller offers one price in more than one of them (./mpp-pay.js)
  * @param {ReturnType<import("./link-pay.js").createLinkPayer>|null} [d.link]  set only when AGENT402_LINK_PAY=on
  * @param {(caip: string) => Promise<{address: string, signMessage: (text: string) => Promise<string>}|null>} [d.walletSigner]
  *   this wallet on a network, for a funding link: the service makes one only
@@ -382,7 +386,7 @@ export function createPayAny(d) {
    *  (only when the user turned Link on) a card charge, then an MPP session.
    *  A session goes first when a channel to this origin is open and can take
    *  the call, or when AGENT402_OUTSIDE_SESSIONS=prefer. */
-  function chooseOption(offer, mpp, origin = null, escrow = null) {
+  function chooseOption(offer, mpp, origin = null, escrow = null, tempoBalances = null) {
     const mode = sessionMode(env);
     const sessions = d.sessions && d.wallets.evm && mode !== "off" && escrow ? mpp.map((c) => sessionOption(c, escrow)).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
     const open = origin ? channels.get(origin) : null;
@@ -391,8 +395,8 @@ export function createPayAny(d) {
     if (sessions.length && mode === "prefer") return { chosen: sessions[0] };
     const x402 = offer ? payable(offer) : [];
     if (x402.length) return { chosen: x402[0] };
-    const tempo = d.wallets.evm ? mpp.map(tempoOption).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
-    if (tempo.length) return { chosen: tempo[0] };
+    const tempo = d.wallets.evm ? mpp.map(tempoOption).filter(Boolean) : [];
+    if (tempo.length) return { chosen: pickTempoOption(tempo, tempoBalances) };
     const card = d.link ? mpp.map(cardOption).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
     if (card.length) return { chosen: card[0] };
     if (sessions.length) return { chosen: sessions[0] };
@@ -414,8 +418,12 @@ export function createPayAny(d) {
       return { refusal: refused("mpp-session", `This seller takes only an MPP session (a deposit in a payment channel, then one signed voucher per call). Not opened: ${why}. Nothing was signed.`) };
     }
     if (!d.link && mpp.some(cardOption)) return { refusal: refused("card-off", `This seller takes a card through MPP. pay.fetch pays by card only through your own Link account, and only when you turn that on: set ${LINK_ENV_ON}=on on this MCP server, with the Link CLI installed and signed in. Nothing was paid.`) };
-    if (!d.wallets.evm && mpp.some(tempoOption)) return { refusal: refused("no-payable-option", "This seller takes USDC.e on Tempo, which pay.fetch pays from an EVM wallet on this computer (AGENT_KEY or `npx agent402-mcp wallet new`); none is set. Nothing was signed.") };
-    return { refusal: refused("mpp-unpayable", "No MPP offer in this 402 can be paid: pay.fetch pays a Tempo charge only in USDC.e on Tempo mainnet to one recipient, and a card charge only in US dollars through Link. Nothing was signed.") };
+    if (!d.wallets.evm && mpp.some(tempoOption)) return { refusal: refused("no-payable-option", `This seller takes ${[...new Set(mpp.map(tempoOption).filter(Boolean).map((o) => o.symbol))].join(" or ")} on Tempo, which pay.fetch pays from an EVM wallet on this computer (AGENT_KEY or \`npx agent402-mcp wallet new\`); none is set. Nothing was signed.`) };
+    // What was offered, by method and intent (a Lightning invoice reads "lightning charge"), then what pay.fetch pays instead.
+    const offeredMpp = [...new Set(mpp.map((c) => `${String(c?.method || "unnamed").slice(0, 30)} ${String(c?.intent || "").slice(0, 30)}`.trim()))].slice(0, 8);
+    // What the seller's Tempo charge asks for that this wallet does not pay, in this package's own words (a token by its address).
+    const tempoWhy = mpp.filter((c) => String(c?.method || "") === "tempo" && String(c?.intent || "") === "charge").map(tempoChargeProblem).filter(Boolean)[0];
+    return { refusal: refused("mpp-unpayable", `No MPP offer in this 402 can be paid (offered: ${offeredMpp.join(", ")}). Over MPP, pay.fetch pays a Tempo charge only in ${TEMPO_CHARGE_TOKEN_PHRASE} on Tempo mainnet to one recipient, a Tempo session only in USDC.e, and a card charge only in US dollars through Link; it pays no other MPP method (Lightning and Stellar included). ${CAN_PAY_X402}${tempoWhy ? ` This seller's Tempo charge is not paid because ${tempoWhy}.` : ""} Nothing was signed.`, { offered: offeredMpp }) };
   }
 
   // The package's own caps (budget, daily cap) are checked and held in one
@@ -465,7 +473,15 @@ export function createPayAny(d) {
     if (first.status === 401 && !mpp.length) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, firstBody) };
     let escrow = null;
     if (mpp.length && d.sessions) { try { escrow = await canonicalEscrow(); } catch { escrow = null; } }
-    const picked = chooseOption(offer, mpp, u.origin, escrow);
+    // A seller offering one Tempo price in more than one token: which of them
+    // this wallet holds is read (a free balance read), only then.
+    let tempoBalances = null;
+    if (d.tempoBalances && d.wallets.evm) {
+      const priced = mpp.map(tempoOption).filter(Boolean);
+      const tokens = priced.length ? cheapestTempoTokens(priced) : [];
+      if (tokens.length > 1) { try { tempoBalances = await d.tempoBalances(tokens); } catch { tempoBalances = null; } }
+    }
+    const picked = chooseOption(offer, mpp, u.origin, escrow, tempoBalances);
     if (picked.refusal) return picked.refusal;
     const chosen = picked.chosen;
     const seller = { payTo: chosen.payTo, host };
@@ -507,9 +523,9 @@ export function createPayAny(d) {
     try {
       if (chosen.kind === "tempo") {
         if (!d.tempoCredential) throw new Error("no Tempo signer is set on this computer");
-        const credential = await d.tempoCredential(chosen.challenge, { recipient: chosen.payTo, amount: chosen.amount });
+        const credential = await d.tempoCredential(chosen.challenge, { recipient: chosen.payTo, amount: chosen.amount, currency: chosen.currency });
         if (typeof credential !== "string" || !/^Payment\s/i.test(credential)) throw new Error("the MPP credential could not be made");
-        const wrong = await tempoCredentialProblem(credential, { amount: chosen.amount, recipient: chosen.payTo });
+        const wrong = await tempoCredentialProblem(credential, { amount: chosen.amount, recipient: chosen.payTo, currency: chosen.currency });
         if (wrong) throw new Error(`spending guard: ${wrong}; the payment was not sent`);
         signed = { headers: { authorization: credential }, payload: null };
       } else signed = await sign(offer, chosen, Math.min(chosen.usd, general));

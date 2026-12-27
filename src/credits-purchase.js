@@ -827,5 +827,21 @@ export function createCreditsPurchase({
   return { idOf, quote, pay, status, resolve, sweep, releaseOrphans, replayAnswer, operatorView, refusedPush, rowOf: (id) => store.get(id), _counts: counts };
 }
 
-/** A terms text's digest, kept on each purchase beside the version it accepted. */
-export const termsHashOf = (text) => (typeof text === "string" && text ? createHash("sha256").update(text).digest("hex") : null);
+/**
+ * A terms text's digest, kept on each purchase beside the version it accepted. The text is the terms alone
+ * (src/terms.js termsText), never the rendered page, so the digest does not move with the site's navigation.
+ * It is written with its form in front (`TERMS_DIGEST_FORM`): a purchase recorded before 2.29.15 keeps a bare
+ * 64-character digest of the whole page as it was served then, and that record is never rewritten or compared with
+ * a digest of another form (termsDigestForm tells them apart). Both say which terms the buyer accepted together
+ * with the version date kept beside them; neither is recomputed for a past purchase.
+ */
+export const TERMS_DIGEST_FORM = "text-v2";
+export const TERMS_DIGEST_PAGE_FORM = "page-v1";
+export const termsHashOf = (text) => (typeof text === "string" && text ? `${TERMS_DIGEST_FORM}:${createHash("sha256").update(text).digest("hex")}` : null);
+/** What a recorded terms digest is a digest of: the terms text ("text-v2"), the whole page as served before 2.29.15 ("page-v1"), or null for none or a form not known. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+export const termsDigestForm = (hash) => (typeof hash !== "string" || !hash ? null
+  : hash.startsWith(`${TERMS_DIGEST_FORM}:`) && SHA256_HEX.test(hash.slice(TERMS_DIGEST_FORM.length + 1)) ? TERMS_DIGEST_FORM
+    : SHA256_HEX.test(hash) ? TERMS_DIGEST_PAGE_FORM : null);
+/** Whether a recorded digest names this terms text: a record of the earlier form is never said to differ, since the text alone cannot rebuild a page's digest (null, not known). */
+export const termsDigestMatches = (hash, text) => { const form = termsDigestForm(hash); return form === TERMS_DIGEST_FORM ? hash === termsHashOf(text) : null; };

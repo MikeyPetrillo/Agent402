@@ -211,7 +211,7 @@ const KITS = [
   ["tts-kit.js", "TTS_TOOLS", "tts-lite", { text: "Hello from Agent402!", voice: "alloy", format: "mp3" }, /^Speech upstream$/, /^speech$/],
   ["crypto-signals-kit.js", "CRYPTO_SIGNALS_TOOLS", "crypto-indicators", { coin: "BTC", interval: "1h", limit: 200, points: 5 }, /^Hyperliquid$/, /^\w+$/],
   ["derivatives-kit.js", "DERIVATIVES_TOOLS", "perp-markets", { limit: 10 }, /^Hyperliquid$/, /^\w+$/],
-  ["crypto-screens-kit.js", "CRYPTO_SCREENS_TOOLS", "exchange-spread", { coin: "ethereum" }, /^Market data upstream$/, /^coins ethereum tickers$/],
+  ["crypto-screens-kit.js", "CRYPTO_SCREENS_TOOLS", "exchange-spread", { coin: "ethereum" }, /^Market data upstream$/, /^coins ethereum$/],
   ["lending-rates-kit.js", "LENDING_TOOLS", "lending-rates", { network: "ethereum" }, /^Chain RPC$/, /^eth_call$/],
   ["crypto-markets-kit.js", "CRYPTO_MARKETS_TOOLS", "exchange-rates", { currencies: "usd,eur,eth,xau" }, /^Market data upstream$/, /^exchange rates$/],
   ["contract-kit.js", "CONTRACT_TOOLS", "contract-abi", { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", network: "base" }, /^[\w .-]+$/, /^lookup$/],

@@ -23,12 +23,18 @@
 // Custom field limits (Stripe): at most 3 fields, a label of at most 50
 // characters, a dropdown option label of at most 100.
 
+import { isHostedService, operatorIdentity } from "./operator-identity.js";
+
 const trimBase = (b) => String(b || "").replace(/\/+$/, "");
 const usd = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 
 /** The acceptance line beside the terms checkbox (Markdown links). */
 export function termsAcceptanceMessage(baseUrl) {
   const b = trimBase(baseUrl);
+  // The clauses named below are the hosted company's: a self-hosted copy's
+  // buyer agrees to that operator's own terms.
+  const who = operatorIdentity(b || undefined);
+  if (!who.hosted) return `I agree to the [Terms of Service](${who.termsUrl || `${b}/terms`}) of ${who.name || "this site's operator"}.`;
   return `I agree to the [Terms of Service](${b}/terms), including [the courts that decide a dispute and the class-action waiver](${b}/terms#disputes).`;
 }
 
@@ -83,6 +89,9 @@ export function monitorRenewalStatement(priceCents, baseUrl) {
 
 const TERMS_DROPDOWN = Object.freeze({ key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms, incl. North Carolina courts and class waiver", value: "agreed" }] } });
 
+const OWN_TERMS_DROPDOWN = Object.freeze({ ...TERMS_DROPDOWN, dropdown: { options: [{ label: "I agree to the Terms of Service", value: "agreed" }] } });
+const termsDropdown = () => (isHostedService() ? TERMS_DROPDOWN : OWN_TERMS_DROPDOWN);
+
 /** The consent fields a session is created with (terms checkbox on). */
 export function withTermsConsent(params, baseUrl) {
   return {
@@ -100,7 +109,7 @@ export function withTermsDropdown(params) {
   const ct = { ...(rest.custom_text || {}) };
   delete ct.terms_of_service_acceptance;
   const fields = [...(rest.custom_fields || [])].filter((f) => f.key !== "terms");
-  return { ...rest, ...(Object.keys(consent).length ? { consent_collection: consent } : {}), custom_text: ct, custom_fields: [TERMS_DROPDOWN, ...fields].slice(0, 3) };
+  return { ...rest, ...(Object.keys(consent).length ? { consent_collection: consent } : {}), custom_text: ct, custom_fields: [termsDropdown(), ...fields].slice(0, 3) };
 }
 
 /** Stripe's refusal of a terms checkbox on an account with no Terms URL set. */

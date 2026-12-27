@@ -1,7 +1,7 @@
 {
   "name": "agent402-worker-functions",
-  "version": "0.3.1",
-  "description": "Agent402 worker and functions for use with the GAME framework: search, find and call Agent402's 500+ pay-per-call web tools (x402 or MPP; Agentic Finance), plus the flagship tools as their own functions. Pays over x402 in USDC from a spending key under a per-call ceiling, or with a prepaid credits key for Agent402's own services; the pure-CPU tools are free via proof-of-work.",
+  "version": "0.3.2",
+  "description": "Agent402 worker and functions for use with the GAME framework (Agentic Finance over x402 or MPP): search, find and call Agent402's 500+ pay-per-call web tools, paid in USDC over x402 under a per-call ceiling or with a prepaid credits key.",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
@@ -20,7 +20,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test.js"
+    "test": "node -e \"const t=['test.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\""
   },
   "keywords": [
     "game-sdk",
@@ -48,7 +48,7 @@
   },
   "homepage": "https://agent402.tools",
   "dependencies": {
-    "agent402-client": ">=0.15.0 <1.0.0"
+    "agent402-client": ">=0.15.3 <1.0.0"
   },
   "peerDependencies": {
     "@virtuals-protocol/game": ">=0.1.14 <0.2",

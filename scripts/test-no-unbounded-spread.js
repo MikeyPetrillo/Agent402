@@ -26,6 +26,10 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 /** "file|call|spread expression (first 60 characters)" -> why the list is small. */
 export const ALLOW = {
+  "src/integration-pages.js|.push|(await toolMessages(msg))": "sample code printed on a page: one message per tool call of one model turn",
+  "src/quickstart.js|.push|(await toolMessages(message))": "sample code printed on a page: one message per tool call of one model turn",
+  "tollbooth/features.test.js|Math.max|g.stats().agents.unmatched.map((r) => r.userAgent.length)": "the unmatched list is capped by the tollbooth (a few dozen rows)",
+  "tollbooth/settings.js|Math.max|rows.map((s) => s.env.length)": "one row per setting in the package's own table (a few dozen)",
   "mcp/test.js|Math.max|fixed": "one number per catalog tool (500+ tools, far under the limit)",
   "openclaw/test-real-install.js|Math.max|paid.map((s) => s.chars)": "one entry per paid prompt in one test install (a handful)",
   "scripts/doc-links.js|.push|md(\"wiki\")": "the markdown files of the wiki tree (a few hundred at most)",

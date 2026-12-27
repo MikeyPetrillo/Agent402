@@ -2,6 +2,7 @@
 // (async jobs, idempotent retries, chaining, wallet-keyed state) and the one
 // piece still planned (a callback POST to the buyer's own URL).
 
+import { isHostedService } from "./operator-identity.js";
 import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, codeBlock, HOME_CRUMB } from "./ledger-chrome.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { markdownAlternate } from "./markdown-negotiation.js";
@@ -56,7 +57,7 @@ export function webhooksPage(baseUrl) {
         </div>
         <div class="ml-card">
           <h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-2);display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:var(--sp-2);">Sequential chaining <span style="display:inline-block;background:var(--panel);color:var(--accent-lit);font-size:var(--fs-xs);font-weight:700;padding:var(--sp-0h) var(--sp-2);font-family:var(--font-mono);">Available</span></h3>
-          <p style="color:var(--muted);font-size:var(--fs-md);line-height:1.6;margin:0;">Chain tools by calling them in sequence, for example <code style="font-family:var(--font-mono);background:var(--paper);padding:var(--sp-0h) var(--sp-1);font-size:var(--fs-code-inline);">render</code> &rarr; <code style="font-family:var(--font-mono);background:var(--paper);padding:var(--sp-0h) var(--sp-1);font-size:var(--fs-code-inline);">extract</code> &rarr; <code style="font-family:var(--font-mono);background:var(--paper);padding:var(--sp-0h) var(--sp-1);font-size:var(--fs-code-inline);">memory-write</code> (wallet-only tools, paid per call). Each call is independent and stateless. Use <a href="/workflows" style="color:var(--accent);">workflow examples</a> for patterns.</p>
+          <p style="color:var(--muted);font-size:var(--fs-md);line-height:1.6;margin:0;">Chain tools by calling them in sequence, for example <code style="font-family:var(--font-mono);background:var(--paper);padding:var(--sp-0h) var(--sp-1);font-size:var(--fs-code-inline);">render</code> &rarr; <code style="font-family:var(--font-mono);background:var(--paper);padding:var(--sp-0h) var(--sp-1);font-size:var(--fs-code-inline);">extract</code> &rarr; <code style="font-family:var(--font-mono);background:var(--paper);padding:var(--sp-0h) var(--sp-1);font-size:var(--fs-code-inline);">memory-write</code> (paid per call). Each call is independent and stateless. Use <a href="/workflows" style="color:var(--accent);">workflow examples</a> for patterns.</p>
         </div>
         <div class="ml-card">
           <h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-2);display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:var(--sp-2);">Wallet-keyed state <span style="display:inline-block;background:var(--panel);color:var(--accent-lit);font-size:var(--fs-xs);font-weight:700;padding:var(--sp-0h) var(--sp-2);font-family:var(--font-mono);">Available</span></h3>
@@ -115,7 +116,7 @@ await paid.call("memory-write", { key: "example-title", value: page.title });`, 
 
       <p style="color:var(--muted);line-height:1.7;margin:0 0 var(--sp-3h);">Watching for a change rather than waiting on a job? The alert tools already send a signed POST to your own URL when a price or a site's policy you watch changes: <a href="/alerts" style="color:var(--accent);">Alerts by webhook</a>.</p>
 
-      <p style="color:var(--muted);line-height:1.7;margin:0 0 var(--sp-7);">To hear when callbacks ship, follow <a href="https://x.com/Agent402Tools" rel="noopener" style="color:var(--accent);">@Agent402Tools</a> or watch the <a href="${REPO_URL}" rel="noopener" style="color:var(--accent);">GitHub repo</a>.</p>
+      <p style="color:var(--muted);line-height:1.7;margin:0 0 var(--sp-7);">To hear when callbacks ship, ${isHostedService(baseUrl) ? `follow <a href="https://x.com/Agent402Tools" rel="noopener" style="color:var(--accent);">@Agent402Tools</a> or ` : ""}watch the <a href="${REPO_URL}" rel="noopener" style="color:var(--accent);">GitHub repo</a>.</p>
 
       <h2 id="related" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);">Related</h2>
       <p style="color:var(--muted);line-height:1.7;margin:0;">

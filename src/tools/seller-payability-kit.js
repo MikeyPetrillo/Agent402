@@ -53,6 +53,7 @@ import { evmCredentialBudgetMs, sellerSettleableMs, evmSellerSignBy, EVM_SELLER_
 import { maySpend as realMaySpend, noteSpend as realNoteSpend, adjustSpend as realAdjustSpend, reserveSpend as realReserveSpend, composeReserve, spendRefusalFields } from "../external-spend-guard.js";
 import { usdcDomainVerdict, usdcDomainMismatchDetail } from "../evm-usdc-domain.js";
 import { payerFromRequest } from "../payer.js";
+import { live402Verdict } from "../seller-accept-warnings.js";
 import { acceptsFromLive402, acceptsOfChallenge, challengeFromLive402, quoteFromAccepts } from "../x402-live-quote.js";
 import { readTextCapped } from "../capped-body.js";
 import { cachedSpendingWalletStatus, spendingWalletReadsLow, walletLowMessage } from "./route-execute.js";
@@ -154,7 +155,7 @@ export function domainFindings(accepts) {
 
 /** Sentence flags, in the order a seller should act on them. No score: a
  *  number reads as a verdict we did not measure (the dossier's own rule). */
-export function payabilityFlags({ bare, challenge, domains, paid, receipt, settled }) {
+export function payabilityFlags({ bare, challenge, domains, paid, receipt, settled, terms = null }) {
   const flags = [];
   if (bare?.status === 200) flags.push("the endpoint answered 200 to an unpaid call: it is not paywalled, so an x402 buyer never pays for it");
   else if (bare?.status !== 402) flags.push(`an unpaid call answered HTTP ${bare?.status ?? "nothing"}, not 402: a buyer's client sees no payment challenge and stops here`);
@@ -166,6 +167,13 @@ export function payabilityFlags({ bare, challenge, domains, paid, receipt, settl
     // to ignore the whole report after reading it.
     else if (d.verdict === "payment_method_unsupported") flags.push(`${usdcDomainMismatchDetail(d)} - offer the exact scheme (a signed authorization the facilitator settles) on the ${d.network} accept`);
     else if (d.verdict === "gateway_batched") flags.push(`${usdcDomainMismatchDetail(d)} - a stock-buyer router (this one included) will skip the ${d.network} accept until it speaks the rail; offering one plain EIP-3009 accept beside it makes you payable by both`);
+  }
+  // What a stock client refuses, by the free seller check's own judgment. Our
+  // payer can be more lenient, so a paid call does not clear these. A token
+  // name already flagged above is not said twice.
+  if (terms?.canPay === false) {
+    const said = (domains || []).some((d) => d.verdict === "wrong_domain" || d.verdict === "payment_method_unsupported");
+    for (const w of terms.warnings.filter((x) => x.stops && !(said && ["extra.name", "extra.version", "paymentMethod"].includes(x.field))).slice(0, 5)) flags.push(`a stock x402 client cannot pay this 402: ${w.option ? `option ${w.option}, ` : ""}${w.field} ${w.message}`);
   }
   if (challenge?.readable && challenge.priceUsd == null) flags.push("the accepts carry no amount we could price: a buyer that checks the quote before paying cannot");
   if (paid && paid.status === 402) flags.push("the signed payment was refused and the route answered 402 again: the credential your gate rejected is the one a stock client produces");
@@ -275,7 +283,7 @@ export function buildSellerPayabilityTool({
     // LEG 1: the bare call. What a buyer's client sees before it pays.
     let bare = { status: null, error: null };
     let challenge = { readable: false, reason: "no 402 was returned" };
-    let descriptions = [];
+    let descriptions = [], terms = null;
     try {
       const res = await fetchImpl(url, {
         method,
@@ -291,6 +299,10 @@ export function buildSellerPayabilityTool({
       bare = { status: res.status, contentType: (res.headers.get("content-type") || "").slice(0, 80) || null, error: null };
       if (res.status === 402) challenge = readChallenge({ header: res.headers.get("payment-required"), body: text.slice(0, 64_000) });
       if (res.status === 402) descriptions = challengeDescriptions({ header: res.headers.get("payment-required"), body: text.slice(0, 64_000) });
+      if (res.status === 402 && challenge.readable) {
+        let parsed; try { parsed = JSON.parse(text.slice(0, 64_000)); } catch { /* not JSON: the header alone */ }
+        terms = live402Verdict({ header: res.headers.get("payment-required") || undefined, body: parsed && typeof parsed === "object" ? parsed : undefined, headersKnown: true });
+      }
       bare.bodySlice = text.slice(0, 400);
     } catch (e) {
       bare = { status: null, error: String(e?.message || e).slice(0, 120) };
@@ -381,7 +393,7 @@ export function buildSellerPayabilityTool({
       adjustSpend(spendHandle, 0);
     }
 
-    const flags = payabilityFlags({ bare, challenge, domains, paid, receipt, settled });
+    const flags = payabilityFlags({ bare, challenge, domains, paid, receipt, settled, terms });
     if (paid && paid.status !== 200 && deadlineMs < DEADLINE_MS) flags.unshift(`this check ran inside your payment authorization's remaining life (about ${Math.round(deadlineMs / 1000)} s of the usual ${DEADLINE_MS / 1000} s), so a slow seller may have been cut short - sign a longer window (a stock client signs 300 s ahead) to give it the full time`);
     if (overCap) flags.unshift(`the seller quotes $${quoted}, above the $${maxUsd} cap this check was asked to spend, so no payment was attempted - raise maxUsd (up to $${MAX_SPEND_USD}) to buy it`);
 

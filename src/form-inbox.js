@@ -2176,7 +2176,7 @@ export function createFormInboxes({
           if (!to) { await store.putInbox(cur); out.digestSkipped++; return; }
           const label = cur.name ? `"${cur.name}"` : cur.id;
           // Counts and the read address only: no submitted value leaves this server by email.
-          const text = `Your form inbox ${label} received ${n} new submission${n === 1 ? "" : "s"} since the last notice.${removedDigestLine(removed)}\n\nRead them with your read key: GET ${apiUrlOf(cur.id)}/submissions (Authorization: Bearer <readKey>).\nEach submission is deleted ${cur.retentionDays} days after it arrives.\n\nAgent402.tools`;
+          const text = `Your form inbox ${label} received ${n} new submission${n === 1 ? "" : "s"} since the last notice.${removedDigestLine(removed)}\n\nRead them with your read key: GET ${apiUrlOf(cur.id)}/submissions (Authorization: Bearer <readKey>).\nEach submission is deleted ${cur.retentionDays} days after it arrives.\n\nAgent402`;
           let delivered = false;
           try { delivered = (await sendEmail({ to, subject: `Form inbox ${cur.name ? cur.name.slice(0, 60) : cur.id}: ${n} new submission${n === 1 ? "" : "s"}`, text, html: `<p>${text.split("\n\n").map((p) => p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")).join("</p><p>")}</p>` })) !== false; } catch { delivered = false; }
           if (delivered) {

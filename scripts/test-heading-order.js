@@ -17,7 +17,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 // Every page a human lands on from the nav or a link in copy.
 const PAGES = ["/", "/reports", "/monitors", "/quickstart", "/pricing", "/docs", "/marketplace",
-  "/leaderboard", "/revenue", "/sell", "/tools", "/proof", "/company", "/security",
+  "/leaderboard", "/revenue", "/sell", "/tools", "/proof", "/company", "/security", "/listed",
   "/transparency", "/privacy", "/terms", "/faq", "/credits", "/markets", "/ai-chat", "/images-and-video", "/skills",
   "/insider-trades-api", "/crypto-history-stats-api", "/guides/agent-to-agent-payments", "/recipes"];
 

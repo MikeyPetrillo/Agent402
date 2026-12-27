@@ -1,7 +1,7 @@
 {
   "name": "agent402-client",
-  "version": "0.15.2",
-  "description": "Agent402 buyer SDK, the buy side of Agentic Finance: resolve a task to one of 500+ ready tools, call it with payment handled and verify its signed receipt - free via proof-of-work, or over x402 or MPP (an x402Client or an mppx client as mppClient, held to your spending caps) with a wallet you keep. Caching, idempotent retries (Idempotency-Key), non-custodial, zero dependencies.",
+  "version": "0.15.3",
+  "description": "Agent402 buyer SDK, the buy side of Agentic Finance: find one of 500+ ready tools for a task, call it with payment handled (proof-of-work, a prepaid credits key bought by card, x402 or MPP, under your spending caps) and verify its signed receipt.",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -15,6 +15,7 @@
     "index.d.ts",
     "async-job.js",
     "errors.js",
+    "settings.js",
     "known-assets.js",
     "mpp-guard.js",
     "tls-distrust.js",
@@ -28,7 +29,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test.js"
+    "test": "node -e \"const t=['test.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\""
   },
   "keywords": [
     "x402",

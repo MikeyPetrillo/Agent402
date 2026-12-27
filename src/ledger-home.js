@@ -7,24 +7,26 @@
 // table live on /docs#why; the seller board on /leaderboard; the demand lanes
 // on /tools/bestsellers; the proof-of-work demo on /playground.
 
+import { brandName } from "./own-copy.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { LOCAL_WALLET_ID } from "./default-payer.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgLd } from "./site-org.js";
+import { isHostedService } from "./operator-identity.js";
 import { ledgerShell, ledgerFooterCompact, esc, decideLive, sectionMeta, fmtNum, codeBlock } from "./ledger-chrome.js";
 import { whyHomeClaims, WHY_POINTS } from "./why.js";
 import { decideConfig } from "./decide/config.js";
-import { toolList, priceWords } from "./pages.js";
+import { toolList } from "./pages.js";
 import { weatherJobs, weatherLead, WEATHER_LEAD_HEADING, WEATHER_PATH } from "./weather-page.js";
-import { paidCallFigure, paidCallScript, PAID_CALL_CSS } from "./paid-call-figure.js";
-import { RAILS, RAILS_SHORT } from "./rails.js";
+import { paidAssemblySection, paidAssemblyScript, PAID_ASSEMBLY_CSS } from "./paid-call-assembly.js";
+import { RAILS_SHORT, liveRails } from "./rails.js";
 import { CAIP2_NAMES } from "./stats.js";
 import { CHAIN_ORDER, chainChipTitle } from "./chain-logos.js";
 import { routerPayChains } from "./tools/route-execute.js";
 import { railKey, chainDisplayName, countWord } from "./rails.js";
 import { tempoEnabled } from "./mpp-tempo.js";
 import { lightningListing, LIGHTNING_DOCS_PATH } from "./lightning-pay-copy.js";
-import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
+import { HUMAN_PRODUCTS, cardReportsOnSale, cardCheckoutOffered } from "./human-checkout.js";
 import { creditsSalesEnabled, creditsConnectorOn } from "./credits-sales.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { MAX_FULL_PER_SUB_30D } from "./monitor-scheduler.js";
@@ -83,7 +85,7 @@ const slugPrice = (tools, slug) => String(tools.find((t) => t.slug === slug)?.pr
  * as /what-is-x402's rails table - single source of truth, can't drift. */
 export function railsByVolume(stats, { tempo = tempoEnabled() } = {}) {
   const byNet = stats?.toolCallsServed?.viaUSDCByNetwork || {};
-  const rows = RAILS.map((r) => {
+  const rows = liveRails().map((r) => {
     const key = CAIP2_NAMES[r.caip2] || r.name.toLowerCase();
     const n = Number(byNet[key]) || 0;
     return { name: r.name, asset: r.asset, slug: railKey(r), href: `/${railKey(r)}`, title: chainChipTitle(r.name), n, calls: n ? fmtNum(n) : "·" };
@@ -114,7 +116,7 @@ function decideRowHtml() {
 /** What a card pays for, read from the switches that sell it: any paid tool
  *  while prepaid credits are on sale, otherwise the report and monitor
  *  storefront, otherwise nothing ("" leaves card out of the copy). */
-export function cardPayClause({ credits = creditsSalesEnabled(), storefront = humanCheckoutEnabled() } = {}) {
+export function cardPayClause({ credits = creditsSalesEnabled(), storefront = cardCheckoutOffered() } = {}) {
   if (credits) return "or by card";
   if (storefront) return "reports and monitors also by card";
   return "";
@@ -165,10 +167,17 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   // on any other origin (a self-hosted copy, CI on 127.0.0.1) links to it
   // instead of rendering a frame the browser would refuse.
   const liveEmbed = /^https:\/\/(www\.)?agent402\.tools\/?$/i.test(String(baseUrl || ""));
+  // The receiving wallet's public record. The hosted service links its own
+  // published address; a server run by someone else links the wallet IT is
+  // configured with, on that network's explorer, and links nothing when it
+  // has no wallet (free mode) or its network has no explorer listed here.
+  const verifyLink = isHostedService(baseUrl)
+    ? `<a href="https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">verify on Basescan ↗</a>`
+    : walletRecordLink(stats);
   const figures = (Array.isArray(proof) ? proof : []).filter((f) => f && f.value);
-  // Three proof points at most in the hero: the median latency is read on the
-  // paid-call figure's answer step below, so the hero draws the others.
-  const heroFigures = figures.filter((f) => f.key !== "latency").slice(0, 3);
+  // Three proof points at most in the hero, in the order the server gives
+  // them: the median latency is drawn when one of the first three is missing.
+  const heroFigures = figures.slice(0, 3);
   // The revenue tag and the footnote speak to the paid figure, so they show only beside it.
   const paidShown = hasExternal && heroFigures.some((f) => f.key === "paid");
   const heroFootnote = paidShown && ownTestPurchases > 0 ? `<div class="ml-meta" style="font-size:var(--fs-2xs);color:var(--faint);margin:0;">${fmtNum(ownTestPurchases)} of our own test purchases are not counted above.</div>` : "";
@@ -193,8 +202,8 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
   const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
             <h2 class="hm-paydoor-h">${esc(PAY_BY_CARD_DOOR)}</h2>
-            <p>${esc(lead.connector ? lead.connectorLine : "Buy prepaid credits: a credits key pays most paid tools with no wallet.")}</p>
-            <div class="hm-paydoor-act"><a data-a402-door="card" class="btn btn-primary" id="hm-card-path" href="/credits">Buy credits</a>${lead.connector ? `<a ${doorLink} href="/start#apps">Connect your app</a>` : ""}</div>
+            <p>${esc(lead.connector ? lead.connectorLine : "Prepaid credits pay most paid tools with no wallet.")}</p>
+            <div class="hm-paydoor-act"><a data-a402-door="card" class="btn btn-primary" id="hm-card-path" href="/credits">Buy credits</a><a ${doorLink} href="/start${lead.connector ? "#apps" : ""}">Add to your agent</a></div>
           </div>` : "";
   const walletDoorHtml = `<div class="hm-card hm-paydoor" id="hm-pay-wallet">
             <h2 class="hm-paydoor-h">${esc(PAY_FROM_WALLET_DOOR)}</h2>
@@ -212,9 +221,9 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   // The x402 chains the 402 offers right now when the server says (the "/"
   // route passes /api/rails "offered"); the static list only for a caller
   // that does not. Zero offered leaves the count out rather than claim it.
-  const liveChains = chainsOffered === undefined ? RAILS.length : Number(chainsOffered) || 0;
-  const tempoLive = rails.length > RAILS.length;
-  const railCountLabel = liveChains > 0 ? `${liveChains} chains${tempoLive ? " + Tempo" : ""} live` : tempoLive ? "Tempo live" : "";
+  const liveChains = chainsOffered === undefined ? liveRails().length : Number(chainsOffered) || 0;
+  const tempoLive = rails.length > liveRails().length;
+  const railCountLabel = liveChains > 0 ? `${liveChains} chain${liveChains === 1 && !isHostedService() ? "" : "s"}${tempoLive ? " + Tempo" : ""} live` : tempoLive ? "Tempo live" : "";
   // The chains the router can pay an outside seller on right now: its map
   // plus the EVM chains SOR_EVM_CHAINS lists.
   const routerChains = routerPayChains();
@@ -226,10 +235,12 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   const title = LEAD_TITLE;
   // The exact live count (fmtNum(count)) stays out of the snippet on purpose: marketing counts are evergreen.
   const description = homeDescription({ receipts, mpp });
+  // The people's door sells reports and monitors by card: only where this server can.
+  const onSaleByCard = cardReportsOnSale();
 
   const orgLd = siteOrgLd(baseUrl);
-  const websiteLd = { "@type": "WebSite", "@id": `${baseUrl}/#website`, name: "Agent402", alternateName: ["Agent402.Tools", "Agent402 Tools", "Agent402 - applied layer of Agentic Finance"], url: baseUrl, publisher: { "@id": `${baseUrl}/#organization` }, description: "The applied layer of Agentic Finance: open index, Smart Order Router and on-chain ranking for agents paying and getting paid over x402 and MPP.", about: { "@type": "DefinedTerm", name: "Agentic Finance", alternateName: "AIFI", url: `${baseUrl}/agentic-finance` }, potentialAction: { "@type": "SearchAction", target: `${baseUrl}/api/find?q={search_term_string}`, "query-input": "required name=search_term_string" } };
-  const appLd = { "@type": "SoftwareApplication", "@id": `${baseUrl}/#app`, name: "Agent402", url: baseUrl, applicationCategory: "DeveloperApplication", operatingSystem: RAILS.map((r) => r.name).join(", "), license: "https://www.gnu.org/licenses/agpl-3.0.html", description: `Open-source, self-hostable payment and trust layer for agentic commerce over x402 and MPP: x402 settlement after a successful answer, refunds on chain proof, an open index of outside x402 sellers and a Smart Order Router, with 500+ ready tools on the same rails, multi-tool skill packs among them.`, offers: { "@type": "AggregateOffer", offerCount: String(count), lowPrice: String(minPriceUsd(catalog)), highPrice: maxPriceUsd(catalog).toFixed(2), priceCurrency: "USD", description: `Per-call micropayments in USDC and USDG across ${RAILS.length} chains, free with proof-of-work, or by card: finished reports ${usd0(CARD_LO)} to ${usd0(CARD_HI)}, monitors ${usd0(MON_USD)} a month` } };
+  const websiteLd = { "@type": "WebSite", "@id": `${baseUrl}/#website`, name: brandName(), ...(isHostedService() ? { alternateName: ["Agent402.Tools", "Agent402 Tools", "Agent402 - applied layer of Agentic Finance"] } : {}), url: baseUrl, publisher: { "@id": `${baseUrl}/#organization` }, description: "The applied layer of Agentic Finance: open index, Smart Order Router and on-chain ranking for agents paying and getting paid over x402 and MPP.", about: { "@type": "DefinedTerm", name: "Agentic Finance", alternateName: "AIFI", url: `${baseUrl}/agentic-finance` }, potentialAction: { "@type": "SearchAction", target: `${baseUrl}/api/find?q={search_term_string}`, "query-input": "required name=search_term_string" } };
+  const appLd = { "@type": "SoftwareApplication", "@id": `${baseUrl}/#app`, name: "Agent402", url: baseUrl, applicationCategory: "DeveloperApplication", operatingSystem: liveRails().map((r) => r.name).join(", "), license: "https://www.gnu.org/licenses/agpl-3.0.html", description: `Open-source, self-hostable payment and trust layer for agentic commerce over x402 and MPP: x402 settlement after a successful answer, refunds on chain proof, an open index of outside x402 sellers and a Smart Order Router, with 500+ ready tools on the same rails, multi-tool skill packs among them.`, offers: { "@type": "AggregateOffer", offerCount: String(count), lowPrice: String(minPriceUsd(catalog)), highPrice: maxPriceUsd(catalog).toFixed(2), priceCurrency: "USD", description: `Per-call micropayments in USDC and USDG across ${liveRails().length} chains, free with proof-of-work, or by card: finished reports ${usd0(CARD_LO)} to ${usd0(CARD_HI)}, monitors ${usd0(MON_USD)} a month` } };
   const surfacesLd = { "@type": "ItemList", "@id": `${baseUrl}/#surfaces`, name: "Free x402 discovery primitives", itemListElement: [
     { "@type": "ListItem", position: 1, name: "Find - resolve a task to the best-matching tool", url: `${baseUrl}/api/find` },
     { "@type": "ListItem", position: 2, name: "Route - neutral Smart Order Router across every x402 seller", url: `${baseUrl}/api/route` },
@@ -241,23 +252,12 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   const faqs = [
     { q: "What is agentic finance?", a: "Agentic finance (AIFI for short) is software agents paying and getting paid on their own: finding a service, paying per request from their own wallet over open protocols such as x402 and MPP, and keeping the receipt. Agent402 is its applied layer: the tools agents buy, the index and router that find a seller, and the tollbooth that lets a site charge agents. Full explainer at /agentic-finance." },
     { q: "How does an agent call a model?", a: `POST ${METERED_WIRES[0].path} with a model and your messages, no API key and no account (the Anthropic Messages and OpenAI Responses wires have metered routes too). ${meteredQuoteSentence().replace(/`/g, "")} Model-backed: third-party models answer. ${flatTiersLine().replace(/`/g, "")}` },
-    { q: "Do I need a wallet to try it?", a: `No. The tools on the free tier, marked computePayable on /api/pricing, are payable in compute: your own machine solves a single-use, slug-scoped sha256 proof-of-work instead of paying, which costs ${powCostPhrase()}. Every other tool is paid per call, and quotes its price in the 402 challenge before anything is charged.` },
+    { q: "Do I need a wallet to try it?", a: `No. The tools on the free tier, marked computePayable on /api/pricing, are payable in compute: your own machine solves a single-use, slug-scoped sha256 proof-of-work instead of paying, which costs ${powCostPhrase()}. Every other tool is paid per call${credits ? ", by card with prepaid credits or from a wallet," : ","} and quotes its price in the 402 challenge before anything is charged.` },
     { q: "Is it open source, and can I run my own?", a: "Yes. The server is AGPL-3.0 and self-hostable; the client SDK, MCP connector and tollbooth packages are MIT. Clone it and run FREE_MODE=true npm start to serve the catalog as an HTTP API plus MCP with no payments; a tool that calls a third-party API answers 503 until you set that provider's key." },
   ];
   const faqLd = { "@type": "FAQPage", "@id": `${baseUrl}/#faq`, mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
 
-  // The paid-call figure follows one real tool (the cited answer) with the
-  // hero's own live readings; a reading the server lacks is left to the poll.
-  const pcTool = tools.find((t) => t.slug === "answer") || tools.find((t) => t.slug === "uuid");
-  const pcLatency = figures.find((f) => f.key === "latency");
-  const paidCallHtml = pcTool ? paidCallFigure({
-    method: pcTool.method, path: pcTool.path, price: priceWords(pcTool).short,
-    chains: Number(chainsOffered) > 0 ? Number(chainsOffered) : undefined,
-    receipts,
-    latencyMs: pcLatency ? Number(String(pcLatency.value).replace(/[^0-9]/g, "")) : null,
-    settled: hasExternal ? Number(external.count) : null,
-  }) : "";
-  const extraCss = `${PAID_CALL_CSS}
+  const extraCss = `${PAID_ASSEMBLY_CSS}
 /* The start band: the figures as one row, then the live panel across the full
    width. Side by side, the panel stood beside a figure row a fifth its height. */
 .hm-hero { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--sp-6); align-items: start; }
@@ -317,14 +317,17 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
 .hm-marks .hm-marks-k { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); letter-spacing: .14em; text-transform: uppercase; }
 @media (max-width: 900px) { .hm-hero { grid-template-columns: minmax(0,1fr) !important; } .hm-h2 { font-size: var(--fs-2xl); } }
 @media (max-width: 600px) { .hm-live-stats, .hm-own { grid-template-columns: 1fr 1fr !important; } .hm-own { column-gap: var(--sp-2); } .hm-own-l { letter-spacing: .08em; } .hm-live-tail { display: none; } .hm-ptable a { flex-wrap: wrap; } .hm-ptable a > span { white-space: nowrap; } }
-/* Under 360px a long route (POST /v1/metered/...) breaks inside its row instead of being clipped. */
-@media (max-width: 359px) { .hm-ptable a > span:first-child { white-space: normal; min-width: 0; overflow-wrap: anywhere; } }
+/* On a phone a route wider than its row (POST /v1/metered/chat/completions at 360px) takes a second line instead of
+   being clipped by the list's rounded box; a route that fits stays on one line. */
+@media (max-width: 600px) { .hm-ptable a > span:first-child { white-space: normal; min-width: 0; overflow-wrap: anywhere; } }
+/* At 360px the longest route fits its row on one line a size down with tighter sides; narrower than that it wraps. */
+@media (max-width: 389px) { .hm-ptable { font-size: var(--fs-xs) !important; } .hm-ptable a { padding-left: var(--sp-3) !important; padding-right: var(--sp-3) !important; } }
 `;
 
   // The networks as one compact row of plain-text chips, each to that chain's
   // page; a network is named, never drawn with its owner's logo.
-  const railMarksHtml = CHAIN_ORDER.map(([slug, name]) =>
-    `<a href="/${slug}" title="${esc(chainChipTitle(name))}">${esc(name)}</a>`
+  const railMarksHtml = CHAIN_ORDER.map(([slug, name, noPage]) =>
+    (noPage ? `<span>${esc(name)}</span>` : `<a href="/${slug}" title="${esc(chainChipTitle(name))}">${esc(name)}</a>`)
   ).join("");
   // Tempo is NOT an x402 rail (no facilitator settles it - it rides its own
   // MPP relay, see src/mpp-tempo.js), so it never joins the marks above.
@@ -336,7 +339,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   const lightning = lightningListing();
   const lightningMarkHtml = lightning ? `<a href="${LIGHTNING_DOCS_PATH}" title="${esc(lightning.chipTitle)}">Lightning</a>` : "";
 
-  const claimsHtml = whyHomeClaims().map((c) =>
+  const claimsHtml = whyHomeClaims({ mpp }).map((c) =>
     `<div class="hm-card hm-claim" id="why-${esc(c.id)}"><h3>${esc(c.t)}</h3><p>${esc(c.s)}</p>${c.note ? `<p class="hm-claim-note">${esc(c.note)}</p>` : ""}<a href="${esc(c.link[0])}">${esc(c.link[1])} &rarr;</a></div>`
   ).join("");
 
@@ -388,19 +391,19 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
       </div>
 
       <div class="hm-obsidian receipt" style="overflow:hidden;padding-bottom:var(--sp-5);">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-1) var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid rgba(255,255,255,.07);">
+        ${/* The live view is the hosted service's own: a copy links its own payments instead. */ isHostedService(baseUrl) ? `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-1) var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid rgba(255,255,255,.07);">
           <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);display:inline-flex;align-items:center;gap:var(--sp-2);min-width:0;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent-lit);animation:ml-pulse var(--dur-pulse) ease-in-out infinite;flex:none;"></span><span class="hm-live-h" style="white-space:nowrap;">live · every x402 and MPP payment<span class="hm-live-tail"> we see on chain</span></span></span>
           <a href="https://live.agent402.tools" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent-lit);text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;margin:-12px -12px -12px 0;" aria-label="Open the live view full screen" title="Full screen">↗</a>
         </div>
         ${liveEmbed
           ? `<link rel="preconnect" href="https://live.agent402.tools"><iframe id="hm-live" src="https://live.agent402.tools/embed" loading="lazy" title="Live x402 and MPP payments, read from the chain" style="display:block;width:100%;height:400px;border:0;background:var(--panel);"></iframe>`
-          : `<a id="hm-live-link" href="https://live.agent402.tools" style="display:flex;align-items:center;justify-content:center;height:400px;background:var(--panel);color:var(--accent-lit);font-family:var(--font-mono);font-size:var(--fs-sm);text-decoration:none;">watch every x402 and MPP payment, live ↗</a>`}
-        <div class="hm-live-stats" id="hm-live-stats" hidden>
+          : `<a id="hm-live-link" href="https://live.agent402.tools" style="display:flex;align-items:center;justify-content:center;height:400px;background:var(--panel);color:var(--accent-lit);font-family:var(--font-mono);font-size:var(--fs-sm);text-decoration:none;">watch every x402 and MPP payment, live ↗</a>`}` : `<a id="hm-own-payments" href="/revenue" style="display:flex;align-items:center;justify-content:center;height:160px;background:var(--panel);color:var(--accent-lit);font-family:var(--font-mono);font-size:var(--fs-sm);text-decoration:none;">payments on this server →</a>`}
+        ${/* Another operator's page reads no figures from this service: its visitors' browsers would call our host. */ isHostedService(baseUrl) ? `<div class="hm-live-stats" id="hm-live-stats" hidden>
           <div class="ml-meta" style="grid-column:1/-1;font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-dim);"><span>whole x402 + MPP ecosystem</span><span>last hour</span></div>
           ${[["hm-live-n", "payments"], ["hm-live-usd", "settled"], ["hm-live-buyers", "paying agents"], ["hm-live-pm", "per minute"]].map(([id, label]) => `<div><div id="${id}" style="font-weight:500;font-size:var(--fs-2xl);letter-spacing:-.03em;color:var(--on-panel);font-variant-numeric:tabular-nums;"></div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);margin-top:var(--sp-1);white-space:nowrap;">${label}</div></div>`).join("")}
-        </div>
+        </div>` : ""}
         <div style="padding:var(--sp-3h) var(--sp-5) var(--sp-4);border-top:1px solid rgba(255,255,255,.07);display:flex;flex-direction:column;gap:var(--sp-3);">
-          <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-faint);gap:var(--sp-1) var(--sp-4);"><a href="https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">verify on Basescan ↗</a><span>+ <strong id="hm-freepow" style="color:var(--on-panel-soft);font-weight:500;">${fmtNum(viaPow)}</strong> free calls via proof-of-work</span></div>
+          <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-faint);gap:var(--sp-1) var(--sp-4);">${verifyLink}<span>+ <strong id="hm-freepow" style="color:var(--on-panel-soft);font-weight:500;">${fmtNum(viaPow)}</strong> free calls via proof-of-work</span></div>
         </div>
       </div>
     </div>
@@ -412,7 +415,7 @@ ${FOLD_MARKER}
     <div class="hm-obsidian hm-door hm-door-agents on-panel">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);">For agents</div>
       <h2 class="hm-h2" style="color:var(--on-panel);">Find a tool, pay the 402, get JSON.</h2>
-      <p><strong>One free call</strong> finds the tool for any task. Pay per request in <strong>${esc(RAILS_SHORT)}</strong>, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}.${lightning ? ` ${lightning.home(panelLink)}` : ""} <strong>No API key.</strong></p>
+      <p><strong>One free call</strong> finds the tool for any task. Pay per request in <strong>${esc(RAILS_SHORT)}</strong>${mpp || isHostedService(baseUrl) ? `, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}` : ""}.${lightning ? ` ${lightning.home(panelLink)}` : ""} <strong>No API key.</strong></p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># find the tool for a task: its input schema and its price (free)
 </span>curl "${esc(baseUrl)}/api/find?q=whois+lookup"
 <span style="color:var(--on-panel-faint);"># or connect any MCP client to
@@ -431,7 +434,7 @@ ${FOLD_MARKER}
       <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/playground">Try them in the playground</a><a class="btn btn-secondary btn-sm" href="/docs">Read the docs</a></div>
     </div>
     <div class="hm-door-side">
-    <div class="hm-milled hm-door hm-door-people">
+    ${onSaleByCard ? `<div class="hm-milled hm-door hm-door-people">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--faint);">For people</div>
       <h2 class="hm-h2">A cited report, by card.</h2>
       <p>Built from live data, with <strong>a PDF and data tables</strong>. Pay by card, <strong>no account</strong>.</p>
@@ -447,19 +450,15 @@ ${FOLD_MARKER}
         <li>Cancel a monitor anytime from the link in its emails.</li>` : ""}
       </ul>
       <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/reports">Browse reports</a>${monitorSalesEnabled() ? '<a class="btn btn-secondary btn-sm" href="/monitors">See monitors</a>' : ""}</div>
-    </div>
+    </div>` : ""}
     ${weatherCardHtml}
     </div>
   </div>
 </section>
 
-${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
-  <h2 class="hm-h2" style="margin:0 0 var(--sp-5);">Watch a call get paid.</h2>
-  ${paidCallHtml}
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:var(--sp-4h);"><a href="/leaderboard" style="display:inline-flex;align-items:flex-end;min-height:24px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);white-space:nowrap;">See the leaderboard →</a></div>
-</section>
+${paidAssemblySection({ credits, receipts })}
 
-` : ""}<section id="why" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;scroll-margin-top:90px;">
+<section id="why" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;scroll-margin-top:90px;">
   <h2 class="hm-h2" style="margin:0 0 var(--sp-5);">Why pay here.</h2>
   <div class="hm-claims ml-grid">${claimsHtml}</div>
   <div class="hm-marks"><span class="hm-marks-k">settles on</span>${railMarksHtml}${tempoMarkHtml}${lightningMarkHtml}</div>
@@ -484,7 +483,17 @@ ${ledgerFooterCompact()}
 
 <script src="/js/hero-aura.js" defer></script>
 <script src="/js/home-hero.js"></script>
-${paidCallHtml ? paidCallScript() : ""}`;
+${paidAssemblyScript()}`;
 
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "", jsonLd: [orgLd, websiteLd, appLd, surfacesLd, faqLd], extraCss, body });
+}
+
+// The explorer page for a server's own EVM receiving wallet, by its primary
+// network; "" when there is none to link.
+const WALLET_EXPLORERS = { base: ["https://basescan.org", "Basescan"], "base-sepolia": ["https://sepolia.basescan.org", "Basescan (Sepolia)"] };
+function walletRecordLink(stats) {
+  const wallet = String(stats?.wallet || "");
+  const ex = WALLET_EXPLORERS[String(stats?.payment?.network || stats?.network || "")];
+  if (!ex || !/^0x[0-9a-fA-F]{40}$/.test(wallet)) return "";
+  return `<a href="${ex[0]}/address/${wallet}#tokentxns" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">verify on ${ex[1]} ↗</a>`;
 }

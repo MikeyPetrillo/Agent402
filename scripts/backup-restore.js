@@ -30,6 +30,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from "node:fs";
 import { join, dirname, basename, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { linesOf } from "../src/ndjson-lines.js";
 import { decryptBackupBuffer, parseEncKey } from "../src/backup.js";
 
 const args = process.argv.slice(2);
@@ -51,7 +52,7 @@ if (opt("--state-dir") || (file && existsSync(file) && isStateObject(file))) {
       const { name, buf } = sr.readStateObject(file);
       const table = sr.tableOfObject(name);
       if (table === "_schema") { const r = await sr.restoreStateSchema(JSON.parse(buf.toString("utf8"))); console.log(`schema: ${r.tables} table(s) in place`); }
-      else { const r = await sr.restoreStateTable(table, buf.toString("utf8"), { replace: args.includes("--replace") }); console.log(`restored ${r.restored} row(s) into ${sdb.stateDbSchema()}.${table}${r.skipped ? ` (${r.skipped} already present)` : ""}`); }
+      else { const r = await sr.restoreStateTable(table, buf, { replace: args.includes("--replace") }); console.log(`restored ${r.restored} row(s) into ${sdb.stateDbSchema()}.${table}${r.skipped ? ` (${r.skipped} already present)` : ""}`); }
     }
   } catch (e) { console.error(String(e?.message || e)); process.exitCode = 1; }
   await sdb.closeStateDb();
@@ -75,16 +76,16 @@ const unbundle = opt("--unbundle");
 // one {"path","body"} record per line. Deciding by name alone restored a
 // 176-line ledger as "0 records" (restore drill, 2026-10-06).
 const isBundle = (b) => {
-  const lines = b.toString("utf8").split("\n").filter((l) => l.trim());
-  if (!lines.length) return true; // an empty directory bundles to nothing
-  try { return lines.every((l) => { const r = JSON.parse(l); return r && typeof r === "object" && "path" in r && "body" in r; }); }
+  // An empty directory bundles to nothing.
+  try { for (const l of linesOf(b)) { if (!l.trim()) continue; const r = JSON.parse(l); if (!(r && typeof r === "object" && "path" in r && "body" in r)) return false; } }
   catch { return false; }
+  return true;
 };
 if (name.endsWith(".ndjson") && !opt("--out") && (unbundle || isBundle(buf))) {
   const target = unbundle || name.slice(0, -7);
   mkdirSync(target, { recursive: true });
   let n = 0;
-  for (const line of buf.toString("utf8").split("\n")) {
+  for (const line of linesOf(buf)) {
     if (!line.trim()) continue;
     const rec = JSON.parse(line);
     const rel = String(rec.path || "").replace(/^[^/]+\//, "");

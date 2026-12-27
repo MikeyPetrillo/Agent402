@@ -70,7 +70,8 @@ const EXTENSION_SCHEMA = /^(?:aws_(?:s3|lambda|commons|ml)|azure_(?:storage|ai|m
 const EXTENSION_FUNCTION = /^(?:drop_chunks|(?:de)?compress_chunk|move_chunk|create_hypertable|(?:add|remove)_(?:retention|compression|columnstore|continuous_aggregate|reorder|tiering)_policy|(?:un|create_)distribut[a-z_]*table|create_reference_table|alter_distributed_table|citus_(?:add|remove|drain|disable|move|copy|rebalance|drop|cleanup|set)_[a-z_]+|undo_partition(?:_proc)?|run_maintenance(?:_proc)?|dropgeometry(?:table|column))$/;
 const HTTP_FUNCTION = /^http(?:_(?:get|post|put|patch|delete|head))?$/;
 // Relations that hold credentials, named where they do not start with pg_.
-const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$/;
+// And the scheduler's run log (other jobs' commands and their output), whose name is its own.
+const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options|job_run_details)$/;
 // PostgreSQL's own pg_ relations a query may read: the catalog of objects, and the
 // counters kept per table, index and function or for the whole server. Every other pg_ name (credentials,
 // settings, files, other sessions' queries, locks, progress and prepared transactions,
@@ -205,6 +206,24 @@ function settingRisk(name, value) {
   return SERVER_SETTING.test(name) ? "server-access" : null;
 }
 
+// Schemas a search_path must not put a plain table name in: the scheduler's tables and
+// the server's own. (pg_catalog is on every path already, and a dump names it.)
+const PATH_SCHEMA = /^(?:cron|information_schema|pg_toast)$/;
+/** The schemas a search_path value names, or undefined when a part is not a plain literal. */
+function pathSchemas(values) {
+  if (values.some((v) => v === undefined)) return undefined;
+  return values.flatMap((v) => v.split(",")).map((v) => v.trim().replace(/^"(.*)"$/, "$1").trim());
+}
+/** The risks in a search_path set to these values: each submission is judged alone, so
+ *  a path this one points at such a schema, or at a value it cannot read, turns a later
+ *  submission's plain table name into a table this check would have refused by name. */
+function pathRisks(values) {
+  const schemas = pathSchemas(values);
+  if (!schemas) return ["search-path-change"];
+  // With the scheduler's schema on the path a plain name reads its jobs and their output.
+  return schemas.some((v) => PATH_SCHEMA.test(v)) ? ["search-path-change", ...(schemas.includes("cron") ? ["server-access"] : [])] : [];
+}
+
 // An option is on when it is named and not switched off: EXPLAIN runs its
 // statement under ANALYZE, and VACUUM rewrites its tables under FULL.
 const optionOn = (options = [], name) => options.some(({ DefElem: o }) => {
@@ -300,6 +319,7 @@ function judgeTree(root) {
           : settingRisk(name, reset || n.kind === "VAR_SET_DEFAULT" ? "on" : plain(n.args?.[0]));
         if (risk) ids.add(risk);
         if (n === top && (name === "search_path" || n.kind === "VAR_RESET_ALL")) repaths = true;
+        if (name === "search_path" && n.kind === "VAR_SET_VALUE") for (const id of pathRisks((n.args ?? []).map(plain))) ids.add(id);
         break;
       }
       case "FuncCall": {
@@ -317,7 +337,7 @@ function judgeTree(root) {
         if (name === "set_config") {
           const arg = (key, at) => plain(n.args?.find((a) => a.NamedArgExpr?.name === key) ?? (n.args?.[at]?.NamedArgExpr ? undefined : n.args?.[at]));
           const setting = arg("setting_name", 0), risk = settingRisk(setting, arg("new_value", 1));
-          if (setting === "search_path") repaths = true;
+          if (setting === "search_path") { repaths = true; for (const id of pathRisks([arg("new_value", 1)])) ids.add(id); }
           if (risk) ids.add(risk);
         }
         break;
@@ -417,7 +437,7 @@ function parseAll(text) {
  */
 export function analyzeSql(sql, opts = {}) {
   const text = String(sql);
-  const { scrubbed, unterminated, dialect: spanDialect, functionBodies } = scrubSql(text);
+  const { scrubbed, unterminated, dialect: spanDialect, hashOp, hashSplit, functionBodies } = scrubSql(text);
   const allow = new Set((opts.allow || []).map((a) => String(a)));
   const read = text.trim() === "" ? [] : parseAll(text);
   const statements = read ?? splitStatements(text, scrubbed).map(({ raw, scrub }) => ({
@@ -429,7 +449,10 @@ export function analyzeSql(sql, opts = {}) {
   // dialect's reading.
   const judgedBodies = new Set(statements.flatMap((s) => s.sqlBodies || []));
   for (const s of statements) delete s.sqlBodies;
-  const dialect = spanDialect || functionBodies.some((b) => !judgedBodies.has(b));
+  // A # operator is a comment to end of line to another engine, which then runs
+  // the text without it: a write with its condition cut off, or the later lines
+  // of a string or comment as code. A read that keeps to its lines stays PostgreSQL's.
+  const dialect = spanDialect || functionBodies.some((b) => !judgedBodies.has(b)) || hashSplit || (hashOp && statements.some((s) => s.mutating));
 
   // A search_path changed beside a write can point its table's name at another table.
   if (statements.some((s) => s.repaths)) {

@@ -1,12 +1,12 @@
 # LLM Gateway Models
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Typed judgment, image and speech generation, the OpenClaw provider plugin and the model lifecycle of the [[LLM Gateway (OpenAI /v1)|LLM-Gateway]]. Request options are on [[LLM Gateway Options|LLM-Gateway-Options]].
 
 ## Typed judgment
 
-Questions your code can branch on instead of prose to parse. Model-backed, wallet-only (no proof-of-work).
+Questions your code can branch on instead of prose to parse. Model-backed, paid-only (no proof-of-work).
 
 | Route | Price | What it does |
 |---|---|---|
@@ -42,7 +42,17 @@ Current mappings include `anthropic/claude-sonnet-4` and `anthropic/claude-sonne
 
 `openai/gpt-5` and `openai/o3` are served by `openai/gpt-6.1-sol`, `openai/gpt-5-mini` by `openai/gpt-6.1-terra` and `openai/gpt-5-nano` by `openai/gpt-6-luna`, the successors OpenAI names, and `openai/gpt-5-pro` and `openai/o3-pro` by `openai/gpt-6.1-sol-pro`, the pro mode of OpenAI's named successor.
 
-From 2026-12-15 a call naming `google/gemini-4-argon` is served by `google/gemini-4-neon`. From 2027-01-14 a call naming `openai/gpt-4o` is served by `openai/gpt-6.1-terra`, one naming `openai/gpt-4.1` by `openai/gpt-6.1-sol`, and one naming `openai/gpt-4o-mini` or `openai/gpt-4.1-mini` by `openai/gpt-6-luna`. From 2027-01-22 a call naming `anthropic/claude-opus-4.5` is served by `anthropic/claude-opus-5.5`. From 2027-01-28 a call naming `google/gemini-3.6-flash` is served by `google/gemini-3.8-flash`.
+From 2026-12-15 a call naming `google/gemini-4-argon` is served by `google/gemini-4-neon`. From 2026-12-28 a call naming `google/gemini-3.1-flash-lite-preview` is served by `google/gemini-3.1-flash-lite`. From 2026-12-31 a call naming `mistralai/codestral-2508` is served by `mistralai/mistral-small-2603`. From 2027-01-08 a call naming `anthropic/claude-opus-4.1` is served by `anthropic/claude-opus-5.5`. From 2027-01-14 a call naming `openai/gpt-4o` is served by `openai/gpt-6.1-terra`, one naming `openai/gpt-4.1` by `openai/gpt-6.1-sol`, and one naming `openai/gpt-4o-mini` or `openai/gpt-4.1-mini` by `openai/gpt-6-luna`. From 2027-01-19 a call naming `qwen/qwen3.8-2.4t-a95b` is served by `qwen/qwen4-max`. From 2027-01-22 a call naming `anthropic/claude-opus-4.5` is served by `anthropic/claude-opus-5.5`. From 2027-01-28 a call naming `google/gemini-3.6-flash` is served by `google/gemini-3.8-flash`.
+
+## Where a named model is served
+
+A tier serves a model only while the model fits that tier's price. A call that names a model on a tier that does not serve it is quoted at the price of the tier that serves the model, or answered with a `400` that names the route to call instead.
+
+- `google/gemini-3.5-flash-lite` is served on the base, auto, grounded and metered tiers. The nano tier no longer serves it: named on `POST /v1/nano/chat/completions`, it is quoted and served at the base tier's price, and `google/gemini-3.1-flash-lite` stays on nano.
+- `qwen/qwen3.8-max-prime` is served on the metered tier only (`POST /v1/metered/chat/completions`, quoted per request). The base tier refuses it by name; the rest of the `qwen/` family is served on base as before.
+- `qwen/qwen-2.5-coder-32b-instruct` is served on the base and metered tiers. The auto and grounded tiers no longer take it by name.
+
+`anthropic/claude-opus-5.6` and `anthropic/claude-sonnet-5.6` are served by their own ids on the premium and pro tiers and on metered, at the tier price of the 5.5 models. Both always reason, like the 5.5 models, and take the efforts `low` to `max`. The bare names `anthropic/claude-opus` and `anthropic/claude-sonnet` serve the 5.5 models.
 
 ## Upstream service tiers
 

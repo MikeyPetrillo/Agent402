@@ -1103,6 +1103,19 @@ async function waitForHealthy(baseUrl, path = "/supported") {
   return false;
 }
 
+const payerSecret = (process.env.TEST_PAYER_STELLAR_SECRET || "").trim();
+// Without the payer the live testnet section cannot run. Outside CI the suite
+// ends here, before any testnet request, saying what ran and what did not;
+// under CI a missing payer is a failure (the workflow step decides whether to
+// run this file at all).
+if (!payerSecret && !process.env.CI) {
+  console.log(
+    "\nSKIP - the live Stellar testnet section did not run: TEST_PAYER_STELLAR_SECRET is not set. " +
+    "It needs a persistent testnet account that holds USDC (Circle's faucet is CAPTCHA-gated and cannot be scripted); " +
+    `see README.md "Running the tests" for the one-time setup. The ${passed} offline checks above ran and passed.`,
+  );
+  process.exit(0);
+}
 // 1) Facilitator signer - fresh every run, XLM only, fully automatable.
 const facilitatorKp = Keypair.random();
 await friendbotFund(facilitatorKp.publicKey());
@@ -1130,7 +1143,6 @@ console.log(`other seller (not on allowlist) funded + trustline: ${otherSellerKp
 // 3) Payer - PERSISTENT, human-funded once via Circle's faucet (see header
 // comment). We only automate the trustline (idempotent, no CAPTCHA) and
 // check the balance is real.
-const payerSecret = (process.env.TEST_PAYER_STELLAR_SECRET || "").trim();
 if (!payerSecret) {
   fail(
     "TEST_PAYER_STELLAR_SECRET is not set. This test needs a persistent testnet " +

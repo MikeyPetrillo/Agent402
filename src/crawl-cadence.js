@@ -111,3 +111,14 @@ export const PAYWALL_SCORING_PER_CYCLE = (() => {
   return process.env.X402_PAYWALL_SCORING_PER_CYCLE != null && String(process.env.X402_PAYWALL_SCORING_PER_CYCLE).trim() !== "" && Number.isFinite(n) && n >= 0 ? Math.floor(n) : 25;
 })();
 export const PAYWALL_SCORING_MIN_GAP_MS = 24 * 60 * 60 * 1000;
+
+// WHEN A LISTING IS STALE. The longest the crawl itself ever waits between two
+// reads of one origin is a day (the ceiling of the revisit back-off,
+// src/seller-load.js), 48 cycles. A listing whose last read of any kind is
+// more than three such waits behind the index's newest read (144 cycles, 72
+// hours) was not re-read for a reason other than its own schedule, so it is
+// served as stale: health 0, not routable, `stale: true` (src/x402-index.js
+// listingStale). It is counted against the newest read the index holds, never
+// the wall clock, so an index whose crawl has stopped marks nothing stale.
+export const LISTING_STALE_CYCLES = 3 * 48;
+export const LISTING_STALE_AFTER_MS = LISTING_STALE_CYCLES * CRAWL_INTERVAL_MS;

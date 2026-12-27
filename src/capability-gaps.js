@@ -18,6 +18,7 @@
 import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
 import { segmentWords, routeExcludedCategory } from "./route-category.js";
 import { asksAspectAlone, namesAspect } from "./find-scope.js";
+import { HAND_OFF_LICENSED, LICENSED_MARKET_DATA_FAMILY, RESTRICTED_VENUE_KIND, licensedMarketDataKind, mayNameMarketData, marketDataSellerCleared, marketDataRouteCleared, marketDataClearedCount } from "./licensed-market-data.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -488,10 +489,12 @@ const LINK_ONLY = Object.freeze({ asked: (n) => words("link|links").test(n), off
 // /api/find and /api/route still name the outside sellers named for the job,
 // so a buyer can pay one directly, and route-and-execute never buys one with
 // this host's wallet, whatever the task's wording (the task's family, or a
-// candidate's slug or name named for one). Three reasons, each said in the
+// candidate's slug or name named for one). Four reasons, each said in the
 // refusal: delivery to a phone or a mailbox the router cannot check consent
-// for, data whose source does not allow automated access or resale, and
-// personal data about an individual.
+// for, data whose source does not allow automated access or resale,
+// personal data about an individual, and licensed market data (a family
+// marked `licensed`, src/licensed-market-data.js: the one reason a seller can
+// be cleared of, by the operator's clearance list and nothing a listing says).
 const HAND_OFF_MESSAGING = "the router does not send messages, calls or mail for a buyer, since it cannot check that the people reached agreed to be contacted";
 const HAND_OFF_SOURCE = "the router does not buy that data for a buyer, since its source does not allow automated access or resale";
 // A person's work email or profile is personal data about that person. The
@@ -528,6 +531,8 @@ export const CAPABILITY_GAPS = Object.freeze([
     // The shape first: the switch is read only for a query that has it.
     asks: (n) => asksStockPriceHistory(n) && !stockToolServed("stock-history"),
     covers: namedForStockPriceHistory,
+    handOff: HAND_OFF_LICENSED,
+    licensed: true,
   }),
   Object.freeze({
     id: "stock-price",
@@ -536,6 +541,8 @@ export const CAPABILITY_GAPS = Object.freeze([
     // The shape first: the switch is read only for a query that has it.
     asks: (n) => asksStockPrice(n) && !stockQuoteEnabled(),
     covers: namedForStockPrice,
+    handOff: HAND_OFF_LICENSED,
+    licensed: true,
   }),
   Object.freeze({
     id: "youtube-transcript",
@@ -708,27 +715,66 @@ export function gapNamedBy(gap, slug, name) {
  *  nothing for it (the family's `handOff` says why). */
 export function handOffGap(query) {
   const gap = capabilityGap(query);
-  return gap && gap.handOff ? gap : null;
+  if (!gap || !gap.handOff) return null;
+  // A licensed family is refused outright only while no seller and no route
+  // is cleared for it; with one cleared, each candidate is judged by
+  // handOffFamilyOf.
+  return gap.licensed && marketDataClearedCount() > 0 ? null : gap;
 }
 
 /** The hand-off-only family a listing is NAMED for (its slug or its name,
  *  each alone), or null: such a listing is never bought by the router,
  *  whatever task brought it up. `request` is the BUYER's own words, never a
- *  seller's: only they can ask for published figures (`onRequest` above). */
-export function handOffFamilyOf(row, request = "") {
+ *  seller's: only they can ask for published figures (`onRequest` above).
+ *  Licensed market data (src/licensed-market-data.js) is read on the
+ *  seller-declared category as well, and is the one family a seller can be
+ *  cleared of: `seller` (else the row's own url, seller or origin) is looked
+ *  up on the operator's clearance list, and the row's own url and method on
+ *  the operator's list of single routes. */
+export function handOffFamilyOf(row, request = "", { seller = null, otherSlug = "" } = {}) {
   if (!row || typeof row !== "object") return null;
   // A router row carries the seller's own slug as matchSlug (the ranking
   // scores it, src/router-envelope.js): the gate reads it as well as the
   // served slug, so a listing the ranking surfaces by its slug meets the gate.
   if (typeof row.matchSlug === "string" && row.matchSlug && row.matchSlug !== row.slug) {
     const { matchSlug, ...rest } = row;
-    return handOffFamilyOf(rest, request) || handOffFamilyOf({ ...rest, slug: matchSlug }, request);
+    // Each slug is judged with the name alone; the licensed reading is told
+    // the other slug as well, for the words that set a listing aside.
+    return handOffFamilyOf(rest, request, { seller, otherSlug: matchSlug }) || handOffFamilyOf({ ...rest, slug: matchSlug }, request, { seller, otherSlug: typeof row.slug === "string" ? row.slug : "" });
   }
   const slug = typeof row.slug === "string" ? row.slug : "", name = typeof row.name === "string" ? row.name : "";
   // Read once: a page labels hundreds of rows against every family.
   const readings = rowReadings(slug, name);
+  // Licensed market data is read over the slug, the name and the category
+  // the seller declared (src/licensed-market-data.js). Read lazily: nearly
+  // every row is in no licensed family.
+  let kind;
+  const licensedKind = () => {
+    if (kind !== undefined) return kind;
+    const hasCategory = typeof row.category === "string" && row.category !== "";
+    const other = otherSlug ? readingsOf(otherSlug, 120) : [];
+    kind = licensedMarketDataKind(readings, [], other);
+    // The category is read when it may name the data itself, and whenever
+    // the slug or the name does (its words can set the listing aside).
+    if (hasCategory && (kind !== null || mayNameMarketData(row.category))) kind = licensedMarketDataKind(readings, readingsOf(row.category, 80), other);
+    return kind;
+  };
+  let cleared;
+  // The seller's clearance, or this one route's (its own URL and method).
+  // No clearance lifts a listing named for a restricted venue.
+  const sellerCleared = () => (cleared ??= licensedKind() !== RESTRICTED_VENUE_KIND && (marketDataSellerCleared(seller || row.url || row.seller || row.origin) || marketDataRouteCleared(row)));
+  // A licensed family answers only when no other family names the listing
+  // (a name can carry a stock word beside another family's product).
+  let licensed = null;
   for (const gap of CAPABILITY_GAPS) {
     if (!gap.handOff || !readings.some((n) => gap.covers(n))) continue;
+    // A licensed family also has to pass the category's own reading, which
+    // sets aside "stock" as goods on a shelf and a listing whose other
+    // fields say coins or tokens.
+    if (gap.licensed) {
+      if (!licensed && licensedKind() && !sellerCleared()) licensed = gap;
+      continue;
+    }
     if (gap.onRequest && request && gap.onRequest.asked(normQuery(request)) && gap.onRequest.offers(slug.slice(0, 120), name.slice(0, 200))) continue;
     // A lead's or a LinkedIn page's enrichment whose listing states company
     // outputs and no person's data is not a person's enrichment: the category
@@ -737,6 +783,10 @@ export function handOffFamilyOf(row, request = "") {
     if (gap.id === "person-enrichment" && routeExcludedCategory(row) === null) continue;
     return gap;
   }
+  if (licensed) return licensed;
+  // Licensed market data no narrower family names (options, currency-market
+  // rates, a quote by ticker), read on the category the seller declared too.
+  if (licensedKind() && !sellerCleared()) return LICENSED_MARKET_DATA_FAMILY;
   return null;
 }
 
@@ -764,5 +814,6 @@ export function handOffFamilyOfEndpoint({ path = "", descriptions = [] } = {}) {
 
 /** The words a refusal names a gap by (its label), from the id an answer carries. */
 export function capabilityGapLabel(id) {
+  if (id === LICENSED_MARKET_DATA_FAMILY.id) return LICENSED_MARKET_DATA_FAMILY.label;
   return CAPABILITY_GAPS.find((g) => g.id === id)?.label || "that capability";
 }

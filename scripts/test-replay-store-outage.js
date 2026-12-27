@@ -9,7 +9,8 @@
 // (src/replay-topology.js) refuses a fast route only inside its deploy
 // overlap window; past it a fast route is served on the per-process claim,
 // so a store outage does not stop sales, and a long-running route is still
-// refused. Controls: the same kind of
+// refused, as is a route whose run costs something real upstream (a
+// model-backed one: src/upstream-cost-class.js). Controls: the same kind of
 // payment is served and settled once by a server with NO shared store
 // configured (one process: the per-process claim is the guarantee), and,
 // when the caller provides a real REDIS_URL, two servers sharing that Redis
@@ -215,6 +216,32 @@ try {
     ok(gsF?.replayStore?.status === "pending" && gsF.replayStore.alert === "ok" && Object.keys(gsF.replayStore).join(",") === "status,alert", `the missed consumed mark reads replayStore pending inside the 60 s deadline (alert ok inside its grace period) on /api/gateway-status, words only (${JSON.stringify(gsF?.replayStore)})`);
     const gsC = await fetch(`${C}/api/gateway-status`).then((r) => r.json()).catch(() => ({}));
     ok(gsC?.replayStore?.status === "ok", `control: with no shared store configured nothing is missed (${JSON.stringify(gsC?.replayStore)})`);
+    // A route whose run costs something real upstream (model-backed, the
+    // tool's own mark) always needs the shared claim: on the same lone
+    // container past its window it is refused before any verify, with
+    // nothing charged and the claim's own Retry-After, where the fast route
+    // above was served.
+    let costly = null, acceptK = null;
+    for (const e of list.filter((x) => x.modelBacked === true && !isLongRunningSlug(x.slug) && routeOf(x).method === "POST").slice(0, 12)) {
+      const u = await fetch(`${F}${routeOf(e).path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      acceptK = u.status === 402 ? acceptOf(u) : null;
+      if (acceptK) { costly = e; break; }
+    }
+    ok(!!costly, `found a model-backed route that quotes a Base payment (${costly?.slug})`);
+    if (costly) {
+      const k0 = verifies, ks = settles;
+      const rk = await fetch(`${F}${routeOf(costly).path}`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": credential(acceptK) }, body: "{}" });
+      const bk = await rk.json().catch(() => ({}));
+      ok(rk.status === 503 && bk.reason === "replay-store-unavailable" && rk.headers.get("retry-after") === "5", `one container, store out, past the window: a paid call to ${costly.slug} is refused 503 with Retry-After 5 (${rk.status} ${bk.reason || bk.error || ""})`);
+      ok(/nothing was charged/.test(bk.error || "") && verifies === k0 && settles === ks, `and says nothing was charged; nothing was verified or settled (verify +${verifies - k0}, settle +${settles - ks})`);
+      // Control: the same route with no shared store configured goes on to the paywall.
+      const uc = await fetch(`${C}${routeOf(costly).path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      const ac = uc.status === 402 ? acceptOf(uc) : null;
+      const kc = verifies;
+      const rcK = ac ? await fetch(`${C}${routeOf(costly).path}`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": credential(ac) }, body: "{}" }) : null;
+      const bcK = rcK ? await rcK.json().catch(() => ({})) : {};
+      ok(!!rcK && bcK.reason !== "replay-store-unavailable" && (verifies > kc || rcK.status !== 503), `control: with no shared store configured the same call is not refused for the store (${rcK?.status} ${bcK.reason || ""}; verify +${verifies - kc})`);
+    }
     // ...while inside the window (an old container may still serve) it is refused.
     const credG = credential(accept || {});
     const g0 = verifies;
@@ -372,7 +399,7 @@ try {
 
   // --- the card gate.
   const STRIPE_SECRET = createHmac("sha256", process.env.STRIPE_SECRET_KEY).update("mpp-challenge-signing").digest("base64");
-  const stripeMethod = stripeMethods.charge({ client: new Stripe("sk_test_fakekey"), networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"], livemode: false });
+  const stripeMethod = stripeMethods.spt({ client: new Stripe("sk_test_fakekey"), networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"], livemode: false });
   const cardCred = () => Credential.serialize({ challenge: Challenge.fromMethod(stripeMethod, { realm: REALM, expires: new Date(Date.now() + 60_000), request: { amount: "0.50", currency: "usd", decimals: 2, networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"] }, secretKey: STRIPE_SECRET }), payload: { type: "spt", spt: `spt_test_${++credSeq}` } });
   const card = { captures: 0, runs: 0 };
   const cardApp = express();

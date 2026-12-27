@@ -107,12 +107,39 @@ curl -s https://agent402.tools/api/status | jq '.components[] | select(.key=="pa
 
 ## Secrets
 
-The Worker holds two secrets: `STATUS_PROBE_TOKEN`, which writes to
+The Worker holds two secrets (and an optional third, below): `STATUS_PROBE_TOKEN`, which writes to
 `POST /api/status/probe`, and an optional `GITHUB_ISSUES_TOKEN`
 (`Issues: write` on this repository only) for opening and closing its own
 status issues. It cannot start workflows. `/run` and `/verify` accept
 `STATUS_PROBE_TOKEN` only (compared in constant time); the root operator
 token is not read.
+
+A third, optional secret turns on a push channel: `ALERT_WEBHOOK_URL`, an
+https address the owner supplies (a chat or paging service's incoming
+webhook). Unset, nothing is sent. Set, a run that opens or closes the
+availability issue (production not answering) or a money check's issue
+(`MONEY_CHECKS` in `src/push-alert.js`: refunds, reconciliation, settlements,
+spend ceilings, wallets that run dry) sends one JSON POST:
+
+```json
+{ "source": "agent402-status-probe", "at": "<time>", "text": "Agent402: production is not answering.",
+  "content": "<the same line>", "events": [{ "event": "opened", "check": "availability", "kind": "production-down" }],
+  "issues": "https://github.com/<owner>/<repo>/issues" }
+```
+
+The body is fixed words, the check names, the event and the time. It holds
+no reading's detail, no amount, no address, no buyer and no token; the detail
+stays in this Worker's log and on the operator surfaces. One POST a run at
+most, taken from the issue-write budget, so the worst run makes the same
+number of subrequests. A receiver that fails, redirects or hangs (5 s) is
+logged by status only, never by address, and changes nothing else: the issue
+is still the record. An alarm pushes when its issue opens and when it closes,
+not while it stays open. It needs `GITHUB_ISSUES_TOKEN`, since the issue is
+what tells a new alarm from one already known.
+
+```sh
+wrangler secret put ALERT_WEBHOOK_URL   # optional; delete the secret to turn it off
+```
 
 An open issue counts as an alarm only when the account that
 `GITHUB_ISSUES_TOKEN` belongs to opened it, or the Actions bot did

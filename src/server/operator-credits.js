@@ -13,6 +13,7 @@ import { redactSecrets } from "../tools/redact.js";
 import express from "express";
 import { creditsSalesByState } from "../sales-ledger.js";
 import { creditsOpsSummary } from "../credits-ops-counts.js";
+import { creditsKeyWatchStatus } from "../credits-key-watch.js";
 import { flushSignInRecord, noteSignInEvent } from "../sign-in-record.js";
 
 export function registerOperatorCredits(app, ctx) {
@@ -20,7 +21,7 @@ const { _credits, operatorAuthed, operatorNotFound, operatorActorOf = () => null
 // @inline-begin
   app.get("/__operator/credits.json", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
-    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), refusalsAwaitingApproval: await _credits.refusalsAwaitingApproval(), refundRequestsOwed: await _credits.refundRequestsOwed(), refundApprovalsOwed: await _credits.refundApprovalsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview(), salesByState: creditsSalesByState(), counts: await creditsOpsSummary() });
+    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), refusalsAwaitingApproval: await _credits.refusalsAwaitingApproval(), refundRequestsOwed: await _credits.refundRequestsOwed(), handRefundsOwed: await _credits.handRefundsOwed(), refundApprovalsOwed: await _credits.refundApprovalsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview(), salesByState: creditsSalesByState(), counts: await creditsOpsSummary(), keyWatch: creditsKeyWatchStatus() });
   });
   // After reading a dispute's outcome in Stripe (one closed with a status
   // neither won nor lost, listed as disputesToReview): records it, lost takes

@@ -17,9 +17,19 @@ export const REVEAL_KEEP_MS = 60 * 60_000;
 /** The reveal cookie (src/credits-account.js REVEAL_COOKIE) lasts this long
  *  from the last purchase started in the browser. */
 export const REVEAL_COOKIE_MS = 24 * 3600_000;
-/** A balance under this (with what is held) is low: the low-balance notice is
- *  sent once each time a charge takes the balance across it. */
+/** The most a balance (with what is held) can stand at and be called low: the
+ *  low-balance notice is sent once each time a charge takes the balance
+ *  across its line. A small load has a lower line (lowBalanceLineMicro). */
 export const LOW_BALANCE_MICRO = 2 * 1_000_000;
+/** The least the line stands at, so the notice still comes before most calls are refused. */
+export const LOW_BALANCE_FLOOR_MICRO = 500_000;
+/** The line for a balance: a quarter of what was last added to it, between
+ *  the floor and LOW_BALANCE_MICRO, so a $2 pack is not low from its first call. */
+export function lowBalanceLineMicro(lastLoadedMicro) {
+  const n = Number(lastLoadedMicro);
+  if (!(n > 0)) return LOW_BALANCE_MICRO;
+  return Math.min(LOW_BALANCE_MICRO, Math.max(LOW_BALANCE_FLOOR_MICRO, Math.floor(n / 4)));
+}
 
 /** A duration in the largest whole unit that states it exactly: "15 minutes", "12 hours", "1 day". */
 export function durationWords(ms) {
@@ -38,3 +48,11 @@ export const revealCookieWords = () => durationWords(REVEAL_COOKIE_MS);
 /** The low-balance threshold as dollars: "$2.00". */
 export const lowBalanceUsd = () => LOW_BALANCE_MICRO / 1_000_000;
 export const lowBalanceWords = () => `$${lowBalanceUsd().toFixed(2)}`;
+/** The rule the notice runs on, as the end of "drops under ...". */
+export const lowBalanceRuleWords = () => `a quarter of what you last added to it (at least $${(LOW_BALANCE_FLOOR_MICRO / 1e6).toFixed(2)}, at most ${lowBalanceWords()})`;
+/** A balance in dollars, never more than it holds: cut, not rounded, at four places ("$1.998", "$0.50"). */
+export function balanceText(usd) {
+  const n = Math.max(0, Math.floor((Number(usd) || 0) * 1e6 + 0.5));
+  if (n > 0 && n < 100) return "less than $0.0001";
+  return `$${(Math.floor(n / 100) / 1e4).toFixed(4).replace(/0{1,2}$/, "")}`;
+}

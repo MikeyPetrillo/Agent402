@@ -16,6 +16,7 @@
 // prices from the served allowlist over the live catalog (directoryEntries),
 // the daily cap's ceiling (creditsBalanceMaxCents) and who may buy credits
 // (creditsUsePhrase). scripts/test-claude-directory-page.js holds it.
+import { isHostedService, operatorIdentity } from "./operator-identity.js";
 import { ledgerShell, esc } from "./ledger-chrome.js";
 import { directoryEntries, CLAUDE_DIRECTORY_PATH, CLAUDE_DIRECTORY_DOCS_PATH, DIRECTORY_SEARCH_NAME } from "./claude-directory.js";
 import { displayPrice } from "./integration-pages.js";
@@ -106,7 +107,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
 
   <h2 ${H2} id="support">Support</h2>
   <p ${P}>Write to <a href="mailto:${esc(help)}" ${A}>${esc(help)}</a> with any question about the connector, a charge or your balance.</p>
-  <p style="color:var(--faint);font-size:var(--fs-xs);line-height:1.6;margin:var(--sp-6) 0 0;max-width:var(--measure);">Operated by Havok Holdings LLC. ${esc(CLAUDE_NAME_NOTICE)}</p>
+  <p style="color:var(--faint);font-size:var(--fs-xs);line-height:1.6;margin:var(--sp-6) 0 0;max-width:var(--measure);">${isHostedService(baseUrl) ? "Operated by Havok Holdings LLC." : esc(operatorIdentity(baseUrl).sentence)} ${esc(CLAUDE_NAME_NOTICE)}</p>
 </div>
 ${MINIMAL_FOOTER}`;
   return ledgerShell({

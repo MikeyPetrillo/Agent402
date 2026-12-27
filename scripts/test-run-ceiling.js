@@ -130,8 +130,10 @@ try {
 
   // 5. ip-info: the reverse lookup is canceled at the ceiling, and that is a 504, never "no PTR record".
   const ipRun = await drive(MARKED.find((d) => d.slug === "ip-info"), { ip: "8.8.8.8" }, { ceilingMs: CEILING, dnsMs: 0, upstream: "stall" });
-  const rev = ipRun.started.find((e) => e.kind === "reverse");
-  ok(rev && rev.endedAt !== null && rev.endedAt <= CEILING + 150 && ipRun.out.error?.statusCode === 504, `ip-info's reverse lookup is canceled at the ceiling and the run reads 504 (${describe(ipRun)})`);
+  // The PTR read goes through the shared record lookup (src/tools/dns-resolve.js),
+  // which asks for the address's reverse name: every such query is ended.
+  const rev = ipRun.started.filter((e) => e.kind === "reverse" || (e.kind === "resolve" && /\.in-addr\.arpa$/.test(String(e.what))));
+  ok(rev.length >= 1 && rev.every((e) => e.endedAt !== null && e.endedAt <= CEILING + 150) && ipRun.out.error?.statusCode === 504, `ip-info's reverse lookup is canceled at the ceiling and the run reads 504 (${describe(ipRun)})`);
 
   // 5b. dns: the record lookup is canceled at the ceiling, and that is a 504, never "no records".
   const dnsRun = await drive(MARKED.find((d) => d.slug === "dns"), { name: "example.com", type: "A" }, { ceilingMs: CEILING, dnsMs: 0, upstream: "stall" });

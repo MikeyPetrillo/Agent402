@@ -164,12 +164,18 @@ try {
     ok(r.status === 200 && /<h1[^>]*>Refunds\.<\/h1>/.test(body), `/refunds answers a page (${r.status})`);
     const shown = [...body.matchAll(/<p [^>]*data-clause="([^"]*)">([\s\S]*?)<\/p>/g)].map((m) => ({ id: m[1], text: unesc(m[2]) }));
     ok(doc.clauses.length >= 5 && shown.length === doc.clauses.length, `/refunds shows every clause of the refund terms document (${shown.length} of ${doc.clauses.length})`);
-    ok(shown.every((c, i) => c.id === doc.clauses[i].id && c.text === doc.clauses[i].text.replace(/\s+/g, " ").trim()), "each clause is the document's text, in the document's order");
+    // Card clauses come first on the page; inside each of the two groups the document's order holds.
+    const byId = new Map(doc.clauses.map((c, i) => [c.id, { i, text: c.text.replace(/\s+/g, " ").trim() }]));
+    const at = shown.map((c) => byId.get(c.id)?.i ?? -1), drops = at.filter((x, i) => i > 0 && x < at[i - 1]).length;
+    ok(new Set(at).size === shown.length && shown.every((c) => c.text === byId.get(c.id)?.text) && drops <= 1, "each clause is the document's text, once, card clauses first and the document's order kept in each group");
     const terms = unesc((await text("/terms")).body);
     const notInTerms = doc.clauses.filter((c) => !terms.includes(c.text.replace(/\s+/g, " ").trim())).map((c) => c.id);
     ok(notInTerms.length === 0, `every clause on /refunds is a passage /terms prints${notInTerms.length ? `; not found: ${notInTerms.join(", ")}` : ""}`);
     ok(body.includes(unesc(doc.governs)), "the page says the terms govern, in the document's words");
-    const paras = [...body.matchAll(/<section[\s\S]*?<\/section>/g)].map((m) => m[0]).filter((x) => !/data-clause=/.test(x) && !/hp-form/.test(x));
+    const paras = [...body.matchAll(/<section[\s\S]*?<\/section>/g)].map((m) => m[0]).filter((x) => !/data-clause=/.test(x) && !/hp-form/.test(x) && !/data-quote="terms-credits"/.test(x));
+    const quoted = [...(body.match(/<div data-quote="terms-credits">([\s\S]*?)<\/div>/)?.[1] || "").matchAll(/<p [^>]*>([\s\S]*?)<\/p>/g)].map((m) => unesc(m[1]));
+    const plain = (t) => t.replace(/ ([,.;:])/g, "$1");
+    ok(quoted.length > 0 && quoted.every((t) => plain(terms).includes(plain(t))), `the credits section on /refunds quotes /terms word for word (${quoted.length} paragraphs)`);
     ok(paras.length === 0, "no section of /refunds states a rule outside the clauses and the lookup");
     const form = body.match(/<form class="hp-form" action="([^"]+)" method="GET">[\s\S]*?name="([a-z]+)"/);
     ok(form && form[1] === "/api/refunds" && form[2] === "tx", "the lookup form sends tx to /api/refunds");

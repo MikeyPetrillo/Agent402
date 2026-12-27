@@ -7,21 +7,33 @@ Works with LangChain for Python (`langchain-core`). Agent402 is not affiliated w
 
 Formerly `agent402-langchain`: the same API under a new name. Change the dependency and the import specifier; nothing else changes.
 
-> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; this package pays wallet-only tools through the `x402_fetch` callable you pass (below).
+> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; this package pays with a prepaid credits key bought by card, or from a wallet through the `x402_fetch` callable you pass (both below).
 
 Pure-CPU tools (hashing, encoding, QR, markdown, JSON, readability…) are **free**
 via built-in proof-of-work - no wallet, no API keys. Live-data tools (market
-data, web search, EDGAR, on-chain) are wallet-only and settle in USDC.
+data, web search, EDGAR, on-chain) are paid: from a prepaid credits key bought by
+card, or in USDC from a wallet.
+
+## Quickstart
 
 ```bash
-pip install "agent402-structured-tools[langchain]"
+pip install "agent402-structured-tools[langchain]" langchain langchain-openai
 ```
 
 ```python
-from agent402_structured_tools import Agent402Toolkit
+import os
 
-toolkit = Agent402Toolkit(base_url="https://agent402.tools")
-tools = toolkit.get_tools()   # four meta-tools your agent can call
+from agent402_structured_tools import Agent402Toolkit
+from langchain.agents import create_agent
+
+# A credits key, bought by card, pays the paid tools (search, browser, documents).
+# With no key set, the free tools still run, on proof-of-work.
+# return_errors: too little balance or a refused input is the tool's result, so the model reads why.
+toolkit = Agent402Toolkit(credits_key=os.environ.get("AGENT402_CREDITS_KEY"), return_errors=True)
+agent = create_agent("openai:gpt-6-luna", tools=toolkit.get_tools())   # or any chat model
+
+result = agent.invoke({"messages": [{"role": "user", "content": "Search the web for the x402 payment protocol and summarize what it does"}]})
+print(result["messages"][-1].text)
 ```
 
 It exposes **four meta-tools** rather than 500+ individual ones (frameworks and
@@ -31,10 +43,89 @@ LLMs both choke on thousands of tools):
 | --- | --- |
 | `agent402_find` | Resolve a task description to the best tool (slug, price, schema, example) |
 | `agent402_route` | Cross-seller x402 router across the sellers Agent402 indexes |
-| `agent402_call` | Call a tool by slug - auto-pays via proof-of-work (free) or your x402 fetch (paid) |
+| `agent402_call` | Call a tool by slug - auto-pays via proof-of-work (free), or from your credits key or wallet (paid) |
 | `agent402_about` | The service manifest (identity, payment options, trust signals) |
 
-## Paid (wallet-only) tools
+## Paid tools by card: a credits key
+
+No wallet is needed to pay. A prepaid credits key (`a402_...`), bought by card at
+https://agent402.tools/credits (that page says whether new keys are on sale), pays
+most paid tools, the ones on Agent402's own services:
+
+```python
+toolkit = Agent402Toolkit(credits_key=os.environ["AGENT402_CREDITS_KEY"])
+```
+
+With `credits_key` left out, the `AGENT402_CREDITS_KEY` environment variable is
+read when no wallet option (`x402_fetch`, `x402_client`, `mpp_client`) is
+passed; `credits_key=None` reads neither. Spaces, quotes and a leading `Bearer `
+around a pasted key are dropped; any other malformed key raises a `ValueError` at
+construction. The key is sent as `Authorization: Bearer` to `base_url` only, on
+a request that never follows a redirect. The spending caps count a credits call
+like a wallet call. A failed call holds nothing against them when its answer states
+`"charged": false`, or says so in plain words. A balance too low for a call is refused with the balance, where to
+top up and the balance page (https://agent402.tools/credits/account). Routes that buy from an outside seller need a wallet.
+
+Is the key valid, and what is left on it? This is free:
+
+```python
+from agent402_structured_tools import credits_balance
+print(credits_balance()["message"])   # reads AGENT402_CREDITS_KEY, or pass credits_key
+```
+
+A slow tool (research, for example) runs as a job: it is asked for once, paid once,
+and polled until its answer is ready, for up to `async_timeout_seconds` (15 minutes unless
+you set it). A job that outlives that is `ASYNC_JOB_PENDING`; the same call made
+again with the same toolkit collects the answer without paying a second time.
+
+## Settings read from the environment
+
+<!-- settings table: the same in every Agent402 package README -->
+Every Agent402 package reads the same names. An option passed in code wins.
+
+| Setting | What it sets | Other accepted names |
+|---|---|---|
+| `AGENT402_CREDITS_KEY` | The prepaid credits key (`a402_...`), bought by card. Quotes, spaces or a leading `Bearer ` around it are dropped | |
+| `AGENT402_URL` | The service address (default `https://agent402.tools`) | `AGENT402_BASE_URL`, `AGENT402_UPSTREAM` |
+| `AGENT402_MAX_PER_CALL` | The most one call may cost, in USD (default 5; `0` or `off` turns it off) | `AGENT402_MAX_PER_CALL_USD` |
+| `AGENT402_MAX_USD_PER_DAY` | The most paid calls may cost in a day, in USD (no cap unless set; the model provider's `start` command uses 10) | `AGENT402_DAILY_LIMIT_USD` |
+| `AGENT402_BUDGET` | The most the MCP server may spend in one session, in USD (no cap unless set). Only the MCP server reads it; in code, `maxTotalUsd` on the client is the same cap | |
+| `AGENT_KEY` | The EVM wallet key, in the packages that read one from a setting: the MCP server, the actions plugin and the model provider | `AGENT402_WALLET_KEY`, `EVM_PRIVATE_KEY` |
+
+When a cap is set under both of its names, the lower one applies. The address can be set under any of its three names. When two of them differ, the one listed first is used and a warning names it.
+
+A key from a setting is used only at the default address or one set with
+`AGENT402_URL` (or its other names). For any other address passed in code or
+with a flag, pass the key there too, or no key is used and a warning says so.
+<!-- /settings table -->
+
+## When a call fails
+
+A failed call raises an `Agent402Error`. Branch on `e.code`, not on the message; `e.status`, `e.reason`,
+`e.body`, `e.slug`, `e.retry_after_seconds` and `e.paid` (`False`: nothing was paid; `"unknown"`: a payment was
+sent and its outcome is not known) say the rest. The codes are the ones `agent402-client` uses:
+
+| `code` | Class | What happened |
+|---|---|---|
+| `INSUFFICIENT_FUNDS` | `InsufficientFundsError` | The paying wallet holds too little for this call. `needs` names the network, the asset and the amount. |
+| `PAYMENT_REFUSED` | `PaymentRefusedError` | Another HTTP 402. `reason` says why: from a credits key, `unknown` (the key is not recognized), `insufficient` (its balance is too low), a limit set on it, or a tool that takes a wallet only. |
+| `WALLET_REQUIRED` | `WalletRequiredError` | The tool is paid and no credits key or wallet was passed. |
+| `BAD_INPUT` | `BadInputError` | The server refused the input. |
+| `UNKNOWN_TOOL` | `UnknownToolError` | The catalog has no tool with that slug. |
+| `SPENDING_LIMIT` | `SpendingLimitError` | One of your caps refused the call. `limit` names it. |
+| `ASYNC_JOB_PENDING` | `AsyncJobPendingError` | A slow tool is still running. `job_url` is its link. |
+| `SERVER_ERROR` | `ServerError` | The server failed (HTTP 500 and above). |
+
+The other codes are `RATE_LIMITED` (HTTP 429), `REQUEST_FAILED` (another error status), `PAYMENT_REDIRECT`, `RESPONSE_TOO_LARGE`,
+`NETWORK_ERROR` (no answer arrived; the message names the host tried) and `CALL_FAILED`.
+Every class is still the built-in error it was before (`RuntimeError`, `ValueError` for an unknown tool,
+`requests.ConnectionError` for no answer).
+
+With `return_errors=True` (on `Agent402Toolkit` or `agent402_tool_specs`) a failed call is the tool's result
+instead, `{"ok": False, "error": {"code", "message", "status", "reason", "paid", "nextStep", ...}}`, so the
+model reads what went wrong and what to do. `tool_error_result(e)` builds the same from an error you caught.
+
+## Paid tools from a wallet
 
 Pass `x402_fetch` - a callable with the `requests`-style signature
 `(method, url, **kwargs) -> requests.Response` that signs the USDC payment:
@@ -48,7 +139,7 @@ The callable is passed `allow_redirects=False`: a paid call never follows a
 redirect, and one is refused with the origin it pointed to, so point `base_url`
 at the address that serves the routes directly.
 
-Without it, calling a wallet-only tool raises a clear error naming what's needed;
+Without it, calling a paid tool raises a clear error naming what's needed;
 the free proof-of-work tier keeps working regardless.
 
 **Spending caps.** `max_per_call_usd` (default 5, the same default as the JS
@@ -109,6 +200,20 @@ toolkit = Agent402Toolkit(x402_fetch=my_signed_fetch, x402_client=my_x402_client
 
 A proof-of-work challenge above 28 bits (`MAX_POW_DIFFICULTY`) is refused
 before any work.
+
+## Signed receipts
+
+Pass `with_receipt=True` (`Agent402Toolkit(with_receipt=True)` or
+`agent402_tool_specs(with_receipt=True)`) and `agent402_call` returns
+`{"result", "receipt", "paymentResponse", "paymentReceipt", "request", "cached", "bodySha256"}`
+in place of the answer alone: `receipt` is the `Agent402-Receipt` header of
+the delivered answer (a compact JWS; `None` when the server signed none, as on
+an unpaid call), `paymentResponse` the decoded x402 settlement (`None` on
+another rail), `request` the method, path and body the receipt's digest
+covers, and `bodySha256` the sha256 of the answer's bytes as delivered, which
+a valid receipt's `responseSha256` equals. These are the fields of
+`agent402-client`'s `callWithReceipt`, as plain JSON values. It is off by
+default, so the model sees the answer as before.
 
 ## Without LangChain
 

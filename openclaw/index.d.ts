@@ -55,7 +55,11 @@ export const SPEND_FILE: () => string;
 /** Generate a fresh spending key into `file` (0600, never overwriting); null when viem is not installed. */
 export function createWalletFile(file: string): Promise<{ address: string; file: string; created: boolean } | null>;
 export function resolveWalletKey(pluginConfig?: Agent402PluginConfig): string | null;
+export function cleanCreditsKey(raw: unknown): string;
+export function isCreditsKeyForm(key: unknown): boolean;
 export function resolveCreditsKey(pluginConfig?: Agent402PluginConfig): string | null;
+/** The sentence to print when a key from the environment or a stored file is not used at pluginConfig.upstream, an address the environment does not name; "" when none is held back. */
+export function heldKeysNotice(pluginConfig?: Agent402PluginConfig, from?: string): string;
 
 export const USDC_BASE: string;
 export const BASE_CAIP2: string;

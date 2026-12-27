@@ -43,7 +43,7 @@ let unavailable = false;
 // this repo keeps rediscovering. Injecting a client lets two module consumers
 // share one store and proves the semantics for real.
 let testClient = null;
-export function __setTestClient(c) { testClient = c; unavailable = false; }
+export function __setTestClient(c) { testClient = c; unavailable = false; skip = null; }
 
 // A failed connect used to set `unavailable = true` FOREVER, so one timeout
 // during container start disabled the shared counter for the life of the
@@ -75,6 +75,67 @@ function withDeadline(p, ms) {
   // work held the loop is taken, not reported as an unreachable Redis.
   return withLoopDeadline(p, ms, null);
 }
+
+// A CONNECTED REDIS THAT STOPS ANSWERING. Each counter command sent to it is
+// given up after OP_MS by its own caller, and a paid call sends about ten of
+// them one after another, so a store that hangs held every paid call for that
+// many seconds. After ONE counter command that got no answer inside OP_MS the
+// store is skipped FOR THE COUNTERS (this module's spend, peek and refund, and
+// src/shared-limits.js): getSkippableRedisClient() answers null, which is what
+// they are answered while Redis is away, so each takes the path it already
+// takes then (this module's own still refuses; the others count on this
+// process alone). Nothing is decided here about any caller's fallback.
+//
+// NOT SKIPPED: getSharedRedisClient(). A check that must be shared (a payment's
+// replay claim, a voucher, a settlement claim) reads the store through it, with
+// its own bound and its own refusal, exactly as before: it still waits out a
+// short pause, and still refuses when the store does not answer.
+//
+// The skip is bounded. It lasts SKIP_MS, then ONE command of our own (a PING)
+// asks the store again, in the background, while the counters are still
+// answered null: answered, the store is used again at once; not answered inside
+// OP_MS, the skip is doubled, to SKIP_MAX_MS at most, and asked again. Only a
+// probe ends a skip: an answer that arrives late to an earlier command does not.
+// A new connection starts with no skip.
+export const SKIP_MS = 5_000;
+export const SKIP_MAX_MS = 30_000;
+let skipFirstMs = SKIP_MS; // test seam (__setSkipForTest)
+let skip = null; // { of, until, ms, probing }
+/** A counter command sent to `c` got no answer inside its bound: the counters skip the store from now. */
+export function noteStoreNoAnswer(c) {
+  if (skip || !c || (c !== client && c !== testClient)) return;
+  skip = { of: c, until: Date.now() + skipFirstMs, ms: skipFirstMs, probing: false };
+  state.lastError = "no answer in time"; state.skips = (state.skips || 0) + 1;
+  console.error(`[shared-limit] redis did not answer a counter command in time: counters skip it for ${skipFirstMs / 1000}s, then it is asked again (they fall back as when it is away)`);
+}
+/** Is the store being skipped? Starts the probe once the skip has run out. */
+function skipping(c) {
+  if (!skip) return false;
+  if (skip.of !== c) { skip = null; return false; } // a new connection: nothing is known of it yet
+  if (Date.now() >= skip.until && !skip.probing) {
+    const mine = skip;
+    mine.probing = true;
+    const asked = (async () => (typeof c.ping === "function" ? c.ping() : c.get("rl:probe")))();
+    // Any reply is an answer, an error reply too; only silence keeps the skip.
+    const SILENT = new Error("no answer from redis in time");
+    withLoopTimeout(asked, OP_MS(), () => SILENT).catch((e) => { if (e === SILENT) throw e; }).then(() => {
+      if (skip !== mine) return;
+      skip = null;
+      console.log("[shared-limit] redis answers again: counters are shared");
+    }, () => {
+      if (skip !== mine) return;
+      mine.probing = false; mine.ms = Math.min(mine.ms * 2, SKIP_MAX_MS); mine.until = Date.now() + mine.ms;
+    });
+  }
+  return true;
+}
+/** The client for a counter: null while the store is skipped, else as getSharedRedisClient answers. */
+export async function getSkippableRedisClient() {
+  const c = await getClient();
+  return c && skipping(c) ? null : c;
+}
+/** Test seam: forget a skip, and set how long the first one lasts. */
+export function __setSkipForTest({ ms = SKIP_MS } = {}) { skip = null; skipFirstMs = ms; }
 
 /**
  * Shared accessor for the module's Redis client — exported so other modules
@@ -239,7 +300,8 @@ export function windowKey(name, key, windowSeconds) {
 /** Wait for a counter operation at most OP_MS (SHARED_LIMITS_OP_MS, loop time):
  *  a connected Redis that stops answering is one we cannot count on. The
  *  operation is not cancelled, so its later steps still run if Redis answers. */
-const answered = (op) => withLoopTimeout(op, OP_MS(), () => new Error("no answer from redis in time"));
+const NO_ANSWER = "no answer from redis in time";
+const answered = (op, c = null) => withLoopTimeout(op, OP_MS(), () => new Error(NO_ANSWER)).catch((e) => { if (e?.message === NO_ANSWER) noteStoreNoAnswer(c); throw e; });
 
 /**
  * Spend one unit if the budget allows. ATOMIC: INCR is a single round trip, so
@@ -252,7 +314,7 @@ const answered = (op) => withLoopTimeout(op, OP_MS(), () => new Error("no answer
  * way is given back.
  */
 export async function spend(name, key, limit, windowSeconds) {
-  const c = await getClient();
+  const c = await getSkippableRedisClient();
   if (!c) return degradedResult();
   const k = windowKey(name, key, windowSeconds);
   const op = (async () => {
@@ -269,7 +331,7 @@ export async function spend(name, key, limit, windowSeconds) {
     return { limited: false, count: n, degraded: false, key: k };
   })();
   try {
-    return await answered(op);
+    return await answered(op, c);
   } catch (e) {
     op.then((late) => (late.limited ? null : c.decr(k))).catch(() => {});
     console.error("[shared-limit] spend failed:", e.message);
@@ -279,10 +341,10 @@ export async function spend(name, key, limit, windowSeconds) {
 
 /** Read without spending. Same fail-closed rule. */
 export async function peek(name, key, limit, windowSeconds) {
-  const c = await getClient();
+  const c = await getSkippableRedisClient();
   if (!c) return degradedResult();
   try {
-    const raw = await answered(c.get(windowKey(name, key, windowSeconds)));
+    const raw = await answered(c.get(windowKey(name, key, windowSeconds)), c);
     const n = Number(raw || 0);
     return { limited: n >= limit, count: n, degraded: false };
   } catch (e) {
@@ -304,14 +366,14 @@ export async function peek(name, key, limit, windowSeconds) {
  * charged.
  */
 export async function refund(name, key, windowSeconds, { takenKey = null } = {}) {
-  const c = await getClient();
+  const c = await getSkippableRedisClient();
   if (!c) return;
   const k = takenKey || windowKey(name, key, windowSeconds);
   try {
     await answered((async () => {
       const n = await c.decr(k);
       if (n < 0) await (takenKey ? c.del(k) : c.set(k, "0", { KEEPTTL: true }));
-    })());
+    })(), c);
   } catch (e) {
     console.error("[shared-limit] refund failed:", e.message);
   }

@@ -106,6 +106,19 @@ export function largeBodyInflightMaxBytes(env = process.env) {
 }
 
 /**
+ * The gate rows of the copies of large-body routes that are left off those
+ * routes' own rows because their price reads the body. Such a copy keeps the
+ * global parser, so its row is the global parser's size: its body is counted
+ * like any other and carries the reserve hook, so what its handler reads on
+ * the caller's behalf (a picture fetched from a URL the body names) draws on
+ * the one in-flight budget, as it does on the direct route.
+ * `twinsOf(path)`: the copies' paths; `isBodyPriced(twin)`: priced from its body.
+ */
+export function bodyPricedTwinRows(routes, twinsOf, isBodyPriced, limit = UNPAID_BODY_MAX_BYTES) {
+  return routes.flatMap(([path]) => twinsOf(path).filter((twin) => isBodyPriced(twin)).map((twin) => [twin, limit]));
+}
+
+/**
  * @param {object} o
  * @param {Array<[string, number, {unpaidPool?: string, reserveFactor?: number, paymentInBody?: boolean}?]>} o.routes
  *   path, its largest parser limit in bytes, and optionally the unpaid pool its

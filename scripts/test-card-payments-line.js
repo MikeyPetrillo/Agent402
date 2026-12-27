@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { stripeInvoices } from "./lib/stripe-invoices.js";
 import { chargesAsTold } from "./lib/stripe-charges.js";
 import { createCardReversalHooks } from "../src/card-reversal-hooks.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-cardline-"));
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
@@ -324,6 +325,302 @@ try {
     ok(open(b, 1) && open(c, 1), `a refund that failed after its event was kept is still owed when the event is read again (${said(b)} ${said(c)})`);
     ok(d.kept === 1 && d.owed && !d.owedAfter && d.left === 0 && d.asked === "refunded", `one that was made again by hand is recorded by the same reading (${said(d)})`);
     ok(open(e, 1), `one of which only a part went back is not done (${said(e)})`);
+  }
+
+  // ---- a refund made by hand, with no request of the holder ----
+  // While its charge cannot be read the credit it says went back is not spent; one that fails later is owed; a monitor's
+  // sale whose invoices could not be read as its refund failed is read again.
+  {
+    process.env.STRIPE_WEBHOOK_SECRET ||= "whsec_offline";
+    const { createCredits } = await import("../src/credits.js");
+    const loud = console.error, hush = () => {}; console.error = hush;
+    const check = (c, m) => { console.error = loud; ok(c, m); console.error = hush; };
+    const world = async (name) => {
+      const pi = `pi_${name}`, session = { id: `cs_${name}`, mode: "payment", payment_status: "paid", payment_intent: pi, customer_details: { email: `${name}@b.example` }, metadata: { credits_pack: "credits-20" } };
+      const w = { total: 0, chargeDown: null, hand: [], n: 0, pi };
+      const charge = () => ({ id: `ch_${name}`, payment_intent: pi, amount: 2000, amount_refunded: w.total, refunded: w.total >= 2000 });
+      const stripe = {
+        checkout: { sessions: { retrieve: async () => session } }, charges: { retrieve: async () => { if (w.chargeDown) throw w.chargeDown; return charge(); } },
+        paymentIntents: { retrieve: async () => ({ id: pi, latest_charge: { ...charge(), payment_method_details: { type: "card", card: { fingerprint: `f${name}` } } } }) },
+        refunds: { create: async () => { throw new Error("no refund is sent here"); }, list: async () => ({ data: w.hand.filter((x) => x.status !== "failed"), has_more: false }), retrieve: async (id) => w.hand.find((x) => x.id === id) },
+        invoicePayments: { list: async () => ({ data: [], has_more: false }) }, webhooks: { constructEvent: (b) => JSON.parse(b) },
+      };
+      w.credits = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: join(dir, name), log: () => {} });
+      w.subs = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: join(dir, `${name}.json`), onRefundUpdated: (x) => w.credits.settleRefund(x), ...createCardReversalHooks({ markCardChargeReversed: async () => {}, markCardDisputeClosed: async () => {}, credits: () => w.credits }) });
+      await w.subs.ready();
+      w.send = (type, object) => w.subs.handleWebhook(JSON.stringify({ id: `evt_${name}${w.n++}`, type, created: 1, data: { object } }), "x").then(() => 200, (e) => e.statusCode || 500);
+      w.key = await w.credits.claim(session.id);
+      w.byHand = (cents) => { w.total += cents; const r = { id: `re_${name}_${w.hand.length}`, amount: cents, status: "succeeded", charge: `ch_${name}`, payment_intent: pi, metadata: {} }; w.hand.push(r); return w.send("charge.refunded", charge()); };
+      w.fails = (i) => { if (w.hand[i].status !== "failed") w.total -= w.hand[i].amount; w.hand[i].status = "failed"; return w.send("refund.failed", { ...w.hand[i] }); };
+      w.spend = (usd) => Promise.resolve(w.credits.authorize(w.key.key, usd)).then((a) => (a.ok ? Promise.resolve(w.credits.release(a.hash, a.heldMicro, a.holdId)).then(() => "ok") : a.reason));
+      w.bal = async () => (await w.credits.balance(w.key.key)).balanceUsd;
+      w.owed = async () => (await w.credits.refundRequestsOwed()).includes(w.key.keyId);
+      return w;
+    };
+    const away = Object.assign(new Error("unavailable"), { statusCode: 503 }), refused = Object.assign(new Error("no permission"), { statusCode: 403 });
+    // The charge cannot be read: what the event says went back is not spent meanwhile.
+    for (const [name, fault] of [["unreadaway", away], ["unreadrefused", refused]]) {
+      const w = await world(name);
+      w.chargeDown = fault;
+      const first = await w.byHand(2000);
+      const held = [await w.spend(15), await w.spend(0.01), await w.bal()];
+      w.chargeDown = null; await w.subs.rereadUnread();
+      check(first !== 200 && held[0] === "frozen" && held[1] === "frozen" && held[2] === 20 && await w.bal() === 0 && (await w.subs.listUnread()).length === 0, `${name}: a pack refunded whole by hand spends nothing while its charge cannot be read, and the reading takes it (${first}; ${held}; ${await w.bal()})`);
+    }
+    {
+      const w = await world("unreadpart");
+      w.chargeDown = away; await w.byHand(500);
+      const part = [await w.spend(15), await w.spend(15.01), await w.spend(20)];
+      w.chargeDown = null; await w.subs.rereadUnread();
+      check(part.join() === "ok,frozen,frozen" && await w.bal() === 15 && await w.spend(15) === "ok", `a part said to be refunded is held and the rest spends as before (${part}; ${await w.bal()})`);
+    }
+    {
+      // The event was an old one: its refund had failed, and the charge shows nothing refunded.
+      const w = await world("unreadstale");
+      w.chargeDown = away; await w.byHand(2000); const meanwhile = await w.spend(1);
+      w.total = 0; w.hand[0].status = "failed"; w.chargeDown = null; await w.subs.rereadUnread();
+      check(meanwhile === "frozen" && await w.bal() === 20 && await w.spend(20) === "ok" && !(await w.owed()), `a hold for a refund the charge no longer shows ends with the reading, the whole balance back (${meanwhile}; ${await w.bal()})`);
+    }
+    {
+      // Control: a key no refund was told of is never held.
+      const w = await world("unreadctl");
+      w.chargeDown = away;
+      check(await w.spend(20) === "ok" && await w.spend(20.01) === "insufficient", "control: a key no refund was told of spends its whole balance while charges cannot be read");
+    }
+    // A refund by hand that fails, with no request: owed, in every order of its events.
+    {
+      const w = await world("handwhole");
+      await w.byHand(2000); const gone = [await w.bal(), await w.owed()];
+      const said = await w.fails(0);
+      check(gone.join() === "0,false" && said === 200 && await w.owed() && (await w.credits.refundsOwedWord(0)) === "owed", `a whole refund by hand that fails is listed owed (${gone}; ${said}; ${await w.owed()})`);
+      await w.fails(0);
+      check(await w.owed() && await w.bal() === 0, "its failure told twice changes nothing more");
+      // Made again by hand: the reading of the charge closes it.
+      await w.byHand(2000);
+      check(!(await w.owed()) && await w.bal() === 0, `made again by hand, it is owed no longer (${await w.owed()})`);
+    }
+    {
+      const w = await world("handhalf");
+      await w.byHand(1000); await w.fails(0);
+      check(await w.owed() && await w.bal() === 10 && await w.spend(10) === "ok", `half refunded by hand and failed: the half is owed and the rest still spends (${await w.bal()})`);
+    }
+    {
+      // The failure arrives before the refund's own event: nothing was taken, so nothing is owed.
+      const w = await world("handearly");
+      w.hand.push({ id: "re_handearly_0", amount: 2000, status: "failed", charge: "ch_handearly", payment_intent: w.pi, metadata: {} });
+      await w.send("refund.failed", { ...w.hand[0] });
+      await w.send("charge.refunded", { id: "ch_handearly", payment_intent: w.pi, amount: 2000, amount_refunded: 2000, refunded: true });
+      check(!(await w.owed()) && await w.bal() === 20 && await w.spend(20) === "ok", `a failure told before the refund itself takes nothing and owes nothing (${await w.bal()})`);
+    }
+    {
+      // Control: a refund by hand that stands is never owed.
+      const w = await world("handctl");
+      await w.byHand(2000);
+      check(!(await w.owed()) && await w.bal() === 0 && await w.spend(1) === "disabled", "control: a refund by hand that stands is not owed, and its key is disabled");
+    }
+    // A monitor's sale: its invoices could not be read as the refund failed.
+    {
+      const charges = {}, inv = { down: null }, refundedOf = (tx) => sl.cardSaleReversalRows().find((r) => r.tx === tx)?.refundedUsd || 0;
+      const book = stripeInvoices({ in_mon: { amount_paid: 700, payment_intent: "pi_mon" } });
+      const stripe = { webhooks: { constructEvent: (b) => JSON.parse(b.toString()) }, charges: { retrieve: async (id) => ({ id, object: "charge", ...charges[id] }) }, refunds: { list: async () => ({ data: [], has_more: false }) },
+        invoices: book.invoices, invoicePayments: { list: async (q) => { if (inv.down) throw inv.down; return book.invoicePayments.list(q); } } };
+      for (const [name, fault, answer] of [["refused", refused, 200], ["away", away, 503]]) {
+        const subs = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: join(dir, `subs-mon-${name}.json`), ...createCardReversalHooks({ markCardChargeReversed: sl.markCardChargeReversed, markCardDisputeClosed: sl.markCardDisputeClosed, credits: () => null }) });
+        let n = 0;
+        const say = (type, object) => subs.handleWebhook(Buffer.from(JSON.stringify({ id: `evt_mon_${name}_${++n}`, type, data: { object } })), "s").then(() => 200, (e) => e.statusCode);
+        sl.markCardChargeReversed(["in_mon"], { refundedUsd: 0, fullyRefunded: false });
+        if (name === "refused") sl.recordSale({ slug: "domain-monitor", priceUsd: 7, rail: "card", network: "stripe", payer: null, tx: "in_mon", wire: "stripe-subscription" });
+        charges.ch_mon = { amount: 700, amount_refunded: 700, refunded: true };
+        await say("charge.refunded", { id: "ch_mon", payment_intent: "pi_mon", ...charges.ch_mon });
+        const marked = refundedOf("in_mon");
+        charges.ch_mon = { amount: 700, amount_refunded: 0, refunded: false }; inv.down = fault;
+        const told = await say("refund.failed", { id: "re_mon", status: "failed", charge: "ch_mon", payment_intent: "pi_mon", metadata: {} });
+        const kept = (await subs.listUnread()).length, between = refundedOf("in_mon");
+        inv.down = null;
+        if (name === "away") await say("refund.failed", { id: "re_mon", status: "failed", charge: "ch_mon", payment_intent: "pi_mon", metadata: {} });
+        await subs.rereadUnread();
+        check(marked === 7 && told === answer && between === 7 && (name === "away" || kept === 1) && refundedOf("in_mon") === 0 && (await subs.listUnread()).length === 0,
+          `a monitor sale whose invoice read was ${name} as its refund failed is read again, and is refunded no longer (${marked}; ${told}; kept ${kept}; ${between} -> ${refundedOf("in_mon")})`);
+      }
+      sl.markCardChargeReversed(["in_mon"], { refundedUsd: 7, fullyRefunded: true }); // out of the counts below
+    }
+    console.error = loud;
+  }
+
+  // ---- a requested refund, its older refunds, and refunds by hand: what each remembered id keeps out ----
+  {
+    process.env.STRIPE_WEBHOOK_SECRET ||= "whsec_offline";
+    const { createCredits, hashKey } = await import("../src/credits.js");
+    const { readFileSync } = await import("node:fs");
+    const quiet = console.error; console.error = () => {};
+    const world = async (name) => {
+      const pi = `pi_${name}`, session = { id: `cs_${name}`, mode: "payment", payment_status: "paid", payment_intent: pi, customer_details: { email: `${name}@b.example` }, metadata: { credits_pack: "credits-20" } };
+      const w = { pi, made: [], creates: 0, next: "pending", lose: false, t: Date.parse("2027-01-04T12:00:00Z"), keys: new Map() };
+      const standing = () => w.made.filter((r) => !["failed", "canceled"].includes(r.status));
+      const charge = () => ({ id: `ch_${name}`, payment_intent: pi, amount: 2000, amount_refunded: standing().reduce((n, r) => n + r.amount, 0), payment_method_details: { type: "card", card: { fingerprint: `f${name}` } } });
+      const stripe = {
+        checkout: { sessions: { retrieve: async () => session } }, charges: { retrieve: async () => charge() },
+        paymentIntents: { retrieve: async () => ({ id: pi, latest_charge: charge() }) },
+        refunds: {
+          create: async (a, o) => {
+            w.creates++;
+            // Under a key already used, the first answer is given again as it was then.
+            if (w.keys.has(o.idempotencyKey)) return structuredClone(w.keys.get(o.idempotencyKey));
+            const r = { id: `re_${name}_${w.made.length + 1}`, amount: a.amount, status: w.next, payment_intent: pi, metadata: a.metadata || {}, created: Math.floor(w.t / 1000) + w.made.length };
+            w.made.push(r); w.keys.set(o.idempotencyKey, structuredClone(r));
+            if (w.lose) { w.lose = false; throw Object.assign(new Error("connection lost"), { type: "StripeConnectionError" }); }
+            return structuredClone(r);
+          },
+          list: async () => ({ data: structuredClone(w.made), has_more: false }), retrieve: async (id) => structuredClone(w.made.find((r) => r.id === id)),
+        },
+      };
+      w.cr = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: join(dir, `undo-${name}`), log: () => {}, now: () => w.t });
+      w.key = await w.cr.claim(session.id);
+      w.part = () => JSON.parse(readFileSync(join(dir, `undo-${name}`, `k_${hashKey(w.key.key)}.json`), "utf8")).refundRequest?.parts?.[0];
+      w.event = (id, status, ours = true) => w.cr.settleRefund({ id, status, payment_intent: pi, metadata: ours ? { credits_refund_request: w.key.keyId } : {} });
+      w.owed = async () => (await w.cr.refundRequestsOwed()).includes(w.key.keyId);
+      w.shown = (cents, refunds) => w.cr.disableByPaymentIntent(pi, "refunded", { amountRefundedCents: cents, fullyRefunded: cents >= 2000, refunds });
+      return w;
+    };
+    const HOUR = 3_600_000, row = (id, amount, created, status = "succeeded") => ({ id, amount, status, created, request: null });
+    {
+      // The failure of an older refund, told after a newer one was sent, is only remembered.
+      const w = await world("older");
+      w.next = "failed"; await w.cr.requestRefund(w.key.key);
+      w.next = "pending"; w.t += 2 * HOUR; await w.cr.requestRefund(w.key.key);
+      const newer = w.part().refundId, said = await w.event("re_older_0", "failed"), after = w.part();
+      ok(newer === "re_older_2" && said === null && after.state === "pending" && after.refundId === newer && after.failedIds.join() === "re_older_1,re_older_0" && !(await w.owed()),
+        `an older refund's failure told late is remembered and leaves the newer refund waiting (${after.state} ${after.refundId} ${after.failedIds})`);
+      w.made[1].status = "succeeded";
+      ok(await w.event(newer, "succeeded") === w.key.keyId && w.part().state === "done", "and the newer refund then settles the request");
+      // Control: the failure of the refund the part waits on does fail it.
+      const c = await world("current");
+      await c.cr.requestRefund(c.key.key); const waits = c.part().refundId; c.made[0].status = "failed";
+      ok(await c.event(waits, "failed") === c.key.keyId && c.part().state === "failed" && c.part().refundId === null && await c.owed(), "control: the failure of the refund a part waits on makes it owed");
+    }
+    {
+      // A refund the part knows to have failed is never counted as standing, in whatever reading it still shows.
+      const w = await world("gone");
+      w.next = "failed"; await w.cr.requestRefund(w.key.key);
+      const gone = w.part().failedIds[0];
+      await w.shown(2000, [row(gone, 2000, 5)]);
+      ok(w.part().state === "failed" && await w.owed(), `a reading that still lists a refund known to have failed settles nothing (${w.part().state})`);
+      // Control: the same reading of a refund that stands, made by hand, settles it.
+      await w.shown(2000, [row(gone, 2000, 5), row("re_hand_ok", 2000, 6)]);
+      ok(w.part().state === "done" && w.part().handIds.join() === "re_hand_ok" && !(await w.owed()), `control: a refund by hand that stands settles the part, and is the one remembered (${w.part().handIds})`);
+    }
+    {
+      // Of the refunds by hand that stand, the newest that come to the part are the ones that settled it.
+      const w = await world("newest");
+      w.next = "failed"; await w.cr.requestRefund(w.key.key);
+      await w.shown(2000, [row("re_h_old", 500, 10), row("re_h_new", 2000, 20), row("re_h_mid", 300, 15)]);
+      const p = w.part();
+      ok(p.state === "done" && p.handIds.join() === "re_h_new", `the newest refunds that come to the part settled it, whatever order they were listed in (${p.handIds})`);
+      // So the failure of an older one changes nothing, and the failure of that one makes it owed again.
+      const older = await w.event("re_h_old", "failed", false), stillDone = w.part().state;
+      const that = await w.event("re_h_new", "failed", false);
+      ok(older === null && stillDone === "done" && that === w.key.keyId && w.part().state === "failed" && await w.owed(), `an older one failing changes nothing; the one that settled it failing makes it owed again (${stillDone} -> ${w.part().state})`);
+    }
+    {
+      // A refund by hand that fails while the part is open is remembered, so an older reading cannot count it.
+      const w = await world("handopen");
+      w.next = "failed"; await w.cr.requestRefund(w.key.key);
+      const noted = await w.event("re_h_fell", "failed", false), kept = w.part().handFailed;
+      await w.shown(2000, [row("re_h_fell", 2000, 30)]);
+      ok(noted === null && kept.join() === "re_h_fell" && w.part().state === "failed" && await w.owed(), `a refund by hand that failed is remembered on the open part, and an older reading that still lists it settles nothing (${kept}; ${w.part().state})`);
+      ok(await w.event("re_h_fell", "failed", false) === null && w.part().handFailed.length === 1, "told twice, it is remembered once");
+    }
+    {
+      // A request repeated under its key is answered as its first try was: the refund is read as it stands now.
+      const w = await world("replay");
+      w.next = "succeeded"; w.lose = true;
+      const first = await w.cr.requestRefund(w.key.key), afterFirst = w.part();
+      w.made[0].status = "failed"; w.t += 2 * HOUR;
+      const again = await w.cr.requestRefund(w.key.key), p = w.part();
+      ok(afterFirst.state !== "done" && w.creates === 2 && w.made.length === 1 && p.state === "failed" && again.status !== "refunded" && await w.owed(),
+        `a repeated request whose first answer said succeeded is read again: the refund failed since, and the part is owed, not done (${first.status}, ${again.status}, ${p.state})`);
+      // Control: the same repeat of a refund that still stands is done, and nothing is sent twice.
+      const c = await world("replayok");
+      c.next = "succeeded"; c.lose = true; await c.cr.requestRefund(c.key.key);
+      c.t += 2 * HOUR; const done = await c.cr.requestRefund(c.key.key);
+      ok(done.status === "refunded" && c.made.length === 1 && c.part().state === "done", `control: a repeat of a refund that stands is done, with one refund made (${done.status}, ${c.made.length})`);
+    }
+    console.error = quiet;
+  }
+
+  // ---- refunds across a restart: a server that dies between deciding a refund and learning its outcome ----
+  {
+    process.env.STRIPE_WEBHOOK_SECRET ||= "whsec_offline";
+    const { createCredits } = await import("../src/credits.js");
+    const quiet = console.error; console.error = (...x) => { if (/^FAIL/.test(String(x[0]))) quiet(...x); };
+    const MIN = 60_000, never = new Promise(() => {});
+    // One payment, one store folder, and a Stripe whose refund call can be the server's last act.
+    const world = (name, meta) => {
+      const pi = `pi_${name}`, session = { id: `cs_${name}`, mode: "payment", payment_status: "paid", payment_intent: pi, customer_details: { email: `${name}@b.example` }, metadata: { credits_pack: "credits-20", ...meta } };
+      const w = { pi, session, made: [], sent: [], dies: null, t: Date.parse("2027-02-01T12:00:00Z"), keys: new Map(), dir: join(dir, `restart-${name}`) };
+      const back = () => w.made.filter((r) => r.status === "succeeded").reduce((n, r) => n + r.amount, 0);
+      w.back = back;
+      const charge = () => ({ id: `ch_${name}`, payment_intent: pi, amount: 2000, amount_refunded: back(), payment_method_details: { type: "card", card: { fingerprint: `f${name}` } } });
+      w.stripe = {
+        checkout: { sessions: { retrieve: async () => session } }, charges: { retrieve: async () => charge() },
+        paymentIntents: { retrieve: async () => ({ id: pi, latest_charge: charge() }) },
+        refunds: {
+          create: async (a, o = {}) => {
+            w.sent.push(o.idempotencyKey || null);
+            if (w.dies === "before") return never; // the request never left
+            if (o.idempotencyKey && w.keys.has(o.idempotencyKey)) return structuredClone(w.keys.get(o.idempotencyKey));
+            const amount = a.amount ?? 2000 - back();
+            if (amount <= 0 || back() + amount > 2000) throw Object.assign(new Error("charge_already_refunded"), { statusCode: 400, type: "StripeInvalidRequestError", code: "charge_already_refunded" });
+            const r = { id: `re_${name}_${w.made.length + 1}`, amount, status: "succeeded", payment_intent: pi, metadata: a.metadata || {}, created: Math.floor(w.t / 1000) };
+            w.made.push(r); if (o.idempotencyKey) w.keys.set(o.idempotencyKey, structuredClone(r));
+            return w.dies === "after" ? never : structuredClone(r); // made at the processor; the answer never read
+          },
+          list: async () => ({ data: structuredClone(w.made), has_more: false }), retrieve: async (id) => structuredClone(w.made.find((r) => r.id === id)),
+        },
+      };
+      // A server on this store: each call is a new process on the same folder.
+      w.boot = () => createCredits({ stripe: w.stripe, baseUrl: "https://agent402.tools", storeDir: w.dir, log: () => {}, now: () => w.t });
+      // Run `work` on a server that dies inside it: the call never returns, and nothing after it is written.
+      w.dying = async (when, work) => { w.dies = when; const n = w.sent.length; void Promise.resolve().then(work).catch(() => {}); await waitUntil(() => w.sent.length !== n, { deadlineMs: 20_000, stepMs: 5 }).catch(() => {}); w.dies = null; return w.sent.length === n + 1; };
+      return w;
+    };
+    // (1) A purchase refused at its claim is refunded by the server itself (a top-up naming a balance that is not there).
+    for (const when of ["after", "before"]) {
+      const w = world(`refusal_${when}`, { credits_topup: "ck_nobody", credits_account: "nobody@b.example" });
+      const first = w.boot(), died = await w.dying(when, () => first.claim(w.session.id));
+      const next = w.boot(), listedAtOnce = (await next.refusalsToRefund()).includes(w.session.id);
+      const again = await next.claim(w.session.id), sentAfter = w.sent.length;
+      w.t += 6 * MIN;
+      const listed = (await next.refusalsToRefund()).includes(w.session.id);
+      ok(died && sentAfter === 1 && !listedAtOnce && listed && !("key" in again && again.key),
+        `a refused purchase, server dead ${when} its refund left: the next server sends nothing by itself, issues no key, and lists it owed after five minutes (${again.status}; ${sentAfter} sent)`);
+      // A card payment's refusal is not sent again by the server: a person reads the payment, refunds it by hand if it
+      // shows none, and marks the row. The approval route sends only a stablecoin payment's refund.
+      const approve = await next.approveRefusalRefund(w.session.id), sentByServer = w.sent.length;
+      if (w.back() === 0) w.made.push({ id: "re_by_hand", amount: 2000, status: "succeeded", payment_intent: w.pi, metadata: {}, created: Math.floor(w.t / 1000) });
+      await next.markRefusalRefunded(w.session.id);
+      ok(approve.status === "not_stablecoin" && sentByServer === 1 && w.back() === 2000 && w.made.length === 1 && !(await next.refusalsToRefund()).includes(w.session.id) && !(await w.boot().refusalsToRefund()).includes(w.session.id),
+        `it waits for a person, who ${when === "after" ? "finds the refund already on the payment" : "refunds it by hand"} and marks it: the payment went back exactly once, and no server sent a second (${w.back() / 100}; ${w.made.length} refund; ${sentByServer} sent)`);
+    }
+    // (2) A refund the holder asked for (the wind-down sends the same parts through the same step).
+    for (const when of ["after", "before"]) {
+      const w = world(`asked_${when}`, {});
+      const first = w.boot(), key = await first.claim(w.session.id);
+      const died = await w.dying(when, () => first.requestRefund(key.key));
+      const next = w.boot();
+      w.t += 6 * MIN;
+      const listed = (await next.refundRequestsOwed()).includes(key.keyId), spend = await next.authorize(key.key, 1000);
+      const soon = await next.requestRefund(key.key), sentSoon = w.sent.length;
+      // Asked again: a refund found on the payment is recorded and nothing is sent; with none there, the same
+      // request goes again under the same key, which the processor answers with its first try if it made one.
+      ok(died && listed && spend.ok !== true && soon.status === "refunded" && w.back() === 2000 && w.made.length === 1 && (when === "after" ? sentSoon === 1 : sentSoon === 2 && w.sent[0] !== null && w.sent[1] === w.sent[0]),
+        `a requested refund, server dead ${when} its send left: the next server lists it owed and keeps the balance closed; asked again, ${when === "after" ? "it finds the refund on the payment and sends nothing" : "the same request goes under the same key"} (${soon.status}; ${sentSoon} sent; ${w.made.length} refund)`);
+      w.t += 2 * 60 * MIN;
+      const later = await next.requestRefund(key.key), other = await w.boot().requestRefund(key.key);
+      ok(later.status === "refunded" && other.status === "refunded" && w.back() === 2000 && w.made.length === 1 && w.sent.length === sentSoon && !(await next.refundRequestsOwed()).includes(key.keyId),
+        `and it stays done on every server after: the balance went back exactly once (${w.back() / 100}; ${w.made.length} refund; ${w.sent.length} sent)`);
+    }
+    console.error = quiet;
   }
 
   // ---- the public shape stays aggregate ----

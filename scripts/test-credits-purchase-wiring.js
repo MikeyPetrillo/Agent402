@@ -492,5 +492,36 @@ const K = await buy("cs_1", "credits-20", "pi_1", "a@x.com");
   ok(p.row().state === "credited" && recOf(Kc.key).balanceMicro === 25_000_000 && await service.statusWord() === "off", "the sweep of the closed route credits the payment that landed, and the word reads off again");
 }
 
+// The terms digest a purchase keeps: of the terms text alone, in a named form.
+{
+  const T = await import("../src/terms.js");
+  const BASE_T = "https://agent402.tools";
+  const keep = { POSTHOG_API_KEY: process.env.POSTHOG_API_KEY, CREDITS_DAILY_MAX_USD: process.env.CREDITS_DAILY_MAX_USD };
+  delete process.env.POSTHOG_API_KEY;
+  const page0 = T.termsPage(BASE_T), text0 = T.termsText(BASE_T), d0 = P.termsHashOf(text0);
+  ok(new RegExp(`^${P.TERMS_DIGEST_FORM}:[0-9a-f]{64}$`).test(d0) && P.termsDigestForm(d0) === "text-v2" && P.termsHashOf("") === null, "the digest is written with its form in front");
+  ok(/Governing law/.test(text0) && /last updated \d{4}-\d{2}-\d{2}/.test(text0) && !/[<>]/.test(text0.replace(/[<>]=?\s?\$?\d/g, "")) && !/<nav\b|<style\b|<script\b|<footer\b/.test(text0) && /<nav\b/.test(page0), "the text is the terms, with no markup and nothing of the page around them");
+  // The chrome changes (a public analytics setting puts a script in every page's head): the page moves, the digest does not.
+  process.env.POSTHOG_API_KEY = "phc_wiring_test_public_value";
+  const page1 = T.termsPage(BASE_T);
+  ok(page1 !== page0 && page1.includes("phc_wiring_test_public_value") && !T.termsText(BASE_T).includes("phc_wiring_test_public_value") && P.termsHashOf(T.termsText(BASE_T)) === d0, "a change to the page around the terms leaves the digest as it was");
+  delete process.env.POSTHOG_API_KEY;
+  // The navigation itself: the same terms inside another page give the same text, so the same digest.
+  // (the site's own navigation is the first on the page; the terms carry a list of their sections further down)
+  const nav = (page) => page.replace(/<nav\b[\s\S]*?<\/nav>/, "<nav><a href=\"/elsewhere\">Another link</a></nav>");
+  // The page's text, less the mark the shell puts after a link that leaves the site.
+  const textIn = (page) => page.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]+>/g, " ").replace(/&#160;\u2197/g, " ").replace(/\s+/g, " ");
+  ok(nav(page0) !== page0 && textIn(nav(page0)).includes(text0) && textIn(page0).includes(text0), "the same terms text stands in the page under another navigation, so its digest is the same");
+  // A sentence of the terms changes (the purchase limit they print): the digest changes.
+  process.env.CREDITS_DAILY_MAX_USD = "37";
+  const text2 = T.termsText(BASE_T);
+  ok(text2 !== text0 && P.termsHashOf(text2) !== d0 && P.termsDigestMatches(d0, text2) === false && P.termsDigestMatches(d0, text0) === true, "a changed sentence of the terms gives another digest");
+  for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  // A record written before the form was named: a bare digest of the page as served then. It is read as that, never as a mismatch.
+  const { createHash } = await import("node:crypto");
+  const old = createHash("sha256").update(page0).digest("hex");
+  ok(P.termsDigestForm(old) === "page-v1" && P.termsDigestMatches(old, text0) === null && P.termsDigestForm("nonsense") === null && P.termsDigestForm(null) === null, "an earlier record's page digest is known for what it is and never reported as different terms");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

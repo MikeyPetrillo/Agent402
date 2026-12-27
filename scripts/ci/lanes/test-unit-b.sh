@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (9 scripts, one process each)
+# @step 1: Offline suites (13 scripts, one process each)
 # PoW solve roundtrip (paid-mode boot, honest solver unlocks /api/hash, replay rejected)
 t node scripts/test-pow-solve-roundtrip.js
 # Tool-page PoW snippets (paid-mode boot, every GET snippet sends its documented input and answers 200)
@@ -23,6 +23,14 @@ t node scripts/test-model-provider-paid.js
 t node scripts/test-bespoke-call-log.js
 # Large-body routes: no compressed body, no unpaid body over 100 KB read unless priced from it, one in-flight byte budget (boots paid-mode on port 0)
 t node scripts/test-large-body-gate.js
+# An unpaid request with an input the handler can only refuse reads its 400 before the 402; every route still answers an empty request and its own example the 402 (paid and free boots on port 0, stub facilitator)
+t node scripts/test-unpaid-input-check.js
+# Error answers in one shape: an unparseable body, an unknown credits key, an unread Authorization, a refused proof of work, an over-long query, an unknown value for a listed option (paid and free boots on port 0)
+t node scripts/test-error-answers.js
+# The free tier's limit is stated with its numbers on /faq and /how-to-pay and in the 429 body (limit, window, retryAfterSeconds), read from the limiter's constants (paid boot on port 0 with a small limit)
+t node scripts/test-free-limit-copy.js
+# One chain count and list: the derived copy, the tokens and the rendered pages follow the live offer before and after a gated rail joins it; no typed count, none read from RAILS.length (offline)
+t node scripts/test-rail-count-one-source.js
 
 # @step 2: Offline suites (8 scripts, one process each)
 # /.well-known/glama.json maintainer email env pass-through (with + without override)

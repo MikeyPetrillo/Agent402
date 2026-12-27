@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1382 variables in 133 groups.
+1409 variables in 133 groups.
 
 ## Contents
 
@@ -24,17 +24,18 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `AGENT402_BASE_RPC` | Base RPC endpoint for the server's own Base reads. Unset, the router's check of whether a refused payment's authorization was used reads the keyed Base lane when ALCHEMY_API_KEY is set, else Base's public endpoint. | `https://mainnet.base.org` | `src/changelog.js`, `src/evm-authorization-state.js`, `src/evm-buyer-chains.js` and 5 more |
-| `AGENT402_DATA_DIR` | Directory a file store falls back to when no variable of its own names a file (else /data, else the temp directory); each test suite sets its own. |  | `src/data-root.js` |
+| `AGENT402_DATA_DIR` | Directory the file stores live in when no variable of their own names a file (the SQLite ledgers, statistics, memory namespaces, used proof-of-work challenges, credits and report records). Unset: the /data volume when mounted, else the temp directory under NODE_ENV=production (a container's own), else data/ inside the checkout, made private to this user. The server prints the directory at boot; each test suite sets its own. |  | `src/data-root.js` |
 | `AGENT402_MCP_DRAIN_MS` | Agent402 MCP drain, in milliseconds. |  | `src/mcp-http.js` |
 | `AGENT402_MCP_MAX_ANSWER_BYTES` | Agent402 MCP maximum answer bytes. |  | `src/mcp-answer-bound.js` |
 | `AGENT402_MCP_MAX_CONCURRENT` | Agent402 MCP maximum concurrent. |  | `src/mcp-http.js` |
 | `AGENT402_MCP_MAX_PER_HOUR` | Free-tier calls per hour, per IP, shared by the MCP free tier and proof-of-work calls. |  | `src/rate-limit.js` |
 | `AGENT402_MCP_MAX_PER_MIN` | Free-tier calls per minute, per IP, shared by the MCP free tier and proof-of-work calls. |  | `src/rate-limit.js` |
-| `AGENT402_MCP_PAID_REQ_PER_HOUR` | Agent402 MCP paid requests per hour. |  | `src/mcp-http.js` |
-| `AGENT402_MCP_PAID_REQ_PER_MIN` | Agent402 MCP paid requests per minute. |  | `src/mcp-http.js` |
+| `AGENT402_MCP_PAID_REQ_PER_HOUR` | Hosted connector: tool calls whose payment was refused, per hour, per address or signed-in account. A call whose payment is taken is not counted. |  | `src/mcp-request-limits.js` |
+| `AGENT402_MCP_PAID_REQ_PER_MIN` | Hosted connector: tool calls whose payment was refused, per minute, per address or signed-in account. A call whose payment is taken is not counted. |  | `src/mcp-request-limits.js` |
+| `AGENT402_MCP_PAYING_MAX_CONCURRENT` | Hosted connector: requests with a paying tool call in flight at once, across all callers (default 8 times AGENT402_MCP_MAX_CONCURRENT). They do not wait behind AGENT402_MCP_MAX_CONCURRENT. |  | `src/mcp-http.js` |
 | `AGENT402_MCP_REQ_DEADLINE_MS` | Agent402 MCP requests deadline, in milliseconds. |  | `src/mcp-paid-wait.js` |
-| `AGENT402_MCP_REQ_PER_HOUR` | Agent402 MCP requests per hour. |  | `src/mcp-http.js` |
-| `AGENT402_MCP_REQ_PER_MIN` | Agent402 MCP requests per minute. |  | `src/mcp-http.js` |
+| `AGENT402_MCP_REQ_PER_HOUR` | Agent402 MCP requests per hour. |  | `src/mcp-request-limits.js` |
+| `AGENT402_MCP_REQ_PER_MIN` | Agent402 MCP requests per minute. |  | `src/mcp-request-limits.js` |
 | `AGENT402_MCP_TASKS` | Agent402 MCP tasks. |  | `src/mcp-tasks.js` |
 | `AGENT402_MCP_TASK_GATE_MS` | Agent402 MCP task gate, in milliseconds. |  | `src/mcp-http.js` |
 | `AGENT402_MCP_TASK_MAX_ACTIVE` | Agent402 MCP task maximum active. |  | `src/mcp-tasks.js` |
@@ -152,22 +153,22 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `BACKUP_DATA_DIR` | Backup data directory. | `/data` | `src/backup.js` |
+| `BACKUP_DATA_DIR` | Directory whose files the nightly offsite backup uploads and where it keeps its last-run status (default /data; it does not follow AGENT402_DATA_DIR). | `/data` | `src/backup.js` |
 | `BACKUP_DRILL_STALE_DAYS` | Days without a passing restore drill in the backup vault before the backup word reads unproven (default 35). |  | `src/backup.js` |
 | `BACKUP_ENCRYPTION_KEY` | Key that encrypts state backups before upload (a credential, set on the host). |  | `src/backup.js` |
 | `BACKUP_KEEP_DAYS` | Days a nightly backup is kept, as the published pages state; the bucket's lifecycle rule on backups/ is set to the same number (this server deletes no backup). |  | `src/backup.js` |
-| `BACKUP_MAX_RUN_MB` | Backup maximum run MB. |  | `src/backup.js` |
-| `BACKUP_MAX_TOTAL_GB` | Backup maximum total gb. |  | `src/backup.js` |
-| `BACKUP_RETRY_BASE_MS` | Backup retry base, in milliseconds. |  | `src/backup.js` |
-| `BACKUP_RETRY_CAP_MS` | Backup retry cap, in milliseconds. |  | `src/backup.js` |
-| `BACKUP_RETRY_MAX` | Backup retry maximum. |  | `src/backup.js` |
+| `BACKUP_MAX_RUN_MB` | Most compressed megabytes one backup run uploads (default 512, held to 16 to 4096); a file over what is left is held for that run and reported. |  | `src/backup.js` |
+| `BACKUP_MAX_TOTAL_GB` | Ceiling in gigabytes on what the bucket's backups/ folder may hold (default 20, held to 1 to 500); a run that finds more stored uploads nothing and reads failed. |  | `src/backup.js` |
+| `BACKUP_RETRY_BASE_MS` | Wait before the first retry of a backup bucket request, in milliseconds (default 1000); it doubles per retry, with jitter. |  | `src/backup.js` |
+| `BACKUP_RETRY_CAP_MS` | Longest wait between retries of a backup bucket request, in milliseconds (default 30000). |  | `src/backup.js` |
+| `BACKUP_RETRY_MAX` | Extra attempts for one backup bucket request that answers HTTP 429 or 503 or fails in transport (default 6, held to 0 to 12). |  | `src/backup.js` |
 | `BACKUP_S3_BUCKET` | Bucket that holds encrypted state backups. |  | `src/backup.js` |
-| `BACKUP_S3_ENDPOINT` | Backup s3 endpoint. |  | `src/backup.js` |
-| `BACKUP_S3_KEY_ID` | Backup s3 key id. |  | `src/backup.js` |
-| `BACKUP_S3_REGION` | Backup s3 region. | `auto` | `src/backup.js` |
-| `BACKUP_S3_SECRET` | Backup s3 secret (a credential, set on the host). |  | `src/backup.js` |
-| `BACKUP_STALE_HOURS` | Backup stale, in hours. |  | `src/backup.js` |
-| `BACKUP_UTC_HOUR` | Backup UTC hour. |  | `src/backup.js` |
+| `BACKUP_S3_ENDPOINT` | https URL of the S3-compatible endpoint the backup bucket is reached at (path-style requests); with the bucket, key id and secret it turns the nightly offsite backup on. |  | `src/backup.js` |
+| `BACKUP_S3_KEY_ID` | Access key id the backup bucket requests are signed with (SigV4). |  | `src/backup.js` |
+| `BACKUP_S3_REGION` | Region the backup bucket requests are signed for (default auto). | `auto` | `src/backup.js` |
+| `BACKUP_S3_SECRET` | Secret access key the backup bucket requests are signed with (a credential, set on the host). |  | `src/backup.js` |
+| `BACKUP_STALE_HOURS` | Hours without a successful backup run before the backup status word reads stale (default 26). |  | `src/backup.js` |
+| `BACKUP_UTC_HOUR` | UTC hour the nightly backup starts in (default 4, 0 to 23); one attempt per UTC day. |  | `src/backup.js` |
 | `BACKUP_VAULT_S3_BUCKET` | The backup vault's bucket: the protected second copy the vault job writes and this server only reads. |  | `src/backup.js` |
 | `BACKUP_VAULT_S3_ENDPOINT` | The backup vault's bucket endpoint. |  | `src/backup.js` |
 | `BACKUP_VAULT_S3_KEY_ID` | The backup vault's read-only key id on this server (the vault job holds the read and write one). |  | `src/backup.js` |
@@ -185,7 +186,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/changelog.js`, `src/data-attribution.js` and 15 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/boot-settings.js`, `src/card-setup.js` and 26 more |
 
 ## BATCH
 
@@ -193,7 +194,7 @@ holds it.
 | --- | --- | --- | --- |
 | `BATCH_DISCOUNT_BPS` | Batch call discount in basis points off each input of a call that holds at least BATCH_DISCOUNT_MIN_ITEMS inputs (default 1000; 0 turns it off; at most 5000; a tool sold on the referral routes is batched at list price). |  | `src/tools/batch-kit.js` |
 | `BATCH_DISCOUNT_MIN_ITEMS` | Fewest inputs a batch call holds for the batch discount (default 10; 2 to 100). |  | `src/tools/batch-kit.js` |
-| `BATCH_JOBS` | Set to on to list the batch tool (POST /api/batch: one fixed-price tool on many inputs for one payment); unset, it is unlisted and answers 503. |  | `src/tools/batch-kit.js` |
+| `BATCH_JOBS` | Set to on to list the batch tool (POST /api/batch: one fixed-price tool on many inputs for one payment); unset, it is unlisted and answers 503. |  | `src/tool-requirements.js`, `src/tools/batch-kit.js` |
 | `BATCH_MAX_ITEMS` | Most inputs one batch call takes (default 20; 1 to 100). |  | `src/tools/batch-kit.js` |
 
 ## BAZAAR
@@ -254,8 +255,8 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `CDP_API_KEY_ID` | Coinbase Developer Platform key id: settlement through its facilitator and Bazaar discovery. |  | `src/cdp-facilitator.js`, `src/guides.js`, `src/integration-pages.js` and 2 more |
-| `CDP_API_KEY_SECRET` | Coinbase Developer Platform key secret (a credential, set on the host). |  | `src/cdp-facilitator.js`, `src/guides.js`, `src/integration-pages.js` and 2 more |
+| `CDP_API_KEY_ID` | Coinbase Developer Platform key id: settlement through its facilitator and Bazaar discovery. |  | `src/cdp-facilitator.js`, `src/guides.js`, `src/integration-pages.js` and 4 more |
+| `CDP_API_KEY_SECRET` | Coinbase Developer Platform key secret (a credential, set on the host). |  | `src/cdp-facilitator.js`, `src/guides.js`, `src/integration-pages.js` and 4 more |
 | `CDP_FACILITATOR_URL` | Cdp facilitator URL. |  | `src/payments.js` |
 | `CDP_ONRAMP_API_KEY_ID` | Coinbase Developer Platform key id used only to mint one-time Onramp session tokens for POST /api/onramp-session, kept apart from the settlement key. With CDP_ONRAMP_PROJECT_ID and CDP_ONRAMP_API_KEY_SECRET it turns that route on; any of the three unset leaves it unregistered. |  | `src/changelog.js`, `src/onramp-session.js` |
 | `CDP_ONRAMP_API_KEY_SECRET` | Secret of the Onramp-only key (a credential, set on the host); used only together with CDP_ONRAMP_API_KEY_ID, and to derive the key that signs the route's wallet challenges. |  | `src/changelog.js`, `src/onramp-session.js` |
@@ -298,7 +299,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `COINGECKO_API_KEY` | Key for the crypto market data provider (a credential, set on the host). |  | `src/changelog.js`, `src/coin-alert-switch.js`, `src/tools/coingecko-endpoint.js` and 1 more |
+| `COINGECKO_API_KEY` | Key for the crypto market data provider (a credential, set on the host). |  | `src/changelog.js`, `src/coin-alert-switch.js`, `src/tool-requirements.js` and 2 more |
 | `COINGECKO_API_TIER` | Plan tier of the crypto market data key (selects its host). |  | `src/tools/coingecko-endpoint.js` |
 | `COINGECKO_DAILY_MAX` | Coingecko daily maximum. | `300` | `src/tools/coingecko-rate.js` |
 | `COINGECKO_MAX_PER_MIN` | Coingecko maximum per minute. | `80` | `src/tools/coingecko-rate.js` |
@@ -341,25 +342,29 @@ holds it.
 | `CREDITS_DAILY_MAX_USD` | The most one buyer may buy in prepaid credits in any 24 hours, in USD; a pack above it is not offered. Never above the code ceiling CREDITS_DAILY_CEILING_USD (5000): a larger value reads as the ceiling. | `50` | `src/credits-sales.js` |
 | `CREDITS_DEBIT_WAIT_MS` | Credits debit wait, in milliseconds. | `3000` | `src/credits.js` |
 | `CREDITS_DIR` | Card store directories when no state database is set (default <data root>/credits and <data root>/human-checkout). |  | `src/credits.js` |
-| `CREDITS_EFW_AUTO_REFUND` | off, false, 0 or no stops the card refund made without review of a key's unspent balance after an early fraud warning (the key is still frozen and the balance listed as owed); on by default, inside the private table's day total (CREDITS_GUARDS_JSON). |  | `src/credits.js` |
-| `CREDITS_GUARDS_FILE` | A file holding the private credits table, read when CREDITS_GUARDS_JSON is unset. |  | `src/credits-guards.js` |
-| `CREDITS_GUARDS_JSON` | The private credits table (src/credits-guards.js): purchase checks, the card review outcomes a purchase is refused on, the automatic fraud-warning refund day total, the failed credits key bound, the connector sign-in limits and the balance page sign-in email budgets, as raw JSON or base64. A credential-like secret set on the host; never committed. Without a complete table credit sales and the connector sign-in stay off. docs/example-credits-guards.json shows the format. |  | `src/credits-guards.js` |
+| `CREDITS_EFW_AUTO_REFUND` | off, false, 0 or no stops the card refund made without review of a key's unspent balance after an early fraud warning on a case the card network stopped itself (case_type block); every other warning sends nothing and is listed as owed for approval whatever this says (the key is frozen either way); on by default, inside the private table's day total (CREDITS_GUARDS_JSON). |  | `src/credits.js` |
+| `CREDITS_GUARDS_FILE` | A file holding the private credits table, read when CREDITS_GUARDS_JSON is unset. |  | `src/card-setup.js`, `src/credits-guards.js`, `src/rail-switches.js` |
+| `CREDITS_GUARDS_JSON` | The private credits table (src/credits-guards.js): purchase checks, the card review outcomes a purchase is refused on, the automatic fraud-warning refund day total, the failed credits key bound, the connector sign-in limits and the balance page sign-in email budgets, as raw JSON or base64. A credential-like secret set on the host; never committed. Without a complete table credit sales and the connector sign-in stay off. docs/example-credits-guards.json shows the format. |  | `src/card-setup.js`, `src/credits-guards.js`, `src/rail-switches.js` |
 | `CREDITS_HOLD_REFRESH_MAX_MS` | Credits hold refresh maximum, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_INDEXES` | Prepaid credits table indexes built in the background; off leaves them to an operator. | `on` | `src/credits.js` |
 | `CREDITS_INDEX_DELAY_MS` | Delay before the prepaid credits index build starts after the store's first load, in milliseconds. | `60000` | `src/credits.js` |
+| `CREDITS_KEY_IDLE_DAYS` | Days without a use after which a credits key's next use is counted for the operator as an idle return (1 to 3650). Counts only; no call is refused for it. |  | `src/credits-key-watch.js` |
+| `CREDITS_KEY_NETWORK_WATCH` | Set to on to keep, per credits key, keyed digests of the networks it was used from (never an address), so an idle return from a network not on file is counted for the operator. Off, nothing is kept. Turn it on together with the privacy page's sentence for it. |  | `src/credits-key-watch.js` |
+| `CREDITS_KEY_WATCH_FILE` | File the credits key network watch keeps its digests in on a build with no state database. |  | `src/credits-key-watch.js` |
+| `CREDITS_KEY_WATCH_FLUSH_MS` | How often, in milliseconds, the credits key network watch folds new digests into its document. |  | `src/credits-key-watch.js` |
 | `CREDITS_MPP_PURCHASE` | on lets an existing business credits key be topped up with a fixed pack paid in stablecoins on Tempo over MPP (POST /api/credits/purchases), while CREDITS_SALES is on and MPP_SECRET_KEY, the state database, the shared store and the Tempo method are set. Unset, the route is not served and every surface reads as before; a top-up made while it was on is still settled and its state stays readable by its key. |  | `src/credits-sales.js` |
 | `CREDITS_OPS_COUNTS_FILE` | File the operator credits counts (checkouts, sign-ins, daily-cap refusals) are kept in on a build with no state database. |  | `src/credits-ops-counts.js` |
 | `CREDITS_PERSONAL_ALL` | on, together with CREDITS_PERSONAL_US, offers personal-use credits keys to buyers everywhere outside the regions under comprehensive US sanctions, with Stripe Tax computing any sales tax, VAT or GST inside the price at checkout; unset keeps personal use to the US. |  | `src/credits-sales.js` |
 | `CREDITS_PERSONAL_US` | on opens personal-use credits keys to people in the US (US billing, a checkout started from the US, and a card issued there when a card pays), while CREDITS_SALES is on; unset keeps keys to business and builder use. |  | `src/credits-sales.js` |
 | `CREDITS_PROMO_CODES` | on lets a credits checkout or top-up checkout take a promotion code made in the Stripe dashboard, while CREDITS_SALES is on; the credits loaded are unchanged and the sale, tax figures and any refund follow the amount paid. Unset, no checkout takes a code. |  | `src/credits-sales.js` |
-| `CREDITS_SALES` | 1, true, on or yes turns prepaid credit sales on; unset keeps them off. |  | `src/credits-sales.js` |
+| `CREDITS_SALES` | 1, true, on or yes turns prepaid credit sales on; unset keeps them off. |  | `src/credits-sales.js`, `src/rail-summary.js`, `src/rail-switches.js` and 1 more |
 | `CREDITS_STARTER_BALANCE` | Runtime switch for the one-time starter balance of promotional credit at a first connector sign-in (on by default; off: no starter balance is granted). |  | `src/credits-starter.js` |
 
 ## DATABENTO
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `DATABENTO_API_KEY` | Key for the stock data provider (a credential, set on the host). |  | `src/tools/databento.js`, `src/tools/stock-provider.js` |
+| `DATABENTO_API_KEY` | Key for the stock data provider (a credential, set on the host). |  | `src/tool-requirements.js`, `src/tools/databento.js`, `src/tools/stock-provider.js` |
 | `DATABENTO_BACKGROUND_DAILY_MAX_CALLS` | Databento background daily maximum calls. |  | `src/tools/databento.js` |
 | `DATABENTO_COST_TIMEOUT_MS` | Databento cost timeout, in milliseconds. | `5000` | `src/tools/databento.js` |
 | `DATABENTO_DATA_TIMEOUT_MS` | Databento data timeout, in milliseconds. | `12000` | `src/tools/databento.js` |
@@ -383,11 +388,11 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `DECIDE_CONFIG` | Decide config. |  | `src/decide/config.js` |
-| `DECIDE_INTERNAL_TOKEN` | Decide internal token (a credential, set on the host). |  | `src/decide/index-export.js`, `src/tools/decide-kit.js` |
+| `DECIDE_INTERNAL_TOKEN` | Decide internal token (a credential, set on the host). |  | `src/decide/index-export.js`, `src/tool-requirements.js`, `src/tools/decide-kit.js` |
 | `DECIDE_LEDGER_DB` | Decide ledger database. |  | `src/decide/ledger.js` |
 | `DECIDE_PENDING_REPLAY_MS` | Decide pending replay, in milliseconds. |  | `src/decide/ledger.js` |
 | `DECIDE_REPLAN_UNCHARGED_PER_HOUR` | Decide replan uncharged per hour. |  | `src/decide/replan-guard.js` |
-| `DECIDE_SERVICE_URL` | Decide service URL. |  | `src/tools/decide-kit.js` |
+| `DECIDE_SERVICE_URL` | Address of the decide service (services/decide) on the private network. With DECIDE_INTERNAL_TOKEN it lists the decide tools; unset, they are not listed. |  | `src/docs.js`, `src/tool-requirements.js`, `src/tools/decide-kit.js` |
 
 ## DECISION
 
@@ -427,6 +432,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `DISCOVERY_BUDGET_WAIT_MS` | How long an uncached search waits for the shared discovery budget before it is answered busy, in milliseconds (0 = no wait, 5000 at most). |  | `src/server.js` |
 | `DISCOVERY_CLIENT_BURST_MS` | Uncached search compute one client may save up and spend at once, in milliseconds (default twice DISCOVERY_CLIENT_CPU_MS). |  | `src/server.js` |
 | `DISCOVERY_CLIENT_CPU_MS` | Discovery client CPU, in milliseconds. |  | `src/server.js` |
 | `DISCOVERY_COMPUTE_DEADLINE_MS` | Discovery busy limit, in milliseconds (default 15000): counts a router query's wait for a backlog turn, not the turn; after a turn, at least 5 s more. |  | `src/server.js` |
@@ -448,14 +454,14 @@ holds it.
 | `EDGAR_13F_MAX_BYTES` | Most bytes of one 13F information table the EDGAR tools read; a larger table is refused before it is read. |  | `src/tools/edgar-kit.js` |
 | `EDGAR_FETCH_TIMEOUT_MS` | Edgar fetch timeout, in milliseconds. | `12000` | `src/tools/edgar-13f-datasets.js`, `src/tools/edgar-kit.js` |
 | `EDGAR_PARSE_DEADLINE_MS` | Deadline for one EDGAR document parse in the parse worker, in milliseconds; past it the worker is ended and the call refused. | `8000` | `src/tools/edgar-offthread.js` |
-| `EDGAR_USER_AGENT` | Edgar user agent. |  | `src/tools/edgar-kit.js` |
+| `EDGAR_USER_AGENT` | User-Agent sent to SEC EDGAR, in the form SEC asks for: a name and a contact email of yours. Unset on a self-hosted server, it is built from OPERATOR_SITE_NAME and OPERATOR_CONTACT_EMAIL. |  | `src/tools/edgar-kit.js` |
 | `EDGAR_XML_MAX_BYTES` | Most bytes of one filer-written EDGAR form, cover page or index the EDGAR tools read. |  | `src/tools/edgar-kit.js` |
 
 ## EMAIL
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `EMAIL_FROM` | Email from. |  | `src/email.js`, `src/sponsored-switch.js` |
+| `EMAIL_FROM` | The address this server sends mail from, one your mail provider lets you send as. With RESEND_API_KEY or ZEPTOMAIL_TOKEN it turns mail on: sign-in codes, receipts and monitor reports. Without it none is sent, and a credits sign-in says so. |  | `src/card-setup.js`, `src/email.js`, `src/rail-summary.js` and 2 more |
 | `EMAIL_FROM_NAME` | Email from name. |  | `src/email.js` |
 | `EMAIL_STATUS_FILE` | Email status file path. | `/data/email-status.json` | `src/email.js` |
 
@@ -514,7 +520,7 @@ holds it.
 | `FACILITATOR_SVM_GAS_MIN_SETTLEMENTS` | Solana fee payer runway, in settlements, under which it reads low (default 500). |  | `src/facilitator-gas.js` |
 | `FACILITATOR_SVM_LAMPORTS_PER_SETTLEMENT` | Lamports one Solana settlement is budgeted at: two signatures of base fee plus a priority-fee allowance (default 20000). |  | `src/facilitator-gas.js` |
 | `FACILITATOR_UNREAD_PAGE_HOURS` | Facilitator unread page, in hours. |  | `src/changelog.js`, `src/tool-failure-monitor.js` |
-| `FACILITATOR_URL` | An x402 facilitator URL to use instead of the built-in facilitator list. |  | `src/payments.js` |
+| `FACILITATOR_URL` | An x402 facilitator URL to use instead of the built-in facilitator list. |  | `src/payments.js`, `src/rail-summary.js`, `src/rail-switches.js` |
 
 ## FIRST
 
@@ -542,9 +548,9 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `FORM_INBOX` | on (exactly, with FORM_INBOX_KEY) offers hosted form inboxes, paid from a credits key whose email is proven; closing stops new inboxes and posts while owners still read, export and delete; unset or any other value leaves the tool unlisted and unsold, and every form inbox route answers a free 503. |  | `src/credits-sales.js`, `src/form-inbox-copy.js`, `src/form-inbox-switch.js` |
+| `FORM_INBOX` | on (exactly, with FORM_INBOX_KEY) offers hosted form inboxes, paid from a credits key whose email is proven; closing stops new inboxes and posts while owners still read, export and delete; unset or any other value leaves the tool unlisted and unsold, and every form inbox route answers a free 503. |  | `src/credits-sales.js`, `src/form-inbox-copy.js`, `src/form-inbox-switch.js` and 1 more |
 | `FORM_INBOX_DIR` | Directory for form inboxes (one private file per inbox) when no state database is set. |  | `src/form-inbox.js` |
-| `FORM_INBOX_KEY` | 32 bytes (64 hex characters or base64) that seal each inbox's bot-check secret and key the visitor address digests; without a usable key form inboxes stay off. Changing it makes stored bot-check secrets unreadable. |  | `src/form-inbox-switch.js` |
+| `FORM_INBOX_KEY` | 32 bytes (64 hex characters or base64) that seal each inbox's bot-check secret and key the visitor address digests; without a usable key form inboxes stay off. Changing it makes stored bot-check secrets unreadable. |  | `src/form-inbox-switch.js`, `src/tool-requirements.js` |
 | `FORM_INBOX_MAX` | Most form inboxes held at once on this server. | `500` | `src/form-inbox.js` |
 | `FORM_INBOX_MAX_PER_OWNER` | Most form inboxes one credits key holds at once. | `20` | `src/form-inbox.js` |
 
@@ -554,7 +560,7 @@ holds it.
 | --- | --- | --- | --- |
 | `FREE_ALERTS` | Free alerts. |  | `src/server.js` |
 | `FREE_ALERTS_SECRET` | Free alerts secret (a credential, set on the host). |  | `src/server.js` |
-| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/changelog.js`, `src/connector-pay.js` and 18 more |
+| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/boot-settings.js`, `src/changelog.js` and 20 more |
 
 ## FUNDING
 
@@ -587,8 +593,8 @@ holds it.
 | `GATEWAY_METERED_BILLING` | Gateway metered billing. |  | `src/gateway-meter.js`, `src/server.js` |
 | `GATEWAY_METERED_MAX_QUOTE_USD` | Gateway metered maximum quote, in USD. | `2` | `src/tools/llm-gateway-kit.js` |
 | `GATEWAY_METER_MIN_SETTLE_USD` | Gateway meter minimum settle, in USD. | `0.001` | `src/gateway-meter.js` |
-| `GATEWAY_NANOPAYMENTS` | Gateway nanopayments. |  | `src/gateway-nanopayments.js` |
-| `GATEWAY_NANOPAYMENT_NETWORKS` | Gateway nanopayment networks. |  | `src/changelog.js`, `src/gateway-nanopayments.js` |
+| `GATEWAY_NANOPAYMENTS` | on adds the Circle Gateway batched option beside the plain accept, at the same price and to the same payTo, on the networks GATEWAY_NANOPAYMENT_NETWORKS names; unset or any other value leaves it off. |  | `src/gateway-nanopayments.js`, `src/rail-switches.js` |
+| `GATEWAY_NANOPAYMENT_NETWORKS` | Comma list of networks the Circle Gateway batched option is offered on (default arc,base; polygon and arbitrum can be named); a name it cannot settle is ignored with a boot warning. |  | `src/changelog.js`, `src/gateway-nanopayments.js`, `src/rail-switches.js` |
 | `GATEWAY_PENDING_FILE` | Gateway pending file path. | `/data/gateway-pending.json` | `src/gateway-nanopayments.js` |
 | `GATEWAY_PENDING_RESOLVE_MS` | Gateway pending resolve, in milliseconds. |  | `src/gateway-nanopayments.js` |
 | `GATEWAY_PENDING_UNRESOLVED_HOURS` | Gateway pending unresolved, in hours. |  | `src/gateway-nanopayments.js` |
@@ -617,7 +623,7 @@ holds it.
 | `HANGUP_FORGIVE_FILE` | Hangup forgive file path. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_GLOBAL_USD` | Hangup forgive global, in USD. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_KEY_USD` | Hangup forgive key (a credential, set on the host), in USD. |  | `src/hangup-forgiveness.js` |
-| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/blocking-domains.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 5 more |
+| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/blocking-domains.js`, `src/credits-key-watch.js`, `src/discovery-refusals.js` and 6 more |
 | `HANGUP_FORGIVE_WINDOW_MS` | Hangup forgive window, in milliseconds. | `86400000` | `src/hangup-forgiveness.js` |
 | `HANGUP_INFLIGHT_WINDOW_MS` | Hangup inflight window, in milliseconds. | `900000` | `src/hangup-forgiveness.js` |
 
@@ -665,7 +671,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `IDEM_INFLIGHT_MAX_MS` | Idem inflight maximum, in milliseconds. |  | `src/idempotency-store.js` |
-| `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference as private files on this process's disk (default agent402-idempotency-answer-cache under the data root: AGENT402_DATA_DIR, else /data when mounted, else /tmp); keep "cache" in its name so the file backup leaves it out. |  | `src/idempotency-large.js` |
+| `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference as private files on this process's disk (default agent402-idempotency-answer-cache under the data root, AGENT402_DATA_DIR); keep "cache" in its name so the file backup leaves it out. |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_DISK_MAX_MB` | Most megabytes of large replay answers kept on disk at once (default 2048). |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_MEMORY_MAX_MB` | Most megabytes of large replay answers being written, or read whole, at once (default 96, one answer at the replay bound). A replay sent from its file holds a slice and is not counted here. |  | `src/idempotency-large.js` |
 | `IDEM_TTL_MS` | Idem lifetime, in milliseconds. |  | `src/idempotency-store.js` |
@@ -705,7 +711,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `INFLIGHT_COVER` | Inflight cover. |  | `src/inflight-cover-state.js` |
-| `INFLIGHT_COVER_KEPT_AT_ONCE_MS` | How long a wallet's last good balance read admits paid runs at once without a new read, in milliseconds (held between the read gap and five minutes). |  | `src/changelog.js`, `src/inflight-cover.js` |
+| `INFLIGHT_COVER_KEPT_AT_ONCE_MS` | How long a wallet's last good balance read admits paid runs at once without a new read, in milliseconds (held between the read gap and one minute). |  | `src/changelog.js`, `src/inflight-cover.js` |
 | `INFLIGHT_COVER_LIVE_TTL_MS` | Inflight cover live lifetime, in milliseconds. |  | `src/inflight-cover.js` |
 | `INFLIGHT_COVER_PAST_BUDGET_READS_PER_MIN` | Past the day's read budget, the most balance reads in any minute for all wallets together, per process (0 makes none). |  | `src/changelog.js`, `src/inflight-cover.js` |
 | `INFLIGHT_COVER_READS_DAILY_MAX` | Reads a day that reach the capped on-chain data host (unset: a fifth of HARDCAP_ALCHEMY_CALLS; never over half of it). |  | `src/upstream-hard-caps.js` |
@@ -809,14 +815,14 @@ holds it.
 | `LIGHTNING_MEMORY_STORE` | on keeps Lightning invoices in memory; honored only with the test wallet outside production (test suites). |  | `src/lightning-config.js` |
 | `LIGHTNING_MINT_MAX_PER_IP_MIN` | Lightning invoices minted per client address per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |
 | `LIGHTNING_MINT_MAX_PER_MIN` | Lightning invoices minted for everyone per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |
-| `LIGHTNING_MIN_PRICE_USD` | Least route price, in USD, that is offered Lightning. |  | `src/lightning-config.js` |
-| `LIGHTNING_NETWORK` | The Lightning network the wallet is on: mainnet, signet or regtest (no default; unset keeps Lightning off). |  | `src/lightning-config.js` |
+| `LIGHTNING_MIN_PRICE_USD` | Least route price, in USD, that is offered Lightning. |  | `src/lightning-config.js`, `src/rail-switches.js` |
+| `LIGHTNING_NETWORK` | The Lightning network the wallet is on: mainnet, signet or regtest (no default; unset keeps Lightning off). |  | `src/lightning-config.js`, `src/rail-switches.js` |
 | `LIGHTNING_REFUND_MAX_FEE_SATS` | Most a Lightning refund send may pay the network in fees, in sats. |  | `src/lightning-refunds.js` |
 | `LIGHTNING_SWEEP_HIGH_USD` | Received Lightning balance, in USD at the current rate, past which lightningBalance reads sweep_due. |  | `src/lightning-config.js` |
 | `LIGHTNING_TEST_RATE_USD` | A fixed BTC/USD rate for test suites; read only outside production, with the test wallet or a wallet on regtest or signet. |  | `src/server.js` |
 | `LIGHTNING_WALLET_MNEMONIC` | On this server only test-fake:<seed> (the in-memory test wallet, refused in production) is read; the real seed belongs in the Lightning wallet service only, and a seed set here is named in a boot line and never read. |  | `src/lightning-config.js`, `src/lightning-wallet.js` |
-| `LIGHTNING_WALLET_SECRET` | The shared secret (32 characters or more; secret) that signs every request to the Lightning wallet service and every answer from it; the same value is set on that service. Unset keeps Lightning off. |  | `src/lightning-config.js` |
-| `LIGHTNING_WALLET_URL` | The Lightning wallet service's address on the private network (http or https, no credentials); the service holds the wallet's seed and SDK. Unset keeps Lightning off. |  | `src/lightning-config.js` |
+| `LIGHTNING_WALLET_SECRET` | The shared secret (32 characters or more; secret) that signs every request to the Lightning wallet service and every answer from it; the same value is set on that service. Unset keeps Lightning off. |  | `src/lightning-config.js`, `src/rail-switches.js` |
+| `LIGHTNING_WALLET_URL` | The Lightning wallet service's address on the private network (http or https, no credentials); the service holds the wallet's seed and SDK. Unset keeps Lightning off. |  | `src/lightning-config.js`, `src/rail-switches.js` |
 
 ## LLM
 
@@ -892,14 +898,14 @@ holds it.
 | `MPP_LB_CACHE_FILE` | MPP lb cache file path. | `/data/mpp-leaderboard-cache.json` | `src/mpp-leaderboard.js` |
 | `MPP_LB_SOURCE` | MPP lb source. |  | `src/server/operator-ops.js`, `src/tempo-transfers.js` |
 | `MPP_LEADERBOARD` | MPP leaderboard. |  | `src/server.js` |
-| `MPP_LIGHTNING` | on offers the MPP lightning charge method once the wallet, network, MPP secret and state database are set; anything else: off. |  | `src/lightning-config.js` |
+| `MPP_LIGHTNING` | on offers the MPP lightning charge method once the wallet, network, MPP secret and state database are set; anything else: off. |  | `src/lightning-config.js`, `src/rail-switches.js` |
 | `MPP_OFFER_WITHHOLD_USER_AGENTS` | Comma list of User-Agent prefixes whose 402s carry no MPP challenge, only the x402 offer (default python-httpx/; off turns it off). The header X-Payment-Offers: mpp, or an Accept-Payment header naming an MPP method, restores the challenges. The Python MPP SDK sends Accept-Payment from version 0.11.0; a python-httpx client on an earlier version sends X-Payment-Offers: mpp. |  | `src/changelog.js`, `src/mpp-offer-gate.js` |
 | `MPP_RECONCILE` | MPP reconcile. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_EXPLAINED_FILE` | MPP reconcile explained file path. | `/data/mpp-reconcile-explained.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 22 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 25 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -908,7 +914,7 @@ holds it.
 | `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` | Most unsettled spend across one wallet's MPP session channels, in USD (default 5). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SETTLE_INTERVAL_SECONDS` | Longest an MPP session channel's unsettled spend waits for a settlement, in seconds (default 600; at least 30). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SETTLE_MIN_USD` | Unsettled spend at which the sweep settles an open MPP session channel, in USD (default 0.25). |  | `src/mpp-sessions.js` |
-| `MPP_SESSION_SLUGS` | Narrows MPP session payments to these tool slugs (comma list) plus the polling tools named in `src/mpp-session-slugs.js`; unset offers them on every eligible tool. |  | `src/changelog.js`, `src/mpp-sessions.js` |
+| `MPP_SESSION_SLUGS` | Narrows MPP session payments to these tool slugs (comma list) plus the polling tools named in `src/mpp-session-slugs.js`; unset offers them on every eligible tool. |  | `src/changelog.js`, `src/mpp-sessions.js`, `src/rail-switches.js` |
 | `MPP_SESSION_STORE` | Store for MPP session channel state when no state database and no Redis is configured; memory names the single-process store (lost on restart). |  | `src/mpp-session-store.js` |
 | `MPP_SESSION_SUGGESTED_DEPOSIT_USD` | Deposit a session challenge suggests, in USD (default 1; ten calls' worth when that is more). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SWEEP_SECONDS` | Interval between MPP session sweeps (close requests answered, channels settled), in seconds (default 120; 15 to 300, well inside the escrow's 900-second close grace). |  | `src/mpp-sessions.js` |
@@ -933,7 +939,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `NETWORK` | Primary payment network (base or base-sepolia). | `base` | `src/mpp-shim.js`, `src/public-networks.js`, `src/server.js` |
+| `NETWORK` | Primary payment network (base or base-sepolia). | `base` | `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/public-networks.js` and 4 more |
 | `NETWORK_KIT_USER_AGENT` | Network kit user agent. |  | `src/tools/network-kit2.js` |
 | `NETWORK_PRICE_FLOORS` | Network price floors. |  | `src/network-floors.js` |
 | `NETWORK_PRICE_PREMIUMS` | Network price premiums. |  | `src/payments.js` |
@@ -981,7 +987,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `OPENAI_API_KEY` | Openai API key (a credential, set on the host). |  | `src/changelog.js`, `src/tools/judge-kit.js`, `src/tools/moderate-kit.js` and 1 more |
+| `OPENAI_API_KEY` | Openai API key (a credential, set on the host). |  | `src/changelog.js`, `src/human-checkout.js`, `src/tool-requirements.js` and 3 more |
 | `OPENAI_DECISIONS_URL` | Openai decisions URL. | `https://api.openai.com/v1/decisions` | `src/tools/judge-kit.js` |
 | `OPENAI_OVER_OPENROUTER` | off sends calls to OpenAI's models (text, embeddings, transcription, images, decisions) to OpenAI's own API only; by default they go through the model aggregator first while its key is set. |  | `src/decision-one.js`, `src/tools/openai-upstream.js` |
 
@@ -989,14 +995,14 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on the routes with no other key. |  | `src/changelog.js`, `src/decision-one.js`, `src/model-catalog.js` and 7 more |
+| `OPENROUTER_API_KEY` | Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on the routes with no other key. |  | `src/changelog.js`, `src/decision-one.js`, `src/human-checkout.js` and 9 more |
 | `OPENROUTER_FLEX` | Openrouter flex. | `on` | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_LOW_CREDITS_USD` | Openrouter low credits, in USD. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_LOW_KEY_LIMIT_FRACTION` | Openrouter low key limit fraction. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_MANAGEMENT_KEY` | Model aggregator management key, read only for the credits low-water alarm. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_PROVIDER_SORT` | Openrouter provider sort. | `on` | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_SPEECH_MODELS_URL` | Address of the live speech model list the speech routes read for each model's voices (a test stub; unset reads the upstream's own list, in production only). | `https://openrouter.ai/api/v1/audio/speech/models` | `src/speech-live-voices.js` |
-| `OPENROUTER_TTS_ENABLED` | Openrouter speech enabled (switch). |  | `src/changelog.js`, `src/server.js`, `src/tools/llm-gateway-kit.js` |
+| `OPENROUTER_TTS_ENABLED` | true lists and serves /v1/audio/speech (with OPENROUTER_API_KEY); unset, the route is not listed. |  | `src/changelog.js`, `src/server.js`, `src/tool-requirements.js` and 1 more |
 
 ## OPERATOR
 
@@ -1006,20 +1012,30 @@ holds it.
 | `OPERATOR_ACCESS_FLUSH_MS` | How often, in milliseconds, the operator access record's counted rows are folded into its document. |  | `src/operator-access-record.js` |
 | `OPERATOR_ACTOR_TOKENS` | Per-actor operator tokens as JSON: actor name to the SHA-256 digest of its token and the routes it is honored on (docs/operator-actors.md). Digests only, never a token. |  | `src/changelog.js`, `src/operator-actors.js`, `src/seller-ad-refund-click.js` |
 | `OPERATOR_AUTH_FAIL_ALERT` | Failed operator-token attempts per hour before the guessing alarm pages. | `100` | `src/server/operator-auth.js` |
+| `OPERATOR_CONTACT_EMAIL` | Public contact address of a self-hosted server's operator: the footer contact link, /company, the openapi contact block and every place a page tells a reader where to write. |  | `src/operator-identity.js` |
+| `OPERATOR_DOCS` | Set to off on a self-hosted server to leave out the software's own docs and guides: the menus, the sitemap, search and /llms.txt stop listing them, /guides goes to /docs, and an old /docs/<page> link goes to that page in the public repository. /docs, /docs/api and the other pages made from the server's own catalog stay. On by default; not read on the hosted service. |  | `src/operator-identity.js` |
 | `OPERATOR_LEGACY_TOKEN` | Set to off to refuse the shared operator token (AGENT402_OPERATOR_TOKEN) once every caller has an actor token; unset, it is accepted. |  | `src/operator-actors.js` |
+| `OPERATOR_LEGAL_ENTITY` | Optional legal entity behind a self-hosted server (for example a registered company name), shown on /company and in the site's structured data. |  | `src/operator-identity.js` |
+| `OPERATOR_NAME` | Who runs this self-hosted server, as its pages, /.well-known/x402 and the connector name it (a person, team or company). Unset, they say "This server is run by its operator." Not read on the hosted service. |  | `src/operator-identity.js` |
 | `OPERATOR_PASSKEYS_FILE` | Operator passkey store file path when the server runs without a state database. |  | `src/operator-passkeys.js` |
 | `OPERATOR_PASSKEY_ENROLL` | Set to on to let a signed-in operator browser session register a passkey; unset, no passkey can be added. |  | `src/operator-passkeys.js` |
+| `OPERATOR_PRIVACY_URL` | URL of the operator's own privacy notice. A self-hosted server's /privacy links it; unset, /privacy says none is published. |  | `src/operator-identity.js` |
+| `OPERATOR_REFUND_URL` | URL of the operator's own refund policy. A self-hosted server's /refunds and refund-terms document link it; unset, /refunds says none is published. Not read on the hosted service. |  | `src/changelog.js`, `src/operator-identity.js` |
 | `OPERATOR_SESSION_IDLE_SECONDS` | Idle lifetime of a browser operator session, in seconds. |  | `src/operator-session-limits.js` |
 | `OPERATOR_SIGN_IN_WATCH_FILE` | Operator sign-in watch file path when the server runs without a state database. |  | `src/operator-sign-in-watch.js` |
+| `OPERATOR_SITE_NAME` | Optional name of a self-hosted site. It replaces Agent402 in the header, the footer and page titles, a plain mark replaces the Agent402 logo there and in the icon files, and the structured data, the outbound SEC User-Agent, the agent card, /llms.txt, the OpenAPI title, the x402 manifest, the connector's server name and outgoing mail use it. Unset, those machine documents carry the server's host name. See TRADEMARKS.md for what a copy of the software may call itself. |  | `src/changelog.js`, `src/operator-identity.js` |
+| `OPERATOR_TERMS_URL` | URL of the operator's own terms of service. A self-hosted server's /terms links it; unset, /terms says the terms are set by the operator and that none are published. |  | `src/operator-identity.js` |
+| `OPERATOR_TOOLS_DIR` | A folder on this machine with your own tools: each .js or .mjs file in it has one tool, or a list of them, as its default export. Read and checked at boot; a mistake stops the boot with the file and the tool named. The files run as part of the server. See Self-Hosting, Your own tools and upgrades. |  | `src/changelog.js`, `src/own-tools.js` |
 
 ## OUR
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `OUR_ALGORAND_WALLETS` | Our algorand wallets. |  | `src/revenue-live.js` |
-| `OUR_SOLANA_WALLETS` | Our solana wallets. |  | `src/revenue-live.js` |
+| `OUR_SOLANA_WALLETS` | Comma-separated Solana addresses of this server's own wallets, whose payments are counted as internal and not as sales. Unset, a self-hosted server uses its SOLANA_WALLET_ADDRESS. |  | `src/revenue-live.js` |
 | `OUR_STELLAR_WALLETS` | Our stellar wallets. |  | `src/revenue-live.js` |
-| `OUR_WALLETS` | Our wallets. |  | `src/revenue-live.js` |
+| `OUR_WALLETS` | Comma-separated EVM addresses of this server's own wallets (sales they pay are counted as ours, not outside); set, it replaces the built-in list. Unset, a self-hosted server uses its WALLET_ADDRESS. |  | `src/own-wallet-list.js` |
+| `OUR_WALLETS_EXTRA` | Comma-separated EVM addresses added to our own wallets (the committed list, or OUR_WALLETS when set) without replacing any; for a test wallet whose address is kept out of the repository. |  | `src/own-wallet-list.js` |
 
 ## OUTBOUND
 
@@ -1054,7 +1070,7 @@ holds it.
 | --- | --- | --- | --- |
 | `PAYMENT_GUIDE_402` | First-contact 402 payment guide block; on unless set to off. |  | `src/changelog.js`, `src/server.js` |
 | `PAYMENT_LOCAL_SIGNATURE_CHECK` | Set to off to stop the refused-credential gate recovering an x402 EVM payment's signature before any facilitator call; such a payment is then read as unchecked (src/refused-credential-gate.js). |  | `src/refused-credential-gate.js` |
-| `PAYMENT_NETWORKS` | Comma list of networks offered in each 402; the primary NETWORK is always first. |  | `src/mpp-shim.js`, `src/payments.js` |
+| `PAYMENT_NETWORKS` | Comma list of networks offered in each 402; the primary NETWORK is always first. |  | `src/mpp-shim.js`, `src/payments.js`, `src/rail-switches.js` and 1 more |
 | `PAYMENT_REFUSALS_FILE` | Payment refusal record file path when the server runs without a state database. |  | `src/payment-refusals.js` |
 | `PAYMENT_REQUIRED_BODY` | Payment required body. |  | `src/payment-required-compact.js`, `src/server.js` |
 | `PAYMENT_REQUIRED_COMPACT` | Payment required compact. |  | `src/changelog.js`, `src/payment-required-compact.js` |
@@ -1105,9 +1121,10 @@ holds it.
 | `POW_ALLOW_EPHEMERAL` | Proof-of-work allow ephemeral. |  | `src/pow.js`, `src/router-pool.js` |
 | `POW_CHALLENGE_PER_MIN` | Proof-of-work challenge per minute. |  | `src/server.js` |
 | `POW_DB_PATH` | Proof-of-work database path. |  | `src/pow.js` |
-| `POW_DIFFICULTY` | Proof-of-work difficulty in leading zero bits (8 to 28). |  | `src/pow.js` |
+| `POW_DIFFICULTY` | Proof-of-work difficulty in leading zero bits (8 to 28). |  | `src/pow.js`, `src/rail-switches.js` |
+| `POW_PG_CLAIM_MS` | Longest a proof-of-work redemption waits for the shared table's answer to its single-use claim, in milliseconds (20 to 5000). Past it a pure-CPU tool is served on the local check and a free tool with a cost per call is refused. |  | `src/pow.js` |
 | `POW_PG_REFRESH_MS` | Proof-of-work Postgres refresh, in milliseconds. |  | `src/pow.js` |
-| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/discovery-refusals.js` and 16 more |
+| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/credits-key-watch.js` and 18 more |
 | `POW_TTL_SECONDS` | Proof-of-work lifetime, in seconds. |  | `src/pow.js` |
 
 ## PRICE
@@ -1188,7 +1205,7 @@ holds it.
 | `REDIS_PERSISTENCE_FIRST_MS` | Redis persistence first, in milliseconds. | `2000` | `src/redis-persistence.js` |
 | `REDIS_PERSISTENCE_OP_MS` | Redis persistence op, in milliseconds. |  | `src/redis-persistence.js` |
 | `REDIS_PERSISTENCE_RETRY_MS` | Redis persistence retry, in milliseconds. |  | `src/redis-persistence.js` |
-| `REDIS_URL` | Redis connection string for shared limits, journals and caches across replicas. |  | `src/batch-settlement.js`, `src/cache.js`, `src/credits-sales.js` and 7 more |
+| `REDIS_URL` | Redis connection string for shared limits, journals and caches across replicas. |  | `src/batch-settlement.js`, `src/cache.js`, `src/credits-sales.js` and 9 more |
 
 ## REFERRAL
 
@@ -1259,8 +1276,8 @@ holds it.
 | `RENDER_WORKER_MIN_ATTEMPT_MS` | Render worker minimum attempt, in milliseconds. |  | `src/worker-client.js` |
 | `RENDER_WORKER_REQUIRED` | Render worker required. |  | `src/worker-client.js` |
 | `RENDER_WORKER_TIMEOUT_MS` | Render worker timeout, in milliseconds. |  | `src/worker-client.js` |
-| `RENDER_WORKER_TOKEN` | Render worker token (a credential, set on the host). |  | `src/worker-client.js` |
-| `RENDER_WORKER_URL` | Render worker URL. |  | `src/server.js`, `src/worker-client.js` |
+| `RENDER_WORKER_TOKEN` | Render worker token (a credential, set on the host). |  | `src/tool-requirements.js`, `src/worker-client.js` |
+| `RENDER_WORKER_URL` | Address of the browser and media worker (worker/). With RENDER_WORKER_TOKEN, the browser and media tools run there instead of in this process. |  | `src/server.js`, `src/tool-requirements.js`, `src/worker-client.js` |
 
 ## RERANK
 
@@ -1348,6 +1365,8 @@ holds it.
 | `ROUTER_CALLS_FILE` | File (NDJSON, appended) of the paid router call records the operator's /__operator/router-calls.json reads (the state database holds them, append-only, when one is configured). | `/data/router-calls.ndjson` | `src/router-calls.js` |
 | `ROUTER_CALLS_KEEP_DAYS` | Days of paid router call records kept: a whole number held between 30 and 90 (default 90). |  | `src/router-calls.js` |
 | `ROUTER_EXCLUDED_SELLER_HASHES` | Extra sellers the router never buys from, as a comma list of digests (sha256 of the lowercased registrable domain, first 20 hex); a host or any parent domain that hashes to one is excluded, while discovery still lists it. |  | `src/router-listed-only.js` |
+| `ROUTER_MARKET_DATA_CLEARED_ROUTE_HASHES` | Single routes whose market-data license the operator has read and cleared, as a comma list of digests (sha256 of "<METHOD> <origin><path>", first 20 hex: the method in capitals, the scheme and host lowercased, the path as served, no query); the router buys a stock, option or currency-market listing at exactly that route and no other route of its seller (default: none cleared). scripts/market-data-clearance-hash.js prints a digest. |  | `src/licensed-market-data.js` |
+| `ROUTER_MARKET_DATA_CLEARED_SELLER_HASHES` | Sellers whose market-data license the operator has read and cleared, as a comma list of digests (sha256 of the lowercased registrable domain, first 20 hex); the router buys stock, option and currency-market listings only from a host, or a subdomain of one, that hashes to an entry, or at a route on ROUTER_MARKET_DATA_CLEARED_ROUTE_HASHES (default: none cleared). |  | `src/licensed-market-data.js` |
 | `ROUTER_PEOPLE_JUDGE` | Router people-data judge on the buy path; off disables it (the personal-data rule alone decides). |  | `src/tool-judge.js` |
 | `ROUTER_PEOPLE_JUDGE_PROBABILITY` | Router people-data judge: the probability at or above which a listing is not bought. |  | `src/tool-judge.js` |
 | `ROUTER_PEOPLE_JUDGE_TIMEOUT_MS` | Router people-data judge timeout, in milliseconds. |  | `src/tool-judge.js` |
@@ -1364,7 +1383,7 @@ holds it.
 | `RUGCHECK_PAUSE` | Rugcheck pause. |  | `src/rugcheck-pause.js` |
 | `RUGCHECK_PAUSE_AFTER` | Rugcheck pause after. |  | `src/rugcheck-pause.js` |
 | `RUGCHECK_PAUSE_MS` | Rugcheck pause, in milliseconds. |  | `src/rugcheck-pause.js` |
-| `RUGCHECK_TOOLS` | on lists the Solana token-safety tools and products that depend on that data source. |  | `src/rugcheck-switch.js` |
+| `RUGCHECK_TOOLS` | on lists the Solana token-safety tools and products that depend on that data source. |  | `src/rugcheck-switch.js`, `src/tool-requirements.js` |
 
 ## SANCTIONS
 
@@ -1409,6 +1428,7 @@ holds it.
 | --- | --- | --- | --- |
 | `SELLER_ADS` | on sells an outside seller one labeled ad for its own service (a flat price for 7 days, by card) and shows it on the search surfaces; closing shows the ads already paid for and sells none; anything else: off, and an ad still running is held, then ended after 7 days with its unused days owed back. A refund, by card or in USDC, is sent only by the operator's approval: a code from the daily mail pasted into seller-ad-refund.yml, or POST /__operator/seller-ads/refund-approve. Selling also needs the Stripe key, its webhook secret and the mail sender. |  | `src/credits-sales.js`, `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
 | `SELLER_ADS_FILE` | Seller ads store file path, used when no state database is set. |  | `src/seller-ads.js` |
+| `SELLER_ADS_FREE_WEEKS` | on lets the operator invite at most 5 sellers in all to one free 7-day ad each: POST /__operator/seller-ads/invite answers a single-use code that expires, and the seller enters it with its order. Needs SELLER_ADS=on with its keys, and SELLER_ADS_REVIEW not off. Every check runs and the ad waits to be read; there is no checkout, no payment, no sale and no refund. Anything else: off, and an order with a code is refused; a free ad already placed is read and runs as before. |  | `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
 | `SELLER_ADS_MAX` | Seller ads that may run at once (a whole number of at least 1, anything else reads as the default). With every place taken no checkout opens and the order page says when the next one opens. | `5` | `src/sponsored-switch.js` |
 | `SELLER_ADS_REVIEW` | Unset or any value but off: a paid seller ad waits until we have read it, shown nowhere and on its place, and starts when the operator approves it (its 7 days count from then); one declined, or not read within 3 days, does not start and its whole price is owed back until the operator approves the refund; one a screen matched, or whose payment is disputed, waits for a person or the bank instead. off: an ad starts at its payment. |  | `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
 | `SELLER_ADS_USDC` | on lets a seller ad's checkout take USDC beside the card, while SELLER_ADS is on and SELLER_ADS_REVIEW is not off: offered to an order from a US business opened from a US state other than New York, as the CDN places the request (no proven state: card only). An ad paid in USDC waits to be read, and a refund of one is sent only by the operator's approval: a code from the daily mail pasted into seller-ad-refund.yml, or POST /__operator/seller-ads/refund-approve. Anything else: off, card only; a refund still owed on an ad paid in USDC waits for that approval either way. The Stripe account needs its stablecoin payment method active. |  | `src/sponsored-listing-copy.js`, `src/sponsored-switch.js` |
@@ -1518,7 +1538,7 @@ holds it.
 | `SOLANA_UPSTREAM_BUYER_ADDRESS` | Solana upstream buyer address (read by the yearly totals instead of deriving it from the key). |  | `src/payee-totals.js` |
 | `SOLANA_UPSTREAM_BUYER_KEY` | Private key of the Solana spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/solana-buyer.js` |
 | `SOLANA_UPSTREAM_BUYER_LOW_USD` | Solana upstream buyer low, in USD. | `0.5` | `src/solana-buyer.js` |
-| `SOLANA_WALLET_ADDRESS` | Solana address that receives USDC; without it the Solana option is left out of every 402. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` and 1 more |
+| `SOLANA_WALLET_ADDRESS` | Solana address that receives USDC; without it the Solana option is left out of every 402. |  | `src/own-wallet-list.js`, `src/own-wallets.js`, `src/payments.js` and 2 more |
 
 ## SOLVADOR
 
@@ -1604,7 +1624,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `STATE_DATABASE_URL` | Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root. |  | `src/lightning-config.js`, `src/payments.js`, `src/router-pool.js` and 4 more |
+| `STATE_DATABASE_URL` | Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root. |  | `src/lightning-config.js`, `src/payments.js`, `src/rail-summary.js` and 6 more |
 | `STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS` | State database statement and idle-in-transaction limit for the backup snapshot only, in milliseconds. | `600000` | `src/state-db.js` |
 | `STATE_DB_BACKUP_TOTAL_TIMEOUT_MS` | Time limit for the whole backup snapshot, in milliseconds; tables not staged by then are reported failed. | `1800000` | `src/state-db.js` |
 | `STATE_DB_CONNECT_TIMEOUT_MS` | State database connect timeout, in milliseconds. | `10000` | `src/state-db.js` |
@@ -1649,7 +1669,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `STOCK_DATA_PROVIDER` | Stock data provider behind stock-history, daily venue bars at least 24 hours old (off lists none; stock-quote is never listed). |  | `src/tools/stock-provider.js` |
+| `STOCK_DATA_PROVIDER` | Stock data provider behind stock-history, daily venue bars at least 24 hours old (off lists none; stock-quote is never listed). |  | `src/tool-requirements.js`, `src/tools/stock-provider.js` |
 | `STOCK_SWAP_READER_KEYED_DAILY_MAX` | The stock token swap reader's daily share of the keyed lane's shared call ceiling (getLogs requests; default three hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). The reader also stops for the day's rest once that ceiling's count reaches nine tenths of it. |  | `src/upstream-hard-caps.js` |
 | `STOCK_TOKEN_BARS_FILE` | File holding the stock token swap bars without a state database (default /data/stock-token-swap-bars.json, the temp directory without a volume). |  | `src/stock-swap-reader.js` |
 | `STOCK_TOKEN_HISTORY_READER` | on runs the background stock token swap reader (the bars behind stock-token-history and the 24-hour fields of stock-token-price); off stops it. Unset follows the crawl switch rules: on in a production boot, off under CI and elsewhere. It also needs a lane that serves historical logs on Robinhood Chain (the keyed lane or EVM_RPC_4663). |  | `src/stock-swap-reader.js` |
@@ -1660,10 +1680,10 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `STRIPE_AUTOMATIC_TAX` | true computes tax on report and monitor checkouts, taken out of the tax-included price (src/checkout-tax.js); unset adds no tax line. Turn it on only once the tax registrations are added in Stripe. |  | `src/checkout-tax.js` |
-| `STRIPE_PROFILE_ID` | Stripe profile id. |  | `src/mpp-stripe.js` |
-| `STRIPE_SECRET_KEY` | Turns on card checkout, monitors and the card wire (a credential, set on the host). |  | `src/human-checkout.js`, `src/mpp-stripe.js`, `src/server.js` and 4 more |
-| `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures (a credential, set on the host). |  | `src/sponsored-switch.js`, `src/stripe-subscriptions.js` |
-| `STRIPE_WEBHOOK_SECRET_NEXT` | A second Stripe webhook signing secret, accepted beside `STRIPE_WEBHOOK_SECRET` while two webhook endpoints deliver (a move of the endpoint's API version); unset afterwards (a credential, set on the host). |  | `src/sponsored-switch.js`, `src/stripe-subscriptions.js` |
+| `STRIPE_PROFILE_ID` | Stripe profile id: with STRIPE_SECRET_KEY, adds cards as an MPP payment method on the same 402. |  | `src/mpp-stripe.js`, `src/rail-switches.js` |
+| `STRIPE_SECRET_KEY` | Turns on card checkout, monitors and the card wire (a credential, set on the host). |  | `src/card-setup.js`, `src/human-checkout.js`, `src/mpp-stripe.js` and 7 more |
+| `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures (a credential, set on the host). |  | `src/card-setup.js`, `src/rail-summary.js`, `src/rail-switches.js` and 2 more |
+| `STRIPE_WEBHOOK_SECRET_NEXT` | A second Stripe webhook signing secret, accepted beside `STRIPE_WEBHOOK_SECRET` while two webhook endpoints deliver (a move of the endpoint's API version); unset afterwards (a credential, set on the host). |  | `src/card-setup.js`, `src/sponsored-switch.js`, `src/stripe-subscriptions.js` |
 
 ## SVM
 
@@ -1681,8 +1701,8 @@ holds it.
 | --- | --- | --- | --- |
 | `TEMPO_ACCESS_KEY_CHECK_TIMEOUT_MS` | Tempo access key check timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_API_BASE_URL` | Tempo API base URL. | `https://api.tempo.xyz` | `src/mpp-reconcile.js`, `src/mpp-tempo.js`, `src/sanctions-screen.js` and 1 more |
-| `TEMPO_API_KEY` | Turns on the Tempo rail (a credential, set on the host). |  | `src/credits-sales.js`, `src/mpp-tempo.js` |
-| `TEMPO_CURRENCY` | Comma list of Tempo tokens, one tempo/charge challenge each, in order; an address or a name (usdc = USDC.e, pathusd = pathUSD, ousd = OUSD). Put the token most buyers hold first (usdc,ousd keeps USDC.e first for stock clients). |  | `src/changelog.js`, `src/credits-purchase-wiring.js`, `src/mpp-sessions.js` and 3 more |
+| `TEMPO_API_KEY` | Turns on the Tempo rail (a credential, set on the host). |  | `src/credits-sales.js`, `src/mpp-tempo.js`, `src/rail-summary.js` and 1 more |
+| `TEMPO_CURRENCY` | Comma list of Tempo tokens, one tempo/charge challenge each, in order; an address or a name (usdc = USDC.e, pathusd = pathUSD, ousd = OUSD). Unset, the server offers USDC.e then OUSD: some agent wallets hold only one of the two, so offering both lets either kind pay. Put the token most buyers hold first (a stock client pays the first challenge); each token adds one challenge to every 402's headers. | `usdc,ousd` | `src/changelog.js`, `src/rail-switches.js`, `src/tempo-currencies.js` |
 | `TEMPO_DATA_API_KEY` | Tempo data API key (a credential, set on the host). |  | `src/sanctions-screen.js`, `src/tempo-transfers.js` |
 | `TEMPO_DECIMALS` | Tempo decimals. |  | `src/mpp-subscriptions.js`, `src/mpp-tempo.js` |
 | `TEMPO_EARLY_CONFIRM` | Tempo early confirm. |  | `src/server.js` |
@@ -1694,13 +1714,14 @@ holds it.
 | `TEMPO_LATE_CONFIRM_DELAYS_MS` | Tempo late confirm delays, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_LATE_CONFIRM_MAX_WATCHES` | Tempo late confirm maximum watches. |  | `src/mpp-tempo.js` |
 | `TEMPO_LATE_WATCH_FILE` | Tempo late watch file path. |  | `src/tempo-late-watches.js` |
+| `TEMPO_ON_TESTNET` | Set to on to offer Tempo mainnet (chain 4217) tempo/charge challenges on a server whose NETWORK is a testnet (base-sepolia). Unset, such a server offers no Tempo charge and says so once at boot: a test server does not ask for a payment in real funds (off by default). |  | `src/mpp-tempo.js` |
 | `TEMPO_PUSH_HELD_MAX_MINUTES` | Tempo push held maximum minutes. |  | `src/tempo-push-debts.js` |
-| `TEMPO_RECIPIENT_ADDRESS` | Tempo recipient address. |  | `src/credits-sales.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 2 more |
-| `TEMPO_RELAY` | Tempo relay. |  | `src/changelog.js`, `src/credits-sales.js`, `src/mpp-tempo.js` |
+| `TEMPO_RECIPIENT_ADDRESS` | Address that receives Tempo payments (unset: WALLET_ADDRESS). |  | `src/credits-sales.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 4 more |
+| `TEMPO_RELAY` | off verifies and broadcasts Tempo payments directly over the Tempo RPC, with no TEMPO_API_KEY; unset uses Tempo's hosted relay, which needs the key. |  | `src/changelog.js`, `src/credits-sales.js`, `src/mpp-tempo.js` and 2 more |
 | `TEMPO_RELAY_VALIDATE_ATTEMPTS` | Tempo relay validate attempts. |  | `src/mpp-tempo.js` |
 | `TEMPO_RELAY_VALIDATE_TIMEOUT_MS` | Tempo relay validate timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_RPC_URL` | Tempo RPC endpoint URL. | `https://rpc.tempo.xyz` | `src/inflight-cover.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 5 more |
-| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/changelog.js`, `src/mpp-sessions.js`, `src/privacy.js` |
+| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/changelog.js`, `src/mpp-sessions.js`, `src/privacy.js` and 2 more |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_KEY` | Tempo subscription fee payer key (a credential, set on the host). |  | `src/mpp-subscriptions.js`, `src/tempo-charge-sponsor.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD` | Tempo subscription fee payer low, in USD. | `0.25` | `src/mpp-subscriptions.js` |
 | `TEMPO_SUBSCRIPTION_RPC_TIMEOUT_MS` | Tempo subscription RPC endpoint timeout, in milliseconds. |  | `src/mpp-subscriptions.js` |
@@ -1729,6 +1750,8 @@ holds it.
 | `TOOL_FREE_FAIL_RATE` | Tool free fail rate. |  | `src/tool-failure-monitor.js` |
 | `TOOL_OUTPUT_EXAMPLES_FILE` | Tool output examples file path. |  | `src/tool-output-examples.js` |
 | `TOOL_OUTPUT_EXAMPLES_TEST_BARE` | Tool output examples test bare. |  | `src/server.js` |
+| `TOOL_OVERRIDES_FILE` | Path to a JSON file with this server's own per-call prices and off switches: {"prices": {"<slug>": 0.002}, "disabled": ["<slug>"], "disabledCategories": ["<category>"]}. Checked at boot; a mistake stops the boot and names the entry. Unset, the catalog is sold as listed. |  | `src/tool-overrides.js` |
+| `TOOL_OVERRIDES_JSON` | The same document as TOOL_OVERRIDES_FILE, inline as one line of JSON, for a platform without a file system of yours. Set one of the two, not both. |  | `src/tool-overrides.js` |
 | `TOOL_RELIABILITY_PUBLIC` | Per-tool reliability table on /api/reliability/tools; off (or 0, false, no) withdraws it: the route answers available:false and every surface that points to it drops the pointer. Unset = on. |  | `src/tool-reliability.js` |
 
 ## TOP
@@ -1757,9 +1780,9 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `TRIAL_PER_IP_PER_HOUR` | Trial per IP per hour. |  | `src/server.js` |
-| `TRIAL_PER_IP_PER_MIN` | Trial per IP per minute. |  | `src/server.js` |
-| `TRIAL_PER_TOOL_PER_HOUR` | Trial per tool per hour. |  | `src/server.js` |
+| `TRIAL_PER_IP_PER_HOUR` | Trial per IP per hour. |  | `src/no-wallet-paths.js` |
+| `TRIAL_PER_IP_PER_MIN` | Trial per IP per minute. |  | `src/no-wallet-paths.js` |
+| `TRIAL_PER_TOOL_PER_HOUR` | Trial per tool per hour. |  | `src/no-wallet-paths.js` |
 
 ## TWEET
 
@@ -1787,7 +1810,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `TYPESAFE_API_KEY` | Typesafe API key (a credential, set on the host). |  | `src/changelog.js`, `src/discovery-rerank.js`, `src/tool-judge.js` and 2 more |
+| `TYPESAFE_API_KEY` | Key for the judgment upstream (a credential, set on the host). Set, the judge and decisions tools are listed; unset, they are not. |  | `src/changelog.js`, `src/discovery-rerank.js`, `src/tool-judge.js` and 3 more |
 | `TYPESAFE_API_URL` | Typesafe API URL. | `https://api.typesafe.ai/v1/systemone` | `src/discovery-rerank.js`, `src/tool-judge.js`, `src/tools/judge-kit.js` and 1 more |
 | `TYPESAFE_CACHE_TTL_MS` | Typesafe cache lifetime, in milliseconds. | `43200000` | `src/wish-classify.js` |
 | `TYPESAFE_MAX_ROWS` | Typesafe maximum rows. | `60` | `src/wish-classify.js` |
@@ -1824,12 +1847,12 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/credits-sales.js`, `src/first-call-allowance.js`, `src/mcp-http.js` and 7 more |
+| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/credits-sales.js`, `src/first-call-allowance.js`, `src/mcp-http.js` and 11 more |
 | `WALLET_BLOCKLIST` | Wallet blocklist. |  | `src/wallet-blocklist-extra.js` |
 | `WALLET_CHUNK` | Wallet chunk. | `200` | `src/leaderboard.js` |
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |
 | `WALLET_DAILY_LEDGER_LOCK_WAIT_MS` | Without a state database: the longest a chain spend waits for the daily ledger file's lock that another process holds before it is refused (default 250, at least 50); the wait blocks the process while it lasts. |  | `src/external-spend-guard.js` |
-| `WALLET_ENS` | Wallet ENS. | `agent402.base.eth` | `src/server.js` |
+| `WALLET_ENS` | Display name for the receiving wallet (an ENS or Base name that resolves to WALLET_ADDRESS), shown beside the address in /.well-known/x402 and /api/stats. Unset, a self-hosted server shows no name; only the hosted service has a built-in one. |  | `src/operator-identity.js` |
 | `WALLET_LABEL_RULES` | Labels for the operator's weekly wallet count (src/wallet-labels.js): a JSON object, raw or base64, of lookbackDays, stable and rules. Unset or malformed: no wallet is labeled. The rules live only on the host. |  | `src/wallet-labels.js` |
 | `WALLET_PNL_KEYED_DAILY_MAX` | The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day. |  | `src/upstream-hard-caps.js` |
 | `WALLET_POSITIONS_KEYED_DAILY_MAX` | The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day. |  | `src/upstream-hard-caps.js` |
@@ -1852,7 +1875,7 @@ holds it.
 | `X_ACCESS_TOKEN` | X access token (a credential, set on the host). | `TWITTER_ACCESS_TOKEN` | `src/x-oauth.js` |
 | `X_API_KEY` | X API key (a credential, set on the host). | `TWITTER_API_KEY` | `src/x-oauth.js` |
 | `X_API_SECRET` | X API secret (a credential, set on the host). | `TWITTER_API_SECRET` | `src/x-oauth.js` |
-| `X_BEARER_TOKEN` | Read token for the X data tools (a credential, set on the host). |  | `src/tools/x-data-kit.js` |
+| `X_BEARER_TOKEN` | Read token for the X data tools (a credential, set on the host). Set, the five x- tools are listed; unset, they are not. |  | `src/tool-requirements.js`, `src/tools/x-data-kit.js` |
 | `X_DATA_DAILY_HARD_MAX_USD` | X data daily hard maximum, in USD. |  | `src/tools/x-data-kit.js` |
 | `X_DATA_DAILY_MAX_USD` | X data daily maximum, in USD. | `X_DATA_DAILY_HARD_MAX_USD` | `src/tools/x-data-kit.js` |
 | `X_MAX_POSTS_PER_CALL` | X maximum posts per call. | `10` | `src/tools/x-data-kit.js` |
@@ -1874,14 +1897,14 @@ holds it.
 | `X402_BATCH_CLAIM_INTERVAL_SECONDS` | Interval between x402 payment channel claim passes, in seconds. |  | `src/batch-settlement.js` |
 | `X402_BATCH_IDLE_REFUND_SECONDS` | Idle time after which an x402 payment channel's balance is refunded, in seconds. |  | `src/batch-settlement.js` |
 | `X402_BATCH_REFUND_INTERVAL_SECONDS` | Interval between x402 payment channel refund passes, in seconds. |  | `src/batch-settlement.js` |
-| `X402_BATCH_SETTLEMENT_NETWORKS` | Networks offering x402 payment channels (comma list of CAIP-2 ids); unset, empty, 0, false, off or no turns them off, and an entry that is not a CAIP-2 id is ignored. |  | `src/batch-settlement.js`, `src/changelog.js` |
-| `X402_BATCH_SETTLEMENT_STORE` | Store for x402 payment channel state; memory names the single-process store. |  | `src/batch-settlement.js` |
+| `X402_BATCH_SETTLEMENT_NETWORKS` | Networks offering x402 payment channels (comma list of CAIP-2 ids); unset, empty, 0, false, off or no turns them off, and an entry that is not a CAIP-2 id is ignored. |  | `src/batch-settlement.js`, `src/changelog.js`, `src/rail-summary.js` and 1 more |
+| `X402_BATCH_SETTLEMENT_STORE` | Store for x402 payment channel state; memory names the single-process store. |  | `src/batch-settlement.js`, `src/rail-switches.js` |
 | `X402_BINARY_LISTINGS` | X402 binary listings. |  | `src/tool-media-type.js` |
 | `X402_ECONOMY_DB` | X402 economy database. |  | `src/x402-economy.js` |
 | `X402_HOOK_FAULT_FOR_TEST` | X402 hook fault for test. |  | `src/x402-hook-guard.js` |
 | `X402_INDEX_CRAWL` | on crawls the external seller index regardless of environment detection; off stops it. |  | `src/changelog.js`, `src/revenue-live.js`, `src/router-pool.js` and 1 more |
 | `X402_INDEX_SEEDS` | X402 index seeds. |  | `src/x402-index.js` |
-| `X402_LNBTC` | on offers the x402 exact scheme on lnbtc (mainnet only) once the wallet, network, MPP secret and state database are set; anything else: off. |  | `src/lightning-config.js` |
+| `X402_LNBTC` | on offers the x402 exact scheme on lnbtc (mainnet only) once the wallet, network, MPP secret and state database are set; anything else: off. |  | `src/lightning-config.js`, `src/rail-switches.js` |
 | `X402_OWNERSHIP_PROOFS` | Ownership proofs served at /.well-known/x402 and in /openapi.json x-discovery: a comma list of 0x-prefixed signatures of this server's origin by a receiving EVM address; each is checked at boot and only one that recovers to a receiving address over this origin is served. Unset serves none. |  | `src/ownership-proofs.js` |
 | `X402_PAYWALL_FAILED_RECHECK_HOURS` | X402 paywall failed recheck, in hours. |  | `src/x402-index.js` |
 | `X402_PAYWALL_PROBES_PER_CYCLE` | X402 paywall probes per cycle. | `25` | `src/x402-index.js` |
@@ -1901,7 +1924,7 @@ holds it.
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
 | `X402_UPTO_GAS_SPONSOR_DAILY_MAX` | Most sponsored Permit2 approvals in a rolling 24 hours, all payers together (default 500; 0 sponsors none). |  | `src/upto-gas-budget.js` |
 | `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` | Most sponsored Permit2 approvals one wallet books in a rolling 24 hours (default 20; 0 sponsors no wallet). |  | `src/changelog.js`, `src/upto-gas-budget.js` |
-| `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/tools/policy-finder-kit.js`, `src/tools/room-types-multi.js` and 1 more |
+| `X402_UPTO_NETWORKS` | Networks offering the x402 upto (metered) scheme: a comma list of CAIP-2 ids, or all. Unset, upto is not offered, and room-types-batch, which is paid with upto or credits only, is not listed. |  | `src/payments.js`, `src/tool-requirements.js`, `src/tools/policy-finder-kit.js` and 2 more |
 
 ## Other
 
@@ -1910,17 +1933,17 @@ holds it.
 | `ACCEPTS_CAP_TEST_MAX` | A test seam read only under NODE_ENV=test: lowers the most payment options one 402 lists (2 to 15), so a paid-mode test can show what the cut leaves out. Never set on a server. |  | `src/accepts-cap.js` |
 | `ACCEPT_OUTPUT_SCHEMA` | Accept output schema. |  | `src/accept-output-schema.js` |
 | `ALCHEMY_API_KEY` | Key for the on-chain data host behind chain reads (a credential, set on the host). |  | `src/leaderboard.js`, `src/payer-operators.js`, `src/revenue-live.js` and 11 more |
-| `APOLLO_API_KEY` | Apollo API key (a credential, set on the host). |  | `src/tools/b2b-enrich-kit.js` |
+| `APOLLO_API_KEY` | Apollo API key (a credential, set on the host). |  | `src/tool-requirements.js`, `src/tools/b2b-enrich-kit.js` |
 | `AUDIO_DECODE_SLOTS` | Audio decode slots. |  | `src/tools/media-kit.js` |
 | `BING_SITE_URL` | Bing site URL. | `https://agent402.tools/` | `src/search-data.js` |
 | `BING_WEBMASTER_API_KEY` | Bing webmaster API key (a credential, set on the host). |  | `src/search-data.js` |
 | `BLS_API_KEY` | U.S. Bureau of Labor Statistics Public Data API v2 registration key (a credential, set on the host). us-macro-series reads BLS series keyless (v1, 25 queries a day) without it, 500 a day with it; reads are cached by decade. |  | `src/tools/us-macro-series.js` |
 | `BLS_DAILY_MAX` | Lowers the BLS API queries this server makes a UTC day (never raises it past the keyless or keyed limit); the CI sweep server sets it to the per-run cap. |  | `src/tools/us-macro-series.js` |
-| `BNB_PAYMENT_TOKENS` | The dollar token offered on BNB Chain: u or usd1 (no default); read the issuer's terms first. |  | `src/bnb-rail.js`, `src/changelog.js` |
-| `BNB_RAIL` | on offers x402 exact payments on BNB Chain (eip155:56), once the facilitator that settles it lists the chain; any other value is off. |  | `src/bnb-rail.js`, `src/payments.js` |
+| `BNB_PAYMENT_TOKENS` | The dollar token offered on BNB Chain: u or usd1 (no default); read the issuer's terms first. |  | `src/bnb-rail.js`, `src/changelog.js`, `src/rail-summary.js` and 1 more |
+| `BNB_RAIL` | on offers x402 exact payments on BNB Chain (eip155:56), once the facilitator that settles it lists the chain; any other value is off. |  | `src/bnb-rail.js`, `src/payments.js`, `src/rail-switches.js` |
 | `BOARD_SLOT_HOURS_TEST` | Test suites only: the UTC hours the seller boards rebuild at, so a suite can keep a slot away from its own run; ignored in production and when malformed. |  | `src/board-refresh-slots.js` |
-| `BRAVE_ANSWERS_API_KEY` | Brave answers API key (a credential, set on the host). |  | `src/server.js`, `src/tools/search.js` |
-| `BRAVE_API_KEY` | Key for the web search tools (a credential, set on the host). |  | `src/selfcheck.js`, `src/server.js`, `src/tools/llm-context-kit.js` and 1 more |
+| `BRAVE_ANSWERS_API_KEY` | Key for the web answer tool, a subscription of its own (a credential, set on the host); unset, the tool reads BRAVE_API_KEY. |  | `src/server.js`, `src/tool-requirements.js`, `src/tools/search.js` |
+| `BRAVE_API_KEY` | Key for the web search tools (a credential, set on the host). Unset, they stay listed, a call answers a free 503 ahead of every payment gate, and the boot log names them. |  | `src/selfcheck.js`, `src/server.js`, `src/tool-requirements.js` and 2 more |
 | `BUYER_ORIGIN_SOURCES` | Where paying buyers came from (src/buyer-origin.js): a JSON array of sources (capped at MAX_SOURCES), each {label, hosts, userAgents}, read at boot; a paid sale whose Referer or Origin host or User-Agent matches a source keeps only that label (else checker, for a User-Agent that says it checks services, or direct) for the operator's count at /__operator/sales-by-origin.json. Unset or malformed: nothing is read or kept. Labels and hosts live only on the host. |  | `src/buyer-origin.js`, `src/changelog.js` |
 | `BUYER_REFUSAL_WINDOW_MS` | Buyer refusal window, in milliseconds. |  | `src/tool-failure-monitor.js` |
 | `CERTSPOTTER_API_KEY` | Key for the second Certificate Transparency search behind cert-transparency (a credential, set on the host); unset, that leg is off and the first search answers alone. Its reads are held to 100 an hour per process. |  | `src/tools/network-kit2.js` |
@@ -1937,9 +1960,9 @@ holds it.
 | `COHORT_TOOLS_PER_DAY` | Cohort tools per day. |  | `src/sales-ledger.js` |
 | `COIN_ALERTS` | off stops new coin price alerts (unlisted, free 503); alerts already kept are still checked. They are offered only while COINGECKO_API_KEY is set. |  | `src/coin-alert-switch.js` |
 | `COIN_ALERTS_FILE` | File for coin price alerts and their queued deliveries. | `/data/coin-alerts.json` | `src/coin-alerts.js` |
-| `COMPANIES_HOUSE_API_KEY` | Key for the UK company register API (a credential, set on the host). Set, the five uk-company tools are listed; unset, they are unlisted and their routes answer a free 503. |  | `src/changelog.js`, `src/companies-house-switch.js` |
+| `COMPANIES_HOUSE_API_KEY` | Key for the UK company register API (a credential, set on the host). Set, the five uk-company tools are listed; unset, they are unlisted and their routes answer a free 503. |  | `src/changelog.js`, `src/companies-house-switch.js`, `src/tool-requirements.js` |
 | `COMPANY_POSTAL_ADDRESS` | Company postal address. |  | `src/email.js` |
-| `CONTRACTOR_REPORT` | on offers the federal contractor report (listed, sold by card and served); unset or any other value leaves it unlisted and unsold, and its route answers a free 503. |  | `src/contractor-report-switch.js` |
+| `CONTRACTOR_REPORT` | on offers the federal contractor report (listed, sold by card and served); unset or any other value leaves it unlisted and unsold, and its route answers a free 503. |  | `src/contractor-report-switch.js`, `src/tool-requirements.js` |
 | `CRYPTO_USER_AGENT` | Crypto user agent. |  | `src/tools/crypto-kit.js`, `src/tools/crypto-markets-kit.js` |
 | `DATABASE_URL` | Postgres connection string the analytics stores fall back to and the boot reachability ping reads. |  | `src/analytics-db.js`, `src/leads-db.js`, `src/search-data.js` |
 | `DATASET_MAX_ROWS` | Dataset maximum rows. |  | `src/dataset-snapshot.js` |
@@ -1957,7 +1980,7 @@ holds it.
 | `GA_MEASUREMENT_ID` | Analytics measurement id. |  | `src/ledger-chrome.js` |
 | `GITHUB_TRAFFIC_TOKEN` | Github traffic token (a credential, set on the host). |  | `src/transparency.js` |
 | `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/page-render-cache.js` and 3 more |
-| `GLAMA_MAINTAINER_EMAIL` | Maintainer address published in /.well-known/glama.json (a fork sets its own). | `help@agent402.tools` | `src/server.js` |
+| `GLAMA_MAINTAINER_EMAIL` | Maintainer address published in /.well-known/glama.json. Unset on a self-hosted server, OPERATOR_CONTACT_EMAIL is used, and with neither set the document is not served. |  | `src/server.js` |
 | `GONE_ROUTES_FILE` | Gone-route marks file path. | `/data/x402-gone-routes.json` | `src/x402-index.js` |
 | `GOOGLE_SITE_VERIFICATION` | Google site verification. |  | `src/ledger-chrome.js` |
 | `GSC_SERVICE_ACCOUNT_JSON` | Search Console service account JSON. |  | `src/search-data.js` |
@@ -1966,12 +1989,12 @@ holds it.
 | `HEIC_DECODE` | on decodes HEIC (HEVC-coded) photos for the image tools, image-ocr, barcode-decode and images-to-pdf, when the optional decoder package (libheif-js) is installed; unset or any other value runs no HEVC decoder and a HEIC photo sent to them answers 415 (image-exif reads HEIC EXIF either way). |  | `src/heic-switch.js` |
 | `HL_STALE_MAX_MS` | Hl stale maximum, in milliseconds. |  | `src/tools/hyperliquid-shared.js` |
 | `HOST_FIGURES_TTL_MS` | Host figures lifetime, in milliseconds. |  | `src/server.js` |
-| `HUNTER_API_KEY` | Hunter API key (a credential, set on the host). |  | `src/tools/b2b-enrich-kit.js` |
+| `HUNTER_API_KEY` | Hunter API key (a credential, set on the host). |  | `src/tool-requirements.js`, `src/tools/b2b-enrich-kit.js` |
 | `IMAGE_LINK_TIMEOUT_MS` | Image link timeout, in milliseconds. | `45000` | `src/tools/llm-images-fast-kit.js` |
 | `INDEXNOW_KEY` | Indexnow key (a credential, set on the host). |  | `src/server/text-surfaces.js` |
 | `JEV_DAILY_MAX_TOKENS` | Jev daily maximum tokens. |  | `src/tool-judge.js` |
 | `JEV_MODEL` | Jev model. | `jev-1.16.0` | `src/jev-model.js` |
-| `KALSHI_TOOLS` | on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503. |  | `src/kalshi-switch.js` |
+| `KALSHI_TOOLS` | on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503. |  | `src/kalshi-switch.js`, `src/tool-requirements.js` |
 | `L402` | on offers L402 (an invoice and a macaroon in WWW-Authenticate) on the routes Lightning pays, over the same wallet and invoice table; anything else: off. |  | `src/lightning-config.js` |
 | `LARGE_BODY_INFLIGHT_MAX_MB` | Large body inflight maximum MB. |  | `src/large-body-gate.js` |
 | `LEASE_RELEASE_RETRY_MS` | Lease release retry, in milliseconds. |  | `src/state-db.js` |
@@ -1985,19 +2008,20 @@ holds it.
 | `MARKET_SCAN_BUDGET_MS` | Market scan budget, in milliseconds. |  | `src/revenue-live.js` |
 | `MAX_CALL_USD` | Maximum call, in USD. | `0.75` | `src/leaderboard.js`, `src/revenue-live.js` |
 | `MAX_WALLETS_SCAN` | Maximum wallets scan. | `0` | `src/leaderboard.js` |
-| `METERED_MEDIA` | Speech, transcription and embedding tools settle on measured work for metered buyers (on). |  | `src/gateway-meter.js` |
+| `METERED_MEDIA` | Set to on to settle speech, transcription and embedding tools on measured work for metered buyers (off by default). |  | `src/gateway-meter.js` |
 | `MODEL_CATALOG_URL` | Model catalog URL. | `https://openrouter.ai/api/v1/models` | `src/model-catalog.js` |
 | `MPPSCAN_API_URL` | Mppscan API URL. | `https://www.mppscan.com/api/trpc/servers.list` | `src/mpp-index.js` |
 | `MPPSCAN_DISCOVERY_URL` | Mppscan discovery URL. | `https://www.mppscan.com/` | `src/mpp-index.js` |
 | `NAMED_AUDIO_MODELS` | Comma list of the named speech and transcription model ids to serve beside the default chains, or all (unset: none). Each also needs its cost row, inside the route's margin bound. |  | `src/changelog.js`, `src/speech-additions.js` |
 | `NETWORKS_VERIFY_AGE_MS` | Networks verify age, in milliseconds. |  | `src/crawl-cadence.js` |
 | `NEW_CATALOG_QUOTE_BURST` | New catalog quote burst. | `60` | `src/x402-index.js` |
-| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/accepts-cap.js`, `src/changelog.js`, `src/lightning-config.js` and 17 more |
+| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/accepts-cap.js`, `src/changelog.js`, `src/data-root.js` and 19 more |
 | `NVD_API_KEY` | Nvd API key (a credential, set on the host). |  | `src/tools/cve-kit.js` |
 | `OFFICE_QUEUE_MAX` | Office queue maximum. |  | `src/tools/office-pool.js` |
 | `OFFICE_WORKERS_MAX` | Office workers maximum. |  | `src/tools/office-pool.js` |
 | `OPENFDA_API_KEY` | Openfda API key (a credential, set on the host). |  | `src/tools/gov-kit.js` |
 | `OWED_ESCALATE_DAYS` | Owed escalate, in days. |  | `src/tempo-push-debts.js` |
+| `OWNER_LIST_ONLY_FILE` | File path for the hosts whose owners chose to stay listed and not be bought by the router, on a build with no state database. |  | `src/owner-listing-choice.js` |
 | `OWN_CARD_EMAILS_SHA256` | Comma list of sha256 hex digests of our own card checkout emails (trimmed and lower-cased before hashing; the email itself is never configured or stored). A card checkout or subscription invoice whose buyer email matches is booked internal; unset treats every buyer as outside. Never printed. |  | `src/own-sales.js` |
 | `OWN_CREDITS_KEY_IDS` | Comma list of our own prepaid credits key ids (the 12-character id on a purchase receipt and the balance page, not the key itself). A credits call or pack load on one is booked internal, so no public figure counts it; unset treats every key as outside. Never printed. |  | `src/own-sales.js` |
 | `PAYEE_TOTALS_FILE` | Where the spending wallets' yearly totals per recipient keep their progress without a state database. |  | `src/payee-totals.js` |
@@ -2005,7 +2029,7 @@ holds it.
 | `PERSIST_ONLY_CHANGED` | off rebuilds every seller origin on each index persist; unset, a persist with the state database and no cache file rebuilds only the origins written since their row. |  | `src/x402-index.js` |
 | `POLICY_ALERTS_FILE` | File for policy change alerts and their queued deliveries. | `/data/policy-alerts.json` | `src/policy-alerts.js` |
 | `POLICY_ALERT_MAX` | The most policy change alerts this server keeps; each is a site read once a day. | `2000` | `src/policy-alerts.js` |
-| `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/early-listener.js`, `src/server.js` |
+| `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/boot-settings.js`, `src/early-listener.js`, `src/own-copy.js` and 1 more |
 | `PRIVACY_EU_REPRESENTATIVE` | Our EU data protection representative, JSON (raw or base64) with name, address, email and an optional since date (YYYY-MM-DD); /privacy and /dpa print it only while set, and the operator view of /api/gateway-status reads privacyRepresentatives attention while it or the UK one is unset (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
 | `PRIVACY_UK_REPRESENTATIVE` | Our UK data protection representative, in the same JSON form as PRIVACY_EU_REPRESENTATIVE (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
 | `PROVIDER_REGIONS` | off serves OpenAI's and Anthropic's models everywhere; by default neither company's models are served to a buyer whose proven country is not on its own supported list (src/provider-region-lists.js), and another company's model answers where one can. |  | `src/provider-regions.js` |
@@ -2019,18 +2043,19 @@ holds it.
 | `REMOVED_ORIGINS_FILE` | Removed origins file path. |  | `src/x402-index.js` |
 | `REPLAY_CLAIM_OP_MS` | Bound on each shared-store command of a replay claim the route requires, in milliseconds (5000 when unset, never under SHARED_LIMITS_OP_MS): a store that answers inside it is waited for; past it the call is refused 503 with Retry-After. |  | `src/replay-guard.js` |
 | `REPORT_GROUNDING_NOTE` | Report grounding note. |  | `src/report-grounding.js` |
+| `REPORT_REWRITE` | Set to off to stop the one automatic rewrite of a report whose fact-check found figures it could not trace (on when unset; the rewrite runs only inside the report tier's own upstream cost ceiling and time limit). |  | `src/report-rewrite.js` |
 | `REPRICE_MAX_PER_CALL` | Reprice maximum per call. | `120` | `src/x402-index.js` |
 | `REPUTATION_RECHECK_GLOBAL_HOUR` | Seller reputation re-check requests accepted per hour across all callers. | `300` | `src/server.js` |
 | `REPUTATION_RECHECK_PER_IP_HOUR` | Seller reputation re-check requests one caller may send per hour. | `10` | `src/server.js` |
 | `RESALE_CLEARED_FOR_TEST` | Test suites only, never read in production: slugs a test boot treats as cleared for resale through a third party (comma list). |  | `src/resale-terms.js` |
 | `RESEARCH_DEBUG` | Research debug. |  | `src/tools/domain-audit-kit.js`, `src/tools/dossier-kit.js`, `src/tools/fund-report-kit.js` and 4 more |
 | `RESEARCH_SUBQUESTION_RERANK` | Runtime switch for per-sub-question source ranking in the research reports that plan many sub-questions (on by default; off: every source is ranked against the question). |  | `src/tools/research-deep-kit.js` |
-| `RESEND_API_KEY` | Resend API key (a credential, set on the host). |  | `src/email.js`, `src/sponsored-switch.js` |
+| `RESEND_API_KEY` | Resend API key, one of the two mail providers (a credential, set on the host). Mail also needs EMAIL_FROM. |  | `src/card-setup.js`, `src/email.js`, `src/rail-summary.js` and 2 more |
 | `ROUTABLE_SUMMARY_TTL_MS` | Routable summary lifetime, in milliseconds. |  | `src/x402-index.js` |
 | `SALES_LEDGER_DB` | Sales ledger database. |  | `src/sales-ledger.js` |
 | `SCORECARD_PUBLISH_TX` | Scorecard publish transaction. |  | `src/scorecard.js` |
 | `SCORECARD_REFRESH_MS` | Scorecard refresh, in milliseconds. |  | `src/scorecard.js` |
-| `SECURITY_CONTACT_EMAIL` | Contact address published in /.well-known/security.txt. |  | `src/server.js` |
+| `SECURITY_CONTACT_EMAIL` | Where a vulnerability report goes: an email address (or, on a self-hosted server, an https page), published in /.well-known/security.txt. Unset on a self-hosted server, OPERATOR_CONTACT_EMAIL is used, and with neither set the file is not served. |  | `src/operator-identity.js`, `src/server.js` |
 | `SEI_RELAY_TOKEN` | Sei relay token (a credential, set on the host). |  | `src/revenue-live.js` |
 | `SEI_RELAY_URL` | Sei relay URL. |  | `src/revenue-live.js` |
 | `SELF_SELLER_HOSTS` | Self seller hosts. |  | `src/x402-index.js` |
@@ -2046,11 +2071,13 @@ holds it.
 | `SUBSCRIPTIONS_REPLAY_MS` | Subscriptions replay, in milliseconds. |  | `src/stripe-subscriptions.js` |
 | `SUCCESSIONS_FILE` | Origin successions file path. | `/data/origin-successions.json` | `src/x402-index.js` |
 | `TELEMETRY_ID_SECRET` | Telemetry id secret (a credential, set on the host). |  | `src/payments.js`, `src/posthog.js`, `src/subject-wallet.js` and 1 more |
+| `TEST_RENDER_AS_HOSTED` | Test seam, set to 1 by the repository's test helpers: a loopback test boot renders as the hosted service, so the suites can assert the hosted pages. Ignored under NODE_ENV=production. Not a setting for a deployment. |  | `src/operator-identity.js` |
 | `TOKEN_TOP_TRADERS_KEYED_DAILY_MAX` | The token-top-traders tool's daily share of the keyed lane's shared call ceiling (HTTP requests to the keyed host; default fifteen hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day, before any read. |  | `src/upstream-hard-caps.js` |
-| `TRANSCRIBE_LONG` | Set to on to list and serve the thirty-minute transcription tier (/api/transcribe-long). |  | `src/tools/stt-kit.js` |
+| `TRANSCRIBE_LONG` | Set to on to list and serve the thirty-minute transcription tier (/api/transcribe-long). |  | `src/tool-requirements.js`, `src/tools/stt-kit.js` |
 | `TREASURY_YIELD_BUDGET_MS` | Treasury yield budget, in milliseconds. |  | `src/tools/macro-kit.js` |
 | `TREASURY_YIELD_REFRESH` | Treasury yield refresh. |  | `src/tools/macro-kit.js` |
 | `TRUST_PROXY_HOPS` | Number of reverse proxies that append X-Forwarded-For; 0 ignores the header. |  | `src/changelog.js`, `src/trust-proxy.js` |
+| `UNPAID_INPUT_CHECK` | Set to off to stop refusing a malformed request free before the 402 (default on in paid mode). |  | `src/server.js` |
 | `UNPAID_QUOTE_BUDGET_PER_HOUR` | Unpaid quote budget per hour. |  | `src/unpaid-quote-budget.js` |
 | `VERIFY_FAILOVER` | Verify failover. |  | `src/payments.js` |
 | `VIDEOS_MAX_WAIT_MS` | Videos maximum wait, in milliseconds. | `180000` | `src/tools/llm-images-fast-kit.js` |
@@ -2059,11 +2086,11 @@ holds it.
 | `VIDEO_PARK_MS` | Video park, in milliseconds. | `1800000` | `src/tools/llm-images-fast-kit.js` |
 | `VISA_CLI_PAYS` | Set to on once a Visa CLI payment has been seen to settle here: the MPP pages then say those agents can pay, while OUSD is offered (off by default). |  | `src/mpp-offers.js` |
 | `WARMING_GRACE_MS` | How long after listen a readiness 503 (a store still warming, with Retry-After) is kept out of the 5xx counts on serving health, in milliseconds (default 600000). Past it such a 503 is still counted under warming and counts as 5xx again, so a store that never warms pages. |  | `src/request-timing.js` |
-| `WEB_BOT_AUTH` | Web Bot Auth signature verification on requests (on). |  | `src/web-bot-auth.js` |
+| `WEB_BOT_AUTH` | Set to on to verify Web Bot Auth signatures on requests (off by default). |  | `src/web-bot-auth.js` |
 | `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database (else the /data volume, else memory). |  | `src/wind-down.js` |
 | `WIND_DOWN_FILE` | Where the stored wind-down switch lives without a state database (else the /data volume; with neither the switch is SERVICE_WIND_DOWN only). |  | `src/wind-down.js` |
 | `X402LIST_OWNERSHIP_TOKEN` | The ownership token GET /.well-known/x402list.txt serves as one line of text/plain (no-store) for a listing directory to verify the domain; unset, empty, over 200 characters or holding a line break, the route answers 404. Never logged. |  | `src/x402list-token.js` |
-| `ZEPTOMAIL_TOKEN` | Zeptomail token (a credential, set on the host). |  | `src/email.js`, `src/sponsored-switch.js` |
+| `ZEPTOMAIL_TOKEN` | ZeptoMail token, one of the two mail providers (a credential, set on the host). Mail also needs EMAIL_FROM. |  | `src/card-setup.js`, `src/email.js`, `src/rail-summary.js` and 2 more |
 | `ZEPTOMAIL_URL` | Zeptomail URL. | `https://api.zeptomail.com/v1.1/email` | `src/email.js` |
 
 ## Names built at run time

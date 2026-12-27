@@ -188,6 +188,21 @@ export async function cgGet(path, params, ttlMs, reduce = null) {
   return { data: entry.data, fetchedAt: entry.fetchedAt, cached, expiresAt: entry.expiresAt };
 }
 
+// A coin's or an exchange's markets are read from its own document
+// (/coins/{id}, /exchanges/{id}), which carries its 100 largest tickers by
+// volume. The paged ticker lists (/coins/{id}/tickers, /exchanges/{id}/tickers)
+// are not read: from 2027-01-20 02:00 UTC the source serves them to its
+// Analyst plan and above only, and the document's tickers are the same rows
+// as a ticker list's first page by volume. Only the name and the tickers are
+// kept from the document.
+export const TICKERS_PER_DOCUMENT = 100;
+export const reduceTickers = Object.freeze({
+  name: "tickers",
+  fn: (doc) => (doc && typeof doc === "object" && !Array.isArray(doc) ? { name: doc.name ?? null, ...(Array.isArray(doc.tickers) ? { tickers: doc.tickers.slice(0, TICKERS_PER_DOCUMENT) } : {}) } : doc),
+});
+/** The query that asks a coin's document for its tickers and no other block. */
+export const COIN_TICKERS_QUERY = Object.freeze({ localization: "false", tickers: "true", market_data: "false", community_data: "false", developer_data: "false", sparkline: "false" });
+
 // --- ids confirmed before they are read ---------------------------------------
 // A call whose ids no list has confirmed reserves a place in the share of the
 // day kept for calls that end unsettled (src/tools/coingecko-rate.js
@@ -650,7 +665,7 @@ function exchangeRow(f, { total }) {
 const EXCHANGE_METHOD = `Over the ${EXCHANGE_UNIVERSE} highest-ranked venues. rank: the place in the source's trust order; trustBand: its 1-10 trust score as high (8 or more), medium (5 or more) or low; volumeSharePct: the venue's 24h volume (the normalized figure where the source gives one, else the reported one) over the venues' summed volume x 100. hhi: the concentration of that volume over the board. ${METHOD_HHI} Flags: low-trust, new-venue (under 2 years).`;
 const EXCHANGE_WITHDRAWN = "trustScore, trustScoreRank, volume24hBtc, volume24hBtcNormalized, description, coinsCount and pairsCount are withdrawn (the source's own figures and text), and a list row no longer carries centralized (the source's list does not give it; a profile does); shares and bands are computed here.";
 
-const TICKERS_METHOD = `Over the page of tickers read (up to 100). volumeSharePct: the market's USD volume over the page's summed USD volume x 100; spreadBand: the quoted bid-ask width as tight (0.05% or less), normal (0.3% or less) or wide; deviationVsCoinMedianBps: the market's USD price against the median USD price of the same coin's markets on the page, in basis points (null with fewer than two); trust, anomaly and stale are the source's flags. hhi: the concentration of volume over the page. ${METHOD_HHI} Flags: stale, anomaly, wide-spread, price-outlier (50 bps or more from the coin's median).`;
+const TICKERS_METHOD = `Over the exchange's 100 largest markets by volume (the tickers read), or those of them trading the coins asked for. volumeSharePct: the market's USD volume over the summed USD volume of the markets read x 100; spreadBand: the quoted bid-ask width as tight (0.05% or less), normal (0.3% or less) or wide; deviationVsCoinMedianBps: the market's USD price against the median USD price of the same coin's markets among those read, in basis points (null with fewer than two); trust, anomaly and stale are the source's flags. hhi: the concentration of volume over the markets read. ${METHOD_HHI} Flags: stale, anomaly, wide-spread, price-outlier (50 bps or more from the coin's median).`;
 const TICKERS_WITHDRAWN = "last, volume24h, lastUsd, volume24hUsd, lastBtc, spreadPct, targetCoinId and tradeUrl are withdrawn (the source's own figures and links); crypto-price answers a coin's checked price and exchange-spread its price across venues.";
 
 const RATES_METHOD = `rate: units of the row's currency per 1 base, a cross computed here from the market source's table (each unit's quote against one common unit, divided). referenceRate: the European Central Bank's reference rate for the same pair (per 1 referenceBase: the base when it is a fiat unit, else USD); divergencePct: the market cross's gap to it in percent; agreement: agree (within 0.25%), drift (within 1%), diverge. Only fiat and commodity units are answered, and the base is one of them.`;
@@ -694,7 +709,10 @@ function readExchangeRatesInput(i) {
 function readExchangeTickersInput(i) {
   const exchange = takeId(i.exchange, "exchange");
   const coins = i.coins == null || i.coins === "" ? null : takeIdList(i.coins, "coins", 10);
+  // One page: the exchange's 100 largest markets by volume. `page` is still
+  // accepted as 1, so a caller that sends it is answered.
   const page = takeInt(i.page, "page", { min: 1, max: 100, dflt: 1 });
+  if (page !== 1) throw bad('"page" is 1, the only page: the board is computed over the exchange\'s 100 largest markets by volume. Use "coins" to narrow it');
   const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 50 });
   return { exchange, coins, page, limit };
 }
@@ -1262,15 +1280,18 @@ export const CRYPTO_MARKETS_TOOLS = [
     category: "crypto",
     price: "$0.008",
     description:
-      "A market-quality board for one exchange, computed here over a page of its markets. Per market: the pair and coin id, its share of the page's USD-converted volume and the quoted bid-ask width as a band. Each market also carries its price against the median of the same coin's markets on the page in basis points, trust, anomaly and stale flags and the last trade time, with the concentration of volume over the page. Computed answers, not a price feed: no last price, volume or quoted spread is returned. Filter by `coins` (max 10); pages of up to 100 tickers, trimmed to `limit`. Cached in-process for 60 seconds.",
+      "A market-quality board for one exchange, computed here over its 100 largest markets by volume. Per market: the pair and coin id, its share of those markets' USD-converted volume and the quoted bid-ask width as a band. Each market also carries its price against the median of the same coin's markets among them in basis points, trust, anomaly and stale flags and the last trade time, with the concentration of volume over the markets read. Computed answers, not a price feed: no last price, volume or quoted spread is returned. Filter by `coins` (max 10), applied within those 100 markets; one page, trimmed to `limit`. Cached in-process for 60 seconds.",
     tags: ["crypto", "exchange", "tickers", "markets", "pairs", "spread", "liquidity", "market-quality"],
     discovery: {
+      // The 402 has no room for these two beside the listing text it already
+      // carried; /openapi.json, the MCP listings and the tool page keep them.
+      listingOmitsOutputFields: ["tickersRead", "scope"],
       input: { exchange: "binance", coins: "ethereum", limit: 5 },
       inputSchema: {
         properties: {
           exchange: { type: "string", maxLength: 100, description: "Exchange id (binance, gdax, kraken, ...)." },
           coins: { type: "string", description: "Optional comma-separated coin ids (max 10)." },
-          page: { type: "number", description: "Page of 100 tickers (default 1)." },
+          page: { type: "number", maximum: 1, description: "1, the only page (default 1)." },
           limit: { type: "number", description: "Tickers returned, 1-100 (default 50)." },
         },
         required: ["exchange"],
@@ -1278,7 +1299,7 @@ export const CRYPTO_MARKETS_TOOLS = [
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
-          exchange: "binance", exchangeName: "Binance", page: 1, count: 1,
+          exchange: "binance", exchangeName: "Binance", page: 1, tickersRead: 100, scope: "the exchange's 100 largest markets by volume, filtered to the coins asked for", count: 1,
           hhi: 5210,
           tickers: [
             { base: "ETH", target: "USDT", coinId: "ethereum", volumeSharePct: 69, spreadBand: "tight", deviationVsCoinMedianBps: 0.4, trust: "green", anomaly: false, stale: false, lastTradedAt: "2026-08-22T13:19:30.000Z", flags: [] },
@@ -1290,11 +1311,14 @@ export const CRYPTO_MARKETS_TOOLS = [
     handler: async (i) => {
       const { exchange, coins, page, limit } = readExchangeTickersInput(i);
       await knownIdGate("exchange", exchange);
-      const { data: d, fetchedAt, cached } = await cgGet(`/exchanges/${encodeURIComponent(exchange)}/tickers`, { coin_ids: coins ? coins.join(",") : undefined, page, include_exchange_logo: "false" }, TTL.price);
+      const { data: d, fetchedAt, cached } = await cgGet(`/exchanges/${encodeURIComponent(exchange)}`, {}, TTL.price, reduceTickers);
       if (!d || !Array.isArray(d.tickers)) throw bad("Market data upstream returned an unexpected shape", 502);
+      const read = d.tickers.slice(0, TICKERS_PER_DOCUMENT);
+      const asked = coins ? new Set(coins) : null;
+      const kept = asked ? read.filter((t) => asked.has(String(t?.coin_id ?? "").toLowerCase())) : read;
       // Each market's price, volume and quoted spread are read to compute the
       // columns over the whole page and are not answered.
-      const figs = d.tickers.map((t) => ({ t, usd: num(t.converted_last?.usd), vol: num(t.converted_volume?.usd), spread: num(t.bid_ask_spread_percentage) }));
+      const figs = kept.map((t) => ({ t, usd: num(t.converted_last?.usd), vol: num(t.converted_volume?.usd), spread: num(t.bid_ask_spread_percentage) }));
       const vols = figs.map((f) => (f.vol > 0 ? f.vol : null));
       const total = sum(vols.map((v) => v ?? 0));
       const byCoin = new Map();
@@ -1319,7 +1343,9 @@ export const CRYPTO_MARKETS_TOOLS = [
       });
       const tickers = rows.slice(0, limit);
       return {
-        source: SOURCE, fetchedAt, cached, exchange, exchangeName: d.name ?? null, page, coins, count: tickers.length,
+        source: SOURCE, fetchedAt, cached, exchange, exchangeName: d.name ?? null, page, coins,
+        tickersRead: read.length, scope: `the exchange's ${read.length} largest markets by volume${asked ? ", filtered to the coins asked for" : ""}`,
+        count: tickers.length,
         hhi: hhiOf(vols),
         tickers,
         method: TICKERS_METHOD, withdrawn: TICKERS_WITHDRAWN,

@@ -9,6 +9,8 @@
 // ttl. A figure with no value yet is left out of the page, never drawn as a
 // dash or a zero.
 
+import { uptimePercentText } from "./uptime-percent.js";
+
 /** One cached source. `read` may be slow or async; `peek()` never waits on
  *  it. Returns { value, at } or null when nothing usable is held.
  *
@@ -49,12 +51,11 @@ export function proofCell(read, { ttlMs = 60_000, timeoutMs = 10_000, maxAgeMs =
 
 const iso = (ms) => new Date(ms).toISOString();
 const fmtInt = (n) => Math.round(Number(n)).toLocaleString("en-US");
-// The /status rule: 100 only from 99.995 up, three places from 99.9.
-const fmtPct = (v) => `${v >= 99.995 ? "100" : v.toFixed(v >= 99.9 ? 3 : 2)}%`;
 
 /** The figures to draw, in order, from whatever the sources hold. Each source
  *  is { value, at } or null; a null or unusable one is left out.
- *   uptime:   { pct, observed, windowDays }
+ *   uptime:   { pct, observed, windowDays, down } (down: the failed checks; 100% is
+ *             printed only when none failed, src/uptime-percent.js)
  *   external: { count }
  *   chains:   { count } (the x402 chains; the hero line beside it names Tempo)
  *   latency:  { p50Ms } */
@@ -62,7 +63,7 @@ export function homeProofFigures({ uptime, external, chains, latency } = {}) {
   const out = [];
   const u = uptime?.value;
   if (u && Number.isFinite(u.pct) && u.pct >= 0 && u.pct <= 100 && Number(u.observed) > 0) {
-    out.push({ key: "uptime", value: fmtPct(u.pct), label: `uptime · ${u.windowDays}d`, href: "/status", asOf: iso(uptime.at) });
+    out.push({ key: "uptime", value: uptimePercentText(u.pct, { down: u.down }), label: `uptime · ${u.windowDays}d`, href: "/status", asOf: iso(uptime.at) });
   }
   const e = external?.value;
   if (e && Number.isFinite(Number(e.count)) && Number(e.count) > 0) {

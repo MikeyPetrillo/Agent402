@@ -6,7 +6,8 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { isExternalPayment, payerFromLog, OUR_WALLETS } from "./revenue-scan.js";
 import { OUR_WALLETS as SOLANA_SCAN_WALLETS } from "./revenue-scan-solana.js";
 import { OUR_EVM_WALLETS, OUR_SOLANA_WALLETS } from "../src/revenue-live.js";
-import { OWN_EVM_WALLETS, OWN_SOLANA_WALLETS } from "../src/own-wallet-list.js";
+import { OWN_EVM_WALLETS, OWN_SOLANA_WALLETS, ownEvmWalletsFrom } from "../src/own-wallet-list.js";
+import { execFileSync } from "node:child_process";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -35,9 +36,33 @@ ok(ext({ payer: "0xFEDA7403AABE9A492ED70E810B396D8548A4A022", usd: 0.005 }) === 
 // so a wallet added once is ours everywhere.
 {
   const same = (set, list) => set.size === list.length && list.every((w) => set.has(w));
-  ok(process.env.OUR_WALLETS || (same(OUR_WALLETS, OWN_EVM_WALLETS) && same(OUR_EVM_WALLETS, OWN_EVM_WALLETS)), "the Base scan and the server read the same own-wallet list");
+  ok(process.env.OUR_WALLETS || process.env.OUR_WALLETS_EXTRA || (same(OUR_WALLETS, OWN_EVM_WALLETS) && same(OUR_EVM_WALLETS, OWN_EVM_WALLETS)), "the Base scan and the server read the same own-wallet list");
   ok(process.env.OUR_SOLANA_WALLETS || (same(SOLANA_SCAN_WALLETS, OWN_SOLANA_WALLETS) && same(OUR_SOLANA_WALLETS, OWN_SOLANA_WALLETS)), "the Solana scan and the server read the same own-wallet list");
   ok(OWN_EVM_WALLETS.every((w) => /^0x[0-9a-f]{40}$/.test(w)) && OWN_EVM_WALLETS.includes("0x406677314cd41770d9800dc2c19883cbd0ab2bd4"), "lower-case addresses, the last one added among them");
+}
+
+// OUR_WALLETS_EXTRA adds to the list in use and replaces nothing, so a test
+// wallet whose address is kept out of the repository is ours without the
+// committed wallets turning into outside buyers.
+{
+  const A = "0x" + "a1".repeat(20), B = "0x" + "B2".repeat(20);
+  const plain = ownEvmWalletsFrom({});
+  ok(plain.dropped === 0 && plain.wallets.length === OWN_EVM_WALLETS.length && OWN_EVM_WALLETS.every((w) => plain.wallets.includes(w)), "neither variable set: the committed list, unchanged");
+  const added = ownEvmWalletsFrom({ OUR_WALLETS_EXTRA: ` ${A} , ${B},${A}` });
+  ok(OWN_EVM_WALLETS.every((w) => added.wallets.includes(w)) && added.wallets.includes(A) && added.wallets.includes(B.toLowerCase()) && added.wallets.length === OWN_EVM_WALLETS.length + 2,
+    "OUR_WALLETS_EXTRA: every committed wallet stays, each added address is listed once in lower case");
+  const both = ownEvmWalletsFrom({ OUR_WALLETS: A, OUR_WALLETS_EXTRA: B });
+  ok(both.wallets.length === 2 && both.wallets.includes(A) && both.wallets.includes(B.toLowerCase()), "with OUR_WALLETS set, the extra list adds to that one");
+  const bad = ownEvmWalletsFrom({ OUR_WALLETS_EXTRA: `0xabc, not-an-address, ${A}` });
+  ok(bad.dropped === 2 && bad.wallets.length === OWN_EVM_WALLETS.length + 1 && !bad.wallets.includes("0xabc"), "an entry that is not a 40-hex 0x address is dropped and counted");
+  // The server's set and the Base scan's, read in a process that has the variable.
+  const read = (mod, name) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e",
+    `import "./scripts/lib/offline-stores.js"; const m = await import(${JSON.stringify(mod)}); console.log(JSON.stringify([...m[${JSON.stringify(name)}]]));`],
+    { cwd: new URL("..", import.meta.url), env: { ...process.env, OUR_WALLETS: "", OUR_WALLETS_EXTRA: B }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n").pop());
+  for (const [mod, name, label] of [["./src/revenue-live.js", "OUR_EVM_WALLETS", "the server"], ["./scripts/revenue-scan.js", "OUR_WALLETS", "the Base scan"]]) {
+    const got = read(mod, name);
+    ok(got.includes(B.toLowerCase()) && OWN_EVM_WALLETS.every((w) => got.includes(w)), `${label} holds the added address beside every committed one`);
+  }
 }
 
 // Degenerate rows.

@@ -138,8 +138,11 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     ok(/Many calls on one payment/.test(htp) && /One approval on the model gateway/.test(htp), "on: /how-to-pay has the many-calls section with the model gateway approval");
     const sellOn = await (await fetch(`${srv.url}/sell`)).text();
     const { COMPANY_MAILBOXES } = await import("../src/company-mailboxes.js");
-    const adLine = /<p data-sell-ads[^>]*>([\s\S]*?)<\/p>/.exec(sellOn)?.[1] || "";
-    ok(sellOn.match(/data-sell-ads/g)?.length === 1 && text(adLine).trim().replace(/\(\s+/g, "(").replace(/\s+([).])/g, "$1") === `Advertise ${AD_SCOPE} in tool search: write to ${COMPANY_MAILBOXES.operator} (advertising terms).`, "on: /sell carries the one ad line, scoped to a tool sold through Agent402, with the /terms contact address");
+    // The ad block: the shared sale line (adsSaleLine, src/seller-ads-copy.js: how an ad is
+    // bought today and where its price is shown) and the one scoped line for tool search.
+    const adLine = /<div data-sell-ads[^>]*>([\s\S]*?)<\/div>/.exec(sellOn)?.[1] || "";
+    const adWords = text(adLine).replace(/\s+/g, " ").replace(/ ([,.)])/g, "$1").trim();
+    ok(sellOn.match(/data-sell-ads/g)?.length === 1 && adWords.endsWith(`Advertise ${AD_SCOPE} in tool search under the advertising terms.`) && (adWords.match(/Advertise /g) || []).length === 1 && adWords.includes(`A sponsored listing for ${AD_SCOPE} is not bought on a page: it is arranged by email at ${COMPANY_MAILBOXES.operator}`), `on: /sell carries the one ad block, scoped to a tool sold through Agent402, with the /terms contact address (${adWords.slice(0, 200)})`);
     ok(adLine.includes(`href="mailto:${COMPANY_MAILBOXES.operator}"`) && adLine.includes('href="/advertising-terms"') && !/\$\d/.test(adLine), "on: the ad line links the address and /advertising-terms and quotes no price");
     const terms = await fetch(`${srv.url}/advertising-terms`);
     ok(terms.status === 200 && text(await terms.text()).includes(`for ${AD_SCOPE},`), "on: /advertising-terms answers 200 and sells listings for the same scope as the /sell line");

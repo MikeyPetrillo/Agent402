@@ -1375,6 +1375,26 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const x = await run(mk(() => Object.assign([], { __gateDrops: { total: 1, byReason: { hand_off_only: 1 } } })), "notify my customers about the sale");
     ok(x.e?.statusCode === 404 && /named for a job it hands off/.test(x.e.message) && /Nothing was spent\. Nothing was charged\./.test(x.e.message), `the resolver's hand-off drops answer the uncharged 404 (${String(x.e?.message).slice(0, 120)})`);
   }
+  // Licensed market data among those drops: the same uncharged 404, with the
+  // directory a buyer pays a listed seller from (src/licensed-market-data.js).
+  {
+    const x = await run(mk(() => Object.assign([], { __gateDrops: { total: 2, byReason: { hand_off_only: 2 }, licensedMarketData: 2 } })), "options chain for a ticker");
+    ok(x.e?.statusCode === 404 && /named for a job it hands off/.test(x.e.message) && /data license the router has not read and cleared/.test(x.e.message) && /Nothing was spent\. Nothing was charged\./.test(x.e.message)
+      && /Independent sellers listed in the marketplace/.test(x.e.message) && x.e.message.includes("/marketplace/tools?q=market+data"), `licensed market data drops answer the uncharged 404 with the directory link (${String(x.e?.message).slice(-200)})`);
+    const plain = await run(mk(() => Object.assign([], { __gateDrops: { total: 1, byReason: { hand_off_only: 1 } } })), "notify my customers about the sale");
+    ok(!/marketplace\/tools/.test(plain.e?.message || "") && !/data license/.test(plain.e?.message || ""), "CONTROL: another hand-off job's refusal carries no market-data wording");
+  }
+  // A listing named for licensed market data is refused at buy time, pinned
+  // or not, and the next candidate is bought.
+  for (const [slug, name] of [["stock-quote", "Stock quote"], ["options-chain", "Options chain"], ["fx-quotes", "Live forex quotes"]]) {
+    const ROW = { ...PLAIN, seller: "https://data.example", slug, name, url: `https://data.example/api/${slug}` };
+    paid = [];
+    let e = null;
+    try { await mk([ROW]).handler({ task: "get the data for my report", include: "external", params: {}, target: ROW.url }, { headers: {} }); } catch (err) { e = err; }
+    ok(e?.statusCode === 409 && /does not buy from it/.test(e.message) && /Nothing was spent\. Nothing was charged\./.test(e.message) && /marketplace\/tools\?q=/.test(e.message) && paid.length === 0, `${slug} is not bought, its URL pinned (${e?.statusCode} ${String(e?.message).slice(0, 100)})`);
+    const next = await run(mk([ROW, PLAIN]), "notify my customers about the sale");
+    ok(!next.e && paid.join() === PLAIN.url, `${slug} is skipped at buy time and the next candidate is bought (${paid.join() || next.e?.message})`);
+  }
   // CONTROL: an ordinary task and candidate are bought as before.
   {
     const x = await run(mk([PLAIN]), "notify my customers about the sale");
@@ -1385,7 +1405,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const { readFileSync } = await import("node:fs");
     const src = serverSource();
     const fn = src.slice(src.indexOf("async function resolveExternalSeller("), src.indexOf("async function diagnoseExternalSeller("));
-    const at = fn.indexOf("if (handOffFamilyOf(r, request))");
+    const at = fn.indexOf("const handOffFamily = handOffFamilyOf(r, request);");
     ok(at > 0 && at < fn.indexOf("judgeSellerOrder(task, candidates)") && at < fn.indexOf("probePublicUrl") && /gateDrops\.byReason\.hand_off_only/.test(fn), "the resolver drops hand-off listings before the judge and before any probe");
   }
 }
@@ -1408,7 +1428,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
   const entry = (origin, payTo, tool) => [origin, {
     manifest: { name: origin.replace(/^https:\/\//, ""), homepage: origin }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
     payToByNetwork: { "eip155:8453": payTo }, evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
-    tools: [{ seller: origin, method: "POST", price: "$0.01", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": payTo }, ...tool }],
+    tools: [{ seller: origin, method: "POST", price: "$0.01", networks: ["eip155:8453"], networksVerifiedAt: now, payToByNetwork: { "eip155:8453": payTo }, ...tool }],
   }];
   const lbFile = join(dir, "leaderboard-snapshot.json");
   const lbRow = (rank, origin, payTo) => ({ rank, homepage: origin, origins: [origin], wallet: payTo, wallets: [payTo], callsSettled: 500, uniqueBuyers: 40 });

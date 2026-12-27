@@ -1,8 +1,13 @@
 # agent402-tollbooth on Cloudflare Workers: open pay-per-crawl on the edge.
 # Copy this to your project root, then: npm i agent402-tollbooth && npx wrangler deploy
 #
-# Humans pass through; AI crawlers get a 402 and pay (USDC via x402) or solve a
-# free proof-of-work. The Worker proxies allowed requests to TOLLBOOTH_UPSTREAM.
+# Humans pass through; AI crawlers get a 402 and solve a free proof-of-work.
+# The Worker proxies allowed requests to TOLLBOOTH_UPSTREAM.
+#
+# THE STOCK WORKER IS PROOF-OF-WORK ONLY. It has no payment verifier, so it
+# does not take USDC and its 402 quotes no price. There is no TOLLBOOTH_PAYTO
+# setting here (set, it is ignored with a warning). To be paid in USDC, run the
+# Node proxy (npx agent402-tollbooth) in front of your site: see the README.
 
 name = "tollbooth"
 main = "node_modules/agent402-tollbooth/worker.js"
@@ -12,14 +17,34 @@ compatibility_date = "2026-01-01"
 
 [vars]
 TOLLBOOTH_UPSTREAM = "https://your-origin.example.com"  # where allowed requests are proxied
-TOLLBOOTH_PAYTO    = "0xYourWallet"                     # optional: advertise a USDC x402 quote
-TOLLBOOTH_PRICE    = "$0.001"                           # optional: price per request
-TOLLBOOTH_NETWORK  = "base"                             # optional: x402 network
-# TOLLBOOTH_POW_BITS = "18"                             # optional: proof-of-work difficulty
+# TOLLBOOTH_POW_BITS = "18"                             # optional: proof-of-work difficulty, 1 to 32
+
+# Who pays, without code. TOLLBOOTH_PRESET picks the groups of AI agents the
+# built-in list charges: "training" (training crawlers), "training+search"
+# (those and AI search indexers; the default when unset) or "all" (those and
+# user-triggered fetchers). Each agent entry below is a token matched anywhere
+# in the User-Agent. A free entry wins over a charge entry.
+TOLLBOOTH_PRESET = "training+search"                    # assistants opening a page for a person read free; "all" charges them
+# TOLLBOOTH_CHARGE_AGENTS = "SomeBot,OtherBot"          # optional: also charge these agents
+# TOLLBOOTH_FREE_AGENTS   = "GPTBot,OAI-SearchBot"      # optional: leave these agents free
+
+# Paths every client reads free (GET and HEAD), in every mode. Unset, the
+# default list applies: /robots.txt, sitemaps, /.well-known/*, /favicon.ico,
+# /ads.txt, /app-ads.txt, /security.txt, /llms.txt, /llms-full.txt. A "*"
+# stands for part of one path segment; an entry ending "/*" covers a folder.
+# TOLLBOOTH_FREE_PATHS = "/robots.txt,/feeds/*"       # optional: your own list ("off" for none)
 
 # Recommended first deploy: observe-only (classifies and counts but never 402s).
-# Run for a week, watch /__tollbooth, then remove this line to start charging.
+# Pass it on the command line (npx wrangler deploy --var TOLLBOOTH_OBSERVE:true)
+# or uncomment the line below. Run for a week, watch /__tollbooth, then remove
+# it and deploy again to start charging. A request that would be charged
+# carries the response header X-Tollbooth-Observed: would-charge.
 # TOLLBOOTH_OBSERVE = "true"
+
+# Optional: how many unmatched non-browser user-agents /__tollbooth shows
+# (default 20, at most 100; "0" keeps none). They are shown only when a token
+# is set (TOLLBOOTH_ADMIN_TOKEN or TOLLBOOTH_STATS_TOKEN, below).
+# TOLLBOOTH_AGENT_TOP_N = "20"
 
 # Optional: namespace the durable stats keys (lets you reset by changing buckets,
 # or run multiple gates against the same KV namespace). Defaults to "default".
@@ -27,29 +52,35 @@ TOLLBOOTH_NETWORK  = "base"                             # optional: x402 network
 
 # Required secret (never commit it):  npx wrangler secret put TOLLBOOTH_SECRET
 # PoW tokens are HMAC-signed with this; without a stable secret they break across isolates.
+# Without it the Worker serves every request and charges nothing (it says so in
+# its log and on /__tollbooth).
 
-# Recommended secret for prod:  npx wrangler secret put TOLLBOOTH_STATS_TOKEN
-# When set, /__tollbooth/stats requires `Authorization: Bearer <token>`.
-# The HTML dashboard at /__tollbooth stays public (shareable read-only URL).
+# Recommended secret for prod:  npx wrangler secret put TOLLBOOTH_ADMIN_TOKEN
+# When set, /__tollbooth and /__tollbooth/stats are private: open /__tollbooth
+# in a browser and sign in with the token, or send
+# `Authorization: Bearer <token>`. (TOLLBOOTH_STATS_TOKEN, the older name,
+# opens the stats and the page too.) Without a token the page is public and
+# shows counts by group only: no user-agent text a visitor sent.
 
-# STRICT single-use replay protection (recommended for enforcement): bind a
-# Durable Object. Unlike KV, which is eventually consistent and has
-# no compare-and-set, so concurrent duplicate solutions across isolates/locations
-# can BOTH pass, a Durable Object claims each token atomically. The Worker
-# prefers TOLLBOOTH_REPLAY when bound; if only KV is bound, it warns in
-# enforcement that replay protection is best-effort.
-# [[durable_objects.bindings]]
-# name = "TOLLBOOTH_REPLAY"
-# class_name = "TollboothReplay"
-#
-# [[migrations]]
-# tag = "v1"
-# new_classes = ["TollboothReplay"]
+# The single-use record of solved proof-of-work tokens: a Durable Object. It
+# claims each token atomically, so one solution passes once, across every
+# isolate and location (KV is eventually consistent and cannot do that). The
+# Worker needs it to charge. If this block is removed, the Worker still serves
+# every request, but it charges nothing and says so in its log and on
+# /__tollbooth. Durable Objects are part of the Workers Free plan
+# (SQLite-backed classes, as below) at the time of writing.
+[[durable_objects.bindings]]
+name = "TOLLBOOTH_REPLAY"
+class_name = "TollboothReplay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TollboothReplay"]
 
 # Recommended for production: bind a KV namespace for DURABLE STATS; without it
-# the dashboard resets on every cold start, so observe-mode data is useless. (KV
-# can also serve as a best-effort replay store when no Durable Object is bound,
-# but the Durable Object above is the correct store for strict single-use.)
+# the counts are one isolate's own and start again with each new isolate, so
+# observe-mode numbers do not add up. (KV is not the replay store: the Durable
+# Object above is.)
 #   npx wrangler kv namespace create TOLLBOOTH_KV
 # then paste the returned id below and redeploy. The Worker auto-detects it.
 # [[kv_namespaces]]

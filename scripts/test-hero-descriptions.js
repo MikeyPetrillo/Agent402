@@ -62,6 +62,9 @@ try {
   }
   const extract = by.get("extract");
   ok(extract && extract.description.includes("Extract the main article content from any public URL as clean markdown."), "a hero's own text follows the lead unchanged");
+  // The lead says when to use render; its own text does not say the same case a second time.
+  const render = by.get("render");
+  ok(render && (render.description.match(/empty shell/g) || []).length === 1 && render.description.includes("is read without the browser"), "render: the use case (a plain fetch returns an empty shell) is stated once, and the rest of its text follows");
   const ctl = by.get("csv-to-json");
   ok(ctl && !Object.values(HERO_LEADS).some((h) => ctl.description.includes(h.lead)), "CONTROL: a tool that is not a hero carries no lead");
 } finally {

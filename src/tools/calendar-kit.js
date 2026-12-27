@@ -3,6 +3,8 @@
 // date-time-kit (which covers timezone conversion and formatting).
 // All deterministic, no dependencies, no network.
 
+import { noteAmbiguousDates } from "./ambiguous-date.js";
+
 function bad(message) {
   const err = new Error(message);
   err.statusCode = 400;
@@ -365,3 +367,4 @@ export const CALENDAR_TOOLS = [
     },
   },
 ];
+noteAmbiguousDates(CALENDAR_TOOLS, { "iso-week": ["date"], "epoch-convert": ["date"], "day-of-year": ["date"] });

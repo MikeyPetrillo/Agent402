@@ -10,6 +10,8 @@
 //      example moves every adapter (one README kept a retired model once).
 //   4. agent402-mcp's suggested daily cap, written into a new setup's config,
 //      is the amount mcp/README.md and /start state.
+//   6. The first example of a package README calls the hosted service, never
+//      localhost.
 // Typed chain counts and lists are held by scripts/test-chain-list-copy.js and
 // the lead sentence by scripts/test-positioning.js.
 //   node scripts/test-package-readme-claims.js
@@ -74,21 +76,16 @@ for (const dir of dirs) {
   if (dir.startsWith("adapters/")) for (const m of text.matchAll(OPENAI_MODEL)) models.set(`${readme}:${m[1] || m[2] || m[3]}`, m[1] || m[2] || m[3]);
 }
 const distinct = [...new Set(models.values())];
-// 5. The model provider's setup generates a wallet only when viem resolves
-//    (an optional peer nothing installs): its README says so beside the
-//    setup line, and the code still has the branch that prints what to install.
+// 5. The model provider's setup makes a wallet and its gateway pays from it, so
+//    what a wallet needs ships as the package's own dependencies: an optional
+//    peer is installed by neither npx nor the host's plugin installer. No page
+//    tells a reader to install them beside it.
 {
-  const readme = readFileSync(join(ROOT, "openclaw/README.md"), "utf8");
-  const cli = readFileSync(join(ROOT, "openclaw/cli.js"), "utf8");
   const pkg = JSON.parse(readFileSync(join(ROOT, "openclaw/package.json"), "utf8"));
-  const optionalPeer = pkg.peerDependenciesMeta?.viem?.optional === true && !pkg.dependencies?.viem;
-  ok(optionalPeer && /import\("viem\/accounts"\)/.test(cli) && /install viem \+ @x402\/fetch \+ @x402\/evm and rerun/.test(cli), "control: viem is an optional peer of the model provider and setup names the packages when it is absent");
-  const install = readme.slice(readme.indexOf("## Install"), readme.indexOf("## Install") + 1400);
-  ok(!/it mints a wallet and prints/.test(readme) && /optional peers/.test(install) && /npm i @x402\/fetch @x402\/evm viem/.test(install) && /without them `setup` generates no wallet/.test(install.replace(/\n/g, " ")), "the model provider README says setup generates a wallet only with the optional wallet packages installed");
-  for (const f of ["src/guides.js", "src/shortlinks.js"]) {
-    const src = readFileSync(join(ROOT, f), "utf8");
-    const lines = src.split("\n").filter((l) => /agent402-model-provider setup/.test(l) && /\bmints? a wallet|generates a wallet/.test(l));
-    ok(!/mints a wallet/.test(src) && lines.every((l) => /wallet packages present|npm i @x402\/fetch @x402\/evm viem/.test(l)), `${f}: a setup line that promises a wallet names the wallet packages`);
+  ok(["@x402/fetch", "@x402/evm", "viem"].every((d) => pkg.dependencies?.[d]) && !pkg.peerDependencies && !pkg.peerDependenciesMeta, "the model provider installs its wallet packages itself");
+  for (const f of ["openclaw/README.md", "src/guides.js", "src/shortlinks.js", "src/quickstart.js", "src/integration-pages.js", "wiki/Model-Provider.md", "wiki/LLM-Gateway.md"]) {
+    const lines = readFileSync(join(ROOT, f), "utf8").split("\n").filter((l) => /agent402-model-provider\b.*@x402\/|optional peers; skip with a credits key/.test(l));
+    ok(lines.length === 0, `${f}: no line asks for the wallet packages beside the model provider`);
   }
 }
 ok(models.size >= 3, `the adapter READMEs' OpenAI examples are found (${models.size}): zero would mean the scan is blind`);
@@ -175,6 +172,33 @@ for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
   const m = /at most a day and (\d+) minutes when no expiry is readable/.exec(t);
   ok(m && 86_400_000 + Number(m[1]) * 60_000 === HELD_UNKNOWN_MAX_MS, `mcp/README.md states the longest a held payment with no readable expiry is kept, as held-payments.js holds it (${m ? m[0] : "no such sentence"}; ${HELD_UNKNOWN_MAX_MS} ms)`);
   ok(/Since 0\.23\.4 each held payment/.test(t), "mcp/README.md names 0.23.4 as the release that keeps held payments across restarts");
+}
+
+// 6. A new user's first working example calls the hosted service. The first
+//    code block of a package README that imports the package must not point it
+//    at localhost: a reader with no server running got ECONNREFUSED from the
+//    two worker-function quick starts. Running your own server comes after.
+{
+  const LOCAL = /\b(?:localhost|127\.0\.0\.1)(?::\d+)?\b/;
+  const IMPORTS = /^\s*(?:import\b[^\n]*\bfrom\s+["']agent402[\w./-]*["']|import\s+["']agent402|(?:const|let|var)\b[^\n]*require\(["']agent402|from\s+agent402_\w+\s+import\b|import\s+agent402_\w+)/m;
+  /** The first fenced block that imports an Agent402 package, or null. */
+  const firstExample = (md) => [...md.matchAll(/```[a-z]*\n([\s\S]*?)```/g)].map((m) => m[1]).find((code) => IMPORTS.test(code)) || null;
+  let seen = 0;
+  const local = [];
+  for (const dir of publishedPackageDirs()) {
+    const f = `${dir}/README.md`;
+    if (!existsSync(join(ROOT, f))) continue;
+    const first = firstExample(read(f));
+    if (!first) continue;
+    seen++;
+    if (LOCAL.test(first)) local.push(f);
+  }
+  ok(seen >= 12, `the first example of the package READMEs is read (${seen} READMEs import their package in a code block)`);
+  ok(local.length === 0, `no package README's first example points at localhost${local.length ? ` (${local.join(", ")})` : ""}`);
+  // Controls: the quick start as it was is caught, in both languages; a later block is not the first.
+  ok(LOCAL.test(firstExample('```bash\nnpm install x\n```\n```js\nimport { agent402Functions } from "agent402-worker-functions";\nawait agent402Functions({ baseUrl: "http://localhost:3000" });\n```') || ""), "control: a first JS example on localhost is caught");
+  ok(LOCAL.test(firstExample('```python\nfrom agent402_worker_functions import agent402_functions\nagent402_functions(base_url="http://localhost:3000")\n```') || ""), "control: a first Python example on localhost is caught");
+  ok(!LOCAL.test(firstExample('```js\nimport { Agent402 } from "agent402-client";\nnew Agent402();\n```\n```js\nimport { Agent402 } from "agent402-client";\nnew Agent402({ baseUrl: "http://localhost:3000" });\n```')), "control: localhost in a later example is not the first example");
 }
 
 console.log(`\ntest-package-readme-claims: ${pass} passed, ${fail} failed`);

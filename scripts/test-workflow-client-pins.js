@@ -62,6 +62,50 @@ for (const p of standalone) {
 ok(standalone.length >= 2, `checked ${standalone.length} standalone package.json files`);
 ok(behind.length === 0, `no standalone example pins an @x402 minor behind the root${behind.length ? `:\n    ${behind.join("\n    ")}` : ""}`);
 
+// Standalone package.json files: not behind this repository's own packages
+// either. An example that names agent402-tollbooth at ^0.3.1 installs a
+// release eleven minors old, without what its README now describes (three
+// examples did: ^0.3.1, ^0.9.3 and an exact 0.10.0 client). A registry range
+// must reach the major.minor the repository holds for that package; a
+// `file:` dependency is the checkout itself. An exact pin is held to the
+// same major.minor, not the patch, since a lockfile cannot name a release
+// before it is published.
+{
+  const own = new Map();
+  const ownDirs = ["mcp", "client", "tollbooth", "receipt-verify", "openclaw", ...(existsSync(join(root, "adapters")) ? readdirSync(join(root, "adapters")).map((d) => join("adapters", d)) : [])];
+  for (const d of ownDirs) {
+    const p = join(root, d, "package.json");
+    if (!existsSync(p)) continue;
+    const j = JSON.parse(readFileSync(p, "utf8"));
+    if (j.name && j.version && !j.private) own.set(j.name, j.version);
+  }
+  ok(own.size >= 10 && own.has("agent402-tollbooth") && own.has("agent402-client"), `read ${own.size} packages this repository publishes`);
+  /** Why a declared range does not reach the repository's version, or null. */
+  const staleOwnPin = (range, version) => {
+    if (/^(?:file|link|workspace):/.test(range)) return null;
+    const m = /^[\^~]?(\d+)\.(\d+)\.(\d+)$/.exec(range);
+    if (!m) return `${range} is not a plain version or caret range`;
+    const [ra, rb] = mm(version);
+    return Number(m[1]) < ra || (Number(m[1]) === ra && Number(m[2]) < rb) ? `${range} is behind ${version}` : null;
+  };
+  const stale = [];
+  let ownSeen = 0;
+  for (const p of standalone) {
+    const j = JSON.parse(readFileSync(p, "utf8"));
+    for (const [k, v] of Object.entries({ ...(j.dependencies || {}), ...(j.devDependencies || {}) })) {
+      if (!own.has(k)) continue;
+      ownSeen++;
+      const why = staleOwnPin(v, own.get(k));
+      if (why) stale.push(`${p.replace(root + "/", "")}: ${k} ${why}`);
+    }
+  }
+  ok(ownSeen >= 8, `checked ${ownSeen} dependencies on this repository's own packages in the standalone files`);
+  ok(stale.length === 0, `no standalone example pins one of this repository's packages a minor behind${stale.length ? `:\n    ${stale.join("\n    ")}` : ""}`);
+  // Controls: the three pins as they were, and the forms that pass.
+  ok(staleOwnPin("^0.3.1", "0.14.7") && staleOwnPin("^0.9.3", "0.14.7") && staleOwnPin("0.10.0", "0.15.2"), "control: ^0.3.1, ^0.9.3 and an exact 0.10.0 are behind 0.14.7 and 0.15.2");
+  ok(staleOwnPin("^0.14.7", "0.14.9") === null && staleOwnPin("0.15.2", "0.15.3") === null && staleOwnPin("file:../../client", "0.15.2") === null && staleOwnPin("latest", "0.15.2") !== null, "control: a range on the current minor and a file: dependency pass; a tag is refused");
+}
+
 // Standalone lockfiles: every one `npm ci` can install from its package.json.
 // agentkit-live.yml copies its pair into a scratch dir and runs `npm ci`, and
 // a reader installs an example the same way; npm refuses a lockfile whose

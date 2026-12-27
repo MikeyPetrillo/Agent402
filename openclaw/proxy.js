@@ -64,6 +64,30 @@ import { DEFAULT_MAX_PER_CALL_USD, capValue, capsSet, createSpendBook, guardSpen
 import { translateResponsesRequest, translateResponsesAnswer, createResponsesStreamTranslator } from "./responses-tools.js";
 
 export const DEFAULT_UPSTREAM = "https://agent402.tools";
+/** The names the gateway address is set under, in the order they are read:
+ *  the same in every Agent402 package. */
+export const URL_NAMES = Object.freeze(["AGENT402_URL", "AGENT402_BASE_URL", "AGENT402_UPSTREAM"]);
+/** The gateway address: `option` (a flag or the plugin config), else the first
+ *  of URL_NAMES that is set, else the hosted service. `from` says which one it
+ *  was; `conflict` is the sentence to print when another name holds a
+ *  different address, else "". */
+export function resolveUpstream(option, { from = "", env = process.env } = {}) {
+  const bare = (v) => stripTrailingSlashes(String(v ?? "").trim());
+  if (bare(option)) return { upstream: bare(option), from, conflict: "" };
+  const set = URL_NAMES.map((name) => [name, bare(env[name])]).filter(([, v]) => v);
+  if (!set.length) return { upstream: DEFAULT_UPSTREAM, from: "the default", conflict: "" };
+  const others = set.slice(1).filter(([, v]) => v !== set[0][1]).map(([n]) => n);
+  return { upstream: set[0][1], from: set[0][0], conflict: others.length ? `${set[0][0]} and ${others.join(" and ")} name different addresses; using ${set[0][0]} (${set[0][1]})` : "" };
+}
+/** Whether a key from the environment or a stored file may be used at
+ *  `upstream`, an address from a flag or the plugin config (none is always
+ *  yes): only at the hosted service, or at an address the environment names. */
+export function envKeysGoTo(upstream, { env = process.env } = {}) {
+  if (!String(upstream ?? "").trim()) return true;
+  const originOf = (v) => { try { const u = new URL(String(v).trim()); return /^https?:$/.test(u.protocol) ? u.origin : null; } catch { return null; } };
+  const to = originOf(upstream);
+  return to != null && [DEFAULT_UPSTREAM, ...URL_NAMES.map((name) => env[name])].some((v) => v && originOf(v) === to);
+}
 export const PKG_VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
 // The User-Agent product token that names this package on every request.
 const USER_AGENT = `agent402-model-provider/${PKG_VERSION}`;
@@ -183,8 +207,15 @@ async function responseError(message, r) {
   return err;
 }
 
+/** A request that got no answer, in words: the address, why, and what to do next. */
+export function noAnswerError(e, upstream) {
+  const why = e?.name === "TimeoutError" ? "timed out" : e?.cause?.code || e?.cause?.message || e?.message || String(e);
+  return new Error(`no answer from ${upstream} (${String(why).slice(0, 160)}). Check the address (--upstream, or ${URL_NAMES[0]}) and this computer's connection`, { cause: e });
+}
+
 export async function loadRoutes(upstream, fetchImpl = fetch, { pricing = "metered" } = {}) {
-  const r = await discoveryFetch(fetchImpl, "GET /v1/models", `${upstream}/v1/models`, () => ({ headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) }));
+  let r;
+  try { r = await discoveryFetch(fetchImpl, "GET /v1/models", `${upstream}/v1/models`, () => ({ headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) })); } catch (e) { throw e?.status ? e : noAnswerError(e, upstream); }
   return routesFromCatalog(await jsonOf(r), { pricing });
 }
 
@@ -285,7 +316,19 @@ function ownRefusal(e) {
 const OPENAI_WIRE = { mapRefusal: refusalAsOpenAIError, error: (type, message, code) => ({ error: { message, type, ...(code ? { code } : {}) } }) };
 const ANTHROPIC_WIRE = { mapRefusal: refusalAsAnthropicError, error: (type, message) => ({ type: "error", error: { type, message } }) };
 
-const UNCONFIGURED = "No payment method configured. Run `agent402-model-provider start` (it generates a spending wallet on first run and prints the address to fund), set AGENT402_WALLET_KEY, or set AGENT402_CREDITS_KEY to a prepaid credits key.";
+/** A credits key as people paste it: the spaces and quotes around it and a leading "Bearer" are dropped. */
+export const cleanCreditsKey = (raw) => {
+  const v = String(raw ?? "");
+  if (v.length > 512) return v;
+  const bare = (t) => t.replace(/^[\s"'`\u201c\u201d\u2018\u2019]+|[\s"'`\u201c\u201d\u2018\u2019]+$/g, "");
+  return bare(bare(v).replace(/^bearer\s+/i, ""));
+};
+/** Whether a value has a credits key's form (what `setup` accepts). */
+export const isCreditsKeyForm = (key) => /^a402_[A-Za-z0-9_-]{16,80}$/.test(String(key ?? ""));
+/** ": it has a space ..." for a pasted key with one inside it, else "". */
+export const keySpaceNote = (key) => (/\s/.test(String(key ?? "")) ? ": it has a space or a line break inside it" : "");
+const UNCONFIGURED = "No payment method configured. Set AGENT402_CREDITS_KEY to a prepaid credits key (bought by card), or run `agent402-model-provider start` (it generates a spending wallet on first run and prints the address to fund), or set AGENT402_WALLET_KEY.";
+const badKeyText = (key) => `The credits key set here is not one (a402_ and the characters after it)${keySpaceNote(key)}, so nothing was sent or paid. Copy the whole key again into AGENT402_CREDITS_KEY, or run \`agent402-model-provider setup --credits-key -\`.`;
 const SIGNER_MISSING = "Refused before any payment: a spending cap is set and the proxy was given a payment fetch without its x402 client, so the cap cannot be enforced on the signed amount. Nothing was paid.";
 
 const json = (res, status, obj, headers = {}) => {
@@ -308,7 +351,10 @@ const json = (res, status, obj, headers = {}) => {
 export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = null, payFetch = null, x402Client = null, maxPerCallUsd = DEFAULT_MAX_PER_CALL_USD, dailyLimitUsd = null, spendFile = null, fetch: fetchImpl = fetch, port = 0, host = "127.0.0.1", routes = null, pricing = "metered", log = () => {} } = {}) {
   upstream = stripTrailingSlashes(upstream);
   pricing = pricing === "flat" ? "flat" : "metered";
-  const key = typeof creditsKey === "string" && /^a402_[A-Za-z0-9_-]{16,80}$/.test(creditsKey) ? creditsKey : null;
+  const cleaned = typeof creditsKey === "string" ? cleanCreditsKey(creditsKey) : "";
+  const key = isCreditsKeyForm(cleaned) ? cleaned : null;
+  // A key was set and is not one: calls say so, never "no payment method".
+  const unpaidReason = cleaned && !key ? badKeyText(cleaned) : UNCONFIGURED;
   const paid = key ? fetchImpl : payFetch;
   const mode = key ? "credits" : payFetch ? "x402" : "unpaid";
   // Caps on what the wallet signs (x402 only).
@@ -431,7 +477,7 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
           return json(res, 400, { error: { message: `Unknown model "${requested}". Use "${DEFAULT_MODEL_ALIAS}", "auto" or an id from GET /v1/models (${table.size} available).`, type: "invalid_request_error", code: "model_not_found" } });
         }
         if (!paid) {
-          return json(res, 402, { error: { message: UNCONFIGURED, type: "payment_required", code: "agent402_unconfigured" }, topup: `${upstream}/credits`, priceUsd: route.priceUsd });
+          return json(res, 402, { error: { message: unpaidReason, type: "payment_required", code: "agent402_unconfigured" }, topup: `${upstream}/credits`, priceUsd: route.priceUsd });
         }
         if (signerMissing) return json(res, 402, OPENAI_WIRE.error("payment_required", SIGNER_MISSING, "x402_client_required"));
         const outbound = { ...body };
@@ -454,7 +500,7 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
           throw e;
         }
         body = translated.body;
-        if (!paid) return json(res, 402, { error: { message: UNCONFIGURED, type: "payment_required", code: "agent402_unconfigured" }, topup: `${upstream}/credits`, priceUsd: route.priceUsd });
+        if (!paid) return json(res, 402, { error: { message: unpaidReason, type: "payment_required", code: "agent402_unconfigured" }, topup: `${upstream}/credits`, priceUsd: route.priceUsd });
         if (signerMissing) return json(res, 402, OPENAI_WIRE.error("payment_required", SIGNER_MISSING, "x402_client_required"));
         const outbound = { ...body };
         if (route.id === AUTO_ID) delete outbound.model; else outbound.model = route.id;
@@ -468,7 +514,7 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
           return json(res, 400, { type: "error", error: { type: "invalid_request_error", message: "\"model\" is required (any id from GET /v1/models, or a Claude id such as claude-sonnet-5)" } });
         }
         if (!paid) {
-          return json(res, 402, { type: "error", error: { type: "payment_required", message: UNCONFIGURED } });
+          return json(res, 402, { type: "error", error: { type: "payment_required", message: unpaidReason } });
         }
         if (signerMissing) return json(res, 402, ANTHROPIC_WIRE.error("payment_required", SIGNER_MISSING));
         const outbound = { ...body, model: body.model.trim().replace(/^agent402\//, "") };
@@ -488,7 +534,7 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
       // says so, never an upstream error. Nothing was paid.
       const own = ownRefusal(e);
       if (own && !res.headersSent) return json(res, 402, wire.error("payment_required", `${own.slice(0, 400)}`, "spending_cap"));
-      if (!res.headersSent) return json(res, 502, wire.error("upstream_error", `Upstream error: ${msg.slice(0, 200)}`));
+      if (!res.headersSent) return json(res, 502, wire.error("upstream_error", /^fetch failed$/i.test(msg) || e?.name === "TimeoutError" ? `Upstream error: ${key ? noAnswerError(e, upstream).message.split(key).join("[redacted]") : noAnswerError(e, upstream).message}` : `Upstream error: ${msg.slice(0, 200)}`));
       try { res.end(); } catch { /* ignore */ }
     }
   });

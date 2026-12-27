@@ -34,7 +34,7 @@ import { WHY_COMPARE, WHY_POINTS } from "./why.js";
 import { siteOrgRef, mppOffered } from "./site-org.js";
 import { asyncProfileOf } from "./slow-routes.js";
 import { needsAsyncOrWait } from "./slow-sync-window.js";
-import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
+import { HUMAN_PRODUCTS, cardCheckoutOffered } from "./human-checkout.js";
 import { COINGECKO_API_URL } from "./data-attribution.js";
 import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
 
@@ -198,7 +198,7 @@ const routeParts = (def) => { const [method, path] = String(def.route).split(" "
 
 /** /insider-trades-api: SEC Form 4 insider trades by API, with the cheapest
  *  route that lists them and the report product that reads them. */
-export function insiderTradesApiPage(baseUrl, catalog, { storefront = humanCheckoutEnabled(), mpp = mppOffered() } = {}) {
+export function insiderTradesApiPage(baseUrl, catalog, { storefront = cardCheckoutOffered(), mpp = mppOffered() } = {}) {
   const list = defOf(catalog, "edgar-insider-trades");
   const report = defOf(catalog, "insider-report");
   if (!list) throw new Error("insider-trades-api: edgar-insider-trades is not in the catalog");

@@ -2,7 +2,7 @@
 // by the public resolvers, and one shape for a lookup no resolver answered.
 //
 // A caller-named lookup (dns, dns-lookup, spf-check, dmarc-check, dkim-lookup,
-// the mail checks) asks the host's resolver first. When it fails with a
+// the mail checks, the domain audit's DNS posture) asks the host's resolver first. When it fails with a
 // resolver failure, or has not answered within DNS_HEDGE_MS, the same query is
 // asked of PUBLIC_RESOLVERS (each in turn, PUBLIC_SERVER_MS each). The first
 // records, or the first authoritative "no such name" / "no data", is the
@@ -15,6 +15,7 @@
 // and its attribution in fields, never a 502 of ours and never a 200 with no
 // records. A malformed name stays the caller's 400 (dns-name-filter.js).
 import { Resolver } from "node:dns/promises";
+import { isIP } from "node:net";
 import { isPrivateIp } from "./fetch-guard.js";
 
 /** The public resolvers a lookup asks beside the host's own (the runner's read
@@ -63,6 +64,26 @@ const hostAddresses = (name, type, signal) => Promise.resolve(legs.host(name, ty
   return records;
 });
 
+// The other record types cannot be judged by what they hold, so they are
+// judged by where the name leads. A name the caller may ask for is never one
+// of the private zone's own (dns-name-filter.js), so the host's resolver can
+// only answer from that zone for a name that is an alias (a CNAME, which it
+// follows there). The host's resolver is asked whether the name is one, beside
+// the question itself: its answer is read back only for a name that is not,
+// and a name that is an alias, or whose alias lookup did not answer, is
+// answered by the public resolvers alone. A CNAME lookup reads no other zone
+// (its answer is the name the caller's own zone published).
+const hostRecords = async (name, type, signal) => {
+  const [records, alias] = await Promise.allSettled([legs.host(name, type, signal), legs.host(name, "CNAME", signal)]);
+  const isAlias = alias.status === "fulfilled" && !(Array.isArray(alias.value) && alias.value.length === 0);
+  if (isAlias) throw resolverFailure(type, name, "EREFUSED");
+  // No records to read back: the failure, or "no such name" / "no data", as it came.
+  if (records.status === "rejected") throw records.reason;
+  const notAlias = alias.status === "rejected" ? alias.reason?.code === "ENODATA" || alias.reason?.code === "ENOTFOUND" : true;
+  if (!notAlias) throw resolverFailure(type, name, "EREFUSED");
+  return records.value;
+};
+
 /** Resolve `type` records for `name` (see the header). Rejects with the first
  *  authoritative ENOTFOUND / ENODATA or other non-resolver error as it came,
  *  with a resolver failure in node's words when every side failed, with
@@ -99,7 +120,7 @@ export function resolveHedged(name, type = "A", { timeoutMs = 4_000, signal } = 
     };
     if (signal?.aborted) return onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
-    run(t === "A" || t === "AAAA" ? hostAddresses : legs.host, (e) => {
+    run(t === "A" || t === "AAAA" ? hostAddresses : t === "CNAME" ? legs.host : hostRecords, (e) => {
       if (!RESOLVER_FAILURES.has(e?.code)) return finish(reject, e);
       hostFailed = e;
       if (publicFailed) return bothFailed(publicFailed);
@@ -108,6 +129,26 @@ export function resolveHedged(name, type = "A", { timeoutMs = 4_000, signal } = 
     if (Number.isFinite(legs.hedgeMs) && legs.hedgeMs >= 0) hedge = setTimeout(startPublic, legs.hedgeMs);
     deadline = setTimeout(() => finish(reject, resolverFailure(t, name, "ETIMEOUT")), timeoutMs);
   });
+}
+
+/** The reverse-lookup name of an address (in-addr.arpa / ip6.arpa), or null
+ *  for text that is not one: a PTR read asks for it through resolveHedged. */
+export function reverseNameOf(ip) {
+  const s = String(ip ?? "").trim().toLowerCase();
+  const quads = (v4) => v4.split(".").map(Number);
+  if (isIP(s) === 4) return `${quads(s).reverse().join(".")}.in-addr.arpa`;
+  if (isIP(s) !== 6) return null;
+  const groups = (part) => {
+    if (!part) return [];
+    const g = part.split(":"), last = g.at(-1);
+    if (last.includes(".")) { const o = quads(last); g.splice(-1, 1, ((o[0] << 8) | o[1]).toString(16), ((o[2] << 8) | o[3]).toString(16)); }
+    return g;
+  };
+  const [head, tail] = s.split("%")[0].split("::");
+  const h = groups(head), t = tail === undefined ? [] : groups(tail);
+  const full = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];
+  if (full.length !== 8) return null;
+  return `${[...full.map((g) => g.padStart(4, "0")).join("")].reverse().join(".")}.ip6.arpa`;
 }
 
 /** True when `err` is a lookup no resolver answered (resolveHedged's failure). */

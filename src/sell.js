@@ -11,9 +11,10 @@
 // XSS posture from market-page.js (fetch → JSON → textContent only, never
 // innerHTML) — real, tested, working functionality kept intact under the
 // new visual treatment rather than dropped for a static curl example alone.
+import { markdownAlternate } from "./markdown-negotiation.js";
 import { siteOrgLd } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
-import { RAILS, RAILS_AMP, chainDisplayName } from "./rails.js";
+import { RAILS_AMP, liveRails, chainDisplayName } from "./rails.js";
 import { reprobeLabel } from "./crawl-cadence.js";
 import { routingProofSentence } from "./routing-proof.js";
 import { OWNER_PROOF_HOW } from "./seller-owner-proof.js";
@@ -21,8 +22,12 @@ import { DISPATCH_REASONS } from "./dispatch-eligibility.js";
 import { routerPayChains } from "./tools/route-execute.js";
 import { sponsoredListingsEnabled, ADVERTISING_TERMS_PATH } from "./sponsored-switch.js";
 import { sellerAdsShown } from "./sponsored-switch.js";
-import { sellerAdsSellSection } from "./seller-ads-copy.js";
+import { sellerAdsSellSection, adsSaleLine } from "./seller-ads-copy.js";
+import { ROUTER_VERDICT_ACTIONS, STATUS_WORDS_PATH, SELLER_STATUS_PATH, sellerLookupForm, SELLER_LOOKUP_CSS } from "./seller-status-words.js";
+import { RECHECK_PATH, WINDOW_DAYS } from "./seller-reputation.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
+import { OWNER_CHOICE_PATH, OWNER_CHOICE_API } from "./owner-listing-choice.js";
+import { INDEX_CHECK_PATH, INDEX_VALIDATE_PATH, VALIDATE_BODY_MAX_BYTES } from "./seller-validate-path.js";
 
 // The chains the router can pay an outside seller on, read from route-execute
 // (its map plus the EVM chains SOR_EVM_CHAINS lists, fixed for the process): it pays on the chain the BUYER paid on, from that chain's spending
@@ -49,11 +54,11 @@ const COSTS = [
 // Built per render: step 04 quotes routingProofSentence(), which reads the
 // unproven-tier switches from env (never their figures).
 const registerSteps = () => [
-  ["01", "Serve a 402", "Answer HTTP 402 with your price, asset, network and payTo on each paid endpoint; any x402 middleware does this."],
-  ["02", "Register the origin", "One POST to /api/index/register. No account and no review queue."],
-  ["03", "Get crawled", `The crawler reads your manifest at once and again ${reprobeLabel()}. Your paid routes are checked separately and less often, never with a payment.`],
+  ["01", "Serve a 402", "Answer HTTP 402 with your price, asset, network and payTo; any x402 middleware does this."],
+  ["02", "Register the origin", "One POST to /api/index/register."],
+  ["03", "Get crawled", `The crawler reads your manifest at once and again ${reprobeLabel()}. Paid routes are checked less often, never with a payment.`],
   ["04", "Get ranked", `The router shortlists tools by how well they match a task, so an accurate description wins. It buys from an outside seller only when the buyer asks (include: "external"). ${routingProofSentence()}`],
-  ["05", "Get paid", "Buyers pay your wallet directly, in the asset and on the chains your 402 names. Settled Base USDC volume shows on the public on-chain leaderboard."],
+  ["05", "Get paid", "Buyers pay your wallet directly, in the asset and on the chains your 402 names. Settled Base USDC volume shows on the leaderboard."],
 ];
 
 const SURFACES = [
@@ -64,28 +69,36 @@ const SURFACES = [
 ];
 
 // New sellers: what each router verdict means and what the seller can do
-// about it. The meaning column quotes the router's own reason text
-// (src/dispatch-eligibility.js), so this page and a seller's /api/index
-// verdict cannot word a reason differently. The settlement floor's figure is
-// not typed on the page: it is a router setting (server config, readable in
-// this repo), and a seller's own seller-trust answer carries its exact gate.
-const NEW_SELLER_VERDICTS = [
-  ["crawl_failed", "Serve your manifest, OpenAPI document or llms.txt at a public URL that answers with a parseable body. The next successful crawl restores routing; re-registering below crawls you now."],
-  ["no_supported_route", "Advertise at least one chain the router pays on, alongside any others you support. The verdict at /api/index?seller=<your host> lists the chains it reads."],
-  ["price_unknown", "Answer a bare unpaid request to every paid route with its 402, before you validate input. A route that needs a query parameter or a body still has to return its 402 to the crawler's empty probe, or no price can be read and the router never spends against an unknown one."],
-  ["network_unknown", "Same fix: the paid route answered the probe with something other than a 402, so no chain was learned."],
-  ["usdc_domain_mismatch", "Advertise the token's own EIP-712 name in the accept's extra (\"USD Coin\" for Base USDC). Until then no stock buyer can pay you, ours included."],
-  ["gateway_rail_unsupported", "Nothing to fix: your batched rail works for buyers that speak it. To be routable today as well, add a second accept on the same chain signed under the token's own EIP-712 domain."],
-  ["payment_method_unsupported", "Offer the standard exact scheme, where the buyer signs a USDC authorization and the facilitator settles it. A 402 that asks the buyer to send a transfer and prove it afterwards cannot be paid by a stock x402 buyer, ours included."],
-  ["extension_unsupported", "Declare the payment-identifier extension as the spec defines it ({ info: { required: boolean } }) on an x402 v2 challenge, with a schema that admits the extension's id format, or mark it optional. Until then the router does not buy the route; buyers that can fill your declaration still pay you directly."],
-  ["route_malformed", "Give each route as a path string, or a resource URL string or a resource object whose url is a string, so the crawler reads the path you serve."],
-  ["url_template", "Serve concrete paths; the router never buys a templated path such as /items/{id}."],
-  ["listed_only", "Nothing to fix on the listing: the router lists you and does not buy from you. Buyers can still find and pay you directly."],
-  ["category_excluded", "Nothing to fix: the route stays listed, buyers can still call it directly, and your other routes are judged on their own."],
-  ["people_data_delivered", "Nothing to fix on the listing: the router lists you and does not buy from you. Buyers can still find and pay you directly."],
-  ["settlement_required", "If the verdict also carries unprovenTier: true, there is nothing to fix: you are callable now in the unproven lane, and payments from real outside buyers move you up."],
-  ["settlement_self_funded", "Payments made with USDC your own paid wallet sent the payer are netted out. Only buyers' own money counts."],
-  ["delivery_failing", "Recent paid calls from the router to you, for different requests, did not deliver. It tries you again once a paid call to you delivers or the memo of those calls expires; fix the failing route first."],
+// about it. The rows are the seller glossary's (src/seller-status-words.js),
+// which reads the meaning from the router's own reason text
+// (src/dispatch-eligibility.js), so this page, /sell/status-words and a
+// seller's /api/index verdict cannot word a reason differently. The settlement
+// floor's figure is not typed on the page: it is a router setting, and a
+// seller's own seller-trust answer carries its exact gate.
+const NEW_SELLER_VERDICTS = ROUTER_VERDICT_ACTIONS;
+
+// "Manage your listing": what a listed seller can do and see. Plain steps
+// only; a figure that is not already on the site is read from the seller's
+// own status page.
+const MANAGE_PRE = "margin:0 0 var(--sp-5)";
+const moveCall = (baseUrl) => codeBlock(`curl -X POST ${baseUrl}/api/index/register \\
+  -H 'content-type: application/json' \\
+  -d '{"origin":"https://YOUR-NEW-HOST","replaces":"https://YOUR-OLD-HOST"}'`, { name: "the move call", wrap: true, style: MANAGE_PRE });
+const choiceCall = (baseUrl, word) => codeBlock(`# the file your origin serves
+mkdir -p public/.well-known
+echo ${word} > public${OWNER_CHOICE_PATH}
+
+# once it is live
+curl -X POST ${baseUrl}${OWNER_CHOICE_API} \\
+  -H 'content-type: application/json' \\
+  -d '{"origin":"https://YOUR-API-HOST"}'`, { name: `the ${word} call`, wrap: true, style: MANAGE_PRE });
+const manageItems = (baseUrl) => [
+  ["recheck", "Ask for a re-check", `Fixed something? <code>POST ${RECHECK_PATH}?seller=&lt;your host&gt;</code> asks for a fresh measurement. It is free and needs no account. The answer says when the read is due, and your status page shows the result. To have your documents re-read and every route re-checked now, register the origin again in the form above. The re-check and the reputation record are measured on the hosted index at ${esc(baseUrl)}. A self-hosted copy of this server with reputation off answers 503 to the re-check and says so.`],
+  ["move", "Move hosts", `Register the new origin with <code>"replaces"</code> naming the old one. The answer says whether your history carries over and, if not, what it needs. The old origin's status page then says where it went.`, moveCall(baseUrl)],
+  ["remove", "Remove listing", `Without email: serve a plain text file at <code>${OWNER_CHOICE_PATH}</code> on the origin holding the one word <code>remove</code>, then make the call below. The file is the proof that you run the host; the call reads it once and the origin leaves the index. The word <code>listed</code> lifts it. Or write to <a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" style="color:var(--ink);">${esc(COMPANY_MAILBOXES.operator)}</a> from an address at the listed domain and a person withdraws the row. One route leaves by itself when it answers 410 or when your manifest stops listing it.`, choiceCall(baseUrl, "remove")],
+  ["list-only", "List only", `The same file with the word <code>list-only</code>, then the same call: the origin stays in the directory and buyers pay it directly, and the router does not buy from it. The word <code>listed</code> lifts it. The email address above does the same by hand.`, choiceCall(baseUrl, "list-only")],
+  ["waiting-line", "Waiting line", `When the submission list is full, a registration answers <code>queued</code> with your place. The origin is read automatically when a slot frees up and listed if that read verifies it; registering again while it waits only reports your place.`],
+  ["reputation", "How reputation is measured", `From this server's own reads of your origin and from purchases its router made for buyers, over a rolling ${WINDOW_DAYS} days: your documents answering, your paid route answering 402, how fast it answers, the 402 price against the price you list, and delivery. A metric reads <code>not-enough-data</code> until it has enough readings, which is no mark against you; your status page shows each metric's word and when it was last measured.`],
 ];
 
 // Each answer stands alone (it is also the FAQPage JSON-LD text); `links`
@@ -96,12 +109,12 @@ const faqs = (ads = sponsoredListingsEnabled(), sellerAds = sellerAdsShown()) =>
   { q: "What does it cost to list?", a: "Nothing. Listing is free, with no signup and no review queue, and nothing is deducted from your price: buyers pay your wallet directly." },
   { id: "earn", q: "How does Agent402 make money?", a: `Never from your sales: a buyer who pays you directly earns us nothing. We earn from our 500+ tools${ads ? ", labeled sponsored listings for tools sold through Agent402 in tool search," : ""}${sellerAds ? `${ads ? "" : ","} labeled ads that sellers buy for their own services,` : ""} and a disclosed resale spread when our router buys at your full advertised price. ${ads || sellerAds ? "An ad never changes the order of search results, and opting" : "Opting"} out of our buys never changes your ranking; we exclude ourselves from our own leaderboard.`, links: [[`${REPO}/blob/main/src/route-order.js`, "ranking: route-order.js"], [`${REPO}/blob/main/src/ledger-leaderboard.js`, "self-exclusion: ledger-leaderboard.js"], ...(ads || sellerAds ? [[ADVERTISING_TERMS_PATH, "advertising terms"]] : [])] },
   { q: "How do agents find my API?", a: "Through the four surfaces above. The router runs a tool from this catalog unless the buyer asks for an outside seller (include: \"external\"), and its ranking order is in the router guide. GET /api/index?seller=<your host> returns its verdict for your origin.", links: [["/guides/smart-order-router", "the router guide"]] },
-  { q: "What if my site is not an API?", a: "Use agent402-tollbooth, open MIT middleware for Express, Next.js, Cloudflare Workers, a reverse proxy or WordPress. People browse normally; known bots get a 402 and either pay in USDC or solve a proof-of-work.", links: [["/guides/coinbase-business-get-paid-by-agents", "paid into an exchange business account?"]] },
-  { q: "Which chains can I get paid on?", a: `Advertise whichever you support. Agent402 itself accepts ${RAILS.length} rails: ${RAILS_AMP}. ${ROUTER_CHAIN_SENTENCE} With the x402 exact scheme on EVM chains, the facilitator submits the transfer and pays its gas, so neither side needs the native token.` },
+  { q: "What if my site is not an API?", a: "Use agent402-tollbooth, open MIT middleware for Express, Next.js, Cloudflare Workers, a reverse proxy or WordPress. People, and assistants opening a page for a person, browse free. AI crawlers get a 402 and solve a proof-of-work or, on Express or the reverse proxy with payment set up, pay in USDC. The ready Worker and Next.js templates take proof-of-work only.", links: [["/guides/coinbase-business-get-paid-by-agents", "paid into an exchange business account?"]] },
+  { q: "Which chains can I get paid on?", a: `Advertise whichever you support. Agent402 itself accepts ${liveRails().length} rails: ${RAILS_AMP}. ${ROUTER_CHAIN_SENTENCE} With the x402 exact scheme on EVM chains, the facilitator submits the transfer and pays its gas, so neither side needs the native token.` },
   { id: "floor", q: "What is the settlement floor, and how do I get over it?", a: "A minimum of settled payments from distinct outside payers, read on chain, before the router treats a seller as proven; your seller-trust answer carries the exact gate. Payments funded from the wallet you are paid at, or from our own wallets (probes, payability checks, router purchases), never count. Below it you are still paid through the unproven lane." },
   { id: "own-reputation", q: "Can I read my own reputation detail?", a: `Yes, free, once you prove you run the origin. ${OWNER_PROOF_HOW} Anyone else reads the same detail as a paid call.` },
   { id: "test", q: "Can I test my setup free?", a: "Yes. GET /api/index?seller=<your host> is free: it shows the routes, prices and chains the crawler read from you and the router's verdict for each chain, with the reason when it does not buy. To test an x402 client, point it at /x402-test: every refused payment names the field that was wrong and costs nothing, because an error status cancels an x402 settlement.", links: [["/x402-test", "x402 client test"]] },
-  { id: "listed-not-routed", q: "Can I be listed but not bought from?", a: "Yes. Listing and routing are separate. Every origin whose x402 routes the crawler can read (from a manifest, an OpenAPI document or a registry listing) is listed, and agents can find and pay you directly. The router buys from an outside seller only when a buyer asks for one and the seller passes its checks, and your verdict says which. If you want to stay listed and never be bought from by the router, ask us: you stay in the index and your ranking does not change.", links: [["/company", "contact"]] },
+  { id: "listed-not-routed", q: "Can I be listed but not bought from?", a: "Yes. Listing and routing are separate. Every origin whose x402 routes the crawler can read (from a manifest, an OpenAPI document or a registry listing) is listed, and agents can find and pay you directly. The router buys from an outside seller only when a buyer asks for one and the seller passes its checks, and your verdict says which. To stay listed and never be bought from by the router, serve the list-only file described under Manage your listing, or ask us: you stay in the index and your ranking does not change.", links: [["/company", "contact"]] },
   { id: "platform-hosts", q: "Can I list a workers.dev or other platform host?", a: "Yes. Each hostname under a shared platform domain such as workers.dev, vercel.app or up.railway.app is its own seller, listed and crawled on its own. When you move to your own domain, register it with \"replaces\" naming the old origin; the answer says whether your history carries over and, if not, what it needs." },
   { id: "retry", q: "Is a retried call charged twice?", a: "No. The router never signs a second payment for one call: any resend carries the same signed payment (with the same id when your 402 declares the payment-identifier extension), and an x402 exact payment settles at most once. Answer a repeated payment with your first answer." },
   { id: "mainnet", q: "Do you list testnet endpoints?", a: "No. The index lists mainnet payments only. A route offered only on testnet networks is not listed, and a registration with no mainnet route is answered with that reason. Keep a mainnet accept beside any testnet one and that route is listed." },
@@ -185,7 +198,7 @@ export function sellPage(baseUrl, catalog = null) {
   const price = (slug) => catalogPriceOf(catalog, slug);
   const REGISTER_STEPS = registerSteps();
   const FAQS = faqs();
-  const title = "Sell your API to AI agents - get paid USDC per call with x402";
+  const title = "Sell your API to AI agents: get paid USDC per call with x402";
   const description =
     "List your API on the open x402 index and get paid in USDC per call, straight to your wallet. Free listing, no signup, nothing deducted from your price. Or tollbooth a site so AI crawlers pay per page. See what agents already pay for.";
 
@@ -196,6 +209,15 @@ export function sellPage(baseUrl, catalog = null) {
   const faqLd = { "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: FAQS.map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
 
   const extraCss = `
+.sl-check{margin:0 0 var(--sp-5)}
+.sl-check label{display:block;color:var(--ink);margin-bottom:var(--sp-1)}
+.sl-check input,.sl-check textarea{display:block;box-sizing:border-box;width:100%;font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.5;padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);margin-bottom:var(--sp-3)}
+.sl-check textarea{resize:vertical}
+#check-out{line-height:1.6;color:var(--ink);margin-top:var(--sp-3);overflow-wrap:anywhere}
+#check-out ul{padding-left:var(--sp-5)}
+${SELLER_LOOKUP_CSS}
+.sl-ads p{margin:0 0 var(--sp-2)}
+.sl-ads a{color:var(--ink)}
 .sl-scroll{overflow-x:auto}
 .sl-scroll table{min-width:640px}
 table{border-collapse:collapse;width:100%}
@@ -232,9 +254,17 @@ table{border-collapse:collapse;width:100%}
   // advertising terms' ("a tool sold through Agent402"), so the line is never
   // read as an ad for a seller's own indexed endpoint. The address is the one
   // /advertising-terms sends campaign questions to (COMPANY_MAILBOXES.operator).
-  const adLine = sponsoredListingsEnabled()
-    ? `\n  <p data-sell-ads class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-4) 0 0;">Advertise a tool sold through Agent402 in tool search: write to <a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" style="color:var(--ink);">${esc(COMPANY_MAILBOXES.operator)}</a> (<a href="${ADVERTISING_TERMS_PATH}" style="color:var(--ink);">advertising terms</a>).</p>`
+  // The line itself is adsSaleLine (src/seller-ads-copy.js): whether an ad
+  // can be bought today, read from the switch the order page is served by,
+  // and where its price is shown.
+  const saleLine = adsSaleLine();
+  const adLine = saleLine
+    ? `\n  <div data-sell-ads class="ml-measure sl-ads" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-4) 0 0;">${saleLine}${sponsoredListingsEnabled() ? `<p>Advertise a tool sold through Agent402 in tool search under the <a href="${ADVERTISING_TERMS_PATH}">advertising terms</a>.</p>` : ""}</div>`
     : "";
+  // Each answer is one click away, as the FAQ's are: the page's visible words
+  // stay inside the hub budget (scripts/test-hub-page-words.js), and the id a
+  // status page links to sits on the wrapper, so the link lands on its heading.
+  const manageHtml = manageItems(baseUrl).map(([id, t, b, call = ""]) => `<div id="${id}" class="sl-manage" style="border-top:1px solid var(--hairline);"><details class="sl-faq"><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(t)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p class="ml-measure" style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 var(--sp-5);">${b}</p>${call}</details></div>`).join("");
   const h2 = (text, mb = 16) => `<h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 ${mb}px;color:var(--ink);">${text}</h2>`;
 
   const body = `
@@ -269,10 +299,41 @@ table{border-collapse:collapse;width:100%}
       ${codeBlock(`curl -X POST \\
   https://agent402.tools/api/index/register \\
   -H 'content-type: application/json' \\
-  -d '{"origin":"https://seller.example"}'`, { name: "the register call", html: true, wrap: true, style: "margin:0 0 var(--sp-4h)" })}
+  -d '{"origin":"https://YOUR-API-HOST"}'`, { name: "the register call", html: true, wrap: true, style: "margin:0 0 var(--sp-4h)" })}
+      
       ${formHtml}
     </div>
   </div>
+</section>
+
+<section id="validate" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ <code>POST ${INDEX_VALIDATE_PATH}</code></div>
+  ${h2("Check before listing", 16)}
+  <details class="sl-details" style="margin:0 0 var(--sp-5);"><summary style="cursor:pointer;color:var(--ink);">Details</summary><p class="ml-measure" style="line-height:1.6;color:var(--muted);margin:var(--sp-3) 0 0;">Paste your manifest, your OpenAPI document or a 402 answer and get the checks a registration runs on a document, with the same causes, and what would stop a buyer from paying. Paste both a manifest and a 402 from a shell and they are compared: price, payTo, network and method. Nothing pasted is fetched or listed, so a localhost, http or testnet build can be checked too. Leave the box empty and your live origin is read instead: its manifest or OpenAPI document and one route's 402, with nothing paid or listed. A body is at most ${Math.round(VALIDATE_BODY_MAX_BYTES / 1024)} KB.</p></details>
+  <form id="check-doc" class="sl-check">
+    <label for="check-origin">Your API's address</label>
+    <input id="check-origin" type="text" placeholder="https://api.example.com" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label for="check-text">Document or 402, or empty to check live</label>
+    <textarea id="check-text" rows="8" spellcheck="false"></textarea>
+    <button class="btn btn-primary btn-sm" type="submit">Check it</button>
+    <div id="check-out" role="status" aria-live="polite"></div>
+  </form>
+  <script src="/js/seller-check.js"></script>
+  <details class="sl-details" style="margin:0;"><summary style="cursor:pointer;color:var(--ink);">From a shell</summary>
+  ${codeBlock(`curl -X POST ${baseUrl}${INDEX_VALIDATE_PATH} \\
+  -H 'content-type: application/json' \\
+  -d '{"origin":"${MANIFEST_EXAMPLE_ORIGIN}",
+       "manifest": {"x402Version":2,"resources":[{"resource":"${MANIFEST_EXAMPLE_ORIGIN}/v1/quote","method":"POST",
+         "accepts":[{"scheme":"exact","network":"eip155:8453","amount":"10000",
+           "asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+           "payTo":"0xYourWalletAddress",
+           "maxTimeoutSeconds":60,
+           "extra":{"name":"USD Coin","version":"2"}}]}]}}'`, { name: "the check call", wrap: true, style: "margin:var(--sp-3) 0 0" })}
+  ${codeBlock(`# or read your live origin
+curl -X POST ${baseUrl}${INDEX_CHECK_PATH} \\
+  -H 'content-type: application/json' \\
+  -d '{"origin":"https://YOUR-API-HOST"}'`, { name: "the live check call", wrap: true, style: "margin:var(--sp-3) 0 0" })}
+  </details>
 </section>
 
 <section id="manifest" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
@@ -313,6 +374,14 @@ ${sellerAdsSellSection(h2)}
   </details>
 </section>
 
+<section id="manage" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ <code>GET ${SELLER_STATUS_PATH}/&lt;your host&gt;</code></div>
+  ${h2("Manage your listing")}
+  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Your status page shows what the index holds: last read, routes, networks, reputation and the router's verdict, each with what you can do. Its words are in the <a href="${STATUS_WORDS_PATH}" style="color:var(--ink);">status words</a>.</p>
+  ${sellerLookupForm({ id: "sell-status-host" })}
+  ${manageHtml}
+</section>
+
 <section id="seller-tools" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   ${h2("Seller tools", 26)}
   <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
@@ -334,6 +403,7 @@ ${ledgerFooterCompact()}`;
     description,
     canonical,
     baseUrl,
+    alternates: markdownAlternate(baseUrl, "/sell"),
     activePath: "/sell",
     jsonLd: [orgLd, crumbs.ld, serviceLd, howToLd, faqLd],
     extraCss,

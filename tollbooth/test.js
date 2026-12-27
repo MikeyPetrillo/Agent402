@@ -12,7 +12,7 @@ const lz = (buf) => { let n = 0; for (const b of buf) { if (b === 0) { n += 8; c
 const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update(`${chal}:${n}`).digest()) < diff) n++; return n; };
 
 const app = express();
-app.use(createTollbooth({ powDifficulty: 16, payTo: "0x000000000000000000000000000000000000dEaD" }));
+app.use(createTollbooth({ powDifficulty: 16, payTo: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed" }));
 app.use((_req, res) => res.status(200).send("PREMIUM CONTENT"));
 const server = app.listen(0);
 const base = `http://localhost:${server.address().port}`;
@@ -35,18 +35,21 @@ try {
   if (r.status !== 200 || (await r.text()) !== "PREMIUM CONTENT") fail(`human should pass free, got ${r.status}`);
   console.log("1. human (browser UA) -> 200 free ✓");
 
-  // 1b. The current AI crawlers and fetchers are charged by default (their
-  // published user-agent strings); a browser is not.
+  // 1b. The current AI crawlers are charged by default (their published
+  // user-agent strings); a browser is not, and nor is an assistant fetching
+  // the page a person asked it for.
   for (const ua of [
     "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +Claude-SearchBot@anthropic.com)",
-    "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)",
-    "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)",
-    "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 (compatible; GoogleOther)",
     "python-httpx/0.28.1",
   ]) {
     const b = await fetch(`${base}/article`, { headers: { "user-agent": ua } });
     if (b.status !== 402) fail(`${ua.slice(0, 60)} should be charged, got ${b.status}`);
+    if (b.headers.get("cache-control") !== "no-store") fail("every 402 is Cache-Control: no-store");
+  }
+  for (const ua of ["Claude-User/1.0; +Claude-User@anthropic.com", "Perplexity-User/1.0", "ChatGPT-User/1.0", "MistralAI-User/1.0"]) {
+    const b = await fetch(`${base}/article`, { headers: { "user-agent": `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ${ua})` } });
+    if (b.status !== 200) fail(`${ua.slice(0, 40)} fetches for a person and is free by default, got ${b.status}`);
   }
   console.log("1b. Claude-SearchBot, Claude-User, Perplexity-User, MistralAI-User, GoogleOther, python-httpx -> 402 ✓");
 
@@ -104,9 +107,10 @@ try {
     headers: { "x-tollbooth-paid": "x402", "x-forwarded-host": "evil.example", "x-custom": "ok" },
   });
   const seen = await r.json();
-  if (seen.host !== `127.0.0.1:${upstream.address().port}`) fail(`proxy must pin host to upstream, saw ${seen.host}`);
+  // The connection is pinned to the upstream; a private upstream is told the name the visitor asked for.
+  if (seen.host !== `127.0.0.1:${proxyServer.address().port}`) fail(`a private upstream sees the Host the visitor used, saw ${seen.host}`);
   if (seen.headers["x-tollbooth-paid"]) fail("proxy must strip client-forged X-Tollbooth-Paid");
-  if (seen.headers["x-forwarded-host"]) fail("proxy must strip client X-Forwarded-Host");
+  if (seen.headers["x-forwarded-host"] !== seen.host) fail(`proxy must replace a client's X-Forwarded-Host, saw ${seen.headers["x-forwarded-host"]}`);
   if (seen.headers["x-custom"] !== "ok") fail("proxy should forward normal headers");
   console.log("7. proxy pins host + strips forged trust headers, forwards normal ones ✓");
 } finally {
@@ -149,7 +153,7 @@ try {
     const cut = await get("/cut");
     if (cut.status !== 200 || !(cut.text instanceof Error) || cut.text.name === "TimeoutError") fail(`an answer cut after part was sent closes the connection (${cut.status} ${cut.text})`);
     const none = await get("/none");
-    if (none.status !== 502 || none.cache !== null || !/^tollbooth proxy failed/.test(JSON.parse(none.text).error)) fail(`an answer cut before any of it was sent is a 502 without the upstream's headers (${none.status} ${none.cache} ${none.text})`);
+    if (none.status !== 502 || none.cache !== "no-store" || !/^tollbooth proxy failed/.test(JSON.parse(none.text).error)) fail(`an answer cut before any of it was sent is a 502 without the upstream's headers (${none.status} ${none.cache} ${none.text})`);
     const paid = await get("/held/cut");
     if (paid.status !== 502 || held !== 502 || paid.cache !== null) fail(`an answer a payment layer holds ends as a 502, so nothing settles (${paid.status} ${held})`);
     const whole = await get("/ok");

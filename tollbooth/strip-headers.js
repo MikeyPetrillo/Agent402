@@ -1,5 +1,5 @@
 // Inbound headers the tollbooth never forwards to the origin. Shared by the
-// Node reverse proxy (index.js) and the edge Worker (worker.js) so both strip
+// Node reverse proxy (proxy.js) and the edge Worker (worker.js) so both strip
 // the same client-forgeable set. No node:* imports: the Worker loads this too.
 
 // The gate's own trust signals, forwarding headers, and client-IP / scheme

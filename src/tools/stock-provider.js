@@ -34,6 +34,8 @@
 // This module imports no adapter until one is active, so the switch is cheap
 // to read from product tables, the sweeps and the tests.
 
+import { marketDataDirectoryNote, marketDataDirectoryUrl } from "../licensed-market-data.js";
+
 /** Every catalog tool that reads stock data. */
 export const STOCK_SLUGS = Object.freeze(new Set(["stock-quote", "stock-history"]));
 /** The stock tools an active provider serves: daily bars whose day ended at
@@ -108,10 +110,18 @@ export async function selectedStockAdapter(env = process.env) {
   return loaded.get(name);
 }
 
+/** What a buyer searches the marketplace index for in place of each stock tool. */
+const DIRECTORY_QUERY = Object.freeze({ "stock-quote": "stock quote", "stock-history": "stock price history" });
+export const stockDirectoryQuery = (slug) => DIRECTORY_QUERY[slug] || "stock price";
+
 /** The refusal every stock read gives with no active provider. Never charged
- *  (a status >= 400 cancels settlement). */
-export function stockNotOffered() {
-  return Object.assign(new Error("This tool is not currently offered on this server."), { statusCode: 503, notOffered: true });
+ *  (a status >= 400 cancels settlement). It also points to the marketplace
+ *  index, where independent sellers list tools a buyer pays for directly
+ *  (src/licensed-market-data.js holds the wording); `directory` is that link.
+ *  `slug` picks the search words and `baseUrl` makes the link absolute. */
+export function stockNotOffered({ slug = "", baseUrl = "" } = {}) {
+  const query = stockDirectoryQuery(slug);
+  return Object.assign(new Error(`This tool is not currently offered on this server. ${marketDataDirectoryNote(query, baseUrl)}`), { statusCode: 503, notOffered: true, directory: marketDataDirectoryUrl(query, baseUrl) });
 }
 
 async function requireAdapter() {

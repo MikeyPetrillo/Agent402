@@ -81,7 +81,7 @@ ok(standingBand({ sellers: 50 }) !== "", "at the floor it speaks");
   ok(!/standing: \{ sellers: idx\.sellers/.test(server), "/revenue's band goes through the same derivation");
   // The settled figure beside the rail count includes Tempo, so the rail
   // count must include it too, on every page the band renders.
-  ok(/function settlementRailCount\(\) \{\s*return RAILS\.length \+ \(tempoEnabled\(\) \? 1 : 0\);/.test(server), "the rail count adds Tempo when its relay is on");
+  ok(/function settlementRailCount\(\) \{\s*return \(offeredChainCount\(\) \?\? liveRails\(\)\.length\) \+ \(tempoEnabled\(\) \? 1 : 0\);/.test(server), "the rail count is the chains the 402 offers (the live list until the offer is known) and adds Tempo when its relay is on");
   ok(!/rails: RAILS\.length/.test(server), "no band is fed the x402-only rail count");
 }
 

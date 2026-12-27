@@ -77,14 +77,14 @@ const CLAIMS = [
     check: () => /receipt/i.test(positioning.leadSentence({ receipts: true })) && !/receipt/i.test(positioning.leadSentence({ receipts: false })) && /receiptsServed\(\)/.test(read("src/positioning.js")),
   },
   {
-    id: "the consent page's promise that a connected app cannot read the balance",
-    files: { "src/mcp-oauth-page.js": /cannot read or move the balance/ },
-    fact: "a credits refusal under a connector grant names no balance figure and no key (src/credits.js, the grant branch)",
+    id: "the consent page's words on what a connected app reads of the balance",
+    files: { "src/mcp-oauth-page.js": /can see this balance and what it spent today/ },
+    fact: "the signed-in connector lists credits.balance (balance, today's spend), and a credits refusal under a grant names no balance figure and no key (src/credits.js, the grant branch)",
     check: () => {
       const src = read("src/credits.js");
       const at = src.indexOf("if (grantOf?.(req)) {");
       const block = at >= 0 ? src.slice(at, src.indexOf("\n        }", at) + 10) : "";
-      return block.length > 100 && !/balanceUsd|a\.balance|keyId/.test(block) && /The balance is too low for this call/.test(block);
+      return /name: ACCOUNT_MCP_NAMES\.credits_balance/.test(read("src/mcp-http.js")) && /balanceUsd: \{ type/.test(read("src/mcp-http.js")) && block.length > 100 && !/balanceUsd|a\.balance|keyId/.test(block) && /The balance is too low for this call/.test(block);
     },
   },
   {
@@ -151,7 +151,7 @@ for (const c of CLAIMS) {
 }
 
 // ---- 2. the scan -----------------------------------------------------------------
-const SURFACES = /^(README\.md|llms-install\.md|wiki\/.*\.md|docs\/.*\.md|(?:mcp|client|tollbooth|openclaw)\/README\.md|adapters\/[^/]+\/README\.md|src\/[\w-]*(?:page|pages|guides?|learn|seo|blog|skill-md|how-to-pay|what-is-x402|terms|privacy|company|glossary|faq|why|docs|integration|front-door|security)[\w-]*\.js)$/;
+const SURFACES = /^(README\.md|llms-install\.md|wiki\/.*\.md|docs\/.*\.md|(?:mcp|client|tollbooth|openclaw)\/README\.md|tollbooth\/REFERENCE\.md|adapters\/[^/]+\/README\.md|src\/[\w-]*(?:page|pages|guides?|learn|seo|blog|skill-md|how-to-pay|what-is-x402|terms|privacy|company|glossary|faq|why|docs|integration|front-door|security)[\w-]*\.js)$/;
 export const ABSOLUTE = /\b(never|always|guaranteed?|unlimited)\b/i;
 export const MONEY = /\b(charg\w*|refund\w*|settle\w*|free|caps?|limit\w*|receipts?|balance|fees?)\b/i;
 const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
@@ -161,7 +161,8 @@ const TOOL_SLUGS = new Set(JSON.parse(read("scripts/published-slugs.json")).tool
 // The free discovery surfaces (CLAUDE.md, "Key machine-readable surfaces") share a segment with no tool's price.
 const FREE_SURFACES = new Set(["route", "find", "index", "reputation", "pricing", "stats", "status", "gateway-status", "reliability"]);
 const walletOnly = (slug) => TOOL_SLUGS.has(slug) && !FREE_SURFACES.has(slug) && (WALLET_ONLY_SLUGS.has(slug) || !FREE_TIER_SLUGS.has(slug));
-const sentences = (text) => flat(text.replace(/^\s*(\/\/|\*).*$/gm, "")).split(/(?<=[.!?])\s+|\s\|\s/);
+// An id or anchor spelled "never-charged" is a name in the code, not a sentence.
+const sentences = (text) => flat(text.replace(/^\s*(\/\/|\*).*$/gm, "").replace(/(["'#-])never-charged\b/g, "$1")).split(/(?<=[.!?])\s+|\s\|\s/);
 export function absolutesIn(text) { return sentences(text).filter((s) => s.length < 600 && ABSOLUTE.test(s) && MONEY.test(s)).map((s) => s.trim().slice(0, 160)); }
 export function freePaidRoutesIn(text) {
   const out = [];
@@ -187,7 +188,6 @@ if (LIST) for (const [f, l] of Object.entries(found)) for (const s of l) console
 // What each file says today. Lower a count when a sentence is scoped; never raise one.
 const BASELINE = {
   // README.md: 0 since its reference sections moved to the wiki pages below.
-  "adapters/eliza/README.md": 1,
   "client/README.md": 9,
   "docs/base-mcp-plugin.md": 1,
   "docs/configuration.md": 5,
@@ -210,7 +210,7 @@ const BASELINE = {
   "src/what-is-x402.js": 1,
   "src/why.js": 1,
   "src/x402-test-page.js": 1,
-  "tollbooth/README.md": 4,
+  "tollbooth/REFERENCE.md": 4,
   "wiki/API-Reference.md": 3,
   "wiki/Agentic-Finance.md": 1,
   "wiki/Architecture.md": 6,
@@ -225,7 +225,7 @@ const BASELINE = {
   "wiki/Home.md": 1,
   "wiki/LLM-Gateway.md": 2,
   "wiki/MCP-Connector.md": 1,
-  "wiki/Pay-per-crawl.md": 2,
+  "wiki/Pay-per-crawl.md": 0,
   "wiki/Paying-with-x402.md": 2,
   "wiki/Reports-and-Monitors.md": 2,
   "wiki/Robinhood-Chain.md": 2,

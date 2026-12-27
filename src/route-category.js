@@ -322,6 +322,46 @@ function namedReadings(s) {
   return lead;
 }
 
+// The enrichment of an inbox or a number, in either order ("email
+// enrichment", "enrich an inbox", "enrich mailbox owners"): the channel is
+// the thing enriched, never a mail system word that follows it ("enrich
+// email events", "enrich email domains"). Read on the slug, the name and the
+// description's lead, each alone, never on the route path: a path
+// "/enrich/email" is as often a lookup keyed on an address.
+const INBOX_ENRICHMENT = /\b(?:emails?|email address(?:es)?|inbox(?:es)?|mailbox(?:es)?|phone numbers?) (?:data )?(?:enrich|enrichment)\b|\b(?:enrich|enriches|enriching|enriched) (?:a |an |the |any |your |my |each |every )?(?:emails?|inbox(?:es)?|mailbox(?:es)?|phone numbers?)\b(?! (?:validation|verification|security|deliverability|providers?|domains?|servers?|routing|headers?|templates?|campaigns?|marketing|content|logs?|events?|traffic|metadata|reputation|authentication)\b)/;
+function inboxEnrichment(f, lead) {
+  for (const t of [f.slug.slice(0, NAME_MAX), f.name.slice(0, NAME_MAX), lead]) {
+    if (!/enrich/i.test(t)) continue;
+    if (INBOX_ENRICHMENT.test(normalize(t)) || INBOX_ENRICHMENT.test(normalize(splitCase(t)))) return true;
+  }
+  return false;
+}
+
+// Enrichment of a person with other words between the two ("contact record
+// enrichment", "enrich CRM contacts", "enrich a list of people", "enrichment
+// for people in your CRM"): up to three words after an enrich verb, two
+// after the person. A word that turns the phrase to something else stops
+// it: a preposition or a conjunction ("enrich domains for people teams"),
+// a company, domain or product word ("enrich company contacts pages"), and
+// a contact page, form or center is not a person. Read on the route path
+// and on the description's lead, each alone and by segment, so the words
+// are never gathered from two fields or across a comma.
+const ENRICH_PERSON = "contact|contacts|person|persons|people|individual|individuals|employee|employees|candidate|candidates";
+const ENRICH_GAP_STOP = "for|from|by|with|to|via|using|and|or|in|on|at|not|no|without|then|company|companies|business|businesses|domain|domains|website|websites|organization|organizations|firm|firms|brand|brands|product|products|wallet|wallets|token|tokens";
+const ENRICH_GAP = `(?:(?!(?:${ENRICH_GAP_STOP})\\b)[^ |]+ )`;
+const NOT_A_PERSON_AFTER = "(?! (?:us|page|pages|form|forms|center|centre|support|ops|operations|team|teams|analytics|counting)\\b)";
+const SPACED_PERSON_ENRICHMENT = new RegExp(
+  `\\b(?:enrich|enriches|enriching|enriched) ${ENRICH_GAP}{0,3}(?:${ENRICH_PERSON})\\b${NOT_A_PERSON_AFTER}`
+  + `|\\b(?:${ENRICH_PERSON})\\b${NOT_A_PERSON_AFTER} ${ENRICH_GAP}{0,2}(?:enrich|enrichment)\\b`
+  + `|\\benrichment (?:for|of) (?:a |an |the |any |your |my )?(?:${ENRICH_PERSON})\\b${NOT_A_PERSON_AFTER}`);
+function spacedPersonEnrichment(f, lead) {
+  for (const t of [f.path, lead]) {
+    if (!/enrich/i.test(t)) continue;
+    if (SPACED_PERSON_ENRICHMENT.test(normalize(t)) || SPACED_PERSON_ENRICHMENT.test(normalize(splitCase(t)))) return true;
+  }
+  return false;
+}
+
 // The first sentence of a description: the product, not every task it
 // mentions ("use before people enrichment", "not for tenant screening").
 // A sentence end inside a closed bracket does not end it ("Find a person's
@@ -779,13 +819,23 @@ export function personalDataMatch(row) {
   const lead = leadOf(f.description);
   let flatLead;
   const flatOf = (tags) => () => joinRouteText(f, (flatLead ??= firstSentenceOf(f.description)), " ", tags);
-  const all = patternIds(joinRouteText(f, lead, " | "), flatOf(f.tags));
+  const joined = joinRouteText(f, lead, " | ");
+  let all = patternIds(joined, flatOf(f.tags));
+  // The joined text is read to NORM_MAX, so one long field (a name, a slug,
+  // a path, the tags) would push the fields after it past the cut: each
+  // field is then read alone too, the tags for what a tag may refuse.
+  const alone = joined.length > NORM_MAX
+    ? [f.path, f.slug, f.name, ...f.ids, lead].flatMap((t) => patternIds(t, () => (t === lead ? (flatLead ??= firstSentenceOf(f.description)) : t)))
+    : null;
+  if (alone) all = [...all, ...alone, ...patternIds(f.tags, () => f.tags)];
   const strong = all.find((id) => !TAG_BLIND.has(id));
   if (strong) return strong;
   // Without the tags: the same text when the row has none.
-  const own = f.tags === "" ? all : patternIds(joinRouteText(f, lead, " | ", ""), flatOf(""));
+  let own = f.tags === "" && !alone ? all : patternIds(joinRouteText(f, lead, " | ", ""), flatOf(""));
+  if (alone) own = [...own, ...alone];
   const channel = own.find((id) => id !== "lead_enrichment");
   if (channel) return channel;
+  if (inboxEnrichment(f, lead) || spacedPersonEnrichment(f, lead)) return "person_enrichment";
   const out = personOutput(row);
   if (out) return out;
   if (own.includes("lead_enrichment") || named.includes("lead_enrichment")) return leadExempt(row) ? null : "lead_enrichment";

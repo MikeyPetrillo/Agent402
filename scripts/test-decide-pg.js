@@ -137,58 +137,78 @@ await admin.query("DROP TABLE IF EXISTS decide_decision_steps, decide_decisions,
   let stopped = null;
   try { await boot(); } catch (e) { stopped = e; }
   PgToolStore.prototype.load = load;
-  ok(stopped?.message === "stop here" && passed?.statementMs === BOOT_LOAD.statementMs && passed.tries === BOOT_LOAD.tries && passed.totalMs > 0 && passed.totalMs < BOOT_MS, `the service boots with the load's own limits, inside the boot's (${JSON.stringify(passed)})`);
+  ok(stopped?.message === "stop here" && passed?.statementMs === BOOT_LOAD.statementMs && passed.tries === BOOT_LOAD.tries && passed.totalMs === Infinity && BOOT_MS > 0, `the service boots with the load's own limits for each page and none on the whole load, and a load that fails while it is waited for fails the boot (${JSON.stringify(passed)}, total ${passed?.totalMs})`);
   ok(BOOT_LOAD.statementMs > 15_000 && BOOT_LOAD.tries > 1, "longer than the pool's 15 s, and tried again");
   ok((await state.pool.query("SHOW statement_timeout")).rows[0].statement_timeout === "15s", "the service's other statements stay at 15 s");
   await state.pool.end();
   await pool.end();
 }
 
-// ---- the whole process listens or fails inside its bound, on a slow load ----
+// ---- the whole process listens or fails inside its bound; a slow load is waited for, then loaded behind a listening service ----
 {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:net");
   const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const src = readFileSync(new URL("../services/decide/server.js", import.meta.url), "utf8");
-  const { BOOT_MS } = await import("../services/decide/server.js");
+  const { BOOT_MS, LISTEN_BEFORE_END_MS, BOOT_LOAD } = await import("../services/decide/server.js");
   const wait = 90_000; // the service's own health timeout on Railway
   ok(wait - BOOT_MS >= 10_000, `the boot's bound (${BOOT_MS} ms) ends at least 10 s inside the health wait (${wait} ms)`);
-  ok(/boot\(\{ endAt: Date\.now\(\) - Math\.round\(process\.uptime\(\) \* 1000\) \+ BOOT_MS \}\)/.test(src), "and counts from the process's start");
+  ok(/start\(\{ endAt: Date\.now\(\) - Math\.round\(process\.uptime\(\) \* 1000\) \+ BOOT_MS \}\)/.test(src), "and counts from the process's start");
   const freePort = () => new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
   // The service in a process of its own. DECIDE_TEST_FULL_BOOT=1 runs it as
   // production does, under the full bound; otherwise under one of 12 s.
   const full = process.env.DECIDE_TEST_FULL_BOOT === "1";
   const bound = full ? BOOT_MS : 12_000;
+  // When the boot stops waiting for the load, and each page's limits: the
+  // service's own under the full bound, shorter ones (same shape) otherwise.
+  const listenAt = bound - LISTEN_BEFORE_END_MS;
+  const pageLimits = full ? BOOT_LOAD : { statementMs: 4_000, tries: 3, pageRows: 1000 };
+  const loadEnds = pageLimits.statementMs * pageLimits.tries + 3_000; // its tries, and the pauses between them
   const path = fileURLToPath(new URL("../services/decide/server.js", import.meta.url));
-  const runBoot = async (releaseAfter) => {
+  // `follow`: what is waited for after the service listens ("exit" or "ready").
+  const runBoot = async (releaseAfter, follow = null) => {
     const port = await freePort();
     // Another session holds the table, so the load's reads wait.
     const holder = await admin.connect();
     await holder.query("BEGIN");
     await holder.query("LOCK TABLE decide_tools IN ACCESS EXCLUSIVE MODE");
-    const code = `const { boot } = await import(${JSON.stringify(path)}); boot({ endAt: Date.now() - Math.round(process.uptime() * 1000) + ${bound} }).catch((e) => { console.error("[decide] boot failed:", e); process.exit(1); });`;
+    const code = `const { start } = await import(${JSON.stringify(path)}); const t = Date.now() - Math.round(process.uptime() * 1000); start({ endAt: t + ${bound}, listenAt: t + ${listenAt}, loadLimits: ${JSON.stringify(pageLimits)} });`;
     const t0 = Date.now();
     const child = spawn(process.execPath, full ? [path] : ["--input-type=module", "-e", code], { env: { ...process.env, PORT: String(port), DECIDE_DATABASE_URL: URL_, DECIDE_SOURCE_URL: "", DECIDE_INTERNAL_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", exit = null;
     child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
     child.on("exit", (c) => { exit = c ?? "signal"; });
-    let held = true, early = false, upAt = null;
+    let held = true, early = false, upAt = null, ready = false, notReady = null;
+    const end = bound + loadEnds + 15_000;
     const release = async () => { if (held) { held = false; await holder.query("ROLLBACK"); holder.release(); } };
     try {
-      while (exit === null && upAt === null && Date.now() - t0 < bound + 10_000) {
+      while (exit === null && Date.now() - t0 < end && (upAt === null || (follow === "ready" && !ready) || follow === "exit")) {
         if (held && releaseAfter !== null && Date.now() - t0 >= releaseAfter) await release();
         const up = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_000) }).then((r) => r.status === 200, () => false);
-        if (up) { upAt = Date.now() - t0; early = held; }
+        if (up && upAt === null) { upAt = Date.now() - t0; early = held; }
+        if (up && follow) {
+          const r = await fetch(`http://127.0.0.1:${port}/health?ready=1`, { signal: AbortSignal.timeout(1_000) }).then((x) => x.status, () => null);
+          if (r === 503) notReady ??= true;
+          if (r === 200) ready = true;
+        }
         await new Promise((r) => setTimeout(r, 100));
       }
-      return { ms: upAt ?? Date.now() - t0, exit, up: upAt !== null, early, out };
+      return { ms: upAt ?? Date.now() - t0, endMs: Date.now() - t0, exit, up: upAt !== null, early, ready, notReady, out };
     } finally { await release(); if (exit === null) { child.kill(); await new Promise((r) => child.once("exit", r)); } }
   };
-  const never = await runBoot(null);
-  ok(never.exit === 1 && !never.up && never.ms <= bound + 2_000 && /boot failed/.test(never.out), `a load that never finishes ends the process with its reason, never listening (exit ${never.exit}, ${never.ms} ms of ${bound}: ${never.out.match(/boot failed:[^\n]*/)?.[0]})`);
-  const slow = await runBoot(Math.round(bound * 0.55));
-  ok(slow.up && !slow.early && slow.ms < bound && /loaded 1200 rows/.test(slow.out), `a slow load that finishes in time listens, and only then (${slow.ms} ms of ${bound})`);
+  const slow = await runBoot(Math.round(bound * 0.5));
+  ok(slow.up && !slow.early && slow.ms < listenAt + 1_000 && /loaded 1200 rows/.test(slow.out) && !/while the index loads/.test(slow.out), `a slow load that finishes in time listens, and only then (${slow.ms} ms of ${bound})`);
+  // The recorded failure: a load still running when the boot's time is nearly
+  // gone. The service listens inside its bound and says it is loading, the
+  // load goes on past the bound, and the service is ready when it has ended.
+  const late = await runBoot(listenAt + 2_000, "ready");
+  ok(late.up && late.early && late.ms < bound && late.exit === null && /while the index loads/.test(late.out), `a load still running near the boot's end no longer fails it: the service listens inside its bound (${late.ms} ms of ${bound})`);
+  ok(late.notReady === true && late.ready && late.endMs > listenAt && /loaded 1200 rows/.test(late.out), `it reads not ready while it loads, and ready once the load has finished (${late.endMs} ms)`);
+  // A load that cannot finish: each page is cut off and tried again, then the
+  // load fails and the process ends with why. It is not waited for forever.
+  const never = await runBoot(null, "exit");
+  ok(never.exit === 1 && never.up && never.early && !never.ready && never.notReady === true && /the index load failed, so the service stops/.test(never.out) && /statement timeout/.test(never.out), `a load whose pages never answer ends the process with its reason, and the service never read ready (exit ${never.exit}, ${never.endMs} ms: ${never.out.match(/the index load failed[^\n]*/)?.[0]})`);
 }
 
 // ---- a database that drops connections while the service sets it up ----
@@ -218,8 +238,8 @@ await admin.query("DROP TABLE IF EXISTS decide_decision_steps, decide_decisions,
     return { url: url.href, seen: () => n, close: () => { server.close(); for (const s of open) s.destroy(); } };
   };
   const path = fileURLToPath(new URL("../services/decide/server.js", import.meta.url));
-  const bootOver = async (url) => {
-    const code = `const { boot } = await import(${JSON.stringify(path)}); boot({ endAt: Date.now() + 15000 }).then(() => { console.log("LISTENING"); process.exit(0); }, (e) => { console.error("boot failed:", e.code || "", e.message); process.exit(1); });`;
+  const bootOver = async (url, bound = 15_000) => {
+    const code = `const { boot } = await import(${JSON.stringify(path)}); boot({ endAt: Date.now() + ${bound} }).then(() => { console.log("LISTENING"); process.exit(0); }, (e) => { console.error("boot failed:", e.code || "", e.message); process.exit(1); });`;
     const t0 = Date.now();
     const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, PORT: "0", DECIDE_DATABASE_URL: url, DECIDE_SOURCE_URL: "", DECIDE_INTERNAL_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
@@ -235,6 +255,19 @@ await admin.query("DROP TABLE IF EXISTS decide_decision_steps, decide_decisions,
   const missing = new URL(URL_); missing.pathname = "/decide_no_such_database";
   const wrong = await bootOver(missing.href);
   ok(wrong.exit === 1 && !/database setup failed/.test(wrong.out) && /3D000/.test(wrong.out), "an answer from the database that is not a connection failure is not tried again");
+
+  // A first boot: a schema with no table in it, behind a database that answers
+  // only once most of the boot's time is gone (the setup's tries are at 0, 1,
+  // 3, 6 and 10 s; the bound leaves the load less than its margin after the
+  // last). The load still gets its read, so the service listens.
+  await admin.query("DROP SCHEMA IF EXISTS decide_first CASCADE"); await admin.query("CREATE SCHEMA decide_first");
+  const opensAt = Date.now() + 8_000;
+  const late = await proxied(() => Date.now() < opensAt);
+  const lateUrl = new URL(late.url); lateUrl.searchParams.set("options", "-c search_path=decide_first");
+  const r3 = await bootOver(lateUrl.href, 12_500); late.close();
+  const made = (await admin.query("SELECT count(*)::int AS n FROM decide_first.decide_migrations")).rows[0].n;
+  ok(r3.exit === 0 && /loaded 0 rows/.test(r3.out) && /LISTENING/.test(r3.out) && made === MIGRATIONS.length, `a first boot on an empty store whose database answers late still loads and listens (exit ${r3.exit}, ${r3.ms} ms: ${r3.out.match(/boot failed:[^\n]*/)?.[0] || "listening"})`);
+  await admin.query("DROP SCHEMA decide_first CASCADE");
 
   // Cut in the middle of a migration, and at its commit: each is applied once.
   const { whileConnecting } = await import("../services/decide/migrations.js");

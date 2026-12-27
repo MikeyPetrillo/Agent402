@@ -43,10 +43,12 @@
  * on two containers lets one signed payment run the handler on each and
  * reach the facilitator twice, where only later layers (the chain's nonce,
  * the settlement claims, the sales ledger) keep the second from being served.
- * A lone container past its overlap window serves a fast route on the
- * per-process claim, so a store outage does not stop sales there. A caller
- * that does not pass it falls back to the per-process claim on a Redis
- * failure.
+ * A route whose run costs something real upstream (src/upstream-cost-class.js)
+ * requires it always. A lone container past its overlap window serves any
+ * other fast route on the per-process claim, so a store outage does not stop
+ * sales there. A caller that does not pass it falls back to the per-process
+ * claim on a Redis failure; each such claim is counted, and the store word
+ * reads "local" (replayGuardStoreStatus).
  */
 import { createHash, randomUUID } from "node:crypto";
 import algosdk from "algosdk";
@@ -501,20 +503,65 @@ async function expireIfValue(c, name, value, seconds) {
 const storeHealth = { consumedWriteFailures: 0, consumedWritesRecovered: 0, consumedWritesAbandoned: 0, pending: 0, pendingSince: 0, lastFailAt: 0, lastError: null };
 /** How long the word must read pending without a break before `alert` reads sustained. */
 export const REPLAY_STORE_ALERT_AFTER_MS = 10 * 60_000;
+// Claims taken on this process alone because a configured shared store did
+// not answer (begin without requireShared). The chain's nonce still keeps the
+// payment from being charged twice; what the fallback gives up is the
+// cross-container refusal, so each one is counted. Minute buckets for the
+// last hour: [minute, claims, fallbacks].
+export const CLAIM_FALLBACK_HOLD_MS = 60_000;
+const CLAIM_WINDOW_MINUTES = 60;
+const claimHealth = { claims: 0, fallbacks: 0, lastFallbackAt: 0, fallbackSince: 0, buckets: [] };
+function claimBucket(now) {
+  const minute = Math.floor(now / 60_000);
+  const b = claimHealth.buckets;
+  if (!b.length || b[b.length - 1][0] !== minute) { b.push([minute, 0, 0]); while (b.length && b[0][0] <= minute - CLAIM_WINDOW_MINUTES) b.shift(); }
+  return b[b.length - 1];
+}
+/** One claim decided with a shared store configured; `fallback` when this process's own claim stood in for it. */
+function noteClaim(fallback, now = Date.now()) {
+  const b = claimBucket(now);
+  claimHealth.claims++; b[1]++;
+  if (!fallback) return;
+  claimHealth.fallbacks++; b[2]++;
+  // One spell lasts while fallbacks keep arriving inside the hold.
+  if (!claimHealth.fallbackSince || now - claimHealth.lastFallbackAt > CLAIM_FALLBACK_HOLD_MS) claimHealth.fallbackSince = now;
+  claimHealth.lastFallbackAt = now;
+}
+function claimWindow(now) {
+  const from = Math.floor(now / 60_000) - CLAIM_WINDOW_MINUTES;
+  let claims = 0, fallbacks = 0;
+  for (const [m, c, f] of claimHealth.buckets) if (m > from) { claims += c; fallbacks += f; }
+  return { claims, fallbacks, rate: claims ? Math.round((fallbacks / claims) * 10_000) / 10_000 : 0 };
+}
+/** Test hook: forget every claim counted. */
+export function _resetClaimHealth() { claimHealth.claims = 0; claimHealth.fallbacks = 0; claimHealth.lastFallbackAt = 0; claimHealth.fallbackSince = 0; claimHealth.buckets = []; }
+
 /**
- * One word for the consumed marks the shared store missed: "pending" while a
- * mark is held on this process only and retried in the background, else "ok".
+ * One word for the shared store as the guard sees it: "pending" while a
+ * consumed mark the store missed is held on this process only and retried in
+ * the background; else "local" for CLAIM_FALLBACK_HOLD_MS after a claim that
+ * fell back to this process's own claim because the store did not answer;
+ * else "ok".
  * A second word, `alert`, for the pagers: "sustained" once pending has held
  * without a break for REPLAY_STORE_ALERT_AFTER_MS (a store blip clears on the
- * next retry pass, seconds later, and is not a page), else "ok".
- * `full` adds the counts.
+ * next retry pass, seconds later, and is not a page), or once claims have
+ * kept falling back for that long (each inside the hold of the one before),
+ * else "ok".
+ * `full` adds the counts, and the fallback rate over the last hour's claims.
  */
 export function replayGuardStoreStatus({ full = false, now = Date.now() } = {}) {
-  const status = storeHealth.pending > 0 ? "pending" : "ok";
-  const alert = status === "pending" && storeHealth.pendingSince && now - storeHealth.pendingSince >= REPLAY_STORE_ALERT_AFTER_MS ? "sustained" : "ok";
+  const local = claimHealth.lastFallbackAt > 0 && now - claimHealth.lastFallbackAt <= CLAIM_FALLBACK_HOLD_MS && now >= claimHealth.fallbackSince;
+  const status = storeHealth.pending > 0 ? "pending" : local ? "local" : "ok";
+  const pendingLong = storeHealth.pending > 0 && storeHealth.pendingSince && now - storeHealth.pendingSince >= REPLAY_STORE_ALERT_AFTER_MS;
+  const localLong = local && now - claimHealth.fallbackSince >= REPLAY_STORE_ALERT_AFTER_MS;
+  const alert = pendingLong || localLong ? "sustained" : "ok";
   if (!full) return { status, alert };
   const { pending, consumedWriteFailures, consumedWritesRecovered, consumedWritesAbandoned, lastFailAt, lastError } = storeHealth;
-  return { status, alert, pending, consumedWriteFailures, consumedWritesRecovered, consumedWritesAbandoned, lastFailAgoMs: lastFailAt ? Date.now() - lastFailAt : null, lastError };
+  const hour = claimWindow(now);
+  return {
+    status, alert, pending, consumedWriteFailures, consumedWritesRecovered, consumedWritesAbandoned, lastFailAgoMs: lastFailAt ? Date.now() - lastFailAt : null, lastError,
+    claimFallbacks: { total: claimHealth.fallbacks, claims: claimHealth.claims, lastHour: hour.fallbacks, lastHourClaims: hour.claims, lastHourRate: hour.rate, lastAgoMs: claimHealth.lastFallbackAt ? Math.max(0, now - claimHealth.lastFallbackAt) : null },
+  };
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -788,6 +835,9 @@ export function createReplayGuard({
       if (inFlight.has(lk)) return "inflight";
       const c = await claimClient(requireShared);
       if (!c && requireShared && sharedLimitEnabled()) return "unavailable";
+      // Counted only where a shared store is configured: without one the
+      // per-process claim is the design, not a fallback.
+      const counted = Boolean(c) || sharedLimitEnabled();
       if (c) {
         const names = namesOf(key);
         const { primary, legacy } = names;
@@ -833,6 +883,7 @@ export function createReplayGuard({
           inFlight.add(lk);
           claims.set(key, { token, legacyTag, legacyHeld, shared: true });
           startRenew(key);
+          noteClaim(false, now);
           return "ok";
         } catch (e) {
           // A claim this call took before the store failed is dropped (best
@@ -863,6 +914,7 @@ export function createReplayGuard({
       if (isConsumedLocal(lk, Date.now())) return "consumed";
       if (inFlight.has(lk)) return "inflight";
       inFlight.add(lk);
+      if (counted) noteClaim(true, now);
       // With a store configured, the claim is written there once it answers.
       if (c || sharedLimitEnabled()) {
         claims.set(key, { token: randomUUID(), legacyTag: null, legacyHeld: false, shared: false });

@@ -60,6 +60,22 @@
 // waiting buys nothing: however long before its first purchase a payer was
 // funded, that funding is read. A recipient that never pays is never recorded,
 // so no amount of transfers to non-payers can fill the pool caps.
+// ON THE KEYED LANE THAT HISTORY IS READ BY ADDRESS (2026-12-25). eth_getLogs
+// there covers at most 10,000 blocks a call (src/evm-log-ranges.js), which
+// makes a history from the token's deployment block thousands of calls: more
+// than a scan plans for one wallet, so it was not started and the wallet
+// stayed unread. With `addressTransfers` (runLeaderboard sets it when the
+// funding RPC is the keyed lane) the same three reads are made by sender and
+// recipient over any block range (src/evm-address-transfers.js): the wallet's
+// whole outbound in pages, filtered here to its new payers, or one payer at a
+// time for a wallet that sends too much to page; then each funded payer's
+// transfers to the wallet. The index trails the head, so the last
+// `transferTailBlocks` before the wallet's cursor are read by eth_getLogs.
+// A read that does not complete (the wallet's calls, the scan's budget, a
+// failure, an answer not in the shape taken as read) leaves the wallet out of
+// `histories`, exactly as an unfinished ranged read does: it is behind,
+// `fundingRead` is false, nothing is netted and nothing is cleared. A lane
+// without the method is asked once a scan and read by ranges.
 // A payer forgotten for being idle (knownTtlBlocks, with no pool left) is read
 // again from the start if it pays again, and so is every payer of a wallet
 // whose whole state was dropped: forgetting only costs a read.
@@ -142,6 +158,8 @@
 // read with its history and netted.
 /** A setting that is a whole number of at least 0, else `fallback`. */
 import { pushAll, unshiftAll } from "./spread-safe.js";
+import { GETLOGS_MAX_BLOCKS, logSpanBlocks } from "./evm-log-ranges.js";
+import { readAddressTransfers } from "./evm-address-transfers.js";
 function nonNegativeInt(raw, fallback) {
   const n = parseInt(raw ?? "", 10);
   return Number.isSafeInteger(n) && n >= 0 ? n : fallback;
@@ -149,9 +167,35 @@ function nonNegativeInt(raw, fallback) {
 export const FUNDING_DEFAULTS = {
   maxCalls: parseInt(process.env.LEADERBOARD_FUNDING_MAX_CALLS || "400", 10),
   minRangeBlocks: 1000,
-  // The widest block range one history read asks for. Unbounded by default:
-  // a targeted read's answer is tiny whatever the range, and a refusal splits
-  // it. A provider that times out on very wide ranges can be given a bound.
+  // The widest block range ANY eth_getLogs of this module asks for: the keyed
+  // lane's bound (GETLOGS_MAX_BLOCKS, src/evm-log-ranges.js), counted on the
+  // inclusive range. The outbound read starts each job's lineage there, and
+  // the history and gap reads take it as their widest width (pairsReader). A
+  // history or a gap that takes more calls at that width than a scan plans
+  // for one wallet is NOT STARTED: the wallet is counted too large, waits, and
+  // stays "behind" (see above), so what was not read is never counted as read.
+  // Every reader takes it as `maxLogBlocks`. runLeaderboard passes the
+  // funding lane's: this bound on the keyed lane, Infinity (no bound of ours,
+  // the reads that lane had) on another. Infinity is also what the unit tests
+  // of the read machinery use, over a stub chain that has no bound
+  // (scripts/test-seller-funding.js).
+  maxLogBlocks: GETLOGS_MAX_BLOCKS,
+  // THE HISTORY READ BY ADDRESS (readPayerHistory, `addressTransfers`). On a
+  // lane that indexes transfers by address (src/evm-address-transfers.js) a
+  // new payer's history is read by sender and recipient over any block range,
+  // so the range bound above does not make it thousands of calls. Per wallet,
+  // per scan: at most `transferWalletMaxCalls` calls; the wallet's own
+  // outbound is read whole (every recipient, filtered here) for at most
+  // `transferWideMaxPages` pages before the read turns to one payer at a
+  // time, each at most `transferPairMaxPages` pages. The index trails the
+  // head, so the last `transferTailBlocks` blocks before the wallet's cursor
+  // are read by eth_getLogs instead (one range, under the bound).
+  transferWalletMaxCalls: 24,
+  transferWideMaxPages: 5,
+  transferPairMaxPages: 3,
+  transferTailBlocks: 2_000,
+  // A narrower width for the history reads (FUNDING_HISTORY_CHUNK_BLOCKS); a
+  // value above maxLogBlocks, or none, reads at maxLogBlocks.
   historyChunkBlocks: parseInt(process.env.FUNDING_HISTORY_CHUNK_BLOCKS || "0", 10) > 0 ? parseInt(process.env.FUNDING_HISTORY_CHUNK_BLOCKS, 10) : Infinity,
   walletChunk: 200,
   payerChunk: 200,
@@ -228,6 +272,9 @@ export function historyFromBlockFor(token) {
   if (Number.isSafeInteger(env) && env >= 0) return env;
   return TOKEN_HISTORY_FROM[String(token || "").toLowerCase()] ?? 0;
 }
+
+/** A reader's widest eth_getLogs range: the bound, or none for Infinity alone. */
+const logCapOf = (maxLogBlocks) => (maxLogBlocks === Infinity ? Infinity : logSpanBlocks(maxLogBlocks));
 
 export const ZERO_ADDRESS = "0x" + "0".repeat(40);
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -588,8 +635,10 @@ function posOfLog(l) {
  * @returns counts only: { calls, refusals, wallets, caughtUp, behind, stuck,
  *   truncated, fresh, targeted, events, budgetExhausted, transportError }
  */
-export async function readSellerFunding({ rpc, token, state, wallets = [], latest, windowStartBlock, walletChunk = FUNDING_DEFAULTS.walletChunk, payerChunk = FUNDING_DEFAULTS.payerChunk, maxCalls = FUNDING_DEFAULTS.maxCalls, minRangeBlocks = FUNDING_DEFAULTS.minRangeBlocks, maxPairsPerWallet = FUNDING_DEFAULTS.maxPairsPerWallet, maxPairsTotal = FUNDING_DEFAULTS.maxPairsTotal, outboundHeavyMs = FUNDING_DEFAULTS.outboundHeavyMs, outboundBusyLogs = FUNDING_DEFAULTS.outboundBusyLogs, ignore = new Set(), now = Date.now(), onProgress = () => {}, ctl = newFundingReadControl() } = {}) {
+export async function readSellerFunding({ rpc, token, state, wallets = [], latest, windowStartBlock, maxLogBlocks = FUNDING_DEFAULTS.maxLogBlocks, walletChunk = FUNDING_DEFAULTS.walletChunk, payerChunk = FUNDING_DEFAULTS.payerChunk, maxCalls = FUNDING_DEFAULTS.maxCalls, minRangeBlocks = FUNDING_DEFAULTS.minRangeBlocks, maxPairsPerWallet = FUNDING_DEFAULTS.maxPairsPerWallet, maxPairsTotal = FUNDING_DEFAULTS.maxPairsTotal, outboundHeavyMs = FUNDING_DEFAULTS.outboundHeavyMs, outboundBusyLogs = FUNDING_DEFAULTS.outboundBusyLogs, ignore = new Set(), now = Date.now(), onProgress = () => {}, ctl = newFundingReadControl() } = {}) {
   const tok = lower(token);
+  // The widest range a job of this read asks for (see FUNDING_DEFAULTS.maxLogBlocks).
+  const logCap = logCapOf(maxLogBlocks);
   // `marked`: wallets marked this scan as needing an outbound read of their own.
   const stats = { calls: 0, refusals: 0, wallets: 0, caughtUp: 0, behind: 0, stuck: 0, truncated: 0, fresh: 0, targeted: 0, marked: 0, events: 0, budgetExhausted: false, transportError: null };
   // Wallets that were in a refused untargeted read with other wallets.
@@ -640,16 +689,16 @@ export async function readSellerFunding({ rpc, token, state, wallets = [], lates
       if (!cur || cur.length >= walletChunk || n + k > payerChunk) { cur = []; n = 0; jobs.push(cur); }
       cur.push(w); n += k;
     }
-    return jobs.map((f) => targeted(f, lo, hi, { limit: Infinity }));
+    return jobs.map((f) => targeted(f, lo, hi, { limit: logCap }));
   };
   // Each job carries its LINEAGE: the widest block range known to work for it.
   // A refusal narrows its own lineage only (the halves share it, so a sibling
   // range is pre-split without spending a call); a wallet-list split hands
   // each half a copy, and no other job's range ever narrows.
   const queue = [];
-  for (const [start, ws] of groups) for (let i = 0; i < ws.length; i += walletChunk) queue.push({ froms: ws.slice(i, i + walletChunk), lo: start, hi: latest, tos: null, lineage: { limit: Infinity } });
+  for (const [start, ws] of groups) for (let i = 0; i < ws.length; i += walletChunk) queue.push({ froms: ws.slice(i, i + walletChunk), lo: start, hi: latest, tos: null, lineage: { limit: logCap } });
   for (const [start, ws] of heavy) { stats.targeted += ws.length; pushAll(queue, packTargeted(ws, start, latest)); }
-  for (const w of alone) queue.push({ froms: [w], lo: state.wallets.get(w).cursor + 1, hi: latest, tos: null, lineage: { limit: Infinity } });
+  for (const w of alone) queue.push({ froms: [w], lo: state.wallets.get(w).cursor + 1, hi: latest, tos: null, lineage: { limit: logCap } });
 
   const record = (logs, froms) => {
     const fromSet = new Set(froms);
@@ -757,7 +806,7 @@ export async function readSellerFunding({ rpc, token, state, wallets = [], lates
       if (froms.length === 1 && TOO_MANY.test(msg)) {
         if (!(state.wallets.get(froms[0]).oh > 0 && now - state.wallets.get(froms[0]).oh < outboundHeavyMs)) stats.marked++;
         state.wallets.get(froms[0]).oh = now;
-        if (fewKnown(froms[0])) { stats.targeted++; queue.unshift(targeted(froms, job.lo, job.hi, { limit: Infinity })); continue; }
+        if (fewKnown(froms[0])) { stats.targeted++; queue.unshift(targeted(froms, job.lo, job.hi, { limit: logCap })); continue; }
       }
       if (span > minRangeBlocks) { splitRange(); continue; }
       if (froms.length > 1) { splitFroms(); continue; }
@@ -841,8 +890,10 @@ const BLOCKED = Symbol("blocked"), DAY = Symbol("day");
 // A refused job split out of another with at most this many wallets is split
 // into one job per wallet (see step).
 const SPLIT_TO_SINGLES = 8;
-function pairsReader({ rpc, token, dir, budget, walletChunk, payerChunk, minRangeBlocks, onProgress, stats, maxSpanBlocks = Infinity, walletMaxCalls = FUNDING_DEFAULTS.walletMaxCalls, walletMaxPlan = Infinity, maxPartialLogsPerWallet = FUNDING_DEFAULTS.maxPartialLogsPerWallet, ctl = newFundingReadControl(), stopOnRangeLimit = false, acct, now = Date.now(), prio = new Map(), gate = new Map() }) {
+function pairsReader({ rpc, token, dir, budget, walletChunk, payerChunk, minRangeBlocks, onProgress, stats, maxSpanBlocks = Infinity, maxLogBlocks = FUNDING_DEFAULTS.maxLogBlocks, walletMaxCalls = FUNDING_DEFAULTS.walletMaxCalls, walletMaxPlan = Infinity, maxPartialLogsPerWallet = FUNDING_DEFAULTS.maxPartialLogsPerWallet, ctl = newFundingReadControl(), stopOnRangeLimit = false, acct, now = Date.now(), prio = new Map(), gate = new Map() }) {
   const tok = lower(token);
+  // No read of this reader asks for more than the keyed lane's bound.
+  maxSpanBlocks = Math.min(maxSpanBlocks > 0 ? maxSpanBlocks : Infinity, logCapOf(maxLogBlocks));
   const failed = new Set(), overShare = new Set(), gaveUp = new Set(), tooLarge = new Set(), tooDense = new Set();
   // Per wallet: transfers held for its requests (carried and read), and the
   // transfers and calls of this pass (the rate the too-dense stop projects).
@@ -1022,7 +1073,8 @@ function pairsReader({ rpc, token, dir, budget, walletChunk, payerChunk, minRang
     }
     if (ctl.stop) { requeue(job); halted = "stop"; return "halt"; }
     if (budget.calls >= budget.max) { stats.budgetExhausted = true; requeue(job); halted = "budget"; return "halt"; }
-    const end = job.width >= job.hi - job.lo + 1 ? job.hi : job.lo + job.width - 1;
+    const width = Math.min(job.width > 0 ? job.width : maxSpanBlocks, maxSpanBlocks);
+    const end = width >= job.hi - job.lo + 1 ? job.hi : job.lo + width - 1;
     const span = end - job.lo + 1;
     // A retry counts toward the day's allowance for retries (keyOf only
     // picks one while the day allows it).
@@ -1264,7 +1316,7 @@ function rangeHintOf(limit, span, walletMaxPlan) {
  * @returns { histories: Map(wallet -> { upTo, covered: Set, funds, ins, credits }),
  *   stats } - a wallet appears only when every read it needed completed.
  */
-export async function readPayerHistory({ rpc, token, state, wallets = [], windowStartBlock, historyFromBlock = historyFromBlockFor(token), historyChunkBlocks = FUNDING_DEFAULTS.historyChunkBlocks, walletChunk = FUNDING_DEFAULTS.walletChunk, payerChunk = FUNDING_DEFAULTS.payerChunk, maxCalls = FUNDING_DEFAULTS.maxCalls, minRangeBlocks = FUNDING_DEFAULTS.minRangeBlocks, walletMaxCalls = FUNDING_DEFAULTS.walletMaxCalls, retryBackoffMs = FUNDING_DEFAULTS.retryBackoffMs, maxRetryBackoffMs = FUNDING_DEFAULTS.maxRetryBackoffMs, dayMaxCalls = FUNDING_DEFAULTS.dayMaxCalls, maxPartialLogsPerWallet = FUNDING_DEFAULTS.maxPartialLogsPerWallet, scanMaxCalls = maxCalls, now = Date.now(), ctl = newFundingReadControl(), onProgress = () => {} } = {}) {
+export async function readPayerHistory({ rpc, token, state, wallets = [], windowStartBlock, maxLogBlocks = FUNDING_DEFAULTS.maxLogBlocks, addressTransfers = false, transferWalletMaxCalls = FUNDING_DEFAULTS.transferWalletMaxCalls, transferWideMaxPages = FUNDING_DEFAULTS.transferWideMaxPages, transferPairMaxPages = FUNDING_DEFAULTS.transferPairMaxPages, transferTailBlocks = FUNDING_DEFAULTS.transferTailBlocks, historyFromBlock = historyFromBlockFor(token), historyChunkBlocks = FUNDING_DEFAULTS.historyChunkBlocks, walletChunk = FUNDING_DEFAULTS.walletChunk, payerChunk = FUNDING_DEFAULTS.payerChunk, maxCalls = FUNDING_DEFAULTS.maxCalls, minRangeBlocks = FUNDING_DEFAULTS.minRangeBlocks, walletMaxCalls = FUNDING_DEFAULTS.walletMaxCalls, retryBackoffMs = FUNDING_DEFAULTS.retryBackoffMs, maxRetryBackoffMs = FUNDING_DEFAULTS.maxRetryBackoffMs, dayMaxCalls = FUNDING_DEFAULTS.dayMaxCalls, maxPartialLogsPerWallet = FUNDING_DEFAULTS.maxPartialLogsPerWallet, scanMaxCalls = maxCalls, now = Date.now(), ctl = newFundingReadControl(), onProgress = () => {} } = {}) {
   const tok = lower(token);
   // overShare / gaveUp: wallets whose reads stopped for the reasons pairsReader
   // names; tooLarge: not started, their remaining reads needing more calls
@@ -1274,11 +1326,131 @@ export async function readPayerHistory({ rpc, token, state, wallets = [], window
   // a read of theirs back. resumed: reads that picked up an earlier scan's
   // progress. retries: calls past a wallet's plan, or picking up a read
   // refused at every width last time (what the day's allowance counts).
-  const stats = { calls: 0, retries: 0, dayHeld: 0, refusals: 0, wallets: 0, payers: 0, funded: 0, creditReads: 0, read: 0, failed: 0, overShare: 0, gaveUp: 0, tooLarge: 0, tooDense: 0, waiting: 0, resumed: 0, events: 0, budgetExhausted: false, dayCapReached: false, transportError: null, stopped: null, rangeLimitFits: null };
+  const stats = { calls: 0, retries: 0, dayHeld: 0, refusals: 0, wallets: 0, payers: 0, funded: 0, creditReads: 0, read: 0, failed: 0, overShare: 0, gaveUp: 0, tooLarge: 0, tooDense: 0, waiting: 0, resumed: 0, events: 0, budgetExhausted: false, dayCapReached: false, transportError: null, stopped: null, rangeLimitFits: null,
+    // The read by address: wallets read by it, its calls (pages and tail log
+    // reads, counted in `calls` too), wallets it could not read inside their
+    // calls (they wait), and why it was put down for the scan (null: it was not).
+    byAddress: 0, transferCalls: 0, transferTooLarge: 0, transferOff: null };
   const budget = { calls: 0, max: Math.max(0, maxCalls) };
   openDay(ctl, state, now, dayMaxCalls);
   const from = Math.max(0, historyFromBlock);
-  const maxSpan = historyChunkBlocks > 0 ? historyChunkBlocks : Infinity;
+  const histories = new Map();
+  // --- the read by address (see FUNDING_DEFAULTS.transferWalletMaxCalls) ---
+  // Answers "read" (the wallet's history is in `histories`), "held" (not
+  // read: it is not in `histories`, so it stays behind and nothing is netted
+  // or cleared for it, exactly as when a ranged read does not complete), or
+  // "logs" (this lane does not offer the read, or answered it in a shape this
+  // module does not take as read: the ranged read below decides).
+  const xfer = { on: !!addressTransfers };
+  const tailCap = Math.max(0, Math.min(Math.floor(transferTailBlocks) || 0, Number.isFinite(logCapOf(maxLogBlocks)) ? logCapOf(maxLogBlocks) : GETLOGS_MAX_BLOCKS));
+  const readByAddress = async (w, ws, ps, cr) => {
+    let spent = 0, why = null;
+    const take = () => {
+      if (ctl.stop) { why = "stop"; return false; }
+      if (spent >= transferWalletMaxCalls) { why = "wallet"; return false; }
+      if (budget.calls >= budget.max) { stats.budgetExhausted = true; why = "budget"; return false; }
+      budget.calls++; stats.calls++; stats.transferCalls++; spent++;
+      return true;
+    };
+    const left = () => Math.max(0, Math.min(transferWalletMaxCalls - spent, budget.max - budget.calls));
+    const fail = (r) => { why = why || r.stopReason; if (r.error && r.stopReason === "error") why = `error:${r.error}`; return null; };
+    const put = (m, p, pos, raw) => {
+      const v = raw > 0n && raw <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(raw) : null;
+      if (v === null) return;
+      if (!m.has(p)) m.set(p, []);
+      m.get(p).push([pos, v]);
+      stats.events++;
+    };
+    // The `tok` transfers between the wallet and `payers` in [lo, hi]: `out`
+    // from the wallet to them, else from them to it. Map payer -> sorted
+    // [[position, amount]], or null when any part of it was not read.
+    const pairs = async (out, payers, lo, hi) => {
+      const m = new Map();
+      if (hi < lo || !payers.length) return m;
+      const pset = new Set(payers);
+      // Up to here by the index; the blocks after it, near the head, by logs.
+      const apiHi = Math.min(hi, ws.cursor - tailCap);
+      if (apiHi >= lo) {
+        let wide = out && payers.length > 1 && !(ws.oh > 0);
+        if (wide) {
+          const r = await readAddressTransfers({ rpc, token: tok, from: w, fromBlock: lo, toBlock: apiHi, maxPages: transferWideMaxPages, take });
+          if (r.complete) { for (const t of r.transfers) if (pset.has(t.to)) put(m, t.to, posOf(t.block, t.logIndex), t.raw); }
+          else if (r.stopReason === "pages" && payers.length <= left()) wide = false; // a busy sender: one payer at a time
+          else return fail(r);
+        }
+        if (!wide) {
+          for (const p of payers) {
+            const r = await readAddressTransfers({ rpc, token: tok, from: out ? w : p, to: out ? p : w, fromBlock: lo, toBlock: apiHi, maxPages: transferPairMaxPages, take });
+            if (!r.complete) return fail(r);
+            for (const t of r.transfers) put(m, p, posOf(t.block, t.logIndex), t.raw);
+          }
+        }
+      }
+      const tailLo = Math.max(lo, apiHi + 1);
+      if (tailLo <= hi) {
+        if (hi - tailLo + 1 > logCapOf(maxLogBlocks)) { why = "tail"; return null; }
+        for (let i = 0; i < payers.length; i += payerChunk) {
+          if (!take()) return null;
+          const chunk = payers.slice(i, i + payerChunk);
+          let logs;
+          try { logs = await rpc("eth_getLogs", [{ fromBlock: "0x" + tailLo.toString(16), toBlock: "0x" + hi.toString(16), address: tok, topics: out ? [TRANSFER, [pad(w)], chunk.map(pad)] : [TRANSFER, chunk.map(pad), [pad(w)]] }]); }
+          catch (e) { why = `error:${String(e?.message || e).slice(0, 200)}`; return null; }
+          if (!Array.isArray(logs)) { why = "malformed"; return null; }
+          const seen = new Set();
+          for (const l of logs) {
+            const a = addrFromTopic(l?.topics?.[1]), b = addrFromTopic(l?.topics?.[2]);
+            const ww = out ? a : b, p = out ? b : a;
+            if (ww !== w || !pset.has(p)) continue;
+            const pos = posOfLog(l);
+            if (pos === null || pos < posOf(tailLo, 0) || pos > endOfBlock(hi) || seen.has(`${p}:${pos}`)) continue;
+            seen.add(`${p}:${pos}`);
+            let raw; try { raw = BigInt(l?.data || "0x0"); } catch { continue; }
+            put(m, p, pos, raw);
+          }
+        }
+      }
+      for (const list of m.values()) list.sort((x, y) => x[0] - y[0]);
+      return m;
+    };
+    let funds = null, ins = null;
+    const credits = new Map();
+    funds = await pairs(true, ps, from, ws.cursor);
+    const funded = funds ? ps.filter((p) => funds.get(p)?.length) : [];
+    if (funds) ins = await pairs(false, funded, from, windowStartBlock - 1);
+    if (funds && ins) {
+      for (const { payer, hi } of cr) {
+        const m = await pairs(false, [payer], from, hi);
+        if (!m) break;
+        credits.set(payer, m.get(payer) || []);
+      }
+    }
+    if (funds && ins && credits.size === cr.length) {
+      stats.funded += funded.length;
+      histories.set(w, { upTo: ws.cursor, covered: new Set(ps), funds, ins, credits });
+      stats.read++; stats.byAddress++;
+      return "read";
+    }
+    // Not read. A lane without the method, or an answer not taken as read:
+    // the read by address is put down for the scan and ranges decide.
+    if (why === "unsupported" || why === "malformed") {
+      xfer.on = false; stats.transferOff = why;
+      onProgress(`      payer history by address is off for this scan (${why === "unsupported" ? "the lane does not offer it" : "an answer was not in the shape taken as read"}): reading by block ranges`);
+      return "logs";
+    }
+    if (why === "wallet" || why === "pages" || why === "tail") { stats.transferTooLarge++; stats.failed++; makeWait(ws, w, now, ctl, { retryBackoffMs, maxRetryBackoffMs }); return "held"; }
+    if (typeof why === "string" && why.startsWith("error:")) {
+      const msg = why.slice(6);
+      const kind = failureKind(msg, ctl);
+      // A failure that is the lane's (throttled, unreachable, timing out)
+      // stops every read of the scan, as it does for a ranged read; one of
+      // this wallet's own makes this wallet wait.
+      if (kind !== "split") { ctl.stop = stopReason(kind); stats.transportError = msg.slice(0, 160); }
+      else makeWait(ws, w, now, ctl, { retryBackoffMs, maxRetryBackoffMs });
+    }
+    stats.failed++;
+    return "held";
+  };
+  const maxSpan = Math.min(historyChunkBlocks > 0 ? historyChunkBlocks : Infinity, logCapOf(maxLogBlocks));
   const walletMaxPlan = Math.max(1, scanMaxCalls);
   const waitOpts = { retryBackoffMs, maxRetryBackoffMs };
   let seq = 0;
@@ -1305,6 +1477,12 @@ export async function readPayerHistory({ rpc, token, state, wallets = [], window
     for (const [p, pair] of ws.pairs) if (!pair.h && pair.pend.length) cr.push({ payer: p, hi: ws.known.get(p)?.[3] ?? -1 });
     if (!ps.length && !cr.length) continue;
     if (!mayRead(ws, w, now, ctl, stats, retryBackoffMs)) continue;
+    if (xfer.on) {
+      stats.creditReads += cr.length;
+      const how = await readByAddress(w, ws, ps, cr);
+      if (how !== "logs") { stats.wallets++; stats.payers += ps.length; continue; }
+      stats.creditReads -= cr.length; // counted again by the ranged read below
+    }
     if (stillTooDense(ws, new Set([...ps, ...cr.map((c) => c.payer)]))) { stats.tooDense++; stats.failed++; makeWait(ws, w, now, ctl, waitOpts); continue; }
     stats.wallets++;
     const fresh = new Set(ps);
@@ -1356,7 +1534,7 @@ export async function readPayerHistory({ rpc, token, state, wallets = [], window
     plan.set(w, p1);
   }
   const acct = (w) => state.wallets.get(w).ep;
-  const common = { rpc, token: tok, budget, walletChunk, payerChunk, minRangeBlocks, onProgress, stats, maxSpanBlocks: maxSpan, walletMaxCalls, walletMaxPlan, maxPartialLogsPerWallet, ctl, stopOnRangeLimit: true, acct, now, prio, gate };
+  const common = { rpc, token: tok, budget, walletChunk, payerChunk, minRangeBlocks, onProgress, stats, maxSpanBlocks: maxSpan, maxLogBlocks, walletMaxCalls, walletMaxPlan, maxPartialLogsPerWallet, ctl, stopOnRangeLimit: true, acct, now, prio, gate };
   // ONE schedule for both directions (see ONE WALLET CANNOT SPEND THE READS):
   // the step taken next is always the first by keyOf of either reader, so a
   // wallet's read 2 (planned work) goes before another wallet's splits of
@@ -1400,7 +1578,6 @@ export async function readPayerHistory({ rpc, token, state, wallets = [], window
   const dense = new Set([...ra.tooDense, ...rb.tooDense]);
   const stoppedW = new Set([...overShare, ...gaveUp, ...hopeless]);
   const dayHeld = new Set([...ra.dayHeld, ...rb.dayHeld]);
-  const histories = new Map();
   for (const [w, p1] of plan) {
     const ws = p1.ws;
     const reqs = [...p1.o, ...p1.i, ...p1.c];
@@ -1446,10 +1623,11 @@ export async function readPayerHistory({ rpc, token, state, wallets = [], window
 // read completes, the wallet's pools are not advanced (it reads as behind).
 // It shares each wallet's read accounting with the history read, and resumes
 // the same way.
-export async function readFundingGaps({ rpc, token, state, wallets = [], windowStartBlock, maxCalls = FUNDING_DEFAULTS.maxCalls, minRangeBlocks = FUNDING_DEFAULTS.minRangeBlocks, payerChunk = FUNDING_DEFAULTS.payerChunk, walletChunk = FUNDING_DEFAULTS.walletChunk, walletMaxCalls = FUNDING_DEFAULTS.walletMaxCalls, retryBackoffMs = FUNDING_DEFAULTS.retryBackoffMs, maxRetryBackoffMs = FUNDING_DEFAULTS.maxRetryBackoffMs, dayMaxCalls = FUNDING_DEFAULTS.dayMaxCalls, maxPartialLogsPerWallet = FUNDING_DEFAULTS.maxPartialLogsPerWallet, scanMaxCalls = maxCalls, now = Date.now(), ctl = newFundingReadControl(), onProgress = () => {} } = {}) {
+export async function readFundingGaps({ rpc, token, state, wallets = [], windowStartBlock, maxLogBlocks = FUNDING_DEFAULTS.maxLogBlocks, maxCalls = FUNDING_DEFAULTS.maxCalls, minRangeBlocks = FUNDING_DEFAULTS.minRangeBlocks, payerChunk = FUNDING_DEFAULTS.payerChunk, walletChunk = FUNDING_DEFAULTS.walletChunk, walletMaxCalls = FUNDING_DEFAULTS.walletMaxCalls, retryBackoffMs = FUNDING_DEFAULTS.retryBackoffMs, maxRetryBackoffMs = FUNDING_DEFAULTS.maxRetryBackoffMs, dayMaxCalls = FUNDING_DEFAULTS.dayMaxCalls, maxPartialLogsPerWallet = FUNDING_DEFAULTS.maxPartialLogsPerWallet, scanMaxCalls = maxCalls, now = Date.now(), ctl = newFundingReadControl(), onProgress = () => {} } = {}) {
   const tok = lower(token);
   const stats = { calls: 0, retries: 0, dayHeld: 0, refusals: 0, wallets: 0, read: 0, failed: 0, overShare: 0, gaveUp: 0, tooLarge: 0, tooDense: 0, waiting: 0, resumed: 0, events: 0, budgetExhausted: false, dayCapReached: false, transportError: null };
   const gaps = new Map();
+  const gapSpan = logCapOf(maxLogBlocks);
   const budget = { calls: 0, max: Math.max(0, maxCalls) };
   openDay(ctl, state, now, dayMaxCalls);
   const walletMaxPlan = Math.max(1, scanMaxCalls);
@@ -1483,7 +1661,8 @@ export async function readFundingGaps({ rpc, token, state, wallets = [], windowS
     for (const g of ws.hp) if (g.k === "g" && g.p.some((p) => pset.has(p))) { mk(g, g.p, g.lo, g.w); was.push(g); for (const p of g.p) cov.add(p); }
     const rest = payers.filter((p) => !cov.has(p));
     if (rest.length) mk(null, rest, n.from, 0);
-    const estimate = (r) => plannedCalls(r.hi - r.lo + 1, r.width, r.payers.length, payerChunk, r.answeredBefore);
+    // A gap read is planned at the width it will be read at: the keyed lane's bound, or the narrower width it learned.
+    const estimate = (r) => plannedCalls(r.hi - r.lo + 1, r.width > 0 ? Math.min(r.width, gapSpan) : gapSpan, r.payers.length, payerChunk, r.answeredBefore);
     for (const q of reqs) q.alone = ws.st > 0 || was.some((g) => segmentShowsHeavy(g, n.from));
     const need = reqs.reduce((x, r) => x + estimate(r), 0);
     if (need > walletMaxPlan) { stats.tooLarge++; stats.failed++; makeWait(ws, w, now, ctl, waitOpts); continue; }
@@ -1494,7 +1673,7 @@ export async function readFundingGaps({ rpc, token, state, wallets = [], windowS
     plan.set(w, { ws, need: n, reqs, was });
   }
   const acct = (w) => state.wallets.get(w).ep;
-  const r = pairsReader({ rpc, token: tok, dir: "in", budget, walletChunk, payerChunk, minRangeBlocks, onProgress, stats, walletMaxCalls, walletMaxPlan, maxPartialLogsPerWallet, ctl, stopOnRangeLimit: false, acct, now, prio, gate });
+  const r = pairsReader({ rpc, token: tok, dir: "in", budget, walletChunk, payerChunk, minRangeBlocks, onProgress, stats, maxLogBlocks, walletMaxCalls, walletMaxPlan, maxPartialLogsPerWallet, ctl, stopOnRangeLimit: false, acct, now, prio, gate });
   r.add([...plan.values()].flatMap((x) => x.reqs));
   for (let steps = 1; (await r.step()) === "ok"; steps++) if (steps % YIELD_EVERY === 0) await yieldNow();
   const res = r.result();

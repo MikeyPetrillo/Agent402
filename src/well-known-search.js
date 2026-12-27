@@ -167,7 +167,7 @@ export function searchMarkdownOf(answer) {
   }
   // The ad after the organic list, under its own heading, label first.
   for (const ad of Array.isArray(answer.sponsored) ? answer.sponsored : []) {
-    lines.push("", "## Ad (paid placement)", "");
+    lines.push("", ad.freePlacement === true ? "## Ad (free placement)" : "## Ad (paid placement)", "");
     if (ad.outsideService === true) {
       // A seller ad (src/seller-ads.js): our own values first, then the seller's words, named as its own.
       lines.push(`- **${mdText(ad.label)}.** **${mdText(ad.name)}**, ${mdText(ad.endpoint.price)} a call when we read it, paid to that seller: ${mdCode(ad.link)}`);

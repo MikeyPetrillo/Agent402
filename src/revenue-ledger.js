@@ -45,6 +45,7 @@ import { createBlockClock, rpcHeaderReader, dateFromAnchors } from "./block-cloc
 import { NOMINAL_BLOCK_MS, blockMs, blocksForSeconds, refreshBlockMs, blockTimeChanges } from "./chain-block-time.js";
 import { registerMemoryStore, registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
+import { tokenAccountsByOwner } from "./solana-token-accounts.js";
 
 // The `from` of a mint; such a transfer settled no call (syncEvmChain).
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -692,7 +693,7 @@ export async function syncSolana(wallet, { maxPages = 5 } = {}) {
   // the owner's signature list never shows incoming settles (it only carried
   // ATA-creation/funding txs — the ledger recorded those, marked itself
   // caught up, and froze). Same resolution as the live card's solanaRail.
-  const accts = await rpcCall(SOLANA_RPCS, "getTokenAccountsByOwner", [wallet, { mint: USDC_SOL_MINT }, { encoding: "jsonParsed" }], 8000);
+  const accts = await tokenAccountsByOwner((m, p) => rpcCall(SOLANA_RPCS, m, p, 8000), wallet, { mint: USDC_SOL_MINT });
   const tokenAccount = accts?.value?.[0]?.pubkey;
   if (!tokenAccount) throw new Error("no USDC token account found for the wallet");
   const cur = await readCursor(chain, wallet);

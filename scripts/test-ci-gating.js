@@ -249,20 +249,33 @@ for (const [name, j] of Object.entries(jobs)) {
   const jobsFor = (name) => ({ ...spend, jobs: Object.fromEntries(Object.entries(spend.jobs || {}).filter(([, j]) => new RegExp(`inputs\\.job == '${name}'`).test(String(j.if || "")))) });
   const listing = jobsFor("listing-pass");
   const on = spend.on || spend[true] || {};
-  ok(Object.keys(on).sort().join() === "schedule,workflow_dispatch", `spend.yml runs on dispatch and one schedule only: no push or pull_request trigger (${Object.keys(on).join(", ")})`);
-  ok(Array.isArray(on.schedule) && on.schedule.length === 1, "spend.yml carries exactly one schedule");
-  // A scheduled run has no inputs, so only the listing pass and its report may
-  // name the schedule; every other job stays dispatch-only.
+  ok(Object.keys(on).sort().join() === "schedule,workflow_dispatch", `spend.yml runs on dispatch and its schedules only: no push or pull_request trigger (${Object.keys(on).join(", ")})`);
+  // Two schedules, each naming its own cron in the gate of the jobs it starts:
+  // the listing pass's, and report-quality's, which starts nothing unless the
+  // repository variable REPORT_QUALITY_WEEKLY is "on" (2.29.15;
+  // scripts/test-report-quality-cap.js holds its cap and gate).
+  const LISTING_CRON = "53 3 * * 3", QUALITY_CRON = "17 5 * * 1";
+  const LISTING_SCHED = `(github.event_name == 'schedule' && github.event.schedule == '${LISTING_CRON}')`;
+  const QUALITY_SCHED = `(github.event_name == 'schedule' && github.event.schedule == '${QUALITY_CRON}' && vars.REPORT_QUALITY_WEEKLY == 'on')`;
+  ok(Array.isArray(on.schedule) && on.schedule.map((x) => x.cron).join("|") === `${LISTING_CRON}|${QUALITY_CRON}`, "spend.yml carries exactly two schedules: the listing pass's and report-quality's");
+  // A scheduled run has no inputs, so only these four jobs may name a
+  // schedule, each its own cron; every other job stays dispatch-only, and no
+  // job starts on a schedule without naming which.
+  const SCHEDULED = { "listing-pass": LISTING_SCHED, "listing-pass-report": LISTING_SCHED, "report-quality": QUALITY_SCHED, "report-quality-page": QUALITY_SCHED };
   for (const [name, j] of Object.entries(spend.jobs || {})) {
-    const sched = /github\.event_name == 'schedule'/.test(String(j.if || ""));
-    ok(sched === (name === "listing-pass" || name === "listing-pass-report"), `${name}: ${sched ? "runs" : "does not run"} on the weekly schedule`);
+    const cond = String(j.if || "");
+    const sched = /github\.event_name == 'schedule'/.test(cond);
+    ok(sched === (name in SCHEDULED), `${name}: ${sched ? "runs" : "does not run"} on a weekly schedule`);
+    if (sched) ok(cond.includes(SCHEDULED[name]) && (cond.match(/github\.event_name == 'schedule'/g) || []).length === 1 && (cond.match(/github\.event\.schedule == /g) || []).length === 1, `${name}: its schedule clause names its own cron${name.startsWith("report-quality") ? " and the switch" : ""}, and no other`);
   }
   const choices = on.workflow_dispatch?.inputs?.job?.options || [];
   ok(on.workflow_dispatch?.inputs?.job?.type === "choice" && on.workflow_dispatch?.inputs?.job?.required === true && choices.includes("listing-pass") && choices.includes("mint-bazaar-rows"), "a required job choice picks the spend job");
   for (const c of choices) {
     const own = Object.entries(jobsFor(c).jobs);
-    // The listing pass alone also runs on the weekly schedule (asserted above).
-    const gate = c === "listing-pass" ? `\\(?inputs\\.job == '${c}' \\|\\| github\\.event_name == 'schedule'\\)?` : `inputs\\.job == '${c}'`;
+    // The listing pass and report-quality also run on their own weekly schedule (asserted above).
+    const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const schedOf = c === "listing-pass" ? LISTING_SCHED : c === "report-quality" ? QUALITY_SCHED : null;
+    const gate = schedOf ? `\\(?inputs\\.job == '${c}' \\|\\| ${esc(schedOf)}\\)?` : `inputs\\.job == '${c}'`;
     // A page job also waits on its spending job having started (approval given).
     ok(own.length >= 1 && own.every(([, j]) => new RegExp(`^(always\\(\\) && )?${gate}( && needs\\.[a-z-]+\\.outputs\\.started == 'true')?$`).test(String(j.if || ""))), `choice ${c} runs only its own job(s), each gated on the choice`);
     ok(own.some(([, j]) => j.environment === "spending"), `choice ${c} keeps the spending environment's approval`);
@@ -326,13 +339,13 @@ for (const [name, j] of Object.entries(jobs)) {
   ok(installOf(spender) && installOf(spender) === installOf(sibling), "it installs the same client packages as bazaar-solana, one line to keep pinned");
   const reporter = Object.values(ljobs).find((j) => /node scripts\/check-issue\.js --title /.test((j.steps || []).map((st) => String(st.run || "")).join("\n")));
   const report = (reporter?.steps || []).map((st) => String(st.run || "")).join("\n");
-  ok(!!reporter && String(reporter.if || "") === "always() && (inputs.job == 'listing-pass' || github.event_name == 'schedule')" && [].concat(reporter.needs || []).length === 1, "a report job runs after the pass whatever its result, and only on a listing-pass dispatch");
+  ok(!!reporter && String(reporter.if || "") === "always() && (inputs.job == 'listing-pass' || (github.event_name == 'schedule' && github.event.schedule == '53 3 * * 3'))" && [].concat(reporter.needs || []).length === 1, "a report job runs after the pass whatever its result, and only on a listing-pass dispatch");
   const lp = listing.jobs["listing-pass"] || {};
   ok(lp.outputs?.started === "${{ steps.started.outputs.started }}" && (lp.steps || [])[0]?.id === "started", "the listing pass marks itself started in its first step");
   ok((reporter?.steps || []).some((st) => st.env?.STARTED === "${{ needs.listing-pass.outputs.started }}") && /if \[ "\$STARTED" != "true" \]; then[\s\S]*?exit 0[\s\S]*?if \[ "\$PASS" != "success" \]/.test(report), "a pass that never started (approval not given) pages nothing");
   ok(/TITLE="Scheduled check needs review: listing-pass"/.test(report) && /in:title/.test(report) && /gh issue comment .*Still needs review/.test(report) && /gh issue close .*Closed by the scheduled check/.test(report), "it keeps one issue by title: open, Still failing, Recovered on the next green run");
 
-  // The one schedule starts the listing pass, behind the same approval.
+  // Its schedule starts the listing pass, behind the same approval.
   ok(listing.jobs["listing-pass"]?.environment === "spending", "the scheduled listing pass waits for the spending approval");
 }
 

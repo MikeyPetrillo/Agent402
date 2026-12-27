@@ -7,7 +7,7 @@
 // lines keep their indentation, so every handler keeps its source text;
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
-import { docMarkdownCopy, docsApi, docsPage } from "../docs.js";
+import { docInRepo, docMarkdownCopy, docsApi, docsPage } from "../docs.js";
 import { MOVED_GUIDES, guideMarkdown, guidePage, guidesIndex } from "../guides.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "../markdown-negotiation.js";
 import { registerConvertedPage } from "../page-markdown.js";
@@ -16,8 +16,10 @@ import { ledgerDocsPage } from "../ledger-docs.js";
 import { CATEGORIES } from "../pages.js";
 import { isComputePayable } from "../pow.js";
 import { retiredDocFor, retiredEntryFor, retiredEntryForSlug, retirementHeaders } from "../retired-tools.js";
-import { SKILL_PACKS, buildPromptMessages, skillPackFixture, skillPackFixturePage, skillPackPage, skillPacksJson, skillsIndex } from "../skills.js";
+import { SKILL_PACKS, PROMPT_SURFACE_PARAM, buildPromptMessages, skillPackFixture, skillPackFixturePage, skillPackPage, skillPackSchema, skillPacksJson, skillsIndex } from "../skills.js";
 import { errorCodeField } from "../stable-error-code.js";
+import { ownExample } from "../own-copy.js";
+import { bundledDocsShown } from "../operator-identity.js";
 
 export function registerGuidePages(app, ctx) {
 const { BASE_URL, CATALOG, htmlCache, notFoundPage, retiredPage } = ctx;
@@ -29,6 +31,8 @@ const { BASE_URL, CATALOG, htmlCache, notFoundPage, retiredPage } = ctx;
 for (const alias of ["/router", "/sor", "/smart-order-router"]) {
   app.get(alias, (_req, res) => res.redirect(301, "/guides/smart-order-router"));
 }
+// OPERATOR_DOCS=off on a self-hosted copy (src/operator-identity.js).
+app.use("/guides", (_req, res, next) => (bundledDocsShown() ? next() : res.redirect(302, "/docs")));
 app.get("/guides", (_req, res) => htmlCache(res, 300, 900).send(guidesIndex(BASE_URL)));
 app.get("/guides/:slug", (req, res) => {
   // A guide's markdown copy: its own path (/guides/<slug>.md), or the page
@@ -69,7 +73,7 @@ app.get("/skills/:slug/fixture", (req, res) => {
   htmlCache(res, 300, 900).send(html);
 });
 app.get("/api/skill-packs/:slug/fixture", (req, res) => {
-  const f = skillPackFixture(BASE_URL, req.params.slug, CATALOG);
+  const f = ownExample(skillPackFixture(BASE_URL, req.params.slug, CATALOG));
   if (!f) return res.status(404).json({ ok: false, error: "not_found", hint: `Unknown skill pack "${req.params.slug}". List: /api/skill-packs.json`, ...errorCodeField(404) });
   res.set("Cache-Control", "public, max-age=300, s-maxage=900");
   res.json(f);
@@ -81,7 +85,15 @@ app.get("/api/skill-packs/:slug/fixture", (req, res) => {
 // /mcp returns, accepting query args matching the pack's promptArgs.
 app.get("/api/skill-packs.json", (_req, res) => {
   res.set("Cache-Control", "public, max-age=300, s-maxage=900");
-  res.json(skillPacksJson());
+  res.json(skillPacksJson(BASE_URL, CATALOG));
+});
+// One pack's input as a JSON Schema document, with how its one-call route is
+// called, its price and its answer shape (src/skills.js skillPackSchema).
+app.get("/api/skill-packs/:slug/schema", (req, res) => {
+  const doc = skillPackSchema(BASE_URL, req.params.slug, CATALOG);
+  if (!doc) return res.status(404).json({ ok: false, error: "not_found", hint: `Unknown skill pack "${req.params.slug}". List: /api/skill-packs.json`, ...errorCodeField(404) });
+  res.set("Cache-Control", "public, max-age=300, s-maxage=900");
+  res.type("application/schema+json").send(JSON.stringify(doc));
 });
 app.get("/api/skill-packs/:slug/prompt", (req, res) => {
   const pack = SKILL_PACKS.find((p) => p.slug === req.params.slug);
@@ -112,7 +124,15 @@ app.get("/api/skill-packs/:slug/prompt", (req, res) => {
   }
   const freeSlugs = new Set(Object.values(CATALOG).filter((def) => isComputePayable(def)).map((def) => def.slug));
   res.set("Cache-Control", "public, max-age=60");
-  res.json(buildPromptMessages(pack, args, { freeSlugs }));
+  // `surface=stdio` is the npm server naming itself, so the access lines say
+  // how a call is paid there; any other reader gets the plain HTTP wording
+  // (never the hosted connector's: this route is not that connector).
+  const bySlug = new Map(Object.values(CATALOG).map((def) => [def.slug, def]));
+  res.json(buildPromptMessages(pack, args, {
+    freeSlugs,
+    surface: req.query[PROMPT_SURFACE_PARAM] === "stdio" ? "stdio" : "http",
+    toolOf: (slug) => bySlug.get(slug) ?? null,
+  }));
 });
 // /docs hub — server-rendered from wiki/*.md (the same source of truth that
 // syncs to the GitHub wiki via CI). /docs/api is registered *before* the
@@ -126,6 +146,8 @@ app.get("/docs/:slug", (req, res) => {
   // A doc's markdown copy, by its own path or by Accept, as for a guide.
   const asFile = /^([A-Za-z0-9-]+)\.md$/.exec(req.params.slug);
   const slug = asFile ? asFile[1] : req.params.slug;
+  const inRepo = docInRepo(slug);
+  if (inRepo) return res.redirect(302, inRepo);
   if (asFile || prefersMarkdown(req)) {
     const md = asFile ? docMarkdownCopy(BASE_URL, slug) : pageRenderCache.rendered(req, "markdown", `/docs/${slug}`, () => docMarkdownCopy(BASE_URL, slug));
     if (md) return sendMarkdown(req, res, md, { negotiated: !asFile, pagePath: `/docs/${slug}`, canonical: `${BASE_URL}/docs/${slug}` });

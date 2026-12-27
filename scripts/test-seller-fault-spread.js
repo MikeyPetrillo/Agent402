@@ -226,11 +226,32 @@ await check("the public answer carries no sellerFaults; the operator endpoint li
   assert.deepEqual(rep.issueSummary.sellers, [`${A} (spreading)`]);
 });
 
+await check("replicas: buyers keyed per process are counted per process, so two buyers seen by three replicas are not six", async () => {
+  const c = clock();
+  const snaps = new Map();
+  const store = {
+    async publish(id, json) { snaps.set(id, json); return { ok: true }; },
+    async readAll() { return { ok: true, snapshots: [...snaps].map(([id, j]) => ({ id, ...JSON.parse(j) })) }; },
+  };
+  const mons = ["a", "b", "c"].map((replicaId) => createToolFailureMonitor({ now: c.now, env: {}, store, replicaId }));
+  // No shared secret: each process gives a buyer a key of its own, marked with the process.
+  mons.forEach((m, i) => { for (const buyer of ["one", "two"]) fault(m, A, `${buyer}${i}@proc000${i}`); });
+  for (const m of mons) await m.publish();
+  await mons[0].refreshRemote(c.t, { maxAgeMs: 0 });
+  const w = (await mons[0].status({ fresh: true, full: true })).sellerFaults;
+  assert.equal(w.status, "ok", "two buyers a replica is under the five-buyer bar");
+  // (control) five buyers seen by one process still read spreading.
+  for (let i = 0; i < 5; i++) fault(mons[0], A, `more${i}@proc0000`);
+  assert.equal((await mons[0].status({ fresh: true, full: true })).sellerFaults.status, "spreading");
+});
+
 await check("buyer keys: a payer is hashed (one key per EVM address in any case), else the client address", () => {
   const req = { ip: "203.0.113.9" };
   const p = "0x" + "Ab".repeat(20);
   const k1 = buyerKeyOf(req, p), k2 = buyerKeyOf(req, p.toLowerCase());
-  assert.ok(/^[0-9a-f]{12}$/.test(k1) && k1 === k2 && !k1.includes("ab".repeat(4)));
+  // This process holds no shared secret, so the key carries its process mark.
+  assert.ok(/^[0-9a-f]{12}@[0-9a-f]{8}$/.test(k1) && k1 === k2 && !k1.includes("ab".repeat(4)));
+  assert.equal(k1.split("@")[1], callerKeyOf(req).split("@")[1], "a buyer key and a caller key carry one process mark");
   assert.notEqual(buyerKeyOf(req, "0x" + "cd".repeat(20)), k1, "two payers, two keys");
   assert.equal(buyerKeyOf(req, null), callerKeyOf(req), "no payer: the client address's key");
   const sol = "So1anaAddre55CaseMatters";

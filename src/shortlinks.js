@@ -61,7 +61,7 @@ if have claude; then
   fi
 fi
 if have openclaw; then
-  say "-> OpenClaw found: run  npm i @x402/fetch @x402/evm viem  then  npx agent402-model-provider setup   (generates a wallet to fund with USDC on Base, writes the provider)"
+  say "-> OpenClaw found: run  npx agent402-model-provider setup --write   (pays by card with a credits key, or makes a wallet to fund with USDC on Base)"
 fi
 if have cursor || [ -d "$HOME/.cursor" ]; then
   say "-> Grok Build (formerly Cursor): add to ~/.cursor/mcp.json ->  {\\"mcpServers\\":{\\"agent402\\":{\\"url\\":\\"$MCP_URL\\"}}}"

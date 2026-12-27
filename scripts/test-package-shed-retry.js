@@ -392,7 +392,7 @@ for (const name of ["anthropic-tools", "openai-tools", "llamaindex", "strands"])
   ok(idx.includes("let body = {}; try { body = await jsonOf(res.clone()); } catch { /* plain */ }"), "agent402-mcp reads the credits 402 through jsonOf");
   const cli = readFileSync(join(ROOT, "client", "index.js"), "utf8");
   ok(cli.includes("const body = await boundedJsonOf(r, this.maxResponseBytes).catch(() => ({}));"), "agent402-client reads the credits 402 through boundedJsonOf");
-  ok(/async function readJsonQuietly\(r\) \{\n  try \{ return await boundedJsonOf\(/.test(cli), "agent402-client readJsonQuietly reads through boundedJsonOf");
+  ok(/async function readJsonQuietly\(r, cap = DEFAULT_MAX_RESPONSE_BYTES\) \{\n  try \{ const v = await boundedJsonOf\(/.test(cli), "agent402-client readJsonQuietly reads through boundedJsonOf");
   ok(/async function challengeEnvelope\(res\) \{[\s\S]{0,300}?body = await boundedJsonOf\(res\);/.test(cli), "agent402-client challengeEnvelope reads the 402 body through boundedJsonOf");
   // No unbounded .json() / .text() / arrayBuffer() read of a response is
   // left in these files outside the reader itself and the named exceptions

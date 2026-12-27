@@ -1,6 +1,6 @@
 # Model Provider
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 `agent402-model-provider` makes Agent402 a model provider for use with OpenClaw. Agent402 is not affiliated with or endorsed by the OpenClaw project. The plugin starts a proxy on loopback (`127.0.0.1:8412`) that pays Agent402 for each call and forwards it, so the host only ever sees a local OpenAI-compatible address. The gateway behind it is model-backed.
 
@@ -10,12 +10,11 @@ Source and full reference: [openclaw/README.md](https://github.com/MikeyPetrillo
 
 ```bash
 openclaw plugins install npm:agent402-model-provider
-npm i @x402/fetch @x402/evm viem                 # wallet payment (optional peers; skip with a credits key)
 npx agent402-model-provider setup --write
 openclaw gateway restart
 ```
 
-The wallet packages are optional peers, so nothing installs them for you. With them present, and no credits key and no `AGENT402_WALLET_KEY`, `setup` generates a wallet key into `~/.openclaw/agent402/wallet.key` (mode 0600, never printed) and prints the address to fund with USDC on Base. Without them it generates nothing and prints what to install. `--no-wallet` skips the generation.
+Everything a wallet needs is installed with the plugin. To pay by card, put a credits key in `AGENT402_CREDITS_KEY` (or pass `--credits-key -` and give it on stdin): `setup` checks it with the service before storing it. With no credits key and no `AGENT402_WALLET_KEY`, `setup` generates a wallet key into `~/.openclaw/agent402/wallet.key` (mode 0600, never printed) and prints the address to fund with USDC on Base. `--no-wallet` skips the generation.
 
 ## How a call is paid
 

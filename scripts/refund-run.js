@@ -98,6 +98,7 @@ import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/p
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
 import { listedForReport } from "../src/refund-dormancy.js";
 import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD, crawlRemainderBaseOf, crawlProofBaseOf, isUnreadShareSlug } from "../src/tools/crawl-large-price.js";
+import { tokenAccountsByOwner } from "../src/solana-token-accounts.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -975,7 +976,7 @@ async function prepareSolana(row, proof, accepts) {
   if (amount <= 0n) throw new Error("zero amount (nothing was claimed or sent)");
   const { signer } = await solanaSigner();
   const from = String(signer.address);
-  const accountsOf = async (owner) => (await solanaRpc("getTokenAccountsByOwner", [owner, { mint }, { encoding: "jsonParsed" }])).value || [];
+  const accountsOf = async (owner) => (await tokenAccountsByOwner(solanaRpc, owner, { mint })).value || [];
   const [srcAccts, dstAccts] = await Promise.all([accountsOf(from), accountsOf(row.payer)]);
   if (!srcAccts.length) throw new Error("the Solana refund wallet holds no USDC account (nothing was claimed or sent)");
   if (!dstAccts.length) throw new Error(`the payer holds no USDC account (${tag(row.payer)}; nothing was claimed or sent)`);

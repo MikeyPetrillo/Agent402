@@ -55,20 +55,20 @@ const OP = { "x-operator-token": "op-test-token-unloaded" };
 try {
   srv = await bootServer(bootOpts);
   ok(await until(async () => (await getJson("/health")).status > 0, 90_000, 500), "the server listens after the boot wait with the database unreachable");
-  const reg = await post("/api/index/register", { origin: "https://seller-unloaded.example" });
+  const reg = await post("/api/index/register", { origin: "https://seller-unloaded.acme-seller.dev" });
   ok(reg.status === 503 && Number(reg.retryAfter) > 0 && /not loaded yet/.test(reg.body?.error || ""),
     `a registration while the removal list is unread answers 503 with Retry-After (${reg.status} ${reg.retryAfter} ${JSON.stringify(reg.body)})`);
   let all503 = true;
-  for (let i = 0; i < 6; i++) { const r = await post("/api/index/register", { origin: `https://seller-unloaded-${i}.example` }); if (r.status !== 503) { all503 = false; console.error(`attempt ${i}: ${r.status}`); } }
+  for (let i = 0; i < 6; i++) { const r = await post("/api/index/register", { origin: `https://seller-unloaded-${i}.acme-seller.dev` }); if (r.status !== 503) { all503 = false; console.error(`attempt ${i}: ${r.status}`); } }
   ok(all503, "a refused registration gives back its slot: six more in a row still answer 503, not the hourly limit");
-  const rs = await post("/__operator/sellers/restore", { origin: "https://seller-unloaded.example" }, OP);
+  const rs = await post("/__operator/sellers/restore", { origin: "https://seller-unloaded.acme-seller.dev" }, OP);
   ok(rs.status === 503 && Number(rs.retryAfter) > 0 && /not loaded yet/.test(rs.body?.error || ""),
     `an operator restore while the removal list is unread answers 503 with Retry-After (${rs.status} ${rs.retryAfter} ${JSON.stringify(rs.body)})`);
   const bad = await post("/__operator/sellers/restore", { origin: "not an origin" }, OP);
   ok(bad.status === 400, `a malformed origin is still a 400 (${bad.status})`);
   relay.heal();
   ok(await until(async () => (await stateWord()) === "on", 90_000, 500), `every store lands once the database answers (status ${await stateWord()})`);
-  const rs2 = await post("/__operator/sellers/restore", { origin: "https://seller-unloaded.example" }, OP);
+  const rs2 = await post("/__operator/sellers/restore", { origin: "https://seller-unloaded.acme-seller.dev" }, OP);
   ok(rs2.status === 200 && rs2.body?.restored === false, `after the list is read, the restore answers 200 (${rs2.status} ${JSON.stringify(rs2.body)})`);
 } finally {
   srv?.child.kill("SIGKILL");

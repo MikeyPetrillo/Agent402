@@ -2,7 +2,7 @@
 
 Amazon Web Services, AWS, AWS Marketplace and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates. Agent402 is not affiliated with or endorsed by AWS.
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 [Amazon Bedrock AgentCore Payments](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/payments.html) is a fully-managed orchestrator for **x402**: the same protocol [Agent402](https://agent402.tools) speaks natively. Because both speak x402, an AgentCore agent can call Agent402 tools with **no protocol bridging code**: AgentCore handles the wallet and the signing, Agent402 supplies the catalog and serves the 402 challenges.
 
@@ -36,7 +36,7 @@ We publish a runnable sample: [`examples/agentcore-x402-buyer`](https://github.c
 
 - 500+ pay-per-call tools + 80+ multi-tool skill packs from Agent402, callable from an AgentCore-hosted agent
 - Free tier with **no wallet** on the pure-CPU tools (proof-of-work through the adapters, or free and rate-limited through the hosted `/mcp` connector)
-- USDC settlement for wallet-only tools through the Payments plugin (the live-proven path above)
+- USDC settlement for paid tools through the Payments plugin (the live-proven path above)
 - A Strands adapter (`agent402-agent-loop-tools`) for embedding a chosen tool subset in a Strands agent
 
 ## Option 1: Gateway target (zero code, free tier + discovery)
@@ -46,7 +46,7 @@ The fastest path for the free tier. Agent402 exposes a hosted [MCP](https://mode
 1. **Gateway target:** in AgentCore Gateway, add an MCP target with URL `https://agent402.tools/mcp` (auth: none).
 2. **Done.** Your agent sees Agent402's flagship-first MCP surface (~15 tools): PDF to markdown, US economic series and current weather, plus render/stock/transcribe/memory, meta tools (`catalog.search`, `catalog.find`, `catalog.call`, `server.describe`, …), and via `catalog.call` the full 500+ tool catalog. The pure-CPU tools run free on the connector (rate-limited per client), no wallet anywhere.
 
-For **wallet-only (paid) tools**, remember the Gateway cannot settle a 402 on the Gateway→target hop: pay agent-side with the Payments plugin (sample above). A client that speaks x402 or MPP over MCP can also pay wallet-only tools directly on the connector: `/mcp` answers with the x402 PaymentRequired as JSON in the tool result's first text block (payment back in `_meta["x402/payment"]`) and the MPP challenges in `_meta["org.paymentauth/payment-required"]`. See [[MCP Connector]] and [[Paying with MPP]].
+For **paid tools**, remember the Gateway cannot settle a 402 on the Gateway→target hop: pay agent-side with the Payments plugin (sample above). A client that speaks x402 or MPP over MCP can also pay paid tools directly on the connector: `/mcp` answers with the x402 PaymentRequired as JSON in the tool result's first text block (payment back in `_meta["x402/payment"]`) and the MPP challenges in `_meta["org.paymentauth/payment-required"]`. See [[MCP Connector]] and [[Paying with MPP]].
 
 > Want to host the catalog yourself instead? Run Agent402 anywhere (`FREE_MODE=false` with `WALLET_ADDRESS` + CDP keys), and point Gateway at `https://your-host/mcp` the same way.
 
@@ -62,7 +62,7 @@ npm install agent402-agent-loop-tools @strands-agents/sdk zod
 import { Agent } from "@strands-agents/sdk";
 import { agent402Tools } from "agent402-agent-loop-tools";
 
-// SEC filings, then the filed financials: both wallet-only, paid per call through payFetch,
+// SEC filings, then the filed financials: both paid tools, here paid per call from a wallet through payFetch (a credits key bought by card pays them too),
 // an @x402/fetch-wrapped fetch, and client, the x402Client it wraps (the Adapters page
 // builds both from a viem account)
 const { tools } = await agent402Tools({
@@ -76,7 +76,7 @@ const agent = new Agent({ tools });
 const out = await agent.invoke("List Apple's latest 10-K filings, then report its revenue and total assets from the filed financials.");
 ```
 
-**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet. Leave out `fetch`; the default (`freeOnly: true`) keeps only those tools:
+**No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet. Leave out `fetch`; with no way to pay set, the list keeps only those tools:
 
 ```ts
 const { tools } = await agent402Tools({
@@ -84,7 +84,7 @@ const { tools } = await agent402Tools({
 });
 ```
 
-More wallet-only tools (extract, render, screenshot and most of the catalog) go in the same `slugs` list beside `freeOnly: false`.
+More paid tools (extract, render, screenshot and most of the catalog) go in the same `slugs` list beside `freeOnly: false`.
 
 That's the whole adapter. It has the same shape as the [OpenAI](https://www.npmjs.com/package/agent402-function-calling), [Anthropic](https://www.npmjs.com/package/agent402-messages-tools) and [LlamaIndex](https://www.npmjs.com/package/agent402-function-tools) adapters; the [LangChain](https://www.npmjs.com/package/agent402-structured-tools) and [Vercel AI SDK](https://www.npmjs.com/package/agent402-stream-tools) adapters register four meta tools instead (see [[Adapters]]): pick the one your code already uses.
 
@@ -115,7 +115,7 @@ As written, the gate offers the free proof-of-work rail and quotes the USDC pric
 
 The exported factory is **`createTollbooth`** (there is no `tollbooth` export), and the options are **`payTo`** and **`price`** (not `walletAddress` / `pricePerRequest`).
 
-`observe` is a **boolean** and is independent of `mode`: leave `observe: true` to classify and count without ever returning a 402, then remove it and pick a `mode`. `mode` is `bots` (default, charges the `AI_BOTS` user-agents), `strict` (charges anything that is not a real-browser request, i.e. no `Mozilla/5.0` UA plus `text/html` Accept), or `all` (charges every client, browsers included). `mode: "observe"` is not valid and would leave you charging on the `bots` default.
+`observe` is a **boolean** and is independent of `mode`: leave `observe: true` to classify and count without ever returning a 402, then remove it and pick a `mode`. `mode` is `bots` (default, charges training crawlers and AI search indexers), `strict` (charges those and anything that is not a browser, a search engine, a link preview or a monitor), or `all` (charges every client, browsers included). `mode: "observe"` is not valid and is refused at start.
 
 Adaptive proof-of-work means cash-poor agents can still pay in CPU. Edge-deployable to Cloudflare Workers and Next.js middleware. As Express middleware the gate registers **no routes**, so read counters from `gate.stats()` / `gate.snapshot()` and serve them yourself. Run the package as a reverse proxy instead (`TOLLBOOTH_UPSTREAM=… npx agent402-tollbooth`) and you get `/__tollbooth` plus `/__tollbooth/stats`, authed with `Authorization: Bearer <TOLLBOOTH_ADMIN_TOKEN>` or `X-Admin-Token`, never a `?token=` query string.
 

@@ -33,4 +33,29 @@ ok(agent.tools.length === 4, "new Agent({ tools }) accepts them under the instal
 const call = tools.find((t) => t.name === "agent402_call");
 const out = await call.invoke({}, JSON.stringify({ slug: "hash", params: { text: "hello world", algorithm: "sha256" } }));
 ok(/b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9/.test(typeof out === "string" ? out : JSON.stringify(out)), "agent402_call runs through the SDK tool and returns the hash");
+// A failed call: in a run the model reads the error object, with returnErrors or
+// without it, as the README says; a call of your own throws unless it is set.
+{
+  const { agent402ToolSpec } = await import(join(dir, "adapter.mjs"));
+  for (const opts of [{}, { returnErrors: true }]) {
+    const t = (await agent402Tools({ baseUrl: base, ...opts })).find((x) => x.name === "agent402_call");
+    const said = JSON.parse(await t.invoke({}, JSON.stringify({ slug: "no-such-tool", params: {} })));
+    ok(said.ok === false && said.error.code === "UNKNOWN_TOOL" && typeof said.error.nextStep === "string", `the model reads the failure as { ok: false, error } (${JSON.stringify(opts)})`);
+  }
+  const own = (opts) => agent402ToolSpec("agent402_call", { baseUrl: base, ...opts }).execute({ slug: "no-such-tool", params: {} });
+  const thrown = await own({}).catch((e) => e);
+  ok(thrown?.code === "UNKNOWN_TOOL" && thrown instanceof Error && (await own({ returnErrors: true })).ok === false, "a call of your own throws, and with returnErrors resolves to the same object");
+}
+// The card-only agent example of each framework README, compiled strict and run
+// as written against the real framework, with a scripted model.
+{
+  const { README_AGENTS, runReadmeAgent } = await import("../../scripts/lib/readme-agent.js");
+  for (const adapter of Object.keys(README_AGENTS)) {
+    const r = runReadmeAgent(adapter);
+    ok(r.code && r.replaced && /creditsKey: process\.env\.AGENT402_CREDITS_KEY/.test(r.code), `${adapter} README: its main example is paid by a credits key`);
+    ok(r.compiled, `${adapter} README: the example compiles under strict (${r.compileErrors || "no errors"})`);
+    ok(r.status === 0 && /DONE the protocol pays for web requests/.test(r.stdout), `${adapter} README: the example runs to the model's answer with a credits key and no wallet (exit ${r.status}${r.status ? `: ${r.stderr.slice(0, 600)}` : ""})`);
+    ok(r.paidCalls === 1 && !r.signed && /x402 payment protocol/.test(r.seen) && /null/.test(r.seen), `${adapter} README: the search was paid once, by the key, and the model received the answer with its null (${r.seen.slice(0, 120)})`);
+  }
+}
 console.log(`PASS - agent402-runner-tools real SDK: ${pass} assertions`);

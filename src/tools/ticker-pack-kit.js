@@ -44,6 +44,7 @@ import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { stoppedForLength, trimToCompleteBlock, reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { checkReportGrounding, combineGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, flatName, markdownText, sourceLine, sourceLink, nameWithholder, NAME_MAX_CHARS, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { rewriteUnsupported } from "../report-rewrite.js";
 import { resolveCompany, eftsSearch, edgarGetJson, fetchXmlText, edgarUserAgent } from "./edgar-kit.js";
 import { parse13fInformationTable, nextInfoTableBlock, prefixedElement } from "./edgar-xml.js";
 import { secPaced } from "./sec-rate.js";
@@ -792,30 +793,52 @@ ${factLinesOf(nm).join("\n")}`;
     let nextSteps = "";
     const overBudget = (d.now() - started) > RUN_DEADLINE_MS - SYNTH_TIMEOUT_MS;
     steps.next("writing the pack summary");
+    const synthStarted = d.now();
     const packSynth = overBudget
       ? { ok: false, error: `skipped: the pack was already ${Math.round((d.now() - started) / 1000)}s in and the payment window bounds the run` }
       : await settle(() => d.synthesize({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), SYNTH_TIMEOUT_MS + 5_000, "pack synthesis");
-    if (packSynth.ok) {
-      spent += costOf(packSynth.data);
+    // The two model-written parts of one answer, and their check (a
+    // code-written fallback is built from the facts and is not checked).
+    const partsOf = (data) => {
       // Links only to the pack's merged sources, no images or HTML (src/report-grounding.js).
-      const text = sanitizeReportProse(stripLeadingTitle(textOf(packSynth.data)), merged);
+      const text = sanitizeReportProse(stripLeadingTitle(textOf(data)), merged);
       const idx = text.indexOf("===NEXT===");
-      if (idx >= 0) { execSummary = text.slice(0, idx).trim(); nextSteps = text.slice(idx + "===NEXT===".length).trim(); }
-      else { execSummary = text.trim(); }
+      let exec = "", next = "";
+      if (idx >= 0) { exec = text.slice(0, idx).trim(); next = text.slice(idx + "===NEXT===".length).trim(); }
+      else { exec = text.trim(); }
       // A stop for length cuts the LAST part mid-sentence: drop the cut tail
       // (a whole cut bullet, or the cut paragraph) and let the deterministic
       // fallback below supply a part that never arrived.
-      if (stoppedForLength(packSynth.data)) {
-        if (idx >= 0) nextSteps = trimCutLines(nextSteps);
-        else execSummary = trimToCompleteBlock(execSummary);
-        if (!/[.!?:)"'`|\]]$/.test(execSummary)) execSummary = "";
+      if (stoppedForLength(data)) {
+        if (idx >= 0) next = trimCutLines(next);
+        else exec = trimToCompleteBlock(exec);
+        if (!/[.!?:)"'`|\]]$/.test(exec)) exec = "";
       }
+      const prose = [exec, next].filter(Boolean).join("\n\n");
+      const wh = nameWithholder();
+      return { prose, exec, next, grounding: prose ? checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names }) : null };
+    };
+    let packGrounding = null;
+    if (packSynth.ok) {
+      spent += costOf(packSynth.data);
+      const first = partsOf(packSynth.data);
+      // Figures the check cannot find get one rewrite inside the pack's own
+      // synthesis ceiling and the run's deadline (src/report-rewrite.js).
+      const tookMs = d.now() - synthStarted;
+      const roomLeft = (d.now() - started) + Math.max(tookMs, 1) <= RUN_DEADLINE_MS;
+      const checked = first.grounding && roomLeft
+        ? await rewriteUnsupported({
+          first, draftText: textOf(packSynth.data), sd: packSynth.data, tookMs, prompt: synthPrompt,
+          spentUsd: spent, capUsd: t.partCaps.pack, maxTokens: t.synthMaxTokens, timeoutMs: SYNTH_TIMEOUT_MS, slug: tierSlug,
+          call: (messages, max_tokens) => d.synthesize({ model: reportSynthModel(), messages, max_tokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user),
+          finish: (text) => { const again = partsOf({ choices: [{ message: { content: text }, finish_reason: "stop" }] }); return again.exec && (again.next || !first.next) ? again : null; },
+        })
+        : { ...first, spentUsd: 0 };
+      spent += checked.spentUsd;
+      execSummary = checked.exec;
+      nextSteps = checked.next;
+      packGrounding = checked.grounding;
     }
-    // The model-written parts, checked before a code-written fallback fills a
-    // gap (a fallback is built from the facts and is not checked).
-    const packProse = [execSummary, nextSteps].filter(Boolean).join("\n\n");
-    const wh = nameWithholder();
-    const packGrounding = packProse ? checkReportGrounding(packProse, promptOf(wh), { withheldNames: wh.names }) : null;
     // Deterministic fallbacks: the pack still ships if the connective pass is
     // unavailable, because both parts and the tables are already grounded.
     if (!execSummary) {

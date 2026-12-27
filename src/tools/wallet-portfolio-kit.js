@@ -16,12 +16,14 @@
 // Retry-After at the next UTC day):
 //   wallet-positions  at most POSITIONS_READS_PER_CHAIN (7) per chain, five
 //                     chains by default: at most 35;
-//   wallet-pnl        at most PNL_READS_MAX (36).
+//   wallet-pnl        at most PNL_READS_MAX (162: 48 log ranges of three
+//                     reads, plus 18 others), which covers the whole window
+//                     `days` may ask for on the chain (pnlMaxDays).
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { markResaleComputed } from "../resale-terms.js";
 import { WALLET_CHAINS, WALLET_CHAIN_NAMES } from "./wallet-evm-list.js";
 import { walletPositions, POSITIONS_METHOD, POSITIONS_READS_PER_CHAIN, LP_READ_MAX } from "./wallet-positions.js";
-import { walletPnl, PNL_METHOD, PNL_DEFAULT_DAYS, PNL_MAX_DAYS, PNL_READS_MAX } from "./wallet-pnl.js";
+import { walletPnl, pnlMaxDays, pnlDefaultDays, PNL_METHOD, PNL_DEFAULT_DAYS, PNL_MAX_DAYS, PNL_READS_MAX, PNL_LOG_RANGES_MAX } from "./wallet-pnl.js";
 import { USDC_PRICE_BASIS } from "./wallet-evm-reads.js";
 
 const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -44,12 +46,19 @@ function takeNetworks(raw) {
   for (const n of list) { const v = takeNetwork(typeof n === "string" ? n : "", "networks"); if (!out.includes(v)) out.push(v); }
   return out;
 }
-function takeDays(raw) {
-  if (raw === undefined || raw === null || raw === "") return PNL_DEFAULT_DAYS;
+/** `days` for `network`: 1 to the chain's maximum (pnlMaxDays: PNL_MAX_DAYS,
+ *  fewer on a chain whose blocks are fast enough that the log budget covers
+ *  fewer days), default PNL_DEFAULT_DAYS or that maximum when it is smaller. */
+function takeDays(raw, network) {
+  const max = pnlMaxDays(network);
+  if (raw === undefined || raw === null || raw === "") return pnlDefaultDays(network);
   const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d{1,3}$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
   if (!Number.isInteger(n) || n < 1 || n > PNL_MAX_DAYS) throw bad(`"days" must be a whole number from 1 to ${PNL_MAX_DAYS}`);
+  if (n > max) throw bad(`"days" is at most ${max} on ${network}: one call reads at most ${PNL_LOG_RANGES_MAX} log ranges of 10,000 blocks, which is ${max} day(s) of ${network} blocks at its block time now. Ask for 1 to ${max} days.`);
   return n;
 }
+/** "base 11, ethereum 30, ..." at the block times in force when it is read. */
+const maxDaysList = () => WALLET_CHAIN_NAMES.map((n) => `${n} ${pnlMaxDays(n)}`).join(", ");
 
 const NETWORK_LIST = WALLET_CHAIN_NAMES.join(", ");
 // The published examples read protocol treasuries, never a person's wallet:
@@ -61,7 +70,7 @@ export const AAVE_COLLECTOR_ETHEREUM = "0x464C71f6c2F760DdA6093dCB91C24c39e5d6e1
 function readWalletPnlInput(i) {
   const address = takeAddress(i?.address);
   const network = i?.network === undefined || i?.network === null || i?.network === "" ? "base" : takeNetwork(i.network);
-  const days = takeDays(i?.days);
+  const days = takeDays(i?.days, network);
   return { address, network, days };
 }
 /** The input checks of wallet-positions, run before payment and before any source is read. */
@@ -147,7 +156,7 @@ export const WALLET_PORTFOLIO_TOOLS = [
     category: "crypto",
     price: "$0.009",
     description:
-      `Realized and unrealized profit and loss of an EVM wallet on one chain (${NETWORK_LIST}) over the last 1-${PNL_MAX_DAYS} days, computed here from its ERC-20 Transfer logs and Uniswap v3 Swap events for a listed token set: trades priced from their own USDC amounts, from the native coin leg read off the transaction receipt (wrapped-coin Deposit or Withdrawal), or from Uniswap v3 pool state at their block, the opening balance costed at the window's first block, average-cost basis, per-token realized and unrealized USD, and a reconciliation against the balance at the head. Log ranges and historical price reads are bounded (at most ${PNL_READS_MAX} reads); the answer states the window it covered, what it skipped (native coin legs past the receipt budget, unlisted tokens, unpriced lots) and its method fields.`,
+      `Realized and unrealized profit and loss of an EVM wallet on one chain (${NETWORK_LIST}) over the last 1-${PNL_MAX_DAYS} days, computed here from its ERC-20 Transfer logs and Uniswap v3 Swap events for a listed token set: trades priced from their own USDC amounts, from the native coin leg read off the transaction receipt (wrapped-coin Deposit or Withdrawal), or from Uniswap v3 pool state at their block, the opening balance costed at the window's first block, average-cost basis, per-token realized and unrealized USD, and a reconciliation against the balance at the head. Log ranges and historical price reads are bounded (at most ${PNL_READS_MAX} reads, ${PNL_LOG_RANGES_MAX} log ranges of 10,000 blocks: the days a call may ask for are fewer on a network with fast blocks, see the days input, and a longer window is refused before payment); the answer states the window it covered, what it skipped (native coin legs past the receipt budget, unlisted tokens, unpriced lots) and its method fields.`,
     tags: ["crypto", "wallet", "pnl", "profit", "cost-basis", "portfolio", "trades", "uniswap", "evm", "onchain", "base", "ethereum"],
     // The example reads Ethereum, which only the keyed lane serves here.
     upstreamHosts: ["mainnet.base.org", "arb1.arbitrum.io", "eth-mainnet.g.alchemy.com"],
@@ -158,7 +167,7 @@ export const WALLET_PORTFOLIO_TOOLS = [
         properties: {
           address: { type: "string", description: "0x-prefixed 40-hex EVM wallet address." },
           network: { type: "string", enum: [...WALLET_CHAIN_NAMES], description: `One of ${NETWORK_LIST} (default base).` },
-          days: { type: "number", description: `Window length in days, 1-${PNL_MAX_DAYS} (default ${PNL_DEFAULT_DAYS}).` },
+          days: { type: "number", description: `Window length in whole days, from 1 to the network's maximum (default ${PNL_DEFAULT_DAYS}, or the maximum where it is smaller). The maximum is ${PNL_MAX_DAYS} days, fewer on a network with fast blocks: one call reads at most ${PNL_LOG_RANGES_MAX} log ranges of 10,000 blocks, so the maximum is the days that many blocks cover at the network's block time (now: ${maxDaysList()}). A longer window is refused with a 400 before payment.` },
         },
         required: ["address"],
       },

@@ -16,6 +16,19 @@
 //             characters, units, a tier or depth word). Only the caller's
 //             own inputs and the total; no rate, cost or markup.
 //   noWallet  on a proof-of-work tool: the free path and where its flow is
+//             (and `trial`, while this caller has one left: the same URL
+//             with ?trial=1 runs once with no payment and no puzzle, inside
+//             the stated limits; the URL is the X-Trial-Available header's)
+//   credits   while prepaid credits are on sale, on a route a credits key
+//             pays: the one header that pays with no signing, and that a
+//             person buys the key (a card checkout in a browser, so an agent
+//             asks its operator for one). The page is the body's own
+//             `cardCredits` link (src/payment-required-body.js), decided by
+//             the same two conditions, so it is not repeated here.
+//             (the example answer is not linked here: the mirrored offer
+//             already carries it at extensions.bazaar.info.output.example,
+//             and a link did not fit the byte bound on this body's own fields,
+//             scripts/test-bazaar-contracts.js)
 //   docs, howToPay, mcp   the index, the pay section of /agents.md, and the
 //             hosted connector
 //   refundTerms  what happens to a payment that does not deliver, per rail
@@ -25,6 +38,7 @@
 // from the catalog, the request and the live offer.
 import { AGENTS_MD_PATH, POW_LIST_PATH } from "./front-door.js";
 import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
+import { CREDITS_HEADER, creditsBuyerNote } from "./no-wallet-paths.js";
 
 /** The /agents.md heading the pay instructions live under, and its anchor. */
 export const PAY_HEADING = "Pay";
@@ -83,8 +97,10 @@ export function quoteBasis(raw) {
  * @param {object|null} [o.quote]   quoteInputs() on a route quoted from its body
  * @param {boolean} [o.powEligible] the tool takes proof-of-work
  * @returns {object|null} the block, or null when there is no price to state
+ * @param {{url: string, limits: string}|null} [o.trial] the free trial this caller has left on this tool
+ * @param {boolean} [o.credits]  credits are on sale and a credits key pays this route
  */
-export function paymentGuide({ price, network, baseUrl, quote = null, powEligible = false } = {}) {
+export function paymentGuide({ price, network, baseUrl, quote = null, powEligible = false, trial = null, credits = false } = {}) {
   if (typeof price !== "string" || !/^\$\d+(\.\d+)?$/.test(price) || !network) return null;
   const origin = String(baseUrl || "").replace(/\/+$/, "");
   return {
@@ -92,7 +108,8 @@ export function paymentGuide({ price, network, baseUrl, quote = null, powEligibl
     network,
     how: HOW_SENTENCE,
     ...(quote ? { quote } : {}),
-    ...(powEligible ? { noWallet: { method: "proof-of-work", price: "free", how: `${origin}${POW_LIST_PATH}` } } : {}),
+    ...(powEligible ? { noWallet: { method: "proof-of-work", price: "free", how: `${origin}${POW_LIST_PATH}`, ...(trial && trial.url && trial.limits ? { trial: { url: trial.url } } : {}) } } : {}),
+    ...(credits ? { credits: { header: CREDITS_HEADER, note: creditsBuyerNote(origin) } } : {}),
     docs: `${origin}/llms.txt`,
     howToPay: `${origin}${HOW_TO_PAY_PATH}`,
     mcp: `${origin}/mcp`,

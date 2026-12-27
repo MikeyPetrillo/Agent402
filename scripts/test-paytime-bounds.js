@@ -159,6 +159,32 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(every.every((sl) => requiredEvmSecondsFor(sl, 300) <= 300 - CLIENT_SLACK_SECONDS), `no floor exceeds what a stock client carries, less a minute of slack (${every.length} routes)`);
   const t = Date.now();
   const at = (s) => eip(Math.floor(t / 1000) + s);
+  // The costly routes that never settle first (a parked video job, a plan under its own ceiling, a batch paid with
+  // upto or credits) are each held by guards of their own: a payment shorter than the run is refused before any
+  // work, unsettled runs are counted against the wallet, and only a payment that can outlive the run is offered.
+  {
+    const { settleFirstSlugs } = await import("../src/settle-first-tools.js");
+    const guard = await import("../src/composite-spend-guard.js");
+    const { PARKED_VIDEO_SLUGS } = await import("../src/tools/llm-images-fast-kit.js");
+    const { buildRoomTypesBatchTool } = await import("../src/tools/room-types-multi.js").then((m) => ({ buildRoomTypesBatchTool: m }));
+    const first = settleFirstSlugs([]), SEVEN = ["v1-videos", "image-animate", "v1-videos-clip", "v1-videos-clip-lite", "image-animate-clip", "decide-execute", "room-types-batch"];
+    const why = (slug) => (PARKED_VIDEO_SLUGS.has(slug) ? "parked" : guard.OWN_GLOBAL_BOUND_SLUGS.has(slug) ? "own ceiling" : slug === "room-types-batch" ? "refuses an unsettled wallet" : null);
+    for (const slug of SEVEN) {
+      const short = evmValidityShortfall(at(30), slug, { nowMs: t }), need = requiredEvmSecondsFor(slug);
+      ok(!first.has(slug) && why(slug) !== null && guard.isSpendGuardedSlug(slug) && guard.isExpensiveCompositeSlug(slug) && guard.isLongRunningSlug(slug),
+        `${slug} never settles first (${why(slug)}), counts its unsettled runs against the wallet, and takes only a payment that can outlive its run`);
+      ok(short && short.required === need && need >= EVM_RUN_SECONDS[slug] && need >= 180 && /not been charged/.test(short.message) && evmValidityShortfall(at(299), slug, { nowMs: t }) === null,
+        `${slug}: a 30 s authorization is refused before any work, uncharged, and a stock client's 300 s runs (needs ${need} s)`);
+    }
+    const room = readFileSync(new URL("../src/tools/room-types-multi.js", import.meta.url), "utf8");
+    ok(/countsUnsettledRuns: true,\s+refusesUnsettledWallet: true,/.test(room) && buildRoomTypesBatchTool.ROOM_TYPES_BATCH_SLUG === "room-types-batch", "room-types-batch counts its unsettled runs and refuses a wallet holding too many, uncharged");
+    // A wallet whose runs on these routes spent and then did not settle is stopped before the next one.
+    const P = "0xSevenRoutes";
+    for (let i = 0; i < guard.COMPOSITE_GUARD_LIMITS.MAX_FAILS - 1; i++) guard.recordCompositeSpendFailure(P, { global: false });
+    const before = await guard.compositeGuardBlocked(P);
+    guard.recordCompositeSpendFailure(P, { global: false });
+    ok(before === false && await guard.compositeGuardBlocked(P) === true && await guard.compositeGuardBlocked("0xAnotherBuyer") === false, "a wallet's unsettled runs there stop its next one at the limit; another buyer is not touched");
+  }
   ok(evmValidityShortfall(at(299), "research", { nowMs: t }) === null, "control: a stock client's authorization (300 s) runs a report");
   ok(evmValidityShortfall(at(240), "research", { nowMs: t }) === null, "control: an MPP client paying a minute after its 402 runs a report");
   const short = evmValidityShortfall(at(7), "research", { nowMs: t });
@@ -655,7 +681,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   const avm = server.indexOf("await assertRailValidityCovers(req, tool.slug);");
   const evm = server.indexOf("assertEvmValidityCovers(req, tool.slug);");
   const cover = server.indexOf("const coverRelease = await admitPaidRun(req, res, tool);");
-  const belt = server.indexOf("if (clientGoneBeforeFirstByte(req)) throw clientGoneError(");
+  const belt = server.indexOf('if (clientGoneBeforeFirstByte(req)) throw clientGoneError("The connection closed before the call started');
   const handler = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(runRoute))");
   ok(avm > 0 && evm > avm && cover > evm && belt > cover && handler > belt, "the dispatcher runs the short-lived rails' check and the EVM floor, then the concurrency cover, then the client-gone belt, then the handler");
   ok(/const coverRelease = await admitPaidRun\(req, res, tool\);/.test(server)

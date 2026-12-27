@@ -4,9 +4,12 @@
 // footer, tokens, fonts and SEO head like every other page; the page-level
 // classes below are consumed by assets/js/reports.js and report-view.js
 // (keep the class names stable - the scripts select on them).
+import { brandName } from "./own-copy.js";
+import { operatorIdentity } from "./operator-identity.js";
+import { sellerOrgLd } from "./site-org.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
-import { HUMAN_PRODUCTS } from "./human-checkout.js";
+import { HUMAN_PRODUCTS, NOT_ON_SALE_HERE, cardReportsOnSale } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { sampleLinkFor, SAMPLES } from "./sample-reports.js";
 // A long unbroken input (a token mint, a wallet) shows as head…tail in the
@@ -175,7 +178,25 @@ function monitorPriceLabel() {
   return `${lo % 100 === 0 ? `$${lo / 100}` : `$${(lo / 100).toFixed(2)}`} a month`;
 }
 
-export function humanReportsPage(baseUrl) {
+/** A card's form with no way to buy it: what the report holds, and that it is
+ *  not on sale here. For a server with no card checkout or no model key. */
+export function withoutBuyForms(html, note = NOT_ON_SALE_HERE) {
+  return html.split('<form class="pcard-form"').map((part, i) => {
+    if (i === 0) return part;
+    const end = part.indexOf("</form>");
+    const gets = part.indexOf('<div class="gets">');
+    const kept = gets >= 0 && gets < end ? part.slice(gets, part.indexOf("</div>", gets) + 6) : "";
+    return `${kept}<p class="note" data-not-on-sale style="margin-top:var(--sp-3);"><b>${esc(note)}</b></p>${part.slice(end + 7)}`;
+  }).join("");
+}
+/** The refund line a card page shows: the hosted service's promise, or on a
+ *  copy what the software does and the operator's own terms. */
+export function reportRefundTrust(who = operatorIdentity()) {
+  if (who.hosted) return "Auto-refunded if a report fails";
+  return `The software refunds the card if a report fails${who.refundUrl ? ` (<a href="${esc(who.refundUrl)}" rel="noopener" style="color:inherit;">the operator's refund terms</a>)` : ""}`;
+}
+
+export function humanReportsPage(baseUrl, { onSale = cardReportsOnSale() } = {}) {
   // DERIVED, never typed: this string is the meta + og description, i.e. what
   // Google and every link preview show. It said "$1 or $2 by card and $0.20 to
   // $1.10" for a full day after the 2026-08-23 repricing, because prices moved
@@ -200,8 +221,8 @@ export function humanReportsPage(baseUrl) {
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>one price per report</span></div>
     <h1 class="ml-h1-display">Cited reports</h1>
-    <p class="lede"><span class="lede-a">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources.</span> <span class="lede-b">Ready in ${REPORT_TURNAROUND}. <b>Pay once by card, nothing recurring.</b></span></p>
-    <div class="trust"><span><span class="dot"></span> Auto-refunded if a report fails</span><span><span class="dot"></span> Secure card checkout</span><span><span class="dot"></span> PDF and data tables</span></div>
+    <p class="lede"><span class="lede-a">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources.</span> <span class="lede-b">Ready in ${REPORT_TURNAROUND}. <b>${onSale ? "Pay once by card, nothing recurring." : `${NOT_ON_SALE_HERE} An agent can still pay per call for the ones this server can run.`}</b></span></p>
+    <div class="trust">${onSale ? `<span><span class="dot"></span> ${reportRefundTrust()}</span><span><span class="dot"></span> Secure card checkout</span>` : ""}<span><span class="dot"></span> PDF and data tables</span></div>
     <p class="note" id="model-note" style="margin-top:var(--sp-3);max-width:none;">${esc(REPORT_MODEL_NOTE)}</p>
     ${monitorSalesEnabled() ? `<div class="mon-offer"><p><b>Need it again when something changes?</b> A monitor watches one target and re-runs the report when the facts move. ${esc(monitorPriceLabel())}, cancel anytime.</p><a class="btn btn-secondary btn-sm" href="/monitors">See monitors →</a></div>` : ""}
     <div class="samples-strip" style="margin-top:var(--sp-4h);padding:var(--sp-3h) var(--sp-4);border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
@@ -345,9 +366,9 @@ ${ledgerFooterCompact()}
 <script src="/js/reports.js"></script>`;
   return ledgerShell({
     title: "Agent402 Reports: research, 13F, insider flow, audits",
-    description: `Cited reports, $${cardLo} to $${cardHi} by card or $${agentLo} to $${agentHi} per call for an agent: deep research, company dossiers, fund 13F, insider flow and more.`,
-    canonical: `${baseUrl}/reports`, baseUrl, activePath: "/reports", extraCss: REPORTS_CSS, body,
-    jsonLd: [crumbs.ld, { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/reports#products`, name: "Agent402 reports", itemListElement: Object.entries(R).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/reports`, brand: { "@type": "Brand", name: "Agent402" }, offers: { "@type": "Offer", price: (p.price / 100).toFixed(2), priceCurrency: "USD", availability: "https://schema.org/InStock", url: `${baseUrl}/reports`, seller: { "@type": "Organization", name: "Havok Holdings LLC" } } } })) }],
+    description: `Cited reports, ${onSale ? `$${cardLo} to $${cardHi} by card or ` : ""} $${agentLo} to $${agentHi} per call for an agent: deep research, company dossiers, fund 13F, insider flow and more.`,
+    canonical: `${baseUrl}/reports`, baseUrl, activePath: "/reports", extraCss: REPORTS_CSS, body: onSale ? body : withoutBuyForms(body),
+    jsonLd: [crumbs.ld, { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/reports#products`, name: "Agent402 reports", itemListElement: Object.entries(R).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/reports`, brand: { "@type": "Brand", name: brandName() }, offers: { "@type": "Offer", price: (p.price / 100).toFixed(2), priceCurrency: "USD", availability: `https://schema.org/${onSale ? "InStock" : "OutOfStock"}`, url: `${baseUrl}/reports`, seller: sellerOrgLd(baseUrl) } } })) }],
   });
 }
 

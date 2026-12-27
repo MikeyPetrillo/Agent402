@@ -1,10 +1,12 @@
 // Smoke test for agent402-stream-tools. Expects a FREE_MODE server reachable at
-// AGENT402_BASE_URL (defaults to http://localhost:3000). Tests the framework-
+// AGENT402_BASE_URL (unset: the test boots its own on port 0). Tests the framework-
 // agnostic spec path only — the AI SDK-native wrapper is verified by the
 // peerDeps install path in consumers' projects.
 import { agent402ToolSpecs, MAX_ANSWER_BYTES } from "./index.js";
 
-const BASE = process.env.AGENT402_BASE_URL || "http://localhost:3000";
+// The server AGENT402_BASE_URL names, else a FREE_MODE boot of this repository on port 0.
+const { adapterTestServer } = await import("../../scripts/lib/adapter-test-server.js");
+const { base: BASE } = await adapterTestServer("agent402-stream-tools");
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
@@ -459,6 +461,36 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     const s = seller({ first: mppOnly(0.01) });
     const e = await errOf(run(callOf(s, { fetch: payFetch, x402Client: { createPaymentPayload: async () => { throw new Error("must not sign"); }, onBeforePaymentCreation() {}, onAfterPaymentCreation() {}, registerPolicy() {} }, maxPerCallUsd: 0.05 })));
     ok(e?.code === "SPENDING_LIMIT" && e.reason === "mpp-client-required" && /mppClient/.test(e.message) && !/x402Client/.test(e.message) && s.st.credentials.length === 0 && payFetchCalls === 0, `x402Client only: an MPP charge is refused naming mppClient, the payment fetch never runs (${e?.message})`);
+  }
+  {
+    // A fetch that pays an MPP 402 by itself (what Mppx.create installs as the
+    // global fetch unless polyfill is false) never carries a capped call: the
+    // fetch under it does, so the charge is priced, capped and counted here.
+    const paying = (inner) => {
+      const st = { paid: 0 };
+      const f = async (url, init = {}) => {
+        const r = await inner(url, init);
+        if (r.status !== 402 || init.headers?.Authorization) return r;
+        st.paid++;
+        return inner(url, { ...init, headers: { ...(init.headers || {}), Authorization: "Payment self-paid" } });
+      };
+      f[Symbol.for("mppx.fetch.wrapper")] = inner;
+      return { st, f };
+    };
+    const s = seller({ first: mppOnly(0.01) }); const signer = pushSigner(); const p = paying(s.fetchImpl);
+    const real = globalThis.fetch;
+    globalThis.fetch = p.f;
+    let c;
+    try { c = agent402ToolSpecs({ baseUrl: "https://stub.test", mppClient: signer, maxPerCallUsd: 0.05 }).find((x) => x.name === "agent402_call"); } finally { globalThis.fetch = real; }
+    await run(c);
+    ok(p.st.paid === 0 && signer.st.broadcasts.join() === "10000" && s.st.credentials.length === 1 && !/self-paid/.test(s.st.credentials[0]) && ledger(c) === "[0.01]", `a paying global fetch under a cap: the charge is paid once, by mppClient, and counted (${p.st.paid} self-paid, ledger ${ledger(c)})`);
+    const s2 = seller({ first: mppOnly(1) }); const signer2 = pushSigner(); const p2 = paying(paying(s2.fetchImpl).f);
+    const e = await errOf(run(callOf({ fetchImpl: p2.f }, { mppClient: signer2, maxPerCallUsd: 0.05 })));
+    ok(e?.code === "SPENDING_LIMIT" && p2.st.paid === 0 && s2.st.credentials.length === 0 && signer2.st.broadcasts.length === 0, `a paying fetch passed as fetchImpl under a cap: a $1 charge over a $0.05 cap is refused and nothing pays it (${e?.message})`);
+    // No cap: the fetch given is used as it is.
+    const s3 = seller({ first: mppOnly(0.01) }); const p3 = paying(s3.fetchImpl);
+    await run(callOf({ fetchImpl: p3.f }, { maxPerCallUsd: "off" }));
+    ok(p3.st.paid === 1, "control: with the caps off the fetch given carries the call as it is");
   }
   {
     const s = seller({ first: mppOnly(0.01) });

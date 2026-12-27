@@ -9,6 +9,8 @@
 // this set are ignored, never silently "passing" something unchecked — same
 // honesty rule as agent-kit's JSON-Schema validator. Deterministic, no LLM.
 
+import { ownSiteWords } from "../own-copy.js";
+import { isHostedService, operatorIdentity } from "../operator-identity.js";
 import { creditsSalesEnabled, noSignupSentence } from "../credits-sales.js";
 
 const KNOWN_TRANSPORTS = new Set(["JSONRPC", "GRPC", "HTTP+JSON"]);
@@ -20,7 +22,7 @@ const isObj = (v) => typeof v === "object" && v !== null && !isArr(v);
 
 /** The well-known paths an A2A server publishes its card at, in resolution
  *  order (v0.3 canonical path first, the older agent.json second). */
-import { RAILS } from "../rails.js";
+import { liveRails } from "../rails.js";
 
 export const A2A_WELL_KNOWN_PATHS = ["/.well-known/agent-card.json", "/.well-known/agent.json"];
 
@@ -64,7 +66,8 @@ export function erc8004AgentId(baseUrl) {
 }
 
 // "stablecoins (USDC, or USDG on Robinhood Chain)", read from RAILS.
-const SETTLE_ASSETS = `stablecoins (USDC${RAILS.filter((r) => r.asset !== "USDC").map((r) => `, or ${r.asset} on ${r.name}`).join("")})`;
+// Read from the live offer at the call, so the card names every token the 402 does.
+const settleAssets = () => `stablecoins (USDC${liveRails().filter((r) => r.asset !== "USDC").map((r) => `, or ${r.asset} on ${r.name}`).join("")})`;
 
 export function buildAgentRegistration({ baseUrl, agentId, toolCount } = {}) {
   const base = String(baseUrl || "https://agent402.tools").replace(/\/+$/, "");
@@ -76,9 +79,9 @@ export function buildAgentRegistration({ baseUrl, agentId, toolCount } = {}) {
     // The EIP's own type URI, not a schema.org class. The first cut used
     // https://schema.org/SoftwareApplication, which no 8004 consumer looks for.
     type: "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
-    name: "Agent402",
+    name: isHostedService(base) ? "Agent402" : ownSiteWords(),
     description:
-      `Pay-per-call web tools for autonomous agents: ${catalog} settled in ${SETTLE_ASSETS} over x402 or MPP, ` +
+      `Pay-per-call web tools for autonomous agents: ${catalog} settled in ${settleAssets()} over x402 or MPP, ` +
       `${payTail()} ${noSignupSentence("No account and no API key.")}`,
     image: `${base}/logo.png`,
     // { name, endpoint }, the spec's field names. The first cut used
@@ -126,9 +129,9 @@ export function buildOurAgentCard({ baseUrl, version, toolCount } = {}) {
   const catalog = Number.isFinite(n) && n > 0 ? `${n} priced endpoints` : "500+ priced endpoints";
   return {
     protocolVersion: "0.3.0",
-    name: "Agent402",
+    name: isHostedService(base) ? "Agent402" : ownSiteWords(),
     description:
-      `Pay-per-call web tools for autonomous agents: ${catalog} settled in ${SETTLE_ASSETS} over x402 or MPP, ` +
+      `Pay-per-call web tools for autonomous agents: ${catalog} settled in ${settleAssets()} over x402 or MPP, ` +
       `${payTail()} ${noSignupSentence("No account and no API key.")} The same catalog is ` +
       `callable over MCP at ${base}/mcp and documented at ${base}/openapi.json.`,
     // A JSON read of every route that answers 200 to a GET: the bare /api
@@ -137,7 +140,9 @@ export function buildOurAgentCard({ baseUrl, version, toolCount } = {}) {
     preferredTransport: "HTTP+JSON",
     version: String(version || "1.0.0"),
     documentationUrl: `${base}/docs`,
-    provider: { organization: "Havok Holdings LLC", url: base },
+    // The hosted company on the hosted service; elsewhere this server's own
+    // operator, or its host when the operator set no name.
+    provider: { organization: isHostedService(base) ? "Havok Holdings LLC" : operatorIdentity(base).name || operatorIdentity(base).siteName || hostOf(base), url: base },
     // Stated as they are. A2A streaming means task streaming on this endpoint,
     // which we do not offer; the SSE on the LLM routes is a different thing.
     capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
@@ -291,7 +296,7 @@ export function validateAgentCard(card) {
 export const SAMPLE_AGENT_CARD = {
   protocolVersion: "0.3.0",
   name: "Sample Weather Agent",
-  description: "A sample A2A Agent Card for card tooling: a fictional weather agent, not a live A2A endpoint.",
+  description: "A sample card: a fictional weather agent, not a live endpoint.",
   url: "https://example.com/a2a/v1",
   preferredTransport: "JSONRPC",
   version: "1.0.0",
@@ -309,3 +314,5 @@ export const SAMPLE_AGENT_CARD = {
     },
   ],
 };
+
+function hostOf(u) { try { return new URL(u).host; } catch { return String(u || ""); } }

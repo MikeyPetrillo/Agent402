@@ -394,6 +394,7 @@ export const TOOL_LINES = Object.freeze({
   "funding-screener": "Perpetual funding for one coin across every listed derivatives venue.",
   "stablecoin-depeg-watch": "Every USD stablecoin above a market-cap floor, flagged ones first.",
   "exchange-spread": "One coin's price across major venues, measured against the cross-venue median.",
+  "exchange-tickers": "A market-quality board for one exchange, computed over its largest markets by volume.",
   "defi-screener": "Screen the DeFi category's largest tokens with computed columns.",
   "chain-board": "Blockchains ranked by their native asset, computed from three market documents.",
   "dex-volume-board": "A network's decentralized exchanges ranked by share of 24h volume.",

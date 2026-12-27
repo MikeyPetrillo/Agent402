@@ -211,11 +211,42 @@ const dayAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(
     await bk.readVaultStatus({ now: at, force: true });
     return bk.backupAlarmStatus(at);
   };
-  ok(bk.backupAlarmStatus() === "ok" && bk.vaultWords().copy === "off", "no vault configured: the word is ok and the vault reads off");
+  ok(bk.backupAlarmStatus() === "ok" && bk.vaultWords().copy === "off" && bk.vaultWords().configured === false, "no vault configured, outside production: the word is ok and the vault reads off, not configured");
+  // A boot whose backup is expected (production with a state database) is held
+  // to a vault: with none, the nightly run alone is not proof of a restore.
+  {
+    const VARS = ["NODE_ENV", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_ENVIRONMENT", "FREE_MODE", "STATE_DATABASE_URL"];
+    const prev = Object.fromEntries(VARS.map((k) => [k, process.env[k]]));
+    const restore = () => { for (const k of VARS) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; } };
+    for (const k of VARS) delete process.env[k];
+    Object.assign(process.env, { NODE_ENV: "production", STATE_DATABASE_URL: "postgres://u:p@127.0.0.1:1/none" });
+    const keyWas = process.env.BACKUP_ENCRYPTION_KEY;
+    ok(bk.backupAlarmStatus() === "unproven" && bk.backupGatewayStatus().status === "unproven", `no vault configured in production with a state database: the public word is unproven, never ok (${bk.backupAlarmStatus()})`);
+    const full = bk.backupGatewayStatus({ full: true });
+    ok(full.vault.configured === false && full.vault.copy === "off" && Object.keys(bk.backupGatewayStatus()).join() === "status", "...the operator view says the vault is not configured; the public view stays one word");
+    ok(typeof full.lastSuccess === "string" && Number.isFinite(Date.parse(full.lastSuccess)) && Number.isInteger(full.lastRunBytes) && full.lastRunBytes > 0 && Number.isInteger(full.storedBytes), `...and when the last backup ran and its size (${full.lastSuccess}, ${full.lastRunBytes} bytes sent, ${full.storedBytes} stored)`);
+    process.env.FREE_MODE = "true";
+    ok(bk.backupAlarmStatus() === "ok", "...a FREE_MODE boot is not held to a vault");
+    delete process.env.FREE_MODE; delete process.env.STATE_DATABASE_URL;
+    ok(bk.backupAlarmStatus() !== "unproven", `...nor a production boot with no state database (${bk.backupAlarmStatus()})`);
+    restore();
+    if (keyWas === undefined) delete process.env.BACKUP_ENCRYPTION_KEY;
+    ok(bk.backupAlarmStatus() === "ok", "...and outside production the word is ok again (control)");
+  }
   Object.assign(process.env, bucketEnv("BACKUP_VAULT_S3", "vault", "vault-ro"));
   bk.resetVaultReading(now);
   ok(bk.backupAlarmStatus(now) === "ok" && bk.vaultWords(now).copy === "unread", "a vault not read yet inside the grace pages nothing");
   ok(await word({}) === "ok", `a current copy with a passing drill reads ok (the live control) (${JSON.stringify(bk.vaultWords(now))})`);
+  {
+    const w = bk.backupGatewayStatus({ full: true, now }).vault;
+    ok(w.configured === true && w.lastDrill?.result === "ok" && w.lastDrill.day === today && w.lastDrill.at === new Date(now).toISOString(), `the operator view names the last restore drill: its date, its night and its result (${JSON.stringify(w.lastDrill)})`);
+    const VARS = ["NODE_ENV", "STATE_DATABASE_URL", "FREE_MODE"];
+    const prev = Object.fromEntries(VARS.map((k) => [k, process.env[k]]));
+    delete process.env.FREE_MODE;
+    Object.assign(process.env, { NODE_ENV: "production", STATE_DATABASE_URL: "postgres://u:p@127.0.0.1:1/none" });
+    ok(bk.backupAlarmStatus(now) === "ok", `in production with a state database, a configured vault with a current copy and drill reads ok (${bk.backupAlarmStatus(now)})`);
+    for (const k of VARS) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+  }
   ok(bk.vaultWords(now).credential === "read-only" && requests.some((r) => r.keyId === "vault-ro" && r.method === "PUT" && r.key === bk.WRITE_PROBE_KEY), "the server's vault credential is probed with one write of its own sentinel, refused: read-only");
   ok(!requests.some((r) => r.keyId === "vault-ro" && r.method === "DELETE"), "the server sends the vault no DELETE");
   ok(await word({ drill: { at: new Date(now).toISOString(), day: today, result: "failed" } }) === "unproven" && bk.vaultWords(now).drill === "failed", "the last drill failed: unproven (drill failed)");

@@ -19,7 +19,7 @@ console.log(`[demo] ${specs.length} meta-tools loaded: ${specs.map((s) => s.name
 
 const callSpec = specs.find((s) => s.name === "agent402_call");
 if (!callSpec) {
-  console.error("FAIL — agent402_call spec not found");
+  console.error("FAIL: agent402_call spec not found");
   process.exit(1);
 }
 
@@ -33,7 +33,7 @@ console.log("[demo] result:", result);
 const expected = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
 const got = result.hex || result.digest || result.hash;
 if (got !== expected) {
-  console.error(`FAIL — expected sha256(hello world)=${expected}, got ${got}`);
+  console.error(`FAIL: expected sha256(hello world)=${expected}, got ${got}`);
   process.exit(1);
 }
-console.log("PASS — AI SDK adapter round trip works end-to-end.");
+console.log("PASS: AI SDK adapter round trip works end-to-end.");

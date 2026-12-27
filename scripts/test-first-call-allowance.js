@@ -154,14 +154,16 @@ const ROUTES = {
   hash: { path: "/api/hash", method: "POST", body: JSON.stringify({ text: "hello world" }) },
   hashShare: { path: "/api/hash", method: "POST", body: JSON.stringify({ text: "hello world", share: true }) },
   hashShareQ: { path: "/api/hash?share=1", method: "POST", body: JSON.stringify({ text: "hello world" }) },
-  hashBad: { path: "/api/hash", method: "POST", body: JSON.stringify({ text: "hello world", algo: "nope" }) },
+  // Unpaid, this body is refused 400 before any quote (the pre-payment input
+  // check), so its payment is signed against the route's quote for a good body.
+  hashBad: { path: "/api/hash", method: "POST", body: JSON.stringify({ text: "hello world", algo: "nope" }), quoteBody: JSON.stringify({ text: "hello world" }) },
   radar: { path: "/api/x402-trending?limit=1", method: "GET" },
   audit: { path: "/api/x402-audit?url=http%3A%2F%2F127.0.0.1%2Fpaid", method: "GET" },
   base64: { path: "/api/base64", method: "POST", body: JSON.stringify({ text: "hi", mode: "encode" }) },
 };
 async function payCall(B, route, from, { ip, cred } = {}) {
   const rt = ROUTES[route];
-  const accept = await acceptFor(B, rt.path, rt.method, rt.body);
+  const accept = await acceptFor(B, rt.path, rt.method, rt.quoteBody ?? rt.body);
   const c = cred || credential(accept, from);
   const r = await fetch(`${B}${rt.path}`, { method: rt.method, headers: { "content-type": "application/json", "payment-signature": c, ...(ip ? { "x-forwarded-for": ip } : {}) }, body: rt.body });
   const text = await r.text();
@@ -340,7 +342,7 @@ try {
     const before5 = (await opJson(B, "/__operator/refunds.json")).firstCallAllowance?.processToday || {};
     const sH = settles;
     const rt = ROUTES.hash;
-    const accept = await acceptFor(B, rt.path, rt.method, rt.body);
+    const accept = await acceptFor(B, rt.path, rt.method, rt.quoteBody ?? rt.body);
     const ac = new AbortController();
     const t = setTimeout(() => ac.abort(), 200);
     await fetch(`${B}${rt.path}`, { method: rt.method, headers: { "content-type": "application/json", "payment-signature": credential(accept, SLOW), "x-forwarded-for": "10.5.2.1" }, body: rt.body, signal: ac.signal }).then((x) => x.text()).catch(() => null);

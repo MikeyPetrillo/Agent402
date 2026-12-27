@@ -184,6 +184,203 @@ for (const mode of ["error", "range", "behind", "nobatch", "foreign", "slow", "r
   ok(r.next <= 5_600 && r.next > 5_590, `the tail stops a few seconds of blocks short of the head (${r.next})`);
 }
 
+// =============================================================================
+// The block range of one eth_getLogs call (src/evm-log-ranges.js)
+// =============================================================================
+// The keyed lane answers at most 10,000 blocks a call. What must hold: a range
+// of N blocks is ceil(N / 10,000) calls whose inclusive ranges leave no gap and
+// no overlap; a budget of calls ends the read and marks it not fully read; a
+// failed range ends it at the last contiguous block; and every file under src/
+// that sends eth_getLogs is on the list below with the rule that bounds it.
+{
+  const R = await import("../src/evm-log-ranges.js");
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const MAX = R.GETLOGS_MAX_BLOCKS;
+  ok(MAX === 10_000, "one eth_getLogs call covers at most 10,000 blocks");
+  const tiles = (rs, from, to) => rs.length > 0 && rs[0][0] === from && rs.at(-1)[1] === to && rs.every(([a, b], i) => a <= b && b - a + 1 <= MAX && (i === 0 || a === rs[i - 1][1] + 1));
+  // N blocks -> ceil(N / 10,000) ranges, inclusive, consecutive.
+  for (const [from, n] of [[0, 1], [0, 9_999], [0, 10_000], [0, 10_001], [7, 20_000], [123_456, 29_999], [2_797_221, 1_000_003], [0, 45_000_000]]) {
+    const to = from + n - 1;
+    const rs = R.logRanges(from, to);
+    const sum = rs.reduce((x, [a, b]) => x + (b - a + 1), 0);
+    ok(rs.length === Math.ceil(n / MAX) && R.logRangeCount(from, to) === rs.length && tiles(rs, from, to) && sum === n, `${n} blocks from ${from} are ${Math.ceil(n / MAX)} calls: inclusive, no gap, no overlap, ${sum} blocks in all`);
+  }
+  // The off-by-one: exactly 10,000 blocks is ONE call [a, a + 9,999]; one more block is a second call.
+  ok(JSON.stringify(R.logRanges(100, 10_099)) === "[[100,10099]]" && JSON.stringify(R.logRanges(100, 10_100)) === "[[100,10099],[10100,10100]]", "the bound is on the inclusive range: [a, a + 9,999] is one call, and no call has toBlock - fromBlock of 10,000");
+  ok(R.logRanges(0, 45_000_000).every(([a, b]) => b - a <= MAX - 1), "no range anywhere has toBlock - fromBlock above 9,999");
+  // Newest first: the same tiling from the top, the short range the oldest.
+  const nf = R.logRanges(5, 25_004, { newestFirst: true });
+  ok(JSON.stringify(nf) === "[[15005,25004],[5005,15004],[5,5004]]" && tiles([...nf].reverse(), 5, 25_004), "newest first walks down from the head with the same tiling");
+  ok(R.logRanges(10, 9).length === 0 && R.logRangeCount(10, 9) === 0 && R.logRanges(-1, 5).length === 0 && R.logRanges(0, 1.5).length === 0, "an empty or unreadable range is no call");
+  // A narrower width is kept; a wider, absent or unreadable one is held to the bound.
+  ok(R.logSpanBlocks(9_000) === 9_000 && R.logSpanBlocks(1) === 1 && R.logSpanBlocks(10_000) === MAX && R.logSpanBlocks(10_001) === MAX && R.logSpanBlocks(2_000_000) === MAX && R.logSpanBlocks(Infinity) === MAX && R.logSpanBlocks(0) === MAX && R.logSpanBlocks(NaN) === MAX && R.logSpanBlocks(undefined) === MAX && R.logSpanBlocks(-5) === MAX, "a scanner's own width is kept up to the bound and held to it past it (or when it is not a width)");
+  ok(R.logRanges(0, 99_999, { maxBlocks: 2_000_000 }).length === 10 && R.logRanges(0, 99, { maxBlocks: 40 }).length === 3, "a range asked wider than the bound is still paged at the bound; a narrower one at its own width");
+
+  // planLogRanges: what a budget affords, and whether that is the whole read.
+  const full = R.planLogRanges(0, 34_999, { maxCalls: 4 });
+  ok(full.complete === true && full.notFullyRead === false && full.planned === 4 && full.ranges.length === 4 && full.readFrom === 0 && full.readTo === 34_999, "a plan inside its budget is complete");
+  const part = R.planLogRanges(0, 34_999, { maxCalls: 3 });
+  ok(part.complete === false && part.notFullyRead === true && part.planned === 4 && part.ranges.length === 3 && part.readFrom === 0 && part.readTo === 29_999, "a plan past its budget keeps the ranges it affords and says it is not fully read");
+  const per3 = R.planLogRanges(0, 34_999, { maxCalls: 7, callsPerRange: 3, newestFirst: true });
+  ok(per3.ranges.length === 2 && per3.notFullyRead === true && per3.readFrom === 15_000 && per3.readTo === 34_999, "a range that costs three calls is planned at three (seven calls afford two ranges), newest first");
+  let threw = 0;
+  for (const bad of [undefined, Infinity, -1, 2.5, "20"]) { try { R.planLogRanges(0, 10, { maxCalls: bad }); } catch { threw++; } }
+  ok(threw === 5, "a plan with no whole-number budget is refused: every ranged read names its hard cap");
+
+  // readLogsRanged: the paged read.
+  const chainLogs = (a, b) => [0, 9_999, 10_000, 25_000, 34_999].filter((n) => n >= a && n <= b).map((n) => ({ blockNumber: hex(n) }));
+  const reader = (opts = {}) => { const calls = []; let live = 0, peak = 0; return { calls, peak: () => peak, read: async (a, b) => { calls.push([a, b]); live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 2)); live--; if (opts.failAt != null && a <= opts.failAt && b >= opts.failAt) throw new Error("lane down"); if (opts.notAList != null && a === opts.notAList) return null; return chainLogs(a, b); } }; };
+  {
+    const rd = reader();
+    const r = await R.readLogsRanged({ from: 0, to: 34_999, read: rd.read, maxCalls: 10 });
+    ok(r.complete === true && r.notFullyRead === false && r.stopReason === null && r.calls === 4 && r.ranges === 4 && r.planned === 4 && tiles(rd.calls, 0, 34_999) && rd.peak() === 1, `35,000 blocks are read in four calls, one at a time, in order (${JSON.stringify(rd.calls)})`);
+    ok(r.logs.map((l) => parseInt(l.blockNumber, 16)).join() === "0,9999,10000,25000,34999" && r.readFrom === 0 && r.readTo === 34_999, "every log is returned once, in block order (a log on a range edge is in exactly one range)");
+  }
+  {
+    // The budget ends the scan and marks it incomplete.
+    const rd = reader();
+    const r = await R.readLogsRanged({ from: 0, to: 34_999, read: rd.read, maxCalls: 2 });
+    ok(r.complete === false && r.notFullyRead === true && r.stopReason === "budget" && r.calls === 2 && rd.calls.length === 2 && r.ranges === 2 && r.planned === 4 && r.readFrom === 0 && r.readTo === 19_999 && r.logs.length === 3, `a budget of two calls stops the scan after two and marks it not fully read (read to block ${r.readTo} of 34,999)`);
+    const none = await R.readLogsRanged({ from: 0, to: 34_999, read: rd.read, maxCalls: 0 });
+    ok(none.complete === false && none.notFullyRead === true && none.stopReason === "budget" && none.calls === 0 && none.readFrom === null && none.readTo === null && rd.calls.length === 2, "a budget of zero reads nothing and says so");
+    const rd3 = reader();
+    const three = await R.readLogsRanged({ from: 0, to: 34_999, read: rd3.read, maxCalls: 7, callsPerRange: 3 });
+    ok(three.calls === 6 && rd3.calls.length === 2 && three.stopReason === "budget" && three.notFullyRead === true, "a read that costs three calls a range is charged three: seven calls afford two ranges, never a third");
+    let t = 0;
+    try { await R.readLogsRanged({ from: 0, to: 9, read: rd.read }); } catch { t++; }
+    ok(t === 1, "a ranged read with no budget is refused");
+  }
+  {
+    // Bounded concurrency: never more in flight than asked, results in range order, the budget still hard.
+    const rd = reader();
+    const r = await R.readLogsRanged({ from: 0, to: 99_999, read: rd.read, maxCalls: 100, concurrency: 3 });
+    ok(r.complete && rd.calls.length === 10 && rd.peak() === 3 && tiles([...rd.calls].sort((x, y) => x[0] - y[0]), 0, 99_999) && r.logs.map((l) => parseInt(l.blockNumber, 16)).join() === "0,9999,10000,25000,34999", `three at once: at most ${rd.peak()} in flight, results in block order`);
+    const wide = reader();
+    await R.readLogsRanged({ from: 0, to: 999_999, read: wide.read, maxCalls: 100, concurrency: 1000 });
+    ok(wide.peak() === R.GETLOGS_MAX_CONCURRENCY, `concurrency is held to ${R.GETLOGS_MAX_CONCURRENCY} whatever is asked`);
+    const tight = reader();
+    const tr = await R.readLogsRanged({ from: 0, to: 99_999, read: tight.read, maxCalls: 4, concurrency: 3 });
+    ok(tight.calls.length === 4 && tr.calls === 4 && tr.stopReason === "budget" && tr.readTo === 39_999, "the budget is exact under concurrency: four calls, not six");
+  }
+  {
+    // A failed range ends the read at the last contiguous block; nothing after the failure is kept.
+    const rd = reader({ failAt: 15_000 });
+    const r = await R.readLogsRanged({ from: 0, to: 34_999, read: rd.read, maxCalls: 10, concurrency: 4 });
+    ok(r.complete === false && r.notFullyRead === true && r.stopReason === "error" && /lane down/.test(r.error?.message) && r.ranges === 1 && r.readTo === 9_999 && r.logs.length === 2, "a failed range ends the read at the block before it: the ranges after it are not kept, so the blocks read stay contiguous");
+    const nl = reader({ notAList: 10_000 });
+    const m = await R.readLogsRanged({ from: 0, to: 34_999, read: nl.read, maxCalls: 10 });
+    ok(m.stopReason === "malformed" && m.notFullyRead === true && m.readTo === 9_999 && nl.calls.length === 2, "an answer that is no list ends the read the same way");
+    // Newest first, with a caller's stop.
+    const nf2 = reader();
+    const s = await R.readLogsRanged({ from: 0, to: 34_999, read: nf2.read, maxCalls: 10, newestFirst: true, onRange: (logs) => logs.some((l) => parseInt(l.blockNumber, 16) === 25_000) });
+    ok(JSON.stringify(nf2.calls) === "[[25000,34999]]" && s.stopReason === "stopped" && s.notFullyRead === true && s.readFrom === 25_000 && s.readTo === 34_999, "a caller that found what it was looking for stops the walk, newest first");
+  }
+
+  // findAuthorizationTx (src/robinhood-outage.js) reads through it: ranges of exactly the bound, in order, stopping at the hit.
+  {
+    const { findAuthorizationTx } = await import("../src/robinhood-outage.js");
+    const TXH = "0x" + "ab".repeat(32);
+    const seenR = [];
+    const call = (hitAt) => async (method, params) => { const a = parseInt(params[0].fromBlock, 16), b = parseInt(params[0].toBlock, 16); seenR.push([a, b]); return hitAt != null && hitAt >= a && hitAt <= b ? [{ transactionHash: TXH }] : []; };
+    const f = { token: "0x" + "11".repeat(20), authorizer: "0x" + "22".repeat(20), nonce: "0x" + "33".repeat(32) };
+    const miss = await findAuthorizationTx(call(null), { ...f, fromBlock: 1_000, toBlock: 36_000 });
+    ok(miss.tx === null && miss.scannedTo === 36_000 && seenR.length === 4 && tiles(seenR, 1_000, 36_000) && seenR[0][1] - seenR[0][0] + 1 === MAX, `an authorization search over 35,001 blocks is four calls of at most 10,000 blocks, in order (${JSON.stringify(seenR)})`);
+    seenR.length = 0;
+    const hit = await findAuthorizationTx(call(12_345), { ...f, fromBlock: 1_000, toBlock: 36_000 });
+    ok(hit.tx === TXH && hit.scannedTo === 20_999 && seenR.length === 2, "it stops at the range that holds the transaction and says how far it read");
+    seenR.length = 0;
+    const capped = await findAuthorizationTx(call(null), { ...f, fromBlock: 0, toBlock: 5_000_000 });
+    ok(capped.tx === null && capped.scannedTo === 199_999 && seenR.length === 20 && tiles(seenR, 0, 199_999), "its 200,000-block ceiling is 20 calls, never more");
+    let err = null;
+    try { await findAuthorizationTx(async () => { throw new Error("rpc down"); }, { ...f, fromBlock: 0, toBlock: 10 }); } catch (e) { err = e; }
+    ok(/rpc down/.test(err?.message), "a read failure is thrown, as before");
+  }
+
+  // Every file under src/ that sends eth_getLogs, with the rule that bounds its range. A file that starts sending it
+  // fails here until it is read against the bound and listed.
+  const BOUNDED = {
+    "src/evm-logs-rpc.js": "sends the caller's one filter; its callers (the revenue ledger's tail, the referral proof, the stock swap reader, the payee totals) chunk at 9,000 or 10,000 blocks",
+    "src/leaderboard.js": "block chunks built from laneLogBlocks(opts.rpcs, opts.chunkBlocks): the bound when the list holds the keyed lane; the other-chain boards run this scan",
+    "src/payee-totals.js": "a reader whose RPC is the keyed lane states maxLogBlocks (laneLogBlocks) and no page is wider; another lane keeps its doubling pages",
+    "src/revenue-live.js": "the span split into chunks of at most 9,000 blocks (c.chunkBlocks)",
+    "src/robinhood-outage.js": "readLogsRanged",
+    "src/seller-funding.js": "maxLogBlocks (the lane's, from runLeaderboard; default the bound): the outbound lineage, pairsReader's widest width and the by-address read's tail",
+    "src/settle-onchain-proof.js": "the last 1,000 blocks to the head",
+    "src/tools/b20-kit.js": "chunks of 9,000 blocks, halved on a refusal",
+    "src/tools/chain-kit.js": "the caller's range, refused above 2,000 blocks",
+    "src/tools/token-facts.js": "planLogRanges from the token's creation block, keyed lane only, at most HOLDER_LOG_RANGES_MAX ranges; a longer history is marked partial",
+    "src/tools/token-traders-kit.js": "chunks of 2,000 blocks, halved on a refusal",
+    "src/tools/wallet-pnl.js": "the walk's span is laneLogBlocks of the tool's lanes on the keyed lane and only narrows; another lane starts at the whole window as before",
+    // Not the keyed lane: the Tempo node (TEMPO_RPC_URL), whose own bound is 100,000 blocks.
+    "src/mpp-leaderboard.js": "Tempo node: chunks of 33,000 blocks",
+    "src/mpp-reconcile.js": "Tempo node: chunks of 99,000 blocks",
+    "src/tempo-buyer.js": "Tempo node: a 99,000-block proof window and the blocks since a payment",
+    // Names the method in a list of list-shaped answers; sends nothing.
+    "src/capped-body.js": "no call",
+  };
+  const walk = (dir) => readdirSync(new URL(dir, import.meta.url), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${dir}${e.name}/`) : e.name.endsWith(".js") ? [`${dir}${e.name}`] : []));
+  const senders = walk("../src/").filter((p) => /["']eth_getLogs["']/.test(readFileSync(new URL(p, import.meta.url), "utf8"))).map((p) => p.replace("../", "")).sort();
+  const listed = Object.keys(BOUNDED).sort();
+  ok(JSON.stringify(senders) === JSON.stringify(listed), `every src file that names eth_getLogs is listed with its range rule (unlisted: ${senders.filter((p) => !listed.includes(p)).join(", ") || "none"}; listed but gone: ${listed.filter((p) => !senders.includes(p)).join(", ") || "none"})`);
+  const src = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+  ok(["src/leaderboard.js", "src/payee-totals.js", "src/robinhood-outage.js", "src/seller-funding.js", "src/tools/token-facts.js", "src/tools/wallet-pnl.js"].every((p) => /from "(?:\.\.?\/)+evm-log-ranges\.js"/.test(src(p))), "the scanners that take their widest range from the bound import it from the one module");
+  ok(!/fromBlock: "0x0"/.test(src("src/tools/token-facts.js")) && !/LOG_CHUNK_BLOCKS/.test(src("src/robinhood-outage.js")), "no block 0 to latest read and no second copy of the chunk size is left");
+
+  // THE BOUND IS THE KEYED LANE'S. A read over lanes that hold no keyed one keeps the width it had.
+  const { isKeyedLogLane, laneLogBlocks, GETLOGS_MAX_BLOCKS: MAXB } = await import("../src/evm-log-ranges.js");
+  const KEYED = "https://base-mainnet.g.alchemy.com/v2/made-up", PUBLIC = "https://base-rpc.publicnode.com";
+  ok(isKeyedLogLane(KEYED) && !isKeyedLogLane(PUBLIC) && !isKeyedLogLane("https://g.alchemy.com.example/v2/x") && !isKeyedLogLane("not a url") && !isKeyedLogLane(undefined), "the keyed lane is told by its host alone");
+  ok(laneLogBlocks(KEYED) === MAXB && laneLogBlocks([PUBLIC, KEYED], 50_000) === MAXB && laneLogBlocks([KEYED], 9_000) === 9_000, "a list holding the keyed lane is held to 10,000 blocks (a narrower width of its own is kept)");
+  ok(laneLogBlocks(PUBLIC) === Infinity && laneLogBlocks([PUBLIC], 50_000) === 50_000 && laneLogBlocks([], 9_000) === 9_000, "a list of other lanes keeps the width it had: none of ours, or its own");
+
+  // THE READ BY ADDRESS (src/evm-address-transfers.js): the same transfers, by sender and recipient, paged.
+  const { readAddressTransfers, addressTransfersUnsupported, ADDRESS_TRANSFERS_METHOD } = await import("../src/evm-address-transfers.js");
+  const TOK = "0x" + "70".repeat(20), FROM = "0x" + "f1".repeat(20), TO = "0x" + "f2".repeat(20);
+  const row = (block, idx, over = {}) => ({ blockNum: "0x" + block.toString(16), uniqueId: `0xabc:log:${idx}`, from: FROM, to: TO, rawContract: { value: "0x" + (1000 + idx).toString(16), address: TOK }, ...over });
+  {
+    const sent = [];
+    const pagesOf = [[row(10, 3), row(10, 1)], [row(12, 0)]];
+    const rpc = async (method, params) => { sent.push({ method, p: params[0] }); const i = sent.length - 1; return { transfers: pagesOf[i], ...(i === 0 ? { pageKey: "next-1" } : { pageKey: "" }) }; };
+    const r = await readAddressTransfers({ rpc, token: TOK.toUpperCase().replace("0X", "0x"), from: FROM, to: TO, fromBlock: 5, toBlock: 20, maxPages: 5 });
+    ok(r.complete && r.pages === 2 && r.stopReason === null && r.transfers.map((t) => `${t.block}:${t.logIndex}:${t.raw}`).join() === "10:1:1001,10:3:1003,12:0:1000", "two pages, followed by page key until none is left, come back complete and in chain order");
+    const p0 = sent[0].p;
+    ok(sent[0].method === ADDRESS_TRANSFERS_METHOD && p0.fromBlock === "0x5" && p0.toBlock === "0x14" && p0.fromAddress === FROM && p0.toAddress === TO && p0.contractAddresses[0] === TOK && JSON.stringify(p0.category) === '["erc20"]' && p0.maxCount === "0x3e8" && p0.order === "asc" && p0.pageKey === undefined && sent[1].p.pageKey === "next-1", "the call names the token, the sender, the recipient and the blocks, ERC-20 only, 1,000 to a page, oldest first");
+  }
+  {
+    const many = async () => ({ transfers: [row(10, 0)], pageKey: "more" });
+    let n = 0;
+    const capped = await readAddressTransfers({ rpc: async (m, p) => ({ transfers: [row(10, n)], pageKey: `k${n++}` }), token: TOK, from: FROM, fromBlock: 0, toBlock: 20, maxPages: 3 });
+    ok(!capped.complete && capped.stopReason === "pages" && capped.pages === 3 && capped.transfers.length === 0, "the page cap ends a read incomplete, and an incomplete read hands back no transfers");
+    let left = 1;
+    const budget = await readAddressTransfers({ rpc: async (m, p) => ({ transfers: [row(10, left)], pageKey: `b${left}` }), token: TOK, from: FROM, fromBlock: 0, toBlock: 20, maxPages: 9, take: () => left-- > 0 });
+    ok(!budget.complete && budget.stopReason === "budget" && budget.pages === 1 && budget.transfers.length === 0, "the caller's call budget ends it the same way, with no call past the budget");
+    const stuck = await readAddressTransfers({ rpc: many, token: TOK, from: FROM, fromBlock: 0, toBlock: 20, maxPages: 9 });
+    ok(!stuck.complete && stuck.stopReason === "malformed", "a page key that does not advance is not followed");
+  }
+  {
+    const one = (t) => readAddressTransfers({ rpc: async () => ({ transfers: [t] }), token: TOK, from: FROM, to: TO, fromBlock: 5, toBlock: 20, maxPages: 2 });
+    const bads = { "a block outside the range": row(21, 0), "another sender": row(10, 0, { from: TO }), "another recipient": row(10, 0, { to: FROM }), "another token": row(10, 0, { rawContract: { value: "0x1", address: FROM } }), "no log index": row(10, 0, { uniqueId: "0xabc:external" }), "no raw value": row(10, 0, { rawContract: { value: null, address: TOK } }) };
+    const res = await Promise.all(Object.values(bads).map(one));
+    ok(res.every((r) => !r.complete && r.stopReason === "malformed" && r.transfers.length === 0), `a transfer the filter did not ask for, or one that does not parse, makes the whole read not read (${Object.keys(bads).join("; ")})`);
+    const hexIdx = await one(row(10, 0, { uniqueId: "0xabc:log:0x1f" }));
+    ok(hexIdx.complete && hexIdx.transfers[0].logIndex === 31, "a log index is read in decimal or in hex");
+    const none = await readAddressTransfers({ rpc: async () => ({ transfers: [] }), token: TOK, to: TO, fromBlock: 5, toBlock: 20, maxPages: 2 });
+    const empty = await readAddressTransfers({ rpc: async () => { throw new Error("never called"); }, token: TOK, to: TO, fromBlock: 9, toBlock: 8, maxPages: 2 });
+    ok(none.complete && none.transfers.length === 0 && none.pages === 1 && empty.complete && empty.pages === 0, "no transfers is a complete read; an empty block range is complete with no call");
+    const noList = await readAddressTransfers({ rpc: async () => ({}), token: TOK, to: TO, fromBlock: 5, toBlock: 20, maxPages: 2 });
+    ok(!noList.complete && noList.stopReason === "malformed", "an answer with no transfer list is not an empty history");
+  }
+  {
+    const no = await readAddressTransfers({ rpc: async () => { throw new Error('{"code":-32601,"message":"The method alchemy_getAssetTransfers does not exist/is not available"}'); }, token: TOK, from: FROM, fromBlock: 0, toBlock: 9, maxPages: 2 });
+    const down = await readAddressTransfers({ rpc: async () => { throw new Error("fetch failed"); }, token: TOK, from: FROM, fromBlock: 0, toBlock: 9, maxPages: 2 });
+    ok(no.unsupported && no.stopReason === "unsupported" && !no.complete && !down.unsupported && down.stopReason === "error" && /fetch failed/.test(down.error), "a lane without the method answers unsupported; any other failure is an error, and neither is a read");
+    ok(addressTransfersUnsupported("Method not found") && addressTransfersUnsupported("the method alchemy_getAssetTransfers is not supported") && !addressTransfersUnsupported("Too Many Requests") && !addressTransfersUnsupported("execution timeout"), "only a method refusal reads as unsupported");
+    let threw = 0;
+    for (const bad of [{ token: TOK, from: FROM, fromBlock: 0, toBlock: 9 }, { token: TOK, fromBlock: 0, toBlock: 9, maxPages: 2 }, { token: "0x12", from: FROM, fromBlock: 0, toBlock: 9, maxPages: 2 }]) { try { await readAddressTransfers({ rpc: async () => ({ transfers: [] }), ...bad }); } catch (e) { if (e instanceof TypeError) threw++; } }
+    ok(threw === 3, "a read with no page cap, with neither a sender nor a recipient, or with a token that is not an address is a programming error");
+  }
+}
+
 pub.close(); keyed.close();
 rmSync(dir, { recursive: true, force: true });
 console.log(`\n${fail ? "FAIL" : "OK"}: ${pass} passed, ${fail} failed`);

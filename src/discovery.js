@@ -15,6 +15,7 @@
 //
 // Both are pure functions of already-computed state - no network, no secrets.
 
+import { serviceName } from "./own-copy.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { frontDoorOneLine } from "./front-door.js";
@@ -49,8 +50,30 @@ import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { toolReliabilityEnabled, TOOL_RELIABILITY_PATH } from "./tool-reliability.js";
 import { frontDoorLead } from "./front-door-copy.js";
 import { taskTableLines } from "./task-table.js";
+import { operatorIdentity, isHostedService, HOSTED_ORIGIN, SOFTWARE_NAME } from "./operator-identity.js";
 const REPO = REPO_URL;
+// Marks a claim that is a fact about the hosted service alone (a symbol key:
+// it never reaches the JSON).
+const HOSTED_ONLY = Symbol("hostedOnly");
 const MAINTAINER = { name: "Havok Holdings LLC", email: "help@agent402.tools", url: REPO };
+// A server that is not the hosted service names its own operator, and says so
+// in words when no name is set: the hosted maintainer never labels a copy run
+// by someone else (src/operator-identity.js).
+function maintainerOf(baseUrl) {
+  const who = operatorIdentity(baseUrl);
+  if (who.hosted) return MAINTAINER;
+  return { name: who.name || null, email: who.contactEmail || null, url: baseUrl, note: who.sentence };
+}
+/** What a non-hosted server says about the software it runs, in place of the
+ *  hosted service's list of official packages and endpoints. */
+export function softwareNotice() {
+  return {
+    name: SOFTWARE_NAME,
+    note: `This server runs the open source ${SOFTWARE_NAME} software. It is not the hosted service at ${new URL(HOSTED_ORIGIN).host} and is not operated or endorsed by that service's publisher.`,
+    repository: REPO,
+    license: "AGPL-3.0-or-later",
+  };
+}
 
 /** The manifest's `instructions`: agent-readable guidance (the field the
  *  x402 discovery readers show an agent): how a call is paid, the task table
@@ -130,7 +153,7 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
   const usdOf = (slug) => (prices && Number(prices[slug]) > 0 ? exactUsd(Number(prices[slug])) : null);
   const chatFrom = usdOf("v1-chat-nano"), embedAt = usdOf("v1-embeddings");
   const gatewayPrices = [chatFrom ? `flat-priced chat from ${chatFrom}/call` : "", embedAt ? `embeddings ${embedAt}` : ""].filter(Boolean).join(", ");
-  return {
+  const manifest = {
     spec: "agent402-service-manifest/1",
     // x402scan compatibility (Merit-Systems/x402scan docs/DISCOVERY.md): its
     // /.well-known/x402 fan-out wants `version: 1` + a `resources` URL array.
@@ -148,8 +171,13 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
     // here in fields, so a reader that compares the counts finds why.
     resourceCount: resourceUrls(catalog, baseUrl).size,
     resourcesSharedByRoutes: [...resourceUrls(catalog, baseUrl)].filter(([, methods]) => methods.length > 1).map(([url, methods]) => ({ url, methods })),
+    // The other part of the difference: a route sold from a prepaid credits
+    // key only takes no x402 payment, so it is counted in `capabilities.tools`
+    // and /api/pricing (marked `paymentMethods: ["credits"]` there) and is not
+    // a resource here. Present only when there is one.
+    ...(Number(toolCount) > Object.keys(catalog).length ? { routesPaidFromCreditsOnly: { count: Number(toolCount) - Object.keys(catalog).length, note: "Counted in capabilities.tools and listed on /api/pricing with paymentMethods [\"credits\"]; not an x402 resource, so not in resources." } } : {}),
     about: `${REPO}#agent402-in-the-x402-ecosystem`,
-    name: "Agent402.Tools",
+    name: serviceName(),
     // The owner's lead (src/positioning.js via src/front-door-copy.js), word
     // for word, and the agent guidance the x402 discovery readers show; the
     // ownership proofs, when configured and verified, are added where the
@@ -166,10 +194,12 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
     openSource: true,
     selfHostable: true,
     license: "AGPL-3.0-or-later",
-    maintainer: MAINTAINER,
+    maintainer: maintainerOf(baseUrl),
     // The official packages and endpoints (src/official-surfaces.js): the same
-    // list /company shows, whatever host serves this manifest.
-    official: officialSurfacesDocument(),
+    // list /company shows. Only the hosted service carries it: on a server
+    // run by someone else it would read as that server being the official
+    // one, so such a server names the software it runs instead.
+    ...(isHostedService(baseUrl) ? { official: officialSurfacesDocument() } : { software: softwareNotice() }),
     // Programmatic buyers get their terms notice here, in llms.txt, and on
     // /v1/models - use of the service constitutes acceptance (see /terms).
     termsOfService: `${baseUrl}/terms`,
@@ -178,7 +208,8 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
     // this app in the Base builder program; the app ID is our registered Base
     // MCP plugin identifier. Both are optional (env-gated / static).
     ...(process.env.BASE_BUILDER_CODE ? { builderCode: process.env.BASE_BUILDER_CODE } : {}),
-    baseApp: "6a3dd86ca341d86b910769fb",
+    // The registered app id is the hosted service's; no other server carries it.
+    ...(isHostedService(baseUrl) ? { baseApp: "6a3dd86ca341d86b910769fb" } : {}),
     ecosystem: {
       chains: rails.map((r) => r.name),
       primaryChain: "Base",
@@ -392,7 +423,7 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
       onchainRevenueProof: wallet
         ? `${network === "base-sepolia" ? "https://sepolia.basescan.org" : "https://basescan.org"}/address/${wallet}#tokentxns`
         : null,
-      namedMaintainer: MAINTAINER.url,
+      namedMaintainer: isHostedService(baseUrl) ? MAINTAINER.url : null,
       // Both of these were unqualified booleans that were not true of the whole
       // catalog, which is the worst shape for a machine-readable trust claim:
       // a consumer reads `true` and cannot see the exception.
@@ -426,6 +457,15 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
       details: `${baseUrl}/api/reliability`,
     },
   };
+  // The pre-deploy test run and the outside heartbeat are facts about the
+  // hosted service's own pipeline and observers. A server run by someone else
+  // has neither unless its operator builds them, so it does not claim them.
+  if (!isHostedService(baseUrl)) {
+    delete manifest.trust.testedBeforeEveryDeploy;
+    delete manifest.trust.productionHeartbeatMinutes;
+    delete manifest.trust.productionHeartbeat;
+  }
+  return manifest;
 }
 
 /**
@@ -460,8 +500,9 @@ export function reliabilityReport({ baseUrl, network, wallet, stats, observedSta
     ? `${meteredSkip.metered} of this server's ${meteredSkip.total} priced routes`
     : null;
   const explorer = network === "base-sepolia" ? "https://sepolia.basescan.org" : "https://basescan.org";
-  return {
-    service: "Agent402.Tools",
+  const hosted = isHostedService(baseUrl);
+  const report = {
+    service: serviceName(),
     // Serving BY the app only proves this node answered. The honest word is
     // what the OUTSIDE observers measured, so this mirrors /api/status's
     // `overall` rather than asserting a second opinion: the two surfaces
@@ -489,6 +530,7 @@ export function reliabilityReport({ baseUrl, network, wallet, stats, observedSta
         claim: `Every tool CI can run without a third-party key is called with its own documented example, and an error from our own code blocks the release. The metered tools (search, the model gateway, the reports and other keyed or upstream-billed tools${skipped ? `: ${skipped}` : ""}) are skipped so a CI run never spends upstream; the daily paid canary buys a sample of them and an offline probe checks the report inputs.`,
         verify: `${baseUrl}/openapi.json`,
         evidence: `${REPO}/actions/workflows/deploy.yml`,
+        [HOSTED_ONLY]: true,
       },
       {
         // Sharpened rather than corrected: the substance held but the
@@ -507,11 +549,13 @@ export function reliabilityReport({ baseUrl, network, wallet, stats, observedSta
         claim: "Two independent observers outside production (a scheduled CI job and an outside cron, on separate infrastructure) probe the live instance - health, catalog, MCP, the 402 paywall, rails and the proof-of-work paid path - and file a public issue on failure. The outside cron runs every 5 minutes and the scheduled CI job adds its own runs; the paid path is walked end to end by both observers, the CI job on the challenge a buyer is issued and the outside cron on a low-difficulty probe challenge every 5 minutes, and a failure either records stands until that same observer sees the path work again. Per-component uptime and observation counts are published at /api/status.",
         verify: `${baseUrl}/health`,
         evidence: `${REPO}/issues?q=label%3Aheartbeat`,
+        [HOSTED_ONLY]: true,
       },
       {
         claim: "A daily paid canary buys real calls through every on-chain payment rail against production to prove each paid path settles end to end.",
         verify: `${baseUrl}/status`,
         evidence: wallet ? `${explorer}/address/${wallet}#tokentxns` : null,
+        [HOSTED_ONLY]: true,
       },
       {
         claim: "No language model writes the answer of a utility tool: a pure-computation tool returns the same output for the same input, and a live-data tool returns its source's current reading. The /v1 gateway, the report products and the media tools are model-backed and priced as such, and a judgment model can choose among candidates on the router.",
@@ -544,4 +588,13 @@ export function reliabilityReport({ baseUrl, network, wallet, stats, observedSta
     },
     incidents: `${REPO}/issues?q=label%3Aheartbeat`,
   };
+  // The pre-deploy run, the outside observers and the daily paid canary watch
+  // the hosted service. A server run by someone else does not claim them, and
+  // its incidents are not the hosted repository's issues.
+  if (!hosted) {
+    report.guarantees = report.guarantees.filter((g) => !g[HOSTED_ONLY]);
+    delete report.incidents;
+    report.operator = operatorIdentity(baseUrl).sentence;
+  }
+  return report;
 }

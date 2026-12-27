@@ -55,9 +55,11 @@ export const sellerAdsReadFirst = (env = process.env) => String(env?.SELLER_ADS_
 export const sellerAdsShown = (env = process.env) => sellerAdsMode(env) !== "off";
 /** USDC beside the card on a seller ad's checkout: SELLER_ADS_USDC is exactly "on", ads are sold, and each is read before it starts (an ad paid in USDC never starts by itself). */
 export const sellerAdsUsdc = (env = process.env) => sellerAdsMode(env) === "on" && String(env?.SELLER_ADS_USDC ?? "").trim() === "on" && sellerAdsReadFirst(env);
-let recordsHeld = false, usdcRecordsHeld = false;
-/** The store (src/seller-ads.js) says whether it holds any order or ad, and any whose checkout offered USDC, each time it is read or written. */
-export const noteSellerAdRecords = (held, usdc = false) => { recordsHeld = held === true; usdcRecordsHeld = usdc === true; };
+/** Free weeks given by invitation, at most this many in all (src/seller-ad-free.js). */
+export const SELLER_AD_FREE_MAX = 5;
+let recordsHeld = false, usdcRecordsHeld = false, freeRecordsHeld = false;
+/** The store (src/seller-ads.js) says whether it holds any order or ad, any whose checkout offered USDC, and any placed with an invitation, each time it is read or written. */
+export const noteSellerAdRecords = (held, usdc = false, free = false) => { recordsHeld = held === true; usdcRecordsHeld = usdc === true; freeRecordsHeld = free === true; };
 /** What the terms and /privacy say of USDC is served while it is offered, and after that while a record of one is held. */
 export const sellerAdUsdcTextsServed = (env = process.env) => sellerAdsUsdc(env) || usdcRecordsHeld;
 /** The /privacy item, the advertising terms and the private page are served: while ads may run, and after that while any record is held. */
@@ -69,6 +71,15 @@ export function sellerAdsForSale(env = process.env) {
   return sellerAdsMode(env) === "on" && set("STRIPE_SECRET_KEY") && (set("STRIPE_WEBHOOK_SECRET") || set("STRIPE_WEBHOOK_SECRET_NEXT"))
     && set("EMAIL_FROM") && (set("ZEPTOMAIL_TOKEN") || set("RESEND_API_KEY"));
 }
+/** Invitations to a free week are made and taken: SELLER_ADS_FREE_WEEKS is exactly "on", ads are sold, and each is read before it starts. */
+export const sellerAdsFreeWeeks = (env = process.env) => String(env?.SELLER_ADS_FREE_WEEKS ?? "").trim() === "on" && sellerAdsReadFirst(env) && sellerAdsForSale(env);
+/** What the pages say of a free week is served while one can be had, and after that while a record of one is held. */
+export const sellerAdFreeTextsServed = (env = process.env) => sellerAdsFreeWeeks(env) || freeRecordsHeld;
+let placesFull = () => false;
+/** The server hands in its store's reading of the board (src/seller-ads.js board): is every ad place taken now? */
+export const setSellerAdPlacesFull = (fn) => { placesFull = typeof fn === "function" ? fn : () => false; };
+/** A seller ad can be bought and a place for it is free now. A page that points a seller at the ad reads this. */
+export const sellerAdPlaceForSale = (env = process.env) => sellerAdsForSale(env) && placesFull() !== true;
 /** Any ad (a sponsored tool or a seller ad) may be shown. */
 export const anyAdsShown = (env = process.env) => sponsoredListingsEnabled(env) || sellerAdsShown(env);
 /** Seller ads that may run at once: SELLER_ADS_MAX (a whole number of at least 1), default 5. */

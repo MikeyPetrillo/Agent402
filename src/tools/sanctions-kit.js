@@ -249,7 +249,7 @@ export const sanctionsStatus = () => ({
 const HANDLER_WAIT_MS = 25_000;
 // A request starts a load only when none ran inside RETRY_MS, so callers
 // retrying against a source that is down never queue download after download.
-async function awaitList() {
+export async function awaitList() {
   if (state.fetchedAt) return;
   if (!state.loading && Date.now() - lastAttemptAt < RETRY_MS) return;
   let t;

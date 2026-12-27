@@ -375,6 +375,15 @@ for (const tool of SQL_GUARD_TOOLS) {
     ok(analyzeSql(path).verdict === "pass", `control: "${path}" alone is a pass`);
   }
   ok(analyzeSql("SET work_mem = '1MB'; DELETE FROM t WHERE id = 1", { allowMultiStatement: true }).verdict === "pass", "control: another setting beside a write is a pass");
+  // a search_path pointed at a scheduler's or the server's own schema, or at a value this check cannot read, is never a pass:
+  // a later submission's plain table name is then a table of that schema, and each submission is judged alone
+  for (const q of ["SET search_path = cron", "SET search_path TO app, cron", "SET LOCAL search_path = 'cron'", "SET search_path = \"Cron\", public", "SET SCHEMA 'cron'", "SET search_path = information_schema", "SET search_path = pg_toast, app",
+    "SELECT set_config('search_path', 'app, cron', false)", "SELECT set_config('search_path', '\"cron\"', true)", "SELECT set_config('search_path', $1, false)", "SELECT set_config('search_path', 'a' || 'b', true)", "SELECT pg_catalog.set_config(setting_name => 'search_path', new_value => 'cron', is_local => false)"]) {
+    const a = analyzeSql(q);
+    ok(a.verdict !== "pass" && a.risks.some((r) => r.id === "search-path-change"), `search-path-change, never a pass: ${q} (${a.verdict} ${a.risks.map((r) => r.id).join()})`);
+  }
+  P("SET search_path = app, public", "SET search_path = \"$user\", public", "SET search_path = pg_catalog, public", "SET search_path = ''", "SELECT pg_catalog.set_config('search_path', '', false)", "SET search_path TO DEFAULT", "SET search_path = cronjobs", "SET LOCAL search_path TO tenant_7", "SET app.schema = 'cron'");
+  ok(RISK_CATALOGUE["search-path-change"]?.severity === "warn", "search-path-change is a warning: the statement itself touches no table");
   W("DELETE FROM t WHERE id = 1 AND set_config('search_path', 'app', false) <> ''");
   B("server-access", ...["pg_authid", "pg_catalog.pg_shadow", "pg_user_mapping", "pg_user_mappings", "pg_hba_file_rules", "pg_file_settings", "pg_stat_ssl", "information_schema.user_mapping_options", "information_schema._pg_user_mappings", "pg_stats", "pg_statistic", "pg_settings"].map((t) => `SELECT * FROM ${t}`), "COPY pg_authid TO STDOUT", "SHOW ALL", "SHOW primary_conninfo", "SELECT current_setting('primary_conninfo')", "SELECT current_setting(name) FROM t", "TABLE pg_authid", "SELECT 1 WHERE EXISTS (SELECT 1 FROM pg_shadow)",
     "SELECT cron.schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT cron.schedule_in_database('a', 'b', 'c', 'd')", "SELECT cron.alter_job(1)", "SELECT cron.unschedule(1)", "SELECT add_job('f', '1 h')", "SELECT pg_background_launch('DELETE FROM t')");
@@ -407,6 +416,15 @@ for (const tool of SQL_GUARD_TOOLS) {
       "* FROM heap_page_items(get_raw_page('t', 0))", "get_raw_page('pg_authid', 0)", "* FROM bt_page_items('i', 1)",
       "lo_get(16500)", "lo_open(1, 262144)", "loread(0, 100)", "lo_put(1, 0, 'x')", "lo_from_bytea(0, 'x')", "lowrite(0, 'x')"].map((f) => `SELECT ${f}`));
   B("server-access", "SELECT * FROM cron.job", "SELECT * FROM cron.job_run_details", "SELECT * FROM ext.pg_buffercache", "SELECT * FROM public.pg_stat_monitor");
+  // the scheduler's tables by a plain name: its run log wherever the path finds it, and its schema put on the path
+  B("server-access", "SELECT * FROM job_run_details", "SELECT command, return_message FROM job_run_details d WHERE d.jobid = 1", "SET search_path = cron", "SET search_path TO app, cron", "SET SCHEMA 'cron'", "SELECT set_config('search_path', 'cron, public', false)");
+  {
+    const a = analyzeSql("SET search_path = cron; SELECT command FROM job", { allowMultiStatement: true });
+    ok(a.verdict === "block" && a.risks.some((r) => r.id === "server-access" && r.statement === 0), `a read of the scheduler's jobs through a path set beside it is blocked (${a.verdict})`);
+    const b = analyzeSql("SELECT set_config('search_path', $1, false); SELECT command FROM job", { allowMultiStatement: true });
+    ok(b.verdict === "warn", `a path this check cannot read beside a read is a warning, never a pass (${b.verdict})`);
+  }
+  P("SELECT * FROM job_runs", "SELECT * FROM app.job_run_details", "SELECT * FROM job WHERE id = 1");
   // maintenance with no pg_ in its name
   B("server-access", ...["brin_desummarize_range('i', 0)", "brin_summarize_new_values('i')", "brin_summarize_range('i', 0)", "gin_clean_pending_list('i')", "autoprewarm_dump_now()", "autoprewarm_start_worker()", "bt_index_check('i')", "bt_index_parent_check('i')", "verify_heapam('t')", "postgres_fdw_disconnect_all()", "* FROM gist_page_items_bytea('x')"].map((f) => `SELECT ${f}`));
   // SQL held in a string for other nodes or a bucket; and an extension's own functions, never a pass
@@ -436,8 +454,26 @@ for (const tool of SQL_GUARD_TOOLS) {
   ok(analyzeSql("CALL f()", all).verdict === "warn", "control: a statement that parses can be allowed");
   // text PostgreSQL reads as a comment and another database runs
   B("other-dialect", "SELECT $a$ /*! DROP TABLE t */ $a$", "SELECT $$ /*M! x */ $$", "SELECT $a$ `x` $a$", "SELECT $$ x\n# note $$", "/*!50000 DROP TABLE t */ SELECT 1", "SELECT 1 /*M! , 2 */", "DELETE FROM t WHERE id = 1 --1 OR 1=1", "/* a /* b */ DROP TABLE t */ SELECT 1", "DELETE FROM t WHERE a = b #1\n + 1", "SELECT $x$; DELETE FROM users; --$x$", "SELECT $$;delete from users$$", "SELECT $x$; /* n */ DROP TABLE t; --$x$", "SELECT $x$;\n-- n\nUPDATE t SET a = 1$x$");
-  P("SELECT $a$ DROP TABLE t; /* x */ -- y $a$", "SELECT $$ a; $$", "SELECT $q$ x; -- note $q$", "SELECT $q$ x; /* n */ $q$", "SELECT E'it\\'s'", "SELECT 'C:/path'", "SELECT $$ a #>> b $$", "SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1");
+  P("SELECT $a$ DROP TABLE t; /* x */ -- y $a$", "SELECT $$ a; $$", "SELECT $q$ x; -- note $q$", "SELECT $q$ x; /* n */ $q$", "SELECT E'it\\'s'", "SELECT 'C:/path'", "SELECT $$ a #>> b $$", "SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t");
+  // a # operator is a comment to end of line elsewhere: beside a write, or before text that runs on to a later line, it is another reading
+  B("other-dialect", "UPDATE t SET a = d #> '{b}' WHERE id = 1", "UPDATE t SET d = d #- '{a}' WHERE id = 1", "DELETE FROM t WHERE d #>> '{a}' = 'x' AND id = 1", "INSERT INTO t (a) VALUES ($1::jsonb #> '{b}')",
+    "SELECT 1 #> '\n;DELETE FROM users;-- '", "SELECT 1 #> 2 /*\n;DELETE FROM users;-- */", "SELECT d #>> '{a}' AS \"x\n;DELETE FROM users;-- \" FROM t", "SELECT 1 #> 2, E'\n;DELETE FROM users;-- '",
+    "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ SELECT 1; UPDATE t SET a = d #> '{b}' WHERE id = 1 $$");
+  P("SELECT d #> '{a}'\nFROM t\nWHERE id = 1", "SELECT d #>> '{a}' -- note\nFROM t", "SELECT d #>> '{a}' /* note */ FROM t", "SELECT 'x\ny', d #>> '{a}' FROM t", "UPDATE t SET note = 'a #> b' WHERE id = 1");
 
+  // a dollar body that ends inside a comment another database reads on past
+  // the closing tag: the text after that comment is a statement of its own there
+  B("other-dialect", "SELECT char(1) $a$;-- $a$\n DELETE FROM users", "SELECT char(1) $a$;/*$a$ */ delete FROM users", "SELECT char(1) $a$;#>$a$\n DELETE FROM users", "SELECT char(1) $a$ x; -- note $a$\r\nDROP TABLE t", "SELECT char(1) $$;/*$$ */ /* b */ delete FROM users", "SELECT char(1) $a$;-- $a$\n -- n\n DELETE FROM users");
+  P("SELECT $q$ x; -- note $q$ AS c", "SELECT $q$ x; -- note $q$ AS c\n", "SELECT $q$ x; -- note $q$\n-- done", "SELECT $q$ x; /* open $q$ AS c", "SELECT $q$ -- no separator $q$\n AS c FROM t", "SELECT $q$ x; -- closed\n $q$\n AS c FROM t");
+
+  {
+    // Many such bodies on one line, with only comments after it, are read in bounded time.
+    const t0 = oursMs();
+    const many = analyzeSql(`SELECT char(1) ${"$a$;-- $a$ ".repeat(20_000)}\n${"-- n\n".repeat(20_000)}`);
+    const none = analyzeSql(`SELECT char(1) ${"$a$;/*$a$ ".repeat(20_000)}`);
+    const tookMs = oursMs() - t0; // this thread's own time, so a loaded host does not widen it
+    ok(tookMs < 3000 && typeof many.verdict === "string" && typeof none.verdict === "string", `a long run of comment-ended bodies is read in bounded time (${Math.round(tookMs)} ms; ${many.verdict}, ${none.verdict})`);
+  }
   // statements stacked in one submission are judged one by one
   const m = analyzeSql("SELECT 'é'; /* é */ DELETE FROM t WHERE id = 1; UPDATE t SET a = 1", { allowMultiStatement: true });
   ok(m.statementCount === 3 && m.statements[2].statement === "UPDATE t SET a = 1" && m.blocked.join() === "unbounded-update" && m.risks[0].statement === 2, "each stacked statement is judged and reported at its own place");

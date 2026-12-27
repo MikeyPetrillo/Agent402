@@ -1,5 +1,7 @@
 // Server-rendered catalogue pages and the OpenAPI spec — all generated from
 // the tool catalog so they never drift from what the API actually serves.
+import { isHostedService, operatorIdentity } from "./operator-identity.js";
+import { FREE_TIER_LIMITS_WORDS } from "./rate-limit.js";
 import { awsPresence, awsBillSentence } from "./aws-presence.js";
 import { frontDoorLead, cardPaySentence } from "./front-door-copy.js";
 import { EDGAR_MARK_NOTICE, namesEdgar } from "./mark-notices.js";
@@ -27,6 +29,8 @@ import { isComputePayable } from "./pow.js";
 import { responseSchemaFor } from "./openapi-schema.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { captureNote } from "./tool-output-examples.js";
+import { withoutUnreferencedComponents } from "./openapi-components.js";
+import { BUYING_AT_VOLUME_PATH } from "./volume-guide-path.js";
 import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, jsSrc, HOME_CRUMB, NAV_PRIMARY_ACTION } from "./ledger-chrome.js";
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { firstFit } from "./seo-meta.js";
@@ -34,7 +38,7 @@ import { SKILL_PACKS, PACK_PRICE_RANGE } from "./skills.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { agentReportPriceRange, cardReportPriceRange, reportLadderProse } from "./report-tiers.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
-import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
+import { HUMAN_PRODUCTS, cardCheckoutOffered } from "./human-checkout.js";
 import { RAILS_OR, RAILS_PAREN, RAILS_SHORT, railsOrFor, x402EvmOnly, x402RailsFor } from "./rails.js";
 import { paidCallFigure, paidCallScript, PAID_CALL_CSS } from "./paid-call-figure.js";
 import { routeFailedCallLine, TEMPO_PUSH_SHORT } from "./settlement-footnote.js";
@@ -49,10 +53,11 @@ import { onrampOffered, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS, BUY_USDC_GUIDE_
 import { ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH, creditsApiPurchaseOn, CREDITS_PURCHASE_PATH, creditsTermsVersion } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPayPhrase, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH, creditsApiPurchaseOn, CREDITS_PURCHASE_PATH, creditsTermsVersion } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
-import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
+import { crawlIntervalLabel, discoveryIntervalLabel, LISTING_STALE_AFTER_MS } from "./crawl-cadence.js";
+import { CRAWL_ERROR_CAUSES } from "./crawl-error-cause.js";
 import { routerChoiceSentence, routingProofSentence } from "./routing-proof.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { mppFlagshipRows } from "./mpp-flagship.js";
@@ -251,13 +256,30 @@ export function toolLine(tool) {
   return TOOL_LINES[tool?.slug] || first;
 }
 
+// The end of the last whole sentence inside `head`: the index just past its
+// closing mark, or -1. firstSentence's rule for what ends a sentence (a mark
+// before a space and a capital, a digit, a bracket or a quote; never "e.g.",
+// "i.e." or "vs.", never inside an open parenthesis), and a sentence of under
+// three words is not kept alone.
+function lastSentenceEnd(head) {
+  let cut = -1;
+  for (const m of head.matchAll(/[.!?](?=\s+[A-Z0-9(`"])/g)) {
+    const upTo = head.slice(0, m.index + 1);
+    if (/(?:^|[^a-z])(?:e\.g|i\.e|vs)\.$/i.test(upTo) || upTo.split("(").length > upTo.split(")").length) continue;
+    if (upTo.trim().split(/\s+/).length >= 3) cut = m.index + 1;
+  }
+  return cut;
+}
+
+/** `text` held to `max` characters. Whole sentences where at least one fits
+ *  (a description cut inside a sentence reads as broken in a search result);
+ *  only a first sentence longer than `max` is cut at a word. */
 function cutAtWord(text, max) {
   const s = String(text).trim();
   if (s.length <= max) return s;
   const head = s.slice(0, max + 1);
-  let cut = -1;
-  for (const m of head.matchAll(/[.!?](?=\s)/g)) cut = m.index + 1;
-  if (cut >= max * 0.5) return head.slice(0, cut).trim();
+  const cut = lastSentenceEnd(head);
+  if (cut > 0) return head.slice(0, cut).trim();
   const ws = head.lastIndexOf(" ");
   let words = (ws > 0 ? head.slice(0, ws) : head.slice(0, max)).replace(/[\s,;:\-(]+$/g, "").trim().split(" ");
   // A cut that ends on a connecting word ("... by hash on") reads as broken.
@@ -268,14 +290,19 @@ function cutAtWord(text, max) {
 /** Meta description, 120-155 characters, built from the tool's own sentence
  *  plus the price and how it is paid - different on every page because the
  *  description, price and route are. */
-export function toolMetaDescription(tool, { computePayable = false, mpp = true } = {}) {
+export function toolMetaDescription(tool, { computePayable = false, mpp = true, byCard = false } = {}) {
   const MAX = 155, MIN = 120;
   const p = priceWords(tool).long;
-  const payText = computePayable ? `${p} over x402, or free with proof-of-work.` : `${p} over x402${mpp ? " or MPP" : ""}.`;
+  const how = byCard ? `${p} by card or over x402` : `${p} over x402`;
+  const payText = computePayable ? `${how}, or free with proof-of-work.` : `${how}${mpp ? " or MPP" : ""}.`;
   // The price words open their own sentence ("Quoted per request from ...").
   const pay = payText.charAt(0).toUpperCase() + payText.slice(1);
   const room = MAX - pay.length - 2;
   let lead = String(tool.description || tool.name).replace(/\s+/g, " ").trim();
+  // A first sentence too long for the room gives way to the tool's written
+  // line (toolLine) when that fits whole; only then is a sentence cut.
+  const line = String(toolLine(tool) || "").replace(/\s+/g, " ").trim();
+  if (lead.length > room && lastSentenceEnd(lead.slice(0, room + 1)) < 0 && line && line.length <= room) lead = line;
   lead = cutAtWord(lead, room);
   if (!/[.!?]$/.test(lead)) lead += ".";
   let out = `${lead} ${pay}`;
@@ -420,6 +447,14 @@ const TOOL_RUN_CSS = `
   .tp-run .ml-code pre { max-height:28em; overflow:auto; }
   .tp-run .ml-code pre.err { color:var(--on-panel-bad); }
   `;
+
+/** The curl example with a credits key in its one header: the call a card buyer makes. */
+export function cardCurlExample(baseUrl, tool) {
+  const lines = curlExample(baseUrl, tool).split("\n");
+  const header = '  -H "Authorization: Bearer a402_YOUR_KEY"';
+  if (lines.length === 1) return `${lines[0]} \\\n${header}`;
+  return [lines[0], `${header} \\`, ...lines.slice(1)].join("\n");
+}
 
 /** The page's curl example (the markdown copy prints the same request: src/tool-markdown.js). */
 export function curlExample(baseUrl, tool) {
@@ -573,6 +608,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // outside seller or is bound to a wallet's identity. The site's credits
   // links follow it, so such a page offers credits nowhere.
   const creditsPay = !(tool.identityBound || paysThirdParty(tool));
+  // Named first wherever the page says how to pay, while credits are on sale.
+  const byCard = creditsPay && creditsSalesEnabled();
   const e = ledgerEsc;
   const title = toolTitle(tool);
   const canonical = `${baseUrl}/tools/${tool.slug}`;
@@ -611,7 +648,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
         "@type": "Offer",
         price: tool.price.replace("$", ""),
         priceCurrency: "USD",
-        description: `${pw.long}, paid over x402 in ${railsOrFor(tool)}${orMpp}. ${noSignupSentence("No signup, no API key.")}${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
+        description: `${pw.long}, paid ${byCard ? "by card with a prepaid credits key, or " : ""}over x402 in ${railsOrFor(tool)}${orMpp}. ${noSignupSentence("No signup, no API key.")}${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
       },
     },
     crumbs.ld,
@@ -655,7 +692,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     const altNote = alts.length ? ` <span style="color:var(--faint);">Also accepted as ${alts.map((a) => `<code>${e(a)}</code>`).join(", ")}.</span>` : "";
     const limits = paramLimits(v, input[k]);
     const limitNote = limits ? ` <span style="color:var(--faint);">${limits}</span>` : "";
-    return `<tr><td><code>${e(k)}</code></td><td>${e(schemaType(v))}</td><td>${req ? "yes" : "no"}</td><td>${hashSpans(e(v.description ?? ""))}${altNote}${limitNote}</td></tr>`;
+    // A description with no closing mark gets its period where a note follows it ("...URL to render. Also accepted as ...").
+    const descText = String(v.description ?? "").trim();
+    const desc = descText && (altNote || limitNote) && !/[.!?:;]$/.test(descText) ? `${descText}.` : descText;
+    return `<tr><td><code>${e(k)}</code></td><td>${e(schemaType(v))}</td><td>${req ? "yes" : "no"}</td><td>${hashSpans(e(desc))}${altNote}${limitNote}</td></tr>`;
   }).join("\n");
 
   // --- Response fields from the documented example (same derivation as /openapi.json).
@@ -707,13 +747,20 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     : "";
   facts.push(`${e(routeFailedCallLine({ rails: notCharged }))}${jobPart}${e(settleFirstClause(tool))}${tempoHere ? ` ${e(TEMPO_PUSH_SHORT)}` : ""}`);
   const creditsLine = tool.identityBound ? "" : paysThirdParty(tool) ? " It buys from an outside seller with our wallet, so prepaid credits and cards do not pay it." : (creditsSalesEnabled() ? " A prepaid card-credits key (<code>Authorization: Bearer a402_...</code>) also pays it." : " A card-credits key issued earlier (<code>Authorization: Bearer a402_...</code>) also pays it.");
-  if (computePayable) facts.unshift(`${e(payHow)}, or free with proof-of-work (${e(String(powDifficulty))} leading zero bits of sha256): this tool makes no outbound network call.`);
-  else if (tool.modelBacked) facts.unshift(`${e(payHow)}. Wallet-only, model-backed: no proof-of-work tier; the same input can give a different result.${creditsLine}`);
-  else facts.unshift(`${e(payHow)}. Wallet-only: this tool ${WALLET_ONLY_POLICY_REASON.has(tool.slug) ? e(WALLET_ONLY_POLICY_REASON.get(tool.slug)) : "reaches the network or stored state"}, so it has no proof-of-work tier.${creditsLine}`);
+  // While credits are on sale and pay this tool, the card route is named first
+  // and the wallet wires after it; otherwise the line reads as it did.
+  const cardPays = !computePayable && byCard;
+  const payHead = `Pay ${payWhat}`;
+  const cardFirst = `${e(payHead)} by card with a prepaid credits key (<code>Authorization: Bearer a402_...</code>), or from a wallet${e(payHow.slice(payHead.length))}`;
+  if (computePayable) facts.unshift(`${byCard ? cardFirst : e(payHow)}, or free with proof-of-work (${e(String(powDifficulty))} leading zero bits of sha256): this tool makes no outbound network call.`);
+  else if (cardPays && tool.modelBacked) facts.unshift(`${cardFirst}. Model-backed, with no free proof-of-work tier; the same input can give a different result.`);
+  else if (cardPays) facts.unshift(`${cardFirst}. This tool ${WALLET_ONLY_POLICY_REASON.has(tool.slug) ? e(WALLET_ONLY_POLICY_REASON.get(tool.slug)) : "reaches the network or stored state"}, so it has no free proof-of-work tier.`);
+  else if (tool.modelBacked) facts.unshift(`${e(payHow)}. Paid, model-backed: no proof-of-work tier; the same input can give a different result.${creditsLine}`);
+  else facts.unshift(`${e(payHow)}. Paid: this tool ${WALLET_ONLY_POLICY_REASON.has(tool.slug) ? e(WALLET_ONLY_POLICY_REASON.get(tool.slug)) : "reaches the network or stored state"}, so it has no proof-of-work tier.${creditsLine}`);
   // A free-tier tool is never model-backed today; if one were, it still says so.
   if (tool.modelBacked && computePayable) facts.push(`Model-backed: the answer is generated by a model, so the same input can produce a different result.`);
   // G.S. 105-164.7(2): a tax-included price is shown with a statement saying so.
-  if (ncTaxableKind(tool.slug)) facts.push(`Sales tax: the price includes North Carolina sales tax for a card buyer billed to a North Carolina address.`);
+  if (ncTaxableKind(tool.slug) && isHostedService(baseUrl)) facts.push(`Sales tax: the price includes North Carolina sales tax for a card buyer billed to a North Carolina address.`);
   if (tool.identityBound) facts.push(`Identity-bound: results are keyed to the paying wallet, so only EVM x402 payments are accepted; credits keys and Tempo are refused.`);
   else if (tool.longRunning) {
     // Read from the offers this route's 402 carries (mppOffersFor), so the
@@ -745,8 +792,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, limited to ${FREE_TIER_LIMITS_WORDS}. Stdio package: <code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>): pays from ${tool.identityBound || paysThirdParty(tool) ? "a wallet" : creditsSalesEnabled() ? "<code>AGENT402_CREDITS_KEY</code> (prepaid credits) or a wallet" : "a wallet or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -812,10 +859,14 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
      of the screen. */
   @media (max-width:600px){
     .tp-table, .tp-table > tbody { display:block; }
-    .tp-table tr { display:grid; grid-template-columns:minmax(0,max-content) max-content minmax(max-content,1fr); border:1px solid var(--hairline); border-top:0; }
+    /* A wrapping row, not a grid: a grid track sized by max-content took the unwrapped width of the long cell that
+       spanned it (a table thousands of px wide in its scroller) and left the name's track so narrow that the name was
+       drawn over the type. Here each short cell keeps its own width, a name too long for the line takes the next one,
+       and the long cell is a full line that wraps (its reading-width floor is for a table that scrolls, not a card). */
+    .tp-table tr { display:flex; flex-wrap:wrap; border:1px solid var(--hairline); border-top:0; }
     .tp-table tr:first-child { border-top:1px solid var(--hairline); }
-    .tp-table td, .tp-table th { border:0; }
-    .tp-table tr > :last-child { grid-column:1 / -1; border-top:1px solid var(--hairline); }
+    .tp-table td, .tp-table th { border:0; min-width:0; max-width:100%; overflow-wrap:break-word; }
+    .tp-table tr > :last-child { flex:0 0 100%; min-width:0 !important; border-top:1px solid var(--hairline); }
     .tp-table th { background:none; }
     .tp-table tr:first-child { background:var(--card); }
   }
@@ -842,7 +893,6 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
 
   // The price line names card credits only while they are on sale and pay
   // this route (creditsPay); a wallet pays every route.
-  const byCard = creditsPay && creditsSalesEnabled();
   const cardLink = `<a class="tp-card-path" href="/credits" style="color:var(--on-panel);">card</a>`;
   const badgeHtml = `<div class="tp-badge ml-ph-meta"><div class="tp-badge-row">${
     computePayable
@@ -853,8 +903,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   }</div></div>`;
   const metaHtml = `<div class="tp-meta"><span>Category: <a href="${e(catHref)}" style="color:var(--accent);">${e(catLabel)}</a></span>${tagsLine ? `<span class="tp-tags"><span>Tags:</span> ${tagsLine}</span>` : ""}${aliases.length ? `<span class="tp-tags"><span>Also found as:</span> ${aliases.slice(0, 6).map((a) => `<code>${e(a)}</code>`).join(" ")}</span>` : ""}${isPack ? `<span><a href="/skills/${e(packSlug)}" style="color:var(--accent);">Pack overview</a></span>` : ""}</div>
   <p style="margin:var(--sp-4) 0 0;">${computePayable
-    ? `<a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a>`
-    : `<a class="btn btn-secondary btn-sm ml-cta" href="${e(NAV_PRIMARY_ACTION.href)}" style="display:inline-block;">${e(NAV_PRIMARY_ACTION.label)} →</a>`}</p>`;
+    ? `<a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow">Try in playground →</a>`
+    : `<a class="btn btn-secondary btn-sm ml-cta" href="${e(NAV_PRIMARY_ACTION.href)}">${e(NAV_PRIMARY_ACTION.label)} →</a>`}</p>`;
   // The address to paste into an AI app: the credits connector while the
   // connector sign-in is on and credits pay this route (it signs in by email
   // and pays from card credits), else the hosted connector. A proof-of-work
@@ -913,7 +963,8 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
   ${toolRunHtml(tool, { computePayable })}
 
   <h2 class="tp-h2">Watch a call get paid</h2>
-  ${paidCallFigure({ method: tool.method, path: tool.path, price: pw.short, chains: x402RailsFor(tool).length === 1 ? railsOrFor(tool) : x402RailsFor(tool).length })}
+  ${paidCallFigure({ method: tool.method, path: tool.path, price: pw.short, chains: x402RailsFor(tool).length === 1 ? railsOrFor(tool) : x402RailsFor(tool).length })}${cardPays ? `
+  <p class="tp-sub">These steps are for a wallet. By card there is nothing to sign: send your credits key, and a call that succeeds is debited from your balance.</p>` : ""}
 
   <h2 class="tp-h2">Example response</h2>
   ${binaryTypes
@@ -924,7 +975,11 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
   <h2 class="tp-h2">Errors and behavior</h2>
   <ul class="tp-facts">${facts.map((f) => `<li>${f}</li>`).join("\n")}</ul>
 
-  <h2 class="tp-h2">Paid call (JavaScript agent)</h2>
+${cardPays ? `<h2 class="tp-h2">Paid call by card (curl)</h2>
+  ${codeBlock(cardCurlExample(baseUrl, tool), { name: "the call paid by card" })}
+  <p class="tp-sub">No wallet: <a href="/credits">buy prepaid credits by ${e(creditsPayPhrase())}</a> and send the key in this one header. The price comes off the balance only when the call succeeds.</p>
+
+  ` : ""}<h2 class="tp-h2">Paid call ${cardPays ? "from a wallet " : ""}(JavaScript agent)</h2>
   ${codeBlock(`import { wrapFetchWithPayment } from "@x402/fetch";
 import { x402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
@@ -974,7 +1029,7 @@ ${TOOL_RUN_SCRIPT()}`;
   return ledgerShell({
     title,
     credits: creditsPay,
-    description: toolMetaDescription(tool, { computePayable, mpp }),
+    description: toolMetaDescription(tool, { computePayable, mpp, byCard }),
     canonical,
     baseUrl,
     activePath: "/tools",
@@ -1091,12 +1146,12 @@ export const FAQ_DATA_Q = "Is my data safe?";
 export function faqDataSentences() {
   return ["Data you send to a tool is processed in memory and not stored", "Tools that read an outside source send it what the lookup needs", publicIndexNoSaleText()];
 }
-export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = creditsConnectorOn(), storefront = humanCheckoutEnabled() } = {}) {
+export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = creditsConnectorOn(), storefront = cardCheckoutOffered() } = {}) {
   const viaCredits = Boolean(creditsOnSale && connector);
   const data = faqDataSentences();
   const byCard = [storefront ? 'finished reports at <a href="/reports">/reports</a>' : "", creditsOnSale ? 'prepaid credits at <a href="/credits">/credits</a>' : ""].filter(Boolean).join(" and ");
   return [
-  { g: "paying", q: FAQ_FREE_Q, a: `Most pure-CPU tools are: they accept proof-of-work, a sha256 puzzle solved by your own CPU (${powCostPhrase()}), and the hosted MCP connector runs that same set with no wallet and no signup (rate-limited). Every other tool is priced per call, at the price listed in <a href="/pricing">/pricing</a>.` },
+  { g: "paying", q: FAQ_FREE_Q, a: `Most pure-CPU tools are: they accept proof-of-work, a sha256 puzzle solved by your own CPU (${powCostPhrase()}), and the hosted MCP connector runs that same set with no wallet and no signup. Free calls are limited to ${FREE_TIER_LIMITS_WORDS}, counted separately on the connector and over HTTP; a call past the limit answers 429 and says when to retry. Every other tool is priced per call, at the price listed in <a href="/pricing">/pricing</a>.` },
   { g: "paying", q: FAQ_CRYPTO_Q, a: `Not to start. The free tools run with no wallet${byCard ? `, and a card buys ${byCard}` : ""}. An agent that pays per call from a wallet pays in a stablecoin: ${RAILS_SHORT}. <a href="/start#fund">/start</a> shows how to fund a wallet.` },
   { g: "paying", q: FAQ_PHONE_Q, a: `Yes. Add the Agent402 connector to Claude from your phone's browser and its tools run in the Claude app: the free tools with no wallet${viaCredits ? ", and most paid tools by card from a credits balance" : ""}. The steps are on <a href="/start#phone">/start</a>.${viaCredits ? "" : " Paid tools run from a computer with a wallet that pays per call."}` },
   { g: "paying", q: "Do I need an account or API key?", a: creditsOnSale
@@ -1104,15 +1159,15 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
     // before paying, and the same email opens the balance (and connects an app).
     ? `Not to call a tool: payment - USDC, proof-of-work, or a prepaid card-credits key you bought at <a href="/credits">/credits</a> - is the only credential, charged per call. Credits are the one sign-in: you sign in with your email to buy them${connector ? ", to open your balance and to connect an MCP app to it" : " and to open your balance"}.`
     : `No. Nothing here has a signup. Payment (USDC, proof-of-work, or a prepaid card-credits key you already hold) is the only credential, charged per call.` },
-  { g: "paying", q: "Can I pay without a crypto wallet?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded on request to the payment method that paid.' : " Prepaid credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
+  { g: "paying", q: "Can I pay without a crypto wallet?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, ${isHostedService() ? "refunded if it fails" : "the card refunded by the software if it fails"})${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded on request to the payment method that paid.' : " Prepaid credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
   // DERIVED. Every figure in this answer was typed once and then outlived two
   // repricings: the pack ceiling was over ten times the real one and the card
   // range was quoted below its own floor, which a reader meets at checkout.
   { g: "paying", q: "What does it cost?", a: `Flat per-call prices from $0.001; most tools are ${TYPICAL_PRICE_RANGE.text}, premium AI and media tiers higher, skill packs ${PACK_PRICE_RANGE.text}, and report products ${agentReportPriceRange()?.text || "priced per product"} for an agent (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per product"} by card, which includes payment processing). Every price is in <a href="/api/pricing">/api/pricing</a> and quoted in each 402; the metered model route quotes each request from its body.` },
   { g: "paying", q: "Which blockchain and asset does it use?", a: `${RAILS_PAREN}. The buyer needs only the stablecoin: gas is sponsored by the facilitator on EVM chains.` },
-  { g: "paying", q: "What happens if a tool fails after I pay?", a: `Over x402 an error is not charged: settlement runs only after a successful (under-400) response. ${SETTLE_FIRST_SENTENCE} A payment final before the call runs (a Tempo push transfer over MPP) is recorded when the call fails and repaid on chain; look one up with <code>GET /api/refunds/lookup?tx=&lt;hash&gt;</code>. Its <code>status</code> reads ${PUBLIC_REFUND_STATUSES.map((w) => `<code>${w}</code>`).join(", ")}, or <code>none</code> when no refund is recorded; <code>remitted</code> means the refund went unclaimed for three years and was paid to North Carolina's unclaimed property program, where the owner can claim it. A few tools charge a partial result by design and say so in their description.` },
+  { g: "paying", q: "What happens if a tool fails after I pay?", a: `Over x402 an error is not charged: settlement runs only after a successful (under-400) response. ${SETTLE_FIRST_SENTENCE} A payment final before the call runs (a Tempo push transfer over MPP) is recorded when the call fails and repaid on chain; look one up with <code>GET /api/refunds/lookup?tx=&lt;hash&gt;</code>. Its <code>status</code> reads ${PUBLIC_REFUND_STATUSES.map((w) => `<code>${w}</code>`).join(", ")}, or <code>none</code> when no refund is recorded; <code>remitted</code> means the refund went unclaimed for three years and was paid to ${isHostedService() ? "North Carolina's" : "a state's"} unclaimed property program, where the owner can claim it. A few tools charge a partial result by design and say so in their description.` },
   { g: "protocols", q: "What is x402?", a: 'An open HTTP payment standard built on the 402 Payment Required status code, for machine-to-machine pay-per-call payments in stablecoins, with settlement infrastructure from Coinbase. How a paid request works here: <a href="/what-is-x402">x402 and MPP on Agent402</a>.' },
-  { g: "protocols", q: "What is MPP, and does Agent402 support it?", a: 'Yes. MPP (Machine Payments Protocol) carries the same pay-per-call handshake in HTTP&rsquo;s standard auth headers. Every paid endpoint accepts its evm method, and most also accept its tempo method (memory and the long-running report routes take evm only), at the same URL and price. Header by header: <a href="/what-is-x402#compare">the comparison table</a>; how a payment works here: <a href="/what-is-mpp">MPP on Agent402</a>.' },
+  { g: "protocols", q: "What is MPP, and does Agent402 support it?", a: 'Yes. MPP (Machine Payments Protocol) carries the same pay-per-call handshake in HTTP&rsquo;s standard auth headers. Paid endpoints accept its evm method, and most also accept its tempo method (memory and the long-running report routes take evm only), at the same URL and price. <a href="/api/pricing">/api/pricing</a> marks the exceptions: a route listed with <code>x402Schemes: ["upto"]</code> is paid with the x402 upto scheme or prepaid credits, and one listed with <code>paymentMethods: ["credits"]</code> is paid from a credits key only. Header by header: <a href="/what-is-x402#compare">the comparison table</a>; how a payment works here: <a href="/what-is-mpp">MPP on Agent402</a>.' },
   { g: "models", q: "Does using this spend my AI tokens?", a: "No. You never hand us a model key; a model we run is billed to us and priced into the call. Most of the catalog is deterministic code (parsers, hashes, math, a real browser). The model-backed ones are named: the /v1 gateway tiers, the report products, Decide (<code>/api/decide</code>), the router's judgment model, and the image, speech, transcription, embedding and AI-answer tools." },
   { g: "models", q: "Is there an OpenAI-compatible endpoint?", a: 'Yes. Point any OpenAI SDK at <code>base_url https://agent402.tools/v1/metered</code> (with <code>/v1/metered/messages</code> and <code>/v1/metered/responses</code> twins), paid per call in USDC over x402 or MPP with no API key. How each request is quoted: <a href="/guides/x402-in-5-minutes">the five-minute guide</a>; flat tiers, embeddings and images: <a href="/pricing">/pricing</a>.' },
   { g: "models", q: FAQ_DATA_Q, a: `${data[0]}, except in the cases <a href="/privacy">/privacy</a> lists: the memory tools store data by design (wallet-keyed, owner-deletable, optional TTL), and there are short-lived response caches and decisions bought on /api/decide (30 days). ${data[1]}, and a model-backed tool forwards your input to the AI model provider that answers it; <a href="/privacy#third-parties">Third parties</a> names them. ${data[2]}` },
@@ -1120,9 +1175,14 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
   { g: "sellers", q: "How do I list my own API?", a: 'For free: your origin is auto-discovered from public x402 discovery registries once it is live, or paste it on <a href="/sell">/sell</a> (or call <code>POST /api/index/register</code>) for an immediate probe. Settlement lands straight in your wallet, with 0% take.' },
   { g: "sellers", q: "How do I see which x402 sellers are most used?", a: `<code>GET <a href="/api/leaderboard">/api/leaderboard</a></code> returns the head of the on-chain ranking of x402 sellers by Base USDC settled volume: 25 rows by default, up to 50 with <code>?top=N</code>, and <code>totalSellers</code> for the full count. It refreshes ${leaderboardCadence()}, leaves Agent402 out unless you add <code>?include=all</code>, and <a href="/leaderboard">/leaderboard</a> shows how it is built.` },
   { g: "sellers", q: "How does the Smart Order Router decide which seller to route to?", a: `${routerChoiceSentence()} If the model declines every candidate, route-and-execute refuses before anything is paid. ${routingProofSentence()} More: <a href="/guides/smart-order-router">the router guide</a>.` },
+  ...(isHostedService() ? [] : [{ g: "service", q: "Who runs this server?", a: `${ledgerEsc(operatorIdentity().sentence)} It runs the open source Agent402 software and is not the hosted service at agent402.tools. ${operatorIdentity().contactEmail ? `Contact: <a href="mailto:${ledgerEsc(operatorIdentity().contactEmail)}">${ledgerEsc(operatorIdentity().contactEmail)}</a>.` : `See <a href="/company">who runs this server</a>.`} Its receiving wallets are listed in <a href="/.well-known/x402">/.well-known/x402</a>.` }]),
+  // The two entries below state the hosted service's own test pipeline,
+  // wallet name and company, so only the hosted service shows them.
+  ...(!isHostedService() ? [] : [
   { g: "service", q: "How do I know the service is honest?", a: 'The server is open source; CI re-tests every tool that runs without a third-party key against its own documented example before each deploy. The wallet-identity tools (memory and usage), which need a paying wallet, ' + (kalshiToolsEnabled() ? 'and one prediction-market family whose upstream throttles CI runners ' : '') + 'get a looser check, and one rate-limited data family runs on a rotation, covered across runs. Revenue settles on chain to the receiving wallets listed in <a href="/.well-known/x402">/.well-known/x402</a> (agent402.base.eth on Base and the other EVM chains).' },
   { g: "service", q: "Is Agent402 self-hostable and open source?", a: 'Yes: the server is open source under the AGPL-3.0 license (the client SDK, MCP connector, and tollbooth are MIT). Clone the repo and run it yourself for free, with or without payments enabled. It also ships agent402-tollbooth, an open-source pay-per-crawl gate for charging AI crawlers on your own site.' },
-  { g: "service", q: "Who runs Agent402?", a: `Havok Holdings LLC: a public, contactable maintainer reachable at <a href="mailto:help@agent402.tools">help@agent402.tools</a>, on <a href="${REPO_URL}">GitHub</a>, and on <a href="https://x.com/Agent402Tools">X</a>.` },
+  { g: "service", q: "Who runs Agent402?", a: `Havok Holdings LLC: a public maintainer you can reach at <a href="mailto:help@agent402.tools">help@agent402.tools</a>, on <a href="${REPO_URL}">GitHub</a>, and on <a href="https://x.com/Agent402Tools">X</a>.` },
+  ]),
   ];
 }
 
@@ -1202,7 +1262,10 @@ const QUERY_PARAM_TYPES = new Set(["number", "integer", "boolean"]);
 // The region refusal (src/sanctioned-regions.js), on every paid operation
 // while the block is on: answered before any payment is verified or settled.
 const OPENAPI_451 = Object.freeze({ description: "Unavailable in the caller's region (reason unavailable_in_region), or a paid request whose region could not be read (reason location_unreadable), before any payment is verified or settled: charged false on x402; a Tempo push transfer is not claimed." });
-const OPENAPI_429 = Object.freeze({ description: "Refused before the tool runs: one of the documented limits, such as a rate limit or a wallet whose balance does not cover its paid calls in flight. Not charged on x402; a Tempo transfer sent before the call is recorded as owed and repaid after on-chain proof. Retry after Retry-After when present." });
+// Said once, in info.x-guidance; each operation's 429 points here (the same
+// words on every operation were 0.2 MB of the document).
+const PAID_LIMITS_GUIDANCE = (baseUrl) => `Rate limits: a paid call to an HTTP route meets no general request rate limit, nor does a paid tool call on the hosted MCP connector. The free tier and unpaid price checks are rate limited, and what can refuse a paid call with 429 (refused or failed payments, calls in flight a wallet's balance does not cover, a tool's own cap) is listed with its figures at ${baseUrl}${BUYING_AT_VOLUME_PATH}.`;
+const OPENAPI_429 = Object.freeze({ description: "Refused before the tool runs: one of the documented limits (info.x-guidance says which a paid call meets), such as a rate limit or a wallet whose balance does not cover its paid calls in flight. Not charged on x402; a Tempo transfer sent before the call is recorded as owed and repaid after on-chain proof. Retry after Retry-After when present." });
 
 // Inlined, not a $ref: naive dereferencers that crawl this document resolve
 // every pointer from the root (see the components note below).
@@ -1282,6 +1345,18 @@ const SKILL_PACK_LIST_SCHEMA = Object.freeze({
           workflow: { type: "array", items: { type: "string" } },
           claudePrompt: { type: "string" },
           promptArgs: { type: "array", items: { type: "object", required: ["name"], properties: { name: { type: "string" }, description: { type: "string" }, required: { type: "boolean" } } } },
+          // The pack's one-call route, read from its catalog entry.
+          catalogSlug: { type: "string" },
+          method: { type: "string" },
+          route: { type: "string" },
+          url: { type: "string" },
+          price: { type: "string" },
+          priceUnit: { type: "string" },
+          proofOfWork: { type: "boolean" },
+          inputSchema: { type: "object" },
+          inputExample: { type: "object" },
+          schema: { type: "string" },
+          fixture: { type: "string" },
         },
       },
     },
@@ -1306,7 +1381,18 @@ const SKILL_PACK_PROMPT_SCHEMA = Object.freeze({
   },
 });
 
-export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [] } = {}) {
+// `originCatalog`: the catalog the origin-level sentences are read from (the
+// first call and its price). A subset document passes the whole catalog, so
+// its description quotes the same route and price as the full document.
+/** The answer of the seller's free checks (/api/index/validate and /check). */
+const sellerCheckAnswer = (more = {}) => ({ type: "object", required: ["ok", "fetched", "listed", "checks"], properties: {
+  ok: { type: "boolean" }, fetched: { type: "boolean" }, listed: { type: "boolean" }, documentsWouldList: { type: "boolean" },
+  buyersCanPay: { type: ["boolean", "null"], description: "true: a stock x402 buyer can pay what was read. false: a warning with stops true names what it cannot pay past. null: it rests on something only the route's own 402 shows, which buyersCanPayNote names." },
+  buyersCanPayNote: { type: "string" },
+  warnings: { type: "array", items: { type: "object", properties: { document: { type: "string" }, route: { type: "string" }, option: { type: "integer", description: "Which payment option of that route, from 1, when it has several." }, field: { type: "string" }, message: { type: "string" }, stops: { type: "boolean" }, confirm: { type: "boolean", description: "Fix it, or confirm that the route's own 402 has it." } } } },
+  checks: { type: "object" }, error: { type: "string" }, notChecked: { type: "array", items: { type: "string" } }, ...more,
+} });
+export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [], originCatalog = catalog } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1753,6 +1839,20 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       },
     },
   };
+  paths["/api/skill-packs/{slug}/schema"] = {
+    get: {
+      operationId: "getSkillPackSchema",
+      security: [],
+      summary: "A skill pack's input as a JSON Schema document",
+      description: "Free. The input of the pack's one-call route as a JSON Schema (draft 2020-12) with its published example under examples, and under x-agent402 the method, route, price, whether proof-of-work pays it, and the answer's keys and example. Every value is read from the pack's catalog entry.",
+      tags: ["workflows"],
+      parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string", enum: SKILL_PACKS.map((p) => p.slug) }, example: SKILL_PACKS[0]?.slug }],
+      responses: {
+        200: { description: "The schema document.", content: { "application/schema+json": { schema: { type: "object", required: ["$schema", "$id", "type", "properties", "required", "examples", "x-agent402"], properties: { $schema: { type: "string" }, $id: { type: "string" }, title: { type: "string" }, description: { type: "string" }, type: { type: "string", const: "object" }, properties: { type: "object" }, required: { type: "array", items: { type: "string" } }, examples: { type: "array", items: { type: "object" } }, "x-agent402": { type: "object", required: ["pack", "catalogSlug", "method", "route", "url", "price", "proofOfWork"], properties: { pack: { type: "string" }, catalogSlug: { type: "string" }, method: { type: "string" }, route: { type: "string" }, url: { type: "string" }, price: { type: "string" }, priceUnit: { type: "string" }, proofOfWork: { type: "boolean" }, toolSlugs: { type: "array", items: { type: "string" } }, answerKeys: { type: "array", items: { type: "string" } }, answerExample: { type: "object" }, fixture: { type: "string" }, page: { type: "string" } } } } } } } },
+        404: { description: "Unknown slug. Use /api/skill-packs.json to list." },
+      },
+    },
+  };
   paths["/api/skill-packs/{slug}/prompt"] = {
     get: {
       operationId: "getSkillPackPrompt",
@@ -1798,7 +1898,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       operationId: "getSellerReputation",
       security: [],
       summary: "One outside seller's reputation, measured by this server",
-      description: "Free. What this server's own crawl and its router's own paid calls measured about one outside x402 seller over a rolling 30-day window: manifest uptime, paywall (402) uptime, responsiveness of the 402, price matches listing (the live 402 price against the price the seller's own documents list) and delivery (measured from purchases Agent402's router made for buyers), with age. This is the summary: a verdict and one word per metric (high at a score of 0.9 or more, medium at 0.6 or more, low under it, or not-enough-data below the metric's minimum sample) with its last measurement, and no score, sample size or count. The paid seller-reputation tool (GET /api/seller-reputation) returns the scores, sample sizes, methods, latency buckets, per-route outcomes and day-by-day history behind each word. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of the record. Per-route rows are capped (returned, matched, complete and truncated say so). Computed off the request path by a scheduled pass.",
+      description: "Free. What this server's own crawl and its router's own paid calls measured about one outside x402 seller over a rolling 30-day window: manifest uptime, paywall (402) uptime, responsiveness of the 402, price matches listing (the live 402 price against the price the seller's own documents list) and delivery (measured from purchases Agent402's router made for buyers), with age. This is the summary: a verdict and one word per metric (high at a score of 0.9 or more, medium at 0.6 or more, low under it, or not-enough-data below the metric's minimum sample) with its last measurement and how many readings it holds against the minimum it needs (readings, readingsNeeded, moreNeeded and a sentence in state; delivery without a count), and no score. The paid seller-reputation tool (GET /api/seller-reputation) returns the scores, sample sizes, methods, latency buckets, per-route outcomes and day-by-day history behind each word. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of the record. Per-route rows are capped (returned, matched, complete and truncated say so). Computed off the request path by a scheduled pass.",
       tags: ["transparency"],
       parameters: [{ name: "seller", in: "query", required: true, description: "The seller's host or origin, as on /api/index?seller=.", schema: { type: "string", maxLength: 512 } }],
       responses: {
@@ -1902,6 +2002,125 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       },
     },
   };
+  // The seller index's own read: the page of sellers, and one seller's row.
+  // The row's price, error and staleness fields are named here so a client
+  // need not learn them from a sample.
+  paths["/api/index"] = {
+    get: {
+      operationId: "getSellerIndex",
+      security: [],
+      summary: "The seller index: a page of indexed sellers, or one seller's row",
+      description: `Free. Without parameters, one page of the outside sellers this server has crawled (paged; the answer says how many pages). With ?seller=<host>, that seller's own row: its routes, crawl outcome, paywall reading, reputation summary and the router's verdict per route. Each route row carries priceUsd, its price as a number of US dollars per call (0 with priceKnown false when no price could be read), beside price, the same price as the text it was listed with, whose format varies by seller. A row whose last read failed carries error (one sentence), errorKind (seller-answer for what the seller's host answered, our-read-incomplete for a read of ours that did not finish), errorCause (one of: ${Object.keys(CRAWL_ERROR_CAUSES).join(", ")}, or other), errorSummary (the cause in plain words) and, when error replaced a parser's own message, errorDetail with that message; the error stays until a later read succeeds. stale is true on a row not re-read within ${Math.round(LISTING_STALE_AFTER_MS / 3_600_000)} hours of the index's newest read: it then reads health 0 and routable false until its next completed read. A host the index holds no entry for answers 404 with listed false, state (waiting-in-line, being-read, registered-not-listed, discovered-not-listed, testnet-only, removed, moved, released or not-listed), stateNote, its place when it is waiting in line, and howToGetListed.`,
+      tags: ["transparency"],
+      parameters: [
+        { name: "seller", in: "query", required: false, description: "One seller's host or origin; answers that seller's row instead of a page.", schema: { type: "string", maxLength: 512 } },
+        { name: "page", in: "query", required: false, description: "The page of sellers to read, from 1.", schema: { type: "integer", minimum: 1 } },
+      ],
+      responses: {
+        200: { description: "A page of sellers, or one seller's row.", content: { "application/json": { schema: { type: "object", properties: {
+          sellers: { type: "array", items: { type: "object" }, description: "Present on a page: one row per seller." },
+          origin: { type: "string", description: "Present on one seller's row." },
+          health: { type: "number", description: "The share of the last crawl outcomes that found routes; 0 on a stale row." },
+          routable: { type: "boolean" },
+          stale: { type: "boolean", description: "True when the row was not re-read within the stale bound." },
+          staleNote: { type: "string" },
+          error: { type: ["string", "null"], description: "What the last failed read found, kept until a later read succeeds." },
+          errorKind: { type: "string", enum: ["seller-answer", "our-read-incomplete"] },
+          errorCause: { type: "string", description: "A stable code for the cause." },
+          errorSummary: { type: "string", description: "The cause in plain words." },
+          errorDetail: { type: "string", description: "The parser's own message, when error replaced it." },
+          tools: { type: "array", items: { type: "object", properties: {
+            route: { type: ["string", "null"] },
+            method: { type: ["string", "null"] },
+            price: { type: ["string", "number", "null"], description: "The price as listed text; its format varies by seller. Kept for clients that already read it." },
+            priceUsd: { type: "number", description: "The price in US dollars per call, as a number; 0 with priceKnown false when no price could be read." },
+            priceKnown: { type: "boolean" },
+          } } },
+        } } } } },
+        404: { description: "The index holds no entry for this host: listed false, with state, stateNote and howToGetListed.", content: { "application/json": { schema: { type: "object", required: ["error", "seller", "listed"], properties: { error: { type: "string" }, seller: { type: "string" }, listed: { type: "boolean" }, state: { type: "string", enum: ["waiting-in-line", "being-read", "registered-not-listed", "discovered-not-listed", "testnet-only", "removed", "moved", "released", "not-listed"] }, stateNote: { type: "string" }, queued: { type: "boolean" }, place: { type: "integer" }, waiting: { type: "integer" }, howToGetListed: { type: "object" } } } } } },
+        503: { description: "The index is still loading; retry after Retry-After seconds." },
+      },
+    },
+  };
+  paths["/api/index/validate"] = {
+    post: {
+      operationId: "validateSellerDocuments",
+      security: [],
+      summary: "Check a pasted manifest, OpenAPI document or 402 answer before registering",
+      description: "Free. Reads what is pasted with the readers a registration uses and answers the same causes in the same words, says what would stop a buyer from paying, and compares the documents with each other (price, payTo, network, method). Nothing is fetched, listed or stored, so a document for a localhost, http or testnet build can be checked. The origin is only the base that relative routes are read against. A body is at most 512 KB; 20 checks a minute and 200 an hour per caller.",
+      tags: ["transparency"],
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: {
+        origin: { type: "string", maxLength: 512, description: "The base your routes are read against. It is not fetched." },
+        manifest: { type: ["object", "string"], description: "Your /.well-known/x402 document, as JSON or its text." },
+        openapi: { type: ["object", "string"], description: "Your OpenAPI document, as JSON or its text." },
+        paymentRequired: { type: "object", description: "A 402 answer of a paid route. Name its url and method to have it compared with that route in the documents.", properties: { status: { type: "integer" }, url: { type: "string" }, method: { type: "string" }, headers: { type: "object" }, body: { type: ["object", "string"] } } },
+      } }, example: { origin: "https://api.example.com", manifest: { x402Version: 2, name: "Your API", resources: [{ resource: "https://api.example.com/v1/quote", method: "POST", description: "A price quote", accepts: [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x1111111111111111111111111111111111111111", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] }] } } } } },
+      responses: {
+        200: { description: "The checks ran: ok, one entry per pasted document under checks, and the causes in error when a check failed.", content: { "application/json": { schema: sellerCheckAnswer() } } },
+        400: { description: "No document was pasted, or the origin is not a URL." },
+        413: { description: "The body is larger than 512 KB." },
+        429: { description: "The caller's limit; retry after Retry-After seconds." },
+      },
+    },
+  };
+  paths["/api/index/check"] = {
+    post: {
+      operationId: "checkSellerLive",
+      security: [],
+      summary: "Check a live origin before registering, with nothing listed",
+      description: "Free. Reads the origin's /.well-known/x402 (or its /openapi.json when it serves no manifest) and asks one priced route it lists for its 402, unpaid, then answers as /api/index/validate does. Nothing is paid, listed or stored. robots.txt is honored for everything but the manifest. 10 calls an hour per caller, and each host has an hourly allowance of reads per caller.",
+      tags: ["transparency"],
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["origin"], properties: { origin: { type: "string", maxLength: 300, description: "Your API's public https origin, or its bare host name." } } }, example: { origin: "https://<your-api-host>" } } } },
+      responses: {
+        200: { description: "The checks ran on what the origin served. `read` lists each address read and what it answered.", content: { "application/json": { schema: sellerCheckAnswer({ read: { type: "array", items: { type: "object", properties: { url: { type: "string" }, method: { type: "string" }, result: { type: "string" } } } }, not402: { type: "string", description: "Why no 402 was read, when none was." } }) } } },
+        400: { description: "No public https origin was named, or it is a placeholder host." },
+        410: { description: "The origin was removed from the index, so it is not read." },
+        422: { description: "The origin served neither document; `read` says what each address answered." },
+        429: { description: "The caller's hourly limit, or this host's reads for now; retry after Retry-After seconds." },
+        503: { description: "The removal list is still loading; retry after Retry-After seconds." },
+        504: { description: "The origin did not answer in time." },
+      },
+    },
+  };
+  paths["/api/index/register"] = {
+    post: {
+      operationId: "registerSeller",
+      security: [],
+      summary: "List an x402 API on the open index, or move a listing to a new host",
+      description: "Free, no account. Reads the origin's documents and routes and lists it when one of them names a paid mainnet route. Call it again after a change to have them re-read. To move a listing, register the new origin with `replaces` naming the old one; the answer says whether the history carries over. To remove a listing, use /api/index/owner-choice. 5 calls an hour per caller.",
+      tags: ["transparency"],
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["origin"], properties: { origin: { type: "string", maxLength: 300, description: "Your API's public https origin (or origin and app path), or its bare host name." }, replaces: { type: "string", maxLength: 300, description: "The origin this one replaces, when you move a listing." } } }, example: { origin: "https://<your-api-host>" } } } },
+      responses: {
+        200: { description: "listed true with what was read, or, while the submission list is full, queued with the place in line.", content: { "application/json": { schema: { type: "object", properties: { listed: { type: "boolean" }, origin: { type: "string" }, queued: { type: "boolean" }, place: { type: "integer" }, error: { type: "string" } } } } } },
+        202: { description: "The read is taking longer; it finishes in the background. Ask again after Retry-After seconds." },
+        400: { description: "No public https origin was named, or it is a placeholder host." },
+        410: { description: "The origin was removed from the index." },
+        422: { description: "Nothing was listed: listed false, with the cause in error and the free check to run." },
+        429: { description: "The caller's hourly limit, or registration is busy; retry after Retry-After seconds." },
+        503: { description: "The removal list is still loading; retry after Retry-After seconds." },
+      },
+    },
+  };
+  paths["/api/index/owner-choice"] = {
+    post: {
+      operationId: "applySellerListingChoice",
+      security: [],
+      summary: "A seller removes its own listing, or stays listed while the router does not buy from it",
+      description: "Free, no account and no email. The origin serves a plain text file at /.well-known/agent402-removal.txt holding one word: remove (the origin leaves the index), list-only (it stays listed and buyers pay it directly; the router does not buy from it) or listed (lifts a choice this file made earlier). This call reads that file once and applies the word. The file is the proof that the caller runs the host. 10 calls an hour per caller.",
+      tags: ["transparency"],
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["origin"], properties: { origin: { type: "string", maxLength: 300, description: "The exact https origin that serves the file, or its bare host name." } } }, example: { origin: "https://<your-api-host>" } } } },
+      responses: {
+        200: { description: "The word was applied (or was already in force).", content: { "application/json": { schema: { type: "object", required: ["ok", "origin", "applied", "changed"], properties: { ok: { type: "boolean" }, origin: { type: "string" }, applied: { type: "string", enum: ["remove", "list-only", "listed"] }, changed: { type: "boolean" }, note: { type: "string" }, status: { type: "string" } } } } } },
+        400: { description: "No origin, or a placeholder host." },
+        404: { description: "The origin serves no file at that path; nothing was changed." },
+        409: { description: "The origin was removed by the operator, which the file does not lift." },
+        422: { description: "The file's first line is not one of the three words; nothing was changed." },
+        429: { description: "The caller's hourly limit; retry after Retry-After seconds." },
+        502: { description: "The origin did not answer the read; nothing was changed." },
+        503: { description: "The choice could not be stored; retry after Retry-After seconds." },
+      },
+    },
+  };
   paths["/api/reputation/recheck"] = {
     post: {
       operationId: "recheckSellerReputation",
@@ -1922,7 +2141,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
   };
   // Instance-wide MPP offer, read from the same config the 402 middlewares read.
   const mppShort = mppOfferShortProse();
-  return {
+  return withoutUnreferencedComponents({
     openapi: "3.1.0",
     info: {
       // The title is what x402scan, MPPScan and every OpenAPI-reading
@@ -1937,10 +2156,10 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         // a literal ${RAILS_OR} to production.
         // The front door's lead first (src/front-door-copy.js: the card only
         // while credits are on sale), then the first call.
-        `${frontDoorLead({ mpp: Boolean(mppShort) })}${cardPaySentence(baseUrl) ? ` ${cardPaySentence(baseUrl)}` : ""} ${frontDoorOneLine(catalog)} ${leadSentence({ mpp: Boolean(mppShort), receipts: receiptsServed() })} ${SUPPORT_LINE} The open-source, self-hostable applied layer of Agentic Finance - agents paying and getting paid over x402 and MPP: machine-payable web tools for AI agents in one place (browser, search, PDFs, images, live data, payment helpers) - the whole catalog is open and runnable yourself. Each priced operation is paid per call over x402 (${RAILS_OR}; identity-bound and long-running operations take EVM chains only, and each operation's description names its own rails)${mppShort ? `, or over MPP (Machine Payments Protocol: ${mppShort})` : ""} - no signup, no API keys - the first request returns HTTP 402 carrying ${mppShort ? "both offers, an x402 or mppx client pays" : "the offer, an x402 client pays"} and retries - or free with proof-of-work. Also the open x402 index, Smart Order Router and MPP marketplace. Free discovery: GET /api/pricing, GET /llms.txt. Multi-tool workflows: GET /api/skill-packs.json.${awsPresence() ? ` ${awsBillSentence(`${baseUrl}${awsPresence().guidePath}`)}` : ""}`,
+        `${frontDoorLead({ mpp: Boolean(mppShort) })}${cardPaySentence(baseUrl) ? ` ${cardPaySentence(baseUrl)}` : ""} ${frontDoorOneLine(originCatalog)} ${leadSentence({ mpp: Boolean(mppShort), receipts: receiptsServed() })} ${SUPPORT_LINE} The open-source, self-hostable applied layer of Agentic Finance - agents paying and getting paid over x402 and MPP: machine-payable web tools for AI agents in one place (browser, search, PDFs, images, live data, payment helpers) - the whole catalog is open and runnable yourself. Each priced operation is paid per call over x402 (${RAILS_OR}; identity-bound and long-running operations take EVM chains only, and each operation's description names its own rails)${mppShort ? `, or over MPP (Machine Payments Protocol: ${mppShort})` : ""} - no signup, no API keys - the first request returns HTTP 402 carrying ${mppShort ? "both offers, an x402 or mppx client pays" : "the offer, an x402 client pays"} and retries - or free with proof-of-work. Also the open x402 index, Smart Order Router and MPP marketplace. Free discovery: GET /api/pricing, GET /llms.txt. Multi-tool workflows: GET /api/skill-packs.json.${awsPresence() ? ` ${awsBillSentence(`${baseUrl}${awsPresence().guidePath}`)}` : ""}`,
       // Email doubles as x402scan's ownership-verification signal; it is the
       // same public maintainer contact the /.well-known/x402 manifest names.
-      contact: { name: "Havok Holdings LLC", email: "help@agent402.tools", url: baseUrl },
+      contact: isHostedService(baseUrl) ? { name: "Havok Holdings LLC", email: "help@agent402.tools", url: baseUrl } : { ...(operatorIdentity(baseUrl).name ? { name: operatorIdentity(baseUrl).name } : {}), ...(operatorIdentity(baseUrl).contactEmail ? { email: operatorIdentity(baseUrl).contactEmail } : {}), url: baseUrl },
       // The terms every paid and free call is made under (the same URL the
       // x402 manifest, every 402 body and the MCP connector name), and the
       // server's own license.
@@ -1954,7 +2173,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         // not pay-per-call. No credits sentence: credit sales are off by
         // default (CREDITS_SALES), so "buy at /credits" is not an instruction
         // an agent can follow.
-        `Every operation in this document that carries x-price is pay-per-call: request it unauthenticated, read the 402 (x402 PAYMENT-REQUIRED or MPP WWW-Authenticate: Payment), pay and retry.${offerGateSentence ? ` ${offerGateSentence}` : ""}${cashcatGuidanceSentence()} Find the right tool with GET /api/find?q=<task> and read prices at GET /api/pricing, both free (its payment.premiumUsdByNetwork names a chain's settlement premium, added to every price quoted on that chain, and payment.minPriceUsdByNetwork a chain's floor; an operation's x-payment-info carries the premium too); many tools also accept free proof-of-work (GET /api/pow). To call a model, use the metered routes (${meteredRoutesInline().replace(/`/g, "")}), the default. ${meteredQuoteSentence().replace(/`/g, "")} ${flatTiersLine().replace(/`/g, "")} Retries: an Idempotency-Key replays a served paid call without a second charge, and a request re-sent with the same signed EVM payment is replayed without one (X-Replayed-Answer: 1).`,
+        `Every operation in this document that carries x-price is pay-per-call: request it unauthenticated, read the 402 (x402 PAYMENT-REQUIRED or MPP WWW-Authenticate: Payment), pay and retry.${offerGateSentence ? ` ${offerGateSentence}` : ""}${cashcatGuidanceSentence()} Find the right tool with GET /api/find?q=<task> and read prices at GET /api/pricing, both free (its payment.premiumUsdByNetwork names a chain's settlement premium, added to every price quoted on that chain, and payment.minPriceUsdByNetwork a chain's floor; an operation's x-payment-info carries the premium too); many tools also accept free proof-of-work (GET /api/pow). ${PAID_LIMITS_GUIDANCE(baseUrl)} To call a model, use the metered routes (${meteredRoutesInline().replace(/`/g, "")}), the default. ${meteredQuoteSentence().replace(/`/g, "")} ${flatTiersLine().replace(/`/g, "")} Retries: an Idempotency-Key replays a served paid call without a second charge, and a request re-sent with the same signed EVM payment is replayed without one (X-Replayed-Answer: 1).`,
     },
     servers: [{ url: baseUrl }],
     // Ownership proofs (src/ownership-proofs.js): only verified ones, and only
@@ -1969,6 +2188,8 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     // definitions mirror the example's own components byte-for-byte, so a
     // resolver that inlines them changes nothing semantically.
     // test-openapi-coverage locks "every $ref in the spec resolves".
+    // A document where nothing names one of them (a subset without that
+    // tool) is served without it (src/openapi-components.js).
     components: {
       schemas: { User: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } },
       parameters: { UserId: { name: "id", in: "path", required: true, schema: { type: "string" } } },
@@ -2018,5 +2239,5 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       toolCount: (p.toolSlugs || []).length,
       promptName: p.slug,
     })),
-  };
+  });
 }

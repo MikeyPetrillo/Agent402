@@ -96,7 +96,7 @@ const { OUR_EVM_WALLETS } = await import("../src/revenue-live.js");
     ok(ua === `${pkg.name}/${pkg.version}` && used, `${a}: sends ${pkg.name}/${pkg.version} (${ua})`);
   }
   const py = readFileSync(new URL("../adapters/langchain-py/agent402_structured_tools/__init__.py", import.meta.url), "utf8");
-  ok(/_USER_AGENT = f"agent402-structured-tools-py\/\{__version__\}"/.test(py) && (py.match(/"User-Agent": _USER_AGENT/g) || []).length === 3, "langchain-py sends agent402-structured-tools-py/<version> on every request");
+  ok(/_USER_AGENT = f"agent402-structured-tools-py\/\{__version__\}"/.test(py) && (py.match(/"User-Agent": _USER_AGENT/g) || []).length === 2 && (py.match(/requests\.(?:get|post)\(/g) || []).length === 2, "langchain-py sends agent402-structured-tools-py/<version> on every request");
   const gamePy = readFileSync(new URL("../adapters/virtuals-game-py/agent402_worker_functions/__init__.py", import.meta.url), "utf8");
   ok(sp.CLIENT_PACKAGES.includes("agent402-worker-functions-py") && /_USER_AGENT = f"agent402-worker-functions-py\/\{__version__\}"/.test(gamePy) && (gamePy.match(/"User-Agent": _USER_AGENT/g) || []).length === 2, "virtuals-game-py sends agent402-worker-functions-py/<version> on every request, a listed token");
   const mcpSrc = readFileSync(new URL("../mcp/index.js", import.meta.url), "utf8");

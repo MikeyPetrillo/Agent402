@@ -37,6 +37,13 @@ ok(m.spec === "agent402-service-manifest/1", "manifest spec tag");
   const ms = serviceManifest({ baseUrl: BASE, network: "base", networks: ["base"], wallet: WALLET, walletName: null, catalog: shared, toolCount: Object.keys(shared).length, powSlugs: POW, powDifficulty: 20, prices: PRICES });
   ok(ms.capabilities.tools === 5 && ms.resources.length === 4 && ms.resourceCount === 4 && JSON.stringify(ms.resourcesSharedByRoutes) === JSON.stringify([{ url: `${BASE}/api/memory`, methods: ["GET", "POST"] }]), `two routes at one address: listed once, counted, and named with both methods (${JSON.stringify(ms.resourcesSharedByRoutes)})`);
   ok(ms.capabilities.tools - ms.resourceCount === ms.resourcesSharedByRoutes.reduce((n, r) => n + r.methods.length - 1, 0), "the shared addresses account for the whole difference between the two counts");
+  ok(m.routesPaidFromCreditsOnly === undefined && ms.routesPaidFromCreditsOnly === undefined, "control: no credits-only route, no credits-only field");
+  // A route sold from a credits key only is counted as a tool and is not an
+  // x402 resource (server.js hands the manifest the x402 catalog and the full
+  // tool count): the manifest names that part of the difference too.
+  const mc = serviceManifest({ baseUrl: BASE, network: "base", networks: ["base"], wallet: WALLET, walletName: null, catalog: shared, toolCount: Object.keys(shared).length + 1, powSlugs: POW, powDifficulty: 20, prices: PRICES });
+  ok(mc.routesPaidFromCreditsOnly?.count === 1 && /paymentMethods/.test(mc.routesPaidFromCreditsOnly.note), `a credits-only route is counted by name of its class (${JSON.stringify(mc.routesPaidFromCreditsOnly)})`);
+  ok(mc.capabilities.tools - mc.resourceCount === mc.resourcesSharedByRoutes.reduce((n, r) => n + r.methods.length - 1, 0) + mc.routesPaidFromCreditsOnly.count, "shared addresses plus credits-only routes account for the whole difference");
 }
 ok(m.name === "Agent402.Tools", "manifest name");
 ok(m.openSource === true && m.selfHostable === true && m.license === "AGPL-3.0-or-later", "wedge flags");

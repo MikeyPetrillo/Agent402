@@ -33,7 +33,7 @@
 // same status words and the same rounding. No call volume in any form (no
 // count, no band) and no ranking: per-tool volume stays operator-only. The
 // v1 field set only grows (scripts/test-wholesale.js pins it).
-import { ERROR_CODES, ERROR_CODE_SCOPE, ERROR_CODE_NOT_CARRIED } from "./stable-error-code.js";
+import { ERROR_CODES, ERROR_CODE_SCOPE, ERROR_CODE_NOT_CARRIED, ERROR_ANSWER_SHAPE } from "./stable-error-code.js";
 import { toolReliabilityEnabled, TOOL_RELIABILITY_PATH } from "./tool-reliability.js";
 import { ATTRIBUTIONS, US_TREASURY_ATTRIBUTION, GEONAMES_ATTRIBUTION, attributionTailOf } from "./data-attribution.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
@@ -182,7 +182,7 @@ const COMMON = (baseUrl, tempoPush = true) => ({
   version: WHOLESALE_VERSION,
   stability: "Within v1, fields are only added, never renamed, retyped or removed. A breaking change ships as v2 beside v1.",
   pricing: "Every price here is the public route's own price, the same for every buyer (a payment network's premium, where one applies, applies here as it does there); there is no wholesale discount. Pay per call as on the public route.",
-  errorCodes: { field: "errorCode", note: `${ERROR_CODE_SCOPE} Branch on the code, not the text. ${ERROR_CODE_NOT_CARRIED}`, codes: ERROR_CODES, charging: wholesaleChargingSentence(tempoPush), refundTerms: `${baseUrl}${REFUND_TERMS_PATH}` },
+  errorCodes: { field: "errorCode", shape: ERROR_ANSWER_SHAPE, note: `${ERROR_CODE_SCOPE} Branch on the code, not the text. ${ERROR_CODE_NOT_CARRIED}`, codes: ERROR_CODES, charging: wholesaleChargingSentence(tempoPush), refundTerms: `${baseUrl}${REFUND_TERMS_PATH}` },
   reliabilityDefinition: reliabilityDefinition(),
   docs: `${baseUrl}/wholesale`,
 });

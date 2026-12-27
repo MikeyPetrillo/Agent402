@@ -101,7 +101,7 @@ async function scanOnce({ sellers, pays, outs, state, latest, span, historyFrom 
   foldTransfers(acc, pays.filter((t) => Math.floor(t.pos / 1e6) >= start && Math.floor(t.pos / 1e6) <= latest));
   const calls = [];
   const chain = [...outs, ...pays.filter((t) => t.payer !== t.wallet && Math.floor(t.pos / 1e6) >= chainHidesPaysBefore).map(payLog)];
-  const rpc = fakeRpc(chain, { ...rpcOpts, calls });
+  const rpc = (rpcOpts.wrap || ((r) => r))(fakeRpc(chain, { ...rpcOpts, calls }), chain);
   const paid = paidInOrder(acc);
   const maxCalls = readOpts.maxCalls ?? 400;
   const stats = await readSellerFunding({ rpc, token: USDC, state, wallets: paid, latest, windowStartBlock: start, now, ...readOpts });
@@ -121,6 +121,148 @@ async function scanOnce({ sellers, pays, outs, state, latest, span, historyFrom 
 // with every cursor at `cursor`.
 const knownState = (map, cursor) => parseFundingState(JSON.stringify({ v: 2, token: USDC, wallets: Object.fromEntries(Object.entries(map).map(([w, ps]) => [w, { c: cursor, t: posOf(cursor + 1, 0) - 1, s: cursor + 1, x: 0, seen: NOW, lc: null, p: {}, k: Object.fromEntries(ps.map((p) => [p, [0, -1, -1, -1]])), b: {} }])) }), USDC);
 const isOutbound = (c) => c.topics[2] === null;
+
+// --- 0. The range bound of every eth_getLogs --------------------------------------
+// The keyed lane answers eth_getLogs for at most GETLOGS_MAX_BLOCKS blocks a
+// call (src/evm-log-ranges.js). At its default every funding reader holds to
+// that: the outbound read pages the blocks since a cursor in order, a history
+// short enough is read in ranges of the bound, and a history that would take
+// more calls than a scan plans for one wallet is NOT STARTED and the wallet is
+// reported unread, never counted as read.
+{
+  const { GETLOGS_MAX_BLOCKS } = await import("../src/evm-log-ranges.js");
+  const { readFileSync } = await import("node:fs");
+  ok(SF.FUNDING_DEFAULTS.maxLogBlocks === GETLOGS_MAX_BLOCKS && GETLOGS_MAX_BLOCKS === 10_000, "the funding readers' widest log range is the keyed lane's bound, 10,000 blocks");
+  const srcDir = new URL("../src/", import.meta.url);
+  // The bound is the keyed lane's: runLeaderboard passes it when the funding
+  // RPC is that lane, and no bound of ours on another lane (the reads it had).
+  const lbSrc = readFileSync(new URL("leaderboard.js", srcDir), "utf8");
+  ok(/const fundingLane = \{ maxLogBlocks: keyedFunding \? laneLogBlocks\(primary\) : Infinity \};/.test(lbSrc) && (lbSrc.match(/\.\.\.fundingLane/g) || []).length === 3 && /addressTransfers: keyedFunding/.test(lbSrc), "runLeaderboard gives all three funding readers the lane's bound (the keyed lane's 10,000, none on another lane) and reads history by address on the keyed lane only");
+  const passers = ["evm-chain-boards.js", "server.js"].filter((n) => /maxLogBlocks/.test(readFileSync(new URL(n, srcDir), "utf8")));
+  ok(passers.length === 0, `no other caller of the funding readers passes a bound (${passers.join(", ") || "none"})`);
+  const inBound = (calls) => calls.length > 0 && calls.every((c) => c.span >= 1 && c.span <= GETLOGS_MAX_BLOCKS);
+  const contiguous = (calls, lo, hi) => { const r = calls.map((c) => [parseInt(c.fromBlock, 16), parseInt(c.toBlock, 16)]).sort((x, y) => x[0] - y[0]); return r.length > 0 && r[0][0] === lo && r[r.length - 1][1] === hi && r.every((x, i) => i === 0 || x[0] === r[i - 1][1] + 1); };
+
+  // The outbound read: 35,000 blocks since the cursor are four calls, in order, no gap, no overlap.
+  const W = addr("c1");
+  const oc = [];
+  const st0 = knownState({ [W]: [P(9001)] }, 1000);
+  const out = await readSellerFunding({ rpc: fakeRpc([log(W, P(9001), usd(0.3), 20_000), log(W, P(9001), usd(0.2), 35_990)], { calls: oc }), token: USDC, state: st0, wallets: [{ wallet: W, payers: new Set([P(9001)]) }], latest: 36_000, windowStartBlock: 1001, now: NOW });
+  ok(inBound(oc) && oc.length === 4 && contiguous(oc, 1001, 36_000), `the outbound read of 35,000 blocks is ${oc.length} calls of at most 10,000 blocks, contiguous from the cursor to the head (${oc.map((c) => c.span).join(", ")})`);
+  ok(oc.every((c, i) => i === 0 || parseInt(c.fromBlock, 16) > parseInt(oc[i - 1].fromBlock, 16)) && out.caughtUp === 1 && out.behind === 0 && st0.wallets.get(W).cursor === 36_000, "...read in block order, and the wallet is caught up to the head");
+  // A budget that ends first leaves the wallet behind, its cursor at the last block read.
+  const bc = [];
+  const st1 = knownState({ [W]: [P(9001)] }, 1000);
+  const short = await readSellerFunding({ rpc: fakeRpc([], { calls: bc }), token: USDC, state: st1, wallets: [{ wallet: W, payers: new Set([P(9001)]) }], latest: 36_000, windowStartBlock: 1001, now: NOW, maxCalls: 2 });
+  ok(bc.length === 2 && inBound(bc) && short.budgetExhausted === true && short.behind === 1 && short.caughtUp === 0 && st1.wallets.get(W).cursor === parseInt(bc[1].toBlock, 16) && st1.wallets.get(W).cursor < 36_000, `a budget of two calls stops the outbound read there: the wallet is behind, its cursor at block ${st1.wallets.get(W).cursor}`);
+
+  // A payer's history short enough to plan: read in ranges of the bound, and the funding is found.
+  const SPAN = 302_400, latest = 60_000_000, start = latest - SPAN;
+  const fleet = (fundBlock) => { const o = [], p = []; for (let i = 1; i <= 5; i++) { o.push(log(W, P(9100 + i), usd(0.2), fundBlock, i)); for (let k = 0; k < 12; k++) p.push({ wallet: W, payer: P(9100 + i), usd: 0.01, pos: posOf(start + 100 + k, i) }); } return { o, p }; };
+  const near = fleet(start - 20_000);
+  const r1 = await scanOnce({ sellers: [seller(W, "seller-bound.example")], pays: near.p, outs: near.o, state: createFundingState(USDC), latest, span: SPAN, historyFrom: start - 25_000 });
+  const h1 = r1.calls.filter((c) => parseInt(c.toBlock, 16) < start);
+  ok(inBound(r1.calls) && h1.length >= 3 && r1.ev[W].selfFundedCalls === 60 && r1.ev[W].circular === true && r1.ev[W].fundingRead === true, `a 25,000-block history is read in ranges of at most 10,000 blocks (${h1.length} history calls, widest ${maxOf(r1.calls.map((c) => c.span))}) and all 60 funded payments are netted`);
+
+  // The token's whole history (its deployment block to a 7-day window at block 60M) is 5,690 ranges each way:
+  // more than a scan plans for one wallet. No history call is made, and the wallet is reported unread.
+  const far = fleet(start - 1_296_000 - 10_000);
+  const r2 = await scanOnce({ sellers: [seller(W, "seller-bound.example")], pays: far.p, outs: far.o, state: createFundingState(USDC), latest, span: SPAN, historyFrom: 2_797_221 });
+  const h2 = r2.calls.filter((c) => parseInt(c.toBlock, 16) < start);
+  ok(r2.calls.every((c) => c.span <= GETLOGS_MAX_BLOCKS) && h2.length === 0 && r2.stats.history.calls === 0 && r2.stats.history.tooLarge === 1 && r2.stats.history.failed === 1, `a history from the token's deployment block is not started at the bound: no history call, the wallet counted too large (${JSON.stringify({ calls: r2.stats.history.calls, tooLarge: r2.stats.history.tooLarge, failed: r2.stats.history.failed })})`);
+  ok(r2.ev[W].selfFundedCalls === 0 && r2.ev[W].circular !== true && r2.ev[W].fundingRead !== true, `...and it is never presented as read: fundingRead is ${JSON.stringify(r2.ev[W].fundingRead)}, nothing netted, not called circular (${JSON.stringify({ selfFundedCalls: r2.ev[W].selfFundedCalls, callsSettled: r2.ev[W].callsSettled, circular: r2.ev[W].circular })})`);
+}
+// --- 0b. A payer's history read BY ADDRESS (the keyed lane) -------------------------
+// With `addressTransfers` the history of a new payer is read by sender and
+// recipient (src/evm-address-transfers.js), whatever its block span, and the
+// last blocks before the wallet's cursor by eth_getLogs. A read that does not
+// complete leaves the wallet unread (never netted, never cleared), exactly as
+// a ranged read that does not complete does.
+{
+  const { GETLOGS_MAX_BLOCKS } = await import("../src/evm-log-ranges.js");
+  // The index over the same fake chain: filtered by sender, recipient, token
+  // and blocks, oldest first, `page` transfers to a page.
+  const indexed = ({ page = 1000, xcalls = [], unsupported = false, mangle = null } = {}) => (rpc, chain) => async (method, params) => {
+    if (method !== "alchemy_getAssetTransfers") {
+      const span = parseInt(params[0].toBlock, 16) - parseInt(params[0].fromBlock, 16) + 1;
+      if (span > GETLOGS_MAX_BLOCKS) throw new Error(`eth_getLogs is limited to a 10,000 range (asked ${span})`);
+      return rpc(method, params);
+    }
+    const p = params[0];
+    xcalls.push(p);
+    if (unsupported) throw new Error('base.example: {"code":-32601,"message":"The method alchemy_getAssetTransfers does not exist/is not available"}');
+    const lo = parseInt(p.fromBlock, 16), hi = parseInt(p.toBlock, 16);
+    const all = chain.filter((l) => {
+      const b = parseInt(l.blockNumber, 16);
+      return b >= lo && b <= hi && l.address === p.contractAddresses[0] && (!p.fromAddress || topic(p.fromAddress) === l.topics[1]) && (!p.toAddress || topic(p.toAddress) === l.topics[2]);
+    }).sort((x, y) => parseInt(x.blockNumber, 16) - parseInt(y.blockNumber, 16) || parseInt(x.logIndex, 16) - parseInt(y.logIndex, 16));
+    const at = p.pageKey ? Number(p.pageKey.slice(2)) : 0;
+    const rows = all.slice(at, at + page).map((l) => ({ blockNum: l.blockNumber, uniqueId: `0xtx${parseInt(l.blockNumber, 16)}:log:${parseInt(l.logIndex, 16)}`, from: "0x" + l.topics[1].slice(-40), to: "0x" + l.topics[2].slice(-40), rawContract: { value: "0x" + BigInt(l.data).toString(16), address: l.address } }));
+    const out = { transfers: mangle ? mangle(rows) : rows, ...(at + page < all.length ? { pageKey: `k-${at + page}` } : {}) };
+    return out;
+  };
+  const W = addr("c2");
+  const SPAN = 302_400, latest = 60_000_000, start = latest - SPAN;
+  const fleet = (fundBlock, n = 5) => { const o = [], p = []; for (let i = 1; i <= n; i++) { o.push(log(W, P(9200 + i), usd(0.2), fundBlock, i)); for (let k = 0; k < 12; k++) p.push({ wallet: W, payer: P(9200 + i), usd: 0.01, pos: posOf(start + 100 + k, i) }); } return { o, p }; };
+  const far = fleet(start - 1_296_000 - 10_000);
+  const run = (over = {}, fl = far, extraOuts = []) => {
+    const xcalls = [];
+    return scanOnce({ sellers: [seller(W, "seller-by-address.example")], pays: fl.p, outs: [...fl.o, ...extraOuts], state: createFundingState(USDC), latest, span: SPAN, historyFrom: 2_797_221, rpcOpts: { wrap: indexed({ xcalls, ...(over.index || {}) }) }, readOpts: { addressTransfers: true, ...(over.read || {}) } }).then((r) => ({ ...r, xcalls }));
+  };
+
+  // The history the bound made unreadable (section 0) is read: one call for the wallet's whole outbound, one per funded payer for its transfers in.
+  const a = await run();
+  const h = a.stats.history;
+  ok(h.byAddress === 1 && h.read === 1 && h.failed === 0 && h.tooLarge === 0 && a.ev[W].fundingRead === true && a.ev[W].selfFundedCalls === 60 && a.ev[W].circular === true, `a history from the token's deployment block is read by address at the bound: all 60 funded payments netted, the wallet circular (${JSON.stringify({ byAddress: h.byAddress, calls: h.calls, transferCalls: h.transferCalls, selfFundedCalls: a.ev[W].selfFundedCalls })})`);
+  ok(a.xcalls.length === 6 && h.transferCalls === 7 && h.calls === 7 && a.calls.every((c) => c.span <= GETLOGS_MAX_BLOCKS), `...in ${a.xcalls.length} index calls and one tail log read (${h.transferCalls} calls), no eth_getLogs wider than 10,000 blocks`);
+  const first = a.xcalls[0];
+  ok(first.fromAddress === W && first.toAddress === undefined && first.contractAddresses[0] === USDC && JSON.stringify(first.category) === '["erc20"]' && parseInt(first.fromBlock, 16) === 2_797_221 && parseInt(first.toBlock, 16) === latest - SF.FUNDING_DEFAULTS.transferTailBlocks && first.order === "asc" && first.maxCount === "0x3e8", "the first is the wallet's own outbound of the token, from the deployment block to the tail, oldest first, 1,000 to a page");
+  ok(a.xcalls.slice(1).every((c) => c.toAddress === W && /^0x/.test(c.fromAddress) && parseInt(c.toBlock, 16) === start - 1), "the rest are each funded payer's transfers to the wallet before the window");
+  const tail = a.calls.filter((c) => parseInt(c.fromBlock, 16) === latest - SF.FUNDING_DEFAULTS.transferTailBlocks + 1 && parseInt(c.toBlock, 16) === latest && Array.isArray(c.topics[2]));
+  ok(tail.length === 1 && tail[0].span === SF.FUNDING_DEFAULTS.transferTailBlocks, "the last 2,000 blocks before the cursor are read by eth_getLogs, targeted at the new payers (the index trails the head)");
+
+  // A funding transfer inside the tail is found by that log read, once.
+  const st = createFundingState(USDC);
+  const tailOut = [log(W, P(9201), usd(0.2), start - 500_000, 1), log(W, P(9201), usd(0.3), latest - 100, 2)];
+  const acc0 = initWalletAccumulator([seller(W, "seller-by-address.example")]);
+  foldTransfers(acc0, [{ wallet: W, payer: P(9201), usd: 0.01, pos: posOf(start + 5, 1) }]);
+  const rpcT = indexed()(fakeRpc(tailOut), tailOut);
+  await readSellerFunding({ rpc: rpcT, token: USDC, state: st, wallets: paidInOrder(acc0), latest, windowStartBlock: start, now: NOW });
+  const ht = await readPayerHistory({ rpc: rpcT, token: USDC, state: st, wallets: paidInOrder(acc0), windowStartBlock: start, historyFromBlock: 2_797_221, addressTransfers: true, now: NOW });
+  const fundsT = ht.histories.get(W)?.funds.get(P(9201)) || [];
+  ok(fundsT.length === 2 && fundsT[0][0] === posOf(start - 500_000, 1) && fundsT[1][0] === posOf(latest - 100, 2) && fundsT[1][1] === usd(0.3), "a transfer before the tail comes from the index and one inside it from the log read: both, in chain order, neither twice");
+
+  // A busy sender: its outbound is paged; past the wide page cap the read turns to one payer at a time.
+  const noise = (n) => Array.from({ length: n }, (_, i) => log(W, P(20_000 + (i % 3000)), usd(0.01), 3_000_000 + i, 0));
+  const b = await run({}, far, noise(2500));
+  ok(b.stats.history.byAddress === 1 && b.xcalls.filter((c) => !c.toAddress).length === 3 && b.xcalls.filter((c) => !c.toAddress).map((c) => c.pageKey || null).join() === ",k-1000,k-2000" && b.ev[W].selfFundedCalls === 60, "2,505 outbound transfers are three pages by page key, and the funding among them is found");
+  const c = await run({}, far, noise(5500));
+  ok(c.stats.history.byAddress === 1 && c.xcalls.filter((x) => !x.toAddress).length === 5 && c.xcalls.filter((x) => x.fromAddress === W && x.toAddress).length === 5 && c.ev[W].selfFundedCalls === 60 && c.stats.history.transferCalls <= SF.FUNDING_DEFAULTS.transferWalletMaxCalls, `a sender past the wide page cap (${SF.FUNDING_DEFAULTS.transferWideMaxPages} pages) is read one payer at a time instead, inside the wallet's calls (${c.stats.history.transferCalls} of ${SF.FUNDING_DEFAULTS.transferWalletMaxCalls})`);
+
+  // FAIL SAFE. Every way the read can fall short leaves the wallet as an unread history leaves it today:
+  // not in `histories`, fundingRead not true, nothing netted, not called circular.
+  const unread = (r) => r.ev[W].fundingRead !== true && r.ev[W].selfFundedCalls === 0 && r.ev[W].circular !== true;
+  const d = await run({ read: { transferWalletMaxCalls: 3 } });
+  ok(unread(d) && d.stats.history.byAddress === 0 && d.stats.history.transferTooLarge === 1 && d.stats.history.failed === 1 && d.stats.history.transferCalls === 3, `a wallet whose history takes more calls than it may spend is not read and waits (${d.stats.history.transferCalls} calls spent, never more than its cap)`);
+  const e = await run({ read: { maxCalls: 4 } });
+  ok(unread(e) && e.stats.history.byAddress === 0 && e.stats.history.budgetExhausted === true && e.stats.calls + e.stats.history.calls <= 4, "the scan's call budget ending first leaves it unread too, and no call is made past the budget");
+  const u = await run({ index: { unsupported: true } });
+  ok(unread(u) && u.xcalls.length === 1 && u.stats.history.transferOff === "unsupported" && u.stats.history.tooLarge === 1 && u.calls.every((x) => x.span <= GETLOGS_MAX_BLOCKS), "a lane without the method is asked once, then read by block ranges under the bound: the history is too large there and stays unread, marked so");
+  const m = await run({ index: { mangle: (rows) => rows.map((t) => ({ ...t, uniqueId: "0xtx" })) } });
+  ok(unread(m) && m.stats.history.transferOff === "malformed" && m.stats.history.byAddress === 0, "an answer whose transfers carry no log index is not taken as read (no position, no order): unread");
+  const o = await run({ index: { mangle: (rows) => rows.map((t) => ({ ...t, rawContract: { ...t.rawContract, address: addr("ee") } })) } });
+  ok(unread(o) && o.stats.history.transferOff === "malformed", "nor is one holding a transfer of another token than the one asked for");
+  const partial = await run({ index: { page: 1000 }, read: { transferWideMaxPages: 1, transferWalletMaxCalls: 4 } }, far, noise(2500));
+  ok(unread(partial) && !partial.ev[W].fundingRead, "a paged read cut at its page cap with no calls left for the payers is never presented as complete");
+
+  // A lane that is not the keyed one keeps its reads: no index call unless the caller asks for it.
+  const plain = await scanOnce({ sellers: [seller(W, "seller-by-address.example")], pays: far.p, outs: far.o, state: createFundingState(USDC), latest, span: SPAN, historyFrom: latest - SPAN - 1_400_000, readOpts: { maxLogBlocks: Infinity }, rpcOpts: { wrap: (rpc) => async (method, params) => { if (method !== "eth_getLogs") throw new Error("only eth_getLogs here"); return rpc(method, params); } } });
+  ok(plain.ev[W].fundingRead === true && plain.ev[W].selfFundedCalls === 60 && plain.stats.history.byAddress === 0 && plain.calls.some((x) => x.span > GETLOGS_MAX_BLOCKS), "without addressTransfers and with no bound (another lane) the history is read by block ranges as wide as before");
+}
+// The sections below test the read machinery itself (splits, budgets, episodes,
+// progress) over a stub chain that has no range bound, at the widths they were
+// written for: they lift the bound. Production never does (asserted above).
+SF.FUNDING_DEFAULTS.maxLogBlocks = Infinity;
 
 // --- 1. What is never a wallet ----------------------------------------------------
 ok(!isScannableWallet(ZERO_ADDRESS, USDC) && !isScannableWallet(USDC, USDC) && !isScannableWallet(USDC.toUpperCase().replace("0X", "0x"), USDC) && isScannableWallet(addr("11"), USDC),

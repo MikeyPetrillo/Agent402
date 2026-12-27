@@ -166,10 +166,14 @@ export function preValidateInput(def, req, { anyThrow = false } = {}) {
     }
   }
   if (!message) return null;
-  return {
-    status: 400,
-    body: { error: message, tool: def.slug, errorCode: "invalid_input", expected: schema.properties || {}, required, example: def.discovery?.input || {}, ...howToCallField(def) },
-  };
+  return { status: 400, body: inputRefusalBody(def, message) };
+}
+
+/** The self-correcting body of an input 400: the message, the tool, the
+ *  stable code, what the tool expects, its example and a ready-to-run call. */
+export function inputRefusalBody(def, message) {
+  const schema = def?.discovery?.inputSchema || {};
+  return { error: message, tool: def.slug, errorCode: "invalid_input", expected: schema.properties || {}, required: Array.isArray(schema.required) ? schema.required : [], example: def.discovery?.input || {}, ...howToCallField(def) };
 }
 
 /** Merge `ignoredParams` into a JSON object answer when the request carried

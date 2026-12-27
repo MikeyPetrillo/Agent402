@@ -19,6 +19,7 @@ import { limiterKey } from "./rate-limit.js";
 import { chargeCancelledForClientGone, clientGoneBeforeFirstByte, clientGoneError } from "./hangup-settlement.js";
 import { responseOnce } from "./response-events.js";
 import { notChargedHere } from "./not-charged.js";
+import { allowanceOf } from "./allowance-state.js";
 
 const scope = new AsyncLocalStorage();
 /** The key every request-less call with no caller of its own shares, so its
@@ -150,11 +151,17 @@ export function currentCallUnpaid() {
 /** True when `req` carries no payment its gate accepted, on a server that
  *  charges for calls. The gates leave a payment on the request only when they
  *  took it: the x402 paywall verifies a PAYMENT-SIGNATURE (or X-PAYMENT)
- *  before any handler runs, and the proof-of-work, trial and allowance gates
- *  drop every payment header before theirs does; the Tempo, Stripe and credits
- *  gates set their own flag on the request (own property, strictly true). */
+ *  before any handler runs, and the proof-of-work and trial gates drop every
+ *  payment header before theirs does; the Tempo, Stripe and credits gates set
+ *  their own flag on the request (own property, strictly true). A first-call
+ *  allowance grant is read from its own state on the request. */
 export function isUnpaidRequest(req) {
   if (!isRequest(req) || freeModeOn()) return false;
+  // A first-call allowance grant (src/first-call-allowance.js) keeps its
+  // verified payment header and is never settled: the call pays nothing. A
+  // sponsored first call is paid from its campaign's budget, so it is not one.
+  const grant = allowanceOf(req);
+  if (grant && grant.kind !== "sponsored" && (grant.state === "claimed" || grant.state === "served")) return true;
   const own = (k) => Object.hasOwn(req, k) && req[k] === true;
   if (own("tempoSettling") || own("stripeSettling") || own("creditsSettling") || own("creditsSettled")) return false;
   const h = req.headers && typeof req.headers === "object" ? req.headers : {};
@@ -175,6 +182,30 @@ export function admissionCallerOf(req) {
   if (keys.length) return keys;
   if (isRequest(req)) return [ANONYMOUS_CALLER];
   return currentDispatchCallerKeys() || [IN_PROCESS_CALLER];
+}
+
+/** The keys a queue holds a request's place under (the large-image line, the
+ *  audio decode pool): admissionCallerOf, and for a request whose keys sign
+ *  nothing (its address, or none) but whose payment a gate took, that payment
+ *  first. A Solana, Algorand or Stellar payment and a card name no signed
+ *  payer, so two such buyers behind one address would be one caller and the
+ *  second refused as the first one's excess; each is its own caller instead.
+ *  The shared address key still follows, so an address holding the most
+ *  places gives one up at a hard bound as before. */
+export function placeCallerOf(req) {
+  const keys = admissionCallerOf(req);
+  if (!isRequest(req) || keys.some((k) => !/^ip:/.test(k) && k !== ANONYMOUS_CALLER)) return keys;
+  const paid = paidCallKeyOf(req) || gatePaidKeyOf(req);
+  return paid ? [paid, ...keys.filter((k) => k !== ANONYMOUS_CALLER)] : keys;
+}
+// The key of a payment an MPP gate took (its own flag on the request, own
+// property, strictly true) from the credential it was sent as.
+function gatePaidKeyOf(req) {
+  if (freeModeOn()) return null;
+  const own = (k) => Object.hasOwn(req, k) && req[k] === true;
+  if (!(own("tempoSettling") || own("stripeSettling"))) return null;
+  const auth = req.headers && typeof req.headers === "object" ? req.headers.authorization : null;
+  return typeof auth === "string" && auth ? `paid:${createHash("sha256").update(auth).digest("hex").slice(0, 32)}` : null;
 }
 
 const ANONYMOUS_KEYS = Object.freeze([ANONYMOUS_CALLER]);

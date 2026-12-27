@@ -344,7 +344,7 @@ const run = (mw, r) => new Promise((resolve) => {
   const TOKEN = "0x20c0000000000000000000000000000000000000", OTHER_TOKEN = "0x20c0000000000000000000000000000000000009";
   const VICTIM = "0x7777777777777777777777777777777777777777", BUYER = "0x2222222222222222222222222222222222222222";
   const saved = { r: process.env.TEMPO_RECIPIENT_ADDRESS, c: process.env.TEMPO_CURRENCY };
-  process.env.TEMPO_RECIPIENT_ADDRESS = OURS; delete process.env.TEMPO_CURRENCY;
+  process.env.TEMPO_RECIPIENT_ADDRESS = OURS; process.env.TEMPO_CURRENCY = "pathusd"; // TOKEN below
   const pad = (a) => `0x${a.slice(2).padStart(64, "0")}`;
   const memoFor = (id) => `0x${keccak256(toBytes("mpp")).slice(2, 10)}01${"0".repeat(40)}${keccak256(toBytes(id)).slice(2, 16)}`;
   const minted = (recipient = OURS, currency = TOKEN, amount = "10000") => Challenge.from({ realm: REALM, method: "tempo", intent: "charge", expires: new Date(Date.now() + 300_000).toISOString(), request: { amount, currency, recipient, decimals: 6, methodDetails: { chainId: 4217 } }, secretKey: SECRET });
@@ -396,7 +396,7 @@ const run = (mw, r) => new Promise((resolve) => {
   await send(credOf(chG, G));
   ok(recorded.length === 1 && recorded[0].payer === BUYER && recorded[0].pushHash === G && recorded[0].amount === "12345" && recorded[0].asset === TOKEN, `a transfer that paid this server is recorded with the chain's sender and value (${JSON.stringify(recorded[0] ? { payer: recorded[0].payer, amount: recorded[0].amount, asset: recorded[0].asset } : null)})`);
   if (saved.r === undefined) delete process.env.TEMPO_RECIPIENT_ADDRESS; else process.env.TEMPO_RECIPIENT_ADDRESS = saved.r;
-  if (saved.c !== undefined) process.env.TEMPO_CURRENCY = saved.c;
+  if (saved.c !== undefined) process.env.TEMPO_CURRENCY = saved.c; else delete process.env.TEMPO_CURRENCY;
 }
 
 // ---- the agent surfaces document the 451 while the block is on, and only then
@@ -626,8 +626,10 @@ const run = (mw, r) => new Promise((resolve) => {
     ok(RIGHT.test(read("docs/configuration.md")) && !WRONG.test(read("docs/configuration.md")), "docs/configuration.md carries the same sentence");
     const choiceText = Object.values(reference).map((g) => g?.SANCTIONS_GEO_CHOICE_COUNTRIES).find((v) => typeof v === "string") ?? reference.SANCTIONS_GEO_CHOICE_COUNTRIES ?? "";
     ok(/a paid request refused from Cuba, Iran or North Korea is always recorded/.test(choiceText) && !/Cuba, Iran and North Korea are always recorded/.test(choiceText), "docs/configuration.json: the choice variable says a paid refusal is what is recorded");
+    // .env.example is a short generated starter file (scripts/gen-self-host-docs.js):
+    // it names no sanctions setting, so it cannot say this another way.
     const example = read(".env.example").replace(/\n# ?/g, " ");
-    ok(/A paid request refused from a country you add is recorded/.test(example) && !/A refusal from a country you add is recorded/.test(example) && /leaves out CU, IR or KP/.test(example), ".env.example says the same, and that a list without a default no longer refuses it");
+    ok(!/SANCTIONS_GEO_COUNTRIES/.test(example) && !/A refusal from a country you add is recorded/.test(example) && /leaves out CU, IR or KP/.test(text), ".env.example carries no wording of its own for it, and the reference says a list without a default no longer refuses it");
   }
 }
 

@@ -28,6 +28,7 @@
 import { createHash } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery, withSchemaLock, withStateTx } from "./state-db.js";
 import { LISTING_SERVE_VERSION } from "./listing-serve-version.js";
+import { directoryPriceOf, directoryPriceFilter, directorySort } from "./tool-directory-price.js";
 
 /** On only when asked for and a state database is configured. */
 export function listingsStoreEnabled(env = process.env) {
@@ -49,6 +50,8 @@ const PAGE_STALE_MAX_MS = 15 * 60_000;
 // One advisory lock key for the seller order (any 64-bit constant).
 const SELLER_ORDER_LOCK = 4_022_310_847_115;
 /** A read the database could not answer: the route's error handler answers 503. */
+/** The serve version (src/listing-serve-version.js) whose rows first carried price_usd. */
+const PRICE_COLUMN_VERSION = 41;
 const unavailable = (e) => Object.assign(new Error(`tool directory temporarily unavailable (${String(e?.message || e).slice(0, 80)})`), { statusCode: 503 });
 
 /**
@@ -94,6 +97,18 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
   // rules at read time (projectRow), and only its filter columns (category,
   // networks, the search text) are the older build's.
   const reversion = { cursor: "", done: false, rewritten: 0 };
+  // The price column is empty on every row a build older than
+  // PRICE_COLUMN_VERSION wrote, and an empty price reads as "not published".
+  // Until those rows are rewritten a price filter or price sort would answer
+  // wrong, so it is left out and the answer says so (pricePending). Settled
+  // once: by the rewrite's one pass, or at the first read when the table
+  // already holds no such row (every boot after the first).
+  let priceSettled = false;
+  async function priceReady() {
+    if (priceSettled || reversion.done) return (priceSettled = true);
+    const r = await stateQuery(`SELECT 1 FROM ${S()}.index_listing_origins WHERE serve_version < $1 AND n_rows > 0 LIMIT 1`, [Math.min(serveVersion, PRICE_COLUMN_VERSION)]);
+    return (priceSettled = r.rows.length === 0);
+  }
   const stats = { versionDeferred: 0, writes: 0, skipped: 0, deletes: 0, rankUpdates: 0, queries: 0, renumbers: 0, reconciled: 0, stalePages: 0, categoryQueries: 0, failedWrites: 0, backfillGivenUp: 0 };
 
   async function ensure() {
@@ -121,6 +136,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
             category TEXT NOT NULL, category_served TEXT NOT NULL, networks TEXT NOT NULL, hay TEXT NOT NULL,
             rank INTEGER NOT NULL DEFAULT 0, seller_ord DOUBLE PRECISION NOT NULL DEFAULT 0,
             PRIMARY KEY (origin, pos));
+          ALTER TABLE ${s}.index_listings ADD COLUMN IF NOT EXISTS price_usd DOUBLE PRECISION;
           DROP INDEX IF EXISTS ${s}.index_listings_order_idx;
           CREATE INDEX IF NOT EXISTS index_listings_page_idx ON ${s}.index_listings (described DESC, rank, seller_ord, origin, pos);
           CREATE INDEX IF NOT EXISTS index_listings_seller_idx ON ${s}.index_listings (seller_key);
@@ -319,6 +335,8 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
             m: wf(x.method), r: wf(x.route), o: !!x.ours, d: !!x.flat.described,
             c: wf(String(x.flat.category || "").toLowerCase()), cs: wf(String(x.flat.category || "other")),
             n: wf((x.flat.networks || []).map((n) => String(n).toLowerCase()).join("\n")), h: wf(hayOf(x.flat)),
+            // The price as the page labels it (src/tool-directory-price.js): 0 free, null not published.
+            p: directoryPriceOf(x.flat),
           }));
           bodies.push(JSON.stringify(JSON.stringify(x.ours ? { row: x.flat } : { t: x.t, sellerName: listed.sellerName })));
           await tick();
@@ -327,9 +345,9 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
         await tick();
         const bodiesText = `[${bodies.join(",")}]`;
         await tick();
-        await c.query(`INSERT INTO ${s}.index_listings (origin, method, route, pos, ours, seller_key, described, category, category_served, networks, hay, seller_ord)
-          SELECT $1, u.m, u.r, (k - 1)::int, u.o, $2, u.d, u.c, u.cs, u.n, u.h, $3
-          FROM json_array_elements($4::text::json) WITH ORDINALITY AS e(v, k), json_to_record(e.v) AS u(m text, r text, o boolean, d boolean, c text, cs text, n text, h text)`,
+        await c.query(`INSERT INTO ${s}.index_listings (origin, method, route, pos, ours, seller_key, described, category, category_served, networks, hay, seller_ord, price_usd)
+          SELECT $1, u.m, u.r, (k - 1)::int, u.o, $2, u.d, u.c, u.cs, u.n, u.h, $3, u.p
+          FROM json_array_elements($4::text::json) WITH ORDINALITY AS e(v, k), json_to_record(e.v) AS u(m text, r text, o boolean, d boolean, c text, cs text, n text, h text, p float8)`,
           [origin, listed.sellerKey, ord, metaText]);
         await c.query(`INSERT INTO ${s}.index_listing_bodies (origin, pos, body) SELECT $1, (k - 1)::int, b FROM json_array_elements_text($2::text::json) WITH ORDINALITY AS e(b, k)`,
           [origin, bodiesText]);
@@ -468,7 +486,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
   }
 
   // ------------------------------------------------------------------- reads
-  function whereFor({ search = "", category = "", network = "", source = "", excludeOrigin = "" }) {
+  function whereFor({ search = "", category = "", network = "", source = "", excludeOrigin = "", price = "" }) {
     const params = [], parts = [];
     const add = (sql, v) => { params.push(v); parts.push(sql.replace("?", `$${params.length}`)); };
     const self = String(excludeOrigin || "").replace(/\/+$/, "").toLowerCase();
@@ -476,6 +494,9 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     const src = String(source || "").trim().toLowerCase();
     if (src === "ours") parts.push("ours");
     if (src === "third-party") parts.push("NOT ours");
+    // The price filter, on the column each write computes with the page's own reading.
+    const priceIs = directoryPriceFilter(price);
+    if (priceIs) parts.push(priceIs === "free" ? "price_usd = 0" : priceIs === "paid" ? "price_usd > 0" : "price_usd IS NULL");
     const cat = String(category || "").trim().toLowerCase();
     if (cat) add("category = ?", cat);
     const net = String(network || "").trim().toLowerCase();
@@ -489,7 +510,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
 
   /** A directory page: the in-memory directory's answer shape. */
   async function directory(args = {}) {
-    const pageKey = JSON.stringify([args.search || "", args.category || "", args.network || "", args.source || "", args.excludeOrigin || "", args.offset || 0, args.limit || 0]);
+    const pageKey = JSON.stringify([args.search || "", args.category || "", args.network || "", args.source || "", args.excludeOrigin || "", args.offset || 0, args.limit || 0, directoryPriceFilter(args.price), directorySort(args.sort)]);
     try {
       const value = await directoryFresh(args);
       lastPages.delete(pageKey);
@@ -508,8 +529,10 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
       throw unavailable(e);
     }
   }
-  async function directoryFresh(args) {
+  async function directoryFresh(asked) {
     await ensure();
+    const pricePending = Boolean(directoryPriceFilter(asked.price) || directorySort(asked.sort)) && !(await priceReady());
+    const args = pricePending ? { ...asked, price: "", sort: "" } : asked;
     // Our own rows are written in line when they change (a few hundred rows,
     // and a page without them would be wrong); crawled origins are written by
     // the flush timer, so a read never waits on a crawl's backlog.
@@ -536,7 +559,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     const ck = JSON.stringify([sql, params]);
     let c = counts.get(ck);
     // Unfiltered (only this server excluded): the totals already are the counts.
-    const unfiltered = params.length === (self ? 1 : 0) && !/\bours\b/.test(sql);
+    const unfiltered = params.length === (self ? 1 : 0) && !/\bours\b/.test(sql) && !/\bprice_usd\b/.test(sql);
     if (unfiltered) c = { at: now, matched: totals.total, described: totals.described };
     else if (!c || now - c.at > COUNTS_TTL_MS) {
       const r = await stateQuery(`SELECT count(*)::int AS matched, count(*) FILTER (WHERE described)::int AS described FROM ${s}.index_listings ${sql}`, params);
@@ -544,9 +567,12 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
       counts.set(ck, c);
       if (counts.size > COUNTS_MAX) counts.delete(counts.keys().next().value);
     }
-    const page = await stateQuery(`SELECT p.origin, p.ours, b.body FROM (SELECT origin, pos, ours, described, rank, seller_ord FROM ${s}.index_listings ${sql}
-      ORDER BY described DESC, rank, seller_ord, origin, pos LIMIT ${lim} OFFSET ${off}) p JOIN ${s}.index_listing_bodies b ON b.origin = p.origin AND b.pos = p.pos
-      ORDER BY p.described DESC, p.rank, p.seller_ord, p.origin, p.pos`, params);
+    // A price sort leads the order (a row with no price last either way); ties keep the directory's own order.
+    const order = directorySort(args.sort);
+    const byPrice = (col) => (order === "price-asc" ? `${col} ASC NULLS LAST, ` : order === "price-desc" ? `${col} DESC NULLS LAST, ` : "");
+    const page = await stateQuery(`SELECT p.origin, p.ours, b.body FROM (SELECT origin, pos, ours, described, rank, seller_ord, price_usd FROM ${s}.index_listings ${sql}
+      ORDER BY ${byPrice("price_usd")}described DESC, rank, seller_ord, origin, pos LIMIT ${lim} OFFSET ${off}) p JOIN ${s}.index_listing_bodies b ON b.origin = p.origin AND b.pos = p.pos
+      ORDER BY ${byPrice("p.price_usd")}p.described DESC, p.rank, p.seller_ord, p.origin, p.pos`, params);
     // Text, not jsonb: jsonb reorders object keys, and a served row keeps the
     // key order the in-memory directory serves.
     const results = page.rows.map((x) => { const b = JSON.parse(x.body); return x.ours ? b.row : projectRow(x.origin, b.t, b.sellerName); });
@@ -558,6 +584,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
       offset: off,
       limit: lim,
       described: c.described,
+      ...(pricePending ? { pricePending: true } : {}),
       results,
     };
   }

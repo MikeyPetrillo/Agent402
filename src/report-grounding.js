@@ -77,9 +77,49 @@
 //   - rest of a count: where the material writes "N of M" and the report
 //     writes both, M - N ("the 71 not shown" of "20 of 91") and either part as
 //     a percentage of M.
-// Any other figure the writer derives (a difference or a ratio of two figures
-// in general, a growth rate) is not traced and is reported as unsupported: the
+// SHOWN WORK (operandDerivations, counted in `supported`, `derivedSupported`
+// and by name in `derivedBy`): a figure the plain match and the forms above
+// left is recomputed from the figures the report writes beside it. The
+// operands are the other figures of the same sentence and the one before it
+// on the same line (at most DERIVE_OPERANDS_MAX, the nearest first), and only
+// those the plain match found in the material: a figure that was itself
+// derived, or not found, is never an operand. Each derivation is named, and
+// most need the sentence to name them too:
+//   - sum: operands that follow one another in the sentence (2 to
+//     DERIVE_WINDOW_MAX), or any two, added; the sentence says "total",
+//     "combined", "together", "in all" or the like;
+//   - mean: the same operands averaged; the sentence says "average", "mean",
+//     "a year", "per", "each" or the like, or marks the figure approximate;
+//   - difference: one operand less another; the sentence says "more", "less",
+//     "rose", "fell", "increase", "gap", "change" or the like;
+//   - ratio: one operand over another, for a multiple ("2.5x"), where the
+//     sentence says "times", "fold" or "ratio", or as a rate where it says
+//     "average", "per" or "each" ("$104.95 per share");
+//   - percent: one operand as a percentage of another (at most 100), over
+//     the DERIVE_PERCENT_OPERANDS figures nearest the percentage;
+//   - percent_change: the difference of two of those over either, where the
+//     sentence names a change (the difference words above); and two
+//     percentages added or subtracted the same way;
+//   - approximation: a round figure the report marks approximate ("about",
+//     "roughly", "approximately", "around", "nearly", "almost", "some", "~")
+//     against a figure of the material within DERIVE_REL_TOL of it.
+// An operand is read as written and as each figure of the material it rounds
+// (at most DERIVE_RESOLVE_MAX), so "$1.2 million to $1.5 million, up 22%" is
+// recomputed from the two figures the material holds. The result must equal
+// the figure at its written precision (rounding, or truncation for an exact
+// amount); a figure written round, at a scale or as approximate also takes
+// DERIVE_REL_TOL of its value. Nothing else clears a figure: an average or a
+// change over rows the report does not write, a figure from two sentences
+// apart or a chain of two derivations is reported as unsupported, and the
 // field says the number could not be traced, not that it is wrong.
+// KNOWN LIMIT: the pass proves that a figure follows from figures beside it,
+// not that the writer meant that derivation. An invented whole percentage
+// written next to two true figures is cleared when their quotient happens to
+// round to it (about one chance in a hundred for each pair tried, at most six
+// pairs), and an invented amount when a named sum, difference or mean of the
+// figures beside it happens to land on it at its written precision.
+// `derivations: false` runs the check without this pass (the measure script
+// compares the two: scripts/report-grounding-measure.js).
 // NOT A CLAIM either: a recommendation's own setting, a plain span of time of
 // at most three digits after "at", "every", "within", "after" or "by" in a
 // sentence that opens with an instruction verb ("Set a monitoring alert at 30
@@ -571,6 +611,157 @@ function supportedBy(sorted, claim) {
   return false;
 }
 
+// ---- Shown work: a figure recomputed from the figures written beside it ----
+export const DERIVE_OPERANDS_MAX = 8;   // operands read around one figure
+export const DERIVE_PERCENT_OPERANDS = 4; // of those, the nearest, tried as the two figures of a percentage
+export const DERIVE_WINDOW_MAX = 6;     // operands in one sum or mean
+export const DERIVE_RESOLVE_MAX = 3;    // material figures one written operand may round
+export const DERIVE_REL_TOL = 0.005;    // slack of a round, scaled or approximate figure
+export const DERIVE_CLAIMS_MAX = 60;    // unsupported figures the pass reads
+const DERIVE_CONTEXT_MAX_CHARS = 1200;
+const SUM_CUE = /\b(?:total(?:s|ed|ing|led|ling)?|combined|together|sum(?:s|med)?|altogether|in all|aggregate|cumulative(?:ly)?|overall|add(?:s|ed)? up|plus)\b/i;
+const MEAN_CUE = /\b(?:averag(?:e|es|ed|ing)|mean|per|a year|a month|a quarter|each|apiece|annual(?:ly)?|yearly|monthly)\b/i;
+const DIFF_CUE = /\b(?:difference|differ(?:s|ed)?|more|less|fewer|increas(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|rose|rise(?:s|n)?|rising|fell|fall(?:s|en|ing)?|drop(?:s|ped|ping)?|declin(?:e|es|ed|ing)|grew|grow(?:s|n|th|ing)?|gain(?:s|ed)?|los[st]|up|down|gap|chang(?:e|es|ed|ing)|higher|lower|above|below|exceed(?:s|ed|ing)?|net|remain(?:s|ing|der)|rest|left|spread|swing|jump(?:s|ed)?|cut|reduc(?:e|es|ed|tion))\b/i;
+const RATIO_CUE = /\b(?:times|fold|ratio|multiple|for every)\b/i;
+const HEDGE_BEFORE = /(?:\b(?:about|around|roughly|approximately|approx\.?|nearly|almost|some|circa|close to)|~|\u2248)[ \t]*(?:(?:US)?\$|USD[ \t]?|EUR[ \t]?|GBP[ \t]?|\u20ac|\u00a3)?[-\u2212]?$/i;
+
+// Where the sentence around `index` starts and ends, and where the sentence
+// before it on the same line starts. A sentence ends at a line break or at
+// ". ", "! " or "? " (a decimal point has no space after it); a split at an
+// abbreviation only narrows the context.
+function sentenceSpan(text, index) {
+  const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+  let lineEnd = text.indexOf("\n", index);
+  if (lineEnd < 0) lineEnd = text.length;
+  const floor = Math.max(lineStart, index - DERIVE_CONTEXT_MAX_CHARS);
+  const cuts = [];
+  const re = /[.!?]["')\]]*[ \t]+/g;
+  re.lastIndex = floor;
+  let m;
+  while ((m = re.exec(text)) && m.index < index) cuts.push(m.index + m[0].length);
+  const start = cuts.length ? cuts[cuts.length - 1] : floor;
+  const before = cuts.length > 1 ? cuts[cuts.length - 2] : floor;
+  const tail = /[.!?]["')\]]*(?=[ \t]|$)/g;
+  tail.lastIndex = index;
+  const e = tail.exec(text.slice(0, Math.min(lineEnd, index + DERIVE_CONTEXT_MAX_CHARS)));
+  const end = e ? e.index + e[0].length : Math.min(lineEnd, index + DERIVE_CONTEXT_MAX_CHARS);
+  return { before, start, end };
+}
+
+// The values of `sorted` in [lo, hi), at most `max`.
+function valuesIn(sorted, lo, hi, max) {
+  let a = 0, b = sorted.length;
+  while (a < b) { const mid = (a + b) >> 1; if (sorted[mid] < lo) a = mid + 1; else b = mid; }
+  const out = [];
+  for (let k = a; k < sorted.length && sorted[k] < hi && out.length < max; k++) if (out[out.length - 1] !== sorted[k]) out.push(sorted[k]);
+  return out;
+}
+
+// What a written operand may stand for: its value as written, and each
+// figure of the material within its written precision.
+function operandValues(pool, o) {
+  const v = Math.abs(o.value);
+  const eps = Math.max(v, 1) * 1e-9;
+  const out = [v];
+  for (const x of valuesIn(pool, v - o.unit / 2 - eps, v + (o.rounded ? o.unit / 2 : o.unit) + eps, DERIVE_RESOLVE_MAX)) if (!out.includes(x)) out.push(x);
+  return out;
+}
+
+// Every pick of one value per operand, at most `max` picks (the written
+// values first).
+function picksOf(lists, max = 27) {
+  let out = [[]];
+  for (const l of lists) {
+    const next = [];
+    for (const p of out) for (const x of l) { if (next.length < max) next.push([...p, x]); }
+    out = next;
+  }
+  return out;
+}
+
+/** The name of the derivation that reproduces `claim` from `operands` (the
+ *  figures written beside it that the material holds), or null. `text` is the
+ *  sentence read for the words that name a derivation; `hedged` says the
+ *  report marks the figure approximate. */
+function derivationOf(claim, operands, pool, text, hedged, near = null) {
+  const v = Math.abs(claim.value);
+  if (!(v > 0) || !Number.isFinite(v)) return null;
+  const ratioKind = claim.kind === "pct" || claim.kind === "mult";
+  const loose = hedged || claim.rounded || claim.scale > 1;
+  const eps = Math.max(v, 1) * 1e-9;
+  const slack = loose && !ratioKind ? Math.max(claim.unit / 2, DERIVE_REL_TOL * v) : claim.unit / 2;
+  const lo = v - slack - eps;
+  const hi = v + (loose || ratioKind ? slack : claim.unit) + eps;
+  const is = (x) => Number.isFinite(x) && x >= lo && x < hi;
+  const amounts = operands.filter((o) => o.kind === "plain" || o.kind === "currency" || o.kind === "scaled");
+  const percents = operands.filter((o) => o.kind === "pct");
+  const vals = new Map(operands.map((o) => [o, operandValues(pool, o)]));
+  const pairs = (list, fn) => {
+    for (let i = 0; i < list.length; i++) for (let j = 0; j < list.length; j++) {
+      if (i === j) continue;
+      for (const a of vals.get(list[i])) for (const b of vals.get(list[j])) if (fn(a, b)) return true;
+    }
+    return false;
+  };
+  const windows = (list, fn) => {
+    for (let from = 0; from < list.length; from++) {
+      for (let n = 2; n <= DERIVE_WINDOW_MAX && from + n <= list.length; n++) {
+        for (const pick of picksOf(list.slice(from, from + n).map((o) => vals.get(o)))) if (fn(pick.reduce((a, x) => a + x, 0), n)) return true;
+      }
+    }
+    return false;
+  };
+  const sums = SUM_CUE.test(text), means = MEAN_CUE.test(text) || hedged, diffs = DIFF_CUE.test(text);
+  if (claim.kind === "pct") {
+    // A percentage has a wide target (a whole percent is one part in a
+    // hundred of every pair), so only the figures nearest it are tried.
+    const close = near ? amounts.filter((o) => near.has(o)) : amounts;
+    if (pairs(close, (a, b) => b > 0 && a <= b && is((100 * a) / b))) return "percent";
+    if (diffs && pairs(close, (a, b) => b > 0 && a !== b && is((100 * Math.abs(a - b)) / b))) return "percent_change";
+    if (diffs && pairs(percents, (a, b) => a > b && is(a - b))) return "difference";
+    if (sums && (windows(percents, (s) => is(s)) || pairs(percents, (a, b) => is(a + b)))) return "sum";
+    return null;
+  }
+  if (claim.kind === "mult") return pairs(amounts, (a, b) => b > 0 && is(a / b)) ? "ratio" : null;
+  if (claim.kind !== "plain" && claim.kind !== "currency" && claim.kind !== "scaled") return null;
+  if (sums && (windows(amounts, (s) => is(s)) || pairs(amounts, (a, b) => is(a + b)))) return "sum";
+  if (diffs && pairs(amounts, (a, b) => a > b && is(a - b))) return "difference";
+  if (means && (windows(amounts, (s, n) => is(s / n)) || pairs(amounts, (a, b) => is((a + b) / 2)))) return "mean";
+  if (RATIO_CUE.test(text) && claim.kind === "plain" && pairs(amounts, (a, b) => b > 0 && is(a / b))) return "ratio";
+  // A rate: an amount over a count ("an average of $104.95 per share").
+  if (MEAN_CUE.test(text) && pairs(amounts, (a, b) => b > 1 && a > b && is(a / b))) return "ratio";
+  return null;
+}
+
+// The shown-work pass over the claims still unsupported: Map(claim -> the
+// derivation's name). `claims` is every claim of the prose, in order.
+function operandDerivations(scanned, claims, left, pool) {
+  const found = new Map();
+  const text = String(scanned || "").slice(0, PROSE_MAX_CHARS);
+  const plain = new Map();
+  const supported = (c) => { let v = plain.get(c); if (v === undefined) { v = supportedBy(pool, c); plain.set(c, v); } return v; };
+  for (const c of left.slice(0, DERIVE_CLAIMS_MAX)) {
+    const span = sentenceSpan(text, c.index);
+    const sentence = text.slice(span.start, span.end);
+    const hedged = HEDGE_BEFORE.test(text.slice(Math.max(span.start, c.index - 24), c.index));
+    const nearest = claims
+      .filter((o) => o !== c && o.index >= span.before && o.index < span.end && o.kind !== "bps" && supported(o))
+      .sort((a, b) => Math.abs(a.index - c.index) - Math.abs(b.index - c.index))
+      .slice(0, DERIVE_OPERANDS_MAX);
+    const operands = [...nearest].sort((a, b) => a.index - b.index);
+    const near = new Set(nearest.slice(0, DERIVE_PERCENT_OPERANDS));
+    let by = operands.length >= 2 ? derivationOf(c, operands, pool, sentence, hedged, near) : null;
+    // A round figure the report marks approximate, against the material itself.
+    if (!by && hedged && (c.rounded || c.scale > 1) && (c.kind === "plain" || c.kind === "currency" || c.kind === "scaled")) {
+      const v = Math.abs(c.value);
+      const slack = Math.max(c.unit / 2, DERIVE_REL_TOL * v);
+      if (anyIn(pool, v - slack, v + slack)) by = "approximation";
+    }
+    if (by) found.set(c, by);
+  }
+  return found;
+}
+
 function contextOf(prose, claim) {
   const s = String(prose);
   const from = Math.max(0, claim.index - 50);
@@ -640,7 +831,7 @@ export function maskWithheldNames(prose, names) {
  * third-party names the grounding copy withheld: masked in the prose before
  * its claims are read. Never throws: a failure inside reads verdict "unchecked".
  */
-export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_CAP, withheldNames = null } = {}) {
+export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_CAP, withheldNames = null, derivations = true } = {}) {
   try {
     const scanned = withheldNames ? maskWithheldNames(prose, withheldNames) : prose;
     const claims = extractClaims(scanned, cap);
@@ -649,6 +840,7 @@ export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_C
     // The plain match first; the derived forms only for what it left.
     let left = claims.filter((c) => !supportedBy(pool, c));
     let derivedSupported = 0;
+    const derivedBy = {};
     if (left.length) {
       const scales = headerScales(parts);
       if (scales.size) {
@@ -709,6 +901,16 @@ export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_C
           derivedSupported += shared.size;
         }
       }
+      // Shown work: what is still left, recomputed from the figures written
+      // beside it (see the header).
+      if (left.length && derivations) {
+        const shown = operandDerivations(scanned, claims, left, pool);
+        if (shown.size) {
+          left = left.filter((c) => !shown.has(c));
+          derivedSupported += shown.size;
+          for (const by of shown.values()) derivedBy[by] = (derivedBy[by] || 0) + 1;
+        }
+      }
     }
     const unsupported = [];
     const seen = new Set();
@@ -725,6 +927,7 @@ export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_C
       claimsFound: found,
       supported: claims.length - unsupportedCount,
       derivedSupported,
+      ...(Object.keys(derivedBy).length ? { derivedBy } : {}),
       unsupportedCount,
       unsupported,
       ...(unsupportedCount > unsupported.length ? { unsupportedListed: unsupported.length } : {}),
@@ -889,7 +1092,7 @@ export function combineGrounding(parts) {
     ...(unsupportedCount > unsupported.length ? { unsupportedListed: unsupported.length } : {}),
     claimCap: GROUNDING_CLAIM_CAP,
     ...partialFields(found, checked),
-    parts: Object.fromEntries(named.map(([k, g]) => [k, { verdict: g.verdict, checked: g.checked, unsupportedCount: g.unsupportedCount }])),
+    parts: Object.fromEntries(named.map(([k, g]) => [k, { verdict: g.verdict, checked: g.checked, unsupportedCount: g.unsupportedCount, ...(g.rewrite ? { rewrite: g.rewrite } : {}) }])),
   };
 }
 
@@ -907,9 +1110,12 @@ export function shownGroundingNote(g) { return groundingNoteShown() ? groundingN
  *  shows it says the same thing. It says what the check reads: the figures
  *  only (not names, dates or wording), each found as written or as one of the
  *  derived forms the check recomputes (a column total, a share of a stated
- *  total, the rest of a stated count, a table's stated unit); and that a
+ *  total, the rest of a stated count, a table's stated unit, or a sum, an
+ *  average or a difference of figures written beside it); and that a
  *  figure it could not find may be another calculation, a general fact (a
- *  protocol's default) or an error. */
+ *  protocol's default) or an error. It never says a report passed: a report
+ *  with nothing to say gets no sentence, and one whose rewrite
+ *  (src/report-rewrite.js) still left figures unconfirmed says how many. */
 export const GROUNDING_NOTE_SCOPE = "The check reads figures only, not names, dates or wording.";
 export function groundingNote(g) {
   if (!g || typeof g !== "object") return null;
@@ -918,7 +1124,12 @@ export function groundingNote(g) {
     const shown = (Array.isArray(g.unsupported) ? g.unsupported : []).slice(0, 5).map((u) => String(u?.text || "")).filter(Boolean);
     const list = shown.length ? `: ${shown.join(", ")}${n > shown.length ? ", and others" : ""}` : "";
     const one = n === 1;
-    return `An automatic check looked for each figure in this report in the data it was written from, as written or as a total, share, remainder or table unit it could recompute, and did not find ${one ? "one figure" : `${n} figures`}${list}. ${one ? "It may be" : "Each may be"} another calculation from that data, a general fact or an error; check ${one ? "it" : "them"} against the sources before relying on ${one ? "it" : "them"}. ${GROUNDING_NOTE_SCOPE}`;
+    // A report that was rewritten once for the figures its first check did
+    // not find (src/report-rewrite.js) says so, and how many are still left.
+    const rw = g.rewrite && typeof g.rewrite === "object" && (g.rewrite.state === "kept" || g.rewrite.state === "discarded") ? g.rewrite : null;
+    const first = rw ? Number(rw.firstUnsupportedCount) || 0 : 0;
+    const rewritten = rw ? ` The report was rewritten once to correct or remove the ${first === 1 ? "figure" : `${first} figures`} a first check did not find, and ${one ? "one figure" : `${n} figures`} could still not be confirmed.` : "";
+    return `An automatic check looked for each figure in this report in the data it was written from, as written or as a total, average, difference, share, remainder or table unit it could recompute, and could not confirm ${one ? "one figure" : `${n} figures`}${list}.${rewritten} ${one ? "It may be" : "Each may be"} another calculation from that data, a general fact or an error; check ${one ? "it" : "them"} against the sources before relying on ${one ? "it" : "them"}. ${GROUNDING_NOTE_SCOPE}`;
   }
   if (g.verdict === "ok" && g.truncated === true && Number(g.checked) > 0) {
     return `An automatic check found the first ${g.checked} of ${g.claimsFound} figures in this report in the data it was written from; the rest were not checked. ${GROUNDING_NOTE_SCOPE}`;

@@ -19,7 +19,7 @@
       },
       "walletKey": {
         "type": "string",
-        "description": "Optional EVM private key for x402 USDC payment (needs @x402/fetch + @x402/evm + viem installed). Precedence: this, then AGENT402_WALLET_KEY, then the wallet `setup` generates at ~/.openclaw/agent402/wallet.key."
+        "description": "Optional EVM private key for x402 USDC payment. Precedence: this, then AGENT402_WALLET_KEY, then the wallet `setup` generates at ~/.openclaw/agent402/wallet.key."
       },
       "port": {
         "type": "number",
@@ -27,7 +27,7 @@
       },
       "upstream": {
         "type": "string",
-        "description": "Agent402 gateway base URL (default https://agent402.tools)."
+        "description": "Agent402 gateway base URL. Precedence: this, then AGENT402_URL, AGENT402_BASE_URL, AGENT402_UPSTREAM, then https://agent402.tools. At another host set here, only the creditsKey or walletKey in this config is used, never a key from the environment."
       },
       "pricing": {
         "type": "string",

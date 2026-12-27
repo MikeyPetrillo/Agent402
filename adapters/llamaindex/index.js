@@ -17,14 +17,16 @@
 // The returned tools are FunctionTool instances, usable by any LlamaIndex
 // agent that accepts them.
 
-import { Agent402 } from "agent402-client";
+import { Agent402, Agent402Error, WalletRequiredError, UnknownToolError, errorOfAnswer, agent402ErrorOf, isNetworkFailure, noteHost, toolErrorResult, creditsKeySetting, baseUrlSetting, creditsPayFor } from "agent402-client";
+// The error family of agent402-client: every failure of a tool call is an
+// Agent402Error with a stable `code`, the same classes the client throws.
+export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 import { CATALOG_TOOLS, catalogToolRunner, defaultSlugsOf, isCatalogTool } from "./catalog-tools.js";
 export { CATALOG_TOOL_NAMES, FLAGSHIP_SLUGS } from "./catalog-tools.js";
 
-const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-function-tools/0.6.2";
+const USER_AGENT = "agent402-function-tools/0.6.3";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -122,6 +124,11 @@ async function discoveryFetch(fetchImpl, label, url, init) {
   throw err;
 }
 
+/** `f`, with a request that reached no server failing by the host it tried. */
+const namedFetch = (f) => async (url, init) => {
+  try { return await f(url, init); } catch (e) { throw isNetworkFailure(e) ? agent402ErrorOf(noteHost(e, url), { unpaid: true }) : e; }
+};
+
 // The server's own answer to a failed request, on the thrown error: its
 // `error` text joins the message, and `.status` and `.body` (the parsed JSON,
 // else the text, at most ERROR_BODY_MAX characters) are set, so a caller sees
@@ -130,13 +137,14 @@ const ERROR_BODY_MAX = 4000;
 async function responseError(message, r) {
   let text = "";
   try { text = await bodyTextOf(r); } catch { text = ""; }
-  text = text.slice(0, ERROR_BODY_MAX);
+  // Parsed whole (a 402's body, with its accepts, is longer than the text
+  // kept); a body that is not JSON is kept as its first characters.
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  text = text.slice(0, ERROR_BODY_MAX);
   const said = body && typeof body === "object" && typeof body.error === "string" ? body.error.slice(0, 500) : (!body ? text.trim().slice(0, 300) : "");
-  const err = new Error(said ? `${message}: ${said}` : message);
-  err.status = r?.status;
-  err.body = body ?? (text || null);
+  const err = errorOfAnswer(said ? `${message}: ${said}` : message, { status: r?.status, body: body && typeof body === "object" ? body : null });
+  if (err.body == null) err.body = body ?? (text || null);
   return err;
 }
 
@@ -155,17 +163,21 @@ const sanitizeName = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 6
  * compute-payable tools) defaults to true for `slugs` and `fullCatalog`
  * lists; the default set keeps its flagships unless freeOnly: true is passed.
  */
-export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog = false, freeOnly, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient } = {}) {
+export async function agent402Tools({ baseUrl: address, slugs, fullCatalog = false, freeOnly, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient, creditsKey, withReceipt = false, returnErrors = false, onDroppedSlug = "warn" } = {}) {
   const llama = await loadLlamaIndex();
-  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient }) });
+  const baseUrl = baseUrlSetting(address);
+  const client = receiptClient(new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, creditsKey: creditsKeySetting(creditsKey, { wallet: Boolean(payFetch || x402Client || mppClient), baseUrl: address }), ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient }) }), withReceipt);
   // Bounded discovery fetch: caller picks baseUrl, so cap the wait. Node ≥18
   // exposes AbortSignal.timeout() (declared in package.json engines).
-  const r = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/openapi.json`, `${baseUrl}/openapi.json`, () => ({ signal: AbortSignal.timeout(15000) }));
+  const r = await discoveryFetch(namedFetch(globalThis.fetch), `Could not load ${baseUrl}/openapi.json`, `${baseUrl}/openapi.json`, () => ({ signal: AbortSignal.timeout(15000) }));
   const spec = await jsonOf(r);
 
   const wanted = slugs ? new Set(slugs) : null;
   const whole = !wanted && fullCatalog === true;
-  const free = freeOnly ?? Boolean(wanted || whole);
+  // Named slugs with a way to pay keep their paid tools: naming one is asking
+  // for it. Named slugs with none, and the whole catalog, keep free tools only.
+  const canPay = Boolean(client.creditsKey || payFetch || x402Client || mppClient);
+  const free = freeOnly ?? Boolean(whole || (wanted && !canPay));
   let meta = [];
 
   for (const [, methods] of Object.entries(spec.paths || {})) {
@@ -193,15 +205,37 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog
     meta = order.map((slug) => meta.find((m) => m.slug === slug));
   }
 
-  if (free) {
-    const pr = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/api/pricing`, `${baseUrl}/api/pricing`, () => ({ signal: AbortSignal.timeout(15000) }));
+  // A named slug that will not be in the list is said, never dropped in
+  // silence: one the catalog does not have, one that is paid while there is
+  // no way to pay, and one the credits key set here does not pay for.
+  const dropped = [];
+  const known = new Set(meta.map((m) => m.slug));
+  if (wanted) for (const slug of wanted) if (!known.has(slug)) dropped.push({ slug, reason: "unknown", detail: `"${slug}" was left out: the catalog at ${baseUrl} has no tool with that slug` });
+
+  // /openapi.json doesn't carry computePayable, but /api/pricing does. It also
+  // says which tools a credits key does not pay for (creditsPay: false): with a
+  // credits key as the only payment, the default set leaves those out, and a
+  // named one is said (left out too, unless freeOnly: false asks for it).
+  const creditsOnly = !whole && client.creditsKey && !(payFetch || x402Client || mppClient);
+  if (free || creditsOnly) {
+    const pr = await discoveryFetch(namedFetch(globalThis.fetch), `Could not load ${baseUrl}/api/pricing`, `${baseUrl}/api/pricing`, () => ({ signal: AbortSignal.timeout(15000) }));
     const pricing = await jsonOf(pr);
     const payable = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
-    meta = meta.filter((m) => payable.has(m.slug));
+    if (wanted && free && freeOnly === undefined) for (const slug of wanted) if (known.has(slug) && !payable.has(slug)) dropped.push({ slug, reason: "wallet-required", detail: `"${slug}" was left out: it is paid and no way to pay is set. Set AGENT402_CREDITS_KEY or pass { creditsKey } (a prepaid credits key, bought by card), or pay from a wallet ({ fetch, x402Client } or { mppClient })` });
+    if (free) meta = meta.filter((m) => payable.has(m.slug));
+    if (creditsOnly) {
+      const outside = new Set((pricing.endpoints || []).filter((e) => !creditsPayFor(e)).map((e) => e.slug));
+      const refused = (wanted ? [...wanted] : []).filter((slug) => known.has(slug) && outside.has(slug));
+      const walletOnly = (slug) => `"${slug}" takes a wallet payment, not a credits key (creditsPay: false in /api/pricing)`;
+      if (freeOnly === undefined) for (const slug of refused) dropped.push({ slug, reason: "wallet-required", detail: `${walletOnly(slug)}, so it was left out: pass { fetch, x402Client } or { mppClient } to include it` });
+      else if (freeOnly === false && refused.length && onDroppedSlug !== "ignore") console.warn(`[agent402-function-tools] ${refused.map(walletOnly).join("; ")}: every call to it will be refused with this key`);
+      if (freeOnly !== false || !wanted) meta = meta.filter((m) => !outside.has(m.slug));
+    }
   }
 
   const runCatalogTool = runnerFor(baseUrl, client);
   for (const m of meta) m.run = (input) => client.call(m.slug, input ?? {});
+  reportDropped(dropped, onDroppedSlug);
   if (!wanted && !whole) {
     meta = [...CATALOG_TOOLS.map((t) => ({ name: t.name, slug: null, schema: structuredClone(t.schema), description: t.description, run: (input) => runCatalogTool(t.name, input ?? {}) })), ...meta];
   }
@@ -214,12 +248,18 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog
     ? (fn, metadata) => llama.tool(fn, metadata)
     : (fn, metadata) => llama.FunctionTool.from(fn, metadata);
 
+  // The framework refuses an answer that holds a null anywhere, and many
+  // answers do. It writes the answer out for the model itself, as JSON with
+  // the double quotes taken off, so JSON text arrives garbled ({\verdict\:) and a
+  // null handed over as the word "null" arrives as null. `execute` and
+  // `client` always hand back the answer itself.
+  const accepted = (run) => async (input) => JSON.parse(JSON.stringify((await run(input)) ?? null), (_k, v) => (v === null ? "null" : v));
   const tools = meta.map((m) => make(
-    async (input) => m.run(input),
+    accepted(inFamily((input) => m.run(input), m.slug || m.name, returnErrors === true)),
     { name: m.name, description: m.description, parameters: m.schema },
   ));
 
-  return { client, tools, execute: makeExecute(client, meta, runCatalogTool) };
+  return { client, tools, execute: makeExecute(client, meta, runCatalogTool, returnErrors === true), dropped };
 }
 
 async function loadLlamaIndex() {
@@ -247,17 +287,33 @@ function runnerFor(baseUrl, client) {
   let base = String(baseUrl);
   while (base.endsWith("/")) base = base.slice(0, -1);
   return catalogToolRunner({
-    getJSON: async (path) => jsonOf(await discoveryFetch(globalThis.fetch, `GET ${path}`, `${base}${path}`, () => ({ signal: AbortSignal.timeout(15000) }))),
+    getJSON: async (path) => jsonOf(await discoveryFetch(namedFetch(globalThis.fetch), `GET ${path}`, `${base}${path}`, () => ({ signal: AbortSignal.timeout(15000) }))),
     call: (slug, params) => client.call(slug, params),
+    creditsPayFor,
   });
 }
 
-function makeExecute(client, meta, runCatalogTool) {
+function makeExecute(client, meta, runCatalogTool, returnErrors = false) {
   const nameToSlug = new Map(meta.filter((m) => m.slug).map((m) => [m.name, m.slug]));
   return async function execute(name, args) {
-    if (isCatalogTool(name)) return runCatalogTool(name, args ?? {});
-    const slug = nameToSlug.get(name) || name;
-    return client.call(slug, args ?? {});
+    return inFamily(async () => {
+      if (isCatalogTool(name)) return runCatalogTool(name, args ?? {});
+      const slug = nameToSlug.get(name) || name;
+      return client.call(slug, args ?? {});
+    }, typeof name === "string" ? name : null, returnErrors)();
+  };
+}
+
+/** `fn`, throwing only members of the Agent402Error family (a wrong argument
+ *  stays a TypeError); with `returnErrors`, a failure resolves to
+ *  toolErrorResult(error) in place of throwing. */
+function inFamily(fn, slug, returnErrors) {
+  return async (...args) => {
+    try { return await fn(...args); } catch (e) {
+      const err = agent402ErrorOf(e, { slug });
+      if (returnErrors && err instanceof Agent402Error) return toolErrorResult(err);
+      throw err;
+    }
   };
 }
 
@@ -266,9 +322,10 @@ function makeExecute(client, meta, runCatalogTool) {
  * Returns an `execute(name, args)` that calls Agent402 with PoW or x402
  * payment, and runs catalog_search, catalog_find and catalog_call.
  */
-export function agent402Execute({ baseUrl = DEFAULT_BASE, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient } = {}) {
-  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient }) });
-  return makeExecute(client, [], runnerFor(baseUrl, client));
+export function agent402Execute({ baseUrl: address, fetch: payFetch, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient, creditsKey, withReceipt = false, returnErrors = false } = {}) {
+  const baseUrl = baseUrlSetting(address);
+  const client = receiptClient(new Agent402({ userAgent: USER_AGENT, baseUrl, fetch: payFetch, creditsKey: creditsKeySetting(creditsKey, { wallet: Boolean(payFetch || x402Client || mppClient), baseUrl: address }), ...capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient }) }), withReceipt);
+  return makeExecute(client, [], runnerFor(baseUrl, client), returnErrors === true);
 }
 
 function shortDesc(summary, description) {
@@ -278,9 +335,39 @@ function shortDesc(summary, description) {
 
 export default agent402Tools;
 
+/** Say which named slugs were left out and why: a warning by default,
+ *  an error with "throw", nothing with "ignore". */
+function reportDropped(dropped, mode) {
+  if (!dropped.length || mode === "ignore") return;
+  const text = dropped.map((x) => x.detail).join("; ");
+  if (mode === "throw") {
+    const first = dropped[0];
+    const err = first.reason === "unknown" ? new UnknownToolError(first.slug, `slugs: ${text}`) : new WalletRequiredError(first.slug, `slugs: ${text}`);
+    err.dropped = dropped;
+    throw err;
+  }
+  console.warn(`[agent402-function-tools] slugs: ${text}. (onDroppedSlug: "throw" makes this an error, "ignore" says nothing.)`);
+}
+
+/** With `withReceipt`, every tool call resolves to { result, receipt,
+ *  paymentResponse }: the answer, the Agent402-Receipt header of the delivered
+ *  answer (null when the server signed none) and the decoded x402 settlement
+ *  (null on another rail). Off by default: a call resolves to the answer. */
+function receiptClient(client, withReceipt) {
+  if (!withReceipt) return client;
+  if (typeof client.callWithReceipt !== "function") throw new TypeError("withReceipt needs an agent402-client release that has callWithReceipt: update agent402-client");
+  const wrapped = Object.create(client);
+  wrapped.callWithReceipt = client.callWithReceipt.bind(client);
+  wrapped.call = async (slug, params, opts) => {
+    const { result, receipt, paymentResponse } = await client.callWithReceipt(slug, params, opts);
+    return { result, receipt, paymentResponse };
+  };
+  return wrapped;
+}
+
 /** The opt-in spending caps a caller passed, as agent402-client options.
- *  None are set by default: a caller who sets none is never refused a
- *  purchase. */
+ *  One left out is read from the environment by the client (AGENT402_MAX_PER_CALL,
+ *  AGENT402_MAX_USD_PER_DAY and their other names), else keeps its default. */
 function capOptions({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client, mppClient } = {}) {
   const out = {};
   for (const [k, v] of Object.entries({ maxPerCallUsd, dailyLimitUsd, maxPerHostUsd })) if (v != null) out[k] = v;

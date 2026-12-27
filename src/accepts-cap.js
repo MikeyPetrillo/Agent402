@@ -9,29 +9,41 @@
 // list is held to it (capAccepts below; scripts/test-accepts-cap.js).
 export const MAX_ACCEPTS_PER_402 = 16;
 
-/** The accepts a list over the cap gives up first, in order (never a Gateway
- *  batched accept). One entry since 2026-12-14, when the channel and CASHCAT
- *  accepts stopped being withheld for a listing's room: a route that offers
- *  upto, the channel, CASHCAT and the Lightning entry beside every plain
- *  accept (funding-screener) announces 17, and the Base channel gives way,
- *  since the same 402 keeps Base's exact accept and its upto accept, the
- *  other way to pay for what a call used. Each other entry would take a whole
- *  way to pay off the route (a chain, a token, Lightning). Only when the list
- *  is still over the cap is the tail cut. */
-export const CAP_DROP_FIRST = Object.freeze([Object.freeze({ scheme: "batch-settlement", network: "eip155:8453" })]);
+/** The accepts a list over the cap gives up first, in order. Each one leaves
+ *  the same way to pay on the 402 by another accept, and none takes a network
+ *  off it:
+ *    1. the Base channel (since 2026-12-14, when the channel and CASHCAT
+ *       accepts stopped being withheld for a listing's room): the 402 keeps
+ *       Base's exact accept, and its upto accept where the route offers one;
+ *    2. the Gateway batched accept on Arc (since BNB Chain became a regular
+ *       accept): the 402 keeps the Gateway batched accept on Base and Arc's
+ *       exact accept. Reached only by a route that announces 18: upto, the
+ *       channel, CASHCAT and the Lightning entry beside every plain accept
+ *       (funding-screener).
+ *  An entry with kind "gateway" names a Gateway batched accept; any other
+ *  names a plain accept. Each other accept would take a whole way to pay off
+ *  the route (a chain, a token, Lightning). Only when the list is still over
+ *  the cap is the tail cut. */
+export const CAP_DROP_FIRST = Object.freeze([
+  Object.freeze({ scheme: "batch-settlement", network: "eip155:8453" }),
+  Object.freeze({ scheme: "exact", network: "eip155:5042", kind: "gateway" }),
+]);
+const isGatewayAccept = (a) => !!(a?.extra?.verifyingContract || a?.extra?.name === "GatewayWalletBatched");
+const matchesDrop = (a, d) => !!a && a.scheme === d.scheme && a.network === d.network && isGatewayAccept(a) === (d.kind === "gateway");
+/** A CAP_DROP_FIRST entry's name, as acceptKey names the accept it removes. */
+export const capDropKey = (d) => `${d.kind === "gateway" ? "gateway" : d.scheme}@${d.network}`;
 
 /** A route's accepts held to MAX_ACCEPTS_PER_402. A list over the cap first
- *  loses the accepts named in CAP_DROP_FIRST (a plain exact accept only; a
- *  Gateway batched accept, which carries extra.verifyingContract, is kept),
- *  then its tail: every
- *  optional accept is built LAST (the Gateway batched accepts, the channel,
- *  CASHCAT), so a cut keeps every plain accept a stock client takes first. */
+ *  loses the accepts named in CAP_DROP_FIRST, in order and only while it is
+ *  still over, then its tail: every optional accept is built LAST (the
+ *  Gateway batched accepts, the channel, CASHCAT), so a cut keeps every plain
+ *  accept a stock client takes first. */
 export function capAccepts(list, dropFirst = CAP_DROP_FIRST) {
   const max = capInForce();
   let out = list;
   for (const d of dropFirst) {
     if (out.length <= max) break;
-    const i = out.findIndex((a) => a && a.scheme === d.scheme && a.network === d.network && !a.extra?.verifyingContract);
+    const i = out.findIndex((a) => matchesDrop(a, d));
     if (i >= 0) out = [...out.slice(0, i), ...out.slice(i + 1)];
   }
   return out.length > max ? out.slice(0, max) : out;
@@ -71,11 +83,11 @@ export const ACCEPTED_TAIL_CUTS = Object.freeze([]);
  *  whose price is a function). */
 export function acceptKey(a, { isCashcat = () => false } = {}) {
   if (!a || typeof a !== "object") return "unknown";
-  const kind = isCashcat(a) ? "cashcat" : a.extra?.verifyingContract || a.extra?.name === "GatewayWalletBatched" ? "gateway" : String(a.scheme || "unknown");
+  const kind = isCashcat(a) ? "cashcat" : isGatewayAccept(a) ? "gateway" : String(a.scheme || "unknown");
   return `${kind}@${String(a.network || "unknown")}`;
 }
 
-const isDropFirst = (a) => !!a && !a.extra?.verifyingContract && CAP_DROP_FIRST.some((d) => d.scheme === a.scheme && d.network === a.network);
+const isDropFirst = (a) => CAP_DROP_FIRST.some((d) => matchesDrop(a, d));
 
 /** The accepts the cap removes from one announced list, in list order, each
  *  marked byOrder (a CAP_DROP_FIRST entry) or not (a tail cut). Pure. */
@@ -160,8 +172,9 @@ export function capDroppedStatus({ full = false, nameOf = (n) => n } = {}) {
 // ---- What the listing budget withholds, said out loud ------------------------
 //
 // Before the cap, the paywall may leave a configured accept off a route for
-// its listing's room (upto past the first network, the BNB Chain accept, the
-// Gateway batched accepts past the default networks). The paywall compares,
+// its listing's room (upto past the first network, the Gateway batched accepts
+// past the default networks; never a chain's plain accept: BNB Chain's was
+// left off this way on most routes until it became a regular accept). The paywall compares,
 // per route, the accepts its switches configure with the ones it announces
 // (summarizeWithheld); /api/gateway-status reads one word (acceptsWithheld:
 // none or withheld) and the boot log names what is left off. The channel and

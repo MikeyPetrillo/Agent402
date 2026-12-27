@@ -239,23 +239,34 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
 
 // ---- an early fraud warning ----------------------------------------------------------------------
 {
-  // On by default: the whole unspent balance goes back to the warned payment.
+  // A warning sends nothing by itself (src/card-case.js, the rule a sponsored listing's payment follows):
+  // the key is frozen, its balance is listed for a person, and the approval sends it.
+  paid("cs_ef0", "credits-5", "pi_ef0", "ef0@x.com");
+  const E0 = await cr.claim("cs_ef0");
+  for (const [tag, o] of [["no kind named", { warningId: "issfr_0" }], ["another kind", { warningId: "issfr_0", caseType: "inquiry" }]]) {
+    const r0 = await cr.fraudWarning("pi_ef0", o);
+    ok(r0.status === "frozen" && r0.auto !== true && charges.pi_ef0.amount_refunded === 0 && !refunds.some((x) => x.payment_intent === "pi_ef0") && !cr.authorize(E0.key, 0.001).ok, `a fraud warning (${tag}) freezes the key and refunds nothing by itself`);
+  }
+  ok((await cr.fraudReviews()).some((f) => f.keyId === E0.keyId && f.state === "owed") && (await cr.refundRequestsOwed()).includes(E0.keyId) && (await cr.refundsOwedWord(0)) === "owed", "...its balance is on the review list, and the status word reads owed");
+  ok((await cr.approveFraudRefund(E0.keyId)).status === "refunded" && charges.pi_ef0.amount_refunded === 500 && !(await cr.refundRequestsOwed()).includes(E0.keyId), "...and a person's approval sends it");
+  // A case the card network stopped itself keeps the path with no person. On by default: the whole unspent balance goes back to the warned payment.
+  const BLOCK = { caseType: "block" };
   paid("cs_ef1", "credits-10", "pi_ef1", "ef1@x.com");
   const E1 = await cr.claim("cs_ef1");
   const sp = cr.authorize(E1.key, 1); cr.settle(sp.hash, sp.heldMicro, "t");
-  const r1 = await cr.fraudWarning("pi_ef1", { warningId: "issfr_1" });
-  ok(r1.auto === true && charges.pi_ef1.amount_refunded === 900 && !cr.authorize(E1.key, 0.001).ok, "a fraud warning freezes the key and refunds the unspent balance to that payment automatically");
+  const r1 = await cr.fraudWarning("pi_ef1", { warningId: "issfr_1", ...BLOCK });
+  ok(r1.auto === true && charges.pi_ef1.amount_refunded === 900 && !cr.authorize(E1.key, 0.001).ok, "a fraud warning on a case the card network blocked freezes the key and refunds the unspent balance to that payment automatically");
   ok(refunds.filter((x) => x.payment_intent === "pi_ef1").length === 1, "...one refund, on the warned payment");
-  const again = await cr.fraudWarning("pi_ef1", { warningId: "issfr_1" });
+  const again = await cr.fraudWarning("pi_ef1", { warningId: "issfr_1", ...BLOCK });
   ok(again.status === "frozen" && refunds.filter((x) => x.payment_intent === "pi_ef1").length === 1, "a second warning on the same payment refunds nothing more");
   ok((await cr.fraudReviews()).some((f) => f.keyId === E1.keyId && f.state === "sent-on-warning" && f.cents === 900), "the automatic refund is on the operator view");
   // A call running when the warning lands: try again later, and the call takes nothing.
   paid("cs_ef2", "credits-5", "pi_ef2", "ef2@x.com");
   const E2 = await cr.claim("cs_ef2");
   const run = cr.authorize(E2.key, 0.25);
-  ok((await cr.fraudWarning("pi_ef2")).status === "in_flight" && charges.pi_ef2.amount_refunded === 0, "a warning with a call running refunds once it ends (the webhook is delivered again)");
+  ok((await cr.fraudWarning("pi_ef2", BLOCK)).status === "in_flight" && charges.pi_ef2.amount_refunded === 0, "a warning with a call running refunds once it ends (the webhook is delivered again)");
   ok(cr.settle(run.hash, run.heldMicro, "t").chargedUsd === 0, "...and that call takes nothing");
-  await cr.fraudWarning("pi_ef2");
+  await cr.fraudWarning("pi_ef2", BLOCK);
   ok(charges.pi_ef2.amount_refunded === 500, "the next delivery refunds the whole balance");
   // At the day's automatic total: frozen, and owed for a person to approve.
   // The day so far sent the two refunds above; the next one would pass this total.
@@ -264,7 +275,7 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
   useGuardsTable({ ...dayTable, efw: { warningRefundDayMaxUsd: (sentToday + CREDIT_PACKS["credits-10"].cents - 1) / 100 } });
   paid("cs_ef3", "credits-10", "pi_ef3", "ef3@x.com");
   const E3 = await cr.claim("cs_ef3");
-  const r3 = await cr.fraudWarning("pi_ef3");
+  const r3 = await cr.fraudWarning("pi_ef3", BLOCK);
   ok(r3.status === "frozen" && r3.owed === true && charges.pi_ef3.amount_refunded === 0 && !cr.authorize(E3.key, 0.001).ok, "past the day's automatic total the key is frozen and nothing is sent");
   ok((await cr.refundRequestsOwed()).includes(E3.keyId) && (await cr.refundsOwedWord(0)) === "owed", "...and the balance is listed as owed (the status word reads owed)");
   const ap = await cr.approveFraudRefund(E3.keyId);
@@ -274,7 +285,7 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
   process.env.CREDITS_EFW_AUTO_REFUND = "off";
   paid("cs_ef4", "credits-5", "pi_ef4", "ef4@x.com");
   const E4 = await cr.claim("cs_ef4");
-  const r4 = await cr.fraudWarning("pi_ef4");
+  const r4 = await cr.fraudWarning("pi_ef4", BLOCK);
   ok(r4.owed === true && charges.pi_ef4.amount_refunded === 0 && (await cr.refundRequestsOwed()).includes(E4.keyId), "with the switch off the key is frozen and its balance owed for approval");
   delete process.env.CREDITS_EFW_AUTO_REFUND;
   // A balance topped up from another payment: only the warned payment's own charge is refunded automatically.
@@ -282,7 +293,7 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
   const E5 = await cr.claim("cs_ef5");
   paid("cs_ef5t", "credits-5", "pi_ef5t", "ef5@x.com", { meta: { credits_topup: E5.keyId, credits_account: "ef5@x.com" } });
   ok((await cr.claim("cs_ef5t")).status === "topped_up", "guard: the balance was topped up from a second payment");
-  const r5 = await cr.fraudWarning("pi_ef5");
+  const r5 = await cr.fraudWarning("pi_ef5", BLOCK);
   ok(r5.owed === true && charges.pi_ef5.amount_refunded === 0 && charges.pi_ef5t.amount_refunded === 0, "a balance that spans other payments is owed for approval, never refunded to another charge automatically");
 }
 
@@ -297,7 +308,7 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
   const dayBefore = Number((await shared.counterGet("credits-efw-auto", day))?.value) || 0;
   // Room in the day for this refund, so only the dispute stands in its way.
   useGuardsTable({ ...guardsTable(), efw: { warningRefundDayMaxUsd: (dayBefore + CREDIT_PACKS["credits-10"].cents) / 100 } });
-  const r = await cr.fraudWarning("pi_dw", { warningId: "issfr_dw" });
+  const r = await cr.fraudWarning("pi_dw", { warningId: "issfr_dw", caseType: "block" });
   ok(r.status === "disputed" && r.auto !== true && refunds.length === before && charges.pi_dw.amount_refunded === 0, "a fraud warning on a disputed payment sends no refund (the dispute decides it)");
   ok((Number((await shared.counterGet("credits-efw-auto", day))?.value) || 0) === dayBefore, "...and gives back the day's automatic total");
   ok((await cr.status()).rows.find((x) => x.keyId === W.keyId)?.disabledReason === "disputed", "...and keeps the dispute as the key's cause");
@@ -555,13 +566,29 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
     ok(after.ok === true, `...and the key thaws once a person has resolved it (${after.reason || "usable"})`);
     if (after.ok) cr.release(after.hash, after.heldMicro);
   }
-  // prevented: the network stopped the dispute; the hold lifts with nothing to review.
+  // prevented, and the card network stopped the case itself (block): the hold lifts with nothing to review.
+  const kind = (case_type) => ({ payment_method_details: { card: { case_type } } });
   const PV = await pair("pv");
   await wh.handleWebhook(ev("evt_pv_c", "charge.dispute.created", { id: "dp_pv", charge: "ch_pv", payment_intent: "pi_epva", amount: P }), "goodsig");
-  await wh.handleWebhook(ev("evt_pv_x", "charge.dispute.closed", { id: "dp_pv", charge: "ch_pv", payment_intent: "pi_epva", status: "prevented" }), "goodsig");
+  await wh.handleWebhook(ev("evt_pv_x", "charge.dispute.closed", { id: "dp_pv", charge: "ch_pv", payment_intent: "pi_epva", status: "prevented", ...kind("block") }), "goodsig");
   const pvUse = cr.authorize(PV.key, 0.001);
-  ok(pvUse.ok === true && !(await cr.disputesToReview()).some((d) => d.keyId === PV.keyId), "a prevented dispute lifts the hold with nothing to review");
+  ok(pvUse.ok === true && cr.balance(PV.key).balanceUsd + cr.balance(PV.key).heldUsd === 2 * usd && !(await cr.disputesToReview()).some((d) => d.keyId === PV.keyId), `a prevented dispute the card network blocked lifts the hold with nothing to review (${pvUse.reason || "usable"})`);
   if (pvUse.ok) cr.release(pvUse.hash, pvUse.heldMicro);
+  // prevented, of any other kind or none named: it may have been settled by paying the buyer, so nothing lifts and
+  // nothing is taken; it is listed for a person (the rule a sponsored listing's payment follows, src/card-case.js).
+  for (const [tag, more] of [["pn", {}], ["pr", kind("resolution")]]) {
+    const K = await pair(tag), pi = `pi_e${tag}a`, sent = refunds.length;
+    await wh.handleWebhook(ev(`evt_${tag}_c`, "charge.dispute.created", { id: `dp_${tag}`, charge: `ch_${tag}`, payment_intent: pi, amount: P }), "goodsig");
+    await wh.handleWebhook(ev(`evt_${tag}_x`, "charge.dispute.closed", { id: `dp_${tag}`, charge: `ch_${tag}`, payment_intent: pi, status: "prevented", ...more }), "goodsig");
+    const use = cr.authorize(K.key, 0.001);
+    ok(use.ok !== true && use.reason === "frozen" && cr.balance(K.key).balanceUsd === 2 * usd && refunds.length === sent, `a prevented dispute (${more.payment_method_details ? "another kind" : "no kind named"}) keeps the hold, takes nothing and sends nothing (${use.reason || "usable"})`);
+    if (use.ok) cr.release(use.hash, use.heldMicro);
+    ok((await cr.disputesToReview()).some((d) => d.keyId === K.keyId && d.paymentIntent === pi && d.outcome === "prevented") && (await cr.refundsOwedWord(0)) === "owed", "...it is listed for a person, and the status word reads owed");
+    ok((await cr.resolveDispute(K.keyId, pi, "won")) === K.keyId && cr.balance(K.key).balanceUsd === 2 * usd && (await cr.refundsOwedWord(0)) === "ok", "...a person's reading as won takes nothing and clears the word");
+    const after = cr.authorize(K.key, 0.001);
+    ok(after.ok === true, `...and the key thaws then (${after.reason || "usable"})`);
+    if (after.ok) cr.release(after.hash, after.heldMicro);
+  }
   delete process.env.STRIPE_WEBHOOK_SECRET;
 }
 
@@ -604,13 +631,15 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
   const wstripe = { ...stripe, invoicePayments: { list: async () => ({ object: "list", data: [], has_more: false }) }, webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } }, subscriptions: { retrieve: async (id) => ({ id, status: "active" }) } };
   const warned = [], failed = [], reversed = [];
   const subs = createStripeSubscriptions({ stripe: wstripe, baseUrl: "https://agent402.tools", storePath: join(DIR, "subs.json"),
-    onChargeReversed: (pi, type) => reversed.push([pi, type]), onFraudWarning: async (pi, o) => { warned.push([pi, o.warningId]); return { status: "frozen" }; }, onPaymentFailed: (f) => failed.push(f) });
+    onChargeReversed: (pi, type) => reversed.push([pi, type]), onFraudWarning: async (pi, o) => { warned.push([pi, o.warningId, o.caseType]); return { status: "frozen" }; }, onPaymentFailed: (f) => failed.push(f) });
   const ev = (id, type, object) => Buffer.from(JSON.stringify({ id, type, data: { object } }));
   let bad = null; try { await subs.handleWebhook(ev("evt_pc_bad", "radar.early_fraud_warning.created", { id: "issfr_x", payment_intent: "pi_x" }), "badsig"); } catch (e) { bad = e; }
   ok(bad?.statusCode === 400 && warned.length === 0, "an unsigned fraud warning is refused and changes nothing");
   await subs.handleWebhook(ev("evt_pc_efw", "radar.early_fraud_warning.created", { id: "issfr_9", charge: "ch_9", payment_intent: "pi_9" }), "goodsig");
   await subs.handleWebhook(ev("evt_pc_efw", "radar.early_fraud_warning.created", { id: "issfr_9", charge: "ch_9", payment_intent: "pi_9" }), "goodsig");
-  ok(warned.length === 1 && warned[0][0] === "pi_9" && warned[0][1] === "issfr_9", "a fraud warning reaches the credits store once per event id");
+  ok(warned.length === 1 && warned[0][0] === "pi_9" && warned[0][1] === "issfr_9" && warned[0][2] === null, "a fraud warning reaches the credits store once per event id, with no kind of case when it names none");
+  await subs.handleWebhook(ev("evt_pc_efwb", "radar.early_fraud_warning.created", { id: "issfr_9b", charge: "ch_9b", payment_intent: "pi_9b", payment_method_details: { card: { case_type: "block" } } }), "goodsig");
+  ok(warned.length === 2 && warned[1][2] === "block", "a kind of case the event names is handed on as it is");
   const retry = createStripeSubscriptions({ stripe: wstripe, baseUrl: "https://agent402.tools", storePath: join(DIR, "subs2.json"), onFraudWarning: async () => ({ status: "in_flight" }) });
   let unacked = null; try { await retry.handleWebhook(ev("evt_pc_efw2", "radar.early_fraud_warning.created", { payment_intent: "pi_10" }), "goodsig"); } catch (e) { unacked = e; }
   ok(unacked?.statusCode === 503, "a warning whose refund must wait is left unacknowledged, so it is delivered again");
@@ -641,6 +670,15 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
     cr.gate(() => item)({ method: "POST", path: "/api/x", ip: "10.0.0.9", headers: { authorization: `Bearer ${C.key}` } }, res, () => { nexted = true; });
     ok(!nexted && res.statusCode === 402 && res.body.reason === reason && cr.balance(C.key).heldUsd === 0, `credits refuse a ${reason} route`);
   }
+}
+
+// ---- one rule for both products paid by card (src/card-case.js) ------------------------------------
+{
+  const C = await import("../src/card-case.js");
+  ok(C.cardCasePath("block") === "automatic" && [null, undefined, "", "inquiry", "chargeback", "resolution", "BLOCK", 1].every((k) => C.cardCasePath(k) === "review"), "only a case the card network stopped itself takes the path with no person; every other kind, and none named, is for review");
+  ok(C.cardCaseTypeOf({ payment_method_details: { card: { case_type: "block" } } }) === "block" && C.cardCaseTypeOf({}) === null && C.cardCaseTypeOf(null) === null && C.cardCaseTypeOf({ payment_method_details: { card: { case_type: 7 } } }) === null, "the kind of case is read from the event's object, or is none");
+  const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  for (const f of ["credits.js", "seller-ads.js"]) ok(/import \{ cardCasePath \} from "\.\/card-case\.js";/.test(src(f)) && /cardCasePath\(caseType\)/.test(src(f)) && !/caseType\s*[!=]==?\s*"block"/.test(src(f)), `src/${f} decides by the shared rule and holds no copy of it`);
 }
 
 rmSync(DIR, { recursive: true, force: true });

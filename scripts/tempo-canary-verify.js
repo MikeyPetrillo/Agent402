@@ -47,11 +47,11 @@ let credentialRounds = 0;
 let paymentFailure = null;
 mppxClient.on("challenge.received", () => { sawChallenge = true; console.log("challenge received"); });
 mppxClient.on("credential.created", () => { sawCredential = true; credentialRounds++; console.log("credential created (signed by the burner)"); });
-mppxClient.onPaymentFailed((e) => {
+mppxClient.on("payment.failed", (e) => {
   paymentFailure = e;
   console.error("PAYMENT FAILED event:", JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v)).slice(0, 800));
 });
-mppxClient.onPaymentResponse(() => console.log("payment response received"));
+mppxClient.on("payment.response", () => console.log("payment response received"));
 
 const headers = {};
 if (secret) {

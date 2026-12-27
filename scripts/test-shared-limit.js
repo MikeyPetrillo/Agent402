@@ -15,11 +15,12 @@
 // property is "two callers share one counter", and a fake proves that exactly
 // while a skipped test proves nothing.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spend, peek, refund, windowKey, sharedLimitEnabled, __setTestClient } from "../src/shared-limit.js";
+import { spend, peek, refund, windowKey, sharedLimitEnabled, getSharedRedisClient, getSkippableRedisClient, connectionState, SKIP_MS, SKIP_MAX_MS, __setTestClient, __setSkipForTest } from "../src/shared-limit.js";
 import { childJson } from "./lib/child-json.js";
 
 let pass = 0, fail = 0;
-const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const say = console.log.bind(console), sayFail = console.error.bind(console); // kept: a case below mutes the console
+const ok = (c, m) => { if (c) { pass++; say(`ok - ${m}`); } else { fail++; sayFail(`FAIL - ${m}`); } };
 
 // Minimal Redis-compatible store. INCR/DECR are atomic here for the same reason
 // they are in Redis: single-threaded execution.
@@ -179,6 +180,62 @@ const makeStore = () => {
     ok(Number(store._dump.get(`rl:runB:trial-tool:ip|hash:${bucket}`)) === 0 && Number(store._dump.get(`rl:runA:trial-tool:ip|hash:${bucket}`)) === 1, "a refund gives back the current run's count only");
   } finally {
     if (saved === undefined) delete process.env.SHARED_LIMITS_PREFIX; else process.env.SHARED_LIMITS_PREFIX = saved;
+  }
+}
+
+// --- a store that is connected and stops answering ---------------------------
+// One counter command that gets no answer in time, and the counters skip the
+// store: they are answered as they are while it is away (this module's own:
+// refused), at once. A check that must be shared still reads the store itself.
+// The skip is bounded: one command of ours asks again, and an answer ends it.
+{
+  const savedOp = process.env.SHARED_LIMITS_OP_MS;
+  process.env.SHARED_LIMITS_OP_MS = "300";
+  const quiet = console.error, log = console.log; console.error = () => {}; console.log = () => {};
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const store = makeStore(), never = () => new Promise(() => {});
+  let hung = false, pings = 0, down = false;
+  const incr = store.incr.bind(store), get = store.get.bind(store);
+  store.incr = (k) => (down ? Promise.reject(new Error("refused")) : hung ? never() : incr(k));
+  store.get = (k) => (hung ? never() : get(k));
+  store.ping = () => { pings++; return hung ? never() : Promise.resolve("PONG"); };
+  __setTestClient(store); __setSkipForTest({ ms: 900 });
+  const alive = setInterval(() => {}, 1_000); // the bounds below run on timers that do not hold the process
+  try {
+    const timed = async (fn) => { const t = performance.now(); const r = await fn(); return [r, performance.now() - t]; };
+    // Control: a command that fails at once is a failure of that command, never a skip.
+    down = true; const failedFast = await spend("skip", "a", 5, 60); down = false;
+    ok(failedFast.degraded === true && (await getSkippableRedisClient()) === store && (await spend("skip", "a", 5, 60)).limited === false, "control: a command that fails at once starts no skip, and the next one counts");
+    hung = true;
+    const [first, firstMs] = await timed(() => spend("skip", "a", 5, 60));
+    const [rest, restMs] = await timed(async () => { const out = []; for (let i = 0; i < 10; i++) out.push(await spend("skip", "a", 5, 60), await peek("skip", "a", 5, 60)); return out; });
+    ok(first.limited === true && first.degraded === true && firstMs >= 280, `the first command that gets no answer waits its own bound, and is refused (${Math.round(firstMs)} ms)`);
+    ok(rest.every((r) => r.limited === true && r.degraded === true) && restMs < 250 && (await getSkippableRedisClient()) === null, `after it, twenty more are answered at once, each refused as when the store is away (${Math.round(restMs)} ms)`);
+    ok(pings === 0 && connectionState().skips >= 1, "nothing asks the store for a counter while it is skipped");
+    ok((await getSharedRedisClient()) === store, "a check that must be shared still gets the store itself, with its own bound and its own refusal");
+    // The shared counters of src/shared-limits.js skip it the same way, and say so as they do when it is away.
+    {
+      const { createRedisLimits } = await import("../src/shared-limits.js");
+      const limits = createRedisLimits(getSkippableRedisClient), [r, ms] = await timed(() => limits.windowRead("skip-w", "k", { windowMs: 1_000 }));
+      ok(r.ok === false && r.error === "redis unavailable" && ms < 250, `a shared window read is answered at once as when the store is away (${r.error}, ${Math.round(ms)} ms)`);
+    }
+    // The skip runs out: one command of ours asks, callers are still answered at once, and no answer doubles the skip.
+    await sleep(1_000);
+    const [duringProbe, probeMs] = await timed(() => spend("skip", "a", 5, 60));
+    await sleep(450);
+    ok(pings === 1 && duringProbe.degraded === true && probeMs < 250 && (await getSkippableRedisClient()) === null, `once the skip has run out one command of ours asks again, and no caller waits on it (${pings} asked, ${Math.round(probeMs)} ms)`);
+    await sleep(1_000);
+    ok(pings === 1 && (await getSkippableRedisClient()) === null, "a store that still does not answer is skipped for longer before it is asked again");
+    // The store answers again: the next probe ends the skip, and the counter is the shared one again, with what it held.
+    hung = false;
+    await sleep(1_100); await getSkippableRedisClient(); await sleep(200);
+    const back = await spend("skip", "a", 5, 60);
+    ok(pings === 2 && back.limited === false && back.degraded === false && back.count === 2, `an answered probe ends the skip, and the count goes on from where it was (${JSON.stringify(back)})`);
+    ok(SKIP_MS >= 1_000 && SKIP_MAX_MS <= 60_000 && SKIP_MAX_MS >= SKIP_MS, "the skip is bounded");
+  } finally {
+    clearInterval(alive); console.error = quiet; console.log = log;
+    __setSkipForTest(); __setTestClient(null);
+    if (savedOp === undefined) delete process.env.SHARED_LIMITS_OP_MS; else process.env.SHARED_LIMITS_OP_MS = savedOp;
   }
 }
 

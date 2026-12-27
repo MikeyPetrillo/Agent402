@@ -19,13 +19,16 @@
   }
   function render(s) {
     if (s.status === "minted") {
+      // The ready examples under the key (src/credits-start.js), when this server offers any.
+      var canTry = !!(window.a402CreditsStart && s.keyId && document.getElementById("credits-start"));
       app.innerHTML = '<div class="status status-left">' +
         '<div class="eyebrow">Credits loaded · $' + esc(s.balanceUsd) + '</div>' +
+        (canTry ? '<p>No code needed: you can run a paid tool right here, paid from this balance. <a class="btn btn-primary" id="try-now" href="#start-here">Try a tool now</a></p>' : '') +
         claudeSteps() +
         '<div' + (claude ? ' class="th-key"' : '') + '><h2 class="status-h1-near">' + (claude ? 'For your own code: your key, shown once' : 'Your key. Shown once.') + '</h2>' +
-        '<p>Copy it now and keep it secret; we also emailed it to you. Use it on any paid tool as <span class="mono">Authorization: Bearer &lt;key&gt;</span>.</p>' +
+        '<p>Copy it now and keep it secret; we also emailed it to you. We keep only a scrambled copy, so we cannot show it again. In your own code, send it on any paid tool as <span class="mono">Authorization: Bearer &lt;key&gt;</span>.</p>' +
         '<pre id="key-box" class="key-box">' + esc(s.key) + '</pre>' +
-        '<div class="report-actions"><button class="btn ' + (claude ? 'btn-secondary' : 'btn-primary') + '" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools" target="_blank" rel="noopener">Browse tools</a><a class="btn btn-secondary" href="/credits" target="_blank" rel="noopener">Buy more</a></div>' +
+        '<div class="report-actions"><button class="btn ' + (claude ? 'btn-secondary' : 'btn-primary') + '" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools" target="_blank" rel="noopener">Browse tools</a><a class="btn btn-secondary" href="/credits/account" target="_blank" rel="noopener">Your balance page</a><a class="btn btn-secondary" href="/refunds#credits" target="_blank" rel="noopener">Refunds</a></div>' +
         '<div class="ml-code ml-code-labeled ml-code-wrap" data-name="the balance call"><div class="ml-code-head"><span>Read your balance</span></div><pre>curl -H "Authorization: Bearer KEY" ' + esc(location.origin) + '/<wbr>api/<wbr>credits/<wbr>balance</pre></div>' +
         '</div></div>';
       var b = document.getElementById("copy-key");
@@ -40,10 +43,16 @@
       try { if (window.a402CodeBlocks) window.a402CodeBlocks(app); } catch (e) {}
       // What to do with it (src/credits-start.js): runs name the key id, never the key.
       if (window.a402CreditsStart && s.keyId) window.a402CreditsStart.mount(document.getElementById("start-here"), { keyId: s.keyId });
+      // "Try a tool now" goes to the examples and opens the first one; nothing runs until its own button is pressed.
+      var t = canTry ? document.getElementById("try-now") : null;
+      if (t) t.addEventListener("click", function () {
+        var first = document.querySelector('#start-here [data-choice]');
+        if (first && first.getAttribute("aria-expanded") !== "true") first.click();
+      });
       return;
     }
     if (s.status === "claimed") {
-      app.innerHTML = '<div class="status status-left">' + claudeSteps() + '<div' + (claude ? ' class="th-key"' : '') + '><h2>Key already claimed</h2><p>The key for this purchase was shown once and emailed to you (key id <span class="mono">' + esc(s.keyId || "") + '</span>, balance $' + esc(s.balanceUsd) + '). For safety it cannot be shown again.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Buy another pack</a></p></div></div>';
+      app.innerHTML = '<div class="status status-left">' + claudeSteps() + '<div' + (claude ? ' class="th-key"' : '') + '><h2>Key already claimed</h2><p>The key for this purchase was shown once and emailed to you (key id <span class="mono">' + esc(s.keyId || "") + '</span>, balance $' + esc(s.balanceUsd) + '). For safety it cannot be shown again. Lost it? Sign in on your balance page to issue a new one, add to the balance or run a tool with no code.</p><p class="status-act"><a class="btn btn-primary" href="/credits/account">Open your balance page</a> <a class="btn btn-secondary" href="/credits">Buy another pack</a></p></div></div>';
       return;
     }
     // Where a refund still to come goes: a payment made in USDC goes back in
@@ -52,7 +61,7 @@
     // the status the purchase was refused under.
     var back = s.awaitingApproval === true ? 'in USDC to the wallet that paid, once we approve the refund' : 'to the payment method that paid';
     if (s.status === "tax_id_required") { app.innerHTML = '<div class="status"><h2>Purchase not issued</h2><p>This purchase was made while credits billed to the EU or the UK needed a VAT number, a rule that no longer applies. ' + (s.refunded ? 'It was refunded in full to the payment method that paid and no key was issued.' : s.held === true ? 'No key was issued.' : 'No key was issued and it will be refunded ' + back + '.') + ' You can buy again now, with or without a VAT number.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }
-    if (s.status === "over_balance_cap") { app.innerHTML = '<div class="status"><h2>Above the balance limit</h2><p>One key holds at most $' + esc(s.capUsd) + '. ' + (s.refunded ? 'This purchase was refunded in full to the payment method that paid and no key was issued.' : s.held === true ? 'This purchase was not issued a key.' : 'This purchase was not issued a key and will be refunded ' + back + '.') + ' Buy a smaller pack, or pay per call with a wallet.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }
+    if (s.status === "over_balance_cap") { app.innerHTML = '<div class="status"><h2>Above the balance limit</h2><p>One key holds at most $' + esc(s.capUsd) + '. ' + (s.refunded ? 'This purchase was refunded in full to the payment method that paid and no key was issued.' : s.held === true ? 'This purchase was not issued a key.' : 'This purchase was not issued a key and will be refunded ' + back + '.') + ' Buy a smaller pack.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }
     if (s.status === "not_completed") { app.innerHTML = '<div class="status"><h2>Purchase not completed</h2><p>' + esc(s.error || "This purchase can't be completed right now.") + ' ' + (s.refunded ? 'Your payment was refunded in full and no key was issued.' : s.held === true ? 'No key was issued.' : 'No key was issued and your payment will be refunded in full' + (s.awaitingApproval === true ? ' ' + back : '') + '.') + '</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }
     if (s.status === "refunded") { app.innerHTML = '<div class="status"><h2>Payment refunded</h2><p>This payment was refunded to the payment method that paid before a key was claimed, so no key was issued.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }
     if (s.status === "over_limit") { app.innerHTML = '<div class="status"><h2>Daily purchase limit reached</h2><p>Credits are limited to $' + esc(s.limitUsd) + ' per buyer in any 24 hours. ' + (s.refunded ? 'This purchase was refunded in full to the payment method that paid and no key was issued.' : s.held === true ? 'This purchase was not issued a key.' : 'This purchase was not issued a key and will be refunded ' + back + '.') + '</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }

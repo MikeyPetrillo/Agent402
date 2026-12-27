@@ -59,6 +59,28 @@ fca._resetFirstCallAllowance();
   ok(st.deniedToday["route not eligible"] === 2, `the operator view still counts the new day alone (${JSON.stringify(st.deniedToday)})`);
   ok([first, hour, quiet, turn, again].flat().every((l) => !/0x[0-9a-f]{40}/i.test(l)), "no refusal line names a wallet");
 }
+// --- grant counts per day ------------------------------------------------------------
+fca._resetFirstCallAllowance();
+{
+  const grants = (ls) => ls.filter((l) => l.startsWith("[allowance] grants"));
+  const step = (what, at) => fca._noteAllowanceLifecycle(what, at);
+  const first = await capture(async () => { step("claimed", DAY1); step("served", DAY1 + 1000); step("claimed", DAY1 + 2000); step("released", DAY1 + 3000); });
+  ok(grants(first).length === 0, `inside the first hour no grant count is written (${first.join(" | ")})`);
+  const hour = await capture(async () => { step("claimed", DAY1 + 61 * 60_000); });
+  ok(grants(hour).join() === "[allowance] grants so far 2026-11-20: claimed=3, served=1, given back=1", `after an hour the day's grant counts so far are written (${grants(hour)})`);
+  const quiet = await capture(async () => { step("served", DAY1 + 62 * 60_000); });
+  ok(grants(quiet).length === 0, "and not again inside the next hour");
+  const turn = await capture(async () => { step("claimed", DAY1 + 20 * 3600_000); });
+  ok(grants(turn).join() === "[allowance] grants 2026-11-20: claimed=3, served=2, given back=1", `when the day turns the finished day's grant counts are written once (${grants(turn)})`);
+  const again = await capture(async () => { step("released", DAY1 + 20 * 3600_000 + 1000); });
+  ok(grants(again).length === 0, "the finished day is not written twice");
+  const st = await fca.firstCallAllowanceStatus({ now: DAY1 + 20 * 3600_000 + 2000 });
+  ok(JSON.stringify(st.processToday) === JSON.stringify({ claimed: 1, served: 0, released: 1 }), `the operator view counts the new day alone (${JSON.stringify(st.processToday)})`);
+  ok([first, hour, quiet, turn, again].flat().every((l) => !/0x[0-9a-f]{6}|payer|render|search|\d+\.\d+\.\d+\.\d+/i.test(l)), "a grant count line names no wallet, no payer, no route and no address");
+  ok(fca.allowanceGrantCountsLogLine({ day: "2026-11-20", claimed: 0, served: 0, released: 0 }) === null && fca.allowanceGrantCountsLogLine({ day: "" }) === null, "a day with no grant has no line");
+  const src = readFileSync(new URL("../src/first-call-allowance.js", import.meta.url), "utf8");
+  ok(/noteLifecycle\("claimed", now\);/.test(src) && /noteLifecycle\("served", now\);/.test(src) && /noteLifecycle\("released", now\);/.test(src), "a claim, a served grant and one given back each count");
+}
 // A day with no refusal writes nothing when it turns.
 fca._resetFirstCallAllowance();
 {

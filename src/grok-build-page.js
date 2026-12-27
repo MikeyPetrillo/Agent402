@@ -27,6 +27,7 @@ import { articleDates } from "./page-dates.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
 import { getWalletHtml } from "./get-a-wallet.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 import { GROK_BUILD_MARK_NOTICE } from "./mark-notices.js";
 
 const PLATFORM = PLATFORM_INTEGRATIONS.find((p) => p.slug === "grok-build");
@@ -67,10 +68,12 @@ export function grokBuildPage(baseUrl, { wires = connectorWires() } = {}) {
   const path = `/integrations/${GROK_BUILD_SLUG}`;
   const canonical = `${baseUrl}${path}`;
   const title = `Agent402 tools in ${GROK_BUILD_NAME}, over MCP`;
-  const description = `Add Agent402's hosted MCP connector to Grok Build, formerly Cursor, or the agent402-mcp package to pay wallet-only tools from your own wallet.`;
+  const description = `Add Agent402's hosted MCP connector to Grok Build, formerly Cursor, or the agent402-mcp package to pay for paid tools ${creditsSalesEnabled() ? "by card credits or " : ""}from your own wallet.`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"], [GROK_BUILD_NAME, path]]);
   const pageLd = { "@context": "https://schema.org", "@type": "TechArticle", headline: title, description, url: canonical, author: siteOrgRef(baseUrl) };
   const pinned = install.cursorNpmMcpJson.mcpServers.agent402.args.find((a) => a.startsWith("agent402-mcp@")) || "agent402-mcp";
+  const { AGENT_KEY: _key, ...ownEnv } = install.cursorNpmMcpJson.mcpServers.agent402.env;
+  const creditsEntry = { mcpServers: { agent402: { ...install.cursorNpmMcpJson.mcpServers.agent402, env: { ...ownEnv, AGENT402_CREDITS_KEY: "a402_YOUR_KEY" } } } };
 
   const body = `
   <div class="cu-wrap ml-col">
@@ -84,12 +87,18 @@ export function grokBuildPage(baseUrl, { wires = connectorWires() } = {}) {
       ${para("Put this in `.cursor/mcp.json` in a project, or in `~/.cursor/mcp.json` for every project. Grok Build keeps the `.cursor` folder: its desktop app and its terminal app both read the file, and its hosted cloud agents read the servers set in its web app instead. Nothing is installed and no key is set:")}
       ${codeBlock(grokBuildHostedJson(install.hostedUrl), { name: "the hosted connector entry", wrap: true })}
       ${para("With no wallet, `catalog.search`, `catalog.find`, `payment.info` and `server.describe` answer free, and `catalog.call` runs the pure-CPU tools free through proof-of-work, rate-limited.")}
-      ${wires.names.length ? para(`A wallet-only tool asks for its payment in the call over ${wires.phrase}; a call sent without one gets that offer back in place of a result.`) : ""}
+      ${wires.names.length ? para(`A paid tool asks for its payment in the call over ${wires.phrase}; a call sent without one gets that offer back in place of a result.`) : ""}
     </section>
 
-    <section id="wallet" class="cu-sec">
+    ${creditsSalesEnabled() ? `<section id="card" class="cu-sec">
+      <h2 class="cu-h2">Pay by card, no wallet</h2>
+      <p class="cu-p">Buy prepaid credits by card at ${link("/credits", "/credits")}, then put your credits key in the agent402-mcp package's entry. It pays for most paid tools.</p>
+      ${codeBlock(JSON.stringify(creditsEntry, null, 2), { name: "the package entry with a credits key", wrap: true })}
+    </section>
+
+    ` : ""}<section id="wallet" class="cu-sec">
       <h2 class="cu-h2">Pay from your own wallet</h2>
-      ${para(`The agent402-mcp package runs on your machine and pays wallet-only tools in USDC over x402 from the key in \`AGENT_KEY\`. It is pinned to \`${pinned}\` and needs Node.js ${GROK_BUILD_PAGE_NODE_MAJOR} or later:`)}
+      ${para(`The agent402-mcp package runs on your machine and pays for paid tools in USDC over x402 from the key in \`AGENT_KEY\`. It is pinned to \`${pinned}\` and needs Node.js ${GROK_BUILD_PAGE_NODE_MAJOR} or later:`)}
       ${codeBlock(JSON.stringify(install.cursorNpmMcpJson, null, 2), { name: "the package entry", wrap: true })}
       ${para(install.walletWarning)}
       <p class="cu-p">${getWalletHtml()}</p>

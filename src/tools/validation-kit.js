@@ -106,7 +106,7 @@ export const VALIDATION_TOOLS = [
   {
     route: "POST /api/csv-lint", name: "CSV lint", slug: "csv-lint", category: "validation", price: "$0.001",
     description:
-      "Validate CSV structure: consistent column counts across rows, properly closed quotes, delimiter detection. Returns row/column counts and any structural errors. Pure CPU.",
+      "Validate the structure of CSV text. Checks consistent column counts across rows, properly closed quotes and delimiter detection. Returns row/column counts and any structural errors. Pure CPU.",
     tags: ["csv", "validation", "lint"],
     discovery: {
       bodyType: "json",

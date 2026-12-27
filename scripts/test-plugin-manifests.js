@@ -132,6 +132,43 @@ for (const entry of market.plugins ?? []) {
     ok(s === `./${SKILLS}/`, `${p} points its skills at ./${SKILLS}/ (${s})`);
   }
 }
+// The Claude Code plugin ships two servers: the hosted connector (http, no
+// command, no env) and the npm server that pays (agent402-pay, pinned to the
+// package version, with no key in the file). Its README once told the reader
+// to set AGENT402_CREDITS_KEY and stop there, a variable the connector never
+// reads. It now says what each server does and sets up a key with the npm
+// server's own commands: `login` for card credits first, `setup` for a wallet.
+{
+  const mcpVersion = read("mcp/package.json").version;
+  const servers = read("plugins/agent402/.mcp.json").mcpServers || {};
+  const hosted = servers.agent402 || {}, payer = servers["agent402-pay"] || {};
+  ok(Object.keys(servers).sort().join() === "agent402,agent402-pay", `the Claude Code plugin registers the hosted connector and the paying server (${Object.keys(servers).join(", ")})`);
+  ok(hosted.type === "http" && !hosted.command && !hosted.env, "its hosted connector has no command and no env");
+  ok(payer.type === "stdio" && payer.command === "npx" && JSON.stringify(payer.args) === JSON.stringify(["-y", `agent402-mcp@${mcpVersion}`]) && !payer.env, `its paying server runs agent402-mcp@${mcpVersion} with no key in the file (${JSON.stringify(payer)})`);
+  const readme = readFileSync(new URL("../plugins/agent402/README.md", import.meta.url), "utf8");
+  const paras = readme.split(/\n\s*\n/);
+  const envParas = paras.filter((p) => /AGENT402_[A-Z_]+|AGENT_KEY/.test(p));
+  ok(envParas.length > 0 && envParas.every((p) => /npm server|agent402-mcp/.test(p)), `every paragraph of the plugin README that names a key variable names the npm server that reads it (${envParas.length})`);
+  ok(!/set it as `AGENT402_CREDITS_KEY`/.test(readme), "control: the README no longer tells a plugin user to set AGENT402_CREDITS_KEY and stop there");
+  ok(/holds no wallet and reads no environment variable/.test(readme) && /free proof-of-work tools/.test(readme), "the README says the plugin's connector holds no wallet, reads no variable and runs the free tools");
+  const pay = readme.slice(readme.indexOf("## Paying from Claude Code"));
+  ok(readme.includes("## Paying from Claude Code") && pay.includes(`npx -y agent402-mcp@${mcpVersion} login`) && pay.indexOf(`agent402-mcp@${mcpVersion} login`) < pay.indexOf(`agent402-mcp@${mcpVersion} setup`), `the README sets up card credits first, then a wallet, with agent402-mcp@${mcpVersion}'s own commands`);
+  ok(!/claude mcp add/.test(pay), "and no server has to be added by hand");
+  ok(!/(AGENT_KEY|AGENT402_CREDITS_KEY)=\S/.test(readme), "no README line puts a key on a command line");
+  ok(/never your main wallet/.test(pay), "the pay section carries the new-wallet warning");
+  // The skill is shipped by every plugin: the Claude Code one adds the hosted
+  // connector, the Codex and Cursor ones run the npm server. It says which
+  // payment.info it is describing.
+  const skill = readFileSync(new URL("../plugins/agent402/skills/agent402/SKILL.md", import.meta.url), "utf8");
+  ok(/Claude Code plugin adds the hosted connector/.test(skill) && /\(`agent402-pay`\)/.test(skill) && /Codex and Cursor plugins run the npm server/.test(skill), "the plugin skill says which server each host's plugin adds");
+  ok(/On the hosted connector\s+it reports that no wallet is held/.test(skill) && /carries\s+no spend figure/.test(skill) && /On the npm server\s+it reports the payment mode/.test(skill), "the skill says what payment.info reports on each server, with no spend figure on the hosted one");
+  ok(!/`payment\.info` reports the mode, the caps and what has been spent/.test(skill), "control: the one sentence that claimed a spend figure on every server is gone");
+  // The directory plugin is not in the marketplace file; its README says why
+  // and how to load it, and that its server needs a sign-in.
+  const dir = readFileSync(new URL("../plugins/agent402-directory/README.md", import.meta.url), "utf8");
+  ok(!(market.plugins ?? []).some((e) => /agent402-directory/.test(e.source)), "the marketplace file does not list the directory plugin");
+  ok(/## How to get it/.test(dir) && /not listed in this repository's marketplace file/.test(dir) && dir.includes("claude --plugin-dir ./plugins/agent402-directory") && /answers 401 until you sign in/.test(dir), "the directory plugin's README says why it is not listed, how to load it, and that its server answers 401 until a sign-in");
+}
 // When the checkout has tags, the newest release tag must not be AHEAD of
 // package.json (a release cut without moving the version). A shallow CI
 // checkout has none; the manifest checks above still hold there.

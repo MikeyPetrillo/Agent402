@@ -23,6 +23,7 @@
 // answer lists every refund of that transaction in `refunds`, each with its
 // own status and amount, and leads with the one furthest from repaid. The
 // nonce is never shown and is never a lookup key: the buyer holds the tx.
+import { isHostedService, operatorContactText } from "./operator-identity.js";
 import { refundsByTransaction } from "./refund-ledger.js";
 import { publicRefundStatus, REFUND_LEAD_ORDER, PUBLIC_REFUND_STATUSES } from "./refund-status-word.js";
 
@@ -104,7 +105,9 @@ const NOTES = {
   paid: "Refunded. refundTx is our transfer back to the paying wallet on the same network.",
   void: "This payment was reviewed and no refund is due (for example, the call was delivered after all).",
   held: "A refund is recorded and held for review; it has not been paid.",
-  remitted: "The refund went unclaimed for three years and was reported and paid to the North Carolina Department of State Treasurer as unclaimed property; the owner can claim it there, and can write to us at help@agent402.tools for the report reference.",
+  remitted: isHostedService()
+    ? "The refund went unclaimed for three years and was reported and paid to the North Carolina Department of State Treasurer as unclaimed property; the owner can claim it there, and can write to us at help@agent402.tools for the report reference."
+    : `The refund went unclaimed for three years and was reported and paid to a state's unclaimed property program; the owner can claim it there, and can write to ${operatorContactText()} for the report reference.`,
 };
 // The ledger's status as the public answer names it: a row held as blocked
 // reads `held` (recorded, under review, not paid), never `none`.

@@ -34,7 +34,7 @@ process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES = "4096";
 process.env.JOB_READ_MEMORY_MAX_MB = "80";
 
 import express from "express";
-import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Challenge, Receipt } from "mppx";
@@ -46,7 +46,7 @@ const { mountMcp, TASK_PROGRESS_META } = await import("../src/mcp-http.js");
 const { PROGRESS_HEADER, progressMiddleware, reportProgress, reportHandlerStarted, admitJobRunStart } = await import("../src/job-progress.js");
 const {
   createTaskStore, clientDeclaresTasks, mcpTasksEnabled, detailedTask, createTaskResult,
-  TASKS_EXTENSION, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, isTaskMethod, newTaskId,
+  TASKS_EXTENSION, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, isTaskMethod, newTaskId, newRunKey,
 } = await import("../src/mcp-tasks.js");
 const { EXPENSIVE_COMPOSITE_SLUGS } = await import("../src/composite-spend-guard.js");
 
@@ -574,6 +574,22 @@ const unwritable = createTaskStore({ dir: join(TMP, "nope", "deeper"), log: () =
 unwritable.dir && rmSync(join(TMP, "nope"), { recursive: true, force: true });
 ok(unwritable.create({ slug: "research" }) === null, "create() returns null rather than handing out a handle it cannot durably record");
 
+// A long call whose task cannot be recorded (a full or unwritable store) has
+// already cleared the paywall: it is never aborted for that. The call stays
+// on the blocking path and the run's own answer comes back in it.
+{
+  const before = calls.length;
+  plan = { research: { delayMs: TASK_GATE_MS_TEST * 3, res: jsonRes(200, { report: "kept" }) } };
+  chmodSync(STORE_DIR, 0o500);
+  let unrecorded;
+  try { unrecorded = await callComposite("research", { args: { q: "no room" } }); } finally { chmodSync(STORE_DIR, 0o700); }
+  const call = calls[before];
+  ok(unrecorded.result?.resultType === undefined && unrecorded.result?.taskId === undefined && unrecorded.result?.isError !== true && unrecorded.result?.structuredContent?.result?.report === "kept",
+    `a run past the gate window whose task cannot be recorded is answered blocking, with its own result (${JSON.stringify(unrecorded.result ?? unrecorded.error).slice(0, 160)})`);
+  ok(calls.length === before + 1 && call.aborted === false && call.signal?.aborted !== true, "and the paid run was never aborted");
+  plan = {};
+}
+
 // ------------------------------------------------ 9. payment / refund wiring
 
 // The ONLY charged-but-undelivered case this path can produce: a settled 200
@@ -904,7 +920,43 @@ rmSync(TMP, { recursive: true, force: true });
   const e = st.create({ slug: "e" });
   ok(e && st.records() === 4 && st.get(made.taskId) === null && st.get(other.taskId)?.status === "completed" && st.get(c.taskId) && st.get(d.taskId), "past the record bound the oldest failed record gives way, never a finished answer or a running one");
   st.fail(c.taskId, { httpStatus: 504 }); st.cancel(d.taskId);
-  ok(st.create({ slug: "f" }) === null && st.get(c.taskId)?.status === "failed" && st.get(d.taskId)?.status === "cancelled", "a store of records that may not go refuses another");
+  // A store full of finished records that may have been charged does not
+  // refuse the next run: a record with no answer goes before any answer, and
+  // a run still working never goes.
+  const f = st.create({ slug: "f" });
+  ok(f && st.records() === 4 && st.get(c.taskId) === null && st.get(d.taskId)?.status === "cancelled" && st.get(other.taskId)?.status === "completed" && st.get(e.taskId)?.status === "working", "a full store of finished records gives up its oldest one with no answer, never an answer before it or a working run");
+  ok(st.hasRoom() === true && st.records() === 3 && st.get(d.taskId) === null && st.get(other.taskId)?.status === "completed", "room asked for ahead of a run is made the same way");
+  {
+    // Every record a live run: the one case with no room.
+    const busyDir = join(TMP, "all-working"), busy = createTaskStore({ dir: busyDir, now: () => t, limits: { maxRecords: 2, maxActive: 10 } });
+    const w1 = busy.create({ slug: "w" }), w2 = busy.create({ slug: "w" });
+    ok(busy.create({ slug: "w" }) === null && busy.hasRoom() === false && busy.get(w1.taskId)?.status === "working" && busy.get(w2.taskId)?.status === "working", "a store whose every record is a working run keeps them all and takes no other");
+    busy.close();
+    // An answer a reader already took goes before an unread one and before a
+    // failure that may have been charged.
+    const rd = createTaskStore({ dir: join(TMP, "read-first"), now: () => t, limits: { maxRecords: 3 } });
+    const a1 = rd.create({ slug: "r" }); t += 10; const a2 = rd.create({ slug: "r" }); t += 10; const a3 = rd.create({ slug: "r" }); t += 10;
+    rd.fail(a1.taskId, { httpStatus: 504 }); rd.complete(a2.taskId, { content: [] }); rd.complete(a3.taskId, { content: [] });
+    rd.noteRead(a1.taskId); rd.noteRead(a3.taskId);
+    const a4 = rd.create({ slug: "r" });
+    ok(a4 && rd.get(a3.taskId) === null && rd.get(a2.taskId)?.status === "completed" && rd.get(a1.taskId)?.status === "failed", "an answer already read goes first; an unread answer and a failed run stay, and reading marks only a finished answer");
+    rd.close();
+    // One caller holding the most finished records gives up its own first.
+    const booked = [], sales = new Map();
+    const hv = createTaskStore({ dir: join(TMP, "heaviest"), now: () => t, limits: { maxRecords: 6, maxActive: 10 }, chargeOf: async ({ runKey }) => sales.get(runKey) ?? null, onChargedFailure: (x) => booked.push(x) });
+    const mk = (caller, paid = false) => { t += 10; const runKey = newRunKey(); const r = hv.create({ slug: "h", caller, runKey }); if (paid) sales.set(runKey, { tx: `0x${"ab".repeat(32)}`, network: "eip155:8453", payer: "0xpayer", priceUsd: 0.5 }); return r; };
+    const xs = [mk("X", true), mk("X"), mk("X"), mk("X")], y = mk("Y", true), live = mk("Y");
+    for (const r of [...xs, y]) hv.complete(r.taskId, { content: [{ type: "text", text: "answer" }] });
+    const z1 = mk("Z");
+    ok(z1 && hv.get(xs[0].taskId) === null && xs.slice(1).every((r) => hv.get(r.taskId)?.status === "completed") && hv.get(y.taskId)?.status === "completed" && hv.get(live.taskId)?.status === "working", "past the bound the caller holding the most finished records gives up its oldest; another caller's answer and a working run stay");
+    ok(await waitUntil(() => booked.length === 1, { deadlineMs: 3000 }) && booked[0].requestId === `task-${xs[0].taskId}` && booked[0].receipt?.success === true && booked[0].priceUsd === 0.5, `an unread answer that was paid for and gave way is booked for refund review (${JSON.stringify(booked).slice(0, 160)})`);
+    hv.complete(z1.taskId, { content: [] });
+    const z2 = mk("Z"), z3 = mk("Z");
+    ok(z2 && z3 && hv.get(xs[1].taskId) === null && hv.get(xs[2].taskId) === null && hv.get(xs[3].taskId)?.status === "completed" && hv.get(y.taskId)?.status === "completed" && hv.get(z1.taskId)?.status === "completed", "and its next oldest after that, while it still holds the most");
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); // the stub ledger's answers have landed
+    ok(booked.length === 1, "an answer with no sale behind it books nothing when it gives way");
+    hv.close();
+  }
   // A full store of calls that cost nothing never refuses the next caller:
   // the connector's own refusal shape (its status in the JSON-RPC data), a
   // run that ended saying nothing was charged, and a tool's uncharged error.
@@ -923,7 +975,7 @@ rmSync(TMP, { recursive: true, force: true });
     full.close();
   }
   t += st.TTL_MS + 1000;
-  ok(st.pruneExpired() === 4 && st.records() === 0 && readdirSync(dir).length === 0, `expired records are removed with no restart (${readdirSync(dir).length} files left)`);
+  ok(st.pruneExpired() === 3 && st.records() === 0 && readdirSync(dir).length === 0, `expired records are removed with no restart (${readdirSync(dir).length} files left)`);
   ok(st.create({ slug: "g" }) !== null, "and a new one is taken");
   st.close();
 }

@@ -634,6 +634,13 @@ try {
     eq((await many.pw.deliverDue()).delivered, 4, "for the next turn");
   }
 
+  {
+    const lines = [];
+    const failing = createPriceWebhooks({ doc: { update: async () => ({ ok: false, error: "disk is full" }), load: async () => ({ ok: true, body: null }) }, env: { PRICE_WEBHOOK_SIGNING_KEY: KEY }, baseUrl: () => "https://tools.test", log: (m) => lines.push(m) });
+    const out = await failing.notePrices({ search: "$0.01" });
+    eq([out.ok, lines], [false, ["[price-webhooks] the price record could not be stored: disk is full"]], "a price record that is not stored says why");
+  }
+
   // ---- Part 2: the real guard ------------------------------------------------------
   {
     // Registration with the real URL check: private and loopback literals are refused, with nothing stored.

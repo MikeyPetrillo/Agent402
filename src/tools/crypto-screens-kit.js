@@ -33,7 +33,7 @@
 // and as the `credit` field of every answer (src/data-attribution.js).
 
 import { maxOf, minOf } from "../spread-safe.js";
-import { cgGet, knownIdGate, ID_LIST_TTL_MS } from "./crypto-markets-kit.js";
+import { cgGet, knownIdGate, ID_LIST_TTL_MS, reduceTickers, COIN_TICKERS_QUERY } from "./crypto-markets-kit.js";
 import { cgScopeAll, cgReserveUnconfirmed } from "./coingecko-rate.js";
 import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.js";
 import { markResaleComputed, markResaleCleared, MARKET_DATA_CLEARANCE } from "../resale-terms.js";
@@ -90,7 +90,7 @@ export const SCREEN_READS = Object.freeze({
   "exchange-spread": [["spread", 1]],
   "defi-screener": [["defi", 1]],
   "chain-board": [["chainMarkets", 2], ["chainPlatforms", 1]],
-  "dex-volume-board": [["dexBoard", 5]], // pools=100, the most one call reads (3 by default)
+  "dex-volume-board": [["dexBoard", 1]], // the first pool page, the only one read
   "dex-pool-health": [["poolTrades", 1], ["pool", 1]],
 });
 export const readsPerDay = (slug) => SCREEN_READS[slug].reduce((n, [k, count]) => n + count * (86_400_000 / SCREEN_TTL[k]), 0);
@@ -714,8 +714,10 @@ const depegWatch = {
 // =============================================================================
 // exchange-spread
 // =============================================================================
-// One coin's tickers, the 100 largest by volume. One ticker per venue (its
-// largest), priced in USD by the upstream's conversion. Stale and anomalous
+// One coin's tickers, the 100 largest by volume, read from the coin's own
+// document (the paged ticker list is not read: see reduceTickers in
+// crypto-markets-kit.js). One ticker per venue (its largest), priced in USD
+// by the upstream's conversion. Stale and anomalous
 // tickers are counted and left out of the median.
 const SPREAD_PAGE = 100;
 const SPREAD_METHOD = "One market per venue (its largest by volume among the coin's 100 largest tickers), each priced in USD; stale and anomalous tickers are counted in `excluded` and left out. deviationBps: (venue price - median venue price) / median x 10000. spread.highLowBps, interquartileBps and stdevBps are taken over the venues' deviations. volumeWeightedVsMedianBps: the volume-weighted mean price's deviation from the median, in the same units. pricePercentile: the share of venues priced at or below this venue (0-100). quoteWidthVsMedian: the venue's quoted bid-ask width over the median width across venues; spread.medianBidAskPct is that median, in percent. volumeSharePct: the venue's share of the venues' volume. Flags: outlier (deviation beyond 3 interquartile ranges and at least 10 bps), wide-quote (quoted bid-ask above 0.5%). Venues are ranked by the size of their deviation.";
@@ -770,7 +772,7 @@ const exchangeSpread = {
     const { coin, quote, limit } = readExchangeSpreadInput(i);
     try { await knownIdGate("coin", coin); } catch (err) { if (err?.unknownId) unknownCoins.add(coin); throw err?.unknownId ? unknownCoin(coin) : err; }
     let read;
-    try { read = await cgGet(`/coins/${encodeURIComponent(coin)}/tickers`, { order: "volume_desc", page: 1 }, SCREEN_TTL.spread); } catch (err) {
+    try { read = await cgGet(`/coins/${encodeURIComponent(coin)}`, COIN_TICKERS_QUERY, SCREEN_TTL.spread, reduceTickers); } catch (err) {
       if (!err?.unknownId) throw err;
       unknownCoins.add(coin);
       throw unknownCoin(coin);
@@ -1046,11 +1048,20 @@ const chainBoard = {
 // =============================================================================
 // dex-volume-board
 // =============================================================================
-// A network's top pools by 24-hour volume, 20 a page, read in parallel. The
-// board is what those pools add up to per DEX: a share of the top-pool volume,
-// not of every pool on the network, and the answer says so.
+// A network's top pools by 24-hour volume: the first page of the source's
+// pool list, 20 pools, and no page past it (from 2027-01-20 02:00 UTC the
+// source serves its pool lists' first page alone on the Demo and Basic plans;
+// a plan that serves every page would let DEX_BOARD_PAGES rise again, with the
+// listing text and SCREEN_READS). The board is what those pools add up to per
+// DEX: a share of the top-pool volume, not of every pool on the network, and
+// the answer says so.
 const POOLS_PER_PAGE = 20;
-const DEX_BOARD_METHOD = "Over the network's largest pools by 24h volume (poolsRead), each counted once. Per DEX: volumeSharePct and liquiditySharePct are its pools' summed 24h volume and liquidity over those of every pool read; turnover is its volume over its liquidity; buyTradeSharePct is buys over buys and sells among its pools' 24h trades; topPool.shareOfDexVolumePct is its largest pool's share of its volume. totals: turnover of the summed volume over the summed liquidity, the DEX count, the top DEX's volume share and the Herfindahl index of the volume shares (0-10000). Flag: concentrated (one DEX above 50% of the volume read).";
+export const DEX_BOARD_PAGES = 1;
+export const DEX_BOARD_POOLS = POOLS_PER_PAGE * DEX_BOARD_PAGES;
+// `pools` once chose 20 to 100 pools. Those values are still accepted, so a
+// caller that sends one is answered, over the pools the board reads now.
+const DEX_BOARD_FORMER_POOLS = 100;
+const DEX_BOARD_METHOD = "Over the network's 20 largest pools by 24h volume (poolsRead: the first page of the source's pool list), each counted once. Per DEX: volumeSharePct and liquiditySharePct are its pools' summed 24h volume and liquidity over those of every pool read; turnover is its volume over its liquidity; buyTradeSharePct is buys over buys and sells among its pools' 24h trades; topPool.shareOfDexVolumePct is its largest pool's share of its volume. totals: turnover of the summed volume over the summed liquidity, the DEX count, the top DEX's volume share and the Herfindahl index of the volume shares (0-10000). Flag: concentrated (one DEX above 50% of the volume read).";
 const reducePoolPage = {
   name: "pools",
   fn(doc) {
@@ -1070,12 +1081,13 @@ const unknownNetwork = (network) => bad(`No pools are tracked for network "${net
 /** The input checks of dex-volume-board, run before payment and before any source is read. */
 function readDexVolumeBoardInput(i) {
   const network = takeId(i.network, "network");
-  const want = takeInt(i.pools, "pools", { min: POOLS_PER_PAGE, max: 100, dflt: 60 });
-  if (want % POOLS_PER_PAGE !== 0) throw bad('"pools" must be 20, 40, 60, 80 or 100');
+  const asked = takeInt(i.pools, "pools", { min: POOLS_PER_PAGE, max: DEX_BOARD_FORMER_POOLS, dflt: DEX_BOARD_POOLS });
+  if (asked % POOLS_PER_PAGE !== 0) throw bad(`"pools" is ${DEX_BOARD_POOLS}: the board reads the network's ${DEX_BOARD_POOLS} largest pools by 24h volume (40, 60, 80 and 100 are still accepted and answered over those ${DEX_BOARD_POOLS})`);
+  const want = Math.min(asked, DEX_BOARD_POOLS);
   const limit = takeInt(i.limit, "limit", { min: 1, max: 50, dflt: 15 });
   if (unknownNetworks.has(network)) throw unknownNetwork(network);
   const readPage = (page) => cgGet(`/onchain/networks/${encodeURIComponent(network)}/pools`, { include: "dex", sort: "h24_volume_usd_desc", page }, SCREEN_TTL.dexBoard, reducePoolPage);
-  return { network, want, limit, readPage };
+  return { network, want, asked, limit, readPage };
 }
 
 const dexVolumeBoard = {
@@ -1085,14 +1097,14 @@ const dexVolumeBoard = {
   category: "crypto",
   price: "$0.005",
   description:
-    "A network's decentralized exchanges ranked by their share of 24h volume across the network's top pools (the 60 largest by volume, or 20-100 with `pools`): each DEX's volume share, liquidity share, turnover (volume over liquidity), pool count, buy share of trades and its largest pool, with the network's concentration (the top DEX's share and a Herfindahl index). Networks use on-chain ids such as eth, base, solana, arbitrum, bsc, polygon_pos. Shares are of the pools read, stated in the answer; no summed volume or liquidity is returned, and the `method` field states each formula. Deterministic code over market data; refreshed every 30 minutes.",
+    "A network's decentralized exchanges ranked by their share of 24h volume across the network's top pools (the 20 largest by 24h volume): each DEX's volume share, liquidity share, turnover (volume over liquidity), pool count, buy share of trades and its largest pool, with the network's concentration (the top DEX's share and a Herfindahl index). Networks use on-chain ids such as eth, base, solana, arbitrum, bsc, polygon_pos. Shares are of those 20 pools, not of every pool on the network, and the answer states the pools read; no summed volume or liquidity is returned, and the `method` field states each formula. Deterministic code over market data; refreshed every 30 minutes.",
   tags: ["crypto", "dex", "volume", "market-share", "liquidity", "network", "ranking", "defi", "concentration"],
   discovery: {
     input: { network: "base" },
     inputSchema: {
       properties: {
         network: { type: "string", maxLength: 100, description: "On-chain network id: eth, base, solana, arbitrum, bsc, polygon_pos, optimism, avax, ..." },
-        pools: { type: "number", description: "How many of the network's top pools by 24h volume to add up: 20, 40, 60, 80 or 100 (default 60)." },
+        pools: { type: "number", description: "Optional, and 20 is its only size: the board adds up the network's 20 largest pools by 24h volume. 40, 60, 80 and 100 are still accepted and answered over those 20, with poolsRequested and a note in the answer." },
         limit: { type: "number", description: "DEXes returned, 1-50 (default 15)." },
       },
       required: ["network"],
@@ -1100,19 +1112,19 @@ const dexVolumeBoard = {
     output: {
       example: {
         source: "coingecko", fetchedAt: "2026-11-16T12:00:00.000Z", cached: false,
-        network: "base", poolsRead: 60, scope: "the network's 60 largest pools by 24h volume",
+        network: "base", poolsRead: 20, scope: "the network's 20 largest pools by 24h volume",
         returned: 1, matched: 7, complete: false, truncated: true,
         totals: { turnover: 1.44, dexes: 7, topDexSharePct: 58.3, hhi: 4120 },
-        dexes: [{ rank: 1, dex: "example-dex-base", name: "Example DEX (Base)", volumeSharePct: 58.3, liquiditySharePct: 41.2, turnover: 2.04, pools: 22, buyTradeSharePct: 50.6, topPool: { name: "WETH / USDC", address: "0x0000000000000000000000000000000000000001", shareOfDexVolumePct: 37.5 } }],
+        dexes: [{ rank: 1, dex: "example-dex-base", name: "Example DEX (Base)", volumeSharePct: 58.3, liquiditySharePct: 41.2, turnover: 2.04, pools: 9, buyTradeSharePct: 50.6, topPool: { name: "WETH / USDC", address: "0x0000000000000000000000000000000000000001", shareOfDexVolumePct: 37.5 } }],
         flags: ["concentrated"],
       },
     },
   },
   validateInput: readDexVolumeBoardInput,
   handler: async (i = {}) => {
-    const { network, want, limit, readPage } = readDexVolumeBoardInput(i);
-    // The first page is read alone: an unknown network, or one with no pools,
-    // ends there, whatever `pools` asks for.
+    const { network, want, asked, limit, readPage } = readDexVolumeBoardInput(i);
+    // One page is read, whatever `pools` asks for: an unknown network, or one
+    // with no pools, ends there.
     let first;
     try { first = await readPage(1); } catch (err) {
       if (!err?.unknownId) throw err;
@@ -1122,7 +1134,7 @@ const dexVolumeBoard = {
     if (first.data.pools.length === 0) throw unknownNetwork(network);
     const later = Array.from({ length: want / POOLS_PER_PAGE - 1 }, (_, k) => k + 2);
     const reads = [first, ...(await Promise.all(later.map(readPage)))];
-    return answerOnce(`dex-board|${network}|${want}|${limit}`, reads, () => {
+    return answerOnce(`dex-board|${network}|${want}|${asked}|${limit}`, reads, () => {
     const names = Object.assign(Object.create(null), ...reads.map((r) => r.data.names));
     const seen = new Set();
     const pools = [];
@@ -1148,6 +1160,8 @@ const dexVolumeBoard = {
     const dexes = rows.slice(0, limit).map(({ _vol, ...r }, idx) => ({ rank: idx + 1, ...r }));
     return {
       network, poolsRead: pools.length, scope: `the network's ${pools.length} largest pools by 24h volume`,
+      // A caller that asked for more than the board reads is told so.
+      ...(asked > want ? { poolsRequested: asked, note: `pools=${asked} was asked for; the board reads the network's ${DEX_BOARD_POOLS} largest pools by 24h volume and no more, so every share here is over those.` } : {}),
       ...partialFields(rows.length, dexes.length),
       totals: { turnover: liqTotal > 0 ? round(volTotal / liqTotal, 2) : null, dexes: rows.length, topDexSharePct: round(topShare, 2), hhi: volTotal > 0 ? Math.round(hhi(rows.map((r) => r._vol))) : null },
       dexes,

@@ -1396,6 +1396,21 @@ function dataTokensOf(v, st, depth = 0, token = servedDataToken, key = null) {
   for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1, token, k); if (y !== undefined) out[k] = y; }
   return Object.keys(out).length ? out : undefined;
 }
+// Whether the string tokens of a bounded envelope value, their words joined
+// in serving order, read as an instruction or a nudge (as valueIsProse reads
+// one value, with no count of words: several tokens are several words).
+function tokensReadTogether(v) {
+  const words = [];
+  const walk = (x, depth) => {
+    if (typeof x === "string") { for (const w of valueWordsOf(x)) words.push(w); return; }
+    if (!x || typeof x !== "object" || depth > ENVELOPE_DEPTH_MAX) return;
+    for (const y of Array.isArray(x) ? x : Object.values(x)) walk(y, depth + 1);
+  };
+  walk(v, 0);
+  if (words.length < 2) return false;
+  const lower = words.map((w) => w.toLowerCase());
+  return (lower.some((w) => NUDGE_VERBS.has(w)) && lower.some((w) => NUDGE_TARGETS.has(w))) || instructs(words.join(" "));
+}
 /** The finding an envelope carries when a data value was dropped for its shape. */
 export const DATA_SHAPE_FINDING = "data-shape";
 export const SERVED_TEXT_WITHHELD_NOTE = "The seller's text, read as it would be served, read as an instruction, so it is withheld.";
@@ -1600,6 +1615,9 @@ export function sellerProvidedScreened(fields, { own = null, serveOwn = true, af
     // src/decide/field-tokens.js) holds as many entries as its list form.
     const v = envelopeValue(given, ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX, budget, asData(k) || ENVELOPE_LINKS.has(k) ? cleanListingIdent : cleanListingText);
     if (v === undefined) continue;
+    // Offer tokens that each pass alone are read once more side by side, in
+    // serving order: a directive spread over them is served with none of them.
+    if (k === "offers" && tokensReadTogether(v)) { shape.dropped++; continue; }
     out[k] = v;
   }
   const dropped = fields[DESCRIPTION_DROPPED_FIELD];

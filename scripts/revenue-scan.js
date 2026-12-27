@@ -24,14 +24,14 @@ import { pushAll } from "./lib/spread-safe.js";
 import { fileURLToPath } from "node:url";
 import { blocksForSeconds, blockTimeChanges, refreshBlockMs } from "../src/chain-block-time.js";
 import { rpcHeaderReader } from "../src/block-clock.js";
-import { OWN_EVM_WALLETS } from "../src/own-wallet-list.js";
+import { ownEvmWalletsFrom } from "../src/own-wallet-list.js";
 
 const WALLET = (process.env.REVENUE_WALLET || "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0").toLowerCase();
 export const OUR_WALLETS = new Set(
   // The shared list (src/own-wallet-list.js), retired wallets included, so
   // historical AND ongoing self-flows classify internal.
-  (process.env.OUR_WALLETS || OWN_EVM_WALLETS.join(","))
-    .toLowerCase().split(",").map((s) => s.trim()).filter(Boolean)
+  // OUR_WALLETS_EXTRA adds to it, as on the server.
+  ownEvmWalletsFrom(process.env).wallets
 );
 // A genuine per-call settlement can't exceed the max tool price ($0.02); the
 // ceiling is generous headroom. Anything bigger is funding/tests/swaps, not a buy.

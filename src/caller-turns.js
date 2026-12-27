@@ -69,7 +69,9 @@
 //     minutes), so this is its first call in that window, is never asked:
 //     its call runs to the owner's own run limit even while others wait
 //     (`turn.fresh`, `yieldAt` is Infinity). Ordinary demand never ends a
-//     caller's one long call;
+//     caller's one long call. An owner may withhold this for one call
+//     (`acquire(..., { firstRunWhole: false })`): that call is then asked as
+//     a returning caller's is, and refused nothing;
 //   - a caller that has used an engine in the window (answered or not) is
 //     asked: `yieldAt(turnMs)` is `turnMs` after the latest of the run's own
 //     start, the arrival of a waiting call from another caller, and that
@@ -225,11 +227,11 @@ export function createCallerTurns({
 
   function start(w) {
     const startedAt = now();
-    const fresh = !usedLately(w.keys, startedAt);
+    const fresh = !usedLately(w.keys, startedAt) && w.firstRunWhole;
     note(w.keys, startedAt);
     const turn = {
       lane: w.lane, keys: w.keys, own: w.own, startedAt, waitedMs: startedAt - w.at, onChange: null, done: false,
-      /** True when the caller had used no engine in the window before this turn: it is never asked to give way. */
+      /** True when the caller had used no engine in the window before this turn (and its owner kept its first run whole): it is never asked to give way. */
       fresh,
       /** When this run should give way to a waiting call of another caller (epoch ms), or Infinity. */
       yieldAt(turnMs) {
@@ -285,12 +287,12 @@ export function createCallerTurns({
    * `cancel()`: the caller left, so its waiting place is given up at once
    * (no ticket); a turn already granted is the holder's to release.
    */
-  function acquire(lane, who, { waitMs = 0, bytes = 0 } = {}) {
+  function acquire(lane, who, { waitMs = 0, bytes = 0, firstRunWhole = true } = {}) {
     const keys = placeKeysOf(who);
     const own = keys[0];
     const ticket = takeTicket(own);
     const at = now();
-    const w = { lane, keys, who: keys, own, at, since: ticket ? Math.min(ticket.since, at) : at, seq: ticket ? ticket.seq : ++seq, bytes: Math.max(0, Number(bytes) || 0) };
+    const w = { lane, keys, who: keys, own, at, since: ticket ? Math.min(ticket.since, at) : at, seq: ticket ? ticket.seq : ++seq, bytes: Math.max(0, Number(bytes) || 0), firstRunWhole: firstRunWhole !== false };
     let cancel = () => {};
     const promise = new Promise((resolve, reject) => {
       if (canStart(lane)) { places.hold(keys); resolve(start(w)); return; }

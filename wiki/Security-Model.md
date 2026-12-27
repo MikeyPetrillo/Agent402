@@ -1,6 +1,6 @@
 # Security Model
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 The whole server is open source: these claims are checkable in code.
 
@@ -25,9 +25,9 @@ Tools that fetch user-supplied URLs (`extract`, `meta`, `render`, `screenshot`, 
 - Cloud metadata (`169.254.169.254` and friends), localhost, and RFC1918 are unreachable. CI asserts this on every run.
 - **The browser is re-guarded per request**: Chromium does its own DNS, so the upfront check isn't enough (rebinding, redirects, subresources). Every request the page makes is re-validated against the same public-IP policy at request time and aborted if it targets private space.
 
-## Why some tools are wallet-only
+## Why some tools are paid-only
 
-Proof-of-work proves *effort*, not *cost coverage*. Anything that spends real resources per call (Chromium time, network egress, the paid search index, disk for memory, ffmpeg CPU) would otherwise be farmable through the free tier. So the free tier is an allowlist: `FREE_TIER_SLUGS` in `src/free-tier.js` names the pure-CPU tools that are free, a new tool is wallet-only until it is listed there, and `WALLET_ONLY_SLUGS` in `src/pow.js` is a reviewed override that wins over it. `scripts/test-free-tier-egress.js` proves every listed tool makes no outbound call.
+Proof-of-work proves *effort*, not *cost coverage*. Anything that spends real resources per call (Chromium time, network egress, the paid search index, disk for memory, ffmpeg CPU) would otherwise be farmable through the free tier. So the free tier is an allowlist: `FREE_TIER_SLUGS` in `src/free-tier.js` names the pure-CPU tools that are free, a new tool is paid-only until it is listed there, and `WALLET_ONLY_SLUGS` in `src/pow.js` is a reviewed override that wins over it. `scripts/test-free-tier-egress.js` proves every listed tool makes no outbound call.
 
 ## Proof-of-work hardening
 
@@ -36,7 +36,7 @@ Proof-of-work proves *effort*, not *cost coverage*. Anything that spends real re
 
 ## Free-tier abuse limits
 
-- Hosted MCP connector: free calls are limited to the pure-CPU set, per-IP sliding window (20/min, 120/hr); wallet-only tools are payable in the call over x402 or MPP.
+- Hosted MCP connector: free calls are limited to the pure-CPU set, per-IP sliding window (20/min, 120/hr); paid tools are payable in the call over x402 or MPP.
 - Operator surfaces (`/__operator/*`, `POST /api/status/probe`): token auth with a timing-safe compare. The uptime probe endpoint is authed precisely because an open one would let anyone forge our availability record.
 - Card endpoints that make an outbound Stripe call (`/api/buy`, `/api/subscribe`, `/credits/account/buy`, session reads) are per-IP rate-limited, and unknown or unpaid session ids are negatively cached, so nobody can amplify requests into Stripe through us.
 

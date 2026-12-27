@@ -23,6 +23,8 @@
 //   AGENT402_MAX_PER_CALL refuse any single call priced above this many USD (default 5; 0 or off disables)
 //   AGENT402_CREDITS_KEY  a prepaid credits key (a402_...); pays per successful call with no wallet,
 //                         on Agent402's own services only (outside-seller routes need a wallet)
+//   AGENT402_PREFER_POW   whether the pure-CPU tools run free through proof-of-work: on by default with
+//                         only a credits key, off by default with a wallet
 //   AGENT402_BUDGET       optional hard cap on total USD spent this session (no cap by default)
 //   AGENT402_MAX_USD_PER_DAY / AGENT402_MAX_USD_PER_MONTH
 //                         optional caps per UTC day / month that hold across restarts (./spend-ledger.js)
@@ -39,13 +41,13 @@
 //                         defaults $0.50, $5, $2, and pay without asking below $0.05, known sellers only)
 //   AGENT402_OUTSIDE_SESSIONS  when pay.fetch opens an MPP session (./mpp-session-pay.js): "only"
 //                         (default), "prefer" or "off"; AGENT402_TEMPO_RPC_URL names the Tempo RPC
+//                         (a session's opening transaction, and the wallet's Tempo token balances)
 //   AGENT402_ALLOW_PRIVATE_URLS  "1" lets pay.fetch reach a private or loopback address
 //   AGENT402_LINK_PAY     "on" lets pay.fetch pay an MPP card seller through your own Link CLI session
 //                         (./link-pay.js; you approve each payment in Link); AGENT402_LINK_CLI names the CLI
 //   AGENT402_TELEMETRY    "off": no anonymous install id is made or sent (./install-id.js)
 //   AGENT402_NETWORKS     restrict + order the chains to pay on (e.g. "robinhood" for USDG on
 //                         Robinhood Chain, "base,solana", or a raw CAIP-2 like eip155:4663), optional
-import { readFileSync } from "node:fs";
 import { format } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
@@ -71,14 +73,16 @@ import { ledgerFromEnv } from "./spend-ledger.js";
 import { outsideCapsFromEnv, sellerKeys } from "./outside-caps.js";
 import { createHeldPayments } from "./held-payments.js";
 import { join as joinPath } from "node:path";
-import { solanaRpcUrlOf, registerSolanaExact } from "./solana-rpc.js";
+import { solanaRpcUrlOf, registerSolanaExact, PUBLIC_SOLANA_RPC_URL } from "./solana-rpc.js";
 import { createPayAny, payFetchDescription } from "./pay-any.js";
 import { createLinkPayer, linkPayEnabled } from "./link-pay.js";
-import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
+import { keyStoreKind, readStoredKey, keyFileProblem, CREDITS_SLOT } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
 import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 import { mintFundLink, FUND_CAIP_BY_NETWORK } from "./fund-link.js";
+import { serviceUrlSetting, usageText, unknownCommandText, powSetting, pasteCommand, creditsKeyText, walletKeyAlias, packageVersion, COMMAND_NAMES, FIRST_FLAGS } from "./settings.js";
+import { createBalanceReader, balanceLine, knownShort, usdLabel, BASE_CAIP2, SOLANA_CAIP2 } from "./wallet-balance.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
 // through 2025-11-25 revisions it did under SDK v1, and the SDK lifts every
@@ -104,7 +108,7 @@ import {
   hostedConnectorWiresFor,
   toolInputBoundRefusal,
   AGENT402_MCP_VERSION, afterVersionChangeText,
-  clipToolDescription,
+  listedDescription, humanTitle,
 } from "./output-schemas.js";
 
 // The one-click desktop bundle (.mcpb, ./build-bundle.js) maps each optional
@@ -121,37 +125,7 @@ class McpError extends ProtocolError {
 // `npx agent402-mcp --help` (or -h) prints the usage and exits 0, and
 // `--version` (or -v) the version; the server below never starts and nothing
 // is fetched.
-const USAGE = `Usage: npx -y agent402-mcp@${AGENT402_MCP_VERSION} [command]
-
-With no command, runs the Agent402 MCP server over stdio for an MCP client.
-
-Commands:
-  init           set the server up for Claude Code, Codex, Grok Build and OpenCode (init --help)
-  upgrade        move the Claude config entry to this version, keeping its settings (upgrade --help)
-  setup          store a wallet key and print the client config
-  wallet new     make a new wallet key on this computer and store it (wallet --help)
-  receipts       print the local log of payments pay.fetch made to outside sellers (--limit N)
-  --help, -h     print this and exit
-  --version, -v  print the version and exit
-
-Environment (all optional):
-  AGENT_KEY                 EVM wallet key that pays in USDC over x402
-  SOLANA_AGENT_KEY          Solana wallet key that pays in USDC over x402
-  AGENT402_SOLANA_RPC_URL   https Solana RPC to build Solana payments from (default: a public RPC)
-  AGENT402_CREDITS_KEY      prepaid credits key (a402_...)
-  AGENT402_MAX_PER_CALL     refuse any single call priced above this many USD
-  AGENT402_BUDGET           cap on total USD spent this session
-  AGENT402_NETWORKS         chains to pay on, in order (for example base,solana)
-  AGENT402_OUTSIDE_MAX_PER_CALL, AGENT402_OUTSIDE_MAX_PER_DAY,
-  AGENT402_OUTSIDE_MAX_PER_SELLER_DAY, AGENT402_OUTSIDE_AUTO_USD
-                            caps on pay.fetch payments to outside sellers
-  AGENT402_OUTSIDE_SESSIONS only (default), prefer or off: when pay.fetch opens an MPP session
-  AGENT402_LINK_PAY         on: pay.fetch may pay card sellers through your own Link CLI
-  AGENT402_TELEMETRY        off: no anonymous install id
-  AGENT402_URL              target service (default https://agent402.tools)
-With no key, proof-of-work tools still run free.
-
-Docs: https://agent402.tools/llms.txt`;
+const USAGE = usageText(AGENT402_MCP_VERSION);
 if (process.argv[2] === "--help" || process.argv[2] === "-h") {
   process.stdout.write(`${USAGE}\n`);
   process.exit(0);
@@ -161,11 +135,35 @@ if (process.argv[2] === "--version" || process.argv[2] === "-v") {
   process.stdout.write(`${AGENT402_MCP_VERSION}\n`);
   process.exit(0);
 }
+// Every command answers --help (or -h), anywhere after its name, with its own
+// usage and exit 0, here and before the command runs: nothing is asked for,
+// read, stored, written or fetched. (`setup --help` used to open the key
+// prompt.) A command added below gets its line here; ./test-help.js runs
+// --help and -h on every command the usage above names.
+const COMMAND_USAGE = {
+  setup: async () => (await import("./setup.js")).SETUP_USAGE,
+  init: async () => (await import("./init.js")).INIT_USAGE,
+  upgrade: async () => (await import("./init.js")).UPGRADE_USAGE,
+  receipts: async () => (await import("./receipt-log.js")).RECEIPTS_USAGE,
+  wallet: async () => (await import("./wallet-new.js")).WALLET_USAGE,
+  login: async () => (await import("./login.js")).loginUsage(),
+};
+if (Object.hasOwn(COMMAND_USAGE, process.argv[2]) && process.argv.slice(3).some((a) => a === "--help" || a === "-h")) {
+  process.stdout.write(`${await COMMAND_USAGE[process.argv[2]]()}\n`);
+  process.exit(0);
+}
 // `npx agent402-mcp setup` stores the wallet key and prints the client config
 // (./setup.js); the server below never starts.
 if (process.argv[2] === "setup") {
   const { runSetup } = await import("./setup.js");
   process.exit(await runSetup());
+}
+// `npx agent402-mcp login` signs in with the emailed code and stores a credits
+// key for the buyer's prepaid balance (./login.js); the key is never printed
+// unless asked, no card is asked for, and the server below never starts.
+if (process.argv[2] === "login") {
+  const { runLogin } = await import("./login.js");
+  process.exit(await runLogin({ argv: process.argv.slice(3) }));
 }
 // `npx agent402-mcp init` sets the package up for Claude Code, Codex, Grok Build
 // and OpenCode, makes a fresh wallet only when asked, and proves the setup
@@ -191,16 +189,28 @@ if (process.argv[2] === "receipts") {
 // same way and prints the address and config (./wallet-new.js); the key is
 // never printed and the server below never starts.
 if (process.argv[2] === "wallet") {
-  const { runWalletNew, WALLET_USAGE } = await import("./wallet-new.js");
-  // --help (or -h) anywhere after the command prints the usage and makes nothing.
-  if (process.argv.slice(3).some((a) => a === "--help" || a === "-h")) { process.stdout.write(`${WALLET_USAGE}\n`); process.exit(0); }
+  const { runWalletNew, runWalletExport, WALLET_USAGE } = await import("./wallet-new.js");
   if (process.argv[3] === "new") process.exit(await runWalletNew());
+  // `wallet export` prints the stored key for a backup, only when asked for
+  // by name, with a warning and a yes; never to a pipe or a file unless --force.
+  if (process.argv[3] === "export") process.exit(await runWalletExport({ argv: process.argv.slice(4) }));
+  if (process.argv[3] !== undefined) process.stderr.write(`${unknownCommandText(`wallet ${process.argv[3]}`, AGENT402_MCP_VERSION)}\n`);
   process.stderr.write(`${WALLET_USAGE}\n`);
+  process.exit(1);
+}
+// Any other first argument is a typo, not a request to serve: it is named
+// with the help hint and the process exits 1, so a mistyped command never
+// starts a server that waits on stdin and exits 0. A bare invocation (what an
+// MCP host runs) starts the server, as does `--stdio`, which changes nothing.
+if (process.argv[2] !== undefined && !COMMAND_NAMES.includes(process.argv[2]) && !FIRST_FLAGS.includes(process.argv[2])) {
+  process.stderr.write(`${unknownCommandText(process.argv[2], AGENT402_MCP_VERSION)}\n`);
   process.exit(1);
 }
 
 const DEFAULT_URL = "https://agent402.tools";
-const BASE = (process.env.AGENT402_URL || DEFAULT_URL).replace(/\/$/, "");
+const SERVICE_URL = serviceUrlSetting();
+const BASE = SERVICE_URL?.value || DEFAULT_URL;
+if (SERVICE_URL?.conflict) process.stderr.write(`[agent402-mcp] ${SERVICE_URL.conflict}\n`);
 // Catalog and seller requests (the 402 and the paid retry included) go through
 // a dedicated dispatcher that refuses a TLS chain through a distrusted
 // intermediate CA (networks.js).
@@ -227,9 +237,6 @@ const STORED_KEY = String(process.env.AGENT_KEY || "").trim() ? "" : (() => {
     return k;
   } catch { return ""; }
 })();
-const AGENT_KEY = String(process.env.AGENT_KEY || "").trim() ? process.env.AGENT_KEY : STORED_KEY;
-// The name a key error gives: the variable, or the stored key.
-const AGENT_KEY_NAME = STORED_KEY ? "the wallet key stored by `npx agent402-mcp setup` (run it again)" : "AGENT_KEY";
 // Solana secret key: base58 string (Phantom/solana-keygen export) or a JSON
 // byte array. Either key alone enables paid calls; with both, the buyer can
 // settle on whichever chain the seller offers (EVM accepts are tried first).
@@ -241,17 +248,41 @@ const SOLANA_RPC_URL = SOLANA_AGENT_KEY ? solanaRpcUrlOf(process.env) : null;
 // The Base RPC read before a sponsored Permit2 permit is signed (./x402-schemes.js
 // uptoClientOf). A keyed RPC's URL holds its key, so it is redacted like one.
 const BASE_RPC_URL = String(process.env.AGENT402_BASE_RPC_URL || "").trim();
-const HAS_WALLET = Boolean(AGENT_KEY || SOLANA_AGENT_KEY);
 // A prepaid credits key (no wallet), already issued or bought where the
 // service sells them (creditsSale() below reads which).
 // Sent as Authorization: Bearer on every catalog call; the server debits the
 // list price only on a successful (200) call and returns X-Credits-Balance.
-const CREDITS_KEY = (process.env.AGENT402_CREDITS_KEY || "").trim();
+// AGENT402_CREDITS_KEY when it is set, else the key `npx agent402-mcp login`
+// stored (./key-store.js, the credits slot; a file other users could have
+// planted is never read).
+const STORED_CREDITS_KEY = (process.env.AGENT402_CREDITS_KEY || "").trim() ? "" : (() => {
+  try {
+    const k = readStoredKey({ kind: keyStoreKind(), dir: KEY_DIR, slot: CREDITS_SLOT }) || "";
+    const problem = k ? null : keyFileProblem(KEY_DIR, { slot: CREDITS_SLOT });
+    if (problem) console.error(`[agent402-mcp] the stored credits-key file was not read: ${problem}.`);
+    return k;
+  } catch { return ""; }
+})();
+// Read as the service reads one: the quotes and spaces around it and a leading
+// "Bearer" are dropped (./settings.js).
+const CREDITS_KEY = creditsKeyText(process.env.AGENT402_CREDITS_KEY) || creditsKeyText(STORED_CREDITS_KEY);
+// The name a message gives the key: the variable, or the stored key.
+const CREDITS_KEY_NAME = STORED_CREDITS_KEY ? "the credits key stored by `npx agent402-mcp login`" : "AGENT402_CREDITS_KEY";
+const HAS_CREDITS = /^a402_[A-Za-z0-9_-]{32,64}$/.test(CREDITS_KEY);
+// The names other packages give an EVM wallet key are read last: only when
+// nothing else here can pay, so a key set for something else never takes the
+// place of a credits key, a stored key or a Solana key.
+const ALIAS_KEY = String(process.env.AGENT_KEY || "").trim() || STORED_KEY || SOLANA_AGENT_KEY || CREDITS_KEY ? null : walletKeyAlias(process.env);
+const AGENT_KEY = String(process.env.AGENT_KEY || "").trim() ? process.env.AGENT_KEY : STORED_KEY || ALIAS_KEY?.value || "";
+// The name a key error gives: the variable, or the stored key.
+const AGENT_KEY_NAME = STORED_KEY ? "the wallet key stored by `npx agent402-mcp setup` (run it again)" : ALIAS_KEY?.name ?? "AGENT_KEY";
+const HAS_WALLET = Boolean(AGENT_KEY || SOLANA_AGENT_KEY);
 // Listed with a wallet: a credits key does not pay routes that buy from an
 // outside seller (prepaid credits are spent only on Agent402's own services).
 const SHOW_ROUTER = HAS_WALLET || process.env.AGENT402_SHOW_ROUTER === "1";
 const HIDDEN_WITHOUT_WALLET = new Set(["router.execute", META_MCP_NAMES.list_top_sellers]);
-const HAS_CREDITS = /^a402_[A-Za-z0-9_-]{32,64}$/.test(CREDITS_KEY);
+// Prepaid credits are the only way this server can pay.
+const CREDITS_ONLY = HAS_CREDITS && !HAS_WALLET;
 // The secrets this process holds never leave it in text: every tool result,
 // every protocol error and every console line passes through redactSecrets,
 // which replaces each configured key (and the spellings a library may print
@@ -261,7 +292,7 @@ const HAS_CREDITS = /^a402_[A-Za-z0-9_-]{32,64}$/.test(CREDITS_KEY);
 // input.
 const SECRET_FORMS = (() => {
   const out = new Set();
-  for (const raw of [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY, SOLANA_RPC_URL, BASE_RPC_URL]) {
+  for (const raw of [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY, process.env.AGENT402_CREDITS_KEY, SOLANA_RPC_URL, BASE_RPC_URL]) {
     const v = String(raw || "").trim();
     if (v.length < 8) continue;
     out.add(v);
@@ -320,7 +351,8 @@ const ASYNC_TIMEOUT_MS = Number(process.env.AGENT402_ASYNC_TIMEOUT_MS) > 0 ? Num
 // Version comes from package.json, the serverInfo self-report drifted from
 // the published version once (0.11.5 vs 0.12.1) because this was a hardcoded
 // string bumped by hand. Reading the manifest makes drift impossible.
-const VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
+// (The desktop bundle keeps package.json one folder up: packageVersion looks there too.)
+const VERSION = packageVersion() || AGENT402_MCP_VERSION;
 
 // Spend controls, enforced on the payment that is signed (see getPayFetch), so
 // a confused or runaway model cannot drain the wallet it was handed. The
@@ -348,7 +380,11 @@ const capFromEnv = (name, def, { zeroIsOff = false } = {}) => {
   console.error(`[agent402-mcp] ${name}=${original.length <= 16 ? JSON.stringify(original) : "(a long value, not shown)"} is not a USD amount${zeroIsOff ? ", 0" : ""} or "off"; keeping the default (${def === Infinity ? "no cap" : `$${def} per call`})`);
   return fromDefault(` (${name} is set but is not a USD amount)`);
 };
-const MAX_PER_CALL_CAP = capFromEnv("AGENT402_MAX_PER_CALL", DEFAULT_MAX_PER_CALL_USD, { zeroIsOff: true });
+// The per-call cap has a second accepted name; with both set the lower applies.
+const MAX_PER_CALL_CAP = (() => {
+  const set = ["AGENT402_MAX_PER_CALL", "AGENT402_MAX_PER_CALL_USD"].filter((n) => Object.prototype.hasOwnProperty.call(process.env, n));
+  return (set.length ? set : ["AGENT402_MAX_PER_CALL"]).map((n) => capFromEnv(n, DEFAULT_MAX_PER_CALL_USD, { zeroIsOff: true })).reduce((a, b) => (b.usd < a.usd ? b : a));
+})();
 const BUDGET_CAP = capFromEnv("AGENT402_BUDGET", DEFAULT_BUDGET_USD);
 const MAX_PER_CALL = MAX_PER_CALL_CAP.usd;
 const BUDGET = BUDGET_CAP.usd;
@@ -483,6 +519,13 @@ const PAY_ANY = createPayAny({
     const { tempoCredentialFactory } = await import("./mpp-pay.js");
     return (await tempoCredentialFactory(evmAccount(privateKeyToAccount)))(challenge, bound);
   } : null,
+  // Which Tempo token the wallet holds, read only when a seller offers one
+  // price in more than one of them (a free balance read on the Tempo RPC).
+  tempoBalances: AGENT_KEY ? async (tokens) => {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const { tempoBalanceReader } = await import("./mpp-pay.js");
+    return tempoBalanceReader(evmAccount(privateKeyToAccount).address, { rpcUrl: String(process.env.AGENT402_TEMPO_RPC_URL || "").trim() || null })(tokens);
+  } : null,
   // A card charge only through the user's own Link session, only when turned on (./link-pay.js).
   link: linkPayEnabled(process.env) ? createLinkPayer({ env: process.env }) : null,
   walletSigner: (caip) => localWalletSigner(caip),
@@ -566,12 +609,18 @@ async function loadCatalog() {
     const inputSchema = inputSchemaOf(e.method, op);
     catalog.set(slug, {
       slug,
+      // The catalog's own name for the tool: its listed title.
+      name: typeof e.name === "string" ? e.name : "",
       method: e.method,
       path: e.path,
       price: e.price,
       description: ownAddressListed(slug) ? `${e.description} ${OWN_ADDRESS_NOTE}` : e.description,
       category: e.category,
       computePayable: !!e.computePayable,
+      // Whether a credits key pays it, where the service says so per tool.
+      ...(typeof e.creditsPay === "boolean" ? { creditsPay: e.creditsPay } : {}),
+      // What an unmarked row still says about it (walletOnlyTool).
+      ...(e.identityBound === true || (Array.isArray(e.paymentMethods) && !e.paymentMethods.includes("credits")) ? { walletBound: true } : {}),
       quoted: e.quoted === true || Boolean(e.pricedByModel), // priced from each request
       // A route quoted per request publishes its range; listings print its floor as "from".
       quoteRange: e.quoted === true && e.quoteRange && typeof e.quoteRange === "object" ? { minUsd: Number(e.quoteRange.minUsd), maxUsd: Number(e.quoteRange.maxUsd) } : null,
@@ -741,16 +790,192 @@ function solanaSigner() {
   return solanaSignerPromise;
 }
 
+// Whether a tool proof-of-work can pay (the pure-CPU free tier) is paid that
+// way first. AGENT402_PREFER_POW says so either way (./settings.js); unset, it
+// is on when credits are the only way this server pays, and off with a wallet.
+const POW_SETTING = powSetting(process.env);
+const PREFER_POW = POW_SETTING ?? CREDITS_ONLY;
+// What the wallets hold (./wallet-balance.js): USDC on Base for the EVM
+// wallet, USDC on Solana for the Solana wallet. Read only where the answer
+// means something: against the hosted service (whose networks are known), or
+// on any server through an RPC the user named (AGENT402_BASE_RPC_URL,
+// AGENT402_SOLANA_RPC_URL). On another server with neither, a balance is
+// "not read", and no decision is made from it.
+const ON_DEFAULT_HOST = (() => { try { return new URL(BASE).origin === DEFAULT_ORIGIN; } catch { return false; } })();
+const SOLANA_RPC_SET = Boolean(SOLANA_RPC_URL && SOLANA_RPC_URL !== PUBLIC_SOLANA_RPC_URL);
+let walletAddressesPromise;
+/** The addresses of the wallets set here: { evm, solana }, null for one that is not set or whose key does not parse. */
+function walletAddresses() {
+  walletAddressesPromise ??= (async () => {
+    let evm = null, solana = null;
+    if (AGENT_KEY) { try { const { privateKeyToAccount } = await import("viem/accounts"); evm = evmAccount(privateKeyToAccount).address; } catch { evm = null; } }
+    if (SOLANA_AGENT_KEY) { try { solana = (await solanaSigner()).address; } catch { solana = null; } }
+    return { evm, solana };
+  })();
+  return walletAddressesPromise;
+}
+const BALANCES = createBalanceReader({
+  wallets: walletAddresses,
+  rpc: (network) => (network === "base" ? (BASE_RPC_URL || (ON_DEFAULT_HOST ? DEFAULT_BASE_RPC_URL : null)) : (SOLANA_RPC_SET || ON_DEFAULT_HOST ? SOLANA_RPC_URL : null)),
+  fetchImpl: (...a) => globalThis.fetch(...a),
+});
+// A balance decides how a call is paid only while the wallet pays on the
+// networks read here: AGENT402_NETWORKS unset, or naming Base and Solana only.
+const BALANCE_DECIDES = parseNetworkPrefs(process.env.AGENT402_NETWORKS).every((id) => id === BASE_CAIP2 || id === SOLANA_CAIP2);
+/** "USDC on Base: $0.00; USDC on Solana: $1.20" for the rows read. */
+const balancesText = (rows) => rows.map(balanceLine).join("; ");
+/** A tool's list price in USD. */
+const listUsdOf = (tool) => parseFloat(String(tool.price).replace(/[^0-9.]/g, "")) || 0;
+
+/**
+ * Whether a call to a proof-of-work-eligible tool is paid with proof-of-work
+ * although a wallet or a credits key is set, and why: { why, rows? } or null.
+ *   "setting"  AGENT402_PREFER_POW is on
+ *   "credits"  a credits key is the only way to pay here, and free tools run free
+ *   "key"      no wallet key set here parses, so nothing could be signed
+ *   "short"    every wallet network was read and holds less than the price
+ * An unknown balance decides nothing: the call is paid from the wallet as
+ * before, and a seller's refusal for funds then runs it free (sendCall).
+ */
+async function freeInstead(tool, priceUsd) {
+  if (!tool.computePayable || (!HAS_WALLET && !HAS_CREDITS)) return null;
+  if (PREFER_POW) return { why: POW_SETTING ? "setting" : "credits" };
+  if (!HAS_WALLET) return null;
+  const w = await walletAddresses();
+  if (!w.evm && !w.solana) return { why: "key" };
+  if (!BALANCE_DECIDES) return null;
+  const rows = await BALANCES.read();
+  return knownShort(rows, priceUsd) ? { why: "short", rows } : null;
+}
+/** The line a result paid with proof-of-work in place of money carries. */
+function freeInsteadText(tool, pow) {
+  const price = callPriceLabel(tool);
+  if (pow.why === "setting") return `Paid with proof-of-work, not money: AGENT402_PREFER_POW is on and "${tool.slug}" is a free-tier tool. Nothing was signed or charged.`;
+  if (pow.why === "credits") return `Free: "${tool.slug}" is a free-tier tool, so it ran through proof-of-work and no credits were used.`;
+  if (pow.why === "key") return `Paid with proof-of-work: no wallet key set on this server parses, so no x402 payment was signed and nothing was charged, and "${tool.slug}" is a free-tier tool. Paid tools need the key fixed (payment.info names it).`;
+  if (pow.why === "short") return `Paid with proof-of-work, not the wallet: the wallet holds too little for this ${price} call (${balancesText(pow.rows)}) and "${tool.slug}" is a free-tier tool. Nothing was signed or charged. Free tools keep working with an empty wallet; paid tools need funds or a credits key (payment.info says how).`;
+  if (pow.why === "credits-refused") return `Paid with proof-of-work, not credits: the credits key was refused (${pow.detail}) and "${tool.slug}" is a free-tier tool. Nothing was debited.`;
+  return `Paid with proof-of-work, not the wallet: the wallet's payment for this ${price} call was refused because the wallet holds too little, and "${tool.slug}" is a free-tier tool, so it ran free.${pow.noCharge ? " The x402 payment was refused before it settled, so nothing was charged." : ""}${pow.held || ""} Free tools keep working with an empty wallet; paid tools need funds or a credits key (payment.info says how).`;
+}
+const PAID_WITH_META_KEY = "tools.agent402/paid-with";
+
+/** A 402 body that says the paying wallet holds too little (or has no account
+ *  for the asset): the parsed body, or null for any other answer. */
+function fundingRefusalOf(text) {
+  if (typeof text !== "string" || text.length > 256 * 1024) return null;
+  let doc = null;
+  try { doc = JSON.parse(text); } catch { return null; }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  return (doc.reason === "insufficient-funds" || doc.reason === "no-token-account") && doc.retry !== "fund-gateway-deposit" ? doc : null;
+}
+
+// What a credits key pays, in words: the gate's own three refusals
+// (src/credits.js: identity-bound, third-party-purchase, not-priced).
+const CREDITS_COVER_WORDS = "credits pay most of them: every paid tool on Agent402's own services except the ones tied to a wallet's identity (memory, usage, receipts, attest, feedback, a browser session) and the routes that buy from an outside seller, which need a wallet";
+/** Whether only a wallet pays this tool. The service's own mark decides
+ *  (`creditsPay` on /api/pricing). A row with none (an older server, or one not
+ *  selling credits) is read by what it says of itself and by the names the
+ *  gate refuses: memory, the routes that buy from an outside seller. */
+const OUTSIDE_SELLER_TOOLS = /^(route-execute(-[a-z]+)?|seller-payability|decide-execute|flight-[a-z-]+)$/;
+function walletOnlyTool(t) {
+  if (t.computePayable) return false;
+  if (typeof t.creditsPay === "boolean") return !t.creditsPay;
+  return t.walletBound === true || t.category === "memory" || OUTSIDE_SELLER_TOOLS.test(t.slug);
+}
+/** The one count payment.info states, wherever it states it: the tools
+ *  proof-of-work does not pay, split into those credits pay and those only a
+ *  wallet pays. */
+function paidToolCounts() {
+  const rows = [...catalog.values()].filter((t) => !t.computePayable);
+  const walletOnly = rows.filter(walletOnlyTool).length;
+  return { needPayment: rows.length, walletOnly, creditsPay: rows.length - walletOnly };
+}
+/** How a tool is paid, for a search row: a card buyer's way first. */
+function paymentWords(t) {
+  if (t.computePayable) return "free via proof-of-work, a credits key, or USDC from a wallet";
+  if (walletOnlyTool(t)) return "USDC from a wallet only (a credits key does not pay this tool)";
+  return `${CREDITS_ONLY ? "your credits key" : "a credits key (bought by card)"}, or USDC from a wallet`;
+}
+/** How the tools that need payment are paid: the same counts, and the rule in words. */
+function paidToolsHow() {
+  const { needPayment, creditsPay, walletOnly } = paidToolCounts();
+  return {
+    card: `prepaid credits bought by card (${BASE}/credits)`,
+    wallet: "a wallet funded with USDC (x402), on every tool that needs payment",
+    creditsPay,
+    walletOnly,
+    of: needPayment,
+    rule: CREDITS_COVER_WORDS,
+  };
+}
+
+/** A credits key that is set but is not one (so it is never sent), in a sentence; "" otherwise. */
+const badCreditsKeyText = () => (CREDITS_KEY && !HAS_CREDITS ? ` ${CREDITS_KEY_NAME} is set, but it is not a credits key (a402_ followed by 32 to 64 letters, digits, - or _)${/\s/.test(CREDITS_KEY) ? ": it has a space or a line break inside it" : ""}, so it was not sent: copy the whole key again, or run \`${pasteCommand("login")}\`. The value is never printed.` : "");
+
+/** How to store a credits key here, once credits are bought. */
+const cardKeyHow = () => `run \`${pasteCommand("login")}\` in a terminal (it signs in with a code emailed to you and stores the key, with nothing to copy) or set the key as AGENT402_CREDITS_KEY, then restart this MCP server`;
+
+/** Where credits are bought, with what the catalog read says about the sale. */
+function cardBuyAt() {
+  const sale = creditsSale();
+  return sale.onSale === true ? sale.buy : `${BASE}/credits${sale.onSale === false ? " (new credits are not on sale right now; a key already issued keeps working)" : " (the page says whether packs are on sale)"}`;
+}
+
+/** The card route in one sentence, for an answer that leads with another way to pay. */
+const cardRouteText = () => `To pay by card with no wallet: get prepaid credits at ${cardBuyAt()}, then ${cardKeyHow()}${HAS_WALLET ? "; the credits key goes in place of the wallet key (a wallet key wins while both are set)" : ""}.`;
+
+/** The card route first, in plain words: what a person with a card and no wallet does. */
+const cardFirstText = () => `Pay by card, with no wallet and no crypto: get prepaid credits at ${cardBuyAt()}, then ${cardKeyHow()}. An assistant that takes a hosted connector (${BASE}/mcp) can skip the key: where the hosted sign-in is offered, ${BASE}/credits names the address to add and you sign in there by email.`;
+
+/** The two ways to set up a wallet here. */
+const walletSetupText = () => `\`npx -y agent402-mcp@${AGENT402_MCP_VERSION} wallet new\` makes one on this computer and prints its address (send it a few dollars of USDC on Base, no ETH needed), or \`npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup\` stores the key of a wallet you already have (AGENT_KEY for USDC on Base, SOLANA_AGENT_KEY for USDC on Solana, also work); then restart this MCP server.`;
+
 function walletRequiredText(tool) {
+  // A tool credits do not pay: a card buyer is never sent to the credits page for it.
+  if (walletOnlyTool(tool)) {
+    return [
+      `Not run: "${tool.slug}" costs ${callPriceLabel(tool)} a call and is paid from a wallet only (neither a credits key nor proof-of-work pays this tool). No payment was sent.`,
+      `To pay it: ${walletSetupText()}`,
+      `Most other paid tools take a credits key bought by card, with no wallet: payment.info says how. Free tools keep working meanwhile. Pricing and details: ${BASE}/tools/${tool.slug}`,
+    ].join(" ");
+  }
   return [
-    `"${tool.slug}" costs ${callPriceLabel(tool)}/call and requires a USDC wallet (it is not eligible for the proof-of-work tier).`,
-    `To enable it: run \`npx agent402-mcp setup\` once to store the key of an EVM wallet funded with USDC on Base`,
-    `(a Base payment needs no ETH) in your OS keychain, or set AGENT_KEY on this MCP server to that hex private key;`,
-    `and/or set SOLANA_AGENT_KEY to the base58 secret key of a Solana wallet funded with USDC on Solana.`,
-    `Payment is per call via the x402 protocol: no signup or API key.`,
-    `Hold a prepaid credits key? Set AGENT402_CREDITS_KEY to the a402_ key and it pays per successful call on Agent402's own services (${BASE}/credits says whether packs are on sale).`,
-    `Pricing and details: ${BASE}/tools/${tool.slug}`,
+    `Not run: "${tool.slug}" costs ${callPriceLabel(tool)} a call and no way to pay is set up on this server yet (proof-of-work does not pay this tool). No payment was sent.${badCreditsKeyText()}`,
+    `(1) ${cardFirstText()} Credits pay per successful call on Agent402's own services.`,
+    `(2) Or pay from a wallet: ${walletSetupText()}`,
+    `Free tools keep working meanwhile. Pricing and details: ${BASE}/tools/${tool.slug}`,
   ].join(" ");
+}
+
+/**
+ * What a refused credits call says (the gate's 402, src/credits.js): what
+ * happened in one sentence, that nothing was charged for the refused call,
+ * the balance when the gate gave it, and the one page that fixes it.
+ */
+function creditsRefusalText(tool, body) {
+  const b = body && typeof body === "object" ? body : {};
+  const price = callPriceLabel(tool);
+  const balancePage = `${BASE}/credits/account`;
+  const sale = creditsSale();
+  const bal = typeof b.balanceUsd === "number" ? ` The balance is $${b.balanceUsd}.` : "";
+  const notCharged = "The credits balance was not charged for this call: it is charged only for a call that succeeds.";
+  const buyMore = b.topup || sale.buy
+    ? `Add credits by card in one step, signed in at ${balancePage} (Add to balance), then call the tool again.`
+    : `${b.topupNote || `${sale.note[0].toUpperCase()}${sale.note.slice(1)}.`}${b.pay ? ` (${b.pay})` : ""}`;
+  const newKey = `Get credits at ${cardBuyAt()} or sign in at ${balancePage} to see your balances, then ${cardKeyHow()}.`;
+  const what =
+    b.reason === "insufficient" ? [`the balance is too low for it`, buyMore]
+    : b.reason === "unknown" || b.reason === "malformed" ? [`the service does not recognize ${CREDITS_KEY_NAME} (it may be mistyped or cut short, or it was revoked, refunded or replaced by a newer key)`, newKey]
+    : b.reason === "disabled" ? [`this credits key is switched off`, `Sign in at ${balancePage} to see why; an unspent balance stays refundable there.`]
+    : b.reason === "frozen" ? [`the balance is on hold while a payment that loaded it is reviewed`, `It pays again once the review ends; ${balancePage} shows its state.`]
+    : b.reason === "over_call_limit" ? [`it is above the per-call limit${b.limitUsd != null ? ` of $${b.limitUsd}` : ""} you set on this balance`, `Change the limit at ${balancePage}.`]
+    : b.reason === "over_daily_limit" ? [`it would pass the daily limit${b.limitUsd != null ? ` of $${b.limitUsd}` : ""} you set on this balance`, `It resets at 00:00 UTC; change the limit at ${balancePage}.`]
+    : b.reason === "daily_cap" ? [`the daily spending cap is reached${b.capUsd != null ? ` ($${b.spentTodayUsd} of $${b.capUsd} spent today)` : ""}`, `It resets at 00:00 UTC; raise the cap at ${balancePage}.`]
+    : b.reason === "identity-bound" || b.reason === "third-party-purchase" || b.reason === "not-priced" ? [`credits do not pay this tool: ${String(b.error || "it is sold for a wallet payment only").replace(/\.\s*$/, "")}`, `It needs a wallet (\`npx -y agent402-mcp@${AGENT402_MCP_VERSION} wallet new\`); your credits still pay the other paid tools.`]
+    // A 402 with no credits reason is the service's ordinary payment request: the key was not taken as a credits key.
+    : !b.reason && !b.error ? [`the service did not accept ${CREDITS_KEY_NAME} as payment`, newKey]
+    : [`the credits key was refused for it (${String(b.error || "no reason given").replace(/\.\s*$/, "").slice(0, 200)})`, buyMore];
+  return `Not run: "${tool.slug}" costs ${price} a call and ${what[0]}.${bal} ${notCharged} ${what[1]} Free tools keep working meanwhile.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -856,7 +1081,23 @@ function failureText(status, text) {
   try { doc = JSON.parse(text); } catch { return text; }
   if (!doc || typeof doc !== "object" || Array.isArray(doc) || typeof doc.x402Version !== "number") return text;
   const { x402Version: _v, resource: _r, accepts, extensions: _e, ...rest } = doc;
-  return JSON.stringify({ ...rest, status, paymentOptions: Array.isArray(accepts) ? accepts.length : 0, note: "The full offer is in the PAYMENT-REQUIRED header of this 402." });
+  return JSON.stringify({ ...withoutBlobs(rest), status, paymentOptions: Array.isArray(accepts) ? accepts.length : 0, note: "The full offer is in the PAYMENT-REQUIRED header of this 402." });
+}
+// A refusal's signed offer (signedOffer, signedOfferPostQuantum: kilobytes of
+// base64url a verifier reads from the 402 itself) and the note on its header's
+// size are nothing a model can act on in text, so they are left out of the
+// tool text, as is any other long unbroken token.
+const BLOB_KEYS = new Set(["signedOffer", "signedOfferPostQuantum", "paymentRequiredHeader"]);
+const BLOB_VALUE = /^[A-Za-z0-9+/=_.~-]{240,}$/;
+function withoutBlobs(v, depth = 0) {
+  if (depth > 8 || v == null || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.map((x) => withoutBlobs(x, depth + 1));
+  const out = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (BLOB_KEYS.has(k) || (typeof x === "string" && BLOB_VALUE.test(x))) continue;
+    out[k] = withoutBlobs(x, depth + 1);
+  }
+  return out;
 }
 
 /** A job's progress as MCP notifications/progress, when the caller asked for
@@ -896,10 +1137,12 @@ function sessionSpend() {
     remainingUsd: BUDGET === Infinity ? null : Number(Math.max(0, BUDGET - spentUsd - held).toFixed(6)),
   };
 }
+// The balance the service stated on the last credits call; null before one.
+let creditsLeftUsd = null;
 function withSpend(out) {
   if (!HAS_WALLET && !HAS_CREDITS) return out;
   const s = sessionSpend();
-  const line = `Spent this session: $${s.spentUsd}${s.heldUsd ? `, $${s.heldUsd} held` : ""}${s.budgetUsd === null ? "" : `; $${s.remainingUsd} left of AGENT402_BUDGET $${s.budgetUsd}`}.`;
+  const line = `Spent this session: $${s.spentUsd}${s.heldUsd ? `, $${s.heldUsd} held` : ""}${s.budgetUsd === null ? "" : `; $${s.remainingUsd} left of AGENT402_BUDGET $${s.budgetUsd}`}.${HAS_CREDITS && creditsLeftUsd !== null ? ` Credits balance: $${creditsLeftUsd}.` : ""}`;
   // A refusal's text reaches the agent as the seller wrote it.
   const content = out.isError ? out.content : [...out.content, { type: "text", text: line }];
   return { ...out, content, _meta: { ...out._meta, [SPEND_META_KEY]: s } };
@@ -944,6 +1187,8 @@ const callEndpoint = async (tool, args, opts) => {
   return withSpend(own && !out.isError ? { ...out, content: [...(out.content ?? []), { type: "text", text: own.note }] } : out);
 };
 
+/** How long payment.info waits for the credits balance. */
+const CREDITS_READ_MS = 5_000;
 /** Most calls one payment.info estimate prices. */
 const MAX_ESTIMATE_CALLS = 200;
 /** The request `args` make of `tool`: its URL, and the method with a JSON body or none. */
@@ -971,7 +1216,10 @@ async function estimateCalls(calls) {
     const tool = catalog.get(String(c?.slug ?? ""));
     if (!tool) throw new Error(`unknown tool slug "${String(c?.slug ?? "").slice(0, 80)}" in "calls"`);
     const listUsd = parseFloat(String(tool.price).replace(/[^0-9.]/g, "")) || 0;
-    if (!HAS_WALLET && tool.computePayable) { rows.push({ slug: tool.slug, usd: 0, basis: "free" }); continue; }
+    // Free only when proof-of-work will pay it: with a wallet set a free-tier
+    // tool is paid like any other unless AGENT402_PREFER_POW is on, and with
+    // only a credits key it is free unless that setting is off.
+    if (tool.computePayable && (PREFER_POW || (!HAS_WALLET && !HAS_CREDITS))) { rows.push({ slug: tool.slug, usd: 0, basis: "free" }); continue; }
     if (!tool.quoted) { rows.push({ slug: tool.slug, usd: listUsd, basis: "list" }); continue; }
     const p = paramsObject(c.params, "payment.info");
     if (!p.ok) throw new Error(p.text);
@@ -1018,6 +1266,15 @@ function localFileRefusalResult(tool, why) {
   };
 }
 
+/** The tool result for a free run that did not go through on a server that pays with credits. */
+function freeRunFailedResult(tool, why) {
+  return {
+    content: [{ type: "text", text: `Not run: "${tool.slug}" is a free-tier tool and its free proof-of-work run did not go through: ${String(why).slice(0, 300)}. No credits were used: the credits key was not sent. Call the tool again, or set AGENT402_PREFER_POW=off on this MCP server to pay ${callPriceLabel(tool)} a call for it from your credits.` }],
+    structuredContent: { slug: tool.slug, paid: false, charged: false, freeRun: "failed" },
+    isError: true,
+  };
+}
+
 async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   // A local image file named in a field that takes an image (a file:// URL or
   // an absolute path) is read and sent as a data: URL, from the allowed
@@ -1059,14 +1316,39 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   let freeGrant = false;
   // The refused first payment's hold, said on a served sponsored retry.
   let firstNote = "";
-  if (!HAS_WALLET && HAS_CREDITS) {
+  // A tool proof-of-work can pay (the pure-CPU free tier) is solved up front,
+  // which skips the 402 round-trip (challenges are single-use and tool-scoped).
+  const powCall = async () => {
+    const challenge = await getDiscoveryJson(`proof-of-work challenge for "${tool.slug}"`, `${BASE}/api/pow/challenge?slug=${encodeURIComponent(tool.slug)}`);
+    // Solved on a worker thread (./pow-solver.js), so this server keeps
+    // answering the client while it searches; a difficulty above 28 bits is
+    // refused rather than searched.
+    const nonce = await solvePowAsync(challenge);
+    if (typeof challenge.token !== "string" || !challenge.token) throw new Error(`the proof-of-work challenge for "${tool.slug}" carried no token`);
+    return ownFetch(url, { ...init, headers: { ...init.headers, "X-Pow-Solution": `${challenge.token}:${nonce}` } });
+  };
+  // With a wallet or a credits key set, a free-tier tool is still paid with
+  // proof-of-work when the setting asks for it, when no wallet key parses, or
+  // when the wallet is known to hold less than the price (freeInstead): an
+  // empty wallet never turns a free tool into a refusal. `pow` is why.
+  let pow = await freeInstead(tool, listUsdOf(tool));
+  // Whether a signed payment left this process on this call.
+  let paymentSent = false;
+  if (pow && CREDITS_ONLY) {
+    // The free run is all this call tries: when proof-of-work cannot be solved
+    // or is refused, the credits key is not sent in its place without a word.
+    try { res = await powCall(); } catch (e) { return freeRunFailedResult(tool, e.message); }
+    if (res.status === 402) return freeRunFailedResult(tool, "the service refused the proof-of-work");
+  } else if (pow) {
+    res = await powCall();
+  } else if (!HAS_WALLET && HAS_CREDITS) {
     // Credits key: same budget guards as the wallet path, against the same
     // number - the credits gate holds and debits what the 402 quotes for THIS
     // body, not the route's list price.
     const listUsd = parseFloat(String(tool.price).replace(/[^0-9.]/g, "")) || 0;
     const { usd: price } = await quotedUsd(url, paidInit, listUsd);
     if (price > MAX_PER_CALL) {
-      return { content: [{ type: "text", text: `Refused: "${tool.slug}" is quoted $${price} for this request${price !== listUsd ? ` (list price ${tool.price})` : ""}, above the AGENT402_MAX_PER_CALL cap of $${MAX_PER_CALL}. Raise AGENT402_MAX_PER_CALL, or set it to 0 or off, on this MCP server to allow it.` }], isError: true };
+      return { content: [{ type: "text", text: `Refused: "${tool.slug}" is quoted $${price} for this request${price !== listUsd ? ` (list price ${tool.price})` : ""}, above the ${MAX_PER_CALL_CAP.setting} cap of $${MAX_PER_CALL}. Raise ${MAX_PER_CALL_CAP.setting}, or set it to 0 or off, on this MCP server to allow it.` }], isError: true };
     }
     // Checked and reserved with no await in between, against what is spent,
     // held and in flight, so concurrent calls cannot each pass against the
@@ -1090,7 +1372,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     // this process an answer that never arrived (a dropped connection, a
     // timeout, a redirect) or a 5xx that does not say charged: false may
     // stand for a debit already made, so its amount is held.
-    const heldText = ` The request carried this credits key and its outcome is unknown, so $${price} stays held against AGENT402_BUDGET for this session (and, across a restart, for up to a day).`;
+    const heldText = ` The request carried this credits key and its outcome is unknown, so ${BUDGET === Infinity ? `$${price} is counted as possibly spent in this session` : `$${price} stays held against AGENT402_BUDGET for this session`} (and, across a restart, for up to a day). Your balance page shows what was debited: ${BASE}/credits/account.`;
     try {
       let first;
       try { first = await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, Authorization: `Bearer ${CREDITS_KEY}` } }); }
@@ -1107,6 +1389,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         holdPayment(price);
         throw e;
       }
+      if (res.headers?.get?.("x-credits-balance")) { const left = Number(res.headers.get("x-credits-balance")); if (Number.isFinite(left)) creditsLeftUsd = left; }
       if (res.ok) addSpent(price);
       else if (res.status >= 500 && !(await notChargedAnswer(res))) { holdPayment(price); heldNote = heldText; }
     } finally {
@@ -1115,11 +1398,16 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     }
     if (res.status === 402) {
       let body = {}; try { body = await jsonOf(res.clone()); } catch { /* plain */ }
-      // The refusal carries a topup link only while the service sells credits;
-      // otherwise its note says so and names where to pay per call instead.
-      const sale = creditsSale();
-      const next = body.topup ? `Top up at ${body.topup}.` : body.topupNote ? `${body.topupNote}${body.pay ? ` (${body.pay})` : ""}` : sale.buy ? `Top up at ${sale.buy}.` : `${sale.note[0].toUpperCase()}${sale.note.slice(1)}.`;
-      return { content: [{ type: "text", text: `Credits refused for "${tool.slug}": ${body.error || "payment required"}${body.balanceUsd != null ? ` (balance $${body.balanceUsd})` : ""}. ${next}` }], isError: true };
+      const said = `${body.error || "payment required"}${body.balanceUsd != null ? `, balance $${body.balanceUsd}` : ""}`;
+      if (tool.computePayable) {
+        // A key that cannot cover a free-tier tool: the gate debited nothing
+        // (it debits only a 200), and proof-of-work pays it.
+        pow = { why: "credits-refused", detail: String(said).slice(0, 200) };
+        heldNote = "";
+        res = await powCall();
+      } else {
+        return { content: [{ type: "text", text: creditsRefusalText(tool, body) }], structuredContent: { slug: tool.slug, paid: false, charged: false, creditsRefusal: { reason: body.reason || null, balanceUsd: typeof body.balanceUsd === "number" ? body.balanceUsd : null, priceUsd: typeof body.priceUsd === "number" ? body.priceUsd : null, balancePage: `${BASE}/credits/account` } }, isError: true };
+      }
     }
   } else if (HAS_WALLET) {
     // The signing guard (installed on every key-built client, getPayFetch)
@@ -1128,10 +1416,10 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     // is the one quote, read once, at signing. The list price is checked here
     // first only because it costs no request: the quote is never below it for
     // the cap's purposes (an understated catalog must not lower the ceiling).
-    const price = parseFloat(String(tool.price).replace(/[^0-9.]/g, "")) || 0;
+    const price = listUsdOf(tool);
     if (price > MAX_PER_CALL) {
       return {
-        content: [{ type: "text", text: `Refused without paying: "${tool.slug}" lists at ${tool.price}, above the AGENT402_MAX_PER_CALL cap of $${MAX_PER_CALL}. Raise AGENT402_MAX_PER_CALL, or set it to 0 or off, on this MCP server to allow it.` }],
+        content: [{ type: "text", text: `Refused without paying: "${tool.slug}" lists at ${tool.price}, above the ${MAX_PER_CALL_CAP.setting} cap of $${MAX_PER_CALL}. Raise ${MAX_PER_CALL_CAP.setting}, or set it to 0 or off, on this MCP server to allow it.` }],
         isError: true,
       };
     }
@@ -1269,22 +1557,34 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       // each is booked as spent or held above, so its row goes.
       if (entry.heldRow) HELD.remove(entry.heldRow);
       if (refusedHold?.heldRow) HELD.remove(refusedHold.heldRow);
+      paymentSent = Boolean(entry.sent || refusedHold);
+    }
+    // The seller refused the payment because the wallet holds too little
+    // (its balance was not known here before the call, or changed since): a
+    // free-tier tool runs with proof-of-work instead of failing. What the
+    // seller said the wallet holds is kept, so the next free-tier call signs
+    // nothing; the refused payment's hold, if one was sent, is said once.
+    if (res.status === 402 && tool.computePayable) {
+      const refusal = fundingRefusalOf(await bodyTextOf(res.clone()).catch(() => ""));
+      if (refusal) {
+        await noteRefusedBalance(refusal);
+        pow = { why: "refused", held: heldNote, noCharge: !paymentSent || url.origin === DEFAULT_ORIGIN };
+        heldNote = "";
+        res = await powCall();
+      }
     }
   } else if (tool.computePayable) {
-    // No wallet: pay with compute up front, solving before the call skips the
-    // 402 round-trip entirely (challenges are single-use and tool-scoped).
-    const challenge = await getDiscoveryJson(`proof-of-work challenge for "${tool.slug}"`, `${BASE}/api/pow/challenge?slug=${encodeURIComponent(tool.slug)}`);
-    // Solved on a worker thread (./pow-solver.js), so this server keeps
-    // answering the client while it searches; a difficulty above 28 bits is
-    // refused rather than searched.
-    const nonce = await solvePowAsync(challenge);
-    if (typeof challenge.token !== "string" || !challenge.token) throw new Error(`the proof-of-work challenge for "${tool.slug}" carried no token`);
-    res = await ownFetch(url, { ...init, headers: { ...init.headers, "X-Pow-Solution": `${challenge.token}:${nonce}` } });
+    // No wallet: pay with compute.
+    res = await powCall();
   } else {
     return { content: [{ type: "text", text: walletRequiredText(tool) }], isError: true };
   }
 
-  const out = await answerOf(tool, res, heldNote);
+  const out = await answerOf(tool, res, heldNote, { paymentSent, origin: url.origin });
+  if (pow && pow.why && !out.isError) {
+    out.content = [...out.content, { type: "text", text: freeInsteadText(tool, pow) }];
+    out._meta = { ...out._meta, [PAID_WITH_META_KEY]: { method: "proof-of-work", reason: pow.why } };
+  }
   if (freeGrant && !out.isError) out.content = [...out.content, { type: "text", text: FIRST_CALL_LABEL }];
   // A served call paid on the second try: the refused first payment's hold.
   if (firstNote && !out.isError) out.content = [...out.content, { type: "text", text: firstNote.trim() }];
@@ -1312,7 +1612,7 @@ const PERMIT2_NOTE = "This route was paid with x402 upto, which moves USDC throu
 /** The tool result for a 402 whose options this package cannot sign. */
 function unpayableResult(tool, why) {
   return {
-    content: [{ type: "text", text: `Refused without paying: "${tool.slug}" cannot be paid from this server. ${why.text}` }],
+    content: [{ type: "text", text: `Refused without paying: "${tool.slug}" cannot be paid from this server. ${why.text}${HAS_CREDITS ? "" : ` On Agent402's own services prepaid credits bought by card also pay, with no wallet: ${cardBuyAt()}.`}` }],
     structuredContent: { slug: tool.slug, paid: false, unpayableScheme: { offered: why.offered, signs: why.signs, unknownSchemes: why.unknownSchemes, keys: why.keys } },
     isError: true,
   };
@@ -1391,7 +1691,7 @@ function bytesResult(tool, buf, contentType) {
 }
 
 /** The tool result for a delivered (or failed) answer. */
-async function answerOf(tool, res, heldNote) {
+async function answerOf(tool, res, heldNote, { paymentSent = false, origin = null } = {}) {
   const contentType = bareType(res.headers.get("content-type"));
   if (res.status < 400 && isBinaryBody(contentType)) return bytesResult(tool, Buffer.from(await res.arrayBuffer()), contentType);
   // A failed answer (a busy server's 503 among them) is read under the
@@ -1400,6 +1700,8 @@ async function answerOf(tool, res, heldNote) {
   if (res.status >= 400) { try { text = await bodyTextOf(res); } catch { text = ""; } } else text = await res.text();
   if (res.status >= 400) {
     const fund = res.status === 402 ? await ownFundLink(text) : null;
+    const refusal = res.status === 402 && HAS_WALLET ? fundingRefusalOf(text) : null;
+    if (refusal) return fundingRefusalResult(tool, refusal, { fund, heldNote, paymentSent, origin });
     return { content: [{ type: "text", text: failureText(res.status, text) + heldNote }, ...(fund ? [{ type: "text", text: fundLinkText(fund) }] : [])], isError: true };
   }
   let parsed;
@@ -1460,8 +1762,113 @@ async function ownFundLink(text) {
   if (typeof own !== "string" || (caip.startsWith("eip155:") ? own.toLowerCase() !== ask.address.toLowerCase() : own !== ask.address)) return null;
   return mintFundLink({ base: BASE, caip, signer, fetchImpl: ownFetch });
 }
+/** Keep what a seller's refusal said this server's own wallet holds (its
+ *  payerUsdcOnBase figure), so the next free-tier call is not signed for. */
+async function noteRefusedBalance(refusal) {
+  try {
+    const usd = refusal?.payerUsdcOnBase;
+    if (typeof usd !== "number") return;
+    const w = await walletAddresses();
+    if (w.evm) BALANCES.note("base", w.evm, usd);
+  } catch { /* a figure that cannot be kept changes nothing */ }
+}
+
+/**
+ * The tool result for a paid call the seller refused because this server's
+ * wallet holds too little. One plain sentence leads: what happened, the
+ * price and what the wallet holds, and that nothing was charged where that is
+ * known (the hosted service does not settle a refused payment; any other
+ * seller's refusal leaves a sent payment's outcome unknown, and the hold line
+ * says so). Then how to fund the wallet, the one-time buy link when the
+ * service makes one, and the card route. The seller's own body (its signed
+ * offer and machine steps) stays out of the text; the figures are in
+ * structuredContent.
+ */
+async function fundingRefusalResult(tool, refusal, { fund = null, heldNote = "", paymentSent = false, origin = null } = {}) {
+  await noteRefusedBalance(refusal);
+  const w = await walletAddresses().catch(() => ({ evm: null, solana: null }));
+  const net = String(refusal?.needs?.network || "");
+  const onSolana = net.startsWith("solana:");
+  const address = onSolana ? w.solana : w.evm;
+  const where = onSolana ? "Solana" : net === BASE_CAIP2 || !net ? "Base" : net;
+  const priceUsd = typeof refusal?.needs?.usd === "number" ? refusal.needs.usd : listUsdOf(tool);
+  let balanceUsd = !onSolana && typeof refusal.payerUsdcOnBase === "number" ? refusal.payerUsdcOnBase : null;
+  if (balanceUsd === null) {
+    const row = (await BALANCES.read().catch(() => [])).find((r) => r.network === (onSolana ? "solana" : "base") && r.state === "read");
+    if (row && (onSolana || where === "Base")) balanceUsd = row.usd;
+  }
+  const holds = refusal.reason === "no-token-account" ? `has no USDC account on ${where}` : balanceUsd === null ? `holds less than that on ${where}` : `holds ${usdLabel(balanceUsd)} USDC on ${where}`;
+  // Known not charged: nothing was sent, or the hosted service refused it (it
+  // settles only a delivered answer).
+  const noCharge = !paymentSent || origin === DEFAULT_ORIGIN;
+  const lead = `Not run: "${tool.slug}" costs ${usdLabel(priceUsd)} and this server's wallet${address ? ` (${address})` : ""} ${holds}, so the x402 payment was refused${noCharge ? " and nothing was charged" : ""}.`;
+  const fundHow = address
+    ? ` To fund it: send USDC on ${where} to ${address}${where === "Base" ? " (no ETH needed)" : ""}${fund ? ", or open the one-time buy link below" : ""}.`
+    : "";
+  const text = `${lead}${fundHow} ${cardRouteText()} Then call the tool again. Free tools keep working meanwhile.${heldNote}`;
+  return {
+    content: [{ type: "text", text }, ...(fund ? [{ type: "text", text: fundLinkText(fund) }] : [])],
+    structuredContent: {
+      slug: tool.slug, paid: false, charged: noCharge ? false : null, reason: refusal.reason,
+      priceUsd, wallet: { address: address || null, network: net || BASE_CAIP2, asset: "USDC", balanceUsd },
+      fund: { address: address || null, network: where, asset: "USDC", ...(fund ? { buyUrl: fund.onrampUrl } : {}), cardCredits: `${BASE}/credits` },
+    },
+    isError: true,
+  };
+}
 function fundLinkText(fund) {
   return `Short on USDC? A one-time link to buy it on Coinbase for this wallet (${fund.address} on ${fund.network}): ${fund.onrampUrl} ${fund.note} Once the USDC arrives, call the tool again.`;
+}
+
+/**
+ * What this server can pay with right now, for payment.info:
+ *   state   "ready" (a wallet network was read and holds USDC), "empty" (every
+ *           wallet network was read and holds none), "unknown" (a read failed
+ *           or timed out), "not-read" (no balance is read on this server) or
+ *           "invalid-key" (no wallet key set here parses)
+ *   mode    "usdc" only while a wallet key parses; otherwise what is left
+ *   summary one sentence a person can act on
+ * The read is bounded and kept for a short time (./wallet-balance.js).
+ */
+async function creditsReadiness(free) {
+  const pays = `Paid calls on Agent402's own services are debited from it, only on a successful call.${PREFER_POW ? ` The ${free} and use no credits.` : " AGENT402_PREFER_POW is off, so the pure-CPU tools are debited too; remove that setting to run them free through proof-of-work."}`;
+  const page = `${BASE}/credits/account`;
+  let r = null, b = null;
+  try {
+    r = await ownFetch(`${BASE}/api/credits/balance`, { headers: { Authorization: `Bearer ${CREDITS_KEY}` }, redirect: "manual", signal: AbortSignal.timeout(CREDITS_READ_MS) });
+    b = await jsonOf(r);
+  } catch { /* unread: said below */ }
+  if (r?.status === 401) return { mode: "credits", state: "unknown-key", balances: [], summary: `The service does not recognize the credits key set here: it may be mistyped or cut short, or it was revoked, refunded or replaced by a newer key. No paid call can run with it. Sign in at ${page} to see your balances, then ${cardKeyHow()}.` };
+  const usd = r?.ok && Number.isFinite(Number(b?.balanceUsd)) ? Number(b.balanceUsd) : null;
+  if (b?.refund || b?.disabled === true) return { mode: "credits", state: "closed", creditsBalanceUsd: usd ?? 0, balances: [], summary: `This balance is closed${b?.refund ? ` and its refund is ${b.refund.state === "refunded" ? "done" : "being sent"}` : ""}, so its key pays for nothing. To go on, buy a new pack at ${BASE}/credits, then ${cardKeyHow()}.` };
+  if (usd === null) return { mode: "credits", state: "unknown", balances: [], summary: `Credits key set; its balance could not be read just now (see ${page}). ${pays}` };
+  return { mode: "credits", state: usd > 0 ? "ready" : "empty", creditsBalanceUsd: usd, balances: [], summary: usd > 0 ? `Credits balance: $${usd}. ${pays}` : `The credits balance is empty: add to it at ${page}. ${pays}` };
+}
+async function walletReadiness(freeTools) {
+  const free = `${freeTools} free tools run through proof-of-work`;
+  if (!HAS_WALLET) {
+    return HAS_CREDITS
+      ? await creditsReadiness(free)
+      : { mode: "proof-of-work", state: null, balances: [], summary: `No way to pay is set up yet: ${free}. ${cardFirstText()} Or pay from a wallet (npx agent402-mcp wallet new, or setup).${badCreditsKeyText()}` };
+  }
+  const w = await walletAddresses();
+  const broken = [AGENT_KEY && !w.evm ? AGENT_KEY_NAME : null, SOLANA_AGENT_KEY && !w.solana ? "SOLANA_AGENT_KEY" : null].filter(Boolean);
+  const keyProblem = broken.length ? `${broken.join(" and ")} ${broken.length > 1 ? "are set but do" : "is set but does"} not parse as a wallet key (64 hex characters for AGENT_KEY; a base58 or JSON byte-array secret key for SOLANA_AGENT_KEY). The value is never printed.` : null;
+  if (!w.evm && !w.solana) {
+    return { mode: "proof-of-work", state: "invalid-key", balances: [], keyProblem, summary: `Wallet key invalid: ${keyProblem} Until it is fixed, the ${free} and paid tools fail.` };
+  }
+  const rows = await BALANCES.read();
+  const balances = rows.map((r) => ({ network: r.network, caip2: r.caip2, asset: r.asset, address: r.address, usd: r.usd, state: r.state }));
+  const said = balancesText(rows);
+  const funded = rows.some((r) => r.state === "read" && r.usd > 0);
+  const allRead = rows.length > 0 && rows.every((r) => r.state === "read");
+  const fundAt = w.evm ? `send USDC on Base to ${w.evm} (no ETH needed)` : `send USDC on Solana to ${w.solana}`;
+  const tail = keyProblem ? ` ${keyProblem}` : "";
+  const powNote = PREFER_POW ? ` AGENT402_PREFER_POW is on, so the ${free} even with funds.` : "";
+  if (funded) return { mode: "usdc", state: "ready", balances, keyProblem, summary: `Wallet ready (${said}): paid tools are paid per call in USDC over x402, within the spend controls below. A call priced above the balance is refused with nothing charged.${powNote}${tail}` };
+  if (allRead) return { mode: "usdc", state: "empty", balances, keyProblem, summary: `Wallet empty (${said}): free tools work (the ${free}), paid tools need funds or a credits key. To fund it, ${fundAt}. ${cardRouteText()}${tail}` };
+  if (rows.some((r) => r.state === "unknown")) return { mode: "usdc", state: "unknown", balances, keyProblem, summary: `Wallet set, balance unknown (${said}): whether it can pay is not known until a read works. The ${free} either way, and a paid call the wallet cannot cover is refused with nothing charged.${tail}` };
+  return { mode: "usdc", state: "not-read", balances, keyProblem, summary: `Wallet set; its balance is not read on this server (${BASE} is not ${DEFAULT_URL}; AGENT402_BASE_RPC_URL names a Base RPC to read it from). Paid tools are paid per call in USDC over x402 when the wallet holds enough; the ${free} when it does not.${tail}` };
 }
 
 /** The daily and monthly caps for payment.info ({} when neither is set). */
@@ -1482,7 +1889,7 @@ function signingRefusal(tool, d) {
     ? `Refused without paying: for "${tool.slug}", ${d.detail}, so the payment was not sent.`
     : d.reason === "validity"
     ? `Refused without paying: for "${tool.slug}", ${d.detail}, so nothing was signed.`
-    : `Refused without paying: "${tool.slug}" asked for $${d.priceUsd} on the paid request, above the $${Number(d.allowanceUsd.toFixed(6))} this server may sign (AGENT402_MAX_PER_CALL ${MAX_PER_CALL === Infinity ? "off" : `$${MAX_PER_CALL}`}, AGENT402_BUDGET ${BUDGET === Infinity ? "off" : `$${BUDGET}`} with $${spentUsd.toFixed(4)} spent${LEDGER.summary()}). Nothing was signed; raise the setting that refused it (AGENT402_MAX_PER_CALL also takes 0 or off) on this MCP server to allow it.${capNote()}`;
+    : `Refused without paying: "${tool.slug}" asked for $${d.priceUsd} on the paid request, above the $${Number(d.allowanceUsd.toFixed(6))} this server may sign (${MAX_PER_CALL_CAP.setting} ${MAX_PER_CALL === Infinity ? "off" : `$${MAX_PER_CALL}`}, AGENT402_BUDGET ${BUDGET === Infinity ? "off" : `$${BUDGET}`} with $${spentUsd.toFixed(4)} spent${LEDGER.summary()}). Nothing was signed; raise the setting that refused it (${MAX_PER_CALL_CAP.setting} also takes 0 or off) on this MCP server to allow it.${capNote()}`;
   return { content: [{ type: "text", text }], isError: true };
 }
 
@@ -1569,7 +1976,7 @@ function searchTools(query, limit = 10) {
     path: t.path,
     price: t.price,
     ...quotedFields(t),
-    payment: t.computePayable ? "USDC or free via proof-of-work" : "USDC (wallet required)",
+    payment: paymentWords(t),
     description: t.description.length > 220 ? `${t.description.slice(0, 220)}…` : t.description,
     inputSchema: t.inputSchema,
   }));
@@ -1615,15 +2022,47 @@ function rankWorkflows(query, k = 2) {
   }));
 }
 
+// decide.feedback: free, listed beside the decide tools (the hosted
+// connector's name and answer shape, src/mcp-http.js).
+const DECIDE_FEEDBACK = "decide.feedback";
+const DECIDE_FEEDBACK_OUTPUT = {
+  type: "object",
+  properties: {
+    ok: { type: "boolean" }, decisionId: { type: "string" }, step: { type: "integer" },
+    toolId: { type: "string" }, outcome: { type: "string" }, replaced: { type: "boolean" },
+  },
+};
+
+/** POST a small JSON body to one of the service's free public routes and
+ *  hand back its JSON answer. No payment header, no credits key and no
+ *  proof-of-work are sent: a route that asks for any of them is a refusal
+ *  here, with the route's own reason. */
+async function freePost(toolName, path, body, reasons = {}) {
+  const url = `${BASE}${path}`;
+  let res;
+  try {
+    ({ res } = await fetchDiscovery(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) }));
+  } catch (err) {
+    return { content: [{ type: "text", text: `${toolName} could not reach ${url}: ${redactSecrets(String(err?.message || err)).slice(0, 200)}. Nothing was recorded.` }], isError: true };
+  }
+  if (!res.ok) {
+    const said = reasons[res.status] || (await bodyTextOf(res).then((t) => { try { return String(JSON.parse(t)?.error || ""); } catch { return ""; } }, () => "")).slice(0, 300);
+    return { content: [{ type: "text", text: `${toolName} was not recorded: HTTP ${res.status} from ${path}${said ? `: ${redactSecrets(said)}` : ""}.` }], isError: true };
+  }
+  return mcpJsonResult(await jsonOf(res));
+}
+
 // ---------------------------------------------------------------------------
 // MCP wiring
 // Initialize instructions mirror src/mcp-flagship.js mcpInitializeInstructions
 // (stdio package cannot import src/ when published). Keep tool names listed-only.
-// This server lists no demand.request, so its instructions do not name it;
+// demand.request is listed here as on the hosted connector, so both name it;
 // market.quote is named only while it is listed (the catalog lists
 // stock-quote and it is first-class here), so the text is rebuilt after each
 // catalog read (syncInstructions) and before the first initialize.
-const instructionsFor = (stock) => mcpInitializeInstructions(BASE, { ...hostedConnectorWiresFor(BASE), demand: false, stock });
+// `creditsKey`: this server takes a credits key at all (its /api/pricing has a
+// credits block); `cardConnector`: it names its signed-in connector there.
+const instructionsFor = (stock, card = false, { creditsKey = true, cardConnector = false } = {}) => mcpInitializeInstructions(BASE, { ...hostedConnectorWiresFor(BASE), demand: true, stock, card, credits: CREDITS_ONLY, freePow: PREFER_POW, creditsKey, cardConnector });
 const INIT_INSTRUCTIONS = instructionsFor(false);
 
 const server = new Server(
@@ -1638,7 +2077,7 @@ const server = new Server(
 );
 /** Point the initialize instructions at what tools/list lists now. */
 function syncInstructions() {
-  server._instructions = instructionsFor(curated.some((t) => t.slug === "stock-quote"));
+  server._instructions = instructionsFor(curated.some((t) => t.slug === "stock-quote"), creditsSale().onSale === true, { creditsKey: !pricingInfo || Boolean(pricingInfo.credits), cardConnector: creditsSale().onSale === true && pricingInfo?.credits?.connector === `${BASE}/mcp/credits` });
 }
 
 // Skill packs are exposed as MCP prompts, discoverable in slash menus on any
@@ -1665,6 +2104,9 @@ server.setRequestHandler("prompts/get", redacted(async (req) => {
   for (const [k, v] of Object.entries(args || {})) {
     if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
   }
+  // Names this server, so the prompt says how a call is paid here (a wallet
+  // or credits key on this machine), not on the hosted connector.
+  url.searchParams.set("surface", "stdio");
   const { res, attempts } = await fetchDiscovery(url);
   if (!res.ok) throw new Error(`Failed to render prompt "${name}" from ${BASE}: ${discoveryFailure(url, res, attempts)}`);
   return await jsonOf(res);
@@ -1690,6 +2132,18 @@ function creditsSale() {
 // without a restart.
 const CATALOG_RETRY_MS = 30_000;
 let catalogRetryAt = 0;
+// Why the last catalog read failed, for an answer that needs the catalog.
+let catalogError = "";
+/** The tool result while no catalog could be read: the host, that nothing was
+ *  paid, and what to check. Null once a catalog is loaded. */
+function catalogDownResult() {
+  if (catalog.size > 0) return null;
+  const host = (() => { try { return new URL(BASE).host; } catch { return BASE; } })();
+  return {
+    content: [{ type: "text", text: `Not run: the tool catalog could not be read from ${host}${catalogError ? ` (${catalogError.slice(0, 300)})` : ""}, so no tool can be found or called yet. Nothing was sent to a tool and nothing was paid, from credits or a wallet. ${SERVICE_URL ? `Check ${SERVICE_URL.name} (${BASE}) and this computer's connection` : "Check this computer's connection"}, then call again: the catalog is read again after ${CATALOG_RETRY_MS / 1000} seconds.` }],
+    isError: true,
+  };
+}
 async function ensureCatalog() {
   if (catalog.size > 0 || Date.now() < catalogRetryAt) return;
   catalogRetryAt = Date.now() + CATALOG_RETRY_MS;
@@ -1699,6 +2153,7 @@ async function ensureCatalog() {
     syncInstructions();
     log(`catalog: ${catalog.size} tools from ${BASE} on a later read; ${curated.length} first-class`);
   } catch (err) {
+    catalogError = err.message;
     log(`Could not load the catalog from ${BASE}: ${err.message}: next read in ${CATALOG_RETRY_MS / 1000}s`);
   }
 }
@@ -1722,13 +2177,18 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
   const tools = curated.map((t) => {
     // verb_noun exposed names (match hosted /mcp). CallTool accepts kebab + plain snake too.
     const name = FLAGSHIP_MCP_NAMES[t.slug] || t.slug.replace(/-/g, "_");
-    const ann = t.slug === "memory-write" ? OVERWRITE : NET;
+    // decide.execute runs a plan's tools and buys from outside sellers, as
+    // catalog.call and router.execute can: destructive, like them.
+    const ann = t.slug === "memory-write" ? OVERWRITE : t.slug === "decide-execute" ? CALL_PAID : NET;
     prices.set(name, t.price);
+    // A person's title (the catalog's name for the tool), never the slug, and
+    // a description led by when to use it (./output-schemas.js).
+    const title = humanTitle(t.name, t.slug);
     return {
       name,
-      title: t.slug,
-      annotations: { title: t.slug, ...ann },
-      description: clipToolDescription(`${t.computePayable ? `Paid (${callPriceLabel(t)}/call), or free via proof-of-work:` : `Paid (${callPriceLabel(t)}/call):`} ${t.description}`),
+      title,
+      annotations: { title, ...ann },
+      description: listedDescription(t.slug, t.computePayable ? `Free through proof-of-work, or paid (${callPriceLabel(t)}/call).` : `Paid (${callPriceLabel(t)}/call).`, t.description, "", t.name),
       inputSchema: t.inputSchema,
       outputSchema: FLAGSHIP_OUTPUT_SCHEMAS[t.slug] || outputSchemaFromExample(null),
     };
@@ -1739,7 +2199,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       title: "Search the Agent402 tool catalog",
       annotations: { title: "Search the Agent402 tool catalog", ...SAFE },
       description:
-        `Keyword search over the Agent402 catalog of 500+ tools (${catalog.size} loaded by this server). Returns matching tools and workflow templates; run one with catalog.call. Pure-CPU tools are free through proof-of-work; the others are paid per call in USDC when a wallet key is set.`,
+        `Use when you want to compare several tools for a need, or browse by keyword (free, runs locally). Keyword search over the Agent402 catalog of 500+ tools (${catalog.size} loaded by this server). Returns matching tools and workflow templates; run one with catalog.call. Pure-CPU tools are free through proof-of-work; the others are paid per call from a wallet or a credits key.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -1755,7 +2215,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       title: "Resolve a task to the one best Agent402 tool",
       annotations: { title: "Resolve a task to the one best Agent402 tool", ...OPEN },
       description:
-        "Resolve a task description to the single best-matching Agent402 tool through the hosted /api/find resolver. Returns { task, matches } with the top pick first. Run the pick with catalog.call and the slug and params it lists. Use catalog.search to compare several candidates.",
+        `Use when you have one task and want the single best tool for it, ready to call (free). Returns { task, results } with the top pick first: slug, price, inputSchema and a worked example. Run the pick with catalog.call. To compare several candidates use catalog.search${catalog.has("decide") ? "; for a job that needs several tools in order use decide.plan" : ""}.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -1771,7 +2231,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       title: "Run an Agent402 tool",
       annotations: { title: "Run an Agent402 tool", ...CALL_PAID },
       description:
-        "Call any Agent402 tool by slug (find slugs with catalog.find or catalog.search). Payment is handled automatically: USDC via x402 if this server has a wallet key, otherwise free proof-of-work on eligible pure-CPU tools (no wallet needed). Wallet-keyed highlights: live search/answer, render, transcribe, memory, and the /v1 LLM gateway tiers.",
+        `Use when you know a tool's slug (from catalog.find or catalog.search) and want to run it. Payment is handled for you: ${CREDITS_ONLY ? (PREFER_POW ? "pure-CPU tools run free through proof-of-work; other tools are debited from this server's prepaid credits" : "each call is debited from this server's prepaid credits") : "pure-CPU tools run free through proof-of-work; other tools are paid per call by card with a credits key, or in USDC over x402 from this server's wallet"}. A call the server cannot pay is refused with nothing charged and says how to fund it.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -1786,8 +2246,9 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       // Listed as get_payment_info to match hosted /mcp; payment_info stays a CallTool alias.
       name: META_MCP_NAMES.get_payment_info,
       title: "Payment and wallet setup",
-      annotations: { title: "Payment and wallet setup", ...SAFE },
-      description: "How this MCP server is paying for Agent402 calls (USDC wallet vs proof-of-work), and what that unlocks. With calls, also what a list of calls would cost: nothing is run or paid. Includes Claude Code / Grok Build (formerly Cursor) / npm install one-liners.",
+      // Reads the wallet's balance from a chain RPC: read-only, open-world.
+      annotations: { title: "Payment and wallet setup", ...OPEN },
+      description: "Use when you need to know how this server pays (wallet, credits key or proof-of-work), what the wallet holds, or what a list of calls would cost before running them. Free: nothing is run or paid. Its summary says whether the wallet is ready, empty or unread, and how to fund it or pay by card. With calls: [{ slug, params }], prices them.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1804,10 +2265,51 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       name: META_MCP_NAMES.describe_server,
       title: "About this Agent402 connector",
       annotations: { title: "About this Agent402 connector", ...SAFE },
-      description: "Describe this stdio MCP server: the tools it lists, install commands, free vs paid, and discovery URLs.",
+      description: "Use when you first connect and want orientation (free). Describes this stdio MCP server: the tools it lists, install commands, free vs paid, spend caps and discovery URLs.",
       inputSchema: { type: "object", properties: {} },
       outputSchema: META_OUTPUT_SCHEMAS["server.describe"],
     },
+    // The same two free tools the hosted connector lists (src/mcp-http.js),
+    // each a pass-through to the public route it names: nothing is signed,
+    // paid or solved for either.
+    {
+      name: META_MCP_NAMES.request_tool,
+      title: "Request a tool Agent402 does not have",
+      annotations: { title: "Request a tool Agent402 does not have", ...NET },
+      description: `Use when catalog.search and catalog.find found nothing that fits what you need (free). Reports a capability the 500+ tools do not cover. Requests are clustered by need, and frequent ones get built. Records demand only: it runs nothing. Same intake as POST /api/wish on the service; aggregate demand is public at /api/wishes.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          need: { type: "string", maxLength: 500, description: 'What you needed and could not find, in your own words, e.g. "convert a HEIC image to JPEG" or "look up a UK company by registration number"' },
+          context: { type: "string", maxLength: 300, description: "Optional: what you were trying to accomplish, or the input you had, to tell similar requests apart." },
+        },
+        required: ["need"],
+        additionalProperties: false,
+      },
+      outputSchema: META_OUTPUT_SCHEMAS["demand.request"],
+    },
+    // Listed only while the catalog lists the decide service, as decide.plan is.
+    ...(catalog.has("decide") ? [{
+      name: DECIDE_FEEDBACK,
+      title: "Report how a decide plan step went",
+      annotations: { title: "Report how a decide plan step went", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      description: `Use when a step of a decide.plan plan has run and you can say whether it worked (free). Reports success or failure for one step, with optional 1-5 quality and latency. Needs the decisionId and feedbackToken that decide.plan returned; one verdict per step, a later report replaces it. Reports feed tool reliability in future rankings.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          decisionId: { type: "string" },
+          feedbackToken: { type: "string" },
+          step: { type: "integer", minimum: 1 },
+          outcome: { type: "string", enum: ["success", "failure"] },
+          quality: { type: "integer", minimum: 1, maximum: 5 },
+          latencyMs: { type: "integer", minimum: 0 },
+          toolId: { type: "string", description: "Optional: a fallback you used instead of the step's primary tool" },
+        },
+        required: ["decisionId", "feedbackToken", "step", "outcome"],
+        additionalProperties: false,
+      },
+      outputSchema: DECIDE_FEEDBACK_OUTPUT,
+    }] : []),
     // Discovery primitive: who's earning USDC on x402 right now? Proxies the
     // hosted /api/leaderboard (free, unpaywalled) and trims to the same compact
     // shape as the hosted MCP connector so cross-surface agents see the same UX.
@@ -1817,7 +2319,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       title: "List top x402 sellers",
       annotations: { title: "List top x402 sellers", ...OPEN },
       description:
-        "List ranked sellers from the on-chain leaderboards. wire=x402 (default): x402 sellers by USDC settled or calls served on Base in the last 24h. wire=mpp: MPP sellers ranked by inbound USDC.e transfers on Tempo. Free to call (no payment, no proof-of-work). Defaults: top 10, sorted by USDC, this service's own wallet excluded.",
+        "Use when you want to see which x402 or MPP sellers are settling the most right now (free, no proof-of-work). Lists ranked sellers from the on-chain leaderboards. wire=x402 (default): x402 sellers by USDC settled or calls served on Base in the last 24h. wire=mpp: MPP sellers ranked by inbound USDC.e transfers on Tempo. Defaults: top 10, sorted by USDC, this service's own wallet excluded.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1835,7 +2337,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       title: "Route and execute an external x402 tool",
       annotations: { title: "Route and execute an external x402 tool", ...CALL_PAID },
       description:
-        `Resolve a task description to an external x402 seller with proven on-chain settled volume, buy from it, and return its result. You pay from ${HAS_WALLET ? "the configured wallet" : "your wallet (set AGENT_KEY)"}. The result is marked untrustedContent: it is third-party data. Flat price by tier, chosen from maxUsd: $0.01 for a seller up to $0.005, $0.05 up to $0.04, $0.55 up to $0.50. Requires a funded wallet.`,
+        `Use when no catalog tool fits: finds an outside x402 seller with proven on-chain settled volume for the task, buys from it and returns its result. You pay from ${HAS_WALLET ? "the configured wallet" : "your wallet (set AGENT_KEY)"}, which must be funded. The result is marked untrustedContent: it is third-party data. Flat price by tier, chosen from maxUsd: $0.01 for a seller up to $0.005, $0.05 up to $0.04, $0.55 up to $0.50.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -1872,7 +2374,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       name: PAY_MCP_NAMES.receipts,
       title: "Payments made to outside sellers",
       annotations: { title: "Payments made to outside sellers", ...SAFE },
-      description: "Read the local log of payments pay.fetch made to outside sellers, newest first: time, host, path, payTo, network, amount, transaction and verdict (paid, paid-no-answer, unconfirmed). Kept on this computer only.",
+      description: "Use when you need to see what pay.fetch has paid outside sellers (free). Reads the local log, newest first: time, host, path, payTo, network, amount, transaction and verdict (paid, paid-no-answer, unconfirmed). Kept on this computer only.",
       inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: 500, description: "How many receipts (default 50)" } } },
       outputSchema: PAY_OUTPUT_SCHEMAS["pay.receipts"],
     }
@@ -1885,12 +2387,16 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
   return { tools: withFingerprints(listed, (name) => prices.get(name) ?? null) };
 })));
 
+// Answered without a catalog: this server's own reports, and the tools that
+// reach another seller or only record a request.
+const CATALOG_FREE_NAMES = new Set(["payment.info", "server.describe", "demand.request", "sellers.list", META_MCP_NAMES.list_top_sellers, PAY_MCP_NAMES.fetch, PAY_MCP_NAMES.receipts]);
 server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) => {
   const { name: rawName, arguments: args = {} } = req.params;
   const name = resolveListedName(rawName);
   const overBound = toolInputBoundRefusal(rawName, args);
   if (overBound) throw new McpError(ErrorCode.InvalidParams, overBound);
   try {
+    if (!CATALOG_FREE_NAMES.has(name)) { const down = catalogDownResult(); if (down) return down; }
     if (name === "catalog.search") {
       const q = String(args.query ?? "").trim();
       const results = searchTools(q, searchLimit(args.limit));
@@ -1942,13 +2448,12 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         inputSchema: t.inputSchema,
         callWith: { name: META_MCP_NAMES.call_tool, arguments: { slug: t.slug, params: t.example ?? {} } },
       }));
-      return mcpJsonResult({
-        task,
-        matches,
-        results: matches,
-        ...(body.packs?.length ? { workflows: body.packs } : {}),
-        usage: "Run catalog.call with the chosen {slug, params}.",
-      });
+      // `results` is the documented field (the output schema's, and the
+      // hosted connector's). `matches` is its earlier name here: kept as a
+      // deprecated alias in structuredContent, where a client may read it,
+      // and left out of the text, so the model reads each match once.
+      const found = { task, results: matches, ...(body.packs?.length ? { workflows: body.packs } : {}), usage: "Run catalog.call with the chosen {slug, params}." };
+      return { ...mcpJsonResult(found), structuredContent: { ...found, matches } };
     }
     if (name === "payment.info") {
       let address = null;
@@ -1963,11 +2468,19 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       const computePayable = [...catalog.values()].filter((t) => t.computePayable).length;
       const sale = creditsSale();
       const estimate = args.calls === undefined || args.calls === null ? null : await estimateCalls(args.calls);
+      // What the wallet can pay right now, said from what was read: a key
+      // that does not parse is no wallet, a balance that could not be read is
+      // "unknown" and an unfunded wallet is "empty", never "ready".
+      const ready = await walletReadiness(computePayable);
       return mcpJsonResult({
+        summary: ready.summary,
         ...(estimate ? { estimate } : {}),
         service: BASE,
-        mode: HAS_WALLET ? "usdc" : HAS_CREDITS ? "credits" : "proof-of-work",
+        mode: ready.mode,
+        ...(ready.mode === "credits" ? { creditsState: ready.state, ...(ready.creditsBalanceUsd != null ? { creditsBalanceUsd: ready.creditsBalanceUsd } : {}) } : {}),
         wallet: address,
+        ...(HAS_WALLET ? { walletState: ready.state, balances: ready.balances, ...(ready.keyProblem ? { walletKeyProblem: ready.keyProblem } : {}) } : {}),
+        preferProofOfWork: PREFER_POW,
         walletKeySource: AGENT_KEY ? (STORED_KEY ? "stored key (npx agent402-mcp setup)" : "AGENT_KEY") : null,
         mediaOutput: mediaOutputLine(),
         mediaFolder: mediaOutputReport(),
@@ -1987,11 +2500,16 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         networks: pricingInfo?.payment?.networks ?? undefined,
         tools: catalog.size,
         payableWithCompute: computePayable,
-        walletOnly: catalog.size - computePayable,
+        // The tools proof-of-work does not pay: each needs a way to pay, by
+        // card (a credits key) or from a wallet. `creditsPay` and
+        // `walletOnly` split that count: what a credits key pays, and what
+        // only a wallet pays (needPaymentHow states the same two).
+        ...paidToolCounts(),
+        needPaymentHow: paidToolsHow(),
         workflows: skillPacks.length,
         credits: HAS_CREDITS
-          ? { configured: true, how: "a prepaid credits key (Authorization: Bearer a402_...) - every wallet-only tool except the wallet-identity-bound ones (memory, usage, receipts, attest, feedback) and the routes that buy from an outside seller pays from the balance, debited only on a successful call", balance: `${BASE}/api/credits/balance`, onSale: sale.onSale, ...(sale.buy ? { topup: sale.buy } : { note: sale.note }) }
-          : { configured: false, how: "a credits key, where sold or already issued, pays per successful call on Agent402's own services (AGENT402_CREDITS_KEY)", onSale: sale.onSale, ...(sale.buy ? { buy: sale.buy } : { note: sale.note }) },
+          ? { configured: true, how: "a prepaid credits key (Authorization: Bearer a402_...) - it pays every paid tool from the balance except the ones that keep their data under a wallet (memory, usage, receipts, attest, feedback) and the routes that buy from an outside seller, debited only on a successful call", balance: `${BASE}/api/credits/balance`, onSale: sale.onSale, ...(sale.buy ? { topup: sale.buy } : { note: sale.note }) }
+          : { configured: false, how: "prepaid credits, bought by card where sold, pay per successful call on Agent402's own services with no wallet: `npx agent402-mcp login` stores the key, or set AGENT402_CREDITS_KEY", ...(CREDITS_KEY ? { keyProblem: badCreditsKeyText().trim() } : {}), balancePage: `${BASE}/credits/account`, onSale: sale.onSale, ...(sale.buy ? { buy: sale.buy } : { note: sale.note }) },
         spendControls: (HAS_WALLET || HAS_CREDITS)
           ? {
               maxPerCallUsd: MAX_PER_CALL === Infinity ? "unlimited" : MAX_PER_CALL,
@@ -2003,10 +2521,10 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
             }
           : "n/a (proof-of-work mode spends CPU, not money)",
         note: HAS_WALLET
-          ? "Every tool is available; each call is paid in USDC via x402 from the configured wallet(s) - EVM chains via AGENT_KEY, Solana via SOLANA_AGENT_KEY - within the spend controls above."
+          ? ready.summary
           : HAS_CREDITS
-            ? "Every tool on Agent402's own services is available; each call is paid from the credits key (AGENT402_CREDITS_KEY), debited only on a successful call, within the spend controls above. The routes that buy from outside sellers (router.execute, seller-payability, decide.execute, the flight tools) and the wallet-identity tools (memory, usage) need a wallet key."
-            : `No wallet or credits key configured: ${computePayable} pure-CPU tools are free via proof-of-work; the ${catalog.size - computePayable} network/browser/memory tools need a funded wallet (AGENT_KEY / SOLANA_AGENT_KEY) or a prepaid credits key (AGENT402_CREDITS_KEY).`,
+            ? `Paid by card: every tool on Agent402's own services is available; ${PREFER_POW ? "the pure-CPU tools run free through proof-of-work, and every other call" : "each call"} is paid from the credits key (AGENT402_CREDITS_KEY, or the key \`login\` stored), debited only on a successful call, within the spend controls above. The routes that buy from outside sellers (router.execute, seller-payability, decide.execute, the flight tools) and the wallet-identity tools (memory, usage) need a wallet key.`
+            : `${cardFirstText()} Or pay from a wallet (AGENT_KEY or SOLANA_AGENT_KEY, funded with USDC). With neither set, ${computePayable} pure-CPU tools run free through proof-of-work and the other ${catalog.size - computePayable} tools need one of the two; ${CREDITS_COVER_WORDS}.${badCreditsKeyText()}`,
         install: {
           claudeCodeHosted: `claude mcp add --transport http -s user agent402 ${BASE}/mcp`,
           claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
@@ -2048,9 +2566,20 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         },
         tools: catalog.size,
         toolsEvergreen: "500+",
-        missingATool: "Call demand.request on the hosted connector, or POST /api/wish.",
+        missingATool: "Call demand.request (or POST /api/wish) with what you needed.",
         docs: `${BASE}/llms.txt`,
       });
+    }
+    if (name === META_MCP_NAMES.request_tool) {
+      const need = typeof args.need === "string" ? args.need.trim() : "";
+      if (!need) return { content: [{ type: "text", text: "demand.request requires 'need' (what you needed and could not find, in your own words)." }], isError: true };
+      return freePost("demand.request", "/api/wish", { need, ...(typeof args.context === "string" && args.context.trim() ? { context: args.context } : {}) });
+    }
+    if (name === DECIDE_FEEDBACK) {
+      const missing = ["decisionId", "feedbackToken", "step", "outcome"].filter((k) => args[k] == null || args[k] === "");
+      if (missing.length) return { content: [{ type: "text", text: `decide.feedback requires ${missing.join(", ")} (decisionId and feedbackToken come from the decide.plan answer).` }], isError: true };
+      const body = Object.fromEntries(["decisionId", "feedbackToken", "step", "outcome", "quality", "latencyMs", "toolId"].filter((k) => args[k] != null).map((k) => [k, args[k]]));
+      return freePost("decide.feedback", "/api/decide/feedback", body, { 404: `this server (${BASE}) does not run the decide service, so there is no decision to report on` });
     }
     if (name === "sellers.list" && args.wire === "mpp") {
       // Thin pass-through to /api/mpp-leaderboard (free, unpaywalled), same
@@ -2241,10 +2770,13 @@ try {
   // health checks (e.g. Glama) and more resilient if the catalog endpoint is
   // briefly unreachable. The next tools/list or tools/call reads it again
   // (ensureCatalog).
+  catalogError = err.message;
   log(`Could not load the catalog from ${BASE}: ${err.message}: starting with an empty catalog`);
   catalogRetryAt = Date.now() + CATALOG_RETRY_MS;
 }
-const requested = (process.env.AGENT402_TOOLS || DEFAULT_CURATED.join(","))
+// The memory tools belong to the wallet that pays, so a server that pays only
+// with credits does not list them by default (AGENT402_TOOLS still can).
+const requested = (process.env.AGENT402_TOOLS || DEFAULT_CURATED.filter((slug) => !CREDITS_ONLY || !slug.startsWith("memory-")).join(","))
   .split(",").map((s) => s.trim()).filter(Boolean);
 curated = requested.map((slug) => catalog.get(slug)).filter(Boolean);
 syncInstructions();

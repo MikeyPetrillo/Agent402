@@ -289,6 +289,10 @@ const authFails = new Map();
 // and the same per signed authorization (gwb-uns-auth).
 const unsettledRuns = new Map();
 const unsettledAuthRuns = new Map();
+// authorization key -> times of its /v1 runs that did not settle for a cause
+// that is NOT the buyer's (ONE AUTHORIZATION, NOT ITS BUYER'S FAULT; shared
+// window gwb-ours-auth). Never counted under the wallet.
+const reusedAuthRuns = new Map();
 // SETTLE FIRST, counted for the operator view: runs armed by reason, payments
 // settled before the run, payments that did not settle (no run), charges
 // settled before a run that then failed or was not delivered (booked owed),
@@ -364,12 +368,13 @@ function write(p) {
   w.finally(() => pendingWrites.delete(w));
   return w;
 }
-function sharedRecordFailure(key, now, { global, withdrawn, walletCount = true, unknown = false, blocklisted = false, authKey = null, wide = false, unsettled = false, unsettledAuthKey = null }) {
+function sharedRecordFailure(key, now, { global, withdrawn, walletCount = true, unknown = false, blocklisted = false, authKey = null, wide = false, unsettled = false, unsettledAuthKey = null, reusedAuthKey = null }) {
   const member = `${PROC}:${++sharedSeq}`;
   // SETTLE FIRST: one entry per /v1 run under the key (and under its
   // authorization) that did not settle for the buyer's reason.
   if (unsettled) void write(shared.windowAdd("gwb-uns", sharedKey(key), { windowMs: WINDOW_MS, member, now }));
   if (unsettledAuthKey) void write(shared.windowAdd("gwb-uns-auth", sharedKey(unsettledAuthKey), { windowMs: WINDOW_MS, member, now }));
+  if (reusedAuthKey) void write(shared.windowAdd("gwb-ours-auth", sharedKey(reusedAuthKey), { windowMs: WINDOW_MS, member, now }));
   if (wide) {
     void write(shared.windowAdd("gwb-wide-buyers", "all", { windowMs: WINDOW_MS, member: sharedKey(buyerOf(key)), now })).then((r) => {
       if (!r?.ok || r.count < GLOBAL_MAX_FAILS) return;
@@ -420,7 +425,7 @@ function sharedRecordSuccess(key, now, authKey = null) {
   void write(shared.windowAdd("gwb-ok", sharedKey(key), { windowMs: WINDOW_MS, member: `${PROC}:${++sharedSeq}`, now }));
   // A settled call ends the key's run of unsettled /v1 runs (SETTLE FIRST).
   void write(shared.windowClear("gwb-uns", sharedKey(key)));
-  if (authKey) void write(shared.windowClear("gwb-uns-auth", sharedKey(authKey)));
+  if (authKey) { void write(shared.windowClear("gwb-uns-auth", sharedKey(authKey))); void write(shared.windowClear("gwb-ours-auth", sharedKey(authKey))); }
 }
 /** The per-key state with the shared windows folded in: each count is the
  *  larger of the store's and this process's own (a write of this process
@@ -899,7 +904,19 @@ export function recordGatewaySettleFailure(key, now = Date.now(), { global = tru
   const unsettled = (!!global || !!settleFirstRoute) && !!key && !withdrawn && walletCount && (isBuyer || !!unconfirmed) && !!payerOfKey(key);
   const unsettledAuthKey = unsettled && typeof authKey === "string" && authKey ? authKey : null;
   if (unsettled) noteUnsettledRun(key, unsettledAuthKey, now);
-  if (SHARED) sharedRecordFailure(key, now, { global, withdrawn, walletCount: walletCount && isBuyer, unknown, blocklisted: blocklisted && isBuyer, authKey: authCounted ? authKey : null, wide, unsettled, unsettledAuthKey });
+  // ONE AUTHORIZATION, NOT ITS BUYER'S FAULT: a served run that did not
+  // settle for a cause that is not the buyer's (fault "not-buyer": ours, a
+  // facilitator's, the network's) is counted under the signed authorization
+  // it was paid with, and under nothing else: never the wallet, whose other
+  // payments are served after their handlers as before. An authorization
+  // holding SETTLE_FIRST_UNSETTLED_MAX of them settles before the upstream
+  // call when it is shown again ("authorization-reused"), so one
+  // authorization cannot be presented without end for served, unpaid runs.
+  // If the fault really is ours that settlement fails with no upstream spend
+  // and no charge. Refuses nobody.
+  const reusedAuthKey = fault === "not-buyer" && !unsettled && (!!global || !!settleFirstRoute) && !!key && !withdrawn && walletCount && typeof authKey === "string" && !!authKey && !!payerOfKey(key) ? authKey : null;
+  if (reusedAuthKey) pushRun(reusedAuthRuns, reusedAuthKey, now);
+  if (SHARED) sharedRecordFailure(key, now, { global, withdrawn, walletCount: walletCount && isBuyer, unknown, blocklisted: blocklisted && isBuyer, authKey: authCounted ? authKey : null, wide, unsettled, unsettledAuthKey, reusedAuthKey });
   if (!isBuyer && key) noteUnprovenFailure(key, now);
   if (unknown) {
     const u = inWindow(unknownFails.get(key) || [], now);
@@ -962,7 +979,7 @@ export function recordGatewaySettleSuccess(key, now = Date.now(), { authKey = nu
   // A settled call ends the key's run of unsettled /v1 runs (SETTLE FIRST),
   // and the authorization that settled is spent.
   unsettledRuns.delete(key);
-  if (typeof authKey === "string" && authKey) unsettledAuthRuns.delete(authKey);
+  if (typeof authKey === "string" && authKey) { unsettledAuthRuns.delete(authKey); reusedAuthRuns.delete(authKey); }
   if (SHARED) sharedRecordSuccess(key, now, typeof authKey === "string" && authKey ? authKey : null);
 }
 
@@ -981,18 +998,18 @@ function recordUnpaidResendRun(key, authKey, now) {
   return true;
 }
 /** One more /v1 run under `key` (and its authorization) that did not settle. */
+function pushRun(map, k, now) {
+  const arr = inWindow(map.get(k) || [], now);
+  arr.push(now);
+  if (arr.length > MAX_OKS_KEPT) arr.splice(0, arr.length - MAX_OKS_KEPT);
+  map.delete(k);
+  map.set(k, arr);
+  if (map.size > AUTH_KEYS_MAX) { for (const [x, t] of map) if (!inWindow(t, now).length) map.delete(x); }
+  while (map.size > AUTH_KEYS_MAX) map.delete(map.keys().next().value);
+}
 function noteUnsettledRun(key, authKey, now) {
-  const push = (map, k) => {
-    const arr = inWindow(map.get(k) || [], now);
-    arr.push(now);
-    if (arr.length > MAX_OKS_KEPT) arr.splice(0, arr.length - MAX_OKS_KEPT);
-    map.delete(k);
-    map.set(k, arr);
-    if (map.size > AUTH_KEYS_MAX) { for (const [x, t] of map) if (!inWindow(t, now).length) map.delete(x); }
-    while (map.size > AUTH_KEYS_MAX) map.delete(map.keys().next().value);
-  };
-  push(unsettledRuns, key);
-  if (authKey) push(unsettledAuthRuns, authKey);
+  pushRun(unsettledRuns, key, now);
+  if (authKey) pushRun(unsettledAuthRuns, authKey, now);
 }
 /** A key's unsettled /v1 runs since its last settled call, in the window (this process). */
 function unsettledCount(map, k, now) {
@@ -1021,14 +1038,18 @@ function paidHistory(key) {
  * Null when it is settled after the handler, as every run is in normal
  * operation; else `{ reason, mode }`. Per wallet, always: "unsettled-runs"
  * (the wallet holds SETTLE_FIRST_UNSETTLED_MAX /v1 runs on this network that
- * did not settle for the buyer's reason, with no settled call since) and
- * "authorization" (this signed authorization holds as many). Only while the
+ * did not settle for the buyer's reason, with no settled call since),
+ * "authorization" (this signed authorization holds as many) and
+ * "authorization-reused" (this signed authorization holds as many that did
+ * not settle for a cause that was not its buyer's; counted under the
+ * authorization alone, and no route refuses anyone for it). Only while the
  * budget mode is on (src/settle-first-meter.js: the rolling 24-hour upstream
  * cost of /v1 runs that ended unsettled, plus what is at risk in flight, has
  * crossed GATEWAY_SETTLE_FIRST_BUDGET_USD; or the meter cannot be read; or
  * GATEWAY_SETTLE_FIRST=always): "never-settled" (no settled call in the
- * window and no paid sale on the books) and "history-unread" (the same, the
- * ledger not answering). `mode` is the meter's word for a budget-mode reason,
+ * window and no paid sale on the books), "history-unread" (the same, the
+ * ledger not answering), and "unsettled-runs" already at one such run for a
+ * wallet with settled history. `mode` is the meter's word for a budget-mode reason,
  * null for a per-wallet one. Only a key that names a wallet is ever due.
  * Refuses nothing and counts nothing: the caller decides whether the route
  * and the payment can settle first.
@@ -1061,9 +1082,9 @@ function settleFirstPlanOf(req, now, lane) {
       const r = await shared.windowReadMany([
         { name: "gwb-uns", key: sharedKey(key), windowMs: WINDOW_MS },
         { name: "gwb-ok", key: sharedKey(key), windowMs: WINDOW_MS },
-        ...(authKey ? [{ name: "gwb-uns-auth", key: sharedKey(authKey), windowMs: WINDOW_MS }] : []),
+        ...(authKey ? [{ name: "gwb-uns-auth", key: sharedKey(authKey), windowMs: WINDOW_MS }, { name: "gwb-ours-auth", key: sharedKey(authKey), windowMs: WINDOW_MS }] : []),
       ], { now });
-      if (r.ok) view = { unsettled: r.results[0].count, oks: r.results[1].count, auth: r.results[2]?.count || 0 };
+      if (r.ok) view = { unsettled: r.results[0].count, oks: r.results[1].count, auth: r.results[2]?.count || 0, reused: r.results[3]?.count || 0 };
       else noteSharedLimitsDegraded(CONTROL, r);
     } catch { view = null; }
     return withBudgetMode(settleFirstVerdict(key, authKey, now, view), now, lane);
@@ -1076,21 +1097,31 @@ function withBudgetMode(v, now, lane) {
   if (!v.budget) return { due: { reason: v.reason, mode: null }, neverSettled: false };
   let m;
   try { m = settleFirstBudgetMode({ now, lane }); } catch { m = { on: true, why: "meter-unread" }; }
-  const apply = (mm) => ({ due: mm?.on ? { reason: v.reason, mode: mm.why } : null, neverSettled: true });
+  const apply = (mm) => ({ due: mm?.on ? { reason: v.reason, mode: mm.why } : null, neverSettled: !v.paid });
   return m && typeof m.then === "function" ? m.then(apply, () => apply({ on: true, why: "meter-unread" })) : apply(m);
 }
 /** The verdict from this process's counts with the shared ones folded in
  *  (each the larger of the two; a store that does not answer leaves this
- *  process's own). A never-settled verdict carries `budget: true`: it
- *  applies only while the budget mode is on. */
+ *  process's own). A verdict that carries `budget: true` applies only while
+ *  the budget mode is on: a never-settled wallet's (its run served first is
+ *  at risk in flight), and a paid wallet's holding one unsettled run
+ *  (`paid: true`, nothing reserved for it). */
 function settleFirstVerdict(key, authKey, now, view) {
-  if (Math.max(unsettledCount(unsettledRuns, key, now), view?.unsettled || 0) >= SETTLE_FIRST_UNSETTLED_MAX) return { reason: "unsettled-runs" };
+  const unsettled = Math.max(unsettledCount(unsettledRuns, key, now), view?.unsettled || 0);
+  if (unsettled >= SETTLE_FIRST_UNSETTLED_MAX) return { reason: "unsettled-runs" };
   if (authKey && Math.max(unsettledCount(unsettledAuthRuns, authKey, now), view?.auth || 0) >= SETTLE_FIRST_UNSETTLED_MAX) return { reason: "authorization" };
+  // The same authorization, its runs unsettled for a cause that was not its buyer's.
+  if (authKey && Math.max(unsettledCount(reusedAuthRuns, authKey, now), view?.reused || 0) >= SETTLE_FIRST_UNSETTLED_MAX) return { reason: "authorization-reused" };
+  // A wallet with settled history holding one unsettled run of its own cause:
+  // while the budget mode is on its next payment settles first too, so no
+  // wallet takes a second unpaid run once the service-wide figure is over
+  // budget. Under the budget it is served after the handler as before.
+  const held = unsettled >= 1 ? { reason: "unsettled-runs", budget: true, paid: true } : null;
   // A settled call inside the window is settled history, before the sale
   // row lands on the books.
-  if (Math.max(inWindow(oks.get(key) || [], now).length, view?.oks || 0) > 0) return null;
+  if (Math.max(inWindow(oks.get(key) || [], now).length, view?.oks || 0) > 0) return held;
   const history = paidHistory(key);
-  if (history === "paid") return null;
+  if (history === "paid") return held;
   return { reason: history === "never" ? "never-settled" : "history-unread", budget: true };
 }
 
@@ -1448,9 +1479,9 @@ export async function gatewaySettleFailuresStatus({ full = false, now = Date.now
 export function _gatewaySettleBreakerReset() {
   const keys = new Set([...fails.keys(), ...oks.keys(), ...unknownFails.keys()]);
   const authKeys = [...authFails.keys()];
-  const unsettledKeys = [...unsettledRuns.keys()], unsettledAuthKeys = [...unsettledAuthRuns.keys()];
+  const unsettledKeys = [...unsettledRuns.keys()], unsettledAuthKeys = [...unsettledAuthRuns.keys()], reusedAuthKeys = [...reusedAuthRuns.keys()];
   authFails.clear();
-  unsettledRuns.clear(); unsettledAuthRuns.clear();
+  unsettledRuns.clear(); unsettledAuthRuns.clear(); reusedAuthRuns.clear();
   settleFirstCounts.armed = Object.create(null); settleFirstCounts.settled = 0; settleFirstCounts.refused = 0; settleFirstCounts.owed = 0; settleFirstCounts.notReached = 0; settleFirstCounts.exactRequired = 0; settleFirstCounts.resent = 0;
   fails.clear(); unknownFails.clear(); blocklistFails.clear(); unprovenFails.clear(); unprovenAlarmed.clear(); unprovenTrips = 0; oks.clear(); globalFailKeys = new Map(); globalAlarmUntil = 0; globalTrips = 0;
   wideFailKeys = new Map(); wideUntil = 0; wideTrips = 0;
@@ -1464,6 +1495,7 @@ export function _gatewaySettleBreakerReset() {
       ...authKeys.map((k) => shared.windowClear("gwb-auth", sharedKey(k))),
       ...unsettledKeys.map((k) => shared.windowClear("gwb-uns", sharedKey(k))),
       ...unsettledAuthKeys.map((k) => shared.windowClear("gwb-uns-auth", sharedKey(k))),
+      ...reusedAuthKeys.map((k) => shared.windowClear("gwb-ours-auth", sharedKey(k))),
       ...[...new Set([...keys].filter((k) => networkOf(k)).map((k) => sharedKey(buyerOf(k))))].map((payer) => shared.windowClear("gwb-nets", payer)),
       shared.flagSet("gwb-alarm", "all", 0), shared.windowClear("gwb-global", "all"),
       shared.flagSet("gwb-wide", "all", 0), shared.windowClear("gwb-wide-buyers", "all"),

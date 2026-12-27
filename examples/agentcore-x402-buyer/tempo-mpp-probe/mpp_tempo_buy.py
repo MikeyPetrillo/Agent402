@@ -5,7 +5,8 @@ A Strands agent + AgentCorePaymentsPlugin buys POST https://agent402.tools/api/h
 ($0.001, deterministic) over MPP tempo/charge. The paid answer is verifiable:
 sha256("hello world") = b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9
 
-Wallet must hold USDC.e (0x20C0...8b50) or PathUSD on Tempo mainnet.
+Wallet must hold a dollar token the 402's tempo challenges name on Tempo mainnet
+(USDC.e, 0x20C0...8b50, is listed first).
 Usage: python agent402_mpp_buy.py
 """
 

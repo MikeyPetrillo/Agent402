@@ -138,21 +138,24 @@ try {
     await ok(f.settleAfterAnswer.supported === true && refundTermsServed.rails.find((x) => x.id === id).chargedOnErrorAnswer === false, `${id}: the cell claims settle after a successful answer, and the refund terms say an error answer is not charged`);
     const w = await rig.wallet(wire);
     rig.fund(w, 10n ** 12n);
+    // A new Tempo wallet's first call is paid before the work (scripts/test-tempo-unpaid-runs.js): the cell is about one that has paid here.
+    if (wire === "tempo") await ok((await rig.pay(w, DUB)).status === 200, "tempo: a first paid call is served");
+    const o0 = { ...rig.outcomesOf(w) };
     rig.st.llmStatus = 500;
     const s0 = rig.st.settleAttempts;
     const bad = await rig.pay(w, DUB);
-    await ok(bad.status >= 400 && rig.outcomesOf(w).attempts === 0 && rig.outcomesOf(w).settled === 0, `${wire}: an answer that failed (${bad.status}) was not settled (attempts ${rig.outcomesOf(w).attempts}, global ${rig.st.settleAttempts - s0})`);
+    await ok(bad.status >= 400 && rig.outcomesOf(w).attempts === (o0.attempts || 0) && rig.outcomesOf(w).settled === (o0.settled || 0), `${wire}: an answer that failed (${bad.status}) was not settled (attempts ${rig.outcomesOf(w).attempts - (o0.attempts || 0)}, global ${rig.st.settleAttempts - s0})`);
     rig.st.llmStatus = 0;
     const headers = await rig.credentialFor(w, DUB);
     const good = await rig.send(DUB, headers);
-    await ok(good.status === 200 && rig.outcomesOf(w).settled === 1, `${wire}: a successful answer was settled once (${good.status}, ${JSON.stringify(rig.outcomesOf(w))})`);
+    await ok(good.status === 200 && rig.outcomesOf(w).settled === (o0.settled || 0) + 1, `${wire}: a successful answer was settled once (${good.status}, ${JSON.stringify(rig.outcomesOf(w))})`);
     const h = receiptHeaderOf(f.receipt.detail);
     await ok(f.receipt.supported === true && !!good.headers.get(h), `${wire}: the paid answer carries ${h}, the receipt the cell names`);
     await ok(f.signedReceipt.supported === false, `${id}: the cell does not claim a receipt signed by this server`);
     // The same credential again: the replay guard (and, on x402, the implicit
     // replay of the first answer) - never a second settlement.
     const again = await rig.send(DUB, headers);
-    await ok(rig.outcomesOf(w).settled === 1 && (again.status === 200 ? again.headers.get("x-replayed-answer") === "1" : again.status >= 400), `${wire}: the same credential again is not settled twice (${again.status}${again.headers.get("x-replayed-answer") ? ", replayed" : ""})`);
+    await ok(rig.outcomesOf(w).settled === (o0.settled || 0) + 1 && (again.status === 200 ? again.headers.get("x-replayed-answer") === "1" : again.status >= 400), `${wire}: the same credential again is not settled twice (${again.status}${again.headers.get("x-replayed-answer") ? ", replayed" : ""})`);
     await ok(f.replayGuard.supported === true, `${id}: the cell claims a replay guard`);
   }
   // Idempotency-Key: honored where the cell says so, and not where it says no

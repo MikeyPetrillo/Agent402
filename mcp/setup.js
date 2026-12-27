@@ -2,13 +2,23 @@
 // shown), stores it in the OS credential store (./key-store.js), and prints
 // the client config that needs no AGENT_KEY variable. The key is never
 // printed, logged or passed on a command line.
-import { readFileSync } from "node:fs";
 import { configDir } from "./config-dir.js";
+import { packageVersion } from "./settings.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
 import { evmKeyOrNull, EVM_KEY_FORM } from "./wallet-key.js";
 import { keyStoreKind, storeKey, removeKeyFile, runCommand } from "./key-store.js";
 
-const VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
+const VERSION = packageVersion();
+export const SETUP_USAGE = `Usage: npx -y agent402-mcp@${VERSION} setup
+
+Asks once for the private key of the wallet that holds your USDC (the input is
+hidden), stores it in this computer's credential store, and prints the client
+config, which then needs no AGENT_KEY. The key is never printed.
+
+No wallet yet? \`npx -y agent402-mcp@${VERSION} wallet new\` makes one here.
+
+Options:
+  --help, -h     print this and ask for nothing`;
 const MAX_TRIES = 3;
 const MAX_INPUT_CHARS = 512;
 

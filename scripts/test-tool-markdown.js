@@ -289,7 +289,7 @@ try {
   // pages, whose copy is the page's own <main> converted. A new docs page
   // without a copy fails here.
   {
-    const { CONVERTED_DOC_PAGES, htmlToMarkdown, pageMarkdownCopy } = await import("../src/page-markdown.js");
+    const { CONVERTED_DOC_PAGES, CONVERTED_SITE_PAGES, htmlToMarkdown, pageMarkdownCopy } = await import("../src/page-markdown.js");
     const sitemap = await (await get("/sitemap.xml")).text();
     const docPaths = [...new Set([...sitemap.matchAll(/<loc>https:\/\/agent402\.tools(\/docs(?:\/[^<]*)?)<\/loc>/g)].map((m) => m[1]))];
     ok(CONVERTED_DOC_PAGES.every((p) => docPaths.includes(p)), `the sitemap lists every converted docs page (${CONVERTED_DOC_PAGES.filter((p) => !docPaths.includes(p)).join(", ") || "all"})`);
@@ -300,7 +300,8 @@ try {
     }
     ok(missing.length === 0, `every docs page in the sitemap answers a markdown copy at its path plus .md (${missing.join(", ") || `all ${docPaths.length}`})`);
     const cbad = [];
-    for (const p of CONVERTED_DOC_PAGES) {
+    // The seller and payment pages (/sell, /how-to-pay) are held to the same checks.
+    for (const p of [...CONVERTED_DOC_PAGES, ...CONVERTED_SITE_PAGES]) {
       const f = await get(`${p}.md`);
       const ft = await f.text();
       const h = await get(p, BROWSER);

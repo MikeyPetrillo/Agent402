@@ -161,7 +161,8 @@ export function rankedBoardKeysOn(env = process.env) {
 /**
  * What /api/leaderboard's ?chain= value names: a ranked chain's key when its
  * board is on, false when it names a ranked chain switched off (a 404), null
- * for anything else (Base is served, as before).
+ * for anything else (the route serves Base for no value or `base`, and
+ * answers 400 for any other).
  */
 export function rankedBoardForQuery(value, env = process.env) {
   const k = String(value || "").toLowerCase();

@@ -172,9 +172,9 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   ok((await fetch(base + "/logo/v2/x402%3A" + "0".repeat(40))).status === 404 && (await fetch(base + "/logo/https%3A%2F%2Fevil.example")).status === 404, "logo: only a directory key is served, never an arbitrary URL");
   ok((await fetch(base + "/", { method: "POST" })).status === 405, "read-only: POST is refused");
   {
-    // The apex's own HSTS value, read from its module, on every answer here.
+    // The value the hosted apex sends, read from its module, on every answer here.
     const { readFileSync } = await import("node:fs");
-    const apex = /\["Strict-Transport-Security", "([^"]+)"\]/.exec(readFileSync(new URL("../../src/security-headers.js", import.meta.url), "utf8"))?.[1];
+    const apex = /const HSTS = isHostedService\(\) \? "([^"]+)"/.exec(readFileSync(new URL("../../src/security-headers.js", import.meta.url), "utf8"))?.[1];
     const answers = await Promise.all(["/", "/embed", "/app.js", "/health", "/api/stats", "/api/poll", "/nope"].map((p) => fetch(base + p)));
     answers.push(await fetch(base + "/", { method: "POST" }));
     const vals = answers.map((r) => r.headers.get("strict-transport-security"));

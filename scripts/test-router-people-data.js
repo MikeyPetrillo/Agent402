@@ -212,8 +212,8 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
 // ------------------------------------------------------------- (b) dispatchEligibility
 const ORIGIN = "https://records-and-companies.example";
 const PAYTO = "0x3D7718d5D868AF1Daae41D757244DE73DF72FB53";
-const PEOPLE_TOOL = { seller: ORIGIN, method: "POST", route: "/v1/people/search", slug: "people-search", name: "People search", description: "Find people by name, phone number or street address.", category: "data", tags: [], price: "$0.01", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": PAYTO } };
-const COMPANY_TOOL = { seller: ORIGIN, method: "POST", route: "/v1/company/enrich", slug: "company-enrich", name: "Company enrich", description: "Company enrichment by domain: firmographics, employees, industry and website.", category: "data", tags: [], price: "$0.01", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": PAYTO } };
+const PEOPLE_TOOL = { seller: ORIGIN, method: "POST", route: "/v1/people/search", slug: "people-search", name: "People search", description: "Find people by name, phone number or street address.", category: "data", tags: [], price: "$0.01", networks: ["eip155:8453"], networksVerifiedAt: Date.now(), payToByNetwork: { "eip155:8453": PAYTO } };
+const COMPANY_TOOL = { seller: ORIGIN, method: "POST", route: "/v1/company/enrich", slug: "company-enrich", name: "Company enrich", description: "Company enrichment by domain: firmographics, employees, industry and website.", category: "data", tags: [], price: "$0.01", networks: ["eip155:8453"], networksVerifiedAt: Date.now(), payToByNetwork: { "eip155:8453": PAYTO } };
 {
   const proven = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"], settled: 500, payers: 40, priceUsd: 0.01, spendChains: ["base", "solana"], minSettled: 50, minPayers: 3 };
   const p = dispatchEligibility({ ...proven, routeText: PEOPLE_TOOL });
@@ -311,7 +311,7 @@ const pool = await import("../src/router-pool.js");
     tools: [PEOPLE_TOOL, COMPANY_TOOL],
   }];
   const UNPROVEN = "https://unproven-seller.example";
-  const UNPROVEN_TOOL = { seller: UNPROVEN, method: "POST", route: "/v1/forecast", slug: "forecast-pro", name: "Forecast pro", description: "A seven-day weather forecast for a city.", category: "data", tags: [], price: "$0.30", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": "0x5D7718d5D868AF1Daae41D757244DE73DF72FB55" } };
+  const UNPROVEN_TOOL = { seller: UNPROVEN, method: "POST", route: "/v1/forecast", slug: "forecast-pro", name: "Forecast pro", description: "A seven-day weather forecast for a city.", category: "data", tags: [], price: "$0.30", networks: ["eip155:8453"], networksVerifiedAt: Date.now(), payToByNetwork: { "eip155:8453": "0x5D7718d5D868AF1Daae41D757244DE73DF72FB55" } };
   const unprovenEntry = [UNPROVEN, {
     manifest: { name: "Unproven forecasts", homepage: UNPROVEN }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
     payToByNetwork: { "eip155:8453": UNPROVEN_TOOL.payToByNetwork["eip155:8453"] },

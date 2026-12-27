@@ -155,6 +155,14 @@ const mkRes = () => { const h = {}; return { headersSent: false, setHeader: (k, 
   ok(out.headers?.["X-AI-Generated"] === "true" && Number.isFinite(amount) && amount < 0.05 && override !== null, `speech through markAiVoice and markAiGenerated settles the metered amount ($${amount})`);
 }
 
+{
+  const { noteAmbiguousDates } = await import("../src/tools/ambiguous-date.js");
+  const t = { slug: "date-probe", discovery: { output: {} }, handler: Object.assign(() => Object.defineProperty({ a: 1 }, "__actualChargeUsd", { value: 0.002, enumerable: false }), { mark: 7 }) };
+  noteAmbiguousDates([t], { "date-probe": ["date"] });
+  const out = t.handler({ date: "03/04/2026" });
+  ok(out.ambiguousDates.length === 1 && out.__actualChargeUsd === 0.002 && !Object.keys(out).includes("__actualChargeUsd") && t.handler.mark === 7, "the ambiguous-date note keeps the charge figure and the handler's own marks");
+}
+
 // ---- the class: every handler wrapper in src/ is named here ----
 // A wrapper that returns a copy of the answer must route it through
 // keepAnswerCharges; one that returns the inner answer unchanged needs
@@ -166,6 +174,7 @@ const WRAPPERS = {
   "src/data-attribution.js": 3,      // credit, terms, licence, keep (above)
   "src/tools/gov-kit.js": 1,         // geo-lookup's census credit: withCredit, keeps
   "src/tools/provenance.js": 1, "src/tools/solana-intel-kit.js": 1, "src/tools/x-data-kit.js": 1, "src/tools/crawl-kit.js": 1, // markUntrusted, keeps
+  "src/tools/ambiguous-date.js": 1,  // noteAmbiguousDates, keeps (above)
   "src/tools/coingecko-rate.js": 1,  // cgScoped: returns the inner answer
   "src/next-call.js": 1,             // namesNextCall: answers through withNextCall, keeps (above)
   "src/upstream-deadline.js": 1,     // underBudget: returns the inner answer
@@ -215,6 +224,7 @@ const SETS_FIGURE = /\bsetMeterSentinel\b|\bsetActualCharge\b|__meterUpstreamUsd
 const COMPOSERS = {
   "src/tools/llm-gemini-kit.js": { n: 1, keeps: true },               // the Gemini wire over the chat tiers
   "src/tools/hyperliquid-shared.js": { n: 1, keeps: true },           // staleness label (also a wrapper)
+  "src/tools/ambiguous-date.js": { n: 1, wrapper: true },             // noteAmbiguousDates
   "src/tools/coingecko-rate.js": { n: 1, wrapper: true },             // cgScoped
   "src/tools/gov-kit.js": { n: 2, wrapper: true },                    // geo-lookup's census credit (the inner handler, its toString)
   "src/tools/provenance.js": { n: 1, wrapper: true }, "src/tools/solana-intel-kit.js": { n: 1, wrapper: true }, "src/tools/x-data-kit.js": { n: 1, wrapper: true }, "src/tools/crawl-kit.js": { n: 1, wrapper: true }, // markUntrusted

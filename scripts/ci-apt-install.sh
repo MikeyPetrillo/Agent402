@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Bounded apt install for CI runners: ci-apt-install.sh <package>...
 # or ci-apt-install.sh --playwright-chromium (Playwright's Chromium with its
-# system deps, whose `--with-deps` runs apt-get against the same mirrors).
+# system deps, whose `--with-deps` runs apt-get against the same mirrors),
+# or ci-apt-install.sh --playwright-webkit-firefox (the two other engines the
+# cross-browser journeys drive, scripts/test-cross-browser.js; WebKit's system
+# libraries are not on the runner image, so this runs on a cache hit too: the
+# browsers already present are not downloaded again, the libraries are installed).
 # The runner's first mirror (azure.archive.ubuntu.com) can stall with no
 # output until the job's own timeout. Each attempt is bounded, apt fails over
 # on an idle transfer, a lost attempt drops that mirror, and a mirror set that
@@ -10,15 +14,21 @@ set -u
 # CI_APT_ETC moves the apt configuration root (scripts/test-ci-apt-sources.js
 # runs the helper against a temp tree with stub commands); CI leaves it unset.
 ETC=${CI_APT_ETC:-/etc/apt}
-[ "$#" -gt 0 ] || { echo "usage: ci-apt-install.sh <package>... | --playwright-chromium"; exit 2; }
+[ "$#" -gt 0 ] || { echo "usage: ci-apt-install.sh <package>... | --playwright-chromium | --playwright-webkit-firefox"; exit 2; }
 PLAYWRIGHT=0
 if [ "$1" = "--playwright-chromium" ]; then
   [ "$#" -eq 1 ] || { echo "--playwright-chromium takes no packages"; exit 2; }
   PLAYWRIGHT=1
+elif [ "$1" = "--playwright-webkit-firefox" ]; then
+  [ "$#" -eq 1 ] || { echo "--playwright-webkit-firefox takes no packages"; exit 2; }
+  PLAYWRIGHT=2
 fi
 attempt() {
   if [ "$PLAYWRIGHT" = 1 ]; then
     timeout 170 npx playwright install --with-deps chromium
+  elif [ "$PLAYWRIGHT" = 2 ]; then
+    # Two browsers and WebKit's libraries (a longer apt list than Chromium's fonts): a longer bound.
+    timeout 240 npx playwright install --with-deps webkit firefox
   else
     sudo timeout 170 apt-get update -q >"$LOG" 2>&1 || return 1
     if ! have_candidates "$@"; then

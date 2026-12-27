@@ -549,7 +549,7 @@ function memoryRedis() {
   ok(grantedUnsettled(settled) === false && grantedUnsettled(residual) === false && grantedUnsettled(unforgiven) === false, "a settled grant, a residual-window hang-up (charge sent) and an unforgiven hang-up keep the default hold");
   ok(grantedUnsettled(forgiven) === true && grantedUnsettled(allowance) === true, "a forgiven hang-up and a served first-call allowance are held to validBefore");
   ok(grantedUnsettled(inherited) === false && grantedUnsettled(null) === false, "own properties only: an inherited flag never makes a grant read as unsettled");
-  ok(/requireShared: sharedClaimRequired\(\{ longRunning: !!replayDef && isLongRunningSlug\(replayDef\.slug\), draining: drainSignal\(\)\.aborted \}\)/.test(server), "server.js requires the shared claim on a long-running route and whenever another container may serve (src/replay-topology.js)");
+  ok(/requireShared: sharedClaimRequired\(\{ longRunning: !!replayDef && isLongRunningSlug\(replayDef\.slug\), costly: costsPerCall\(replayDef\), draining: drainSignal\(\)\.aborted \}\)/.test(server), "server.js requires the shared claim on a long-running route, on a route with a real upstream cost per call, and whenever another container may serve (src/replay-topology.js)");
 }
 
 // ---- A4b. A SETTLED payment's consumed mark lasts while its authorization
@@ -1200,7 +1200,11 @@ function switchableRedis() {
   const c = { kv: m.kv, setDown: (v) => { down = v; }, lapse: (k) => m.kv.delete(k), get: wrap(m.get), set: wrap(m.set), del: wrap(m.del), expire: wrap(m.expire) };
   return c;
 }
-const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
+const { replayGuardStoreStatus, _resetClaimHealth } = await import("../src/replay-guard.js");
+// The word also reads "local" for a minute after a claim that fell back to
+// this process's own claim (covered in scripts/test-status-word-pagers.js).
+// The checks below read its consumed-mark half, so the fallbacks this file
+// made on purpose are forgotten before each reading of "ok".
 {
   // A consumed mark the store did not take: this process refuses the payment
   // at once, and the mark reaches the store on a later try, so another
@@ -1223,6 +1227,7 @@ const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
     await waitUntil(() => r.kv.has("replay:c:n:split"), { stepMs: 10 });
     ok(r.kv.has("replay:c:n:split"), "store split: the consumed mark is written in the background once the store answers, inside the 60 s deadline");
     ok(await b.begin("n:split") === "consumed", "store split: another replica then reads the payment consumed");
+    _resetClaimHealth();
     const after = replayGuardStoreStatus({ full: true });
     ok(after.status === "ok" && after.consumedWritesRecovered === before.consumedWritesRecovered + 1 && a._state().pendingConsumed === 0, `store split: the background write ends and the word returns to ok (${JSON.stringify(after)})`);
   } finally { __setTestClient(null); }
@@ -1328,6 +1333,7 @@ const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
     await waitUntil(() => g._state().pendingConsumed === 0, { stepMs: 10 });
     let written = 0;
     for (let i = 0; i < N; i++) if (r.kv.has(`replay:c:n:q${i}`)) written++;
+    _resetClaimHealth();
     const after = replayGuardStoreStatus({ full: true });
     ok(written === N && g._state().pendingConsumed === 0 && after.consumedWritesRecovered === before.consumedWritesRecovered + N, `pending queue: every queued mark is written once the store answers (${written}/${N})`);
     ok(after.status === "ok" && live === 0, `pending queue: the loop stops when the queue empties (live intervals ${live})`);

@@ -219,7 +219,7 @@ const isPriceCheck = (input) => new URL(typeof input === "string" ? input : inpu
     if (p === "/coins/bitcoin/market_chart/range") return J(200, { prices: [], market_caps: [], total_volumes: [] }); // a date with no market data
     if (p === "/coins/bitcoin/market_chart" || p === "/coins/bitcoin/ohlc") return J(200, p.endsWith("ohlc") ? [[1_700_000_000_000, 1, 1, 1, 1]] : { prices: [[1_700_000_000_000, 1]], market_caps: [], total_volumes: [] });
     if (p === "/coins/markets") return J(200, [{ id: "tether", symbol: "usdt", name: "Tether", current_price: 1 }]);
-    if (p === "/exchanges/gdax/tickers") return J(200, { name: "Coinbase Exchange", tickers: [] });
+    if (p === "/exchanges/gdax") return J(200, { name: "Coinbase Exchange", tickers: [] });
     if (/^\/onchain\/networks\/[a-z0-9]+\/pools$/.test(p)) return J(200, { data: [{ id: "x", attributes: { address: `0x${u.searchParams.get("page")}`, name: "A / B", volume_usd: { h24: "1" }, reserve_in_usd: "1", transactions: { h24: { buys: 1, sells: 1 } } }, relationships: { dex: { data: { id: "d" } } } }], included: [] });
     return J(404, { error: "coin not found" });
   };

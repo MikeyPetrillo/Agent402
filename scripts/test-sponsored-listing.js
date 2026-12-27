@@ -484,15 +484,17 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const creditsSrc = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
   const waivedAt = tempoSrc.search(/if \(!taken && \(req\.gatewayCacheHit === true \|\| chargeWaived\(req\)\)\) \{\s*restore\(\);\s*replay\(\);\s*releaseReplay\(\);\s*return;/);
   ok(waivedAt > 0 && tempoSrc.indexOf("const out = taken || await settlePull();") > waivedAt, "the Tempo gate asks the waiver before it broadcasts, and on a waiver releases the credential unused");
-  // A Tempo run can also be paid at its settle point, before the run: the one
-  // caller of that settlement plans none for a call that holds a grant, and the
+  // A Tempo run can also be paid at its settle point, before the run: each of
+  // the two planners of that settlement plans none for a call that holds a grant, and the
   // dispatcher claims the grant before it asks for the plan. So the gate's
   // `taken` is never set on a waived call. One other line asks only whether
   // there is such a settlement (the batch guard's note of the buyer).
   const serverSrc = serverSource();
-  const planFn = serverSrc.slice(serverSrc.indexOf("async function settleFirstPlanFor("), serverSrc.indexOf("async function settleFirstPlanFor(") + 2500);
-  const grantAt = planFn.indexOf('if (allowanceOf(req)?.state === "claimed" || allowanceServed(req)) return null;');
-  ok(grantAt > 0 && planFn.indexOf("req.mppTempoSettleFirst") > grantAt && (serverSrc.replace("Boolean(req.mppTempoSettleFirst)", "").match(/req\.mppTempoSettleFirst/g) || []).length === 1, "a call holding a sponsored grant is never planned to settle before its run");
+  const GRANT = 'if (allowanceOf(req)?.state === "claimed" || allowanceServed(req)) return null;';
+  const PLANNERS = ["async function settleFirstPlanFor(", "async function tempoSettleAtDispatch("];
+  const reads = (t) => t.replaceAll(/Boolean\(req\.mppTempoSettleFirst\)/g, "").match(/req\.mppTempoSettleFirst/g)?.length || 0;
+  const bodies = PLANNERS.map((f) => { const at = serverSrc.indexOf(f); return at < 0 ? "" : serverSrc.slice(at, serverSrc.indexOf("\n}\n", at)); });
+  ok(bodies.every((b) => b.indexOf(GRANT) > 0 && b.indexOf("req.mppTempoSettleFirst") > b.indexOf(GRANT) && reads(b) === 1) && reads(serverSrc) === PLANNERS.length, "a call holding a sponsored grant is never planned to settle before its run, by either planner");
   // The waiver is one plain alternative of the return (more may follow it,
   // each on its own line), never negated or and-ed away.
   ok(/function servedWithoutRun\(req, res\) \{[\s\S]{0,400}\|\| chargeWaived\(req\)\s*(?:;|\/\/|\|\|)/.test(creditsSrc), "the credits gate reads a waiver as a call that takes nothing (its hold released)");

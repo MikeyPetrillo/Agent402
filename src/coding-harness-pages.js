@@ -120,7 +120,7 @@ export function codingHarnessPage(baseUrl, slug) {
     <section id="start" class="hp-sec">
       <h2 class="hp-h2">Start the proxy</h2>
       ${para("Install it with its wallet packages in one folder and start it from there:")}
-      ${pre(`mkdir -p ~/agent402 && cd ~/agent402\nnpm i ${PROVIDER_PACKAGE} @x402/fetch @x402/evm viem\nnpx ${PROVIDER_PACKAGE} start`)}
+      ${pre(`mkdir -p ~/agent402 && cd ~/agent402\nnpm i ${PROVIDER_PACKAGE}\nnpx ${PROVIDER_PACKAGE} start`)}
       ${para(`On first run it generates a new spending key on this machine, stores it with file mode 0600 in your config directory (~/.config/agent402/wallet.key; AGENT402_HOME moves it) and prints the wallet's address. It never asks for an existing key. Send that address a small USDC balance on Base; every call is paid from it. The proxy listens on ${LOCAL} (loopback only) and refuses requests from a browser page, so only programs on this machine reach it. Requires Node.js 22 or later.`)}
     </section>
 

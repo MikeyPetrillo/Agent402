@@ -26,6 +26,7 @@ import { reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "
 import { reportStepMs } from "../report-deadline.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, sourceTitleText, sourceLink, withoutSourcesList, nameWithholder, SOURCE_TITLE_MAX, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE } from "../report-grounding.js";
+import { rewriteUnsupported } from "../report-rewrite.js";
 import { makeResearchHandler } from "./research-deep-kit.js";
 import { imageTierHandler } from "./llm-images-fast-kit.js";
 import { runImageOffThread } from "./image-pool.js";
@@ -190,17 +191,26 @@ ${quotedMaterial("RESEARCH REPORT", researchOf(withheld))}
 === SOURCES ===
 ${quotedMaterial("SOURCES", sourceBlockOf(withheld))}`;
     const prompt = promptOf(false);
+    const synthStarted = Date.now();
     const sd = await d.synthesize({ model: reportSynthModel(), messages: [{ role: "user", content: prompt }], max_tokens: t.synthMaxTokens, response_format: { type: "json_object" }, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user);
+    const synthTookMs = Date.now() - synthStarted;
     spent += costOf(sd);
-    const art = parseArticleJson(textOf(sd));
-    // Every model-written field links only to the research's sources and
-    // carries no image or HTML (src/report-grounding.js).
+    // One answer's article, cleaned and checked.
     const clean = (x) => sanitizeReportProse(x, sources);
-    Object.assign(art, { headlines: art.headlines.map(clean), subtitle: clean(art.subtitle), body: clean(stripLeadingTitle(art.body)), takeaways: art.takeaways.map(clean), post: clean(art.post) });
-    // Every number the model wrote (headlines, subtitle, article, takeaways,
-    // companion post), traced to the material it was given (src/report-grounding.js).
-    const wh = nameWithholder();
-    const grounding = checkReportGrounding([art.headlines.join("\n"), art.subtitle, art.body, art.takeaways.join("\n"), art.post].join("\n\n"), promptOf(wh), { withheldNames: wh.names });
+    const articleOf = (text) => {
+      const a = parseArticleJson(text);
+      // Every model-written field links only to the research's sources and
+      // carries no image or HTML (src/report-grounding.js).
+      Object.assign(a, { headlines: a.headlines.map(clean), subtitle: clean(a.subtitle), body: clean(stripLeadingTitle(a.body)), takeaways: a.takeaways.map(clean), post: clean(a.post) });
+      // Every number the model wrote (headlines, subtitle, article, takeaways,
+      // companion post), traced to the material it was given (src/report-grounding.js).
+      const prose = [a.headlines.join("\n"), a.subtitle, a.body, a.takeaways.join("\n"), a.post].join("\n\n");
+      const wh = nameWithholder();
+      return { art: a, prose, grounding: checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names }) };
+    };
+    const firstArticle = articleOf(textOf(sd));
+    let art = firstArticle.art;
+    let grounding = firstArticle.grounding;
 
     // 3) IMAGES: one generation per brief, then every LinkedIn size for the slot.
     const wanted = art.briefs.filter((b) => (b.slot === "cover" ? p.cover : p.inlineN > 0)).slice(0, t.maxImages);
@@ -228,6 +238,20 @@ ${quotedMaterial("SOURCES", sourceBlockOf(withheld))}`;
     const imageErrors = outcomes.filter((o) => o.error).map((o) => o.error);
     // A cover was asked for and every image failed: the buyer is not charged.
     if (p.cover && !images.some((i) => i.slot === "cover")) throw bad(`Image generation failed (${imageErrors.map((x) => x.error).join("; ") || "no image"}).${notChargedHere()} Please retry.`, 502);
+
+    // Figures the check could not find get one rewrite (src/report-rewrite.js),
+    // made here, after the images, so the tier's ceiling is read against
+    // everything the run has spent. The rewrite replaces the written fields
+    // only; the image briefs and the images stay the first draft's.
+    const checked = await rewriteUnsupported({
+      first: firstArticle, draftText: textOf(sd), sd, tookMs: synthTookMs, prompt,
+      spentUsd: spent, capUsd: t.maxUpstreamUsd, maxTokens: t.synthMaxTokens, timeoutMs: SYNTH_TIMEOUT_MS, slug: tierSlug,
+      call: (messages, max_tokens) => d.synthesize({ model: reportSynthModel(), messages, max_tokens, response_format: { type: "json_object" }, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user),
+      finish: (text) => articleOf(text),
+    });
+    spent += checked.spentUsd;
+    if (checked.kept) art = { ...checked.art, briefs: art.briefs };
+    grounding = checked.grounding;
 
     // 4) ASSEMBLE the deliverable.
     const wordCount = art.body.split(/\s+/).filter(Boolean).length;

@@ -26,6 +26,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// The record describes the hosted connector, so it is read with the hosted
+// service's own text whatever the caller's environment (CI sets this too).
+process.env.TEST_RENDER_AS_HOSTED = "1";
+
 export const PUBLISHER_META = "io.modelcontextprotocol.registry/publisher-provided";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const SERVER_JSON = join(ROOT, "mcp", "server.json");

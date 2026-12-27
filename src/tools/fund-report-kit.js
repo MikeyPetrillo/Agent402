@@ -13,8 +13,9 @@
 // WALLET_ONLY, not cached. Pure SEC data for the core (no extra upstream wallet);
 // gated on OPENROUTER_API_KEY for the synthesis (503 without it).
 import { stepProgress } from "../job-progress.js";
-import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
+import { completeSynthesis, reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, flatName, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { checkedReportProse } from "../report-rewrite.js";
 import { canonicalUrl, capPerDomain, domainCapFor } from "../research-retrieval.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
@@ -226,14 +227,20 @@ Write a thorough, well-structured report of up to ${t.words} words with these se
     const synthPrompt = promptOf(flatName);
 
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort, tookMs } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
-    const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
-    if (!prose) throw bad(`Fund report synthesis produced nothing.${notChargedHere()}`, 502);
-    // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const wh = nameWithholder();
-    const grounding = checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names });
+    // Every number the model wrote, traced to the material it was given
+    // (src/report-grounding.js); figures the check cannot find get one
+    // rewrite inside the tier's ceilings (src/report-rewrite.js).
+    const checked = await checkedReportProse({
+      sd, cutShort, tookMs, prompt: synthPrompt, spentUsd: spent, capUsd: t.maxUpstreamUsd, maxTokens: t.synthMaxTokens, timeoutMs: SYNTH_TIMEOUT_MS, slug: tierSlug,
+      call: (messages, max_tokens) => reportChat({ model: reportSynthModel(), messages, max_tokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user),
+      finish: (text) => { const prose = sanitizeReportProse(text, numbered); const wh = nameWithholder(); return { prose, grounding: checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names }) }; },
+      empty: () => bad(`Fund report synthesis produced nothing.${notChargedHere()}`, 502),
+    });
+    spent += checked.spentUsd;
+    const { prose, grounding } = checked;
 
     const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const report = sourceList ? `${prose}\n\n## Sources\n${sourceList}` : prose;

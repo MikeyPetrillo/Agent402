@@ -114,9 +114,10 @@ try {
   }
   // The listing text is not per caller.
   const tts = quoted.find((e) => e.slug === "tts");
-  const big = await ask(tts, { text: "word ".repeat(600) });
+  // Inside the route's text cap: a longer text is refused 400 before any quote (the pre-payment input check).
+  const big = await ask(tts, { text: "word".repeat(475) });
   const small = await ask(tts, { text: "hi" });
-  ok(big.micro > small.micro && big.json.payment.quote.characters > 2000 && small.json.payment.quote.characters === 2 && big.pr.resource.description === small.pr.resource.description, "a larger request quotes more and says so, while the listing description is the same for both");
+  ok(big.micro > small.micro && big.json.payment.quote.characters === 1900 && small.json.payment.quote.characters === 2 && big.pr.resource.description === small.pr.resource.description, "a larger request quotes more and says so, while the listing description is the same for both");
   // A flat tool keeps its example whatever the caller sent.
   const flat = pricing.endpoints.find((e) => !e.quoted && e.method === "POST" && e.slug === "summarize") || pricing.endpoints.find((e) => !e.quoted && e.method === "POST" && !e.path.startsWith("/v1"));
   const fr = await ask(flat, { text: TEXT });

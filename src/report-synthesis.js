@@ -89,8 +89,10 @@ export const SHORTENED_NOTE = "_This report was shortened to fit its length budg
 
 /**
  * run(note) performs the synthesis call with `note` appended to the prompt.
- * Returns { sd, calls, cutShort }: `calls` carries every response (for cost),
- * `cutShort` is true when the final answer still stopped for length.
+ * Returns { sd, calls, cutShort, tookMs }: `calls` carries every response (for
+ * cost), `cutShort` is true when the final answer still stopped for length,
+ * `tookMs` is how long the first call took (the rewrite of unsupported
+ * figures, src/report-rewrite.js, runs only when the run has that long left).
  * Inside a report run (src/report-deadline.js) the re-run is made only when
  * the time left can hold another call as long as the first one took (and at
  * least a useful step): otherwise the first answer is trimmed to its last
@@ -100,12 +102,12 @@ export const SHORTENED_NOTE = "_This report was shortened to fit its length budg
 export async function completeSynthesis(run, words, { now = Date.now } = {}) {
   const t0 = now();
   const first = await run("");
-  if (!stoppedForLength(first)) return { sd: first, calls: [first], cutShort: false };
   const took = Math.max(0, now() - t0);
-  if (reportTimeLeftMs() < Math.max(took, minStepFor(took))) return { sd: first, calls: [first], cutShort: true, rerunSkipped: true };
+  if (!stoppedForLength(first)) return { sd: first, calls: [first], cutShort: false, tookMs: took };
+  if (reportTimeLeftMs() < Math.max(took, minStepFor(took))) return { sd: first, calls: [first], cutShort: true, rerunSkipped: true, tookMs: took };
   const again = await run(lengthRetryNote(words));
   const sd = textOf(again) ? again : first;
-  return { sd, calls: [first, again], cutShort: stoppedForLength(sd) };
+  return { sd, calls: [first, again], cutShort: stoppedForLength(sd), tookMs: took };
 }
 
 /** Model prose with a leading level-one title removed. A kit that builds its

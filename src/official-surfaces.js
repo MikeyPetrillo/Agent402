@@ -22,7 +22,7 @@ export const OFFICIAL_CONNECTOR = `${OFFICIAL_SITE}/mcp`;
 /** Where the list is shown to a person, and where it is served as data. */
 export const OFFICIAL_PAGE_PATH = "/company#official";
 export const OFFICIAL_DATA_PATH = "/.well-known/x402";
-export const OFFICIAL_SENTENCE = `These are the official Agent402.tools packages and endpoints, published by ${OFFICIAL_PUBLISHER}.`;
+export const OFFICIAL_SENTENCE = `These are the official Agent402.Tools packages and endpoints, published by ${OFFICIAL_PUBLISHER}.`;
 
 const REGISTRIES = {
   npm: { label: "npm", url: (name) => `https://www.npmjs.com/package/${name}` },

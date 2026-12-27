@@ -36,6 +36,17 @@ for (const c of Object.values(chains.EVM_BUYER_CHAINS)) {
 ok(chains.EVM_BUYER_CHAINS.robinhood.domain.name === "Global Dollar" && chains.EVM_BUYER_CHAINS.robinhood.domain.version === "1", "robinhood: USDG signs under Global Dollar v1");
 ok(chains.EVM_BUYER_CHAINS.polygon.domain.name === "USD Coin" && chains.EVM_BUYER_CHAINS.celo.domain.name === "USDC" && chains.EVM_BUYER_CHAINS.arc.domain.name === "USDC", "the USDC rows carry the separator-verified domain names");
 ok(JSON.stringify(chains.enabledEvmBuyerChains({})) === '["base"]', "SOR_EVM_CHAINS unset: Base only");
+// Monad: a row of the table, off until the operator lists it.
+{
+  const m = chains.EVM_BUYER_CHAINS.monad;
+  const { domainTruthFor } = await import("../src/evm-usdc-domain.js");
+  ok(m?.caip2 === "eip155:143" && m.symbol === "USDC" && m.decimals === 6 && m.domain.name === "USDC" && m.domain.version === "2" && domainTruthFor("eip155:143", m.asset)?.name === "USDC", `monad: USDC at eip155:143 signs under the separator-verified domain (${JSON.stringify(m?.domain)})`);
+  ok(chains.EVM_BUYER_CHAIN_BY_NETWORK["eip155:143"] === "monad" && chains.isEvmBuyerChain("monad"), "monad: known by name and by CAIP-2 id");
+  ok(!chains.evmBuyerChainEnabled("monad", {}) && !chains.evmBuyerChainEnabled("monad", { SOR_EVM_CHAINS: "arc,polygon,arbitrum,robinhood,celo" }), "monad: off with SOR_EVM_CHAINS unset, and off while the list names every other chain");
+  ok(chains.evmBuyerChainEnabled("monad", { SOR_EVM_CHAINS: "monad" }) && chains.evmBuyerChainEnabled("monad", { SOR_EVM_CHAINS: "celo, eip155:143" }), "monad: on by name or by CAIP-2 id");
+  ok(chains.evmBuyerRpc("monad", { EVM_RPC_143: "https://rpc.example/monad" }) === "https://rpc.example/monad" && /^https:\/\//.test(chains.evmBuyerRpc("monad", {}) || "") && /^https:\/\//.test(chains.evmBuyerRpc("monad", { ALCHEMY_API_KEY: "k".repeat(32) }) || ""), "monad: the chain-truth read has an RPC (EVM_RPC_143, else the keyed lane, else the permitted backup)");
+  ok(chains.evmAcceptDomainCheck({ extra: { name: "USDC", version: "2" } }, "monad").ok && chains.evmAcceptDomainCheck({ extra: { name: "USD Coin", version: "2" } }, "monad").field === "name" && chains.evmAcceptDomainCheck({ extra: {} }, "monad").ok === false, "monad: an accept under another domain name, or none, is refused");
+}
 ok(JSON.stringify(chains.enabledEvmBuyerChains({ SOR_EVM_CHAINS: "polygon, eip155:42220,bogus,base" })) === '["base","polygon","celo"]', "names and CAIP-2 ids both read; an unknown entry is ignored");
 {
   const { evmRpcUrlFor } = await import("../src/evm-authorization-state.js");
@@ -89,6 +100,29 @@ reset();
   ok(off.e?.statusCode === 409 && /not enabled/.test(off.e.message) && signs === 0 && bareRequests === 0 && paidRequests === 0, `polygon not in SOR_EVM_CHAINS: payX402 refuses 409 before any request (${off.e?.statusCode} ${off.e?.message})`);
 }
 process.env.SOR_EVM_CHAINS = "polygon,celo,arbitrum,arc,robinhood";
+
+// --- Monad: refused while every other chain is listed, bought once it is -------
+reset();
+{
+  const off = await buy("monad", [acceptOn("monad")]);
+  ok(off.e?.statusCode === 409 && /not enabled/.test(off.e.message) && signs === 0 && bareRequests === 0 && paidRequests === 0, `monad not in SOR_EVM_CHAINS: payX402 refuses 409 before any request (${off.e?.statusCode} ${off.e?.message})`);
+  process.env.SOR_EVM_CHAINS = "polygon,celo,arbitrum,arc,robinhood,monad";
+  reset();
+  const m = await buy("monad", [acceptOn("monad", { amount: "2500" })]);
+  const auth = lastPayload?.payload?.authorization;
+  ok(!m.e && m.r?.result?.answer === 42 && signs === 1 && paidRequests === 1 && auth?.value === "2500" && m.r?.quote?.network === "eip155:143", `monad listed: signed once for the quote and settled (${m.e ? m.e.message : `${auth?.value} on ${m.r?.quote?.network}`})`);
+  const domain = { name: "USDC", version: "2", chainId: 143, verifyingContract: chains.EVM_BUYER_CHAINS.monad.asset };
+  const types = { TransferWithAuthorization: [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] };
+  const signed = auth && await verifyTypedData({ address: auth.from, domain, types, primaryType: "TransferWithAuthorization", message: { from: auth.from, to: auth.to, value: BigInt(auth.value), validAfter: BigInt(auth.validAfter), validBefore: BigInt(auth.validBefore), nonce: auth.nonce }, signature: lastPayload.payload.signature }).catch(() => false);
+  ok(signed === true, "monad: the authorization verifies under the token's own domain on chain id 143");
+  reset();
+  const wrong = await buy("monad", [acceptOn("monad", { extra: { name: "USD Coin", version: "2" } })]);
+  ok(!!wrong.e && signs === 0 && paidRequests === 0, `monad: an accept under another token's domain name is never signed (${wrong.e?.message})`);
+  reset();
+  const other = await buy("monad", [acceptOn("monad", { asset: "0x" + "12".repeat(20) })]);
+  ok(!!other.e && signs === 0 && paidRequests === 0, `monad: an accept naming another asset is never signed (${other.e?.message})`);
+  process.env.SOR_EVM_CHAINS = "polygon,celo,arbitrum,arc,robinhood";
+}
 
 // --- a Polygon seller is bought; the signed amount is the quote ---------------
 reset();

@@ -15,10 +15,11 @@
 // that never arrives is booked as owed. Lightning (src/lightning-pay-copy.js)
 // gets its own section while any of its wires is switched on: it is paid
 // before the run, and a failed run is owed and claimed back in sats.
+import { markdownAlternate } from "./markdown-negotiation.js";
 import { FAILED_CALL_SENTENCE, SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { siteOrgLd } from "./site-org.js";
-import { GUIDE_SITE, GUIDE_SITE_NAME, guideLink } from "./ask402-links.js";
+import { GUIDE_SITE, GUIDE_SITE_NAME, guideLink, guideText } from "./ask402-links.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { RAILS, railKey, x402EvmOnly, liveRails } from "./rails.js";
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
@@ -29,7 +30,8 @@ import { STRIPE_MIN_USD } from "./mpp-stripe.js";
 import { creditsSalesEnabled, creditsKeyQualifier, CREDITS_INACTIVE_SENTENCE } from "./credits-sales.js";
 import { creditsPurchaseAgentSentence } from "./credits-purchase-copy.js";
 import { powCostPhrase, POW_DIFFICULTY, isComputePayable } from "./pow.js";
-import { LIMITS_LABEL as POW_LIMITS_LABEL } from "./rate-limit.js";
+import { FREE_TIER_LIMITS_WORDS } from "./rate-limit.js";
+import { trialSentence, creditsNoSdkSentence, CREDITS_BUYER_SENTENCE } from "./no-wallet-paths.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
@@ -50,6 +52,7 @@ const priceUsd = (p) => Number(String(p ?? "").replace(/[^0-9.]/g, ""));
 
 const TOC = [
   ["#rule", "One rule on every rail"],
+  ["#credits", "By card: prepaid credits"],
   ["#x402", "x402: a stablecoin from a wallet"],
   ["#mpp", "MPP: Tempo, EVM and card"],
   ["#lightning", "Lightning: bitcoin, paid first"],
@@ -149,7 +152,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   const aws = awsPresence();
   // The first-call and returning-wallet lines, each only while its switch is on.
   const walletPrices = [firstCallLine(catalog), returningWalletLine()].filter(Boolean);
-  const tocHtml = TOC.filter(([href]) => (href !== "#lightning" || ln) && (href !== "#aws" || aws) && (href !== "#wallet-prices" || walletPrices.length)).map(([href, label]) =>
+  const tocHtml = TOC.filter(([href]) => (href !== "#credits" || creditsOn) && (href !== "#lightning" || ln) && (href !== "#aws" || aws) && (href !== "#wallet-prices" || walletPrices.length)).map(([href, label]) =>
     `<a href="${href}" style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
@@ -201,6 +204,28 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   // the page template, so the template's own sentences read as they did.
   const purchaseSentence = creditsPurchaseAgentSentence(baseUrl);
   const creditsPurchaseLine = purchaseSentence && `\n  ${p(esc(purchaseSentence))}`;
+  // The key as the way to pay with nothing to sign, and who buys it
+  // (src/no-wallet-paths.js): built here too, and only while credits are on sale.
+  const creditsNoSdkLine = (creditsOn && `\n  ${p(`${esc(creditsNoSdkSentence())} ${esc(CREDITS_BUYER_SENTENCE)}`)}`) || "";
+
+  // A function, so its section number is taken where it renders: first of the
+  // ways to pay while credits are on sale (the card route leads), after the
+  // wallet rails otherwise.
+  const creditsSection = () => section("credits", `
+  ${eyebrow(`${num()} / PREPAID CREDITS`)}
+  ${h2(creditsOn ? "By card: prepaid credits, a key instead of a wallet." : "Prepaid credits: a key instead of a wallet.")}
+  ${creditsLede}${creditsPurchaseLine}${creditsNoSdkLine}
+  ${h3("How a key pays")}
+  ${pre("one header on any paid tool", `curl -X POST ${baseUrl}/api/extract \\
+  -H "Authorization: Bearer a402_YOUR_KEY" \\
+  -H 'Content-Type: application/json' \\
+  -d '{"url":"https://example.com/article"}'
+# 200 with the answer, and X-Credits-Balance: <what is left>
+
+curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
+  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on ${SUCCESS_ANSWER}; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
+  ${p(`Credits are refused on the identity-bound routes (memory, usage, attest, feedback), where the signed payer address is the identity; those take a wallet. The buyer SDK sends the key for you: pass it as ${code("creditsKey")} to ${code("new Agent402()")} and every paid call carries the header.`)}
+`);
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
@@ -210,8 +235,8 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
       <div>
         <h1 class="ml-h1-display">How to pay for <span style="color:var(--accent);">one call</span></h1>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 naming the price and every way to pay it.</strong></p>
-<p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);">Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with ${creditsOn ? "a prepaid key" : "a prepaid key bought earlier"}${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
-        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>
+<p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);">Pay ${creditsOn ? `by card with ${link("#credits", "prepaid credits")}, ` : ""}with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card${creditsOn ? " in the call" : ""} where the price allows it${creditsOn ? "" : ", with a prepaid key bought earlier"}${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools.</p>
+        ${guideText(`<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>`)}
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
@@ -228,7 +253,7 @@ ${section("rule", `
   ${p(`The rule is the order of operations: <strong style="color:var(--ink);font-weight:700;">the handler runs first, and the payment settles only after a response below 400 is ready</strong> (${ln ? "a Tempo push transfer and a Lightning payment are the exceptions" : "a Tempo push transfer is the exception"}, below). On x402, on MPP's evm method, on a Tempo charge, on a card and on credits, a 4xx or 5xx cancels settlement and nothing is charged; a 200 is charged only if its settlement then succeeds, and otherwise the answer is withheld behind a 402. ${FAILED_CALL_SENTENCE}`)}
 `)}
 
-${section("x402", `
+${creditsOn ? `${creditsSection()}\n\n` : ""}${section("x402", `
   ${eyebrow(`${num()} / X402`)}
   ${h2("x402: stablecoin from your wallet.")}
   ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.${capDropped ? ` ${esc(capDropped)}` : ""}`)}
@@ -243,7 +268,7 @@ ${section("x402", `
 # {"x402Version":2,"accepts":[{"scheme":"exact","network":"eip155:8453",
 #   "amount":"${probeAmount}","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
 #   "payTo":"0x…","maxTimeoutSeconds":…}, … one entry per chain …]}`)}
-  ${p(`${code("amount")} is in the asset's smallest unit (six decimals for USDC), so ${probePrice ? `${esc(probePrice)} reads as ${code(probeAmount)}` : `a price reads as its micro-units`}. Each accept entry names its ${code("network")}, ${code("asset")} and ${code("payTo")}; a client picks the one it can sign.`)}
+  ${p(`${code("amount")} is in the asset's smallest unit (six decimals for USDC), so ${probePrice ? `${esc(probePrice)} reads as ${code(probeAmount)}` : `a price reads as its micro-units`}. Each accept entry names its ${code("network")}, ${code("asset")} and ${code("payTo")}.`)}
   <details class="hp-more"><summary>A small header limit</summary>${p(smallHeaderLimitText().split("`").map((seg, i) => (i % 2 ? code(seg) : esc(seg))).join(""), "margin:0;")}</details>
   ${h3("Pay it")}
   ${pre("JavaScript, EVM chains", `import { wrapFetchWithPayment } from "@x402/fetch";
@@ -262,7 +287,7 @@ const res = await payFetch("${baseUrl}/api/extract", {
   body: JSON.stringify({ url: "https://example.com/article" }),
 });
 console.log(res.status, res.headers.get("payment-response"), await res.json());`)}
-  ${p(`That one wrapped ${code("fetch")} pays every route on the EVM chains at ${priceTag(extract, "extract")} for ${code("/api/extract")} and the catalog price elsewhere.${nonEvmRails.length ? ` For ${esc(listAnd(nonEvmRails.map((r) => r.name)))}, register that chain's exact scheme on the same client.` : ""} The buyer SDK wraps the same thing with spend caps and a stable idempotency key per call:`)}
+  ${p(`That one wrapped ${code("fetch")} pays every route on the EVM chains at its catalog price.${nonEvmRails.length ? ` For ${esc(listAnd(nonEvmRails.map((r) => r.name)))}, register that chain's exact scheme on the same client.` : ""} The buyer SDK adds spend caps and a stable idempotency key:`)}
   ${pre("the buyer SDK, same fetch", `import { Agent402 } from "agent402-client";
 
 const a = new Agent402({ fetch: payFetch, x402Client: client, maxPerCallUsd: 0.05, dailyLimitUsd: 2 });
@@ -272,7 +297,7 @@ const article = await a.call("extract", { url: "https://example.com/article" });
 PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6IjB4…
 # base64 JSON: {"success":true,"transaction":"0x…","network":"eip155:8453","payer":"0x…"}
 { "title": "…", "markdown": "…", "wordCount": 1180 }`)}
-  ${p(`${code("transaction")} is the on-chain settlement, checkable on the chain's explorer. A refused payment answers 402 again with a ${code("reason")} naming the field that differed from the offer; ${link("/x402-test", "/x402-test")} lists every reason, and a refusal costs nothing.`)}
+  ${p(`${code("transaction")} is the on-chain settlement, checkable on the chain's explorer. A refused payment costs nothing and answers 402 again with a ${code("reason")}; ${link("/x402-test", "/x402-test")} lists them.`)}
 `)}
 
 ${section("mpp", `
@@ -289,28 +314,12 @@ ${section("mpp", `
 Payment-Receipt: eyJtZXRob2QiOiJ0ZW1wbyIsInJlZmVyZW5jZSI6IjB4…
 # base64url JSON: {"method":"tempo","reference":"0x…","status":"success","timestamp":"2026-…"}`)}
   ${p(`${code("reference")} is the settlement transaction on the method's chain (for the ${code("evm")} method, the same transaction as an x402 receipt).`)}
-  ${p(`<strong style="color:var(--ink);font-weight:700;">Charge and push.</strong> A Tempo <em>charge</em> credential is broadcast by this server only after the handler answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo <em>push</em> credential is a transfer your client already sent, finalized before the handler runs; if the answer fails or never reaches you, the amount is booked as owed to your wallet.`)}
+  ${p(`<strong style="color:var(--ink);font-weight:700;">Charge and push.</strong> A Tempo <em>charge</em> credential is broadcast by this server only after the handler answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo <em>push</em> credential is a transfer your client already sent, finalized before the handler runs; if the answer fails or does not reach you, the amount is booked as owed to your wallet.`)}
   ${cardHtml}
 `)}
 ${lnSection()}
 
-${section("credits", `
-  ${eyebrow(`${num()} / PREPAID CREDITS`)}
-  ${h2("Prepaid credits: a key instead of a wallet.")}
-  ${creditsLede}${creditsPurchaseLine}
-  ${h3("How a key pays")}
-  ${pre("one header on any paid tool", `curl -X POST ${baseUrl}/api/extract \\
-  -H "Authorization: Bearer a402_YOUR_KEY" \\
-  -H 'Content-Type: application/json' \\
-  -d '{"url":"https://example.com/article"}'
-# 200 with the answer, and X-Credits-Balance: <what is left>
-
-curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
-  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on ${SUCCESS_ANSWER}; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left; a refused call answers 402 with the balance, nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
-  ${p(`Credits are refused on the identity-bound routes (memory, usage, attest, feedback), where the signed payer address is the identity; those take a wallet. The buyer SDK sends the key for you: pass it as ${code("creditsKey")} to ${code("new Agent402()")} and every wallet-only call carries the header.`)}
-`)}
-
-${section("many", `
+${creditsOn ? "" : `${creditsSection()}\n\n`}${section("many", `
   ${eyebrow(`${num()} / MANY CALLS`)}
   ${h2("Many calls on one payment.")}
   ${p("At volume, one of these covers many calls and charges only the answers that succeed:")}
@@ -355,24 +364,28 @@ const res = await fetch("${baseUrl}/api/hash", {
   headers: { "Content-Type": "application/json", "X-Pow-Solution": c.token + ":" + n },
   body: JSON.stringify({ text: "hello world" }),
 });`)}
-  ${p(`A solved call answers 200 with ${code("X-Pow-Accepted: true")}; a wrong or reused solution answers 402 with ${code("X-Pow-Error")} naming why. A challenge is single-use, scoped to one tool, and expires. The free tier is rate-limited (${esc(POW_LIMITS_LABEL)}); a limited call says so in ${code("X-Pow-Limits")}. The buyer SDK solves it for you: ${code("new Agent402()")} with no fetch pays every eligible tool this way.`)}
+  ${p(`A solved call answers 200 with ${code("X-Pow-Accepted: true")}; a wrong or reused solution answers 402 with ${code("X-Pow-Error")} naming why. A challenge is single-use, scoped to one tool, and expires. The free tier is limited to ${esc(FREE_TIER_LIMITS_WORDS)}; past it, a 429 carries ${code("Retry-After")}, ${code("X-Pow-Limits")} and body fields ${code("limit")}, ${code("window")} and ${code("retryAfterSeconds")}. The buyer SDK solves it: ${code("new Agent402()")} with no fetch pays every eligible tool this way.`)}
+  ${p(trialSentence({ code }))}
 `)}
 
 ${section("mcp", `
   ${eyebrow(`${num()} / MCP`)}
   ${h2("From an MCP host, the payment rides underneath.")}
-  ${p(`The hosted connector at ${code(`${baseUrl}/mcp`)} serves the free tier with no install and no wallet${connectorWires().names.length ? `, and makes the wallet-only tools payable in the call over ${connectorWires().phrase}, from an MCP client that speaks it` : ""}. The npm server pays over x402 from a key you give it, with spend caps checked before any payment is signed.`)}
+  ${p(`The hosted connector at ${code(`${baseUrl}/mcp`)} serves the free tier with no install and no wallet${connectorWires().names.length ? `, and makes the paid tools payable in the call over ${connectorWires().phrase}, from an MCP client that speaks it` : ""}. The npm server pays ${creditsOn ? "from a credits key bought by card, or " : ""}over x402 from a key you give it, with spend caps checked before any payment is signed.`)}
   ${pre("install lines", `# hosted, no wallet: the proof-of-work tools
 claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 
-# npm server with a funded EVM key: every paid tool over x402
+${creditsOn ? `# npm server with a credits key bought by card: most paid tools, no wallet
+${creditsKeyCommand()}
+
+` : ""}# npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
 ${WALLET_SETUP_COMMAND}
-${CLAUDE_CODE_ADD_COMMAND}
+${CLAUDE_CODE_ADD_COMMAND}${creditsOn ? "" : `
 
 # a credits key${creditsKeyQualifier()} works there too
-${creditsKeyCommand()}`)}
+${creditsKeyCommand()}`}`)}
   ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}.`)}
 `)}
 
@@ -429,6 +442,7 @@ ${ledgerFooterCompact()}`;
     description,
     canonical,
     baseUrl,
+    alternates: markdownAlternate(baseUrl, "/how-to-pay"),
     activePath: "/how-to-pay",
     jsonLd: [orgLd, crumbs.ld, howToLd],
     extraCss,

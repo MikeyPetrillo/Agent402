@@ -11,7 +11,7 @@
 # for the drill's throwaway cluster only: no cluster is created at install,
 # none runs between jobs, and the job starts and removes its own. Runs as the
 # node user (initdb refuses root); there is no volume and no listening port.
-FROM node:24.24.0-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+FROM node:24.24.0-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 WORKDIR /app
 ENV NODE_ENV=production

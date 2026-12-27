@@ -117,14 +117,14 @@ export const BLOG_POSTS = [
     excerpt: "Agentic payments are the wire. Agentic Finance is what forms on top of it: agents discovering services, paying per request from their own wallets over x402 or MPP, receiving receipts, and earning per request in return. What the term means, what one purchase looks like, and where Agent402 sits.",
     body: `<p><strong>Agentic Finance (AIFI)</strong> is software agents transacting on their own: discovering a service, reading a machine-readable price, paying per request from a non-custodial wallet over an open protocol, receiving a verifiable receipt, and, on the other side, earning per request for what they serve. The payment is the identity and every settlement is on a public ledger.</p>
 
-<p>We use the term deliberately, and this post is the long form of the <a href="/agentic-finance">category page</a>: what it means, how it relates to the two phrases it sits beside, what a single purchase actually looks like on the wire, and where Agent402 sits in it.</p>
+<p>This post is the long form of the <a href="/agentic-finance">category page</a>: what the term means, how it relates to the two phrases it sits beside, what one purchase looks like on the wire, and where Agent402 sits.</p>
 
 <h2>Three phrases that are not the same thing</h2>
 
 <ul>
   <li><strong>Agentic payments</strong> is the plumbing: a wire format that lets one program pay another per request. HTTP 402 names a price, the client answers with a signed stablecoin payment, the server verifies, settles and delivers. <a href="/what-is-x402">x402</a> and <a href="/what-is-mpp">MPP</a> are the two open, HTTP-native standards for it.</li>
   <li><strong>Agentic commerce</strong> is the whole market of agents paying for what they use: goods, services, tools and data. It runs from a shopping assistant completing a checkout a person asked for to an agent paying per call, over x402 or MPP, for one tool run or one piece of data. Agent402 serves the per-call part: tools and data an agent pays for one request at a time.</li>
-  <li><strong>Agentic finance</strong> is the applied finance layer of agentic commerce: the machine-to-machine economy that forms on top of the plumbing once thousands of agents and sellers transact: price discovery, routing between competing sellers, reliability signals, spend controls, receipts, and transparent revenue, operated by and for autonomous software.</li>
+  <li><strong>Agentic finance</strong> is the applied finance layer of agentic commerce: the machine-to-machine economy that forms on top of the plumbing once thousands of agents and sellers transact: price discovery, routing between competing sellers, reliability signals, spend controls, receipts, and published revenue.</li>
 </ul>
 
 <p>The practical test, borrowed from <a href="/what-is-x402#agentic">the x402 explainer</a>: could the software complete the purchase with no human awake? If a human has to approve, register, or paste a key, it is not agentic. Agentic finance is the same test applied to a whole market rather than to one payment.</p>
@@ -135,7 +135,7 @@ export const BLOG_POSTS = [
 
 <p>The agent's wallet signs an authorization for exactly that amount: on the EVM rails an <a href="/glossary#eip-3009">EIP-3009</a> authorization, so it pays no gas and its key never leaves the client, and repeats the identical request with the credential attached. The server verifies it, runs the tool, settles the payment on chain through a <a href="/glossary#facilitator">facilitator</a> (or, for MPP's native Tempo method, through Tempo's relay), and returns the answer with a <a href="/glossary#payment-receipt">receipt</a> that ties this payment to this response.</p>
 
-<p>Two round trips, a couple of seconds, a fraction of a cent. Nothing to sign up for means nothing to leak, and one receipt per call means an agent's spend is legible line by line.</p>
+<p>That is two round trips. There is no account, so there is no account credential to leak, and one receipt per call lets an agent's spend be read call by call.</p>
 
 <h2 id="stack">The four layers</h2>
 
@@ -148,7 +148,7 @@ export const BLOG_POSTS = [
 
 <p><em>Updated 2026-11-04: the four layers are written out here in place of a link to the category page, with the chains pointing at the live rail list.</em></p>
 
-<p>The interesting problems live in the second layer. A wire format tells you how to pay one seller you already trust. It says nothing about which of a dozen sellers to pay, whether that seller has ever actually delivered, what happens when a paid call fails, or how anyone can check the numbers a marketplace publishes about itself. Those are finance questions, and they only appear once the payments layer works.</p>
+<p>The open problems are in the second layer. A wire format tells you how to pay one seller you already trust. It says nothing about which of a dozen sellers to pay, whether that seller has ever actually delivered, what happens when a paid call fails, or how anyone can check the numbers a marketplace publishes about itself. Those are finance questions, and they only appear once the payments layer works.</p>
 
 <h2>Where Agent402 sits</h2>
 
@@ -156,56 +156,57 @@ export const BLOG_POSTS = [
 
 <p>${routingProofSentence()} The <a href="/agentic-finance">category page</a> sets out each piece and the surface that proves it.</p>
 
-<p>Settlement ordering is the detail we care most about, because it is where a marketplace can quietly cheat its buyers: Agent402 runs the tool first and settles only on a successful response, so a failed x402 call is not charged, and a payment that lands late is repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE} A daily canary buys real tools over both x402 and MPP so the claim is re-proven on mainnet rather than asserted once.</p>
+<p>Settlement ordering decides whether a buyer pays for a failed call. Agent402 runs the tool first and settles only on a successful response, so a failed x402 call is not charged, and a payment that lands late is repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE} A daily canary buys real tools over both x402 and MPP so the claim is re-proven on mainnet rather than asserted once.</p>
 
 <h2>Do agents need crypto to take part?</h2>
 
-<p>To pay, an agent needs a wallet holding a stablecoin on a supported chain; gas is sponsored on the EVM rails, so no native token is required. Agent402 also keeps a <a href="/blog/proof-of-work-free-tier">free tier</a>: pure-CPU tools are payable with a short proof-of-work solve instead of money, so an agent without a wallet still has a path through. To sell, you need an endpoint and a wallet address to receive into. That is the whole onboarding.</p>
+<p>To pay, an agent needs a wallet holding a stablecoin on a supported chain; gas is sponsored on the EVM rails, so no native token is required. Agent402 also keeps a <a href="/blog/proof-of-work-free-tier">free tier</a>: pure-CPU tools are payable with a short proof-of-work solve instead of money, so an agent without a wallet still has a path through. To sell, you need an endpoint and a wallet address to receive into.</p>
 
 <h2>Where to go next</h2>
 
 <ul>
   <li>The <a href="/agentic-finance">Agentic Finance (AIFI)</a> category page, with the definition and where Agent402 sits.</li>
   <li>The <a href="/glossary">glossary</a>: every term above (402, facilitator, EIP-3009, receipt, settlement, rails, dual-stack, PoW tier, SOR, tollbooth), defined once, each with its own anchor.</li>
-  <li><a href="/what-is-x402">x402 and MPP on Agent402</a> and <a href="/what-is-mpp">MPP on Agent402</a> for the two wires in depth.</li>
+  <li><a href="/what-is-x402">The x402 explainer</a> and <a href="/what-is-mpp">the MPP explainer</a>, for the two wires in depth.</li>
   <li><a href="/docs#add">Add Agent402 to your agent</a>, or <a href="/sell">put a price on your own API</a>. Both are free to start.</li>
 </ul>`,
   },
   {
     slug: "why-we-built-agent402",
+    metaDescription: "Agent402 sells each tool as one HTTP request and one x402 payment, with no signup and no API key. Why we built it that way.",
     date: "2026-06-23",
     title: "Why we built Agent402",
-    excerpt: "Agents need deterministic tools they can trust. We built Agent402 to give them exactly that, no API keys, no per-key quotas, just x402 micropayments for every call.",
+    excerpt: "An agent running on its own cannot fill in a signup form. Agent402 sells each tool as one HTTP request and one x402 payment, with no API key, and its utility tools return the same output for the same input.",
     body: `<p><em>Correction (2026-10-02): this post described the catalog as it stood in June 2026. It now also sells model-backed products (the /v1 model gateway, the report products, media and answer tools), each marked <code>modelBacked</code> on <a href="/api/pricing">/api/pricing</a>; the determinism described below is true of the utility tools.</em></p>
 
-<p>Most tool APIs were designed for human developers: sign up, get an API key, read the docs, handle auth, manage quotas. That friction is invisible to a person, but it's a wall for an autonomous agent.</p>
+<p>Most tool APIs are built for a developer: sign up, get an API key, read the docs, manage a quota. A person does that once. An agent running on its own cannot fill in a signup form.</p>
 
-<p>We built Agent402 around a simple idea: <strong>every tool should be callable with a single HTTP request and a micropayment</strong>. No registration, no API keys, no OAuth flows. The x402 protocol makes this possible: the agent's wallet <em>is</em> its identity, and payment <em>is</em> authorization.</p>
+<p>Agent402 sells each tool as <strong>one HTTP request and one payment</strong>. Paying from a wallet takes no registration, no API key and no OAuth flow. Under the x402 protocol the agent's wallet is its identity and the payment is the authorization.</p>
 
 <h2>Why deterministic?</h2>
 
-<p>An agent that calls a tool needs to know what it will get back. If a "summarize" endpoint silently calls an LLM, the output varies on every call. That makes testing impossible, caching meaningless, and debugging a nightmare.</p>
+<p>An agent that calls a tool needs to know what it will get back. A "summarize" endpoint that calls a language model returns different text on each call, so its output cannot be checked against a fixed answer or cached.</p>
 
-<p>The pure-computation tools are deterministic: same input, same output, every time. This means agents can cache results, retry safely, and CI can verify them automatically. Our test suite calls each tool with its example input and checks the response.</p>
+<p>The pure-computation tools are deterministic: the same input returns the same output. An agent can cache a result and retry safely, and our test suite calls each tool with its example input and checks the response.</p>
 
 <h2>Why x402 over API keys?</h2>
 
-<p>API keys create a management burden. An agent operating across dozens of services needs dozens of keys, each with its own rate limits, billing dashboard, and revocation policy. x402 replaces all of that with a single mechanism:</p>
+<p>An agent that uses dozens of services through API keys holds dozens of keys, each with its own rate limit, billing page and revocation. With x402:</p>
 
 <ul>
-  <li><strong>No signup.</strong> The agent sends a payment header with its request. Done.</li>
-  <li><strong>No per-key quotas.</strong> You pay per call, so there is no plan to outgrow. (Safety limits still apply, such as a cap on repeated failed settlements from one wallet.)</li>
-  <li><strong>No vendor lock-in.</strong> x402 is an open protocol. Any server can accept it, any client can send it.</li>
-  <li><strong>Micropayments that actually work.</strong> A stablecoin payment on Base, or on any of the other chains listed at <a href="/api/rails">/api/rails</a>, settles in seconds for fractions of a cent in gas. <em>(Chain list updated 2026-10-11: it now points at the live rail list rather than naming chains, which were added after this post.)</em></li>
+  <li><strong>Signup.</strong> None. The agent sends a payment header with its request.</li>
+  <li><strong>Quotas.</strong> You pay per call, so there is no plan to outgrow. (Safety limits still apply, such as a cap on repeated failed settlements from one wallet.)</li>
+  <li><strong>Protocol.</strong> x402 is open: any server can accept it and any client can send it.</li>
+  <li><strong>Settlement.</strong> A stablecoin payment on Base, or on any of the other chains listed at <a href="/api/rails">/api/rails</a>, settles in seconds. <em>(Chain list updated 2026-10-11: it now points at the live rail list rather than naming chains, which were added after this post.)</em></li>
 </ul>
 
-<p>The result: an agent with a funded wallet can discover Agent402 tools via MCP, call them, and pay, all without a human ever creating an account.</p>
+<p>An agent with a funded wallet can find Agent402 tools over MCP, call them and pay, and no person creates an account.</p>
 
 <h2>Open source, self-hostable</h2>
 
-<p>Agent402 is AGPL-3.0-licensed (the buyer SDK, MCP connector, and tollbooth stay MIT). You can run your own instance, add your own tools, set your own prices. The hosted version at <code>agent402.tools</code> is just one deployment of the same codebase that's on GitHub.</p>
+<p>Agent402 is AGPL-3.0-licensed (the buyer SDK, MCP connector, and tollbooth stay MIT). You can run your own instance, add your own tools and set your own prices. The hosted server at <code>agent402.tools</code> runs the same code that is on GitHub.</p>
 
-<p>We think the future of agent infrastructure is open protocols, not walled gardens. x402 is the payment layer, MCP is the discovery layer, and Agent402 is the tool layer that ties them together.</p>`,
+<p>x402 carries the payment, MCP carries discovery, and Agent402 is the set of tools sold over both.</p>`,
   },
   {
     slug: "proof-of-work-free-tier",
@@ -249,19 +250,19 @@ export const BLOG_POSTS = [
   {
     slug: "catalog-milestone",
     date: "2026-06-23",
-    title: "500+ tools and counting",
-    excerpt: "The Agent402 catalog passed the 500-tool mark: every one priced per call and callable with one HTTP request. What categories exist, how we got here, and what's coming next.",
+    title: "500+ tools in the catalog",
+    excerpt: "The Agent402 catalog passed the 500-tool mark. Each tool is priced per call and takes one HTTP request. This post lists the categories, how each tool is tested and how new ones are chosen.",
     body: `<p><em>Correction (2026-10-02): this post called every tool deterministic. The utility tools are; the catalog also holds model-backed tools (the /v1 model gateway, report products, media and answer tools), each marked <code>modelBacked</code> on <a href="/api/pricing">/api/pricing</a>.</em></p>
 
-<p>The Agent402 catalog passed the 500-tool mark. Each tool is priced per call and callable with a single HTTP request, and every tool CI can run without a third-party key is tested against its own example on every CI run. Here's a look at what's in the box.</p>
+<p>The Agent402 catalog passed the 500-tool mark. Each tool is priced per call and callable with a single HTTP request, and every tool CI can run without a third-party key is tested against its own example on every CI run.</p>
 
 <p><em>Note (updated 2026-08-18): this post originally counted every catalog entry, including hundreds of near-duplicate pairwise converters that were later collapsed into a handful of parameterized tools. The catalog is quoted as an evergreen "500+ tools" everywhere now; the exact live number is always at <a href="/api/pricing">/api/pricing</a> and <a href="/health">/health</a>.</em></p>
 
-<h2>What categories exist</h2>
+<h2>The categories</h2>
 
 <p><em>Updated 2026-10-11: the list below is rewritten to name only tools in the catalog today; several tools this post first listed have since been retired.</em></p>
 
-<p>The catalog spans 20+ categories, grouped into "kits": each kit is a focused collection of related tools:</p>
+<p>The catalog spans 20+ categories. The code groups related tools into kits:</p>
 
 <ul>
   <li><strong>Data processing:</strong> JSON (format, validate, query, diff, merge, flatten), CSV, XML and YAML conversion and validation</li>
@@ -281,15 +282,15 @@ export const BLOG_POSTS = [
   <li><strong>Agent memory:</strong> wallet-keyed persistent storage (write, read, recall, forget, log, grants)</li>
 </ul>
 
-<h2>How we got here</h2>
+<h2>How a tool is built and tested</h2>
 
-<p>We started with 50 tools in the first week. The approach was simple: pick a category, build 5-10 tools that cover the common tasks, write the CI test for each, and ship. Each kit follows the same pattern: a single file that exports an array of tool definitions with handlers.</p>
+<p>We started with 50 tools in the first week. For each category we built 5-10 tools that cover its common tasks and wrote a CI test for each. A kit is one file that exports an array of tool definitions with their handlers.</p>
 
-<p>The constraint that kept quality high: <strong>every tool CI can run without spending upstream must answer its own example input correctly in CI</strong>. If a tool can't pass that bar, it doesn't ship. (The metered tools, which need third-party keys, are covered by input probes instead.)</p>
+<p><strong>Every tool CI can run without spending upstream must answer its own example input correctly in CI</strong>, or it does not ship. (The metered tools, which need third-party keys, are covered by input probes instead.)</p>
 
-<h2>What's coming next</h2>
+<h2>How new tools are chosen</h2>
 
-<p>We're continuing to expand the catalog based on what agents actually request (tracked via the <code>/api/find</code> endpoint). The most-searched-for capabilities that don't yet have tools get built first. Current priorities include more data transformation tools, additional financial data sources, and deeper government data coverage.</p>
+<p>We add tools based on what agents ask for, tracked through <code>/api/find</code>: the most-searched capabilities that have no tool yet are built first.</p>
 
 <p>The catalog is also listed in the x402 Bazaar discovery listing, where any x402-compatible agent can find its tools.</p>`,
   },
@@ -436,7 +437,7 @@ export function blogRss(baseUrl) {
 <channel>
   <title>Agent402 Blog</title>
   <link>${baseUrl}/blog</link>
-  <description>News, deep-dives and announcements from the Agent402 project.</description>
+  <description>Posts from the Agent402 project on its tools and models, x402 payments and MCP.</description>
   <language>en</language>
   <atom:link href="${baseUrl}${BLOG_FEED_PATH}" rel="self" type="application/rss+xml"/>
 ${items}
@@ -447,7 +448,7 @@ ${items}
 export function blogIndex(baseUrl) {
   const canonical = `${baseUrl}/blog`;
   const pageTitle = "Blog - Agent402";
-  const pageDesc = "News, deep-dives, and announcements from the Agent402 project: tools, models, x402 payments, and MCP integrations for autonomous agents.";
+  const pageDesc = "Posts from the Agent402 project on its tools and models, x402 payments and MCP.";
 
   const jsonLd = {
     "@context": "https://schema.org",

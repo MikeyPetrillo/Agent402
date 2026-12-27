@@ -94,6 +94,56 @@ try {
   const sourceHasSubstitute = SKILL_PACKS.some((p) => (p.promptArgs || []).some((a) => "substitute" in a));
   ok(sourceHasSubstitute, "source: at least one SKILL_PACKS pack has a promptArg with `substitute` (so the strip-test is non-vacuous)");
 
+  // Each pack's one-call route, as its catalog entry has it: nothing typed.
+  // The /skills page says a pack's contract is in this file, and it was not:
+  // no price, route or input example.
+  const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
+  const rowBySlug = new Map(pricing.endpoints.map((e) => [e.slug, e]));
+  const openapi = await (await fetch(`${BASE}/openapi.json`)).json();
+  const wrong = [];
+  for (const pack of body.packs) {
+    const row = rowBySlug.get(`skill-${pack.slug}`);
+    const say = (m) => wrong.push(`${pack.slug}: ${m}`);
+    if (!row) { say("no catalog row"); continue; }
+    if (pack.catalogSlug !== row.slug) say(`catalogSlug ${pack.catalogSlug}`);
+    if (pack.price !== row.price) say(`price ${pack.price}, the catalog says ${row.price}`);
+    if (pack.method !== row.method || pack.route !== row.path) say(`route ${pack.method} ${pack.route}, the catalog says ${row.method} ${row.path}`);
+    if (pack.url !== `${BASE}${row.path}` && pack.url !== `${new URL(row.path, pack.url).origin}${row.path}`) say(`url ${pack.url}`);
+    if (pack.proofOfWork !== Boolean(row.computePayable)) say(`proofOfWork ${pack.proofOfWork}, the catalog says ${row.computePayable}`);
+    if (typeof pack.priceUnit !== "string" || !/^per /.test(pack.priceUnit)) say(`priceUnit ${pack.priceUnit}`);
+    const props = pack.inputSchema?.properties || {};
+    if (pack.inputSchema?.type !== "object" || !Array.isArray(pack.inputSchema.required)) say("inputSchema is not an object schema with a required list");
+    if (JSON.stringify(Object.keys(props)) !== JSON.stringify(pack.promptArgs.map((a) => a.name))) say("inputSchema properties are not the pack's arguments");
+    if (JSON.stringify(pack.inputSchema.required) !== JSON.stringify(pack.promptArgs.filter((a) => a.required).map((a) => a.name))) say("inputSchema.required is not the pack's required arguments");
+    const ex = pack.inputExample;
+    if (!ex || typeof ex !== "object") { say("no inputExample"); continue; }
+    for (const r of pack.inputSchema.required) if (ex[r] === undefined || ex[r] === "") say(`inputExample lacks required "${r}"`);
+    for (const [k, v] of Object.entries(ex)) if (!props[k] || typeof v !== props[k].type) say(`inputExample "${k}" does not fit the schema`);
+    const published = openapi.paths?.[row.path]?.post?.requestBody?.content?.["application/json"]?.example;
+    if (published !== undefined && JSON.stringify(published) !== JSON.stringify(ex)) say("inputExample is not the example /openapi.json publishes for the route");
+    if (!String(pack.schema).endsWith(`/api/skill-packs/${pack.slug}/schema`) || !String(pack.fixture).endsWith(`/api/skill-packs/${pack.slug}/fixture`)) say("schema or fixture address");
+  }
+  ok(wrong.length === 0, wrong.length ? `each pack's call facts are its catalog row's: ${wrong.slice(0, 5).join("; ")}${wrong.length > 5 ? ` (+${wrong.length - 5} more)` : ""}` : `every pack carries catalogSlug, method, route, url, price, priceUnit, proofOfWork, inputSchema, inputExample, schema and fixture, each equal to its catalog row (${body.packs.length} packs)`);
+  ok(body.packs.some((p) => p.proofOfWork === true) && body.packs.some((p) => p.proofOfWork === false), "both kinds are present: packs proof-of-work pays and packs it does not");
+
+  // The per-pack schema document.
+  const free = body.packs.find((p) => p.proofOfWork);
+  const sres = await fetch(free.schema.replace(new URL(free.schema).origin, BASE));
+  const sdoc = await sres.json();
+  ok(sres.status === 200 && /application\/schema\+json/.test(sres.headers.get("content-type") || ""), `/api/skill-packs/${free.slug}/schema answers 200 as application/schema+json (${sres.status} ${sres.headers.get("content-type")})`);
+  ok(sdoc.$schema === "https://json-schema.org/draft/2020-12/schema" && sdoc.type === "object" && JSON.stringify(sdoc.properties) === JSON.stringify(free.inputSchema.properties) && JSON.stringify(sdoc.required) === JSON.stringify(free.inputSchema.required) && JSON.stringify(sdoc.examples) === JSON.stringify([free.inputExample]), "the document is the pack's input schema with its example under examples");
+  const x = sdoc["x-agent402"] || {};
+  ok(x.pack === free.slug && x.price === free.price && x.route === free.route && x.method === "POST" && x.proofOfWork === true && Array.isArray(x.answerKeys) && x.answerKeys.includes("steps") && x.answerExample?.pack === free.slug, "x-agent402 carries the call facts and the answer's keys and example");
+  const s404 = await fetch(`${BASE}/api/skill-packs/no-such-pack/schema`);
+  ok(s404.status === 404 && (await s404.json()).error === "not_found", "an unknown pack's schema answers 404 not_found");
+  const llms = await (await fetch(`${BASE}/llms.txt`)).text();
+  const llmsFull = await (await fetch(`${BASE}/llms-full.txt`)).text();
+  // The short index is at its byte bound (scripts/test-front-door.js), so the
+  // line lives in the full text, which the short index points at for every pack.
+  ok(llmsFull.includes("/api/skill-packs/{slug}/schema") && /its one-call route and method, price, whether proof-of-work pays it, input schema and one input example/.test(llmsFull), "/llms-full.txt names the per-pack schema and what the pack index carries");
+  ok(/every pack and tool: \/llms-full\.txt/.test(llms), "/llms.txt points at the full text for every pack");
+  ok(Boolean(openapi.paths?.["/api/skill-packs/{slug}/schema"]?.get), "/openapi.json documents the per-pack schema route");
+
   console.log(`\n${pass} passed (${body.packs.length} packs)`);
   proc.kill("SIGKILL");
   process.exit(0);

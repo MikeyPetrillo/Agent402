@@ -1,4 +1,4 @@
-# LlamaIndex + Agent402 -- runnable demo
+# LlamaIndex + Agent402: runnable demo
 
 Proves that the [`agent402-function-tools`](https://www.npmjs.com/package/agent402-function-tools) adapter works: `agent402-client` calls an Agent402 tool with built-in proof-of-work payment. The adapter wraps the same client to produce LlamaIndex `FunctionTool` instances for a LlamaIndex agent workflow. The first snippet below runs a web search and then a cited answer, each paid per call from a wallet.
 
@@ -21,7 +21,7 @@ const payClient = new x402Client();
 registerExactEvmScheme(payClient, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
 const payFetch = wrapFetchWithPayment(fetch, payClient);
 
-// web search, then a cited answer: both wallet-only, paid per call through payFetch
+// web search, then a cited answer: both paid tools, here paid per call from a wallet through payFetch (a credits key bought by card pays them too)
 const { tools } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: payClient });
 const myAgent = agent({ tools, llm: openai({ model: "gpt-4o-mini" }) });
 const res = await myAgent.run("Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?");
@@ -44,13 +44,13 @@ Expected output:
 [demo] calling hash tool via agent402-client...
 [demo] result: { algo: 'sha256', text: 'hello world',
                  hex: 'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9' }
-PASS -- LlamaIndex adapter round trip works end-to-end.
+PASS: LlamaIndex adapter round trip works end-to-end.
 ```
 
 ## Troubleshooting
 
-- **`ECONNREFUSED agent402.tools`** -- point at a local instance: `AGENT402_BASE_URL=http://localhost:3000 node run.js` after `FREE_MODE=true npm start` in the repo root.
-- **`agent402-client` not found** -- run `npm install` in this folder first.
+- **`ECONNREFUSED agent402.tools`**: point at a local instance: `AGENT402_BASE_URL=http://localhost:3000 node run.js` after `FREE_MODE=true npm start` in the repo root.
+- **`agent402-client` not found**: run `npm install` in this folder first.
 
 ## See also
 

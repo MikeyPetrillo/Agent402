@@ -27,7 +27,13 @@ curl -A "ClaudeBot/1.0" localhost:4021/      # crawler -> 402 Payment Required
 
 - **Live stats dashboard:** open `http://localhost:4021/__tollbooth`: requests, how
   many were charged, proof-of-work solves, USDC collected, and what share of your
-  traffic is bots. Raw JSON at `/__tollbooth/stats`.
+  traffic is bots. Raw JSON at `/__tollbooth/stats`. Set `TOLLBOOTH_ADMIN_TOKEN`
+  to make both private: sign in on the page in a browser, or send
+  `Authorization: Bearer <token>`. Without a token the page shows counts by
+  group only.
+- **A name the proxy does not know stops the start.** A misspelt `TOLLBOOTH_*`
+  variable in `docker-compose.yml` is named in the log with the nearest real
+  setting; `TOLLBOOTH_ALLOW_UNKNOWN: "true"` starts anyway.
 - **Runs as the unprivileged `node` user.** To share one proof-of-work replay
   record across processes, set `TOLLBOOTH_REPLAY_SQLITE=/var/lib/tollbooth/replay.db`
   (that directory belongs to `node`; mount a volume there to keep it across restarts).
@@ -47,4 +53,4 @@ else (for example `/app`) the log warns and the proxy cannot write the record,
 so keep it in `/var/lib/tollbooth` or on a volume. Starting the container with `--user` skips the hand-over: give that
 user the record's files yourself (`chown -R 1000:1000` on the volume for `node`).
 - **Production notes** (stable secret, durable replay store, charge modes, adaptive
-  proof-of-work): see the [tollbooth README](../../README.md).
+  proof-of-work): see the [tollbooth reference](../../REFERENCE.md).

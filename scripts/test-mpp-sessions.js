@@ -22,6 +22,7 @@ import "./lib/offline-stores.js";
 import assert from "node:assert/strict";
 import { Challenge, Credential } from "mppx";
 import { Session } from "mppx/tempo";
+import { tempo as tempoClient } from "mppx/client";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SECRET } from "./lib/mpp-session-rig.js";
 import { waitUntil } from "./lib/wait-until.js";
@@ -492,7 +493,7 @@ await test("parallel calls across one payer's channels never hold more than the 
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   assert.equal(a.res.status, 200);
   // The same wallet's second channel, from a client with no memory of the first.
-  const second = Session.Client.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
+  const second = tempoClient.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
   const twinCred = async (url) => second.createCredential({ challenge: s.buyer.sessionChallengeOf(await fetch(url)), context: {} });
   const b = await s.buyer.send(`${s.app.base}/api/ok`, await twinCred(`${s.app.base}/api/ok`));
   assert.equal(b.status, 200, "the second channel opens with one call");
@@ -518,7 +519,7 @@ await test("per-payer and total caps drop only the session offer; a route above 
   // The same wallet, a second client with no memory of the first channel.
   const twin = makeBuyer(s.chain);
   Object.defineProperty(twin, "account", { value: s.buyer.account });
-  const second = Session.Client.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
+  const second = tempoClient.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
   const first = await fetch(`${s.app.base}/api/ok`);
   const cred = await second.createCredential({ challenge: twin.sessionChallengeOf(first), context: {} });
   assert.equal(Credential.deserialize(cred).payload.action, "open");
@@ -1870,7 +1871,7 @@ await test("settle-failing fires on three failed settlements and clears: a clean
 const twinOf = (s) => {
   const twin = makeBuyer(s.chain);
   Object.defineProperty(twin, "account", { value: s.buyer.account });
-  const client = Session.Client.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
+  const client = tempoClient.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
   const cred = async (url) => client.createCredential({ challenge: twin.sessionChallengeOf(await fetch(url)), context: {} });
   return { twin, cred };
 };

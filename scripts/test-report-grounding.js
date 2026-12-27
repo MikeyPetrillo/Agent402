@@ -28,7 +28,7 @@ import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
 import {
   checkReportGrounding, extractClaims, groundingValues, combineGrounding, groundingNote, shownGroundingNote, GROUNDING_NOTE_SCOPE,
-  GROUNDING_CLAIM_CAP, GROUNDING_LIST_CAP, checkCitedClaims, CITED_CLAIMS_CAP,
+  GROUNDING_CLAIM_CAP, GROUNDING_LIST_CAP, checkCitedClaims, CITED_CLAIMS_CAP, DERIVE_PERCENT_OPERANDS,
 } from "../src/report-grounding.js";
 import { oursMs } from "./lib/ours-clock.js";
 
@@ -230,10 +230,20 @@ const SRC = new URL("../src/", import.meta.url);
     [`${stated} About 93% by value came from one executive.`, insider, "a share one point off (91.54% read to the whole percent is 92)"],
     ["Nearly all of it (about 92% by value) came from one executive.", insider, "the same share when the report writes neither figure"],
     [`${stated} About 92% by value came from one executive.`, insider.replace(/open-market SELLS: 12 \(61,284 sh, \$31,380,781\); /, "").replace("net open-market flow: $-31,380,781", "net open-market flow: n/a"), "the same share when the material never states the total"],
-    ["Seller a sold 1,234 of the 3,579 units the first two sold (about 34%).", "| a | 1,234 | 17 |\n| b | 2,345 | 19 |\n| c | 4,322 | 23 |\nfirst two: 3,579", "a share of a stated total over a window inside a run (the run's total is 7,901)"],
   ]) {
     const r = one(prose, material);
     ok(r.verdict === "unsupported_numbers" && r.unsupported.some((u) => u.text.endsWith("%")), `${why} stays untraced (${JSON.stringify(r.unsupported)})`);
+  }
+  {
+    // A share over a window inside a run (the run's total is 7,901): the
+    // stated-total rule does not trace it, and the check of shown work does,
+    // because the sentence writes both figures (1,234 / 3,579 = 34%) and the
+    // material holds both. With that pass off it stays untraced, as before.
+    const windowProse = "Seller a sold 1,234 of the 3,579 units the first two sold (about 34%).";
+    const windowMaterial = "| a | 1,234 | 17 |\n| b | 2,345 | 19 |\n| c | 4,322 | 23 |\nfirst two: 3,579";
+    const shown = one(windowProse, windowMaterial);
+    ok(shown.verdict === "ok" && shown.derivedBy?.percent === 1, `a share of two figures the sentence writes is traced as shown work (${JSON.stringify(shown.derivedBy)})`);
+    ok(checkReportGrounding(windowProse, windowMaterial, { derivations: false }).verdict === "unsupported_numbers" && one(windowProse.replace("34%", "36%"), windowMaterial).verdict === "unsupported_numbers", "and stays untraced with the shown-work pass off, or with the share two points off");
   }
   ok(one("Seller a sold 1,234 of the 7,901 units in all (about 16%).", "| a | 1,234 | 17 |\n| b | 2,345 | 19 |\n| c | 4,322 | 23 |\nall: 7,901").verdict === "ok", "the same share of the whole run's stated total is traced (1,234 / 7,901)");
   // A total of one date's sales, written at three significant digits.
@@ -261,10 +271,19 @@ const SRC = new URL("../src/", import.meta.url);
     [`${covers} The 72 records not shown may include other lots.`, recall, "a rest one off"],
     ["The 71 records not shown may include other lots.", recall, "the rest when the report writes neither part of the count"],
     [`${covers} The 71 records not shown may include other lots.`, recall.replace(/20 of 91/g, "20 (91 matching)"), "the rest when the material writes no \"N of M\""],
-    [`Section chars 5,040 of 234,898 were read. About 98% was left.`, "chars 0-5,040 of 234,898", "a count after a range's dash, which is not a part of a whole"],
   ]) {
     const r = one(prose, material);
     ok(r.verdict === "unsupported_numbers" && r.derivedSupported === 0, `${why} stays untraced (${JSON.stringify(r.unsupported)})`);
+  }
+  {
+    // A count after a range's dash is not a part of a whole, so the "N of M"
+    // rule does not trace its rest. The report here writes both figures
+    // beside the share, so the shown-work pass does: (234,898 - 5,040) / 234,898 = 98%.
+    const rangeProse = "Section chars 5,040 of 234,898 were read. About 98% was left.";
+    const rangeMaterial = "chars 0-5,040 of 234,898";
+    ok(checkReportGrounding(rangeProse, rangeMaterial, { derivations: false }).verdict === "unsupported_numbers", "a count after a range's dash is not traced by the \"N of M\" rule");
+    const shown = one(rangeProse, rangeMaterial);
+    ok(shown.verdict === "ok" && shown.derivedBy?.percent_change === 1 && one(rangeProse.replace("98%", "90%"), rangeMaterial).verdict === "unsupported_numbers", `the report's own two figures give the share left, and a wrong share stays untraced (${JSON.stringify(shown.derivedBy)})`);
   }
 
   const certs = "TLS certificate: issuer Sectigo; days left: 45";
@@ -303,6 +322,84 @@ const SRC = new URL("../src/", import.meta.url);
   const tail = "\nlot a 7,777,001 b 1\nlot a 1,111,002 b 1";
   ok(checkReportGrounding("A total of 8,888,003 units.", big + tail).verdict === "unsupported_numbers", "rows past the sum budget are not read");
   ok(checkReportGrounding("A total of 8,888,003 units.", tail).verdict === "ok", "control: the same rows alone are traced");
+}
+
+// ------------------------------------------------------------ 2c. shown work: figures derived from the figures written beside them
+{
+  const M = [
+    "FY2022: contracts $154,478.00", "FY2023: contracts $156,499.00", "FY2024: contracts $155,901.00",
+    "FY2025: contracts $612,300.00", "FY2026: contracts $1,182,200.00",
+    "Agency A: $1,650,806.00", "Agency B: $610,572.00", "sales: 4 (20,000 sh, $2,099,000)", "awards: 42 contracts; 19 grants",
+    "Revenue: FY2025 $4,812,300,000; FY2024 $4,105,700,000.", "weights: 12.0% | 9.0% | 4.5%",
+  ].join("\n");
+  const by = (prose, material = M) => { const r = checkReportGrounding(prose, material); return { v: r.verdict, by: r.derivedBy || {}, un: r.unsupported.map((u) => u.text), r }; };
+  const was = (prose, material = M) => checkReportGrounding(prose, material, { derivations: false }).verdict;
+  // True derivations: each is cleared, by name, and was flagged before.
+  for (const [prose, name, why] of [
+    ["Obligations of $612,300 and $1,182,200 total $1,794,500.", "sum", "a sum of two figures"],
+    ["The three years of $154,478, $155,901 and $612,300 came to $922,679 combined.", "sum", "a sum of three figures the sentence writes in a row"],
+    ["Obligations ran an average of $155,626 a year, at $154,478, $156,499 and $155,901.", "mean", "a mean of three figures"],
+    ["Obligations ran roughly $155,000 a year, between $154,478 and $156,499.", "mean", "a round mean of a range's two ends"],
+    ["Obligations rose from $612,300 to $1,182,200, an increase of $569,900.", "difference", "a difference"],
+    ["Obligations rose from $612,300 to $1,182,200, up 93%.", "percent_change", "a percentage change"],
+    ["Obligations fell from $1,182,200 to $612,300, down 48.2%.", "percent_change", "a percentage change downward, at one decimal"],
+    ["Revenue grew 17.2% to $4.81 billion from $4.11 billion.", "percent_change", "a change recomputed from the material's own figures, not the rounded ones the report writes (4.81 / 4.11 gives 17.0)"],
+    ["Agency A obligated $1,650,806, about 2.7 times the $610,572 of Agency B.", "ratio", "a multiple"],
+    ["The 20,000 shares sold for $2,099,000, an average of $104.95 per share.", "ratio", "a rate"],
+    ["Of the 42 contracts and 19 grants, 61 awards in all, most are small.", "sum", "a sum of counts"],
+    ["Agency B's $610,572 is 27% of the $2,261,378 total.", null, "control: a share whose total the material does not hold"],
+    ["Agency B's $610,572 is 37% of Agency A's $1,650,806.", "percent", "one figure as a percentage of another"],
+    ["The top weights of 12.0% and 9.0% are 21.0% combined.", "sum", "a sum of percentages"],
+    ["The 12.0% weight is 3.0 percentage points above the 9.0% one.", "difference", "a difference of percentages"],
+  ]) {
+    const r = by(prose);
+    if (name === null) { ok(r.v === "unsupported_numbers", `${why} stays unsupported (${JSON.stringify(r.un)})`); continue; }
+    ok(r.v === "ok" && r.by[name] === 1 && r.r.derivedSupported >= 1 && was(prose) === "unsupported_numbers", `${why} is cleared as "${name}", and was flagged before (${r.v} ${JSON.stringify(r.by)} ${JSON.stringify(r.un)})`);
+  }
+  const hedge = by("FY2024 obligations were about $156,000.");
+  ok(hedge.v === "ok" && by("FY2024 obligations were $151,000.").v === "unsupported_numbers" && by("FY2024 obligations were about $166,000.").v === "unsupported_numbers", `a round figure marked approximate is cleared only within its tolerance (${JSON.stringify(hedge.by)})`);
+  // False cases: each stays unsupported and names the figure.
+  for (const [prose, figure, why] of [
+    ["Obligations of $612,300 and $1,182,200 total $1,894,500.", "$1,894,500", "a sum that is wrong by $100,000"],
+    ["Obligations of $612,300 and $1,182,200 total $1,794,501.", "$1,794,501", "a sum that is wrong by $1"],
+    ["Obligations rose from $612,300 to $1,182,200, an increase of $469,900.", "$469,900", "a wrong difference"],
+    ["Obligations rose from $612,300 to $1,182,200, up 83%.", "83%", "a wrong percentage change"],
+    ["Obligations rose from $612,300 to $1,182,200, up 93.9%.", "93.9%", "a change right to the whole percent and wrong at its written decimal (93.07)"],
+    ["Obligations ran an average of $165,626 a year, at $154,478, $156,499 and $155,901.", "$165,626", "a wrong mean"],
+    ["Agency A obligated $1,650,806, about 3.7 times the $610,572 of Agency B.", "3.7", "a wrong multiple"],
+    ["The largest award was $9,999,999, beside $612,300 and $1,182,200.", "$9,999,999", "an invented figure with no derivation"],
+    ["Obligations were $612,300 and $1,182,200. A third party says so. The two total $1,794,500.", "$1,794,500", "a sum whose figures are two sentences back"],
+    ["The two years total $1,794,500.", "$1,794,500", "a true sum the report does not show the figures of"],
+    ["Obligations of $612,300 and $1,182,200 total $1,794,500, or $897,250 each on average, which doubled is $3,589,000.", "$3,589,000", "a chain: a figure derived from a derived figure"],
+    ["Obligations of $612,300 and $1,182,200 were $1,794,500.", "$1,794,500", "a sum the sentence does not name as one"],
+    ["Obligations of $612,300 and $7,777,777 total $8,390,077.", "$8,390,077", "a sum over a figure the material does not hold"],
+  ]) {
+    const r = by(prose);
+    ok(r.v === "unsupported_numbers" && r.un.includes(figure), `${why} stays unsupported (${r.v} ${JSON.stringify(r.un)} ${JSON.stringify(r.by)})`);
+  }
+  const chain = by("Obligations of $612,300 and $1,182,200 total $1,794,500, or $897,250 each on average, which doubled is $3,589,000.");
+  ok(chain.by.sum === 1 && chain.by.mean === 1 && chain.un.length === 1, `in a chain the first step is cleared and the step built on it is not (${JSON.stringify(chain.by)})`);
+  // A percentage is tried against the nearest figures only.
+  const far = "Of 100, 200, 300, 400, 5,000 and 6,000 units, 2% is the share.";
+  ok(DERIVE_PERCENT_OPERANDS === 4 && by(far, "100 | 200 | 300 | 400 | 5,000 | 6,000").v === "unsupported_numbers" && by("Of 100 and 5,000 units, 2% is the share.", "100 | 5,000").v === "ok", "a percentage is tried against the four nearest figures, not every pair in the sentence (100 / 5,000 is out of reach there)");
+  // The field: counts by name, and the old check behind the option.
+  const f = checkReportGrounding("Obligations rose from $612,300 to $1,182,200, an increase of $569,900, or about 93%.", M);
+  ok(f.verdict === "ok" && f.checked === 4 && f.supported === 4 && f.derivedSupported === 2 && JSON.stringify(f.derivedBy) === '{"difference":1,"percent_change":1}', `the field counts figures cleared by derivation, by name (${JSON.stringify(f.derivedBy)})`);
+  const old = checkReportGrounding("Obligations rose from $612,300 to $1,182,200, an increase of $569,900, or about 93%.", M, { derivations: false });
+  ok(old.verdict === "unsupported_numbers" && old.unsupportedCount === 2 && !("derivedBy" in old) && !("derivedBy" in checkReportGrounding("Obligations were $612,300.", M)), "with the pass off the check is the one it was, and a report with no derived figure carries no derivedBy");
+  ok(combineGrounding({ a: f, b: checkReportGrounding("Sold $41.0 million.", "$41.04M") }).derivedSupported === 2, "combined parts add up figures cleared by derivation");
+}
+
+// ------------------------------------------------------------ 2d. the measure script's fixtures
+{
+  const { measureFixture, replayStored } = await import("./report-grounding-measure.js");
+  const m = measureFixture();
+  ok(m.reports >= 20 && m.wrong.length === 0, `the measure fixtures hold no wrong call: no labelled unsupported figure is cleared and no supported one flagged (${JSON.stringify(m.wrong)})`);
+  ok(m.byLabel.unsupported.figures >= 10 && m.byLabel.unsupported.flaggedAfter === m.byLabel.unsupported.figures && m.byLabel.derivable_unshown.flaggedAfter === m.byLabel.derivable_unshown.figures, "every labelled unsupported figure, and every derived figure whose work is not shown, is still flagged");
+  ok(m.byLabel.derivable.figures >= 10 && m.byLabel.derivable.flaggedAfter === 0 && m.byLabel.derivable.flaggedBefore >= m.byLabel.derivable.figures - 1 && m.byLabel.supported.flaggedBefore === 0 && m.byLabel.supported.flaggedAfter === 0, `every labelled derivable figure is cleared, and nearly all were flagged before (${m.byLabel.derivable.flaggedBefore} of ${m.byLabel.derivable.figures})`);
+  ok(m.flaggedAfter < m.flaggedBefore && m.flaggedAfterRewrite === 0 && m.rewritesSimulated === m.flaggedAfter, `reports flagged: ${m.flaggedBefore} before, ${m.flaggedAfter} after, ${m.flaggedAfterRewrite} after a rewrite that follows the note`);
+  const r = replayStored({ report: "# T\n\nA total of $30 from $10 and $20, and $99 more.\n\n## Sources\n1. x 12345", tables: [{ name: "t", columns: ["a"], rows: [["$10"], ["$20"]] }] });
+  ok(r.flaggedBefore === 2 && r.flaggedAfter === 1 && r.derivedBy.sum === 1 && r.tables === 1, `a stored answer is replayed against its own tables, its source list left out (${JSON.stringify(r)})`);
 }
 
 // ------------------------------------------------------------ 3. per-kit fixtures
@@ -467,10 +564,10 @@ for (const [kit, f] of Object.entries(KITS)) {
   }
   const flagged = checkReportGrounding("Revenue was $9.87 billion and margin 44.4%.", "Revenue $1.00B");
   const note = groundingNote(flagged);
-  ok(/did not find 2 figures: \$9\.87 billion, 44\.4%\./.test(note), `the note names the figures (${note})`);
+  ok(/could not confirm 2 figures: \$9\.87 billion, 44\.4%\./.test(note), `the note names the figures and how many (${note})`);
   ok(!/[—–]/.test(note), "the note carries no em or en dash");
   ok(/check (it|them) against the sources/.test(note) && /another calculation from that data, a general fact or an error/.test(note), "the note says a figure may be another calculation, a general fact or an error, and to check it");
-  ok(/as written or as a total, share, remainder or table unit it could recompute/.test(note) && note.endsWith(GROUNDING_NOTE_SCOPE), "the note says what the check recomputes and that it reads figures only");
+  ok(/as written or as a total, average, difference, share, remainder or table unit it could recompute/.test(note) && note.endsWith(GROUNDING_NOTE_SCOPE), "the note says what the check recomputes and that it reads figures only");
   ok(groundingNote(checkReportGrounding("Revenue was $1.0 billion.", "Revenue $1.00B")) === null, "a clean report gets no note");
   ok(groundingNote(null) === null && groundingNote({ verdict: "unchecked" }) === null, "no field, no note");
   {
@@ -482,13 +579,175 @@ for (const [kit, f] of Object.entries(KITS)) {
     if (prev === undefined) delete process.env.REPORT_GROUNDING_NOTE; else process.env.REPORT_GROUNDING_NOTE = prev;
   }
   const one = groundingNote(checkReportGrounding("A $9.87 billion figure.", "x"));
-  ok(/did not find one figure: \$9\.87 billion\. It may be/.test(one) && /check it against/.test(one), "one figure reads in the singular");
+  ok(/could not confirm one figure: \$9\.87 billion\. It may be/.test(one) && /check it against/.test(one), "one figure reads in the singular");
+  {
+    // The honest sentence after the one rewrite (src/report-rewrite.js): it
+    // says a rewrite ran, how many figures the first check missed and how many
+    // are still unconfirmed, and never that the report passed.
+    const NEVER = /\b(passed|verified|all figures|every figure (was|is)|fact-checked|confirmed every|no issues)\b/i;
+    const rw = (state, firstN) => ({ state, firstVerdict: "unsupported_numbers", firstUnsupportedCount: firstN, finalVerdict: "unsupported_numbers", finalUnsupportedCount: flagged.unsupportedCount, derivedSupported: 0 });
+    const kept = groundingNote({ ...flagged, rewrite: rw("kept", 5) });
+    ok(/could not confirm 2 figures: \$9\.87 billion, 44\.4%\. The report was rewritten once to correct or remove the 5 figures a first check did not find, and 2 figures could still not be confirmed\. Each may be/.test(kept) && kept.endsWith(GROUNDING_NOTE_SCOPE), `a rewrite that left figures unconfirmed says so and how many (${kept})`);
+    const discarded = groundingNote({ ...flagged, rewrite: rw("discarded", 2) });
+    ok(/rewritten once to correct or remove the 2 figures a first check did not find, and 2 figures could still not be confirmed/.test(discarded), "so does a rewrite that was no better");
+    const single = groundingNote({ ...checkReportGrounding("A $9.87 billion figure.", "x"), rewrite: { ...rw("discarded", 1), finalUnsupportedCount: 1 } });
+    ok(/could not confirm one figure: \$9\.87 billion\. The report was rewritten once to correct or remove the figure a first check did not find, and one figure could still not be confirmed\. It may be/.test(single), `one figure reads in the singular there too (${single})`);
+    for (const state of ["skipped", "failed", "not_needed"]) ok(groundingNote({ ...flagged, rewrite: rw(state, 2) }) === note, `a rewrite that did not run (${state}) leaves the plain sentence, with no claim that one ran`);
+    ok([note, kept, discarded, single].every((t) => !NEVER.test(t) && !/[—–]/.test(t) && /could not confirm/.test(t)), "no form of the sentence says the report passed");
+    // A report its rewrite cleared has nothing to confirm and gets no sentence at all.
+    ok(groundingNote({ ...checkReportGrounding("Revenue was $1.0 billion.", "Revenue $1.00B"), rewrite: { state: "kept", firstVerdict: "unsupported_numbers", firstUnsupportedCount: 2, finalVerdict: "ok", finalUnsupportedCount: 0, derivedSupported: 0 } }) === null, "a report the rewrite cleared gets no sentence: the page never says a check passed");
+    const prev = process.env.REPORT_GROUNDING_NOTE;
+    process.env.REPORT_GROUNDING_NOTE = "on";
+    ok(shownGroundingNote({ ...flagged, rewrite: rw("kept", 5) }) === kept, "with REPORT_GROUNDING_NOTE on, pages show that same sentence");
+    if (prev === undefined) delete process.env.REPORT_GROUNDING_NOTE; else process.env.REPORT_GROUNDING_NOTE = prev;
+    const parts = combineGrounding({ a: { ...flagged, rewrite: rw("kept", 5) }, b: checkReportGrounding("Sold $41.0 million.", "$41.04M") });
+    ok(parts.parts.a.rewrite?.state === "kept" && parts.parts.a.rewrite.firstUnsupportedCount === 5 && !("rewrite" in parts.parts.b), "combined parts keep each part's rewrite record");
+  }
 
   const c = combineGrounding({ summary: checkReportGrounding("Sold $41.0 million.", "$41.04M"), dossier: flagged, insider: null });
   ok(c.verdict === "unsupported_numbers" && c.unsupportedCount === 2 && c.checked === 3 && c.parts.summary.verdict === "ok" && !("insider" in c.parts), "combined parts add up and keep a per-part verdict");
   ok(combineGrounding({}).verdict === "unchecked", "nothing to combine reads unchecked, not ok");
   const d = combineGrounding({ a: checkReportGrounding("Revenue was $12,345 million.", "(In millions)\nRevenue 12,345"), b: checkReportGrounding("Sold 3,333 shares.", "| 1,111 | 1 |\n| 2,222 | 1 |") });
   ok(d.verdict === "ok" && d.derivedSupported === 2 && d.supported === 2, "combined parts add up their derived figures");
+}
+
+// ------------------------------------------------------------ 5b. the one rewrite (src/report-rewrite.js)
+{
+  const RW = await import("../src/report-rewrite.js");
+  const { withReportDeadline, setReportMinStepForTest } = await import("../src/report-deadline.js");
+  const MATERIAL = "Revenue $1.00B; net income $250M";
+  const BAD = "## Summary\nRevenue was $1.0 billion and net income $250 million. Margin was 44.4% and headcount 9,876.";
+  const GOOD = "## Summary\nRevenue was $1.0 billion and net income $250 million. The material gives no margin or headcount.";
+  const finish = (text) => ({ prose: text, grounding: checkReportGrounding(text, MATERIAL) });
+  const reply = (content, usage = { cost: 0.05, prompt_tokens: 8000, completion_tokens: 2000 }, finish_reason = "stop") => ({ choices: [{ message: { content }, finish_reason }], usage });
+  const quiet = () => {};
+  const run = async (over = {}) => {
+    const calls = [];
+    const sd = over.sd || reply(BAD);
+    const out = await RW.rewriteUnsupported({
+      first: finish(over.draft || BAD), draftText: over.draft || BAD, sd, tookMs: 1000, prompt: "PROMPT", spentUsd: 0.05, capUsd: 0.35, maxTokens: 6000, timeoutMs: 60_000,
+      call: async (messages, max_tokens) => { calls.push({ messages, max_tokens }); if (over.throws) throw over.throws; return over.again === undefined ? reply(GOOD) : over.again; },
+      finish, slug: "test-report", env: {}, log: quiet, ...over.args,
+    });
+    return { out, calls };
+  };
+  RW.resetRewriteStatsForTest();
+
+  // The note names the figures and allows only the material.
+  const note = RW.rewriteNote(finish(BAD).grounding);
+  ok(/could not find these 2 figures there:\n1\. 44\.4% \(in: "[^"]*Margin was 44\.4%[^"]*"\)\n2\. 9,876 /.test(note) && /Use ONLY the material/.test(note) && /remove the figure/.test(note) && !/[—–]/.test(note), `the note names each figure with the words around it, and says correct from the material or remove (${note.slice(0, 160)})`);
+  const many = { unsupportedCount: 40, unsupported: Array.from({ length: 40 }, (_, i) => ({ text: `${i + 1}`, context: "x" })) };
+  ok(RW.rewriteNote(many).split("\n").filter((l) => /^\d+\. /.test(l)).length === RW.REWRITE_FIGURES_NAMED && /these 40 figures there \(the first 25 are listed\)/.test(RW.rewriteNote(many)), "a long list is capped and says so");
+
+  // Kept: one call, the corrected text ships, the record says what happened.
+  let { out, calls } = await run();
+  ok(calls.length === 1 && out.kept === true && out.prose === GOOD && out.grounding.verdict === "ok" && out.spentUsd === 0.05, "a rewrite the check finds fewer untraceable figures in is kept, from one call, and its cost is returned");
+  ok(JSON.stringify(out.grounding.rewrite) === '{"state":"kept","firstVerdict":"unsupported_numbers","firstUnsupportedCount":2,"finalVerdict":"ok","finalUnsupportedCount":0,"derivedSupported":0}' && out.rewrite === out.grounding.rewrite, `the record: first verdict, that a rewrite ran, final verdict, figures cleared by derivation (${JSON.stringify(out.grounding.rewrite)})`);
+  ok(calls[0].messages.length === 3 && calls[0].messages[0].content === "PROMPT" && calls[0].messages[1].role === "assistant" && calls[0].messages[1].content === BAD && calls[0].messages[2].content === note, "the writer is shown the first prompt, its own draft and the note");
+  ok(calls[0].max_tokens === RW.rewriteMaxTokens(reply(BAD), 6000) && calls[0].max_tokens === 2756 && RW.rewriteMaxTokens(reply(BAD), 2000) === 2000 && RW.rewriteMaxTokens({ usage: {} }, 6000) === 6000 && RW.rewriteMaxTokens({ usage: { completion_tokens: 100 } }, 6000) === 1024, "the rewrite may write a little more than the first answer took, never more than the tier's cap");
+
+  // A record of derived figures in the final check.
+  const derivedMaterial = "Revenue $1.00B; net income $250M";
+  const D = "## Summary\nRevenue was $1.0 billion and net income $250 million, a margin of 25%. Headcount was 9,876.";
+  const D2 = "## Summary\nRevenue was $1.0 billion and net income $250 million, a margin of 25%. The material gives no headcount.";
+  ({ out } = await run({ draft: D, again: reply(D2), sd: reply(D) }));
+  ok(derivedMaterial && out.kept && out.grounding.rewrite.firstUnsupportedCount === 1 && out.grounding.rewrite.derivedSupported === 1 && out.grounding.derivedBy.percent === 1, `the record counts the figures the final check cleared by derivation (${JSON.stringify(out.grounding.rewrite)})`);
+
+  // Partly better is still kept, and still says unsupported.
+  const HALF = "## Summary\nRevenue was $1.0 billion and net income $250 million. Margin is not in the material, and headcount was 9,876.";
+  ({ out, calls } = await run({ again: reply(HALF) }));
+  ok(out.kept && out.grounding.verdict === "unsupported_numbers" && out.grounding.rewrite.finalUnsupportedCount === 1 && calls.length === 1 && /rewritten once to correct or remove the 2 figures a first check did not find, and one figure could still not be confirmed/.test(groundingNote(out.grounding)), "a rewrite that fixes some figures is kept after its one try, and the sentence a person reads says one could still not be confirmed");
+
+  // Discarded: no better, worse, gutted, cut short, empty or uncheckable. Always one call.
+  for (const [again, why] of [
+    [reply(BAD), "no better"],
+    [reply(`${BAD} Also 1,111 and 2,222.`), "worse"],
+    [reply("Revenue was $1.0 billion."), "gutted (under 60% of the draft's length)"],
+    [reply(GOOD, undefined, "length"), "cut short"],
+    [reply(""), "empty"],
+    [reply("I cannot write that report again, and this answer is long enough to pass the length rule on its own without a heading."), "not a report (it lost the draft's headings)"],
+  ]) {
+    ({ out, calls } = await run({ again }));
+    ok(calls.length === 1 && out.kept === false && out.prose === BAD && out.grounding.rewrite.state === "discarded" && out.grounding.rewrite.finalVerdict === "unsupported_numbers" && out.grounding.rewrite.finalUnsupportedCount === 2 && out.spentUsd === 0.05, `a rewrite that is ${why} is discarded: the first draft ships, still marked, its cost still counted (${out.grounding.rewrite.state})`);
+  }
+  ok(/could not confirm 2 figures: 44\.4%, 9,876\. The report was rewritten once/.test(groundingNote(out.grounding)), "and the sentence says so");
+
+  // Failed: an upstream error is swallowed; a buyer who hung up is not.
+  ({ out, calls } = await run({ throws: Object.assign(new Error("upstream 502"), { statusCode: 502 }) }));
+  ok(calls.length === 1 && out.kept === false && out.prose === BAD && out.grounding.rewrite.state === "failed" && out.spentUsd === 0, "a rewrite call that throws leaves the first draft as the answer");
+  ok(groundingNote(out.grounding) === groundingNote(finish(BAD).grounding), "and the sentence does not claim a rewrite ran");
+  let threw = null;
+  try { await run({ throws: Object.assign(new Error("gone"), { statusCode: 499, clientGone: true }) }); } catch (e) { threw = e; }
+  ok(threw?.statusCode === 499, "a buyer who hung up during the rewrite is rethrown, not swallowed");
+
+  // Not needed.
+  ({ out, calls } = await run({ draft: GOOD, sd: reply(GOOD) }));
+  ok(calls.length === 0 && out.grounding.rewrite.state === "not_needed" && out.kept === false && out.spentUsd === 0, "a draft the check passes makes no call");
+
+  // The bounds: each skips with no call.
+  const bound = RW.rewriteCostBoundUsd(reply(BAD), { addedChars: 1000, maxTokens: 2756 });
+  // c * max(B/C, (A+B)/(P+C)) * margin, A = P + ceil(1000/2.5) + 64
+  const expectBound = 0.05 * Math.max(2756 / 2000, (8000 + 400 + 64 + 2756) / 10000) * RW.REWRITE_COST_MARGIN;
+  ok(Math.abs(bound - expectBound) < 1e-12 && bound > 0.05, `the cost bound is the first call's cost scaled by the larger of the output ratio and the whole-call ratio, with a margin ($${bound.toFixed(4)})`);
+  // The bound really bounds: for any split of the first call's cost between
+  // prompt and completion prices (prompt no dearer than completion), the
+  // rewrite's worst cost is under it.
+  {
+    const P = 8000, C = 2000, c = 0.05, B = 2756, A = P + 400 + 64;
+    let worst = 0;
+    for (let share = 0; share <= 1.0001; share += 0.05) { // prompt price as a share of the completion price
+      const outPrice = c / (P * share + C), inPrice = outPrice * share;
+      worst = Math.max(worst, A * inPrice + B * outPrice);
+    }
+    ok(worst <= bound && worst > bound / RW.REWRITE_COST_MARGIN - 1e-9, `no price pair that explains the first call's cost makes the rewrite cost more than the bound (worst $${worst.toFixed(4)} <= $${bound.toFixed(4)})`);
+  }
+  ok(RW.rewriteCostBoundUsd({ usage: { cost: 0.05 } }, { maxTokens: 100 }) === null && RW.rewriteCostBoundUsd({ usage: { prompt_tokens: 1, completion_tokens: 1 } }, { maxTokens: 100 }) === null && RW.rewriteCostBoundUsd(reply(BAD), {}) === null, "a first call with no token counts or no cost gives no bound");
+  for (const [over, why, reason] of [
+    [{ args: { spentUsd: 0.30 } }, "the tier's ceiling has no room (spent plus the bound is over it)", "cost"],
+    [{ args: { capUsd: 0.05 + bound * 0.9 } }, "the ceiling is just under what the rewrite could cost", "cost"],
+    [{ sd: reply(BAD, { cost: 0.27, prompt_tokens: 60000, completion_tokens: 7000 }), args: { spentUsd: 0.27 } }, "a large first call used most of the ceiling", "cost"],
+    [{ sd: reply(BAD, {}) }, "the first call reports no usage", "no_usage"],
+    [{ args: { capUsd: null } }, "the kit gives no ceiling", "no_cap"],
+    [{ args: { env: { REPORT_REWRITE: "off" } } }, "REPORT_REWRITE is off", "off"],
+    [{ sd: reply(BAD, undefined, "length") }, "the first draft was itself cut for length", "cut_short"],
+  ]) {
+    const before = RW.rewriteStats().skippedBy[reason];
+    ({ out, calls } = await run(over));
+    ok(calls.length === 0 && out.kept === false && out.prose === BAD && out.spentUsd === 0 && JSON.stringify(Object.keys(out.grounding.rewrite)) === '["state","firstVerdict","firstUnsupportedCount","finalVerdict","finalUnsupportedCount","derivedSupported"]' && out.grounding.rewrite.state === "skipped" && RW.rewriteStats().skippedBy[reason] === before + 1, `no rewrite when ${why}: no call, the first draft ships marked, and the reason (${reason}) is counted, not answered`);
+  }
+  ok(calls.length === 0 && (await run({ args: { spentUsd: 0.05, capUsd: 0.05 + bound * 1.2 } })).calls.length === 1, "control: with room under the ceiling the rewrite runs");
+  // Time: inside a report run with less time left than the first call took.
+  {
+    setReportMinStepForTest(50);
+    const slow = await withReportDeadline(null, "research", () => run({ args: { tookMs: 10 * 60 * 60 * 1000 } }));
+    const quick = await withReportDeadline(null, "research", () => run({ args: { tookMs: 5 } }));
+    setReportMinStepForTest(null);
+    ok(slow.calls.length === 0 && slow.out.grounding.rewrite.state === "skipped" && RW.rewriteStats().skippedBy.time === 1 && quick.calls.length === 1 && quick.out.kept, "no rewrite when the run's deadline has less time left than the first call took; with time left it runs");
+  }
+  // Never a second rewrite: the function calls at most once whatever comes back.
+  const src = readFileSync(new URL("../src/report-rewrite.js", import.meta.url), "utf8");
+  ok((src.match(/await call\(/g) || []).length === 1 && !/while\s*\(|for\s*\(;;/.test(src.slice(src.indexOf("export async function rewriteUnsupported"))), "the rewrite makes one model call and has no loop");
+  const st = RW.rewriteStats();
+  ok(st.runs === st.not_needed + st.kept + st.discarded + st.failed + st.skipped && st.kept >= 3 && st.discarded === 6 && st.failed === 1, `every run is counted once by what it did (${JSON.stringify(st)})`);
+  ok(RW.reportRewriteEnabled({}) && RW.reportRewriteEnabled({ REPORT_REWRITE: "on" }) && !RW.reportRewriteEnabled({ REPORT_REWRITE: " OFF " }), "REPORT_REWRITE=off is the only value that turns the rewrite off");
+
+  // checkedReportProse: the kits' wrapper.
+  const sd = reply(BAD);
+  const w = await RW.checkedReportProse({ sd, tookMs: 5, prompt: "PROMPT", finish, empty: () => new Error("empty"), spentUsd: 0.05, capUsd: 0.35, maxTokens: 6000, call: async () => reply(GOOD), slug: "test-report", env: {}, log: quiet });
+  ok(w.prose === GOOD && w.kept && w.spentUsd === 0.05 && w.grounding.rewrite.state === "kept", "the kits' wrapper finishes the first draft, runs the one rewrite and answers the text that ships");
+  let emptyErr = null;
+  try { await RW.checkedReportProse({ sd: reply(""), prompt: "P", finish: (t) => ({ prose: t, grounding: checkReportGrounding(t, MATERIAL) }), empty: () => Object.assign(new Error("empty"), { statusCode: 502 }), call: async () => reply(GOOD), env: {}, log: quiet }); } catch (e) { emptyErr = e; }
+  ok(emptyErr?.statusCode === 502, "an empty first draft is the kit's own error, with no rewrite");
+
+  // Wiring: every kit that runs the check on its own synthesis runs the rewrite, once.
+  const kitsDir = new URL("../src/tools/", import.meta.url);
+  const wired = [], unwired = [];
+  for (const f of readdirSync(kitsDir).filter((x) => x.endsWith("-kit.js"))) {
+    const text = readFileSync(new URL(f, kitsDir), "utf8");
+    if (!/checkReportGrounding\(/.test(text)) continue;
+    (/checkedReportProse\(|rewriteUnsupported\(/.test(text) ? wired : unwired).push(f);
+  }
+  ok(wired.length >= 12 && unwired.length === 0, `every kit that fact-checks its own synthesis runs the one rewrite (${wired.length} wired; not wired: ${unwired.join(", ") || "none"})`);
 }
 
 // ------------------------------------------------------------ 6. wiring (static)

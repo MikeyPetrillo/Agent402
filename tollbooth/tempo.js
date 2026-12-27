@@ -24,14 +24,38 @@
 // the splits must total strictly LESS than the price (the remainder is the
 // operator's); validated at config time so a bad split never mints a
 // challenge nobody can pay.
+import { readPayTo } from "./settings.js";
+import { keccak256Hex } from "./keccak.js";
 import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 const SCHEME = "Payment";
+export { keccak256Hex };
 export const TEMPO_MAINNET_CHAIN_ID = 4217;
 /** USDC.e on Tempo mainnet (138/141 registry sellers + mppx's mainnet default). */
 export const TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
 /** PathUSD - mppx's TESTNET default; accepted if the operator lists it. */
 export const TEMPO_PATHUSD = "0x20c0000000000000000000000000000000000000";
+/** OUSD on Tempo mainnet: the one dollar token some agent wallets hold. */
+export const TEMPO_OUSD = "0x20c0000000000000000000006a37DA5C996874BE";
+/** The Tempo dollar tokens `currency` / `currencies` take by name (any case),
+ *  beside a raw token address. Each has six decimals on Tempo mainnet, read
+ *  from the token's own decimals(); the hosted server's table lists the same
+ *  three under the same names. */
+export const TEMPO_TOKENS = Object.freeze([
+  Object.freeze({ name: "usdc", label: "USDC.e", address: TEMPO_USDC_E, decimals: 6 }),
+  Object.freeze({ name: "pathusd", label: "pathUSD", address: TEMPO_PATHUSD, decimals: 6 }),
+  Object.freeze({ name: "ousd", label: "OUSD", address: TEMPO_OUSD, decimals: 6 }),
+]);
+/** What a gate offers when neither `currency` nor `currencies` is set: USDC.e
+ *  first (a stock client pays the first tempo challenge it can), then OUSD, so
+ *  a wallet that holds only one of the two can pay. */
+export const TEMPO_DEFAULT_CURRENCIES = Object.freeze([TEMPO_USDC_E, TEMPO_OUSD]);
+/** One `currency` entry: a token name becomes its address; anything else is kept as written. */
+export function resolveTempoToken(entry) {
+  const s = String(entry ?? "").trim();
+  const hit = TEMPO_TOKENS.find((t) => t.name === s.toLowerCase());
+  return hit ? hit.address : s;
+}
 const DEFAULT_API_BASE = "https://api.tempo.xyz";
 const HEX_ADDR = /^0x[0-9a-fA-F]{40}$/;
 const HEX = /^0x[0-9a-fA-F]+$/;
@@ -75,12 +99,18 @@ export function tempoConfig(cfg = {}) {
   if (!apiKey) throw new Error("tollbooth tempo: `apiKey` (Tempo API key with the mpp:write scope) is required");
   if (!HEX_ADDR.test(recipient)) throw new Error("tollbooth tempo: `recipient` must be a 0x EVM address (your Tempo payTo)");
   const decimals = Number.isInteger(cfg.decimals) ? cfg.decimals : 6;
-  const currencies = (Array.isArray(cfg.currencies) ? cfg.currencies : [cfg.currency || TEMPO_USDC_E]).map((c) => String(c).trim()).filter(Boolean);
-  if (!currencies.length || !currencies.every((c) => HEX_ADDR.test(c))) throw new Error("tollbooth tempo: `currency`/`currencies` must be TIP-20 token addresses (default USDC.e)");
+  readPayTo(recipient, "tollbooth tempo: recipient (TOLLBOOTH_TEMPO_RECIPIENT)");
+  // What the seller set is what is offered, in its order: `currencies`, else
+  // the one `currency`, else the default pair. A name stands for its address.
+  const listed = Array.isArray(cfg.currencies) ? cfg.currencies : cfg.currency ? [cfg.currency] : TEMPO_DEFAULT_CURRENCIES;
+  const currencies = [];
+  for (const c of listed.map(resolveTempoToken).filter(Boolean)) if (!currencies.some((x) => x.toLowerCase() === c.toLowerCase())) currencies.push(c);
+  if (!currencies.length || !currencies.every((c) => HEX_ADDR.test(c))) throw new Error("tollbooth tempo: `currency`/`currencies` must be TIP-20 token addresses or the names usdc, pathusd, ousd (default USDC.e then OUSD)");
   const chainId = Number.isInteger(cfg.chainId) ? cfg.chainId : TEMPO_MAINNET_CHAIN_ID;
   const timeoutSeconds = Number.isFinite(cfg.timeoutSeconds) && cfg.timeoutSeconds > 0 ? cfg.timeoutSeconds : 300;
   const splits = Array.isArray(cfg.splits) ? cfg.splits.map((s, i) => {
     if (!s || !HEX_ADDR.test(String(s.recipient || ""))) throw new Error(`tollbooth tempo: splits[${i}].recipient must be a 0x address`);
+    readPayTo(s.recipient, `tollbooth tempo: splits[${i}].recipient (TOLLBOOTH_TEMPO_SPLITS)`);
     const amount = toBaseUnits(s.amount, decimals);
     if (amount <= 0n) throw new Error(`tollbooth tempo: splits[${i}].amount must be > 0`);
     return { recipient: s.recipient, amount };
@@ -263,54 +293,10 @@ export function tempoProblem(kind, detail) {
 // transaction landed. The txid commits to the signed bytes, so the candidates
 // are exact, the submitted form and its v-swapped twin, never a time-window
 // or payer heuristic. Fails closed on every uncertainty. Dependency-free like
-// the rest of this file: keccak-256 is implemented below (BigInt lanes, it
+// the rest of this file: keccak-256 is in keccak.js (BigInt lanes, it
 // runs at most once per FAILED broadcast, so speed is irrelevant) and pinned
 // against standard vectors plus the live incident transaction in the tests.
 // ---------------------------------------------------------------------------
-
-const KECCAK_RC = [
-  "0x0000000000000001", "0x0000000000008082", "0x800000000000808a", "0x8000000080008000",
-  "0x000000000000808b", "0x0000000080000001", "0x8000000080008081", "0x8000000000008009",
-  "0x000000000000008a", "0x0000000000000088", "0x0000000080008009", "0x000000008000000a",
-  "0x000000008000808b", "0x800000000000008b", "0x8000000000008089", "0x8000000000008003",
-  "0x8000000000008002", "0x8000000000000080", "0x000000000000800a", "0x800000008000000a",
-  "0x8000000080008081", "0x8000000000008080", "0x0000000080000001", "0x8000000080008008",
-].map(BigInt);
-const KECCAK_RHO = [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14];
-const U64 = (1n << 64n) - 1n;
-
-function keccakF(A) {
-  const rotl = (v, n) => n === 0n ? v : (((v << n) & U64) | (v >> (64n - n)));
-  for (let round = 0; round < 24; round++) {
-    const C = [0, 1, 2, 3, 4].map((x) => A[x] ^ A[x + 5] ^ A[x + 10] ^ A[x + 15] ^ A[x + 20]);
-    for (let x = 0; x < 5; x++) {
-      const D = C[(x + 4) % 5] ^ rotl(C[(x + 1) % 5], 1n);
-      for (let y = 0; y < 5; y++) A[x + 5 * y] ^= D;
-    }
-    const B = new Array(25);
-    for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) B[y + 5 * ((2 * x + 3 * y) % 5)] = rotl(A[x + 5 * y], BigInt(KECCAK_RHO[x + 5 * y]));
-    for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) A[x + 5 * y] = B[x + 5 * y] ^ ((~B[((x + 1) % 5) + 5 * y] & U64) & B[((x + 2) % 5) + 5 * y]);
-    A[0] ^= KECCAK_RC[round];
-  }
-}
-
-/** keccak-256 of a Buffer, as a 0x hex string. Original Keccak padding
- *  (0x01 … 0x80), NOT SHA-3's 0x06, Ethereum txids use the former. */
-export function keccak256Hex(buf) {
-  const rate = 136;
-  const padded = Buffer.alloc(Math.ceil((buf.length + 1) / rate) * rate);
-  buf.copy(padded);
-  padded[buf.length] = 0x01;
-  padded[padded.length - 1] |= 0x80;
-  const A = new Array(25).fill(0n);
-  for (let off = 0; off < padded.length; off += rate) {
-    for (let i = 0; i < rate / 8; i++) A[i] ^= padded.readBigUInt64LE(off + i * 8);
-    keccakF(A);
-  }
-  const out = Buffer.alloc(32);
-  for (let i = 0; i < 4; i++) out.writeBigUInt64LE(A[i], i * 8);
-  return `0x${out.toString("hex")}`;
-}
 
 /** The txids this signed Tempo transaction could have landed under: the
  *  submitted bytes, plus (when the envelope verifiably ends with the 65-byte

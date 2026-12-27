@@ -9,7 +9,13 @@
 // that hosts already accept, a product token of its own, and the link to the
 // page that says who we are. None is the bare `Agent402/1.0`.
 
-export const INFO_URL = "https://agent402.tools/crawler";
+// The link is the hosted service's /crawler page on the hosted service. A
+// server run by someone else links its own /crawler page and its operator's
+// contact address (or none), so a site reading its logs is never pointed at a
+// company that did not send the request (src/operator-identity.js).
+import { fetcherInfoUrl, operatorIdentity } from "./operator-identity.js";
+
+export const INFO_URL = fetcherInfoUrl();
 const compatible = (token) => `Mozilla/5.0 (compatible; ${token}/1.0; +${INFO_URL})`;
 
 /** The index crawler: robots.txt, the x402 manifest, /openapi.json and the
@@ -48,8 +54,8 @@ export const SITE_CRAWL_UA = `${SITE_CRAWL_TOKEN}/1.0 (+${INFO_URL})`;
  *  a contact address (Open Food Facts: "AppName/Version (ContactEmail)"):
  *  the data token, the contact and the /crawler link. */
 export const DATA_TOKEN = "Agent402-Data";
-export const DATA_CONTACT = "help@agent402.tools";
-export const DATA_UA = `${DATA_TOKEN}/1.0 (${DATA_CONTACT}; +${INFO_URL})`;
+export const DATA_CONTACT = operatorIdentity().contactEmail;
+export const DATA_UA = `${DATA_TOKEN}/1.0 (${DATA_CONTACT ? `${DATA_CONTACT}; ` : ""}+${INFO_URL})`;
 
 /** The search-suggest tool's read of Wikipedia's opensearch API
  *  (src/tools/wikipedia-suggest.js), in the form Wikimedia's User-Agent
@@ -57,7 +63,7 @@ export const DATA_UA = `${DATA_TOKEN}/1.0 (${DATA_CONTACT}; +${INFO_URL})`;
  *  <library/framework>/<version>`: a bot name, the /crawler link and a
  *  contact address, then the component with its version. */
 export const SUGGEST_TOKEN = "Agent402SuggestBot";
-export const SUGGEST_UA = `${SUGGEST_TOKEN}/1.0 (${INFO_URL}; ${DATA_CONTACT}) search-suggest/1.0`;
+export const SUGGEST_UA = `${SUGGEST_TOKEN}/1.0 (${INFO_URL}${DATA_CONTACT ? `; ${DATA_CONTACT}` : ""}) search-suggest/1.0`;
 
 /** The string we retired; no component sends it bare. */
 export const RETIRED_BARE_UA = "Agent402/1.0";

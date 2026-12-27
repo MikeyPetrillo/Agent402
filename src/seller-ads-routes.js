@@ -8,72 +8,109 @@ import { createLimiter as createRateLimiter, limitedWithRetryAfter } from "./rat
 import { NOT_CHARGED } from "./not-charged.js";
 import { jsSrc } from "./ledger-chrome.js";
 import { adShell } from "./sponsored-listing-copy.js";
+import { adCard, AD_CSS } from "./search-page.js";
+import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { sponsoredAddressKey } from "./sponsored-listing.js";
-import { sellerAdsOrderPage, sellerAdManagePage, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, sellerAdSendLine } from "./seller-ads-copy.js";
-import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsMax, sellerAdsUsdc } from "./sponsored-switch.js";
+import { sellerAdsOrderPage, sellerAdManagePage, sellerAdEndedPage, AD_ENDED, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, sellerAdSendLine, SELLER_AD_FREE_LINE, SELLER_AD_PUBLISH_TEXT, SELLER_AD_PUBLISH_STOP } from "./seller-ads-copy.js";
+import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsMax, sellerAdsUsdc, sellerAdsFreeWeeks } from "./sponsored-switch.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { usdcRegionOf } from "./seller-ads-usdc.js";
 import { AD_ID_RE, startAnswer } from "./seller-ads.js";
+import { audienceField } from "./ad-audience-copy.js";
+import { INVITE_DAYS } from "./seller-ad-free.js";
+import { operatorSellerAdsPage } from "./operator-seller-ads.js";
 import { REFUND_CHECK_PATH, REFUND_SEND_PATH } from "./seller-ad-refund-click.js";
 
 const COUNTRIES = SELLER_AD_COUNTRIES;
+// The card's own rules, and those of the page around it that would undo them (as SPOT_CSS, src/market-ad.js).
+const AD_CARD_CSS = `.sl-body .sp-ad p{margin:0;}.sl-body .sp-ad .sp-ad-words{font-size:var(--fs-base);margin:var(--sp-3) 0 0;}.sl-body .sp-ad .sp-ad-note{font-size:var(--fs-sm);line-height:1.55;}\n${AD_CSS}`;
 /** The longest sentence of its own the operator adds to a decline. */
 const NOTE_MAX = 240;
 
-export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic, redact = (t) => t }) {
-  const orders = createRateLimiter("seller-ads-order", { perMin: 3, perHour: 10 });
-  const checks = createRateLimiter("seller-ads-check", { perMin: 4, perHour: 30 });
+export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic, audience = () => ({}), income = async () => null, redact = (t) => t }) {
+  // What costs us is bounded: an order kept, and a check that reaches outside. A field put right, or a card page opened
+  // again, spends neither; `tries` only stops a flood.
+  const tries = createRateLimiter("seller-ads-try", { perMin: 30, perHour: 600 });
+  const orders = createRateLimiter("seller-ads-order", { perMin: 10, perHour: 60 });
+  const checks = createRateLimiter("seller-ads-check", { perMin: 10, perHour: 60 });
   const reads = createRateLimiter("seller-ads-read", { perMin: 30, perHour: 600 });
   const private_ = (res) => res.set("Cache-Control", "private, no-store").set("X-Robots-Tag", "noindex");
   const refuse = (res, e) => {
     const status = Number(e?.statusCode) || 500;
     if (e?.retryAfter) res.set("Retry-After", String(e.retryAfter));
-    return res.status(status).json({ error: status === 500 ? `the request could not be completed. ${NOT_CHARGED}` : redact(String(e.message)).slice(0, 300), ...(e?.code === "board_full" ? { reason: "board_full", opensAt: e.opensAt } : {}) });
+    return res.status(status).json({ error: status === 500 ? `the request could not be completed. ${NOT_CHARGED}` : redact(String(e.message)).slice(0, 600), ...(e?.retryAfter ? { retryAfterSeconds: e.retryAfter } : {}), ...(e?.code === "board_full" ? { reason: "board_full", opensAt: e.opensAt } : {}) });
   };
-  const limited = (req, res, limiter) => limitedWithRetryAfter(res, limiter.check(clientIp(req))) && (res.status(429).json({ error: "too many requests from this address; try again later" }), true);
+  const waitWords = (s) => (s < 100 ? `${s} seconds` : `${Math.ceil(s / 60)} minutes`);
+  const tooMany = (s) => `That is more tries than we take from one address at once. Try again in ${waitWords(s)}. If you can't wait, write to ${COMPANY_MAILBOXES.operator} and a person will help you order`;
+  const limited = (req, res, limiter) => { const r = limiter.check(clientIp(req)); return limitedWithRetryAfter(res, r) && (res.status(429).json({ error: tooMany(r.retryAfterSeconds), retryAfterSeconds: r.retryAfterSeconds }), true); };
+  /** The same bound, spent only where the work starts. */
+  const spendOf = (req, limiter) => () => { const r = limiter.check(clientIp(req)); if (r.limited) throw Object.assign(new Error(tooMany(r.retryAfterSeconds)), { statusCode: 429, retryAfter: r.retryAfterSeconds }); };
+  /** The seller's reading of its order, with its ad drawn as a page draws it. */
+  const seen = (s) => (s.preview ? { ...s, previewHtml: adCard({ sponsored: [s.preview], sponsoredPolicy: `${baseUrl}${SPONSORED_POLICY_PATH}` }) } : s);
   const keyOf = (req) => { const m = /^(ad_[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/.exec(typeof req.body?.key === "string" ? req.body.key : ""); return m ? [m[1], m[2]] : ["", ""]; };
   const shown = (req, res, next) => (sellerAdTextsServed() ? next() : next("route"));
   const sold = (req, res, next) => (sellerAdsForSale() ? next() : next("route"));
 
-  app.get(SELLER_ADS_PATH, sold, (_req, res) => htmlCache(res, 300, 900).send(sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries: COUNTRIES, max: sellerAdsMax() })));
-  app.get(SELLER_AD_MANAGE_PATH, shown, (_req, res) => private_(res).type("html").send(sellerAdManagePage(baseUrl, { adShell, jsSrc })));
+  app.get(SELLER_ADS_PATH, sold, (_req, res) => htmlCache(res, 300, 900).send(sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries: COUNTRIES, max: sellerAdsMax(), audience: audience() })));
+  app.get(SELLER_AD_MANAGE_PATH, shown, (_req, res) => private_(res).type("html").send(sellerAdManagePage(baseUrl, { adShell, jsSrc, adCss: AD_CARD_CSS })));
   app.get("/api/seller-ads", sold, (req, res) => {
+    const totals = audienceField(audience());
     res.set("Cache-Control", "no-store").json({
       priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
       ...(sellerAdsReadFirst() ? { starts: { when: "once we have read the ad, normally within one business day of payment; its days count from then", owedBackInFullIfNotReadWithinDays: SELLER_AD_REVIEW_MAX_DAYS, exception: SELLER_AD_SCREEN_WAIT } } : {}),
       refunds: sellerAdsReadFirst() ? `${SELLER_AD_REFUND_LINE} ${sellerAdSendLine()}` : SELLER_AD_REFUND_LINE,
       ...(sellerAdsUsdc() ? { usdc: { locationAllowed: usdcRegionOf(saleLocationOf(req)) !== null, where: SELLER_AD_USDC_WHERE, check: "payWith in the checkout's answer names what that checkout takes", refunds: SELLER_AD_USDC_REFUND_LINE } } : {}),
-      order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", legalName: "registered business name", country: "US", email: "for the receipt", agree: true } },
-      next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix.",
+      ...(totals ? { audience: totals } : {}),
+      ...(sellerAdsFreeWeeks() ? { freeWeek: { by: "invitation only", what: SELLER_AD_FREE_LINE, order: "add \"code\" and \"publishResults\": true to the order", publishResults: SELLER_AD_PUBLISH_TEXT, stop: SELLER_AD_PUBLISH_STOP } } : {}),
+      order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", page: "optional: your page for people (https, same domain)", legalName: "registered business name", country: "US", email: "for the receipt, and for the report when the ad ends", agree: true } },
+      next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix. Until it is paid, /api/seller-ads/edit changes its name, text or page (once it runs, new words wait until we have read them), and /api/seller-ads/status shows the ad as an answer carries it (preview).",
     });
   });
   app.post("/api/seller-ads", sold, async (req, res) => {
     private_(res);
-    if (limited(req, res, orders)) return;
+    if (limited(req, res, tries)) return;
     try {
-      const ad = await ads.create(req.body), key = `${ad.id}.${ad.token}`;
+      const ad = await ads.create(req.body, { spend: spendOf(req, orders) }), key = `${ad.id}.${ad.token}`;
       const s = await ads.status(ad.id, ad.token);
-      res.status(201).json({ id: ad.id, key, privatePage: `${baseUrl}${SELLER_AD_MANAGE_PATH}#${key}`, proof: s.proof, board: s.board, next: "publish the record, then POST {\"key\"} to /api/seller-ads/checkout; keep the key private" });
+      res.status(201).json({ id: ad.id, key, privatePage: `${baseUrl}${SELLER_AD_MANAGE_PATH}#${key}`, proof: s.proof, board: s.board, ...(s.free ? { free: true } : {}), ...(s.wordNotes ? { wordNotes: s.wordNotes, ...(s.plainerText ? { plainerText: s.plainerText } : {}), wordNotesMean: "these words may be a problem. They stop nothing: change them with /api/seller-ads/edit, or go on as written. A person reads every ad and decides" } : {}), next: `publish the record, then POST {"key"} to /api/seller-ads/checkout${s.free ? ", which places your free ad and charges nothing" : ""}; keep the key private` });
     } catch (e) { refuse(res, e); }
   });
   app.post("/api/seller-ads/status", shown, async (req, res) => {
     private_(res);
     if (limited(req, res, reads)) return;
-    try { res.json(await ads.status(...keyOf(req))); } catch (e) { refuse(res, e); }
+    try { res.json(seen(await ads.status(...keyOf(req)))); } catch (e) { refuse(res, e); }
   });
   app.post("/api/seller-ads/checkout", sold, async (req, res) => {
     private_(res);
-    if (limited(req, res, checks)) return;
+    if (limited(req, res, tries)) return;
     try {
-      const r = await ads.checkout(...keyOf(req), sponsoredAddressKey(clientIp(req)), { location: saleLocationOf(req) });
+      const r = await ads.checkout(...keyOf(req), sponsoredAddressKey(clientIp(req)), { location: saleLocationOf(req), spend: spendOf(req, checks) });
+      if (r.free) return res.json({ free: true, status: r.status, next: `${NOT_CHARGED} We read the ad before it starts; its state is on the private page and at /api/seller-ads/status.` });
       if (r.url) return res.json({ url: r.url, ...(sellerAdsUsdc() ? { payWith: r.usdc ? ["card", "usdc"] : ["card"] } : {}) });
       res.status(r.retry ? 503 : 422).json({ error: `the ad did not pass every check. ${NOT_CHARGED}`, failures: r.failures });
     } catch (e) { refuse(res, e); }
   });
-  // The ad's link (SELLER_AD_LINK_PATH): one added to a count, then on to the seller. The address is
-  // the stored one of a running ad, never one a request names.
+  // {"key", "name"?, "text"?, "page"?}: change an order that is not paid yet (an open card page is closed first), or send new words for an ad that runs, which wait for a person.
+  app.post("/api/seller-ads/edit", sold, async (req, res) => {
+    private_(res);
+    if (limited(req, res, tries)) return;
+    try { const [id, token] = keyOf(req); await ads.edit(id, token, req.body); res.json(seen(await ads.status(id, token))); } catch (e) { refuse(res, e); }
+  });
+  // {"key"}: the seller left the card page without paying: it is closed and its place is free.
+  app.post("/api/seller-ads/cancel", shown, async (req, res) => {
+    private_(res);
+    if (limited(req, res, tries)) return;
+    try { res.json(await ads.cancel(...keyOf(req))); } catch (e) { refuse(res, e); }
+  });
+  // The ad's link (SELLER_AD_LINK_PATH): one added to a count (by the place `from` names and
+  // what the opener calls itself), then on: a browser to a page for people, anything else to the
+  // address an agent calls. Each is a stored one of a running ad, never one a request names. One that ran and ended says so (410).
   app.get("/sponsored/go/:id", shown, (req, res, next) => {
-    const to = AD_ID_RE.test(req.params.id) ? ads.follow(req.params.id, { count: req.method === "GET" && !ownTraffic(req) }) : null;
+    const to = AD_ID_RE.test(req.params.id) ? ads.follow(req.params.id, { count: req.method === "GET" && !ownTraffic(req), from: req.query?.from, ua: req.headers["user-agent"], who: clientIp(req) }) : null;
+    if (!to && ads.over(req.params.id)) {
+      private_(res).status(410);
+      return req.accepts(["json", "html"]) === "html" ? res.type("html").send(sellerAdEndedPage(baseUrl, { adShell })) : res.json({ error: AD_ENDED, reason: "ad_ended" });
+    }
     if (!to) return next();
     res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").set("Referrer-Policy", "no-referrer").redirect(302, to);
   });
@@ -83,6 +120,12 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     res.set("Cache-Control", "no-store");
     try { res.json(await ads.report()); } catch (e) { refuse(res, e); }
+  });
+  // The same for a person (src/operator-seller-ads.js), with the income line. Its buttons call approve and decline below.
+  app.get("/__operator/seller-ads", async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    private_(res);
+    try { res.type("html").send(operatorSellerAdsPage(baseUrl, await ads.report(), await income().catch(() => null))); } catch { res.status(500).type("text/plain").send("the seller ads could not be read right now"); }
   });
   const act = (run) => async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
@@ -95,14 +138,20 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   const ended = ({ ad, refund, held = null }) => ({ status: ad.status, refundUsd: (refund?.cents || 0) / 100, refunds: ad.refunds.map(({ key, cents, state }) => ({ key, usd: cents / 100, state })), ...(refund?.cents > 0 && ad.refunds.some((r) => r.state === "approval") ? { next: "nothing was sent: POST /__operator/seller-ads/refund-approve approves and sends the refund" } : {}), ...(refund?.unseen ? { note: "the payment's refunds could not be read, so a part that already went back is not counted here; refund-approve reads them again before anything is sent" } : {}), ...(held ? { held: true, sanctionsEvent: held.eventRecorded ? "recorded" : "not recorded: record it by hand" } : {}) });
   // {"id"}: a paid ad that waits was read and may run: it starts now, and its days count from now. `showing` false: its address failed our last check, and it is not shown until one passes.
   app.post("/__operator/seller-ads/approve", body, act(async (id) => startAnswer(await ads.approve(id))));
-  // {"id", "reason", "note"?}: a paid ad that waits was read and will not run: the whole price is owed back, and the seller is told the reason's sentence.
+  // {"id", "of"}: the new words of an ad that runs were read (`of`: their digest, in our mail and on the page) and are shown from now, or are not.
+  app.post("/__operator/seller-ads/approve-words", body, act(async (id, b) => { const a = await ads.approveWords(id, b.of); return { status: a.status, name: a.name, text: a.text }; }));
+  app.post("/__operator/seller-ads/decline-words", body, act(async (id, b) => ({ status: (await ads.declineWords(id, b.of)).status })));
+  // {"id", "reason", "words"?, "note"?}: a paid ad that waits was read and will not run: the whole price is owed back, and the seller is told the reason's sentence.
   app.post("/__operator/seller-ads/decline", body, act(async (id, b) => {
     const reasons = Object.keys(SELLER_AD_DECLINE_REASONS), bad = (m) => Object.assign(new Error(m), { statusCode: 400 });
     if (typeof b.reason !== "string" || !Object.hasOwn(SELLER_AD_DECLINE_REASONS, b.reason)) throw bad(`pass {"id", "reason"}: the reason is one of ${reasons.join(", ")}`);
     const note = b.note == null ? null : typeof b.note === "string" ? b.note.replace(/\s+/g, " ").trim() : false;
     // One plain sentence for the seller's email: no control or hidden character, no markup, no web address.
     if (note === false || (note && (note.length > NOTE_MAX || /[^\x20-\x7e]|[<>]|https?:|www\./i.test(note)))) throw bad(`"note" is one plain sentence of at most ${NOTE_MAX} characters: ASCII letters, digits and punctuation, no markup and no web address`);
-    return ended(await ads.decline(id, { why: b.reason, note: note || null }));
+    // The ad's own words at fault, which the seller is told: a decline for its words names them.
+    const words = b.words == null ? null : typeof b.words === "string" ? b.words.normalize("NFC").replace(/\s+/g, " ").trim() : false;
+    if (words === false || (words && words.length > 160) || (b.reason === "words" && !words)) throw bad('"words" are the words at fault, copied from the ad: a decline for its words names them');
+    return ended(await ads.decline(id, { why: b.reason, words: words || null, note: note || null }));
   }));
   // {"id", "paused": true|false}: its time stops while it is paused.
   app.post("/__operator/seller-ads/pause", body, act(async (id, b) => { if (typeof b.paused !== "boolean") throw Object.assign(new Error('pass {"id", "paused": true|false}'), { statusCode: 400 }); return { status: (await ads.setPaused(id, b.paused)).status }; }));
@@ -123,6 +172,20 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
     const r = await ads.refundReturned(id, { key: b.key ?? null, cents, live: b.live === true });
     return { ...r, sent: false, next: r.live ? "recorded; to correct it, send the right total" : 'nothing was recorded: add "live": true to record it' };
   }));
+  // {"days"?}: an invitation to one free week (src/seller-ad-free.js); its code is in this answer and nowhere else.
+  app.post("/__operator/seller-ads/invite", body, async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    res.set("Cache-Control", "no-store");
+    try { res.json({ ok: true, ...(await ads.invite(req.body?.days ?? INVITE_DAYS)), next: "send the code and the order page to the seller now: it is not shown again" }); } catch (e) { refuse(res, e); }
+  });
+  // {"id": "inv_..."}: withdraw one that was not used.
+  app.post("/__operator/seller-ads/invite-withdraw", body, async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    res.set("Cache-Control", "no-store");
+    try { res.json({ ok: true, ...(await ads.withdraw(req.body?.id)) }); } catch (e) { refuse(res, e); }
+  });
+  // {"id"}: the seller of a free ad asked us by email to stop publishing its results. Recorded once with its time; publish nothing of it after.
+  app.post("/__operator/seller-ads/publish-stop", body, act(async (id) => ({ publishStoppedAt: (await ads.stopPublishing(id)).publishStoppedAt })));
   // {"code"}: the owner's click (src/seller-ad-refund-click.js), asked by a workflow whose run is public. Each answers one
   // word: whether the code still stands (sends nothing), and what became of the send. Why not is mailed to us, never answered.
   const checksOfCode = createRateLimiter("seller-ads-refund-check", { perMin: 6, perHour: 30 }), sendsByCode = createRateLimiter("seller-ads-refund-send", { perMin: 6, perHour: 30 });

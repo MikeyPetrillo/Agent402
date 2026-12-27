@@ -44,6 +44,28 @@ export function unansweredSettings(env = process.env) {
 export const callerOf = (key) => (typeof key === "string" && key ? key.slice(0, 32) : "background");
 
 /**
+ * How many distinct callers a list of caller keys proves. A key made under
+ * the service's shared secret is one caller on every replica. A key made
+ * under a process's own secret (it ends in "@" and that process's mark; no
+ * shared secret is set) is one caller on that process only: the same caller
+ * has another key on another replica, so such keys are counted per process
+ * and the largest process count stands, never their sum.
+ */
+export function distinctCallers(keys) {
+  const shared = new Set(), byProcess = new Map();
+  for (const k of keys) {
+    const key = String(k), at = key.lastIndexOf("@");
+    if (at < 0) { shared.add(key); continue; }
+    const mark = key.slice(at + 1);
+    if (!byProcess.has(mark)) byProcess.set(mark, new Set());
+    byProcess.get(mark).add(key);
+  }
+  let most = 0;
+  for (const set of byProcess.values()) most = Math.max(most, set.size);
+  return shared.size + most;
+}
+
+/**
  * One link's recent deadlines of ours. note(caller) records one; reached()
  * says whether the window now holds the pattern; clear() forgets them (an
  * answer from the link). Bounded: at most 256 events kept.
@@ -60,9 +82,9 @@ export function createUnansweredTracker({ env = process.env, now = Date.now } = 
     reached() {
       trim();
       const s = unansweredSettings(env);
-      return events.length >= s.minCalls && new Set(events.map((e) => e.caller)).size >= s.minCallers;
+      return events.length >= s.minCalls && distinctCallers(events.map((e) => e.caller)) >= s.minCallers;
     },
     clear() { events = []; },
-    state() { trim(); return { deadlines: events.length, callers: new Set(events.map((e) => e.caller)).size }; },
+    state() { trim(); return { deadlines: events.length, callers: distinctCallers(events.map((e) => e.caller)) }; },
   };
 }

@@ -243,6 +243,15 @@ try {
     for (const v of [old, respellings(old)[1], respellings(old)[4]]) again.push((await claim(call(v), ip)).attested === true);
     ok(again.every((x) => !x), `a token spent under its former mark is not claimed again, as sent or respelled (${again})`);
     ok((await redis.keys("*fca-aat*")).length === before, "nothing new is kept for it");
+    // A token spent before under another case of the scheme or of the
+    // parameter name, presented now as usually written, is still spent.
+    const cased = [];
+    for (const respell of [(i) => `privatetoken token="${i}"`, (i) => `PRIVATETOKEN token=${i}`, (i) => `PrivateToken TOKEN="${i}"`, (i) => `privatetoken Token=${i}`]) {
+      const t = await mint(), was = respell(/token="([^"]+)"/.exec(t)[1]);
+      await redis.set(like.replace(await L.attestationDigest(unspent), createHash("sha256").update(was).digest("hex")), "1");
+      cased.push((await claim(call(t), ip)).attested === true);
+    }
+    ok(cased.every((x) => !x), `a token spent under another case of the scheme or parameter name is not claimed again (${cased})`);
     delete process.env.LINK_IDENTITY_IP_PER_DAY;
     for (const c of [plain, probe]) await finish(c);
   }

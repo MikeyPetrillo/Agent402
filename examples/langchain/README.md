@@ -1,4 +1,4 @@
-# LangChain.js + Agent402 -- runnable demo
+# LangChain.js + Agent402: runnable demo
 
 Proves that the [`agent402-structured-tools`](https://www.npmjs.com/package/agent402-structured-tools) adapter works: `agent402ToolSpecs()` returns four meta-tools (find/route/call/about) with built-in proof-of-work payment. No wallet, no API key, no framework install required.
 
@@ -18,7 +18,7 @@ Expected output:
 [demo] calling hash tool via agent402_call...
 [demo] result: { algo: 'sha256', text: 'hello world',
                  hex: 'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9' }
-PASS -- LangChain adapter round trip works end-to-end.
+PASS: LangChain adapter round trip works end-to-end.
 ```
 
 ## Using with real LangChain
@@ -37,8 +37,8 @@ const model = new ChatOpenAI({ model: "gpt-4o-mini" });
 
 ## Troubleshooting
 
-- **`ECONNREFUSED agent402.tools`** -- point at a local instance: `AGENT402_BASE_URL=http://localhost:3000 node run.js` after `FREE_MODE=true npm start` in the repo root.
-- **`agent402-structured-tools` not found** -- run `npm install` in this folder first.
+- **`ECONNREFUSED agent402.tools`**: point at a local instance: `AGENT402_BASE_URL=http://localhost:3000 node run.js` after `FREE_MODE=true npm start` in the repo root.
+- **`agent402-structured-tools` not found**: run `npm install` in this folder first.
 
 ## See also
 

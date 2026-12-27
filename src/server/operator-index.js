@@ -10,7 +10,7 @@
 // text; scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
 import { REFUSALS_READ_MAX, paymentRefusalsStatus, paymentRefusalsView, refusalFiltersOf } from "../payment-refusals.js";
-import { REMOVED_ORIGIN_ERROR, isRemovedOrigin, listRemovedOrigins, registerOrigin, removalPreview, removeOrigin, removeSellerRoute, restoreOrigin, submissionSlotStatus, validateOriginInput } from "../x402-index.js";
+import { REMOVED_ORIGIN_ERROR, isRemovedOrigin, listRemovedOrigins, registerOrigin, removalPreview, removeOrigin, removeSellerRoute, restoreOrigin, unreadRegistrationRows, dropUnreadRegistrationRows, submissionSlotStatus, validateOriginInput } from "../x402-index.js";
 import { clampFields, partialFields } from "../partial-answer.js";
 import express from "express";
 import { getSellerRegistrations } from "../stats.js";
@@ -108,6 +108,23 @@ app.get("/__operator/sellers/removed.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   const rows = listRemovedOrigins();
   res.set("Cache-Control", "no-store").json({ total: rows.length, removed: rows });
+});
+// Rows a registration left behind when its read listed nothing (isUnreadRow,
+// src/x402-index.js): an error and no route, vouched for by no registry, seed
+// or earlier listing. No public surface serves them. The read counts them;
+// the POST drops them (the entry and its crawl seed, no removal recorded, so
+// the owner can register later) only with `confirm: true`, and otherwise
+// answers what it would drop.
+app.get("/__operator/sellers/unread.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store").json(unreadRegistrationRows());
+});
+app.post("/__operator/sellers/unread/drop", express.json({ limit: "64kb" }), (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  if (operatorHeavyLimited(req, res)) return;
+  if (req.body && "confirm" in req.body && typeof req.body.confirm !== "boolean") return res.status(400).json({ error: "confirm must be true or false (a JSON boolean); nothing was dropped" });
+  if (req.body?.origins !== undefined && !Array.isArray(req.body.origins)) return res.status(400).json({ error: "origins must be an array of exact origins; nothing was dropped" });
+  res.set("Cache-Control", "no-store").json(dropUnreadRegistrationRows({ origins: req.body?.origins ?? null, confirm: req.body?.confirm === true }));
 });
 app.post("/__operator/sellers/restore", express.json(), (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);

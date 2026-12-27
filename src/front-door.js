@@ -13,6 +13,7 @@
 // read from the allowance config and the catalog. The recovery lines state
 // each rule only where it holds; scripts/test-front-door.js reads every
 // surface in both switch states.
+import { isHostedService, operatorIdentity } from "./operator-identity.js";
 import { FLAGSHIP_MCP_NAMES, FLAGSHIP_SLUGS, AGENT402_MCP_VERSION, PLAIN_TOOL_NAMES_VALUE, plainToolName } from "./mcp-flagship.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
@@ -21,7 +22,8 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { RAILS_OR, liveRails } from "./rails.js";
 import { mppOfferShortProse, mppMethodsSummary } from "./mpp-offers.js";
 import { isComputePayable } from "./pow.js";
-import { noSignupSentence } from "./credits-sales.js";
+import { noSignupSentence, creditsSalesEnabled } from "./credits-sales.js";
+import { trialSentence, creditsNoSdkSentence, CREDITS_BUYER_SENTENCE } from "./no-wallet-paths.js";
 import { creditsPurchaseAgentSentence } from "./credits-purchase-copy.js";
 import { cardPaySentence } from "./front-door-copy.js";
 import { OWN_SURFACE_SOURCES } from "./sale-source.js";
@@ -31,6 +33,7 @@ import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { connectorWires, connectorPayText } from "./connector-pay.js";
 import { mppOfferGateSentence } from "./mpp-offer-gate.js";
 import { returningWalletClause } from "./returning-wallet.js";
+import { priceOrUnlisted } from "./unlisted-price.js";
 
 /** The first call. A company's latest SEC filings: public-domain data any buyer
  *  may pass on, a flat price, answered by deterministic code, and the start
@@ -65,7 +68,7 @@ function routeOf(catalog, slug) {
   return null;
 }
 
-const priceText = (r) => (r && r.price ? r.price : "see /api/pricing");
+const priceText = (r) => priceOrUnlisted(r);
 const usdOfMicro = (micro) => `$${(micro / 1_000_000).toFixed(micro % 10_000 === 0 ? 2 : 6).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
 const orList = (xs) => (xs.length <= 1 ? xs.join("") : xs.length === 2 ? `${xs[0]} or ${xs[1]}` : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
 
@@ -256,15 +259,15 @@ ${recoveryMarkdown(catalog, baseUrl)}
 
 ## Connect
 
-- **Plain HTTP:** call any route. An unpaid call answers HTTP 402 with the price and ${offers}${mpp && mppOfferGateSentence() ? " (some clients get the x402 offer alone; see Pay)" : ""}; pay from your wallet and send the call again with the payment.
+- **Plain HTTP:** call any route. An unpaid call answers HTTP 402 with the price and ${offers}${mpp && mppOfferGateSentence() ? " (some clients get the x402 offer alone; see Pay)" : ""}; pay it and send the call again${creditsSalesEnabled() ? ": with a credits key bought by card (one header, see Pay), or with the payment your wallet signs" : " with the payment your wallet signs"}.
 - **MCP, hosted (streamable HTTP, nothing to install):** \`${baseUrl}/mcp\`. The proof-of-work tools run free there with no wallet. ${connectorPayText({ code: (s) => `\`${s}\`` })} If your app refuses a dot in a tool name, use \`${baseUrl}/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}\` as the address (in quotes in a terminal): it lists the same tools with underscores (\`${plainToolName("catalog.search")}\` for \`catalog.search\`), and either spelling runs.
-- **MCP over stdio, with a wallet for paid tools:** \`npx -y agent402-mcp@${AGENT402_MCP_VERSION}\` with \`AGENT_KEY\` set to a new wallet holding a few dollars of USDC, never your main wallet.
+- **MCP over stdio:** \`npx -y agent402-mcp@${AGENT402_MCP_VERSION}\`. For paid tools set ${creditsSalesEnabled() ? "\`AGENT402_CREDITS_KEY\` to a credits key bought by card, or " : ""}\`AGENT_KEY\` to a new wallet holding a few dollars of USDC, never your main wallet.
 - **Buyer SDK:** \`npm install agent402-client\` resolves a task to a tool and calls it: proof-of-work is solved for you on the free tools, and paid tools use the payment-aware fetch you pass in.
 
 ## Pay
 
-- **x402:** ${RAILS_OR}. Gas is sponsored on the EVM chains, so a wallet needs only the stablecoin.${mpp ? `\n- **MPP:** ${mpp}, on the same 402.${mppOfferGateSentence() ? ` ${mppOfferGateSentence()}` : ""}` : ""}
-- **Proof-of-work:** ${powCount} pure-CPU tools take a sha256 puzzle instead of payment. Get one at \`GET ${baseUrl}/api/pow/challenge?slug=hash\` and send the solution as \`X-Pow-Solution\`.${creditsPurchaseAgentSentence(baseUrl) ? `\n- **Credits key:** a prepaid key is bought at ${baseUrl}/credits. ${creditsPurchaseAgentSentence(baseUrl)}` : ""}
+${creditsSalesEnabled() ? `- **By card (a credits key):** a prepaid key is bought at ${baseUrl}/credits. ${creditsNoSdkSentence({ code: (x) => `\`${x}\`` })} ${CREDITS_BUYER_SENTENCE}${creditsPurchaseAgentSentence(baseUrl) ? ` ${creditsPurchaseAgentSentence(baseUrl)}` : ""}\n` : ""}- **x402 (from a wallet):** ${RAILS_OR}. Gas is sponsored on the EVM chains, so a wallet needs only the stablecoin.${mpp ? `\n- **MPP:** ${mpp}, on the same 402.${mppOfferGateSentence() ? ` ${mppOfferGateSentence()}` : ""}` : ""}
+- **Proof-of-work:** ${powCount} pure-CPU tools take a sha256 puzzle instead of payment. Get one at \`GET ${baseUrl}/api/pow/challenge?slug=hash\` and send the solution as \`X-Pow-Solution\`. ${trialSentence({ code: (x) => `\`${x}\`` })}
 - **Prices:** most tools ${TYPICAL_PRICE_RANGE.text} per call; every price is in \`${baseUrl}/api/pricing\` and quoted in the 402 before you pay.
 - **From a script:** [/docs/scripts](${baseUrl}/docs/scripts) has runnable curl, Python and Node examples, and what each error looks like.
 
@@ -276,7 +279,7 @@ ${recoveryMarkdown(catalog, baseUrl)}
 - [/.well-known/x402](${baseUrl}/.well-known/x402): the x402 discovery document.
 - [/status](${baseUrl}/status): live health, measured from outside production.
 
-Maintained by Havok Holdings LLC.
+${isHostedService(baseUrl) ? "Maintained by Havok Holdings LLC." : `${operatorIdentity(baseUrl).sentence} It runs the open source Agent402 software.`}
 `;
 }
 
