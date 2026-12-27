@@ -175,8 +175,8 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     // A key this process holds that the list lost (a failed write) is written again.
     const missing = [...pendingClear].filter(([k, until]) => until > now && !listed.has(k));
     if (missing.length && await editList(missing, [])) counts.persisted += missing.length;
-    const taken = [];
-    for (const [key, until] of [...listed]) {
+    const taken = [], asked = new Map(listed); // as read now: `listed` may be read again meanwhile
+    for (const [key, until] of asked) {
       if (stopped) break;
       const newer = () => { const k = keptSince(key, until); return Boolean(k && k.inRedis !== false); };
       if (!newer() && await sendClear(key, { carried: true, unless: newer })) { taken.push(key); counts.resent++; continue; }
@@ -185,7 +185,7 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     }
     if (taken.length) {
       // Whatever this process kept for the key goes with it, as on the process that asked.
-      for (const k of taken) { if (!pendingClear.has(k) && !keptSince(k, listed.get(k) ?? 0)) await local.set(k, null, 4, { ttlMs: 1 }).catch(() => {}); pendingClear.delete(k); pendingSince.delete(k); }
+      for (const k of taken) { if (!pendingClear.has(k) && !keptSince(k, asked.get(k))) await local.set(k, null, 4, { ttlMs: 1 }).catch(() => {}); pendingClear.delete(k); pendingSince.delete(k); }
       await editList([], taken);
     }
     return true;
@@ -205,8 +205,11 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     clearTimer = setTimeout(async () => {
       clearTimer = null;
       for (const [key, until] of [...pendingClear]) {
+        // An answer kept while an earlier key's removal was sent ended this one.
+        const over = () => pendingClear.get(key) !== until;
+        if (over()) continue;
         if (Date.now() >= until) { doneClear(key); continue; }
-        if (await sendClear(key)) { if (pendingClear.get(key) === until) doneClear(key); } else break;
+        if (await sendClear(key, { unless: over })) { if (!over()) doneClear(key); } else if (!over()) break;
       }
       scheduleClear();
     }, releaseRetryMs);

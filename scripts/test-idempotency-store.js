@@ -200,6 +200,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok((await A.get("again"))?.v === 2, "an answer kept after the removal is read");
   await sleep(80);
   ok((await A.get("again"))?.v === 2, "and the retry never removes it");
+  // Two removals wait; while the first is sent, the second key is answered again.
+  {
+    const kv3 = new Map(); let there = true, hold = null;
+    const redis3 = { get: async (k) => { if (!there) throw new Error("down"); return kv3.get(k) ?? null; }, set: async (k, v, o) => { if (!there) throw new Error("down"); if (o?.PX === 1 && k.endsWith("one") && hold) await hold; if (o?.PX === 1) kv3.delete(k); else kv3.set(k, v); return "OK"; } };
+    const T = createIdempotencyStore({ redis: async () => redis3, releaseRetryMs: 20, pendingDoc: null });
+    await T.set("one", { v: 1 }, 10); await T.set("two", { v: 1 }, 10);
+    there = false; await T.set("one", null, 4, { ttlMs: 1 }); await T.set("two", null, 4, { ttlMs: 1 }); there = true;
+    let go; hold = new Promise((r) => { go = r; });
+    await sleep(60); await T.set("two", { v: 2 }, 10); go(); await sleep(80);
+    ok(kv3.has("idem:b:two") && (await T.get("two"))?.v === 2 && !kv3.has("idem:b:one") && T.pendingRemovals().held === 0, "an answer kept while another key's removal is sent is not taken by its own old one");
+    T.stop?.();
+  }
+  // The list is read again while a removal is sent: an old answer kept here goes with it.
+  {
+    let body = { keys: {} }, hold = null; const doc = { read: async () => ({ ok: true, body: structuredClone(body) }), update: async (f) => { body = f(structuredClone(body)); return { ok: true, body: structuredClone(body) }; } };
+    const kv4 = new Map(), redis4 = { get: async (k) => kv4.get(k) ?? null, set: async (k, v, o) => { if (o?.PX === 1 && hold) await hold; if (o?.PX === 1) kv4.delete(k); else kv4.set(k, v); return "OK"; } };
+    const O = createIdempotencyStore({ redis: async () => redis4, releaseRetryMs: 10, pendingDoc: doc });
+    await O.set("old", { v: 1 }, 10); await sleep(20);
+    let go; hold = new Promise((r) => { go = r; });
+    body = { keys: { old: Date.now() + IDEM_TTL_MS } }; await sleep(40); body = { keys: {} }; await sleep(40); go(); await sleep(60);
+    ok(await O.get("old") === null && !kv4.has("idem:b:old"), "a removal another process asked for takes this process's own older copy, however often the list is read");
+    O.stop?.();
+  }
   // The shared list read a moment late still names a removal that is over: the
   // answer kept since stays, in Redis and here, and the line comes off the list.
   for (const [name, ms] of [["at once", 0], ["slowly", 30]]) {
