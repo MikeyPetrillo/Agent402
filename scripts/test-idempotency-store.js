@@ -7,6 +7,7 @@
 // throwing client) never forgets an answer or locks a released claim. The Redis
 // half runs against REDIS_URL (required under CI).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { createLocalIdempotencyStore, createIdempotencyStore, IDEM_TTL_MS, PENDING_REMOVALS_DOC, PENDING_REMOVALS_MAX, PENDING_REMOVAL_STUCK_MS } from "../src/idempotency-store.js";
 import { createJsonDocument } from "../src/json-document.js";
 import { withLargeAnswers } from "../src/idempotency-large.js";
@@ -233,9 +234,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(same === bodies.length, `a plain JSON.parse, as the version before does, reads each answer as it was given (${same} of ${bodies.length})`);
     // B reads the list; A's newer answer lands before B acts on it.
     await A6.set("p", { v: 1 }, 10); await sleep(5);
-    let go; wait = new Promise((r) => { go = r; }); body = { keys: { p: Date.now() + IDEM_TTL_MS } }; await sleep(30); await A6.set("p", { v: 2 }, 10); go(); wait = null; await sleep(60);
+    let go; wait = new Promise((r) => { go = r; }); body = { keys: { p: Date.now() + IDEM_TTL_MS } }; await sleep(30); await A6.set("p", { v: 2 }, 10); go(); wait = null; await waitUntil(() => !Object.keys(body.keys).length, { deadlineMs: 20_000 });
     ok((await B6.get("p"))?.v === 2 && (await A6.get("p"))?.v === 2 && !Object.keys(body.keys).length, "another process's late removal leaves an answer kept since, and the line comes off the list");
-    await A6.set("q", { v: 1 }, 10); await sleep(5); body = { keys: { q: Date.now() + IDEM_TTL_MS } }; await sleep(60);
+    await A6.set("q", { v: 1 }, 10); await sleep(5); body = { keys: { q: Date.now() + IDEM_TTL_MS } }; await waitUntil(() => !kv6.has("idem:b:q") && !Object.keys(body.keys).length, { deadlineMs: 20_000 });
     ok(!kv6.has("idem:b:q") && await A6.get("q") === null && await B6.get("q") === null, "control: an answer older than the removal goes, on both");
     A6.stop?.(); B6.stop?.();
   }
@@ -271,7 +272,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }));
     on = false; await weather;
     const settled = () => P.every((p) => p.pendingRemovals().held === 0) && !Object.keys(body.keys).length;
-    for (let i = 0; i < 100 && !settled(); i++) await sleep(20);
+    await waitUntil(settled, { deadlineMs: 20_000 });
     let removedReplays = 0, keptLost = 0;
     for (const [key, v] of last) {
       const i = Number(key.slice(1)), [own, other] = [await P[i % 2].get(key), await P[(i + 1) % 2].get(key)];
