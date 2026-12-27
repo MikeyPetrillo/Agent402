@@ -246,7 +246,6 @@ for (const k of ["STATS_DB_DIR", "SANCTIONS_EVENTS_FILE"]) delete baseEnv[k];
 const dataDirs = mkdtempSync(join(tmpdir(), "a402-date-rot-data-"));
 process.on("exit", () => { try { rmSync(dataDirs, { recursive: true, force: true }); } catch { /* best effort */ } });
 const ownDir = () => ({ AGENT402_DATA_DIR: mkdtempSync(join(dataDirs, "run-")) });
-const plainOf = new Map(); // one unshifted run per suite, only when a shifted one fails
 const t0 = performance.now();
 const { results, notRun } = await runBounded([...targets].flatMap(([file, t]) => AHEAD.map((days) => ({ file, why: t.why, env: { ...baseEnv, ...t.env }, days }))), {
   concurrency: CONCURRENCY,
@@ -255,11 +254,20 @@ const { results, notRun } = await runBounded([...targets].flatMap(([file, t]) =>
     const cmd = ["node", file];
     const shifted = await runSuite(cmd, { shift: days, cwd: ROOT, env: { ...env, ...ownDir() } });
     if (shifted.code === 0) return { file, days, ok: true, ms: shifted.ms };
-    if (!plainOf.has(file)) plainOf.set(file, runSuite(cmd, { shift: 0, cwd: ROOT, env: { ...env, ...ownDir() } }));
-    const plain = await plainOf.get(file);
-    return { file, days, ok: false, why, rot: plain.code === 0, shifted, plain };
+    return { file, days, ok: false, why, env, shifted };
   },
 });
+// A failure is judged alone, as the weekly sweep judges it: a bound on time or
+// CPU missed beside two other suites says nothing of the calendar.
+const plainOf = new Map(); // one unshifted run per suite
+for (const r of results) {
+  if (r.ok) continue;
+  const cmd = ["node", r.file], alone = (shift) => runSuite(cmd, { shift, cwd: ROOT, env: { ...r.env, ...ownDir() } });
+  const again = await alone(r.days);
+  if (again.code === 0) { console.log(`# ${r.file} failed ${r.days} days ahead beside other suites and passes alone: load, not the calendar`); Object.assign(r, { ok: true, ms: again.ms }); continue; }
+  if (!plainOf.has(r.file)) plainOf.set(r.file, await alone(0));
+  Object.assign(r, { shifted: again, plain: plainOf.get(r.file), rot: plainOf.get(r.file).code === 0 });
+}
 console.log(`# shifted runs took ${((performance.now() - t0) / 1000).toFixed(0)} s of wall time`);
 for (const n of notRun) ok(false, `${n.file} was not run ${n.days} days ahead: the guard's ${BUDGET_MS / 60_000}-minute budget ran out first`);
 for (const r of results.sort((a, b) => a.file.localeCompare(b.file) || a.days - b.days)) {

@@ -680,6 +680,10 @@ threw = false; try { run("openapi-mock-response", { operationId: "x" }); } catch
 ok(threw, `missing "spec" rejected`);
 
 // ---------- openapi-search ----------
+{
+  const odd = run("openapi-search", { spec: { openapi: "3.0.0", info: { title: "t", version: "1" }, paths: { "/a": { get: { operationId: 404, summary: 7, description: 1, responses: {} } } } }, query: "404" });
+  ok(odd.results?.length === 1 && odd.results[0].operationId === 404, "openapi-search reads an operationId, a summary and a description that are numbers");
+}
 
 // S1. Example round-trips exactly.
 {

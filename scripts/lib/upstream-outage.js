@@ -886,6 +886,11 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
     if (deadline) {
       const { status, text, ms, paired = false } = await readWithin(reads[h].url, deadline);
       const secs = `${+(deadline / 1000).toFixed(1)} s`;
+      // A source that takes nine tenths of the window for one bare read is over it
+      // for a tool that shares the window with its own work: too slow, not our defect.
+      if (status >= 200 && status < 400 && Number(ms) >= deadline * 0.9) {
+        return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which takes ${(Number(ms) / 1000).toFixed(1)} s of the tool's ${secs} to answer the runner's direct read of the same request${paired ? ", read beside the call" : ""}` };
+      }
       if (status === 0 || reads[h].refuses(status, text)) {
         return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which ${status === 0 ? "gives the runner's direct read of the same request no answer within" : `refuses the runner's direct read of the same request (HTTP ${status}) within`} the tool's ${secs} too${paired ? ", read beside the call" : ""}` };
       }

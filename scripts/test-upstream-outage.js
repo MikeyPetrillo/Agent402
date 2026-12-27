@@ -585,6 +585,10 @@ try {
       `(timeout) tool timed out, the runner's same query times out inside the tool's window too: excused, named, the kept read unused (${v?.evidence}; ${JSON.stringify(timed[0])})`);
     v = await declaredSourceVerdict({ slug: "cert-transparency", error: LATE, read: keptRead, readWithin: timedRead({ status: 200, text: rowsText, ms: 12_000 }) });
     ok(v?.verdict === "fail" && /crt\.sh HTTP 200 in 12 s, inside the tool's 18 s/.test(v.reason), `(timeout) tool timed out, the runner's same query answers inside the window: FAILS (${v?.reason})`);
+    v = await declaredSourceVerdict({ slug: "cert-transparency", error: LATE, read: keptRead, readWithin: timedRead({ status: 200, text: rowsText, ms: 17_900 }) });
+    ok(v?.verdict === "upstream" && /takes 17\.9 s of the tool's 18 s/.test(v.evidence), `(timeout) the same query takes nearly the whole window for the runner too: excused, named (${v?.evidence || v?.reason})`);
+    v = await declaredSourceVerdict({ slug: "cert-transparency", error: LATE, read: keptRead, readWithin: timedRead({ status: 200, text: rowsText, ms: 16_100 }) });
+    ok(v?.verdict === "fail", `(timeout) control: under nine tenths of the window it still FAILS (${v?.reason})`);
     v = await declaredSourceVerdict({ slug: "cert-transparency", error: "crt.sh returned HTTP 404", read: keptRead, readWithin: async () => { throw new Error("timed read for a non-timeout"); } });
     ok(v?.verdict === "upstream" && kept === 1, "(timeout) a non-timeout answer is still judged by the run's kept read");
     v = await declaredSourceVerdict({ slug: "cert-transparency", error: "crt.sh returned HTTP 404", read: async () => ({ status: 200, text: rowsText }), paired: new Map([[crt.url, { status: 404, text: "", ms: 300 }]]) });

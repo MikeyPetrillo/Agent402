@@ -857,11 +857,11 @@ export const API_TOOLS = [
         const { op } = entry;
 
         const fields = {
-          operationId: (op.operationId || "").toLowerCase(),
+          operationId: String(op.operationId || "").toLowerCase(), // a YAML spec may name one 404
           path: path.toLowerCase(),
           tags: (Array.isArray(op.tags) ? op.tags.join(" ") : "").toLowerCase(),
-          summary: (op.summary || "").toLowerCase(),
-          description: (op.description || "").toLowerCase(),
+          summary: String(op.summary || "").toLowerCase(),
+          description: String(op.description || "").toLowerCase(),
         };
 
         let score = 0;

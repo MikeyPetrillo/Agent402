@@ -1521,7 +1521,7 @@ const timeTools = [
       input: { expr: "*/15 9-17 * * 1-5", count: 5 },
       inputSchema: {
         properties: {
-          expr: { type: "string", description: "5-field cron: minute hour day-of-month month day-of-week" },
+          expr: { type: "string", maxLength: CRON_MAX_CHARS, description: "5-field cron: minute hour day-of-month month day-of-week" },
           count: { type: "number", description: "How many upcoming runs (1-20, default 5)" },
           from: { description: "Start time (epoch/ISO, default now)" },
         },
