@@ -169,7 +169,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (213 scripts, one process each)
+# @step 3: Offline suites (214 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -184,6 +184,8 @@ t node scripts/test-tollbooth-payments.js
 t node scripts/test-tollbooth-states.js
 # every kind of payment from its real client is accepted, and no copy changed in what nobody signed buys a second page (offline)
 t node scripts/test-tollbooth-identity-fuzz.js
+# A long header of one repeated character holds neither gate up
+t node scripts/test-tollbooth-header-cost.js
 # /tollbooth install snippet runs against the package for every mode (observe, bots, strict, all; PoW unlock, stock x402 buy vs stub facilitator)
 t node scripts/test-tollbooth-landing.js
 # /crawler claims vs the real crawl (robots exemptions, fallback documents, User-Agent on every probe - offline stub origins)

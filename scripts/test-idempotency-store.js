@@ -200,6 +200,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok((await A.get("again"))?.v === 2, "an answer kept after the removal is read");
   await sleep(80);
   ok((await A.get("again"))?.v === 2, "and the retry never removes it");
+  // The shared list read a moment late still names a removal that is over: the
+  // answer kept since stays, in Redis and here, and the line comes off the list.
+  for (const [name, ms] of [["at once", 0], ["slowly", 30]]) {
+    let body = { keys: {} };
+    const wait = () => sleep(ms), doc = {
+      read: async () => { const seen = structuredClone(body); await wait(); return { ok: true, body: seen }; },
+      update: async (f) => { await wait(); body = f(structuredClone(body)); return { ok: true, body: structuredClone(body) }; },
+    };
+    const kv2 = new Map(); let there = true;
+    const redis2 = { get: async (k) => { if (!there) throw new Error("down"); return kv2.get(k) ?? null; }, set: async (k, v, o) => { if (!there) throw new Error("down"); if (o?.PX === 1) kv2.delete(k); else kv2.set(k, v); return "OK"; } };
+    const L = createIdempotencyStore({ redis: async () => redis2, releaseRetryMs: 5, pendingPollMs: 1, pendingDoc: doc });
+    let lost = 0;
+    for (let i = 0; i < 40; i++) {
+      const k = `late-${i}`;
+      await L.set(k, { v: 1 }, 10); there = false; await L.set(k, null, 4, { ttlMs: 1 }); there = true;
+      await sleep(i % 7);
+      await L.set(k, { v: 2 }, 10); await sleep(ms ? 70 : 12);
+      if ((await L.get(k))?.v !== 2 || !kv2.has(`idem:b:${k}`)) lost++;
+    }
+    await sleep(200);
+    ok(lost === 0 && !Object.keys(body.keys).length, `a list that answers ${name}: 40 answers kept after a removal, none taken by it, and the list is empty (${lost} lost, ${Object.keys(body.keys).length} listed)`);
+    await L.set("late-0", null, 4, { ttlMs: 1 });
+    ok(await L.get("late-0") === null && !kv2.has("idem:b:late-0"), `...and a removal asked for later still removes (${name})`);
+    L.stop?.();
+  }
   const none = createIdempotencyStore({ redis: async () => null });
   ok(await none.set("x", null, 4, { ttlMs: 1 }) === true, "with no Redis there is nothing more to remove");
   A.stop(); none.stop();

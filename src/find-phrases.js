@@ -568,7 +568,7 @@ export const FIND_PHRASES = Object.freeze({
   "skill-location-intel": "tell me about this place; briefing on a town before i visit; local briefing for a city",
   "skill-user-onboarding": "process a new signup form; check email and password and create a user id; new account setup checks",
   "skill-trip-planner": "plan a road trip with several stops; total distance of a journey with stops; arrival times and weather along my route",
-  "skill-macro-context": "is my economic assumption still current; rates inflation jobs and dollar at a glance; market backdrop for a financial model",
+  "skill-macro-context": "is my economic assumption still current; rates inflation jobs and dollar at a glance; market backdrop for a financial model; macro backdrop snapshot to cite in a forecast",
   "skill-regulatory-watch": "monitor sec disclosures on a theme; what are companies disclosing about ai lately; compliance radar for new filings",
   "skill-search-and-cite": "answer my question and show where it came from; fact check with traceable sources; sourced answer plus related news",
   "skill-media-pipeline": "clean up a file a user uploaded; process uploaded photos before storing; standardize incoming pictures and audio",

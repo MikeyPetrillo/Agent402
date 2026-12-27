@@ -120,8 +120,15 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
   const pendingSince = new Map();
   const counts = { persisted: 0, persistFailed: 0, resent: 0, listReadFailed: 0, droppedForRoom: 0 };
   let clearTimer = null, pollTimer = null, stopped = false;
-  const sendClear = async (key, { carried = false } = {}) => {
+  // When this process last kept an answer for a key, and whether Redis has it
+  // ("sending" until it says). A removal asked for before that is over: the
+  // list may still name it, read a moment before its line was taken off.
+  const kept = new Map(); // key -> { at, inRedis: true | false | "sending" }
+  const noteKept = (key) => { const k = { at: Date.now(), inRedis: "sending" }; kept.delete(key); kept.set(key, k); while (kept.size > IDEM_MAX_ENTRIES) kept.delete(kept.keys().next().value); return k; };
+  const keptSince = (key, until) => { const k = kept.get(key); return k && k.at >= until - ttlMs ? k : null; };
+  const sendClear = async (key, { carried = false, unless = null } = {}) => {
     const c = await client();
+    if (unless?.()) return false;
     // No Redis: nothing was written there by this process. A key another
     // process (or this one before a restart) listed may still be there.
     if (!c) return !reached && !carried;
@@ -169,13 +176,16 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     const missing = [...pendingClear].filter(([k, until]) => until > now && !listed.has(k));
     if (missing.length && await editList(missing, [])) counts.persisted += missing.length;
     const taken = [];
-    for (const key of listed.keys()) {
+    for (const [key, until] of [...listed]) {
       if (stopped) break;
-      if (await sendClear(key, { carried: true })) { taken.push(key); counts.resent++; } else break;
+      const newer = () => { const k = keptSince(key, until); return Boolean(k && k.inRedis !== false); };
+      if (!newer() && await sendClear(key, { carried: true, unless: newer })) { taken.push(key); counts.resent++; continue; }
+      if (!newer()) break; // Redis did not take it: the rest wait too
+      if (keptSince(key, until).inRedis === true) taken.push(key); // over; one still being written waits for the next read
     }
     if (taken.length) {
       // Whatever this process kept for the key goes with it, as on the process that asked.
-      for (const k of taken) { if (!pendingClear.has(k)) await local.set(k, null, 4, { ttlMs: 1 }).catch(() => {}); pendingClear.delete(k); pendingSince.delete(k); }
+      for (const k of taken) { if (!pendingClear.has(k) && !keptSince(k, listed.get(k) ?? 0)) await local.set(k, null, 4, { ttlMs: 1 }).catch(() => {}); pendingClear.delete(k); pendingSince.delete(k); }
       await editList([], taken);
     }
     return true;
@@ -187,7 +197,9 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     pollTimer = setInterval(() => { pollList().catch(() => {}); }, pendingPollMs);
     pollTimer.unref?.();
   }
-  const isPending = (key) => pendingClear.has(key) || listed.has(key);
+  // Named by the list, and not answered again since by this process.
+  const isListed = (key) => listed.has(key) && !(keptSince(key, listed.get(key))?.inRedis ?? false);
+  const isPending = (key) => pendingClear.has(key) || isListed(key);
   const scheduleClear = () => {
     if (clearTimer || pendingClear.size === 0) return;
     clearTimer = setTimeout(async () => {
@@ -254,6 +266,7 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
       const px = Number(life) > 0 ? Math.ceil(Number(life)) : ttlMs;
       await local.set(key, body, size, { ttlMs: px });
       if (body === null) {
+        kept.delete(key);
         if (await sendClear(key, { carried: listed.has(key) })) { doneClear(key); return true; }
         await holdClear(key, Date.now() + ttlMs);
         scheduleClear();
@@ -265,12 +278,14 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
         if (!(await sendClear(key, { carried: true }))) { await local.set(key, null, 4, { ttlMs: 1 }); return false; }
         doneClear(key);
       }
+      const mine = noteKept(key);
       const c = await client();
       let taken = false;
       if (c) {
         try { await op(c.set(PREFIX + "b:" + key, JSON.stringify(body), { PX: px })); taken = true; }
         catch { /* the local copy still replays on this container */ }
       }
+      mine.inRedis = taken;
       // An answer kept again in place of an earlier copy (`replaces`: the
       // charged form of one first kept without its charge) is kept only when
       // Redis took it: otherwise the earlier copy may still be there for

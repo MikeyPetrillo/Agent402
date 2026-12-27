@@ -136,8 +136,8 @@
   },
   "/llms-full.txt": {
     "status": 200,
-    "bytes": 378245,
-    "sha256": "8a3eaace99b59ddd126b43114b906c17942f08ee1273923d09ea852f3507db03"
+    "bytes": 378264,
+    "sha256": "374a6640b3b419eba5522da20818c62b629fc4fc35764de293e2cd6cbaa92163"
   },
   "/SKILL.md": {
     "status": 200,

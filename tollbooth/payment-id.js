@@ -39,7 +39,9 @@ class Twofold extends Error {}
 const unreadable = () => { throw new Unreadable(); };
 
 function bytesOf(b64) {
-  const s = String(b64).replace(/\s+/g, "").replace(/=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
+  // The padding, matched from its first "=": from each one, a long run in the
+  // middle of a header would be read again and again.
+  const s = String(b64).replace(/\s+/g, "").replace(/(?<!=)=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
   if (!s || !/^[A-Za-z0-9+/]+$/.test(s) || s.length % 4 === 1) unreadable();
   return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 }

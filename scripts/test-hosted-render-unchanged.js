@@ -24,6 +24,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { readHostedSurfaces, HOSTED_SURFACES } from "./lib/hosted-render.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -68,6 +69,8 @@ if (args[0] === "--write") {
   for (const [k, v] of Object.entries(now)) {
     const s = snap[k];
     ok(s && s.status === v.status && s.sha256 === v.sha256, `${k} is byte-identical to the snapshot (${v.status}, ${v.bytes} bytes)${s && s.sha256 !== v.sha256 ? `: was ${s.bytes} bytes; run with --against <the commit before your change> to see the difference` : ""}`);
+    // The page itself, for a difference only this machine makes: base64 -d | gunzip.
+    if (process.env.CI && s && s.sha256 !== v.sha256) console.error(`${k} as served here: ${gzipSync(v.text).toString("base64")}`);
   }
 }
 console.log(failed ? `\n${failed} failed` : "\nall hosted surfaces unchanged");
