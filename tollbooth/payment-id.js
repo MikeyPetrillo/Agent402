@@ -113,8 +113,9 @@ function groupNames(group) {
 
 /** The payment a header holds, as an object; null when the header is no x402
  *  payment at all (an owner's own check may know what it is). One that only a
- *  lenient reader would take for a payment is unreadable. */
-function readHeader(header) {
+ *  lenient reader would take for a payment is unreadable, and so is one
+ *  escaped more than twice over: each layer is another whole reading. */
+function readHeader(header, layers = 0) {
   const raw = String(header).trim();
   const parse = (text) => { try { return jsonOf(text); } catch { return unreadable(); } };
   // A payment inside a list, a string or an escaped header is none of a client's.
@@ -123,7 +124,7 @@ function readHeader(header) {
   let text = null;
   try { text = new TextDecoder().decode(bytesOf(raw)).trim(); } catch { /* not base64 */ }
   if (text !== null) return text.startsWith("{") ? parse(text) : wrapped(text);
-  if (/%[0-9a-f]{2}/i.test(raw)) { let plain = ""; try { plain = decodeURIComponent(raw); } catch { /* no such thing */ } if (plain && readHeader(plain)) unreadable(); }
+  if (/%[0-9a-f]{2}/i.test(raw)) { let plain = ""; try { plain = decodeURIComponent(raw); } catch { /* no such thing */ } if (plain && (layers >= 2 || readHeader(plain, layers + 1))) unreadable(); }
   for (const part of [raw, ...raw.split(/[=,]/)]) {
     const s = part.replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/]/g, "");
     try { if (atob(s.slice(0, s.length - (s.length % 4))).trimStart().startsWith("{")) unreadable(); } catch (e) { if (e instanceof Unreadable) throw e; }

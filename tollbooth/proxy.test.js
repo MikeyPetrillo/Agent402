@@ -41,6 +41,7 @@ const site = http.createServer((q, s) => {
   }
   if (path === "/account") return s.end(/session=abc/.test(q.headers.cookie || "") ? "hello" : "signed out");
   if (path === "/up") { let n = 0; const h = createHash("sha256"); q.on("data", (c) => { n += c.length; h.update(c); }).on("end", () => s.end(JSON.stringify({ n, sha: h.digest("hex"), length: q.headers["content-length"] ?? null, te: q.headers["transfer-encoding"] ?? null, expect: q.headers.expect ?? null }))); return; }
+  if (path === "/dies") { q.once("data", () => q.socket.destroy()); return undefined; }
   if (path === "/early") { s.writeHead(403, { connection: "close" }); return s.end("no uploads here"); }
   if (path === "/gzip") { const body = zlib.gzipSync(PAGE); s.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip", "content-length": body.length, vary: "Accept-Encoding", etag: '"abc"' }); return s.end(q.method === "HEAD" ? undefined : body); }
   if (path === "/file") {
@@ -170,6 +171,23 @@ try {
   ok(expect.went && expect.status === 200 && JSON.parse(expect.body).n === 5, `Expect: 100-continue is answered and the upload arrives (${JSON.stringify(expect)})`);
   const early = await ask(g.port, "/early", { method: "POST", headers: { "content-length": 200_000 }, body: Buffer.alloc(200_000) });
   ok(early.status === 403 && early.body.toString() === "no uploads here", `an upload the site refuses part way gets the site's answer (${early.status})`);
+  // The site has closed while megabytes are still on their way: its answer is
+  // read past the failed write, and reaches a client that is still sending.
+  const refused = {}, big5 = Buffer.alloc(5_000_000);
+  let left = 200;
+  await Promise.all(Array.from({ length: 10 }, async () => { while (left-- > 0) { const r = await ask(g.port, "/early", { method: "POST", headers: { "content-length": big5.length }, body: big5 }).then((x) => `${x.status} ${x.body}`, (e) => e.code || e.message); refused[r] = (refused[r] || 0) + 1; } }));
+  ok(refused["403 no uploads here"] === 200, `two hundred large uploads the site refuses part way all get its answer (${JSON.stringify(refused)})`);
+  const died = await ask(g.port, "/dies", { method: "POST", headers: { "content-length": big5.length }, body: big5 });
+  ok(died.status === 502, `a site that goes in the middle of an upload with no answer is a 502 (${died.status})`);
+  // A client that never stops sending is not read for ever.
+  const endless = await new Promise((resolve) => {
+    let got = ""; const began = Date.now(), c = net.connect({ port: g.port, host: "127.0.0.1", allowHalfOpen: true });
+    c.write(`POST /early HTTP/1.1\r\nHost: shop.example\r\nUser-Agent: ${BROWSER}\r\nConnection: close\r\nContent-Length: 999999999\r\n\r\n`);
+    const more = setInterval(() => c.write(Buffer.alloc(1000)), 100);
+    c.on("data", (d) => { got += d; }).on("error", () => {}).on("close", () => { clearInterval(more); resolve({ got, ms: Date.now() - began }); });
+    setTimeout(() => c.destroy(), 20_000).unref();
+  });
+  ok(/^HTTP\/1\.1 403/.test(endless.got) && /no uploads here/.test(endless.got) && endless.ms < 15_000, `an upload that never ends is answered and then closed (${endless.ms} ms: ${endless.got.slice(0, 60)})`);
 
   // An event stream opens before its first event.
   const opened = await new Promise((resolve, reject) => { const t = Date.now(); const q = http.get({ host: "127.0.0.1", port: g.port, path: "/events", headers: { "user-agent": BROWSER, host: "shop.example" } }, (r) => { const at = Date.now() - t; r.once("data", (c) => { resolve({ at, c: String(c) }); q.destroy(); }); }); q.on("error", (e) => { if (e.code !== "ECONNRESET") reject(e); }); });

@@ -61,6 +61,40 @@ function sendError(req, res, status, error, ownPage) {
   res.end(text);
 }
 
+/** A site may refuse an upload part way: it answers and closes while we still
+ *  write. The failed write must not end the connection, or the answer that is
+ *  already here is never read. What is left to write is dropped, and reading
+ *  says how it ended: with the answer, or with the site gone. */
+function readPastFailedWrite(socket) {
+  let gone = false;
+  for (const name of ["_write", "_writev"]) {
+    const write = socket[name];
+    if (typeof write !== "function") continue;
+    socket[name] = function (...a) {
+      const done = a.pop();
+      if (gone) return void done();
+      write.call(this, ...a, (e) => { if (e && ["EPIPE", "ECONNRESET"].includes(e.code)) { gone = true; done(); } else done(e); });
+    };
+  }
+}
+/** The same towards the visitor, whose upload may go on after our answer: a
+ *  connection closed with bytes unread is reset, and the answer can be lost.
+ *  Our side is ended, and theirs is read until it is over, for a while. */
+const LINGER_MS = 10_000;
+function closeAfterUpload(req) {
+  const { socket } = req;
+  if (!socket || req.complete) return;
+  let waiting = null;
+  socket.destroySoon = () => {
+    if (req.complete) { delete socket.destroySoon; return void socket.destroySoon(); }
+    if (waiting) return;
+    waiting = setTimeout(() => socket.destroy(), LINGER_MS);
+    waiting.unref?.();
+    socket.end();
+  };
+  req.once("end", () => { delete socket.destroySoon; if (waiting) socket.destroySoon(); });
+}
+
 /**
  * @param {string} upstream the site, http:// or https://
  * @param {object} [opts]
@@ -139,6 +173,7 @@ export function createProxy(upstream, { maxBody = 0, publicUrl = "", upstreamHos
     const length = req.headers["content-length"];
     const chunked = req.headers["transfer-encoding"] !== undefined;
     const hasBody = chunked || Number(length) > 0;
+    if (hasBody) closeAfterUpload(req);
     if (chunked) headers["transfer-encoding"] = "chunked";
     else if (length !== undefined) headers["content-length"] = length;
     else if (["POST", "PUT", "PATCH"].includes(req.method)) headers["content-length"] = "0";
@@ -163,6 +198,7 @@ export function createProxy(upstream, { maxBody = 0, publicUrl = "", upstreamHos
         if (e.code === "TOLLBOOTH_TOO_LARGE") return tooLarge();
         failWith(e.code === "TOLLBOOTH_NO_ANSWER" ? 504 : 502, "the site behind this gate did not answer");
       });
+      if (hasBody) up.once("socket", readPastFailedWrite);
       up.on("finish", () => {
         if (answered) return;
         limit = setTimeout(() => up.destroy(Object.assign(new Error("no answer"), { code: "TOLLBOOTH_NO_ANSWER" })), ANSWER_LIMIT_MS);
