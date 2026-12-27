@@ -61,6 +61,8 @@ export const HOSTED_DEFAULT_ENV = {
   BASE_URL: HOSTED_ORIGIN, WALLET_ADDRESS: HOSTED_WALLET_ADDRESS,
   WALLET_ENS: "", OPERATOR_NAME: "", OPERATOR_LEGAL_ENTITY: "", OPERATOR_CONTACT_EMAIL: "", OPERATOR_SECURITY_CONTACT: "",
   OPERATOR_SITE_NAME: "", OPERATOR_TERMS_URL: "", OPERATOR_PRIVACY_URL: "", OPERATOR_REFUND_URL: "", TOOL_OVERRIDES_FILE: "", TOOL_OVERRIDES_JSON: "", OPERATOR_TOOLS_DIR: "",
+  // A CI lane holds the private cost table, and one tool is listed only with it.
+  UPSTREAM_COSTS_JSON: "", UPSTREAM_COSTS_FILE: "",
   GIT_SHA: "0000000", RAILWAY_GIT_COMMIT_SHA: "",
   // The real signal, not the suites' seam: this boot is hosted by its origin alone.
   TEST_RENDER_AS_HOSTED: "",

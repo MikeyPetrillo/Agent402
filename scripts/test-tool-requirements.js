@@ -152,6 +152,7 @@ const post = (url, body = {}) => fetch(url, { method: "POST", headers: { "conten
     ...hostedNeeds, BRAVE_API_KEY: "test-key-not-real", OPENROUTER_API_KEY: "test-key-not-real",
     BATCH_JOBS: "on", TRANSCRIBE_LONG: "on", OPENROUTER_TTS_ENABLED: "true", X402_UPTO_NETWORKS: "all", FORM_INBOX: "on", FORM_INBOX_KEY: "ab".repeat(32),
     DECIDE_SERVICE_URL: "http://127.0.0.1:9", DECIDE_INTERNAL_TOKEN: "t".repeat(32), CREDITS_SALES: "",
+    UPSTREAM_COSTS_JSON: "", UPSTREAM_COSTS_FILE: "",
   } });
   try {
     const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
