@@ -772,7 +772,7 @@ import { sponsoredPolicyPage, advertisingTermsPage, advertisingTermsDate } from 
 import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdUsdcTextsServed, sellerAdTextsServed, sellerAdsForSale, sellerAdPlaceForSale, setSellerAdPlacesFull, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH, sellerAdsFreeWeeks } from "./sponsored-switch.js";
 import { createSellerAds, openerKind, SELLER_AD_SLUG } from "./seller-ads.js";
 import { createSettledReader } from "./seller-ad-payments.js";
-import { withPageAd, marketTopic, runningCards, SPOT_CSS, AD_CACHE } from "./market-ad.js";
+import { withPageAd, withHouseCard, marketTopic, runningCards, SPOT_CSS, AD_CACHE } from "./market-ad.js";
 import { readEuVat } from "./eu-vat-register.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
 import { withSellerAdReturns } from "./seller-ad-income.js";
@@ -3707,7 +3707,12 @@ app.use((req, _res, next) => {
 });
 // Every request renders inside its own path so the page shell can tell a
 // bearer link from its section canonical (src/ledger-chrome.js renderPathStore).
-app.use((req, _res, next) => renderPathStore.run(req.path, next));
+// A route also answers its address in other capitals, so a page kept for every
+// reader is rendered for its own address, whichever of them asked first. The
+// chain pages are read on each request: one can join after the start (/bnb).
+const KEPT_PAGE_PATHS = new Set(["/marketplace", "/marketplace/tools", "/x402-stats", STATUS_WORDS_PATH]);
+const renderPathOf = (path) => { const own = path.toLowerCase(); return KEPT_PAGE_PATHS.has(own) || Object.hasOwn(CHAIN_PAGES, own.slice(1)) ? own : path; };
+app.use((req, _res, next) => renderPathStore.run(renderPathOf(req.path), next));
 // TRUST_PROXY_HOPS is the number of proxies in front of this listener whose
 // X-Forwarded-For entries are trusted (production sets 1: the edge appends the
 // real client). Unset, it is 0: a server reached directly takes req.ip from the
@@ -9293,22 +9298,28 @@ async function warmNavChains() {
 /**
  * Send the homepage or a marketplace page (`kind`: home, marketplace, tools or
  * chain), built or kept with no ad, with the one ad a running seller ad may take
- * on it (src/market-ad.js). An answer with an ad is never kept by a shared cache
- * and a browser asks again before it shows it again (AD_CACHE): an ad that ended
- * is gone at once, and one showing is one page sent. Only a page a browser asks for to read has one: not a known robot's
- * or another program's, not a prefetch, not a HEAD. Any other answer is the page
- * and the cache headers it always had. A page about one named seller (?seller=,
+ * on it (src/market-ad.js). While any ad runs, no answer from such an address is
+ * kept by a shared cache, with an ad or without (AD_CACHE): the copy a robot was
+ * sent would be served to readers in the ad's place, and an ad that ended is gone
+ * at once. Only a page a browser asks for to read has an ad: not a known robot's
+ * or another program's, not a prefetch, not a HEAD. A page with no ad, while a
+ * place is for sale, carries our own notice that it can be bought, the same for
+ * every reader. The opt-out (an address of its own) is the page and the cache
+ * headers it always had. A page about one named seller (?seller=,
  * /marketplace/seller/) is never sent through here.
  */
 function sendAdPage(req, res, html, kind, { maxAge = 120, swr = 600, topic = null, network = null } = {}) {
-  let page = null;
+  let page = null, running = false;
+  const optOut = sponsoredOptOut(req.query?.sponsored);
   try {
-    if (sellerAds.any() && askedByReader(req) && !sponsoredOptOut(req.query?.sponsored)) {
+    running = !optOut && sellerAds.any();
+    if (running && askedByReader(req)) {
       page = withPageAd(html, kind, () => sellerAds.pageAd({ surface: kind === "home" ? "home" : "market", topic, network, rarest: (q) => sponsoredReading(q).rarestTerm, count: countsAsShown(req) }));
     }
   } catch { page = null; /* an ad is an extra; the page is sent as it is */ }
   htmlCache(res, maxAge, swr);
-  if (page) res.set("Cache-Control", AD_CACHE);
+  if (running) res.set("Cache-Control", AD_CACHE);
+  if (!page && !optOut) try { page = withHouseCard(html, kind, adSpaceForSale()); } catch { page = null; }
   return res.send(page || html);
 }
 // /index — legacy surface, merged into /marketplace (301 keeps SEO equity).
@@ -9763,7 +9774,15 @@ const adNetworkOf = (network) => (Object.hasOwn(CHAIN_PAGES, network) ? CHAIN_PA
 const directoryNetworkChoices = () => Object.keys(CHAIN_PAGES).map((k) => [k, CHAIN_PAGES[k].chainName]);
 // While stored prices are filled in after an update (src/index-listings-pg.js pricePending).
 const PRICE_PENDING_RETRY_SECONDS = 60;
+// The directory's first page with no filter, kept a minute. While an ad runs no
+// shared cache holds the page (sendAdPage), so each view would build it again.
+const TOOLS_FRONT_MS = 60_000;
+let toolsFront = null;
+const isToolsFront = (query) => ["page", "q", "search", "category", "source", "network", "price", "sort"].every((k) => !query[k]);
+const keptToolsFront = (query) => (isToolsFront(query) && toolsFront && Date.now() - toolsFront.at < TOOLS_FRONT_MS && sellerAds.any() ? toolsFront.html : null);
 app.get("/marketplace/tools", async (req, res) => {
+  const kept = keptToolsFront(req.query);
+  if (kept) return sendAdPage(req, res, kept, "tools", { maxAge: 300, swr: 900 });
   // A directory not built yet is built in slices while this request waits.
   const ourTools = ourToolsAsIndexRows();
   await indexRowsReady({ ourTools, excludeOrigin: BASE_URL });
@@ -9812,6 +9831,7 @@ app.get("/marketplace/tools", async (req, res) => {
   if (data.pricePending) return res.set("Retry-After", String(PRICE_PENDING_RETRY_SECONDS)).set("Cache-Control", "no-store").type("html").send(html);
   // A search or filter that matched nothing has no listings to stand beside.
   if (!(data.matched > 0)) return htmlCache(res, 300, 900).send(html);
+  if (isToolsFront(req.query)) toolsFront = { at: Date.now(), html };
   sendAdPage(req, res, html, "tools", { maxAge: 300, swr: 900, topic: marketTopic({ search, category }), network: network ? adNetworkOf(network) : null });
 });
 // Machine-readable twin. Free, like every other discovery surface here.

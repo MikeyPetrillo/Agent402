@@ -137,11 +137,12 @@ export function adCard(ad) {
 }
 
 // The place left empty: our own notice that it is for sale, never labeled as a
-// seller's ad, on this page only (an API or MCP answer carries none). It is a
+// seller's ad, here and on the pages of src/market-ad.js (an API or MCP answer
+// carries none). It is a
 // dashed outline on the page ground (the rule of an empty place), with no fill
 // and no accent, so the paid card's solid raised surface outranks it. Its CSS
 // is added with it.
-const HOUSE_CSS = `
+export const HOUSE_CSS = `
 .sp-house{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sp-6);row-gap:var(--sp-4);border:1px dashed var(--dash);border-radius:var(--radius);padding:var(--sp-4h) var(--sp-5);}
 .sp-house h2{font-size:var(--fs-lg);font-weight:700;margin:0 0 var(--sp-2);padding-bottom:0;border-bottom:0;}
 .sp-house-text{min-width:0;}
@@ -151,7 +152,7 @@ const HOUSE_CSS = `
 .sp-house-fig{display:block;font-size:var(--fs-xl);font-weight:600;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums;}
 @media (max-width:900px){.sp-house{grid-template-columns:minmax(0,1fr);padding:var(--sp-4) var(--sp-4);}.sp-house-offer{justify-content:space-between;border-left:0;padding-left:0;border-top:1px dashed var(--dash);padding-top:var(--sp-4);}}
 `;
-const houseCard = (o) => `<section class="sp-group sp-house" aria-label="Advertise here"><div class="sp-house-text"><h2>Advertise here</h2><p>For businesses based in the United States: one labeled ad that can show after the results of matching tool searches, on our homepage and on our marketplace pages.</p></div><div class="sp-house-offer"><p class="sp-house-price"><span class="sp-house-fig">${esc(o.price)}</span> for ${esc(o.days)} days, paid by card</p><a class="btn btn-secondary" href="${esc(o.href)}">See how ads work</a></div></section>`;
+export const houseCard = (o) => `<section class="sp-group sp-house" aria-label="Advertise here"><div class="sp-house-text"><h2>Advertise here</h2><p>For businesses based in the United States: one labeled ad that can show after the results of matching tool searches, on our homepage and on our marketplace pages.</p></div><div class="sp-house-offer"><p class="sp-house-price"><span class="sp-house-fig">${esc(o.price)}</span> for ${esc(o.days)} days, paid by card</p><a class="btn btn-secondary" href="${esc(o.href)}">See how ads work</a></div></section>`;
 
 const SEARCH_CSS = `
 .sp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}

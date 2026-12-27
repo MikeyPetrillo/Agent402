@@ -7,6 +7,13 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.16 - 2026-12-27
+
+### 2026-12-27 (An empty ad spot says it is for sale)
+Search:
+- On a server that sets `SELLER_ADS=on`, the homepage, the seller index, the tool directory and the chain pages show an "Advertise here" box where an ad would go, while the page shows no ad and one can be bought. `sponsored=off` leaves the box out too.
+- On a server that sets `SELLER_ADS=on`, while an ad runs those pages are not kept by shared caches, so a stored copy without the ad is not served in its place.
+
 ## v2.29.15 - 2026-12-26
 
 ### 2026-12-26 (Paying by card made simpler, and a tollbooth ready for real use)

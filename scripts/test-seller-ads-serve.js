@@ -109,7 +109,7 @@ let plain;
     for (const [m, p] of [["GET", "/sell/ads"], ["GET", "/api/seller-ads"], ["POST", "/api/seller-ads"], ["POST", "/api/seller-ads/checkout"], ["GET", `/sponsored/go/${running.id}`], ["GET", "/sponsored"]]) ok((m === "GET" ? await s.get(p) : await s.post(p, {})).status === 404, `off: ${m} ${p} is not found`);
     ok(/Sellers who advertise their own service/.test(now.privacy) && /Ads for your own service/.test((await s.get("/advertising-terms")).body) && (await s.get("/sell/manage")).status === 200 && JSON.parse((await s.post("/api/seller-ads/status", { key: `${running.id}.${running.token}` })).body).id === running.id, "off with a record held: the /privacy item, the advertising terms and the private page stay");
     { const seen = []; for (const p of TRACES) if ((await s.get(p)).body.includes(GUIDE)) seen.push(p); ok((await s.get(GUIDE)).status === 404 && (await s.get(`${GUIDE}.md`)).status === 404 && !seen.length, `off: the guide to buying an ad is not found, and named nowhere (${seen})`); }
-    for (const p of MENTIONS) { const r = await s.get(p); ok(r.status === 200 && !/data-seller-ad-mention|\/sell\/ads/.test(r.body), `off: ${p} says nothing of an ad`); }
+    for (const p of MENTIONS) { const r = await s.get(p); ok(r.status === 200 && !/data-seller-ad-mention|\/sell\/ads|Advertise here/.test(r.body), `off: ${p} says nothing of an ad`); }
   } finally { await off.stop(); }
 }
 
@@ -160,7 +160,16 @@ try {
   ok(/data-seller-ads/.test((await s.get("/sell")).body) && (await s.get("/sell/ads")).status === 200, "on: /sell offers the ad and links the order page");
   {
     const LINE = "Optional: one labeled ad for your own paid service on Agent402 is $10 for 7 days, for businesses based in the United States for now. Your free listing and its ranking are the same without it";
-    for (const p of MENTIONS) { const b = (await s.get(p)).body; ok(b.split("data-seller-ad-mention").length === 2 && b.includes(`>${LINE}. <a href="/sell/ads"`), `on: ${p} says it once and links the order page`); }
+    // Asked for first in other capitals, a page kept for everyone is still the page of its own address, trail and all.
+    { const b = (await s.get("/CELO")).body; ok(b === (await s.get("/celo")).body && b.includes('class="ml-crumb-cur" aria-current="page"'), "/CELO: the kept page is that of /celo"); }
+    ok((await s.get("/Marketplace/TOOLS")).body === (await s.get("/marketplace/tools")).body, "/Marketplace/TOOLS: the same page as /marketplace/tools");
+    const BOXED = ["/", "/marketplace", "/marketplace/tools", ...Object.keys(CHAIN_PAGES).map((k) => `/${k}`)];
+    for (const p of MENTIONS.filter((x) => !BOXED.includes(x))) { const b = (await s.get(p)).body; ok(b.split("data-seller-ad-mention").length === 2 && b.includes(`>${LINE}. <a href="/sell/ads"`), `on: ${p} says it once and links the order page`); }
+    // The homepage and the marketplace pages show our own box in the ad's place, the same page for every reader and cached as before.
+    for (const p of BOXED) {
+      const r = await s.get(p), b = r.body, off = (await s.get(`${p}?sponsored=off`)).body, box = /<section class="sp-group sp-house"[\s\S]*?<\/section>/.exec(b)?.[0] || "";
+      ok(b.split('aria-label="Advertise here"').length === 2 && /\$10<\/span> for 7 days, paid by card/.test(box) && box.includes('href="/sell/ads"') && !b.includes("data-seller-ad-mention") && !/class="sp-group sp-ad"/.test(b) && /^public/.test(r.headers.get("cache-control")) && !off.includes("Advertise here"), `on, no ad sold: ${p} shows the place is for sale, and the opt-out leaves it out`);
+    }
     const llms = (await s.get("/llms.txt")).body, full = (await s.get("/llms-full.txt")).body;
     ok(llms.split("\n").filter((l) => l === "Sell to agents: /sell (POST /api/index/check, /register, /owner-choice to remove), /tollbooth. Optional labeled ad: $10 for 7 days, US businesses only; free listing and ranking the same without it: /sell/ads").length === 1 && full.split("\n").filter((l) => l === `- ${LINE}: BASE/sell/ads`).length === 1, "on: /llms.txt and /llms-full.txt carry it as one line");
     ok(/href="\/sell\/ads"[^>]*class="mlnav-row"/.test((await s.get("/start")).body), "on: the Sell menu links the order page");
@@ -253,10 +262,11 @@ try {
     const pages = ["/", "/marketplace", "/marketplace/tools", "/marketplace/tools?q=convert+json+csv"];
     for (const p of pages) {
       const r = await s.get(p, browser), c = r.headers.get("cache-control"), hash = /style-src[^;]*/.exec(r.headers.get("content-security-policy") || "")?.[0].split("sha256-").length;
-      ok(r.status === 200 && has(r) === 1 && c === "private, no-cache" && /paid for by Parcel Quotes, Inc\. \(api\.parcel-quotes\.test\)/.test(r.body) && r.body.includes(p === "/" ? "from=home" : "from=market") && r.body.includes('rel="sponsored nofollow noopener"') && !r.body.includes("data-seller-ad-mention") && !r.body.includes("data-own-style"), `${p}: one labeled ad, in an answer no cache replays, without our own line about ads (${r.status} ${has(r)} ${c})`);
+      ok(r.status === 200 && has(r) === 1 && c === "private, no-cache" && /paid for by Parcel Quotes, Inc\. \(api\.parcel-quotes\.test\)/.test(r.body) && r.body.includes(p === "/" ? "from=home" : "from=market") && r.body.includes('rel="sponsored nofollow noopener"') && !r.body.includes("data-seller-ad-mention") && !r.body.includes("Advertise here") && !r.body.includes("data-own-style"), `${p}: one labeled ad, in an answer no cache replays, without our own line about ads (${r.status} ${has(r)} ${c})`);
       ok(hash >= 2 && r.body.indexOf('sp-ad"') > r.body.indexOf("</h1>") && (p === "/" ? r.body.indexOf('sp-ad"') > r.body.lastIndexOf('data-a402-door=') && r.body.indexOf('sp-ad"') > r.body.indexOf("</header>") : r.body.indexOf('sp-ad"') < r.body.search(/<table class="ix"|id="sellers"/)), `${p}: below the page's first actions and above its listings, its stylesheet named by the page's policy`);
       const bare = await s.get(p, robot);
-      ok(has(bare) === 0 && /^public/.test(bare.headers.get("cache-control")) && has(await s.get(`${p}${p.includes("?") ? "&" : "?"}sponsored=off`, browser)) === 0, `${p}: a known crawler and an opt-out get the page as it was`);
+      const out = await s.get(`${p}${p.includes("?") ? "&" : "?"}sponsored=off`, browser);
+      ok(has(bare) === 0 && bare.headers.get("cache-control") === "private, no-cache" && has(out) === 0 && /^public/.test(out.headers.get("cache-control")), `${p}: a known crawler gets no ad, in an answer no shared cache can serve to readers in the ad's place; the opt-out keeps the page's own caching`);
     }
     const counted = await shownAt() - before;
     ok(counted === pages.length, `one showing for each page sent with it, none for a crawler (${counted})`);
@@ -437,7 +447,7 @@ try {
   try {
     const s = await surfaces(taken);
     ok(await waitUntil(async () => JSON.parse((await s.get("/api/seller-ads")).body).board?.full === true, { stepMs: 250, deadlineMs: 30_000 }), "one place, one ad running: the board is full");
-    for (const p of [...MENTIONS, "/llms.txt"]) ok(!/data-seller-ad-mention|labeled ad[,: ]/.test((await s.get(p)).body), `full: ${p} does not mention it`);
+    for (const p of [...MENTIONS, "/llms.txt"]) ok(!/data-seller-ad-mention|labeled ad[,: ]|Advertise here/.test((await s.get(p)).body), `full: ${p} does not mention it`);
     ok(/href="\/sell\/ads"[^>]*class="mlnav-row"/.test((await s.get("/start")).body) && (await s.get("/sell/ads")).status === 200, "full: the menu row stays, and its page says when a place opens");
     const browser = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" };
     const cards = async (p) => { const r = await s.get(p, browser), at = r.body.indexOf('class="sp-group sp-ad"'); return r.status === 200 && at < 0 ? 0 : r.headers.get("cache-control") === "private, no-cache" && at > r.body.indexOf("</h1>") && at < r.body.indexOf('id="sellers"') ? r.body.split('class="sp-group sp-ad"').length - 1 : `misplaced or kept (${r.status})`; };

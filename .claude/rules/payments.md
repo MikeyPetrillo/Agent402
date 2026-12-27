@@ -1374,8 +1374,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   Payments at its address (`src/seller-ad-payments.js`, `payments` on the ad) are the Base and Solana boards' own 7-day counts, held at its
   start and at its end: no chain is read for an ad, and anything but two whole readings of one address is "not available".
   **On pages people read** (`src/market-ad.js`, `sendAdPage` in `src/server.js`): the homepage, /marketplace, /marketplace/tools and the
-  chain pages (which ask `pageAd` by the chain's CAIP-2 name, matched to `check.networks`, never to the ad's words) are built and kept with no ad; one is put in as the page is sent, and that answer is `private, no-cache`. Never put an ad
-  in a kept page. /sponsored lists every running ad; its opens are counted (`list`), its showings are not, and the open rate leaves both out. Only a browser's GET gets one; `?seller=` views and `/marketplace/seller/` never do.
+  chain pages (which ask `pageAd` by the chain's CAIP-2 name, matched to `check.networks`, never to the ad's words) are built and kept with no ad; one is put in as the page is sent. While any ad runs every answer from these addresses is `private, no-cache`, with an ad or
+  without: the CDN keeps these pages, and a robot's copy would be served to readers in the ad's place. Never put an ad in a kept page. A page that shows no ad while one can be
+  bought carries our own "Advertise here" box (`withHouseCard`): no Ad label, not counted. `sponsored=off` leaves either out and keeps the page's own caching. /sponsored lists every running ad; its opens are counted (`list`), its showings are not, and the open rate leaves both out. Only a browser's GET gets one; `?seller=` views and `/marketplace/seller/` never do.
   **An unpaid order gives way:** a newer proven order of the same `operatorKey` (`replaceUnpaid`), `cancel` and `edit` first expire the open
   Stripe session (`closeCheckout`): paid already, it is claimed and honored; not known closed, nothing changes (503). Never open a second card page
   before that. **The link** sends a browser to the order's `page` (same registrable domain, its own record on another host, read again each day), else to
