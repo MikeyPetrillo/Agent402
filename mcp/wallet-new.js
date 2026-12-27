@@ -11,7 +11,16 @@ import { evmKeyOrNull } from "./wallet-key.js";
 import { keyStoreKind, storeKey, readStoredKey, removeKeyFile, runCommand, keyFileProblem } from "./key-store.js";
 import { configSnippets } from "./setup.js";
 
-export const WALLET_USAGE = "Usage: npx agent402-mcp wallet new   (makes a wallet key on this computer and stores it for the MCP server)";
+export const WALLET_USAGE = `Usage: npx agent402-mcp wallet new      (makes a wallet key on this computer and stores it for the MCP server)
+       npx agent402-mcp wallet export   (prints the stored wallet key so you can back it up)
+
+wallet export shows the wallet's address and a warning, asks you to type yes, then prints the key.
+It refuses when the output is not a terminal (a pipe or a file) unless you add --force.
+  --yes     print without asking
+  --force   print even when the output is not a terminal`;
+
+/** What `wallet new` and `init --wallet` say about an unfunded wallet: the free tools do not wait for it. */
+export const EMPTY_WALLET_LINE = "Free tools keep working while the wallet is empty: a tool that proof-of-work can pay runs that way until the wallet holds enough, and paid tools start working once it is funded.";
 
 /** What `wallet new` and `init --wallet` say for a key file they refuse to read. */
 export function untrustedKeyText(detail) {
@@ -72,6 +81,8 @@ export async function runWalletNew({ output = process.stdout, env = process.env,
   if (saved.warning) say(`Warning: ${saved.warning}.`);
   say("");
   say("Fund it with USDC on Base, no ETH needed: send a few dollars of USDC on the Base network to the address above. A Base payment is an authorization you sign, and the facilitator pays the network fee.");
+  say(EMPTY_WALLET_LINE);
+  say("To back the key up, run `npx agent402-mcp wallet export` in a terminal. Without a backup, a lost or reset computer loses the wallet.");
   const s = configSnippets();
   say("");
   say("Claude Code, run:");
@@ -82,5 +93,45 @@ export async function runWalletNew({ output = process.stdout, env = process.env,
   say("");
   say("Restart the client. The server reads the stored key whenever AGENT_KEY is not set. Each call is capped at $5 unless AGENT402_MAX_PER_CALL says otherwise.");
   say(DAY_CAP_HOW);
+  return 0;
+}
+
+/**
+ * Run `wallet export`: print the stored wallet key for a backup. Only on this
+ * explicit command, after the wallet's address and a warning on stderr and a
+ * typed yes (or --yes); refused when stdout is not a terminal unless --force,
+ * so the key does not land in a pipe, a file or a tool's captured output by
+ * accident. Only the key lands on stdout. Returns the process exit code.
+ * @param {{argv?: string[], output?: NodeJS.WriteStream, errput?: NodeJS.WriteStream, input?: NodeJS.ReadStream, env?: object, run?: Function, platform?: string}} o
+ */
+export async function runWalletExport({ argv = [], output = process.stdout, errput = process.stderr, input = process.stdin, env = process.env, run = runCommand, platform = process.platform } = {}) {
+  const note = (s = "") => errput.write(`${s}\n`);
+  const unknown = argv.find((a) => a !== "--force" && a !== "--yes");
+  if (unknown !== undefined) { note(`unknown option ${String(unknown).replace(/[^\x20-\x7e]/g, "?").slice(0, 40)}`); note(WALLET_USAGE); return 1; }
+  const dir = configDir({ env, platform });
+  const kind = keyStoreKind({ env, platform, run });
+  if (kind === "off") { note("AGENT402_KEY_STORE=off turns every key store off, so there is no stored key to export. Unset it and run this again."); return 1; }
+  const key = evmKeyOrNull(readStoredKey({ kind, dir, run }) || "");
+  if (!key) {
+    const problem = keyFileProblem(dir);
+    note(problem ? untrustedKeyText(problem) : "No wallet key is stored on this computer, so there is nothing to export. `npx agent402-mcp wallet new` makes one. A key set in AGENT_KEY lives in your client config, not in the key store.");
+    return 1;
+  }
+  if (!output.isTTY && !argv.includes("--force")) {
+    note("Refused: `wallet export` prints the wallet's private key, and the output here is not a terminal (it is a pipe, a file or a tool's captured output). Run it yourself in a terminal, or add --force to print it anyway. Nothing was printed.");
+    return 1;
+  }
+  note(`This prints the private key of wallet ${privateKeyToAccount(key).address}.`);
+  note("Warning: anyone who sees this key can spend everything the wallet holds. Do not paste it into a chat, an AI assistant, a ticket or an email. Keep it in a password manager, and keep only a few dollars in this wallet.");
+  if (!argv.includes("--yes")) {
+    const { createInterface } = await import("node:readline");
+    const rl = createInterface({ input, output: errput, terminal: false });
+    errput.write("Type yes to print the key: ");
+    const answer = await new Promise((resolve) => { let got = false; rl.once("line", (l) => { got = true; resolve(l); }); rl.once("close", () => { if (!got) resolve(""); }); });
+    rl.close();
+    if (String(answer).trim().toLowerCase() !== "yes") { note(""); note("Nothing was printed."); return 1; }
+  }
+  output.write(`${key}\n`);
+  note("That line is the key. Store it now, then clear this terminal's scrollback.");
   return 0;
 }

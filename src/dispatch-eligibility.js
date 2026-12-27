@@ -22,6 +22,7 @@
 //   listed -> crawl ready -> payment networks known -> settlement observed
 //   -> router dispatch eligible.
 // The output is a boolean plus a reason string, never a bare boolean.
+import { operatorContactText } from "./operator-identity.js";
 import { maxOf } from "./spread-safe.js";
 import { baseUnprovenAllowanceUsd, baseUnprovenSellerDailyUsd, baseUnprovenLaneDailyUsd, evmUnprovenAllowanceByChain } from "./base-unproven.js";
 import { meetsRouterGate } from "./settlement-proof.js";
@@ -110,6 +111,7 @@ const REASON_PRECEDENCE = ["listed_only", "people_data_delivered", "category_exc
 // `detail` values a settlement_required verdict can carry beyond the gate's
 // own sentence. Documented in the legend under routerDispatchDetail.
 export const DISPATCH_DETAILS = Object.freeze({
+  licensed_market_data: "the listing is named for market data such as stock, option or currency-market prices, which the router resells only from a seller, or at a route, whose data license this host has read and cleared; the listing stays in the index and a buyer can pay the seller directly",
   evidence_payto_mismatch: "the settlement history that clears the floor for this origin was measured at a wallet its own 402 does not ask to be paid at; each wallet's history counts only where that wallet is paid, so it does not count for this origin",
   evidence_payto_unverified: "the settlement history that clears the floor for this origin was measured at a specific wallet and the origin's own Base payTo could not be read, so it does not count until the live 402 names that wallet",
   evidence_payto_shared: "the wallet this origin's 402 asks to be paid at is listed by this host as a settlement contract shared by many sellers, so that wallet's own settlement history is credited to none of them; only settlement measured on this origin's own URLs counts toward the floor",
@@ -310,9 +312,14 @@ export function dispatchEligibility({ routable, networks = [], settled = 0, paye
   }
   // A route named for a job the router hands off (src/capability-gaps.js
   // `handOff`) is listed and never bought, on any chain.
-  if (routeText && handOffFamilyOf(routeText, request)) {
-    for (const c of have) byChain[c] = { eligible: false, reason: "listed_only" };
-    return { eligible: false, reason: "listed_only", chains: byChain, basis };
+  // Licensed market data (src/licensed-market-data.js) is the one such job
+  // a seller can be cleared of, by the operator's clearance list alone; an
+  // uncleared listing carries the detail that says so.
+  const handOffFamily = routeText ? handOffFamilyOf(routeText, request, { seller: sellerRef }) : null;
+  if (handOffFamily) {
+    const detail = handOffFamily.licensed ? { detail: "licensed_market_data" } : {};
+    for (const c of have) byChain[c] = { eligible: false, reason: "listed_only", ...detail };
+    return { eligible: false, reason: "listed_only", ...detail, chains: byChain, basis };
   }
   if (!routable) {
     for (const c of have) byChain[c] = { eligible: false, reason: "crawl_failed" };
@@ -437,7 +444,7 @@ export function dispatchLegend({ spendChains = ["base"], settlementNetting = sel
     // here: off, the settlement evidence is each wallet's gross count with
     // no netting and no settlement_self_funded verdict.
     settlementNetting: settlementNetting ? "on" : "off",
-    corrections: "every field here is a reading of public data (the seller's own manifest and 402 challenges, and on-chain settlements) taken at the scan time shown, so it can be stale or, where wallets fold to the wrong operator, wrong. A seller who believes a row misreads them can write to help@agent402.tools and we will re-scan and correct or withdraw it. Listing is free and unreviewed, and so is delisting: an origin that stops serving x402 drops out on its own.",
+    corrections: `every field here is a reading of public data (the seller's own manifest and 402 challenges, and on-chain settlements) taken at the scan time shown, so it can be stale or, where wallets fold to the wrong operator, wrong. A seller who believes a row misreads them can write to ${operatorContactText()} and we will re-scan and correct or withdraw it. Listing is free and unreviewed, and so is delisting: an origin that stops serving x402 drops out on its own.`,
     routerDispatchByChain: `one entry per chain this host holds a spending wallet for (${chains.join(", ")}) that the seller also advertises, each with the router's verdict there. A chain missing from this map is one this host cannot pay on at all, whatever the seller's networks list says; it is never an eligibility verdict about that chain. A seller advertising only chains outside that set reads routerDispatchReason no_supported_route.`,
     routable: "the last crawl of this origin succeeded (manifest, OpenAPI or a live 402 was read). It is crawl readiness, never a promise that the router will pay the seller.",
     health: "a score from the last crawl outcomes of this origin; 1 = every recent crawl succeeded.",

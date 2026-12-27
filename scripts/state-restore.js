@@ -27,6 +27,7 @@
 import { fileURLToPath } from "node:url";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { linesOf } from "../src/ndjson-lines.js";
 import { gunzipSync } from "node:zlib";
 import { decryptBackupBuffer, parseEncKey } from "../src/backup.js";
 import { stateDb, stateDbSchema, stateDbEnabled, stateQuery, closeStateDb } from "../src/state-db.js";
@@ -34,6 +35,8 @@ import { stateDb, stateDbSchema, stateDbEnabled, stateQuery, closeStateDb } from
 const TABLE_RE = /^[a-z_][a-z0-9_]*$/;
 const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,40}$/;
 const BATCH = 1000;
+/** One insert carries at most this many characters of rows (or one longer row). */
+const BATCH_CHARS = 8_000_000;
 
 /** Decrypt (when .enc) and gunzip (when .gz) one object file. */
 export function readStateObject(file, key = parseEncKey(process.env.BACKUP_ENCRYPTION_KEY)) {
@@ -66,6 +69,10 @@ export async function restoreStateSchema(doc, { schema } = {}) {
   if (doc?.format !== "a402-state-schema-v1" || !Array.isArray(doc.tables)) throw new Error("not an a402 state schema object");
   await stateQuery(`CREATE SCHEMA IF NOT EXISTS ${S}`);
   const fill = (sql) => sql.split("{{schema}}").join(S);
+  // The directory search index is a trigram index (src/index-listings-pg.js):
+  // an empty database has no pg_trgm, and the index cannot be made without it.
+  // The extension is trusted, so the database's owner may create it.
+  if (doc.tables.some((t) => (t.indexes || []).some((ix) => /\bg(?:in|ist)_trgm_ops\b/.test(ix)))) await stateQuery("CREATE EXTENSION IF NOT EXISTS pg_trgm");
   let created = 0;
   for (const t of doc.tables) {
     if (!TABLE_RE.test(String(t.name))) throw new Error(`bad table name "${t.name}" in the schema object`);
@@ -99,8 +106,9 @@ export async function advanceSequences(tableName, { schema } = {}) {
   return out;
 }
 
-/** Insert every NDJSON row into the table, then advance its sequences. */
-export async function restoreStateTable(tableName, text, { replace = false, schema } = {}) {
+/** Insert every NDJSON row (a Buffer, or a string) into the table, then
+ *  advance its sequences. */
+export async function restoreStateTable(tableName, source, { replace = false, schema } = {}) {
   if (!(await stateDb())) throw new Error("state database not configured");
   if (!TABLE_RE.test(tableName)) throw new Error(`bad table name "${tableName}"`);
   const S = schemaOf(schema);
@@ -118,7 +126,7 @@ export async function restoreStateTable(tableName, text, { replace = false, sche
   // Rows are batched by their column set (row_to_json writes every column, so
   // a whole object is one batch). The line is handed to Postgres as text and
   // only its KEYS are read here.
-  let batch = [], sig = null, keys = null;
+  let batch = [], batchChars = 0, sig = null, keys = null;
   const flush = async () => {
     if (!batch.length) return;
     const qi = (k) => `"${k.replace(/"/g, '""')}"`;
@@ -126,16 +134,16 @@ export async function restoreStateTable(tableName, text, { replace = false, sche
     const sel = keys.map((k) => (jsonNotNull.has(k) ? `(e.j -> '${k.replace(/'/g, "''")}')::${jsonNotNull.get(k)}` : `r.${qi(k)}`)).join(", ");
     const r = await stateQuery(`INSERT INTO ${T} (${list}) OVERRIDING SYSTEM VALUE SELECT ${sel} FROM json_array_elements($1::json) AS e(j), LATERAL json_populate_record(NULL::${T}, e.j) AS r ON CONFLICT DO NOTHING`, [`[${batch.join(",")}]`]);
     restored += r.rowCount; skipped += batch.length - r.rowCount;
-    batch = [];
+    batch = []; batchChars = 0;
   };
-  for (const line of text.split("\n")) {
+  for (const line of linesOf(source)) {
     if (!line.trim()) continue;
     const row = JSON.parse(line);
     if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error(`a line in ${tableName} is not a row object`);
     const k = Object.keys(row).filter((c) => cols.has(c));
     const s = k.join("\u0000");
-    if (s !== sig || batch.length >= BATCH) { await flush(); sig = s; keys = k; }
-    batch.push(line);
+    if (s !== sig || batch.length >= BATCH || batchChars + line.length > BATCH_CHARS) { await flush(); sig = s; keys = k; }
+    batch.push(line); batchChars += line.length;
   }
   await flush();
   const sequences = await advanceSequences(tableName, { schema: S });
@@ -158,7 +166,7 @@ export async function restoreStateDir(dir, { replace = false, schema, key = pars
     const { name, buf } = readStateObject(join(dir, f), key);
     const table = tableOfObject(name);
     if (!TABLE_RE.test(table) || table === "leases") continue;
-    const r = await restoreStateTable(table, buf.toString("utf8"), { replace, schema });
+    const r = await restoreStateTable(table, buf, { replace, schema });
     log(`${table}: restored ${r.restored} row(s)${r.skipped ? ` (${r.skipped} already present)` : ""}${r.sequences.length ? `, sequence ${r.sequences.map((x) => `${x.column}=${x.value}`).join(", ")}` : ""}`);
     tables.push({ table, ...r });
   }
@@ -188,7 +196,7 @@ if (isMain) {
       } else {
         const table = opt("--table") || tableOfObject(name);
         if (!TABLE_RE.test(table)) { console.error(`bad table name "${table}"`); process.exit(2); }
-        const { restored, skipped, sequences } = await restoreStateTable(table, buf.toString("utf8"), { replace: args.includes("--replace") });
+        const { restored, skipped, sequences } = await restoreStateTable(table, buf, { replace: args.includes("--replace") });
         console.log(`restored ${restored} row(s) into ${stateDbSchema()}.${table}${skipped ? ` (${skipped} already present)` : ""}${sequences.length ? `; sequence ${sequences.map((x) => `${x.column}=${x.value}`).join(", ")}` : ""}`);
       }
     }

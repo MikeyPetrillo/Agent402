@@ -25,7 +25,8 @@ __resetTimingForTest();
 // --- the caller key: a keyed hash of req.ip, read only inside a request
 {
   const a = callerKeyOf({ ip: "203.0.113.5" }), b = callerKeyOf({ ip: "203.0.113.6" });
-  ok(/^[0-9a-f]{12}$/.test(a) && a === callerKeyOf({ ip: "203.0.113.5" }) && a !== b, `one address, one key; two addresses, two keys (${a}, ${b})`);
+  // This process holds none of the shared secrets, so its keys carry its mark.
+  ok(/^[0-9a-f]{12}@[0-9a-f]{8}$/.test(a) && a === callerKeyOf({ ip: "203.0.113.5" }) && a !== b && a.slice(12) === b.slice(12), `one address, one key; two addresses, two keys, one process mark (${a}, ${b})`);
   const { createHash } = await import("node:crypto");
   // A hex key may hold any digit run, so the check is for the address itself.
   ok(!a.includes("203.0.113") && createHash("sha256").update("203.0.113.5").digest("hex").slice(0, 12) !== a, "the key is not the address and not its plain hash");
@@ -43,6 +44,16 @@ __resetTimingForTest();
   ok(/^[0-9a-f]{12}$/.test(k1) && k1 === k2, `two processes with the shared secret give one caller the same key (${k1}, ${k2})`);
   ok(keyIn({ POW_SECRET: "another-secret-".padEnd(40, "o") }) !== k1, "a different secret gives a different key");
   ok(keyIn({ HANGUP_FORGIVE_SALT: SHARED.POW_SECRET }) === k1 && keyIn({ MPP_SECRET_KEY: SHARED.POW_SECRET }) === k1, "the secret is read in the hangup digest's order (any one of them keys it)");
+  // With no shared secret each process keys the caller its own way and says
+  // so, and a merged count reads the one caller as one.
+  {
+    const { distinctCallers } = await import("../src/unanswered-rule.js");
+    const p1 = keyIn({}), p2 = keyIn({});
+    ok(p1 !== p2 && /^[0-9a-f]{12}@[0-9a-f]{8}$/.test(p1) && p1.split("@")[1] !== p2.split("@")[1], `with no shared secret a key carries its process's mark (${p1}, ${p2})`);
+    ok(distinctCallers([p1, p2]) === 1, `one caller keyed by two processes counts once (${distinctCallers([p1, p2])})`);
+    ok(distinctCallers([p1, p1.replace(/^./, (c) => (c === "0" ? "1" : "0")), p2]) === 2, "two callers on one process and one on another count as two, the larger process");
+    ok(distinctCallers([k1, "background", k1]) === 2 && distinctCallers([k1, p1, p2]) === 2, "(control) shared-secret keys count as themselves");
+  }
   // The key is hashed only when a rule reads it, and once: the middleware
   // itself never reads the address.
   {

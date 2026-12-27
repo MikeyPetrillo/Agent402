@@ -127,7 +127,9 @@ const priceLabel = (usd) => (usd < 0.01 ? `$${usd.toFixed(3)}` : `$${usd.toFixed
 
 /** OpenClaw `models[]` entries for a provider block. `auto` first. */
 export function openclawModels(routes) {
-  const rows = [...routes.values()].filter((r) => !r.stealth);
+  // Chat models only: the catalog also lists image, embedding and voice models,
+  // which cannot answer a turn.
+  const rows = [...routes.values()].filter((r) => !r.stealth && /\/(?:chat\/completions|messages|responses)$/.test(r.endpoint));
   rows.sort((a, b) => (a.id === AUTO_ID ? -1 : b.id === AUTO_ID ? 1 : a.priceUsd - b.priceUsd || a.id.localeCompare(b.id)));
   return rows.map((r) => ({
     id: r.id,

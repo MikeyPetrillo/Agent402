@@ -99,7 +99,7 @@ export const DELIVERY_LABEL = "measured from purchases Agent402's router made fo
 
 export const METHODS = Object.freeze({
   manifestUptime: "each pass records the seller's newest crawl, if newer than the last one recorded: 1 when its own documents answered with routes, 0 when the seller's host answered with an error or nothing usable; a read that failed on our side (our time limit, resolver or size limit), a robots.txt exclusion and a registry-only record are left out",
-  paywallUptime: "each pass records the newest unpaid probe of a paid route of the seller, if newer than the last one recorded: 1 when it answered 402, 0 for any other status; a probe that read no status or only malformed-request answers (400, 415, 422) is left out",
+  paywallUptime: "each pass records the newest unpaid probe of a paid route of the seller, if newer than the last one recorded: 1 when it answered 402, 0 for any other status; a probe that read no status or only malformed-request answers (400, 415, 422) is left out; a live 402 the crawl read from one of the seller's paid routes for its price counts as such a probe (answered 402, no timing) when it is newer than the last one and that one was not a failure",
   responsiveness: `time from our unpaid paywall probe to the seller's response headers, measured from this server; the score is the share of probes answered within ${RESPONSIVE_MS} ms, beside the median`,
   priceMatchesListing: "routes whose 402 we read live in the window and whose own documents list a price: the share where the price the 402 asks matches the listed price",
   delivery: `${DELIVERY_LABEL}: 1 when the seller answered 200 after taking the payment, 0 when the router recorded a delivery failure (a 5xx after payment, or a 4xx the seller or the chain shows was charged); a caller's own input error, and calls made for our own probes, canaries and wallets, are left out`,
@@ -424,10 +424,15 @@ export function reputationOf({ rec = null, delivery = null, since = null, update
 
 // ---------------------------------------------------------------- summary
 // The free summary (/api/reputation, /api/index?seller=, the seller card):
-// the record's verdict and each metric as a bucketed word, never a score, a
-// sample size or any other count. The paid detail (the seller-reputation
-// tool) carries the scores, sample sizes, latency buckets, per-route outcomes
-// and the day-by-day history behind these words.
+// the record's verdict and each metric as a bucketed word, never a score.
+// Beside the word, each metric says how many readings it holds and how many
+// it needs, in a sentence a seller can act on (progressOf): a seller reading
+// "not-enough-data" could not tell one reading short from none ever taken.
+// The delivery metric's count is the number of purchases the router made
+// from the seller, so it is never given: its sentence says only whether more
+// are needed. The paid detail (the seller-reputation tool) carries the
+// scores, sample sizes, latency buckets, per-route outcomes and the
+// day-by-day history behind these words.
 export const LEVEL_BANDS = Object.freeze({ high: 0.9, medium: 0.6 });
 /** The word for a 0 to 1 score: high, medium or low; null when unscored. */
 export function levelOf(score) {
@@ -435,7 +440,40 @@ export function levelOf(score) {
   if (score === null || score === undefined || !Number.isFinite(s)) return null;
   return s >= LEVEL_BANDS.high ? "high" : s >= LEVEL_BANDS.medium ? "medium" : "low";
 }
-export const REPUTATION_SUMMARY_LEGEND = `Measured by this server from its own crawl and from purchases its router made for buyers, over a rolling ${WINDOW_DAYS}-day window. Each metric reads a word: high (a score of ${LEVEL_BANDS.high} or more), medium (${LEVEL_BANDS.medium} or more), low (under ${LEVEL_BANDS.medium}), or not-enough-data below its minimum sample; verdict is the same word for the weighted overall score. This summary carries no scores, sample sizes, payments or buyers. The paid seller-reputation tool returns the scores, sample sizes, latency buckets, per-route outcomes and day-by-day history behind each word. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>; recheck.status reads none with no request, then scheduled until the crawl reads the seller or the request is no longer held, measured once a crawl read and a paywall verdict are both taken after the request, or not-measured when the crawl read the listing and no paywall verdict was taken since, or when no crawl read was recorded while the request was held, with reason (probe_malformed, probe_incomplete, paywall_not_probed or not_read).`;
+export const REPUTATION_SUMMARY_LEGEND = `Measured by this server from its own crawl and from purchases its router made for buyers, over a rolling ${WINDOW_DAYS}-day window. Each metric reads a word: high (a score of ${LEVEL_BANDS.high} or more), medium (${LEVEL_BANDS.medium} or more), low (under ${LEVEL_BANDS.medium}), or not-enough-data below its minimum sample; verdict is the same word for the weighted overall score, given once manifestUptime and paywallUptime are both scored. Beside the word, readings is how many readings of the seller the metric holds in the window, readingsNeeded the minimum it is scored on, moreNeeded whether it is still short, and state the same in a sentence; delivery gives moreNeeded and state without a count. This summary carries no scores, payments or buyers. The paid seller-reputation tool returns the scores, sample sizes, latency buckets, per-route outcomes and day-by-day history behind each word. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>; recheck.status reads none with no request, then scheduled until the crawl reads the seller or the request is no longer held, measured once a crawl read and a paywall verdict are both taken after the request, or not-measured when the crawl read the listing and no paywall verdict was taken since, or when no crawl read was recorded while the request was held, with reason (probe_malformed, probe_incomplete, paywall_not_probed or not_read).`;
+// What one reading of each metric is, and when the next one is taken.
+const READING_OF = Object.freeze({
+  manifestUptime: { one: "crawl of the seller's documents", many: "crawls of the seller's documents", next: "one is added each time the crawl reads the seller's documents again" },
+  paywallUptime: { one: "unpaid check of a paid route", many: "unpaid checks of a paid route", next: "one is added each time the crawl checks a paid route's 402, about once a day while the metric is short" },
+  responsiveness: { one: "timed check of a paid route's 402", many: "timed checks of a paid route's 402", next: "one is added with each timed check of a paid route's 402" },
+  priceMatchesListing: { one: "route whose live 402 price was compared with its listed price", many: "routes whose live 402 price was compared with their listed price", next: "a route is added when its live 402 is read and the seller's own documents list a price for it" },
+});
+/** How far one metric is from a score, for the free summary: the readings it
+ *  holds, the minimum it needs, and one sentence. Delivery carries no count. */
+export function progressOf(name, m) {
+  const scored = m?.status === "scored";
+  const needed = Number(m?.minSampleSize) || MIN_SAMPLES[name] || 0;
+  if (name === "delivery") {
+    return {
+      readingsNeeded: needed,
+      moreNeeded: !scored,
+      state: scored ? "scored on purchases the router made from this seller in the window"
+        : Number(m?.sampleSize) > 0 ? "more readings needed: a reading is added only when the router makes a purchase from this seller"
+        : "no readings yet: a reading is added only when the router makes a purchase from this seller",
+    };
+  }
+  const n = Math.max(0, Number(m?.sampleSize) || 0);
+  const w = READING_OF[name] || { one: "reading", many: "readings", next: "more are taken as the crawl reads the seller" };
+  const held = `${n} ${n === 1 ? w.one : w.many}`;
+  return {
+    readings: n,
+    readingsNeeded: needed,
+    moreNeeded: !scored,
+    state: scored ? `scored on ${held} in the last ${WINDOW_DAYS} days`
+      : n === 0 ? `no readings yet (${needed} needed); ${w.next}`
+      : `${held} so far, ${Math.max(1, needed - n)} more needed (${needed} in ${WINDOW_DAYS} days); ${w.next}`,
+  };
+}
 /** The free summary of a served record (reputationOf's output). */
 export function reputationSummaryOf(rep) {
   const r = rep && typeof rep === "object" ? rep : reputationOf();
@@ -445,13 +483,19 @@ export function reputationSummaryOf(rep) {
       status: m?.status === "scored" ? "scored" : "not-enough-data",
       level: m?.status === "scored" ? levelOf(m.score) : null,
       lastMeasuredAt: m?.lastMeasuredAt ?? null,
+      ...progressOf(k, m),
       ...(k === "delivery" ? { label: DELIVERY_LABEL } : {}),
     };
   }
   const scored = r.overall?.status === "scored";
+  const short = ["manifestUptime", "paywallUptime"].filter((k) => metrics[k]?.status !== "scored");
   return {
     recordState: r.recordState ?? null,
     verdict: scored ? levelOf(r.overall.score) : "not-enough-data",
+    // Why the verdict reads as it does, in words: which metrics it waits for.
+    verdictState: scored ? "scored: manifestUptime and paywallUptime both hold enough readings"
+      : short.length ? `waiting for ${short.join(" and ")}: the verdict is given once both manifestUptime and paywallUptime are scored`
+      : "not scored yet",
     metrics,
     measurementIssue: r.measurementIssue ? { status: r.measurementIssue.status, days: Array.isArray(r.measurementIssue.days) ? r.measurementIssue.days.slice() : [] } : null,
     lastRecheckedAt: r.lastRecheckedAt ?? null,

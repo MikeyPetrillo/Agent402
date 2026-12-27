@@ -41,7 +41,7 @@ const ALLOW = new Map([]);
 const SOURCE_FILES = ["src/mcp-flagship.js", "src/mcp-http.js", "src/server.js", ...inlinedModules(), "mcp/index.js"];
 // A plugin folder's .mcp.json names the server its host connects to: read like a manifest.
 const PLUGIN_MANIFEST = /(^|\/)\.(claude|codex|cursor)-plugin\/[^/]+\.json$|\.plugin\.json$|^mcp\.json$|^plugins\/[^/]+\/\.mcp\.json$/;
-const PATHS = ["CLAUDE.md", "README.md", ".claude", "wiki", "docs", "mcp/README.md", "client/README.md", "openclaw/README.md", "tollbooth/README.md", "adapters", "plugins", ".claude-plugin", ".codex-plugin", ".cursor-plugin", "openclaw/openclaw.plugin.json", "mcp.json", ...SOURCE_FILES];
+const PATHS = ["CLAUDE.md", "README.md", ".claude", "wiki", "docs", "mcp/README.md", "client/README.md", "openclaw/README.md", "tollbooth/README.md", "tollbooth/REFERENCE.md", "adapters", "plugins", ".claude-plugin", ".codex-plugin", ".cursor-plugin", "openclaw/openclaw.plugin.json", "mcp.json", ...SOURCE_FILES];
 const tracked = execFileSync("git", ["ls-files", "-z", "--", ...PATHS], { cwd: ROOT, encoding: "utf8" })
   .split("\0").filter(Boolean)
   .filter((f) => /\.md$/i.test(f) || SOURCE_FILES.includes(f) || PLUGIN_MANIFEST.test(f))
@@ -100,7 +100,7 @@ ok(stale.length === 0, stale.length ? `ALLOW names a file outside the set: ${sta
   const PHRASE = {
     "CLAUDE.md": "CLAUDE.md", ".claude": "`.claude/`", wiki: "`wiki/`", docs: "`docs/`",
     "README.md": "the package READMEs", "mcp/README.md": "the package READMEs", "client/README.md": "the package READMEs",
-    "openclaw/README.md": "the package READMEs", "tollbooth/README.md": "the package READMEs", adapters: "the adapter READMEs",
+    "openclaw/README.md": "the package READMEs", "tollbooth/README.md": "the package READMEs", "tollbooth/REFERENCE.md": "the package READMEs", adapters: "the adapter READMEs",
     plugins: "`plugins/`", ".claude-plugin": "the plugin manifests", ".codex-plugin": "the plugin manifests",
     ".cursor-plugin": "the plugin manifests", "openclaw/openclaw.plugin.json": "the plugin manifests",
     // The Codex plugin's MCP config, at the plugin root beside its manifest.

@@ -9,7 +9,7 @@
 // Run: node scripts/test-index-tools-catalog.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
-import { indexToolsPage } from "../src/index-tools-page.js";
+import { indexToolsPage, fmtPrice } from "../src/index-tools-page.js";
 
 let pass = 0, fail = 0;
 const check = (name, cond) => {
@@ -1415,7 +1415,7 @@ const page = (results, extra = {}) =>
 // marketplace and the standing band print; the page says which it is.
 {
   const html = page([tool()]);
-  check("/marketplace/tools names what its endpoint count measures", /1 endpoints in one searchable list, one row per distinct endpoint from sellers whose last crawl over https succeeded/.test(html));
+  check("/marketplace/tools names what its endpoint count measures", /One row per distinct endpoint from sellers whose last crawl over https succeeded/.test(html) && /1 paid endpoints: /.test(html));
   check("/marketplace/tools says why its figure differs from the marketplace tool listings", /sum the tool count each indexed seller advertises, including sellers this list leaves out/.test(html));
 }
 
@@ -1428,8 +1428,15 @@ const page = (results, extra = {}) =>
   check("a third-party row links the seller's origin, never an endpoint with a {placeholder}", html.includes('href="https://seller.test/"') && !/href="[^"]*\{agent_id\}/.test(html));
   check("letterless or two-character category codes get no chip", !/>s9 8</.test(html) && !/>Sc 7</.test(html) && />data 9</.test(html) && />Actors 6</.test(html));
   check("chipWorthy keeps word-like categories only", chipWorthy("data") && chipWorthy("Actors") && !chipWorthy("s9") && !chipWorthy("Sc") && !chipWorthy(""));
-  check("an unpriced row reads '-', never an em dash", !html.includes("\u2014") && />-<\/td>/.test(html));
+  check("an unpriced row reads 'price not published', never a dash", !html.includes("\u2014") && !/<td class="ix-price">-/.test(html) && /<td class="ix-price">price not published</.test(html));
   check("the OURS note speaks plainly (no CI or upstream jargon)", /tested against their own published example on every release/.test(html) && !/CI can run|at an upstream/.test(html));
+}
+
+// A seller's price is shown at the precision it has: $0.015 was listed as $0.01.
+{
+  const shown = [0.015, 0.01, 0.1, 2.5, 0.001, 0.0005, 0.00005, 12.345678, 0, null].map(fmtPrice).join(" ");
+  check(`a price is never rounded to cents (${shown})`, shown === "$0.015 $0.01 $0.10 $2.50 $0.001 $0.0005 $0.00005 $12.345678 - -");
+  check("a price under USDC's smallest unit says so", fmtPrice(0.0000004) === "<$0.000001");
 }
 
 console.log(`\ntest-index-tools-catalog: ${pass} passed, ${fail} failed`);

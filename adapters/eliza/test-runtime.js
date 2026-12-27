@@ -220,7 +220,7 @@ try {
     ok(three.filter((x) => x.success).length === 3 && paidCalls() - b2 === 3, "a second runtime with a $0.010 ceiling settles three and refuses the fourth: ceilings are runtime-scoped");
     const { runtime: rt4 } = await bootPaid({ AGENT402_MAX_PER_CALL_USD: "1", AGENT402_DAILY_LIMIT_USD: "100" });
     r = await callAction.handler(rt4, plain, listed, { parameters: { slug: "broken", params: { q: "nothing" } } }, async () => []);
-    ok(r.success === false && r.data?.errorCode === "upstream_error" && r.text.includes(LONG_ERROR) && r.text.includes("END-OF-SELLER-ERROR"), `an upstream failure's ${LONG_ERROR.length}-character detail reaches the result whole, past the former 2,000-char client cap (5)`);
+    ok(r.success === false && r.data?.errorCode === "invalid_parameters" && r.text.includes(LONG_ERROR) && r.text.includes("END-OF-SELLER-ERROR"), `an upstream failure's ${LONG_ERROR.length}-character detail reaches the result whole, past the former 2,000-char client cap (5)`);
     r = await callAction.handler(rt4, plain, listed, { parameters: { slug: "big", params: {} } }, async () => []);
     ok(r.success === true && r.text.endsWith(JSON.stringify(BIG)), "a 60 KB result reaches the text complete");
     const b6 = seen.length;
@@ -282,7 +282,7 @@ try {
   const { runtime: rt4 } = await bootPaid({ AGENT402_MAX_PER_CALL_USD: "1", AGENT402_DAILY_LIMIT_USD: "100" });
   const ctx4 = await seed(rt4, "d");
   r = await runOn(rt4, ctx4, "e1", { text: "run broken", slug: "broken", params: { q: "nothing" } });
-  ok(r.success === false && r.data?.errorCode === "upstream_error" && r.text.includes("END-OF-SELLER-ERROR") && r.error.includes("market-0") && r.text.includes(LONG_ERROR) && !/more characters not shown/.test(r.text), `an upstream failure's ${LONG_ERROR.length}-character detail reaches the result WHOLE, past the former 2,000-char client cap (text and error carry the seller's full message) (5)`);
+  ok(r.success === false && r.data?.errorCode === "invalid_parameters" && r.text.includes("END-OF-SELLER-ERROR") && r.error.includes("market-0") && r.text.includes(LONG_ERROR) && !/more characters not shown/.test(r.text), `an upstream failure's ${LONG_ERROR.length}-character detail reaches the result WHOLE, past the former 2,000-char client cap (text and error carry the seller's full message) (5)`);
   ok((await actionStateText(rt4, userMessage(rt4, ctx4, { text: "x" }, "e1s"), [r])).includes("END-OF-SELLER-ERROR"), "ACTION_STATE renders the END of that error - the model sees the seller's whole message, not its beginning");
   r = await runOn(rt4, ctx4, "big1", { text: "big", slug: "big", params: {} });
   const bigJson = JSON.stringify(BIG);

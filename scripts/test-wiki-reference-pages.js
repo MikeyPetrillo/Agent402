@@ -67,7 +67,7 @@ const codeOf = (dir) => readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".
   ok(vars.length >= 2 && unread.length === 0, `every variable the page names is read by the package (${vars.join(", ")})${unread.length ? `; not read: ${unread.join(", ")}` : ""}`);
   ok(page.includes("127.0.0.1:8412") && /8412/.test(code), "the loopback port is the package's default");
   for (const flag of ["--write", "--no-wallet", "--flat"]) ok(page.includes(flag) && cli.includes(flag), `${flag} is a flag the CLI reads`);
-  ok(pkg.peerDependenciesMeta?.viem?.optional === true && /optional peers/.test(page) && /Without them it generates nothing/.test(page), "the page ties wallet generation to the optional wallet packages");
+  ok(Boolean(pkg.dependencies?.viem && pkg.dependencies?.["@x402/fetch"]) && /Everything a wallet needs is installed with the plugin/.test(page), "the page says the wallet packages come with the plugin, and they do");
   ok(!/\$\d/.test(page) && !/\$\d/.test(read("wiki/Stellar-Facilitator.md")), "neither page types a price");
   ok(/not affiliated with or endorsed by the OpenClaw project/.test(page) && /model-backed/.test(page), "the page carries the affiliation notice and says the gateway is model-backed");
 }

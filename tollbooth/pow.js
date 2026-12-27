@@ -13,7 +13,7 @@
 // verifiable by every worker/instance sharing it, so a single solve would buy
 // one free request PER PROCESS within the token's TTL (and again after a worker
 // recycle). Multi-worker, multi-instance and serverless operators must pass a
-// shared `replayStore` (see replay.js and the README).
+// shared `replayStore` (see replay.js and REFERENCE.md).
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const TTL_MS = 5 * 60 * 1000;
@@ -42,12 +42,14 @@ export function leadingZeroBits(buf) {
  *        in-process Map: correct for one process, wrong for several.
  */
 export function createPow({
-  secret = process.env.TOLLBOOTH_SECRET || randomBytes(32).toString("hex"),
+  secret: givenSecret,
   difficulty = Number(process.env.TOLLBOOTH_POW_BITS) || 18,
   ttlMs = TTL_MS,
   replayStore,
   store,
 } = {}) {
+  // A secret of nothing, or of spaces, is one anybody can guess: not used.
+  const secret = [givenSecret, process.env.TOLLBOOTH_SECRET].find((s) => s !== undefined && s !== null && String(s).trim() !== "") ?? randomBytes(32).toString("hex");
   const shared = replayStore || store;
   if (shared && typeof shared.claim !== "function") {
     // Loud at construction rather than silently falling back to per-process

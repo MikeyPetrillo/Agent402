@@ -16,6 +16,7 @@
 // is served by transfer-authorization only). Marked wallet-only so they
 // stay OFF the free hosted connector - the payments surface is the paid
 // HTTP/npm path.
+import { serviceName, serveSellerRow } from "../own-copy.js";
 import { assertBeforeCeiling, capByCeiling, ceilingCutError, ceilingPassed } from "../run-ceiling.js";
 import { randomBytes } from "node:crypto";
 
@@ -53,10 +54,11 @@ import { normalize as normalizeEns } from "viem/ens";
 import { notChargedHere } from "../not-charged.js";
 import { markSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
-import { serveSellerRow, sellerRowMarker, cleanListingText, identifierInstructs, identifierPathDirects, identifierWords, SERVED_LEAVES_MAX, SERVED_CHARS_MAX } from "../listing-text.js";
+import { sellerRowMarker, cleanListingText, identifierInstructs, identifierPathDirects, identifierWords, SERVED_LEAVES_MAX, SERVED_CHARS_MAX } from "../listing-text.js";
 import { pushAll } from "../spread-safe.js";
 import { PAYEE_MASK, maskPayees, descriptiveSentences, looksLikeListingInjection, readsAsRoutingDirective } from "../listing-screen.js";
 import { relaysStrangersText } from "./provenance.js";
+import { live402Verdict, V1_NETWORKS } from "../seller-accept-warnings.js";
 
 // ENS (Ethereum mainnet) forward resolution goes through ENS's universal
 // resolver, the path current clients use: a name whose records moved off the
@@ -552,7 +554,7 @@ export const X402_TOOLS = [
         // An outside row is served under its wallet (serveSellerRow);
         // ours (by wallet) is named by us, so it never lets a row's own name through.
         const s = serveSellerRow({ ...row, name: row.name ?? null });
-        return { provider: rest.isSelf ? "Agent402.Tools" : s.name, ...sellerRowMarker(s), ...(rest.isSelf ? {} : { sellerProvided: s.sellerProvided }), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
+        return { provider: rest.isSelf ? serviceName() : s.name, ...sellerRowMarker(s), ...(rest.isSelf ? {} : { sellerProvided: s.sellerProvided }), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
       };
       const topProviders = ranked.slice(0, top).map((r, idx) => ({ rank: idx + 1, ...provider(r) }));
       // Always surface Agent402: if our row ranks outside the top-N on this lens,
@@ -834,7 +836,7 @@ export const X402_TOOLS = [
   {
     route: "GET /api/x402-audit", name: "x402 security audit", slug: "x402-audit", category: "payments", price: "$0.01",
     description:
-      "Grade any x402 seller's payment-security posture from the outside: a read-only black-box check mapped to the 'Five Attacks on x402' failure modes. Probes the URL's 402 challenge (never pays) and scores TLS transport, gated-response cache hygiene (Attack III / cache leakage), error/info-leak hygiene, and payment-terms well-formedness, then returns a letter grade with per-check findings and an honest note on what only insider/active testing can confirm. ?url=https://api.example.com/paid&method=GET",
+      "Grade any x402 seller's payment-security posture from the outside: a read-only black-box check mapped to the 'Five Attacks on x402' failure modes. Probes the URL's 402 challenge (never pays) and scores TLS transport, gated-response cache hygiene (Attack III / cache leakage), error/info-leak hygiene, and payment terms (terms a stock x402 client refuses fail), then returns a letter grade with per-check findings and an honest note on what only insider/active testing can confirm. ?url=https://api.example.com/paid&method=GET",
     tags: ["x402", "audit", "security", "posture", "cache", "tls", "grade", "five-attacks"],
     discovery: {
       input: { url: "https://agent402.tools/api/hash", method: "POST" },
@@ -1353,27 +1355,30 @@ export function gradeX402Response({ href, protocol, status, cacheControl, bodyTe
 
     // 3. Payment terms present & well-formed (discoverability / correct routing).
     if (accepts && accepts.length) {
-      const badTerm = accepts.find((a) => !a || !a.payTo || (!a.network && !a.scheme));
+      //    Terms a stock client refuses fail, by the free seller check's own
+      //    judgment (live402Verdict), so the two never disagree.
+      const verdict = live402Verdict({ header: paymentRequiredHeader || undefined, body: body && typeof body === "object" ? body : undefined, headersKnown: true });
+      const stops = verdict.warnings.filter((w) => w.stops).slice(0, 3).map((w) => `${w.option ? `option ${w.option}, ` : ""}${w.field} ${w.message}`);
       add("terms-present", "Payment terms are advertised and well-formed", "IV - discovery", "medium",
-        badTerm ? "warn" : "pass",
-        badTerm ? "an accepts entry is missing payTo/network/scheme" : `${accepts.length} payment option(s) advertised`);
+        verdict.canPay === false ? "fail" : "pass",
+        verdict.canPay === false ? `a stock x402 client cannot pay these terms: ${stops.join("; ")}` : `${accepts.length} payment option(s) advertised`);
 
       // 4. payTo address shape (EVM 0x…40 or base58 for solana).
       const badPay = accepts.find((a) => {
-        const net = String(a.network || "");
-        const to = String(a.payTo || "");
+        const written = String(a?.network || ""), net = Object.hasOwn(V1_NETWORKS, written) ? V1_NETWORKS[written] : written;
+        const to = String(a?.payTo || "");
         if (net.startsWith("solana:")) return !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(to);
-        if (net.startsWith("stellar:")) return !/^G[A-Z2-7]{55}$/.test(to);
+        if (net.startsWith("stellar:")) return !/^[GCM][A-Z2-7]{55,68}$/.test(to);
         if (net.startsWith("algorand:")) return !/^[A-Z2-7]{58}$/.test(to);
         return !isAddress(to);
       });
       add("payto-format", "Pay-to addresses are well-formed", "misdirected payment", "medium",
         badPay ? "warn" : "pass",
-        badPay ? `a payTo address is malformed for its network (${badPay.network})` : "all payTo addresses parse for their network");
+        badPay ? `a payTo address is malformed for its network (${badPay?.network})` : "all payTo addresses parse for their network");
 
       // 5. Price sanity — a positive amount.
       const badPrice = accepts.find((a) => {
-        const v = Number(a.maxAmountRequired ?? a.price);
+        const v = Number(a?.amount ?? a?.maxAmountRequired ?? a?.price); // version 2 names it amount
         return !Number.isFinite(v) || v <= 0;
       });
       add("price-sanity", "Advertised price is a positive amount", "pricing", "low",

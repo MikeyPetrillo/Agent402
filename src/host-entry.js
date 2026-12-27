@@ -11,6 +11,7 @@
 // ledger's own classification), placed OUTSIDE every ranking and never
 // counted in a seller total. Renderers take a figures object so the page
 // modules stay offline-testable; a null figures object renders nothing.
+import { brandName } from "./own-copy.js";
 import { esc } from "./ledger-chrome.js";
 import { isCountedPublicRail } from "./paid-rails.js";
 
@@ -161,7 +162,7 @@ export function hostCardHtml(f) {
   return `
   <div data-host-card style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-4h) var(--sp-4h);margin:0 0 var(--sp-5);border-radius:var(--radius);">
     <div style="display:flex;justify-content:space-between;gap:var(--sp-3h);flex-wrap:wrap;align-items:baseline;">
-      <div class="ml-meta" style="margin:0;font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--accent);"><span>AGENT402, THIS SITE</span><span>NOT RANKED, NOT COUNTED</span></div>
+      <div class="ml-meta" style="margin:0;font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--accent);"><span>${esc(brandName().toUpperCase())}, THIS SITE</span><span>NOT RANKED, NOT COUNTED</span></div>
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);white-space:nowrap;">${f.networkLabel ? `outside buyers on ${esc(f.networkLabel)} only` : "outside buyers only"}</div>
     </div>
     <div class="ml-stat-row host-stats" style="display:grid;grid-template-columns:repeat(2,minmax(0,max-content));gap:var(--sp-1) var(--sp-5);margin:var(--sp-3) 0 var(--sp-2);font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);">
@@ -170,7 +171,7 @@ export function hostCardHtml(f) {
       <span><strong>${fmt(f.externalAllTime.settlements)}</strong> <span style="color:var(--faint);">paid settlement${f.externalAllTime.settlements === 1 ? "" : "s"}, ${esc(wideLabel(f))}</span></span>
       <span><strong>${fmt(f.externalAllTime.buyers)}</strong> <span style="color:var(--faint);">distinct buyer${f.externalAllTime.buyers === 1 ? "" : "s"}, ${esc(wideLabel(f))}</span></span>
     </div>
-    <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2);">Agent402 runs this index and sells 500+ tools, metered models and reports on the same rails. <a href="#about-figures" style="color:var(--muted);">What these figures count</a>.</p>
+    <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2);">${esc(brandName())} runs this index and sells 500+ tools, metered models and reports on the same rails. <a href="#about-figures" style="color:var(--muted);">What these figures count</a>.</p>
     <div class="ml-linkrow" style="font-family:var(--font-mono);font-size:var(--fs-sm);line-height:2;">
       <a href="/tools" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);">tools &rarr;</a>
       <a href="/docs#why" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);">why pay here &rarr;</a>

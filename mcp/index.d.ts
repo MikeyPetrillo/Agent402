@@ -7,6 +7,10 @@
 export interface Agent402McpEnv {
   /** Target service (default https://agent402.tools). */
   AGENT402_URL?: string;
+  /** Other name for AGENT402_URL, read when that is not set. */
+  AGENT402_BASE_URL?: string;
+  /** Other name for AGENT402_URL, read when neither of those is set. */
+  AGENT402_UPSTREAM?: string;
   /** Hex private key of a funded EVM wallet (USDC): 64 hex characters, with or without 0x.
    *  Unset, the key `npx agent402-mcp setup` stored in the OS keychain is read. */
   AGENT_KEY?: string;
@@ -30,10 +34,19 @@ export interface Agent402McpEnv {
   AGENT402_TOOLS?: string;
   /** Refuse a single call above this many USD (default "5"; "0" or "off" means none). */
   AGENT402_MAX_PER_CALL?: string;
+  /** Other name for AGENT402_MAX_PER_CALL; with both set the lower applies. */
+  AGENT402_MAX_PER_CALL_USD?: string;
+  /** Other name for AGENT402_MAX_USD_PER_DAY; with both set the lower applies. */
+  AGENT402_DAILY_LIMIT_USD?: string;
+  /** Other names for AGENT_KEY, read only when no wallet or credits key is set or stored. */
+  AGENT402_WALLET_KEY?: string;
+  EVM_PRIVATE_KEY?: string;
   /** Optional cap on USD spent this session (no cap unless set; "off" means none). */
   AGENT402_BUDGET?: string;
   /** A prepaid credits key (a402_...). */
   AGENT402_CREDITS_KEY?: string;
+  /** Whether the pure-CPU tools run free through proof-of-work: "on" or "off" (default: on with only a credits key, off with a wallet). */
+  AGENT402_PREFER_POW?: string;
   /** "1" lists router.execute and sellers.list without a wallet. */
   AGENT402_SHOW_ROUTER?: string;
   /** Restrict and order the chains paid on, e.g. "base,solana" or "eip155:4663". */
@@ -103,8 +116,10 @@ export interface CatalogFindMatch {
 }
 export interface CatalogFindResult {
   task: string;
-  matches: CatalogFindMatch[];
+  /** The ranked matches, top pick first. */
   results: CatalogFindMatch[];
+  /** @deprecated The same list under its earlier name: in structuredContent only. Read `results`. */
+  matches: CatalogFindMatch[];
   workflows?: unknown[];
   usage: string;
 }
@@ -151,10 +166,32 @@ export interface MediaFolderReport {
   source?: "AGENT402_OUTPUT_DIR" | "downloads" | "temp" | "none";
   reason: string;
 }
+/** What one wallet network holds, as payment.info read it. */
+export interface WalletBalance {
+  network: "base" | "solana";
+  caip2: string;
+  asset: "USDC";
+  address: string;
+  /** USD held; null unless state is "read". */
+  usd: number | null;
+  /** "read", "unknown" (the read failed or timed out) or "not-read" (no balance is read on this server). */
+  state: "read" | "unknown" | "not-read";
+}
+
 export interface PaymentInfoResult {
+  /** One sentence: how this server pays and whether the wallet is ready, empty, unread or invalid. */
+  summary: string;
   service: string;
+  /** "usdc" only while a wallet key parses. */
   mode: "usdc" | "credits" | "proof-of-work";
   wallet: string | null;
+  /** With a wallet key set: what the wallet can pay right now. */
+  walletState?: "ready" | "empty" | "unknown" | "not-read" | "invalid-key";
+  balances?: WalletBalance[];
+  /** Present when a wallet key is set and does not parse. */
+  walletKeyProblem?: string;
+  /** True while the pure-CPU tools run free through proof-of-work before any other way to pay (AGENT402_PREFER_POW). */
+  preferProofOfWork: boolean;
   /** "AGENT_KEY", the stored key, or null without an EVM key. */
   walletKeySource: string | null;
   /** The media folder in use and why it was chosen, in one line. */
@@ -168,7 +205,14 @@ export interface PaymentInfoResult {
   networks?: unknown;
   tools: number;
   payableWithCompute: number;
+  /** The tools proof-of-work does not pay: each is paid by card (a credits key) or from a wallet. */
+  needPayment: number;
+  /** How many of those a credits key pays. */
+  creditsPay: number;
+  /** How many of those only a wallet pays (needPayment less creditsPay). */
   walletOnly: number;
+  /** How those tools are paid: by card or from a wallet, and what a credits key covers. */
+  needPaymentHow: Record<string, unknown>;
   workflows: number;
   credits: Record<string, unknown>;
   spendControls: SpendControls | string;

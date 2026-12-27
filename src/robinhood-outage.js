@@ -40,6 +40,7 @@ import { SETTLE_RULE_SECONDS } from "./evm-validity.js";
 import { chargeCancelledForClientGone } from "./hangup-settlement.js";
 import { relayerSettings } from "./robinhood-relayer.js";
 import { isPaymentVerdictCode, isPaymentVerdictReason, isUsedAuthorizationReason } from "./settle-verdict.js";
+import { GETLOGS_MAX_BLOCKS, logRangeCount, readLogsRanged } from "./evm-log-ranges.js";
 
 export const AUTHORIZATION_USED_TOPIC = keccak256(toHex("AuthorizationUsed(address,bytes32)"));
 const STATE_ABI = parseAbi(["function authorizationState(address authorizer, bytes32 nonce) view returns (bool)"]);
@@ -52,7 +53,6 @@ const RPC_TIMEOUT_MS = 6_000;
 const RELAYER_MARGIN_MS = 4_000;
 // Margin kept before a CDN request's answer is cut off.
 const CDN_MARGIN_MS = 3_000;
-const LOG_CHUNK_BLOCKS = 10_000;
 
 export function ambiguousWaitMs(env = process.env) {
   const n = Number(env.ROBINHOOD_AMBIGUOUS_WAIT_MS);
@@ -131,20 +131,23 @@ export async function blockNear(call, tMs, probe = 1000) {
 
 /**
  * The transaction that used (authorizer, nonce) on `token`, from its
- * AuthorizationUsed log, searched from `fromBlock` to `toBlock` in chunks of at
- * most LOG_CHUNK_BLOCKS and at most `maxBlocks` in all. Answers
- * { tx, scannedTo } (tx null when not found in the range). Throws on a read
- * failure.
+ * AuthorizationUsed log, searched from `fromBlock` to `toBlock` in ranges of at
+ * most GETLOGS_MAX_BLOCKS blocks each (inclusive: src/evm-log-ranges.js), one
+ * at a time in block order, and at most `maxBlocks` in all (so at most
+ * ceil(maxBlocks / GETLOGS_MAX_BLOCKS) calls). Answers { tx, scannedTo } (tx
+ * null when not found in the range). Throws on a read failure.
  */
 export async function findAuthorizationTx(call, { token, authorizer, nonce, fromBlock, toBlock, maxBlocks = 200_000 }) {
   const topics = [AUTHORIZATION_USED_TOPIC, `0x${String(authorizer).slice(2).toLowerCase().padStart(64, "0")}`, String(nonce).toLowerCase()];
   const end = Math.min(toBlock, fromBlock + maxBlocks - 1);
-  for (let a = fromBlock; a <= end; a += LOG_CHUNK_BLOCKS) {
-    const b = Math.min(end, a + LOG_CHUNK_BLOCKS - 1);
-    const logs = await call("eth_getLogs", [{ address: token, fromBlock: toHex(a), toBlock: toHex(b), topics }]);
-    const hit = (Array.isArray(logs) ? logs : []).find((l) => TX.test(String(l?.transactionHash || "")) && !l.removed);
-    if (hit) return { tx: String(hit.transactionHash).toLowerCase(), scannedTo: b };
-  }
+  let hit = null;
+  const r = await readLogsRanged({
+    from: fromBlock, to: end, maxCalls: logRangeCount(fromBlock, end, GETLOGS_MAX_BLOCKS),
+    read: async (a, b) => { const logs = await call("eth_getLogs", [{ address: token, fromBlock: toHex(a), toBlock: toHex(b), topics }]); return Array.isArray(logs) ? logs : []; },
+    onRange: (logs) => { hit = logs.find((l) => TX.test(String(l?.transactionHash || "")) && !l.removed) || null; return Boolean(hit); },
+  });
+  if (r.stopReason === "error") throw r.error;
+  if (hit) return { tx: String(hit.transactionHash).toLowerCase(), scannedTo: r.readTo };
   return { tx: null, scannedTo: end };
 }
 

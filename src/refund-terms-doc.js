@@ -17,7 +17,7 @@
 //   - credits: the debit-on-200 rule and the refund route, offered only while
 //     CREDITS_SALES is on (the route answers only then, src/server.js);
 //   - card reports: the automatic refund on a failed generation, while card
-//     checkout is on (humanCheckoutEnabled);
+//     checkout is on (cardCheckoutOffered);
 //   - the clauses: the sentences /terms prints (refundClauses).
 // No budget size, cap, rate or balance is published: the rules say whether
 // and how, never how much this server can absorb.
@@ -28,10 +28,11 @@ import { conformanceRails, repaymentFamilyOf, CONFORMANCE_PATH } from "./conform
 import { refundClauses, REPAYMENT_FAMILIES, OUTBOUND_PROOF_FAMILIES, LATE_LANDING_FAMILIES } from "./refund-terms.js";
 import { hangupForgivenessConfig, LASTING_EFFECT_SLUG_LIST } from "./hangup-forgiveness.js";
 import { creditsSalesEnabled, creditsHoldersServed, TERMS_VERSION, PROMO_REFUND_SENTENCE, USDC_REFUND_SENTENCE } from "./credits-sales.js";
-import { humanCheckoutEnabled } from "./human-checkout.js";
+import { cardCheckoutOffered } from "./human-checkout.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { OWED_REPAID } from "./tempo-push-debts.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { operatorIdentity } from "./operator-identity.js";
 import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 export { REFUND_TERMS_PATH };
@@ -69,6 +70,9 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
   // The refund-on-request route serves a key already sold also while the
   // service winds down (src/credits-sales.js creditsHoldersServed).
   const served = creditsHoldersServed();
+  // The clauses and their version are the hosted company's terms. A self-hosted
+  // copy publishes what its software does and names its operator's own policy.
+  const who = operatorIdentity(baseUrl);
   return {
     document: "agent402-refund-terms",
     version: REFUND_TERMS_VERSION,
@@ -76,8 +80,10 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
     generatedAt: new Date().toISOString(),
     freeMode: !!freeMode,
     terms: `${baseUrl}/terms`,
-    termsVersion: TERMS_VERSION,
-    governs: "The terms of service govern; this document states the same rules as data, computed from the serving code.",
+    ...(who.hosted ? { termsVersion: TERMS_VERSION } : who.refundUrl ? { refundPolicy: who.refundUrl } : {}),
+    governs: who.hosted
+      ? "The terms of service govern; this document states the same rules as data, computed from the serving code."
+      : "The terms and refund policy of this server's operator govern; this document states what the serving software does, computed from its code. It is not the operator's policy.",
     conformance: `${baseUrl}${CONFORMANCE_PATH}`,
     legend: {
       chargedOnErrorAnswer: `false: an answer of 400 or above is not charged on this rail (x402, MPP evm, a Tempo pull, a card capture, credits).${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} true: the payment is taken before the route runs (a Tempo push transfer, a card checkout), so a failed call is repaid as refundOnChargedFailure says; null: nothing is charged on this rail`,
@@ -129,7 +135,7 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
       },
     },
     rails: rails.map(refundRailRow),
-    clauses: refundClauses({ gatewayBatched }),
+    clauses: who.hosted ? refundClauses({ gatewayBatched }) : [],
   };
 }
 

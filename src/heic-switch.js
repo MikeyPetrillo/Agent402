@@ -41,3 +41,19 @@ export function heicDecodeEnabled(env = process.env, { decoderInstalled = heicDe
 export function withHeic(formats) {
   return heicDecodeEnabled() ? [...formats, "heic"] : [...formats];
 }
+
+/** Every tool that decodes a HEIC photo's pixels while the switch is on
+ *  (image-exif reads the file's boxes and decodes nothing). A grant that is
+ *  never settled does not cover these routes while the switch is on
+ *  (src/first-call-allowance.js), so a HEIC photo sent to one is always part
+ *  of a paid call. scripts/test-heic-free-paths.js holds the list to the
+ *  tools whose listings name HEIC. */
+export const HEIC_DECODING_SLUGS = Object.freeze([
+  "image-resize", "image-convert", "image-thumbnail", "image-dominant-color", "image-crop",
+  "barcode-decode", "image-ocr", "images-to-pdf",
+]);
+
+/** True when `slug` decodes HEIC on this server now. */
+export function decodesHeicNow(slug, env = process.env, opts = undefined) {
+  return HEIC_DECODING_SLUGS.includes(slug) && heicDecodeEnabled(env, opts);
+}

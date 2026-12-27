@@ -37,6 +37,7 @@ import { saleSettledUsdFor, chargeSettledUsdFor } from "../refund-settled-amount
 import { hangupForgivenessStatus } from "../hangup-forgiveness.js";
 import { heapSamplingReport } from "../boot-profile.js";
 import { processMemoryRead } from "../process-memory.js";
+import { powReplayStatus } from "../pow.js";
 import { inFlightCount, responseCounts, routeTimings } from "../request-timing.js";
 import { isGatewayWire } from "../gateway-wire.js";
 import { listRefunds, refundTotals, refundsCreatedBetween, crawlRemainderBaseStatus, unreadShareUsdOf } from "../refund-ledger.js";
@@ -145,7 +146,10 @@ function servingHealth() {
 setInterval(() => { try { resetShedCounters(); } catch { /* best-effort */ } }, 3600_000).unref();
 app.get("/__operator/serving-health.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
-  res.set("Cache-Control", "no-store").json(servingHealth());
+  // powReplay: how proof-of-work redemptions were decided (src/pow.js): the
+  // shared table's atomic claims won, refused and unanswered, the unanswered
+  // ones refused instead of served, second servings, and the claim's wait.
+  res.set("Cache-Control", "no-store").json({ ...servingHealth(), powReplay: powReplayStatus() });
 });
 // Counts-only latency and event-loop read: per-route p50/p95/p99 split into
 // our compute and upstream wait, the last minute's event-loop percentiles,

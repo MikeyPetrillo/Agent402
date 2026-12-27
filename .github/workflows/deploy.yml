@@ -90,6 +90,14 @@ on:
 permissions:
   contents: read
 
+# The suites assert what the hosted service serves (its legal pages, its
+# mailboxes, its claims) against servers these jobs boot on a loopback address.
+# This is the test seam that makes such a boot render as the hosted service
+# (src/operator-identity.js); it is ignored under NODE_ENV=production, so it
+# cannot reach a deployed server. The self-host suites blank it for their boots.
+env:
+  TEST_RENDER_AS_HOSTED: "1"
+
 jobs:
   # Single source of truth for marker parsing. Every downstream job gates on
   # `needs.markers.outputs.<name> == 'true'` instead of calling
@@ -1084,7 +1092,7 @@ jobs:
         run: bash scripts/ci/run-step.sh test-unit-a 1
 
       - name: Tollbooth tests (pay-per-crawl gate — node + edge/Web-Crypto)
-        run: node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js
+        run: node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js && node tollbooth/proxy.test.js
       # The published packages' Node floor (engines.node, one value held by
       # scripts/test-doc-claims.js): their standalone suites run once on that
       # line, and the lane's own Node is restored right after. No install runs
@@ -1095,7 +1103,7 @@ jobs:
       - name: Published packages on their Node floor (tollbooth, MCP setup, OpenClaw plugin, receipt verifier, TLS distrust; offline)
         run: |
           node --version | grep -q '^v22\.'
-          node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js
+          node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js && node tollbooth/proxy.test.js
           node mcp/test-init.js
           node mcp/test-first-run.js
           node openclaw/test.js
@@ -1274,7 +1282,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (46 scripts, one process each)
+      - name: Offline suites (47 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
       - name: Offline suites (63 scripts, one process each)
@@ -1480,7 +1488,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/test-payment-guide.js
 
-      - name: Offline suites (58 scripts, one process each)
+      - name: Offline suites (61 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 6
 
   test-unit-a4:
@@ -1624,7 +1632,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (119 scripts, one process each)
+      - name: Offline suites (130 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -1633,7 +1641,7 @@ jobs:
 
       - name: OCR language data for the OCR suites (pinned, hash-checked; the server never downloads it)
         run: node scripts/fetch-tessdata.js tessdata eng spa fra deu
-      - name: Offline suites (59 scripts, one process each)
+      - name: Offline suites (60 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 3
 
       - name: Socket supply-chain scan (dependency behaviour, not just versions)
@@ -1642,7 +1650,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (62 scripts, one process each)
+      - name: Offline suites (70 scripts, one process each)
         env:
           # scripts/test-package-registry-sync.js: an npm version this run publishes is pending, not owed.
           AGENT402_PUBLISH_RUN: ${{ needs.markers.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') }}
@@ -1772,7 +1780,7 @@ jobs:
         # through HTTP, which is where a buyer would feel the stall.
         run: node scripts/test-image-concurrency.js
 
-      - name: Offline suites (9 scripts, one process each)
+      - name: Offline suites (13 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b 1
 
       - name: Free tier makes no outbound calls (every compute-payable tool, instrumented)
@@ -1920,7 +1928,7 @@ jobs:
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
         run: node scripts/sync-count.js --check
 
-      - name: Offline suites (55 scripts, one process each)
+      - name: Offline suites (59 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -2151,7 +2159,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (206 scripts, one process each)
+      - name: Offline suites (213 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2236,7 +2244,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (319 scripts, one process each)
+      - name: Offline suites (323 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2245,7 +2253,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (64 scripts, one process each)
+      - name: Offline suites (65 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2643,9 +2651,10 @@ jobs:
           AGENT402_BASE_URL=http://127.0.0.1:3091 node adapters/virtuals-game/test.js
           # Paid calls in the zero-dependency adapters and the OpenClaw proxy refuse redirects (offline, loopback)
           node scripts/test-adapter-paid-redirects.js
-          # Python adapter (agent402-structured-tools): requests-only keeps CI lean; the
-          # test skips the langchain-native path gracefully without langchain-core,
-          # so this locks the spec + free proof-of-work call behavior.
+          # Python adapter (agent402-structured-tools): LangChain at exact pins, wheels
+          # only, so the native tools and the README's agent run; under CI the test
+          # fails without it.
+          python3 -m pip install --quiet --only-binary=:all: "langchain==1.7.1" "langchain-openai==1.8.11"
           # The x402 SDK is driven for real by both Python adapter tests (offline).
           python3 -m pip install --quiet requests "x402[evm]==2.30.0"
           AGENT402_BASE_URL=http://127.0.0.1:3091 python3 adapters/langchain-py/test.py
@@ -2794,7 +2803,7 @@ jobs:
           SOLANA_402=$(jq -r '[.accepts[]? | select((.network // "") | startswith("solana:"))] | length' /tmp/402req.json 2>/dev/null || echo 0)
           [ "$SOLANA_402" -ge 1 ] || { echo "402 accepts is missing the Solana option despite SOLANA_WALLET_ADDRESS being set"; exit 1; }
 
-      - name: Offline suites (6 scripts, one process each)
+      - name: Offline suites (8 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -2867,7 +2876,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (65 scripts, one process each)
+      - name: Offline suites (66 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -3253,6 +3262,19 @@ jobs:
           FRED_API_KEY: ""
           FRED_API_KEY_V2: ""
         run: bash scripts/ci-apt-install.sh --playwright-chromium
+      # WebKit and Firefox, for the cross-browser journeys alone
+      # (scripts/test-cross-browser.js). Not behind the cache's condition:
+      # WebKit's system libraries are not on the ubuntu-24.04 image, so they
+      # are installed on every run. On a cache hit that also holds these two
+      # browsers (the cache saves the whole directory) nothing is downloaded
+      # again. Same bounded helper as Chromium's install, same mirrors.
+      - name: Install Playwright WebKit and Firefox (+ system deps)
+        timeout-minutes: 14
+        env:
+          BRAVE_API_KEY: ""
+          FRED_API_KEY: ""
+          FRED_API_KEY_V2: ""
+        run: bash scripts/ci-apt-install.sh --playwright-webkit-firefox
       - name: Start server in free mode
         run: |
           # Raise the MCP rate limit so the full-catalog connector test can sweep
@@ -3428,6 +3450,9 @@ jobs:
       - name: Phone path release check (375 px, real browser, its own port-0 boot and two drifted proxies; scripts/phone-path-check.js)
         run: node scripts/test-phone-path-check.js
 
+      - name: Cross-browser journeys (WebKit at a phone's width, Firefox at a desktop's; home, tools search and filter, a tool run and its busy state, credits up to the buy button, the sign-in form, sell, status; its own port-0 boot)
+        run: node scripts/test-cross-browser.js --self-test && node scripts/test-cross-browser.js
+
       - name: Tool page run control (free call solved in the page, a paid page shows its 402 quote; real browser, own paid-mode boot)
         run: node scripts/test-tool-run-button.js
 
@@ -3461,6 +3486,11 @@ jobs:
       # nothing render-blocking in the head beyond the theme setter.
       - name: Page-speed budget (LCP and TBT on a throttled phone; real browser)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-page-speed-budget.js
+
+      # The home page's "How a paid call works" section: whole with no script and
+      # under reduced motion, no layout shift while its bands arrive, AA contrast.
+      - name: Paid call assembly (five steps in order, static without script or motion, no layout shift, both themes; real browser, own port-0 boot)
+        run: node scripts/test-paid-call-assembly.js
 
       # No page sets a short column beside a much taller one at 1440 px (the home
       # start band and /decide hero class); /decide is rendered from its module
@@ -3569,7 +3599,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (120 scripts, one process each)
+      - name: Offline suites (124 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3989,7 +4019,7 @@ jobs:
           '
       - name: Gate agent402-tollbooth (tests run with NO npm token in env)
         run: |
-          node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js   # gate: node + edge + feature/security + tempo assertions must pass before shipping
+          node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js && node tollbooth/proxy.test.js   # gate: node + edge + feature/security + tempo assertions must pass before shipping
 
       - name: Gate agent402-client (tests run with NO npm token in env)
         run: |
@@ -5155,6 +5185,17 @@ jobs:
           node scripts/keepalive-plan.js snapshot "$RUNNER_TEMP/prices-before.json" \
             || { rm -f "$RUNNER_TEMP/prices-before.json"; echo "::warning::could not read the live catalog before the deploy; no price-change buy on this run"; }
 
+      # The build production serves before this deploy, read from the public
+      # /health (meta.build). Kept only to print on a failed verification
+      # below; a read that fails leaves it empty and changes nothing.
+      - name: Note the build production serves before the deploy
+        id: before
+        run: |
+          B=$(curl -s --max-time 10 "https://${CUSTOM_DOMAIN}/health" | jq -r '.meta.build // empty' 2>/dev/null || true)
+          case "$B" in ""|*[!0-9a-f]*) B="" ;; esac
+          echo "build=$B" >> "$GITHUB_OUTPUT"
+          echo "serving before this deploy: ${B:-unknown}"
+
       - name: Trigger deploy of latest commit
         id: trigger
         run: |
@@ -5302,6 +5343,36 @@ jobs:
             echo "https://$CUSTOM_DOMAIN/health → HTTP $code"
             [ "$code" = "200" ] && echo "🌐 CUSTOM DOMAIN LIVE: https://$CUSTOM_DOMAIN" || echo "(not resolving yet — Railway-managed DNS usually completes within minutes)"
           fi
+
+      # A build that went live and then failed its verification STAYS live:
+      # nothing here rolls it back (a rollback past a change can leave state
+      # behind, and a verification can fail on a blip; docs/runbook.md "Roll
+      # back"). This step only says, in the run's summary, which build served
+      # before and how to print the plan. It reads nothing and changes nothing.
+      - name: Say how to roll back (the new build is live and failed its verification)
+        if: ${{ failure() && steps.verify.outcome == 'failure' }}
+        # It runs no package code (it prints a command's name); the job's
+        # secrets are shadowed all the same, as on every step that could.
+        env:
+          BEFORE: ${{ steps.before.outputs.build }}
+          DATABENTO_API_KEY: ""
+          RAILWAY_API_TOKEN: ""
+          CDP_KEY_ID: ""
+          CDP_KEY_SECRET: ""
+          BRAVE_API_KEY: ""
+          FRED_API_KEY: ""
+          FRED_API_KEY_V2: ""
+          MPP_SECRET_KEY: ""
+          X_BEARER_TOKEN: ""
+          WALLET_ADDRESS: ""
+        run: |
+          {
+            echo "### The new build is live and failed its verification"
+            echo
+            echo "Nothing was rolled back. Build serving before this deploy: \`${BEFORE:-unknown}\`. This run's commit: \`${GITHUB_SHA}\`."
+            echo
+            echo "Print the rollback plan (it runs nothing): \`node scripts/rollback-plan.js\`. The drill is in docs/runbook.md, \"Roll back\"."
+          } >> "$GITHUB_STEP_SUMMARY" || true
 
       # The previous run's URL set, so only new URLs from every sitemap are pinged.
       - name: Restore IndexNow URL state

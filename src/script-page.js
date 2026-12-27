@@ -8,6 +8,7 @@
 // them, and the failed-call sentence from its one source.
 import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, HOME_CRUMB, esc, codeBlock } from "./ledger-chrome.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
+import { CREDITS_BUYER_SENTENCE } from "./no-wallet-paths.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { markdownAlternate } from "./markdown-negotiation.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
@@ -164,7 +165,7 @@ export function scriptPage(baseUrl, catalog = null) {
 ${section("credits", `
   ${h2("With a credits key")}
   ${p(on
-    ? `Buy a key by card at ${link("/credits", "/credits")} and send it as ${code("Authorization: Bearer a402_YOUR_KEY")}.`
+    ? `Buy a key by card at ${link("/credits", "/credits")} and send it as ${code("Authorization: Bearer a402_YOUR_KEY")}. This is the way to pay with no x402 client and nothing to sign: plain curl, one header. ${CREDITS_BUYER_SENTENCE}`
     : `New credits are not on sale; a key already issued keeps working. Send it as ${code("Authorization: Bearer a402_YOUR_KEY")}. With no key, ${link("#wallet", "pay from a wallet")}.`)}
   ${block("credits-curl", "curl")}
   ${block("credits-python", "Python")}
@@ -177,6 +178,7 @@ ${section("wallet", `
   ${p(`${code("AGENT_KEY")} is the private key of a wallet that holds a little USDC on Base. Use a new one, never your main wallet: ${link("/start#fund", "make and fund one")}. The examples use it to sign on your machine.`)}
   ${h3("The two requests, in curl")}
   ${p(`curl cannot sign, so this small script does:`)}
+  ${on ? p(`To pay from curl alone, use ${link("#credits", "a credits key")}.`) : ""}
   ${block("wallet-sign", "sign.mjs")}
   ${block("wallet-curl", "curl")}
   ${h3("Or let a package do both")}

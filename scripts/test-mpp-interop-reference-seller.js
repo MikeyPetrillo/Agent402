@@ -49,6 +49,9 @@ const transport = custom({
     if (method === "eth_call") return "0x";
     if (method === "eth_estimateGas") return "0x186a0";
     if (method === "eth_sendRawTransaction") return keccak256(params[0]);
+    // mppx 0.24.1 on reads the chain for the transaction before it sends it
+    // (one already there is refused as replayed); this one is not there yet.
+    if (method === "eth_getTransactionReceipt" || method === "eth_getTransactionByHash") return null;
     throw new Error(`unexpected RPC method ${method}`);
   },
 });
@@ -57,7 +60,7 @@ const sellerClient = createClient({ chain: tempoChain, transport });
 const mppx = Mppx.create({
   methods: [tempo.charge({
     recipient: RECIPIENT,
-    currency: TEMPO_USDC,
+    currencies: [TEMPO_USDC],
     store: Store.memory(),
     waitForConfirmation: false,
     getClient: () => sellerClient,

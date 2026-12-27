@@ -13,9 +13,10 @@ const find = (r, id) => r.checks.find((c) => c.id === id);
 
 // A well-run v2 seller (like Agent402 post-M5): https, no-store, well-formed
 // terms in the PAYMENT-REQUIRED header, clean body.
+const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const goodHeader = Buffer.from(JSON.stringify({
   x402Version: 2,
-  accepts: [{ scheme: "exact", network: "base", payTo: "0x" + "a".repeat(40), maxAmountRequired: "1000" }],
+  accepts: [{ scheme: "exact", network: "eip155:8453", payTo: "0x" + "a".repeat(40), amount: "1000", asset: USDC, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }],
 })).toString("base64");
 {
   const r = gradeX402Response({
@@ -85,9 +86,18 @@ const goodHeader = Buffer.from(JSON.stringify({
     bodyText: JSON.stringify({ accepts: [{ scheme: "exact", network: "base", payTo: "not-an-address", maxAmountRequired: "1000" }] }),
     paymentRequiredHeader: null,
   });
-  ok(find(r, "terms-present").status === "pass", "v1 body terms parsed");
+  ok(find(r, "terms-present").status === "fail" && /cannot pay/.test(find(r, "terms-present").detail), "v1 body terms parsed, and terms no stock client can pay fail with the reason");
   ok(find(r, "payto-format").status === "warn", "malformed payTo → warn");
   ok(find(r, "version").status === "warn", "no version → warn");
+}
+
+// The price is read under version 2's own field too.
+for (const [amount, want] of [["1000", "pass"], ["0", "warn"]]) {
+  const r = gradeX402Response({
+    href: "https://v2.example/api/paid", protocol: "https:", status: 402, cacheControl: "no-store", bodyText: "{}",
+    paymentRequiredHeader: Buffer.from(JSON.stringify({ x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", payTo: "0x" + "a".repeat(40), amount }] })).toString("base64"),
+  });
+  ok(find(r, "price-sanity").status === want, `a version 2 amount of ${amount} reads ${want}`);
 }
 
 // Solana payTo (base58) is accepted as well-formed.
@@ -101,6 +111,16 @@ const goodHeader = Buffer.from(JSON.stringify({
     cacheControl: "no-store", bodyText: "{}", paymentRequiredHeader: solHeader,
   });
   ok(find(r, "payto-format").status === "pass", "base58 solana payTo → well-formed");
+}
+
+// Version 1 names Solana "solana": its payTo is read as a Solana address.
+{
+  const key = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+  const r = gradeX402Response({
+    href: "https://sol1.example/api/paid", protocol: "https:", status: 402, cacheControl: "no-store", paymentRequiredHeader: null,
+    bodyText: JSON.stringify({ x402Version: 1, accepts: [{ scheme: "exact", network: "solana", payTo: key, maxAmountRequired: "1000", asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", maxTimeoutSeconds: 60, extra: { feePayer: key } }] }),
+  });
+  ok(r.score === 100, `a payable version 1 Solana answer scores full (got ${r.score})`);
 }
 
 // Info leak: a stack trace in the body → error-hygiene fail.

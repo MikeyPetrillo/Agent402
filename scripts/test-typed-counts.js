@@ -129,7 +129,7 @@ for (const f of readdirSync(join(ROOT, "scripts"))) if (/^test-.*\.js$/.test(f) 
 const mdWalk = (d) => { if (!existsSync(d)) return; for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) mdWalk(p); else if (f.endsWith(".md")) files.push(["md", p]); } };
 mdWalk(join(ROOT, "wiki"));
 mdWalk(join(ROOT, "docs"));
-for (const p of ["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "openclaw/README.md"]) if (existsSync(join(ROOT, p))) files.push(["md", join(ROOT, p)]);
+for (const p of ["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "tollbooth/REFERENCE.md", "openclaw/README.md"]) if (existsSync(join(ROOT, p))) files.push(["md", join(ROOT, p)]);
 for (const f of srcFiles()) if (PAGE_MODULE.test(`src/${f}`)) files.push(["page", join(ROOT, "src", f)]);
 ok(files.filter(([k]) => k === "page").length >= 20 && files.some(([k, p]) => k === "page" && p.endsWith("/src/pages.js")), `the scan reads the served page modules (${files.filter(([k]) => k === "page").length})`);
 for (const d of existsSync(join(ROOT, "adapters")) ? readdirSync(join(ROOT, "adapters")) : []) { const p = join(ROOT, "adapters", d, "README.md"); if (existsSync(p)) files.push(["md", p]); }

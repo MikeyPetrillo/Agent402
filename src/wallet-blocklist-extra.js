@@ -1,3 +1,4 @@
+import { isHostedService, operatorContactText } from "./operator-identity.js";
 // Wallets blocked at run time, beside WALLET_BLOCKLIST (src/payments.js
 // blockedPayerFromPayload reads both). Filled by the child-safety events
 // store (src/child-safety-events.js): a wallet on an event the operator
@@ -38,6 +39,10 @@ export function blockedWalletAmong(addresses) {
   return null;
 }
 /** The refusal every rail gives a blocked wallet: nothing is charged. */
-export const WALLET_BLOCKED_DETAIL = "This wallet is blocked for terms-of-service violations (see https://agent402.tools/terms). Contact help@agent402.tools.";
+// The hosted service names its own terms and address; a server run by someone
+// else names its own /terms and its operator's contact (src/operator-identity.js).
+export const WALLET_BLOCKED_DETAIL = isHostedService()
+  ? "This wallet is blocked for terms-of-service violations (see https://agent402.tools/terms). Contact help@agent402.tools."
+  : `This wallet is blocked by this server's operator${process.env.BASE_URL ? ` (see ${new URL("/terms", process.env.BASE_URL).href})` : ""}. Contact ${operatorContactText()}.`;
 /** Test hook. */
 export function __resetRuntimeBlockedWallets() { blocked.clear(); }

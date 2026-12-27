@@ -14,6 +14,7 @@
 import { LEAD_WHAT, LEAD_FRESH } from "./positioning.js";
 import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayShort } from "./credits-sales.js";
 import { creditsUrlFrom } from "./sale-source.js";
+import { CREDITS_HEADER } from "./no-wallet-paths.js";
 
 /** Sentence 1: what Agent402 lets an AI do. */
 // The approved lead lives in src/positioning.js; this module re-exports it.
@@ -44,7 +45,13 @@ export function cardPaySentence(baseUrl, { card = creditsSalesEnabled(), connect
   const credits = creditsUrlFrom(b, source);
   const by = creditsPayShort();
   // The short index's form: where, and nothing else.
-  if (short) return connector ? `By card: sign in at ${b}${CREDITS_CONNECTOR_PATH}.` : `By ${by}: prepaid credits at ${credits}.`;
+  // The short form names the page a person can open: the connector address is
+  // for an app, and anything else that opens it gets a sign-in challenge, not
+  // a page. /credits is where an email signs in, buys and reads its balance.
+  // No source tag here: /llms.txt has no room for one (scripts/test-front-door.js).
+  // Both forms end with the header the key is sent in, so an agent reading
+  // the index alone knows how the key pays (CREDITS_HEADER, src/no-wallet-paths.js).
+  if (short) return connector ? `By card: sign in at ${b}/credits, send ${CREDITS_HEADER}.` : `By ${by}: prepaid credits at ${credits}, send ${CREDITS_HEADER}.`;
   if (connector) return `No wallet? Pay by card: add ${b}${CREDITS_CONNECTOR_PATH} as the connector and sign in with your email; paid calls spend prepaid credits bought by card, under a daily cap you set.`;
   return `No wallet? Pay by ${by}: buy prepaid credits at ${credits} and send the key as Authorization: Bearer a402_<key>.`;
 }

@@ -84,7 +84,7 @@ curl -A "ClaudeBot/1.0" localhost:4021/article   # bot   -> 402 Payment Required
 
 ## Native MPP on Tempo + split payments (0.9.x)
 
-Since 0.9.0 the gate can also charge crawlers **natively on Tempo** over MPP's own `tempo/charge` method: USDC.e settled through Tempo's hosted relay, no x402 facilitator involved, and optionally split every payment with up to 10 extra recipients in the same on-chain transaction (a platform or agency fee, total strictly less than the price):
+Since 0.9.0 the gate can also charge crawlers **natively on Tempo** over MPP's own `tempo/charge` method: a Tempo dollar token settled through Tempo's hosted relay, no x402 facilitator involved. By default every 402 offers USDC.e first and OUSD second, since some agent wallets hold only one of the two. You can optionally split every payment with up to 10 extra recipients in the same on-chain transaction (a platform or agency fee, total strictly less than the price):
 
 ```js
 app.use(createTollbooth({
@@ -92,13 +92,13 @@ app.use(createTollbooth({
   tempo: {
     apiKey: process.env.TEMPO_API_KEY,        // Tempo API key with the mpp:write scope
     recipient: "0xYourTempoPayTo",
-    // currency: defaults to USDC.e on Tempo mainnet; currencies: [...] to offer more than one
+    // currencies: defaults to ["usdc", "ousd"] (USDC.e then OUSD on Tempo mainnet); set currency or currencies to offer exactly what you list
     splits: [{ recipient: "0xPlatform", amount: "0.0002" }], // optional
   },
 }));
 ```
 
-From env on the CLI: `TOLLBOOTH_TEMPO_API_KEY`, `TOLLBOOTH_TEMPO_RECIPIENT` (defaults to `TOLLBOOTH_PAYTO`), optional `TOLLBOOTH_TEMPO_CURRENCY` and `TOLLBOOTH_TEMPO_SPLITS="0xabc:0.0002,0xdef:0.0001"`. Every 402 then carries a `WWW-Authenticate: Payment` tempo/charge challenge next to any evm challenges from the x402 rail; a stock `mppx` client with `tempo.charge({ account })` pays it. The gate validates the credential with Tempo's relay **before** your handler runs, buffers the response, broadcasts only after a successful (<400) response, the same settle-after-handler discipline as the x402 rail, and replays it with `Payment-Receipt` and `X-Tollbooth-Paid: mpp-tempo`. A refused credential gets a 402 with fresh challenges and an RFC 9457 `problem` body; credentials are single-use (share a `replayStore` across workers). Since 0.9.2 a relay that reports failure for a payment that actually settled is checked against the chain before the 402 goes out (verification only, never a re-broadcast; `confirm: false` disables). It works with no x402 middleware at all, for Tempo-only tollbooths, and adds no dependency.
+From env on the CLI: `TOLLBOOTH_TEMPO_API_KEY`, `TOLLBOOTH_TEMPO_RECIPIENT` (defaults to `TOLLBOOTH_PAYTO`), optional `TOLLBOOTH_TEMPO_CURRENCY` (token names `usdc`, `pathusd`, `ousd` or addresses; default `usdc,ousd`) and `TOLLBOOTH_TEMPO_SPLITS="0xabc:0.0002,0xdef:0.0001"`. Every 402 then carries one `WWW-Authenticate: Payment` tempo/charge challenge per token next to any evm challenges from the x402 rail; a stock `mppx` client with `tempo.charge({ account })` pays the first it can. The edge gate and the Worker entry do not settle Tempo: this rail needs the Node middleware or the CLI proxy. The gate validates the credential with Tempo's relay **before** your handler runs, buffers the response, broadcasts only after a successful (<400) response, the same settle-after-handler discipline as the x402 rail, and replays it with `Payment-Receipt` and `X-Tollbooth-Paid: mpp-tempo`. A refused credential gets a 402 with fresh challenges and an RFC 9457 `problem` body; credentials are single-use (share a `replayStore` across workers). Since 0.9.2 a relay that reports failure for a payment that actually settled is checked against the chain before the 402 goes out (verification only, never a re-broadcast; `confirm: false` disables). It works with no x402 middleware at all, for Tempo-only tollbooths, and adds no dependency.
 
 ## Get paid into a Coinbase Business account
 
@@ -111,9 +111,10 @@ UA matching is the default, but it's evadable, so the tollbooth lets you stop
 unchanged):
 
 - **`mode`:** `"bots"` (default) · `"all"` (charge everyone but a `free()` match)
-  · `"strict"` (charge anything that isn't a real-browser request). A more
-  sophisticated bot gains nothing: it pays or solves a proof-of-work like
-  everyone else.
+  · `"strict"` (charge the AI crawlers and anything that is not a browser, a
+  search engine, a link preview or a monitor). A bot that sends a browser's
+  headers passes `strict` like a person does; in `all` a disguise gains
+  nothing.
 - **`adaptive: true`:** proof-of-work difficulty **rises with load** (capped), so
   a high-volume scraper pays escalating CPU per request regardless of disguise.
   Detection is an arms race; economics isn't.
@@ -132,8 +133,36 @@ other code changes.
 app.use(createTollbooth({ observe: true })); // or TOLLBOOTH_OBSERVE=true
 ```
 
-The dashboard grows a **"Would charge"** counter, and bots see a
-`X-Tollbooth-Observed: would-charge` header for log filtering.
+The dashboard grows a **"Would charge"** counter, and a request the gate would
+charge carries an `X-Tollbooth-Observed: would-charge` header for log
+filtering (on the Node gate, the CLI proxy, the Worker and the Next.js
+template). On the CLI: `npx agent402-tollbooth --observe`, or
+`npx agent402-tollbooth init --observe` to write an observe-mode config.
+
+## Free paths, and what stays free
+
+`/robots.txt`, sitemaps, `/.well-known/*`, `/favicon.ico`, `/ads.txt`,
+`/security.txt` and `/llms.txt` are read free by every client in every mode,
+so a crawler you charge can still read your crawl rules. `freePaths`
+(`TOLLBOOTH_FREE_PATHS`) changes the list. Classic search engines, link
+preview fetchers and uptime monitors pass free in the default mode, and
+the stats count them in groups of their own.
+
+## A setup problem does not take the site down
+
+The Cloudflare Worker and the Next.js template cannot refuse to start, so with
+a missing secret, a missing Durable Object binding or a setting they cannot
+read they serve every request and send no 402, and say so in the log and on
+the dashboard. The CLI refuses to start instead, naming the setting (a
+misspelt `TOLLBOOTH_*` name included). When the x402 facilitator does not
+answer, a crawler with no payment still gets the 402 and its proof-of-work,
+and a payment attempt gets a `503` with `Retry-After` and nothing is settled. A settlement that gets no answer
+is a `503` too, with `charged: "unknown"`: the client sends the same payment
+again and is served if it landed. One signed payment buys one page: sent again
+after its page was delivered, it gets a `402` that says so. When payments keep
+failing, the log and the dashboard say it. The
+[tollbooth reference](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/REFERENCE.md#what-happens-when-something-is-down)
+has the full table.
 
 ## MPP on the edge gate (0.10.0)
 
@@ -149,9 +178,11 @@ token; `mpp: false` turns it off. Settlement authority never moves.
 
 ## Durable stats + edge analytics
 
-By default, stats live in process memory: fine for single-instance Node,
-useless on the edge or across replicas. Pass a `statsSink` to make them
-survive restarts and aggregate across instances:
+By default, stats live in process memory. For one Node process, `statsFile`
+(`TOLLBOOTH_STATS_FILE`) keeps the counts, and the payments still waiting for
+an answer, in a file across restarts. `agent402-tollbooth payments --unknown`
+lists the ones to look up, and `payments mark` settles them. On the
+edge or across replicas, pass a `statsSink` to aggregate across instances:
 
 ```js
 // Cloudflare Workers: aggregate across every isolate using KV
@@ -165,15 +196,18 @@ ctx.waitUntil(gate.flush()); // ensure deltas land in KV after the response
 
 On the Cloudflare Worker entry, **`/__tollbooth`** and **`/__tollbooth/stats`**
 are auto-mounted before the gate (so they're free and unblockable). With KV
-bound, the dashboard shows one consistent number across every colo.
+bound, the dashboard shows one consistent number across every colo. Set
+`TOLLBOOTH_ADMIN_TOKEN` to make both private: sign in on the page in a
+browser, or send `Authorization: Bearer <token>`. Without a token the page is
+public and shows counts by group only.
 
 On Next.js / Vercel Edge, middleware can't host endpoints itself, so a
 companion **route handler** + dashboard **page** ship as drop-in snippets in
 `deploy/nextjs/middleware.js`. The middleware writes via `httpStatsSink` to
 the route handler, which persists into Vercel KV / Upstash.
 
-Build your own sink by implementing `{ incr(field, n?), flush?(), snapshot() }`
- -  e.g. a Durable Object for strongly-consistent counters, or pipe into Cloudflare
+Build your own sink by implementing `{ incr(field, n?), flush?(), snapshot() }`,
+for example a Durable Object for strongly-consistent counters, or pipe into Cloudflare
 Analytics Engine.
 
 ## One-click deploy
@@ -182,8 +216,10 @@ Ready-to-copy templates: [`deploy/cloudflare/`](https://github.com/MikeyPetrillo
 (Cloudflare Workers), [`deploy/nextjs/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/nextjs)
 (Next.js / Vercel middleware), [`deploy/docker/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/docker)
 (`docker compose up -d` reverse proxy), and [`deploy/wordpress/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/wordpress)
-(beta: drop-in WordPress plugin, pure PHP classifier, optional Worker for the
-PoW + USDC rails). The reverse proxy also serves a live operator
+(beta: drop-in WordPress plugin, pure PHP classifier, an optional verifier
+service you run for the PoW + USDC rails). The Cloudflare Worker and Next.js
+templates are proof-of-work only as shipped: the Node proxy or middleware is
+what takes USDC. The reverse proxy also serves a live operator
 **dashboard at `/__tollbooth`** (and JSON at `/__tollbooth/stats`).
 
 Running 10+ client sites? See [Tollbooth for Agencies](Tollbooth-for-Agencies)
@@ -196,5 +232,5 @@ same 402 + proof-of-work machinery as the rest of Agent402. It turns the project
 into both sides of the x402 economy: agents buy capabilities, and sites charge
 agents.
 
-Full docs and config table: [tollbooth/README.md](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/README.md).
+Full docs and config table: [tollbooth/REFERENCE.md](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/REFERENCE.md).
 MIT licensed.

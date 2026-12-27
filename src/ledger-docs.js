@@ -125,7 +125,7 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const main = `
       <section>
       <h1 class="ml-h1-display">Docs</h1>
-      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Add 500+ tools, the cross-seller index and router, and an OpenAI-compatible <code>/v1</code> gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Add 500+ tools, the cross-seller index and router, and an OpenAI-compatible <code>/v1</code> gateway to your agent. Start free with proof-of-work, then pay per call ${creditsSalesEnabled() ? `by card with <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>, or from a wallet over x402 or MPP` : "over x402 or MPP"}.</p>
 
       <div id="quickstart">${codeBlock(`<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
 </span>curl -s https://agent402.tools/demo.js -o demo.js
@@ -157,9 +157,12 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 
       <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 var(--sp-2);"><span>A / MCP</span><span>Claude and any MCP client</span></div>
       <p style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);"><strong style="color:var(--ink);">No terminal, in Claude desktop or claude.ai:</strong> ${esc(CONNECTOR_APP.step)} <code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(CONNECTOR_APP.copy)}</code>.</p>
-      ${codeBlock(`<span style="color:var(--on-panel-faint);"># Claude Code - hosted connector (no install; free proof-of-work tools, paid tools need a wallet client)
+      ${codeBlock(`<span style="color:var(--on-panel-faint);"># Claude Code - hosted connector (no install; free proof-of-work tools, ${creditsSalesEnabled() ? "paid tools: a credits key or a wallet" : "paid tools need a wallet client"})
 </span>claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
-
+${creditsSalesEnabled() ? `
+<span style="color:var(--on-panel-faint);"># Claude Code - npm server, prepaid credits key, no wallet
+</span>claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
+` : ""}
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
@@ -239,12 +242,13 @@ ${gateway.rows}
       <section>
       ${H2("endpoints", "Reference endpoints.", 18)}
       <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);">
-        <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--ok);font-weight:700;">GET</span><span>/api/pricing</span><span style="color:var(--faint);">machine-readable catalog</span></div>
+        <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--ok);font-weight:700;">GET</span><span>/api/pricing</span><span style="color:var(--faint);">catalog</span></div>
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--ok);font-weight:700;">GET</span><span>/openapi.json</span><span style="color:var(--faint);">OpenAPI 3.1 spec</span></div>
-        <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--ok);font-weight:700;">GET</span><span>/api/stats</span><span style="color:var(--faint);">live counts and receiving wallet</span></div>
+        <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--ok);font-weight:700;">GET</span><span>/api/stats</span><span style="color:var(--faint);">counts and wallet</span></div>
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/extract</span><span style="color:var(--faint);">${extractPrice != null ? `${fmtUsd(extractPrice)} &middot; ` : ""}url &rarr; clean markdown</span></div>
         <div class="ml-ref-row"><span style="color:var(--ok);font-weight:700;">GET</span><span>/llms.txt</span><span style="color:var(--faint);">agent-readable site map</span></div>
       </div>
+      <details class="doc-more" style="margin-top:var(--sp-5);"><summary>Selling your API</summary><p style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;padding:var(--sp-3h) var(--sp-4h);">Free, with no account. <code>POST /api/index/check</code> checks your live origin, <code>POST /api/index/register</code> lists it, and <code>POST /api/index/owner-choice</code> removes it, each with <code>{"origin":"https://YOUR-API-HOST"}</code>. The commands and the paste box are on ${DOC_LINK("/sell", "the selling page")}.</p></details>
       ${docPrevNextHtml("Home")}
       </section>`;
 

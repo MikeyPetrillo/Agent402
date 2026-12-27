@@ -3,9 +3,9 @@ Copyright (C) 2026 Havok Holdings LLC (formerly CardHavok LLC)
 and the Agent402 contributors
 
 Havok Holdings LLC (formerly CardHavok LLC) owns the code in this
-repository except a small number of trivial lines (seed URLs, a badge line,
-punctuation) contributed earlier under AGPL-3.0 or MIT, whose authors keep
-their copyright (see Contributions below). For a commercial license to the
+repository except a small number of lines (short pieces of function logic,
+seed URLs, a badge line, punctuation) contributed earlier under AGPL-3.0 or
+MIT, whose authors keep their copyright (see Contributions below). For a commercial license to the
 code: help@agent402.tools, or see https://agent402.tools/company.
 
 This repository is licensed under more than one license. Check the LICENSE
@@ -40,6 +40,7 @@ one in the directory tree.
       - mcp/               (agent402-mcp, the MCP connector)
       - tollbooth/         (agent402-tollbooth, the pay-per-crawl middleware)
       - openclaw/          (agent402-model-provider)
+      - receipt-verify/    (agent402-receipt-verify, the offline receipt check)
       - adapters/*         (the framework adapters: agent402-structured-tools,
                            agent402-function-tools, agent402-stream-tools,
                            agent402-function-calling, agent402-runner-tools,
@@ -54,7 +55,7 @@ one in the directory tree.
     and upstream sources are in assets/fonts/licenses/ and
     assets/fonts/README.md, as OFL 1.1 condition 2 requires.
 
-Contributions. The trivial lines contributed earlier came in under the
+Contributions. The lines contributed earlier came in under the
 license of the component they changed (AGPL-3.0-or-later for the server, MIT
 for the packages above) and are used under that license; their authors keep
 their copyright. Contributions are accepted under the terms in

@@ -90,9 +90,14 @@ const BODIES = {
   // policy-finder: one page is the floor; the example lists two; then the most pages.
   "policy-finder": [{ url: "https://a.example/", maxPages: 1 }, "example", { url: "https://a.example/", maxPages: 12 }],
   "room-types-batch": ["example", { urls: ["https://a.example/1", "https://a.example/2", "https://a.example/3", "https://a.example/4", "https://a.example/5"] }, { urls: Array.from({ length: 25 }, (_, i) => `https://a.example/${i}`) }],
-  "tts": [{ text: "" }, { text: "a" }, "example"],
-  "tts-hd": [{ text: "" }, { text: "a" }, "example"],
-  "dub": ["example", { tier: "hd" }],
+  // tts, tts-hd: the floor is the quote of the empty request, the one the
+  // route's bare 402 carries; an empty text is refused 400 before any quote
+  // (the pre-payment input check), as the handler would refuse it once paid.
+  "tts": [{}, { text: "a" }, "example"],
+  "tts-hd": [{}, { text: "a" }, "example"],
+  // dub: the example on the other tier (a body with the tier alone lacks the
+  // required source and is refused before any quote).
+  "dub": ["example", (example) => ({ ...example, tier: "hd" })],
   "v1-chat-metered": [chat, "example"],
   "v1-chat-metered-messages": [chat, "example"],
   "v1-chat-metered-responses": [{ input: "hi", max_output_tokens: 1 }, "example"],
@@ -133,11 +138,11 @@ try {
     if (!bodies) { ok(false, `${row.slug}: a quoted route with no cheapest body in this suite (add it to BODIES)`); continue; }
     const quotes = [];
     for (const b of bodies) {
-      const body = b === "example" ? example : b;
-      if (b === "example" && !body) continue;
+      const body = b === "example" ? example : typeof b === "function" ? (example ? b(example) : null) : b;
+      if ((b === "example" || typeof b === "function") && !body) continue;
       const q = await quote402(row.path, body);
       if (q.status === 402 && q.usd !== null) quotes.push(q.usd);
-      else ok(false, `${row.slug}: ${JSON.stringify(b).slice(0, 60)} was not quoted (status ${q.status})`);
+      else ok(false, `${row.slug}: ${JSON.stringify(body).slice(0, 60)} was not quoted (status ${q.status})`);
     }
     const least = minOf(quotes);
     if (FLOOR_NEEDS_A_DECISION.has(row.slug)) ok(quotes.length > 0 && least >= row.fromUsd && row.fromUsd === EXECUTE_QUOTE_FLOOR_USD && row.fromUsd < Number(row.price.slice(1)), `${row.slug}: no 402 quotes under the from price, which is its quote floor, under its list price (${quotes.join(", ")} vs ${row.fromUsd}, list ${row.price})`);
@@ -245,9 +250,9 @@ try {
       ok(want(s), `${row.slug}: catalog.search carries the same (${JSON.stringify(s && { price: s.price, quoted: s.quoted, fromUsd: s.fromUsd })})`);
       const c = pick((await callMeta("catalog.find", { task: row.slug, limit: 25 })).results, row.slug);
       ok(want(c), `${row.slug}: catalog.find carries the same (${JSON.stringify(c && { price: c.price, quoted: c.quoted, fromUsd: c.fromUsd })})`);
-      const tool = listed.find((t) => t.title === row.name && /^Paid \(/.test(t.description || ""));
+      const tool = listed.find((t) => t.title === row.name && /\bPaid \(/.test(t.description || ""));
       if (tool) {
-        const shown = /^Paid \(([^)]*)\/call\)/.exec(tool.description)?.[1];
+        const shown = /\bPaid \(([^)]*)\/call\)/.exec(tool.description)?.[1];
         ok(shown === (wide ? label : row.price) && (!row.quoted || !wide || shown.startsWith("from ")), `${row.slug}: tools/list ${tool.name} reads Paid (${wide ? label : row.price}/call) (${shown})`);
       } else ok(row.slug !== "decide" && row.slug !== "decide-execute" && row.slug !== "weather-current", `${row.slug}: not a listed paid flagship here`);
     }

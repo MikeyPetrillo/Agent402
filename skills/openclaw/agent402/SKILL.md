@@ -1,12 +1,12 @@
 ---
 name: agent402
-description: "Pay-per-call access to Agent402.Tools: 500+ tools an agent calls over plain HTTP or MCP, paid per request in USDC over x402 or MPP, with a prepaid card credits key, or free via proof-of-work for pure-compute tools. Web search and page rendering, PDFs and OCR, SEC EDGAR and market data, crypto data, utilities, a metered model gateway on the OpenAI and Anthropic wires, and finished report products. Discover with GET /api/find?q=<task>. Use when the agent needs a specific capability it cannot do itself: scrape or render a URL, search the web, read a filing, OCR an image, hash or convert data, or run a model call without its own inference account. Do NOT activate for open-ended reasoning or when no tool matches; POST /api/wish in that case."
+description: "Pay-per-call access to Agent402.Tools: 500+ tools an agent calls over plain HTTP or MCP, paid per request with a prepaid card credits key, in USDC over x402 or MPP, or free via proof-of-work for pure-compute tools. Web search and page rendering, PDFs and OCR, SEC EDGAR and market data, crypto data, utilities, a metered model gateway on the OpenAI and Anthropic wires, and finished report products. Discover with GET /api/find?q=<task>. Use when the agent needs a specific capability it cannot do itself: scrape or render a URL, search the web, read a filing, OCR an image, hash or convert data, or run a model call without its own inference account. Do NOT activate for open-ended reasoning or when no tool matches; POST /api/wish in that case."
 homepage: https://github.com/MikeyPetrillo/Agent402
 metadata:
   openclaw:
     emoji: "🧰"
     homepage: "https://github.com/MikeyPetrillo/Agent402"
-    primaryEnv: EVM_PRIVATE_KEY
+    primaryEnv: AGENT402_CREDITS_KEY
 ---
 
 # Agent402.Tools
@@ -18,26 +18,55 @@ transcription, embedding and answer tools) are marked `modelBacked` in
 `GET /api/pricing`. Open source (AGPL-3.0) and self-hostable; this skill points
 at the hosted instance.
 
-Base URL for every path below: `https://agent402.tools`
+Base URL for every path below: `https://agent402.tools`. If `AGENT402_URL` is set
+(or its other names, `AGENT402_BASE_URL` then `AGENT402_UPSTREAM`), use that
+address in place of it in every command, and send the key or a payment nowhere
+else: a key or wallet key read from the environment is never used at an address
+that came from anywhere but these settings, a redirect included. The JavaScript SDK reads the same names, and `client.baseUrl` is the
+address in use.
+
+## Install this skill
+
+The skill is this one file, in a folder named `agent402`.
+
+**OpenClaw**, from a checkout of the repository:
+
+```bash
+git clone https://github.com/MikeyPetrillo/Agent402
+openclaw skills install ./Agent402/skills/openclaw/agent402 --global
+```
+
+`--global` installs into the shared skills folder
+(`~/.openclaw/skills/agent402/SKILL.md`); without it the skill goes into the
+current agent's workspace. Copying the file to that path by hand does the same.
+`openclaw skills list` then shows `agent402`; restart the gateway
+(`openclaw gateway restart`) so a running agent reads it.
+
+**Claude Code**: copy the file to `~/.claude/skills/agent402/SKILL.md` (every
+project) or `.claude/skills/agent402/SKILL.md` (one project) and start a new
+session. Any other host that reads Agent Skills takes the same file as
+`<its skills folder>/agent402/SKILL.md`.
 
 ## Prerequisites
 
 **Browse only, no keys needed:**
 ```bash
-curl "https://agent402.tools/api/find?q=hash a string"
+curl "https://agent402.tools/api/find?q=hash+a+string"
 curl "https://agent402.tools/api/pricing"
 ```
 
 **To pay for a tool, pick one (none needs a signup):**
 
-1. **Wallet, USDC over x402.** Set `EVM_PRIVATE_KEY` to a **dedicated** wallet
+1. **By card, with prepaid credits.** No wallet involved. Buy a pack at `https://agent402.tools/credits`
+   (the page says whether packs are on sale), set the key as `AGENT402_CREDITS_KEY` and
+   send `Authorization: Bearer $AGENT402_CREDITS_KEY`. The list price is held before the
+   call and debited only when the call returns 200.
+2. **Wallet, USDC over x402.** Set `AGENT_KEY` (or `EVM_PRIVATE_KEY`) to the key of a **dedicated** wallet
    that holds only a small working balance, never a treasury or personal
    wallet. Base is the default rail; the same call also settles on Solana,
    Polygon, Arbitrum, Stellar, Algorand, Monad, Arc, Ink,
-   Robinhood Chain (USDG) and Celo, as listed in each tool's 402.
-2. **Prepaid card credits.** Buy a pack at `https://agent402.tools/credits` and
-   send `Authorization: Bearer a402_<key>`. The list price is held before the
-   call and debited only when the call returns 200. No wallet involved.
+   Robinhood Chain (USDG), BNB Chain (USD1) and Celo, as listed in each
+   tool's 402.
 3. **No payment at all.** Pure-compute tools accept a proof-of-work solution
    instead of a payment. See "Free tier" below.
 
@@ -64,17 +93,34 @@ Free, no keys. Send a task description; get back the best-matching tools
 with route, price, input schema and a ready-to-run example.
 
 ```bash
-curl "https://agent402.tools/api/find?q=hash a string"
+curl "https://agent402.tools/api/find?q=hash+a+string"
 ```
 
 Each result carries `route`, `price`, `inputSchema`, a pre-assembled
-`callExample` (method, path, body or query) and `computePayable`, which is
-`true` when the tool also accepts proof-of-work. For the whole catalog in one
-call, use `GET /api/pricing`.
+`callExample` (method, path, body or query) and `computePayable`: `true`
+means the tool also runs free with proof-of-work, `false` means it needs a
+wallet payment or a credits key. For the whole catalog in one call, use
+`GET /api/pricing`; its rows carry the same field.
 
 ## Pay per call
 
-Send the request normally. A priced tool answers `402 Payment Required` with:
+**With a credits key**, send it with the request; there is no 402 to answer:
+
+```bash
+AGENT402_CREDITS_KEY="${AGENT402_CREDITS_KEY:-a402_your_key}"   # your own key from the credits page
+curl -X POST https://agent402.tools/api/extract \
+  -H "Authorization: Bearer $AGENT402_CREDITS_KEY" \
+  -H 'content-type: application/json' \
+  -d '{"url":"https://example.com/article"}'
+```
+
+`GET /api/credits/balance` with the same header is free: it says what is left. The
+JavaScript SDK reads the same variable: `new Agent402().call("extract", { url })`.
+A few tools take a wallet only (the memory tools and the routes that buy from an
+outside seller): their rows in `GET /api/pricing` carry `creditsPay: false`, and
+their answer says so.
+
+**From a wallet**, send the request normally. A priced tool answers `402 Payment Required` with:
 - a `PAYMENT-REQUIRED` header: the x402 v2 challenge (base64 JSON) whose
   `accepts[]` lists every chain the tool settles on, and
 - a `WWW-Authenticate: Payment` header: the MPP challenge.
@@ -83,7 +129,12 @@ Pay one of them and retry: x402 clients send `PAYMENT-SIGNATURE`, MPP clients
 send `Authorization: Payment`. On x402 a failed call is not charged: payment settles
 only after the tool returns a successful answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
 
-With the JavaScript SDK (`agent402-client`) and a standard x402 client:
+With the JavaScript SDK (`agent402-client`), a wallet and a standard x402 client.
+Install the five packages the snippet imports:
+
+```bash
+npm install agent402-client @x402/fetch @x402/core @x402/evm viem
+```
 
 ```js
 import { Agent402 } from "agent402-client";
@@ -93,13 +144,16 @@ import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
 const client = new x402Client();
-registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.EVM_PRIVATE_KEY) });
-const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client), maxPerCallUsd: 0.05 });
+registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY || process.env.EVM_PRIVATE_KEY) });
+// x402Client lets the SDK hold the signed amount to the cap; with a cap set and no x402Client it refuses to pay.
+const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client), x402Client: client, maxPerCallUsd: 0.05 });
 
 const article = await a.call("extract", { url: "https://example.com/article" });
 ```
 
-Or with a credits key and no wallet: `new Agent402({ creditsKey: "a402_..." })`.
+A wallet with no USDC stops at the payment with an HTTP 402 that says the
+wallet holds less of the asset than the call costs: fund it, or pay on another
+network the 402 lists.
 
 **Budget guardrail:** without a pre-approved spend budget, confirm with the
 user before paid calls above a few cents.
@@ -134,6 +188,10 @@ each tier's current price.
 
 ## One-shot dispatch: `POST /api/route/execute`
 
+Paid from a wallet only: these routes can buy from an outside seller, so a
+credits key does not pay them. With a credits key, use the free
+`GET /api/route?q=<task>` to pick the tool, then call that tool yourself.
+
 Pay one flat fee, describe the task (or name the slug), and the router
 resolves the best match and runs it in the same request. Five tiers cover
 increasingly expensive underlying tools: `/api/route/execute`,
@@ -165,5 +223,5 @@ If `/api/find` has no strong match, `POST /api/wish` with
 - `GET /api/pricing`: the full priced catalog in one call
 - `GET /.well-known/x402`: machine-readable service manifest
 - `GET /api/reliability`: uptime and error rates
-- MCP: `https://agent402.tools/mcp`, or `npx -y agent402-mcp@0.23.10`
+- MCP: `https://agent402.tools/mcp`, or `npx -y agent402-mcp@0.24.0`
 - Docs: https://agent402.tools/docs · Source: https://github.com/MikeyPetrillo/Agent402

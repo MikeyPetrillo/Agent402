@@ -140,8 +140,22 @@ function faqOf(html) {
     const credits = await get("/credits");
     const answer = flat((credits.match(/<p class="[^"]*cr-answer"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "");
     ok(/^Pay-per-call tools for AI agents, paid by credit card with no crypto needed\.$/.test(answer) && credits.indexOf("cr-answer") < credits.indexOf('class="lede"'), `credits on: /credits says plainly, above the lede, that card credits need no crypto ("${answer}")`);
-    ok(/calls that buy from an outside seller, need a wallet/.test(flat(credits)), "credits on: /credits keeps the scope (outside-seller routes take a wallet)");
+    ok(/calls that buy from an outside seller, are paid from a crypto wallet \(an account that holds digital dollars\), not from credits/.test(flat(credits)), "credits on: /credits keeps the scope (outside-seller routes take a wallet), and says what a wallet is");
     ok(/Pay-per-call tools for AI agents by card/.test(titleOf(credits)), `credits on: the /credits title carries the buyer's words ("${titleOf(credits)}")`);
+  } finally {
+    await srv.stop();
+  }
+}
+
+// Credits on sale with crypto checkout on: the answer line does not say "no crypto" beside a lede that offers crypto.
+{
+  const srv = await bootServer({ stores: "buyer-question-guides-credits-crypto", env: { ...ENV, ...CREDITS_ON, CREDITS_CRYPTO: "on" } });
+  try {
+    const credits = await (await fetch(`${srv.url}/credits`)).text();
+    const answer = flat((credits.match(/<p class="[^"]*cr-answer"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "");
+    const lede = flat((credits.match(/<p class="lede">([\s\S]*?)<\/p>/) || [])[1] || "");
+    ok(/^Buy credits once by card, crypto or another method/.test(lede) && !/USDC/.test(lede), `crypto checkout on: the /credits lede offers crypto after the card, in plain words ("${lede.slice(0, 60)}")`);
+    ok(answer === "Pay-per-call tools for AI agents, paid by credit card. Crypto is an option, not a requirement." && !/no crypto/i.test(answer), `crypto checkout on: the answer line names the card and calls crypto an option ("${answer}")`);
   } finally {
     await srv.stop();
   }

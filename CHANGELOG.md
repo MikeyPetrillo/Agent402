@@ -7,6 +7,144 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.15 - 2026-12-26
+
+### 2026-12-26 (Paying by card made simpler, and a tollbooth ready for real use)
+Payments:
+- The first call from a Tempo wallet that has not paid here before is taken before the tool runs, on routes that can take payment first. If that call fails, send the same payment again to retry it free, or it is owed and refunded after review. From its first paid call on, the wallet pays after the work as before.
+- A request with input the tool can only refuse is answered 400 with an example before the 402, so nobody pays to learn of a typo. An empty request still reads the price.
+- A 402 for a tool that takes proof-of-work names its free trial address while the caller has a trial left.
+- Asking for a credits refund sends one email with the amount and whether it is done, on its way or waiting for a person.
+- The low-balance email comes when a balance drops below a quarter of what was last added, never above $2.00 or below $0.50, and shows the exact balance.
+- A credits page that asks you to slow down says how long to wait, and a new key has a Copy key button.
+- Tool pages say first that a card pays, where a credits key pays for the tool.
+
+MCP:
+- A paid tool call on the hosted connector is not counted toward a request limit. Unpaid requests and refused payments still are.
+- The tools your app lists open with when to use them, and a refusal for payment says plainly that nothing was charged and how to pay.
+- `payment.info` counts the tools a credits key pays for apart from the few that only a wallet pays for.
+
+Search:
+- `/api/find` and the connector's search find the right tool from everyday wording for more tasks, and pick the page reader for a request to turn a page into text.
+
+API:
+- A tool error other than a 402 carries `error` and `errorCode`, with `hint` and `charged` where they apply. No existing field was renamed or removed.
+- hash and hmac also read `algorithm` and `alg`. Nine tools that take a mode or an order refuse an unknown value with the list of valid ones, where they used a default without saying so.
+- Tools of one family take each other's main field name: csv-lint takes `csv`, the other CSV tools take `text`, and dns takes `domain`.
+- A GET of an address that takes only POST answers 405 with the method to use.
+
+Tools:
+- wallet-pnl reads the whole window it accepts. A window longer than the chain's maximum is refused before payment and the answer names that maximum.
+- sql-guard blocks more statements that hide a write or read a system table by its plain name, and warns about a `search_path` it cannot vouch for.
+- Kalshi market data is read from Kalshi's new read address, with the older one as a fallback.
+- The loan and interest tools say how they read a rate above 1: `annualRate` 6.5 is 650%, and 0.065 is 6.5%.
+- The DNS tools return no record for a name that leads into a private zone.
+- x402-audit fails payment terms a stock x402 client refuses, such as a misspelled scheme, and says why. seller-payability names the same faults.
+- The date tools say when a numeric date such as 03/04/2026 has two readings, which one was used and how to be exact.
+
+Gateway:
+- Four model ids that their provider is retiring keep working until their last day, then are served by a named successor, and the answer says so: `google/gemini-3.1-flash-lite-preview` (2026-12-28), `mistralai/codestral-2508` (2026-12-31), `anthropic/claude-opus-4.1` (2027-01-08) and `qwen/qwen3.8-2.4t-a95b` (2027-01-19).
+- Three models left flat-price tiers that their own price is above: `google/gemini-3.5-flash-lite` left nano, `qwen/qwen3.8-max-prime` left base, and `qwen/qwen-2.5-coder-32b-instruct` left auto and grounded. A call that names one on such a tier is told which route serves it.
+
+Router:
+- Listings whose name or category says they sell licensed market data (stock, equity, ETF and option prices, and live currency quotes) stay in the marketplace for a direct purchase. Route-and-execute does not buy those unless we have cleared the source.
+- A directory of professionals who advertise under their own names, such as attorneys or plumbers, with their office phones is delivered in more layouts.
+
+Index:
+- Each seller has a status page at `/marketplace/seller/<host>` that says in plain words how the listing reads, why, and what to do next. `/sell/status-words` explains every status word.
+- A failed registration names the address we read, the status and the content type we received, and leaves no public row.
+- Sellers can paste a manifest, an OpenAPI document or a 402 answer into the free check on `/sell` before they register. It also names what would stop a buyer from paying, such as a price in dollars where the token's smallest unit belongs, an unknown network or a missing wallet address. A pasted document is only read, never fetched or listed. Leave the box empty, or call `POST /api/index/check`, and the check reads your live site instead, without paying or listing it.
+- A listing we have not been able to re-read is marked stale, then removed if it stays unread.
+- A route is shown as callable now only after it has answered us with a 402.
+
+Site:
+- The tool directory has filters for network and price, a sort by price, page links, and a label that says who you pay.
+- The home page shows how one paid call works, step by step.
+- The section tabs wrap onto new lines on screens wider than a phone, so no tab is out of view there. On a phone they scroll sideways.
+- `/listed` shows where this service is listed elsewhere.
+- The refunds page opens with the rules for prepaid credits, in the words of the terms.
+- The terms say that listed sellers are independent of us, and that a refund after a fraud warning follows our review except in the few cases the terms name.
+
+Operations:
+- A self-hosted server shows its own operator's name and contacts, and its own site name and a plain mark where `OPERATOR_SITE_NAME` is set. Our changelog, blog and transparency pages link to this site instead.
+- A self-hosted server names its operator in its emails, checkout, agent card and manifest, lists only the networks it accepts, and stops at start with a clear message for a bad port or address. A private key pasted where a wallet address belongs is refused and never printed. `scripts/check-own-copy.js` looks through your running copy for text that still describes this site.
+- `OPERATOR_REFUND_URL` names a self-hosted server's own refund page.
+
+Index:
+- Registration reads an address typed without `https://` as https.
+
+Operations:
+- The settings tables are generated from the code, and the server names at start any tool it cannot run and why.
+
+Reliability:
+- A decision service that is still loading answers 503 with how long to wait.
+- Limits, spent proof-of-work puzzles and removed answers are shared across every server more strictly.
+
+Packages:
+- agent402-mcp 0.24.0 adds `npx agent402-mcp login`, which signs you in by email and stores a new credits key for the balance you bought by card. The key you had for that balance stops working. With an empty wallet the free tools keep working. `pay.fetch` pays a Tempo price in more of Tempo's dollar tokens.
+- agent402-client 0.15.3 gives every error a code, a status, a reason and the answer's body, and `callWithReceipt()` returns the signed receipt of a call with a way to check it.
+- The framework adapters take a prepaid credits key and throw the client's error classes. The JavaScript and Python adapters can return the signed receipt.
+- agent402-tollbooth 0.15.0 leaves search engines, link previews, monitors and common free paths alone, runs on a plain Node server, takes settings per kind of agent, and gains `--help` for every setting, a dashboard sign-in and a stats file. Its Worker template keeps its counts, and a setup problem lets visitors through rather than failing them. A payment service that hangs no longer holds up the site, a payment whose outcome is not known is never called uncharged, and assistants fetching a page for a person are free by default (`TOLLBOOTH_PRESET=all` charges them; an owner who has not chosen is told at start). The WordPress plugin now checks proof-of-work itself.
+
+Operations:
+- Every sample, install line and generated setup file names the operator's own address, a server says which settings credits and sign-in still need, and `OPERATOR_TOOLS_DIR` adds an operator's own tools from a local folder. `npx agent402-mcp init` keeps `AGENT402_URL`.
+
+Packages:
+- With a credits key, agent402-mcp runs the pure-CPU tools free through proof-of-work and uses no credits; `AGENT402_PREFER_POW=off` debits them as before.
+- The client and every adapter read `AGENT402_CREDITS_KEY`, `AGENT402_MAX_PER_CALL` and `AGENT402_MAX_USD_PER_DAY`, take a key pasted with quotes or `Bearer`, and can check a key's balance. Failed calls in the Python adapters raise Agent402 error classes.
+- The agent402-tollbooth proxy passes a site through unchanged: every cookie, uploads of any size, compression, ranges and WebSockets, with the visitor's address and https stated to the site behind it. The dashboard lists each settled payment and counts only those as paid; the record holds the newest 500 for at most 90 days, and `TOLLBOOTH_PAYMENT_LOG=0` turns it off.
+- agent402-model-provider 0.9.7 installs what a wallet needs by itself, checks a credits key before it stores it, and lists chat models only.
+- `payment.info` in agent402-mcp states the credits balance and says when the service does not know the key.
+- The Claude Code plugin includes the server that can pay, beside the free connector.
+- Every package reads the service address from `AGENT402_URL`, then `AGENT402_BASE_URL`, then `AGENT402_UPSTREAM`, and warns when two of them differ. The actions plugin and the model provider read their own name first before.
+- A key from the environment or stored on the computer is used only at the default address or one the environment names. For another address passed in code, with `--upstream` or in the plugin config, pass the key there too, or set `AGENT402_URL`; a warning says so.
+- In the tool-list adapters, a paid tool you name in `slugs` stays in the list when a credits key or a wallet is set. A tool that takes a wallet only is named in a warning.
+- `agent402-model-provider doctor` exits with an error for a key that does not work, and names an address that does not answer.
+
+### 2026-12-26 (Tempo: two tokens by default)
+Payments:
+- On a server that offers Tempo, an unset `TEMPO_CURRENCY` now means `TEMPO_CURRENCY=usdc,ousd`, so its 402s offer USDC.e and OUSD. Set `TEMPO_CURRENCY=pathusd` to offer pathUSD alone, as before.
+
+### 2026-12-26 (Prepaid credits by card come first)
+Credits:
+- The guides, tool pages, package READMEs and payment messages show paying by card with a prepaid credits key before paying from a wallet.
+- A credits key pays a tool called with either GET or POST. A failed call says `charged: false`, and `X-Credits-Balance` states the balance after that call.
+- `/api/pricing` marks each tool a credits key pays with `creditsPay`.
+- A returning buyer adds to the balance they already have unless they ask for a new key.
+- The sign-in, email and purchase pages use plainer words and say who can buy and how.
+- After a card fraud warning the key is paused and the unspent balance is listed for a person to approve, unless the card network has already stopped the case itself.
+
+### 2026-12-26 (BNB Chain on every route that takes more than one chain)
+Payments:
+- On a server that sets `BNB_RAIL=on`, the 402 of every route that takes more than one chain offers BNB Chain. A 402 holds at most 16 payment options; one over that leaves out the Base payment channel first, then the batched option on Arc. Base's and Arc's exact options stay.
+
+### 2026-12-26 (Contractor report covers organizations only)
+Reports:
+- On a server that sets `CONTRACTOR_REPORT=on`, the contractor report covers organizations only. A search that reads as a person is refused before any charge, and figures cover one registered entity and those its profile links to it.
+
+### 2026-12-26 (How many search and buy here, for sellers who advertise)
+Search:
+- On a server that sets `SELLER_ADS=on`, `/sell/ads` and `GET /api/seller-ads` say how many tool searches, paid calls from outside buyers and different paying wallets the site had over the last 30 full days. The searches are shown from 7 full days of counting. Each figure names its days, what it leaves out and when it was read. One we cannot read is left out.
+- On a server that sets `SELLER_ADS=on`, a new guide at `/guides/advertise-your-x402-api` says who can buy an ad, how to pass each check, how to write words that match searches, and how an agent orders one.
+
+### 2026-12-26 (A free first week for invited sellers)
+Search:
+- On a server that sets `SELLER_ADS=on` and `SELLER_ADS_FREE_WEEKS=on`, a seller with an invitation code from us can run one ad free for 7 days. The same checks apply, and the ad says that we gave the place free.
+
+### 2026-12-26 (Seller ads say more of what they got)
+Search:
+- On a server that sets `SELLER_ADS=on`, an ad's private page gives its open rate, where it was shown and opened (search page, homepage, marketplace pages, API, MCP connector), and whether browsers, known robots or other programs opened it.
+- On a server that sets `SELLER_ADS=on`, a seller gets one report by email when its ad has run its full time. It has the ad's counts and, where our public readings cover the address, the payments that address received from anyone in those days and in the 7 days before.
+- On a server that sets `SELLER_ADS=on`, the homepage, the seller index, the tool directory and the chain pages can each show one labeled seller ad, in its own box apart from the listings. It changes no listing, order or ranking, and `sponsored=off` leaves it out. The page about ads lists every ad running now.
+- On a server that sets `SELLER_ADS=on`, an ad's text can speak to its reader ("your invoice"). Before paying, a seller sees which of its words may be a problem, why, and plainer words where there are some.
+- On a server that sets `SELLER_ADS=on`, an order for a seller ad shows the ad as it will look before it is paid for, and its words can be changed on its private page until then. A newer order, or going back from the card page, frees the place at once.
+- On a server that sets `SELLER_ADS=on`, a seller can give a page for people with its ad. A browser that opens the ad goes there, and a program goes to the paid address.
+- On a server that sets `SELLER_ADS=on`, a chain's page shows an ad only when the ad's address takes payment on that chain.
+- On a server that sets `SELLER_ADS=on`, the link of an ad that has ended opens a page that says so, and the ad's private page offers another order. The private page names its times in UTC, and the email about a declined ad links it.
+- On a server that sets `SELLER_ADS=on`, an ad's words never stop its order. Words that name a rival, promise a return or offer cash for bitcoin are pointed out to the seller and to the person who reads every ad and decides. New words for a running ad are shown once a person has read them.
+- On a server that sets `SELLER_ADS=on`, an ad is screened again when it is paid for and before it starts, and an order changed during its checks has to pass them again. One address adds at most a few opens an hour.
+- On a server that sets `SELLER_ADS=on`, when our word check knows words of a kind of service our terms refuse, or of a comparison with others, the seller is told which before it pays. A person reads every ad and may decline it. A declined seller is told the reason, the words at fault and the day the refund is sent by.
+
 ## v2.29.14 - 2026-12-25
 
 ### 2026-12-25 (Clearer prices and addresses for sellers that moved)

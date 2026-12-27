@@ -103,12 +103,13 @@ export async function syncIndex({ index, store, source, embed, now = Date.now(),
 }
 
 /** Load a persisted index at boot; `limits` as PgToolStore.load reads them. */
-export async function loadIndex({ index, store, limits = null }) {
+export async function loadIndex({ index, store, limits = null, progress = null }) {
   let n = 0;
   await store.load((row, vec) => {
     index.upsert(row);
     if (vec) index.setVector(row.id, vec);
     n++;
+    if (progress) progress.rows = n; // read by the boot's progress line and /health
   }, limits);
   return n;
 }

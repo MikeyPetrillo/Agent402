@@ -24,7 +24,7 @@ import { limiterKey } from "../rate-limit.js";
 import { maxOf } from "../spread-safe.js";
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly, hostOf } from "../router-listed-only.js";
-import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, PAIR_EXCLUDE_MS, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
+import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, PAIR_EXCLUDE_MS, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount, weakHeld, weakHeldCount, noteDeliveredAnswer } from "../router-people-delivery.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -38,6 +38,10 @@ import { findTools } from "../find.js";
 import { capabilityGap, gapNamedBy, capabilityGapLabel, handOffGap, handOffFamilyOf } from "../capability-gaps.js";
 import { judgeTool, decide, orderByJudgment, judgePeopleData, peopleJudgeEnabled, PEOPLE_REFUSE_PROBABILITY, CRITERION_NAME_MAX, CRITERION_DESC_MAX, CRITERION_TAG_MAX, CRITERION_TAGS_MAX } from "../tool-judge.js";
 import { routeExcludedCategory, peopleAdjacent } from "../route-category.js";
+import { marketDataDirectoryNote } from "../licensed-market-data.js";
+/** The words the directory link searches for a licensed family (its label,
+ *  without a leading article or a possessive). */
+const directoryQueryOf = (family) => ({ "stock-price": "stock price", "stock-price-history": "stock price history" })[family?.id] || "market data";
 import { judgeReadableListing, looksLikeListingInjection } from "../listing-screen.js";
 import { stripHiddenCharacters } from "../hidden-chars.js";
 import { observeDelivery, unpaidNonAnswerReason } from "../response-observation.js";
@@ -832,7 +836,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             traceStep(req, "hand_off_only", { gap: handOff.id });
             // A personal-data family's sellers are also left out of /api/route
             // (src/route-category.js), so no pointer there is given for one.
-            throw bad(`The router lists outside sellers for ${capabilityGapLabel(handOff.id)} and does not buy them: ${handOff.handOff}. A buyer can pay one directly. Nothing was bought.${notChargedOn(req)}${handOff.routeListed === false ? "" : " Try /api/route?q=<task>&include=external to see them."}`, 404);
+            // Licensed market data points to the directory page instead,
+            // where a buyer pays a listed seller directly.
+            throw bad(`The router lists outside sellers for ${capabilityGapLabel(handOff.id)} and does not buy them: ${handOff.handOff}. A buyer can pay one directly. Nothing was bought.${notChargedOn(req)}${handOff.licensed ? ` ${marketDataDirectoryNote(directoryQueryOf(handOff))}` : handOff.routeListed === false ? "" : " Try /api/route?q=<task>&include=external to see them."}`, 404);
           }
           // The payer this call spends for (keyed as the debt ceiling below
           // keys it), read once before resolution: a seller this payer is
@@ -847,8 +853,8 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
             || (req?.ip ? `ip:${limiterKey(String(req.ip))}` : null);
           const excludedForPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer);
-          const notForThisPayer = (c) => excludedForPayer(c) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
-          const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount());
+          const notForThisPayer = (c) => excludedForPayer(c) || unscannedHeld(c?.url) || unscannedHeld(c?.seller) || weakHeld(c?.url) || weakHeld(c?.seller);
+          const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount() + weakHeldCount());
           let filteredForPayer = 0, pausedForPayer = false;
           for (const c of chains) {
             // A seller list still loading (a cold catalog) is waited on for
@@ -924,7 +930,8 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // Listings named for a hand-off-only job (src/capability-gaps.js).
           const handOffOut = Number(drops.byReason?.hand_off_only || 0);
           if (!candidateList.length && handOffOut > 0) {
-            throw bad(`${handOffOut} outside route(s) matched that task on ${chain}, and the router does not buy them: they are named for a job it hands off (messages, calls or mail to people, or data whose source does not allow resale). A buyer can pay one directly. Nothing was spent.${notChargedOn(req)}`, 404);
+            const licensedOut = Number(drops.licensedMarketData || 0);
+            throw bad(`${handOffOut} outside route(s) matched that task on ${chain}, and the router does not buy them: they are named for a job it hands off (messages, calls or mail to people, or data whose source does not allow resale${licensedOut > 0 ? ", or market data from a seller whose data license the router has not read and cleared" : ""}). A buyer can pay one directly. Nothing was spent.${notChargedOn(req)}${licensedOut > 0 ? ` ${marketDataDirectoryNote("market data")}` : ""}`, 404);
           }
           // Routes the router lists but never buys (src/route-category.js).
           const excludedOut = Number(drops.byReason?.category_excluded || 0);
@@ -982,7 +989,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           const extHandOff = handOffFamilyOf(ext, target ? "" : input.task);
           if (extHandOff) {
             traceStep(req, "skip", { origin: ext.seller, reason: "hand_off_only" });
-            lastErr = bad(`The router lists that outside seller and does not buy from it: ${extHandOff.handOff}. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
+            // Market data points to the directory page (src/licensed-market-data.js).
+            const pointer = extHandOff.licensed ? ` ${marketDataDirectoryNote(directoryQueryOf(extHandOff))}` : "";
+            lastErr = bad(`The router lists that outside seller and does not buy from it: ${extHandOff.handOff}. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}${pointer}`, 409);
             if (hasNext) continue; throw lastErr;
           }
           if (sellerListedOnly(ext.url) || sellerListedOnly(ext.seller)) {
@@ -1397,6 +1406,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               if (unpaidHit && hasNext) continue;
               throw lastErr;
             }
+            // Handed on: the seller's standing weak hits no longer count
+            // toward holding it out (one map read when it has none).
+            void noteDeliveredAnswer({ seller: ext.seller || ext.url }).catch(() => {});
           }
           const ts = new Date().toISOString();
           // RUNTIME VERIFICATION. The seller's OpenAPI told us what a success
@@ -1485,7 +1497,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
         if (found.capabilityGap && found.capabilityGapCovered === false) {
           const hasExternal = externalEnabled() && !!resolveExternal;
           const handOffFamily = handOffGap(input.task);
-          throw bad(`No tool in this catalog does that task: none of them offers ${capabilityGapLabel(found.capabilityGap)}. Nothing was run.${notChargedOn(req)} ${handOffFamily ? `The router does not buy it from an outside seller either: ${handOffFamily.handOff}.${handOffFamily.routeListed === false ? "" : " /api/route?q=<task>&include=external lists the sellers a buyer can pay directly."}` : hasExternal ? `With include:"external" an outside x402 seller is bought for it only when one is named for ${capabilityGapLabel(found.capabilityGap)}: /api/route?q=<task>&include=external lists them.` : "Try /api/find?q=<task>."}`, 404);
+          throw bad(`No tool in this catalog does that task: none of them offers ${capabilityGapLabel(found.capabilityGap)}. Nothing was run.${notChargedOn(req)} ${handOffFamily ? `The router does not buy it from an outside seller either: ${handOffFamily.handOff}.${handOffFamily.licensed ? ` ${marketDataDirectoryNote(directoryQueryOf(handOffFamily))}` : handOffFamily.routeListed === false ? "" : " /api/route?q=<task>&include=external lists the sellers a buyer can pay directly."}` : hasExternal ? `With include:"external" an outside x402 seller is bought for it only when one is named for ${capabilityGapLabel(found.capabilityGap)}: /api/route?q=<task>&include=external lists them.` : "Try /api/find?q=<task>."}`, 404);
         }
         // find's eligible candidates, in find's order (top 5 go to the judge).
         const eligible = [];

@@ -900,14 +900,17 @@ export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, 
     // is the code a caller branches on.
     throw Object.assign(
       new Error(
-        timedOut
+        // A host this server chose is not the caller's URL to check.
+        ownUpstream
+          ? `A source this tool reads ${timedOut ? `did not answer within our ${Math.max(1, Math.round(timeoutMs / 1000))} s limit` : `could not be reached: ${err.message}${code ? ` (${code})` : ""}`}; your input is not the cause - retry shortly`
+          : timedOut
           ? `Source URL did not respond within our ${Math.max(1, Math.round(timeoutMs / 1000))} s limit; check that the URL is correct and publicly reachable, or retry`
           : `Could not connect to source URL: ${err.message}${code ? ` (${code})` : ""}; check that the URL is correct and publicly reachable, or retry`
       ),
       // The transport code rides beside the hint (never as `code`, which
       // other readers branch on), so a reader that keeps our own egress
       // apart (OUR_EGRESS_CONNECT_CODES) can tell it from the host's answer.
-      { statusCode: 504, attribution: "unknown", hint: timedOut ? "source-timeout" : "source-unreachable", ...(code ? { transportCode: String(code).slice(0, 40) } : {}) }
+      { statusCode: 504, attribution: "unknown", hint: timedOut ? "source-timeout" : "source-unreachable", ...(ownUpstream ? { ownSource: true } : {}), ...(code ? { transportCode: String(code).slice(0, 40) } : {}) }
     );
   }
 
@@ -982,8 +985,8 @@ export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, 
   // slot on a doomed ffprobe/parse and returning a less specific error.
   const contentType = response.headers.get("content-type") || "";
   const vals = readValidators(response);
-  if (binary) return { finalUrl: response.url, buffer, contentType, validators: vals };
-  return { finalUrl: response.url, html: buffer.toString("utf-8"), contentType, validators: vals };
+  if (binary) return { finalUrl: response.url, buffer, contentType, status: response.status, validators: vals };
+  return { finalUrl: response.url, html: buffer.toString("utf-8"), contentType, status: response.status, validators: vals };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onEnd);

@@ -59,7 +59,7 @@ export const PHRASE_ALIASES = Object.freeze({
   // wallet's holdings across chains are wallet-positions' and the weather
   // now is weather-current's ("current weather" is left out: the two words
   // apart are another job). One word of a phrase earns nothing.
-  "extract": Object.freeze(["scrape-url", "scrape-webpage", "url-markdown", "webpage-markdown",
+  "extract": Object.freeze(["scrape-url", "scrape-webpage", "scrape-web-page", "scrape-website", "url-markdown", "webpage-markdown",
     // A page fetched or read as text is the same read (find-misses, 2026-12-15):
     // "fetch" alone is fetch-json's, "clean text" or "plain text" alone is
     // html-strip's or the hygiene pack's, so only the words together count.
@@ -117,7 +117,7 @@ export const PHRASE_ALIASES = Object.freeze({
   "my-usage": Object.freeze(["purchase-history", "spending-history", "payment-history"]),
   "route-execute": Object.freeze(["buy-call", "another-seller"]),
   "bestsellers": Object.freeze(["agents-paying", "agents-pay", "agents-buy", "best-selling"]),
-  "tts": Object.freeze(["read-aloud", "text-aloud", "speak-text"]),
+  "tts": Object.freeze(["read-aloud", "text-aloud", "speak-text", "out-loud"]),
   "skill-subtitle-pipeline": Object.freeze(["make-subtitles", "generate-subtitles", "subtitles-from-audio"]),
   "image-ocr": Object.freeze(["text-from-screenshot", "screenshot-text", "text-from-image"]),
   "barcode-decode": Object.freeze(["read-qr", "scan-qr", "decode-qr", "read-qr-code"]),
@@ -138,6 +138,15 @@ export const PHRASE_ALIASES = Object.freeze({
     // Checking an ADDRESS, not reading a message (email-guard).
     "verify-email-address", "validate-email-address", "check-email-address", "email-address-valid", "email-verification", "email-validation", "verify-email", "validate-email", "email-verifier", "email-validator", "email-address-validator", "email-address-verification", "email-checker", "email-address-exist"]),
   "email-deliverability": Object.freeze(["land-spam", "spam-folder"]),
+  // Plain task wordings for tools a first search did not come back with
+  // (scripts/test-find-task-phrasings.js holds a case for each). A page that
+  // needs its scripts run is the browser render's; how a site looks is a
+  // screenshot; a domain's mail servers are its MX records; text read out
+  // loud is speech; a text's key points are its summary.
+  "render": Object.freeze(["single-page-app", "needs-javascript", "scripts-run"]),
+  "screenshot": Object.freeze(["website-looks", "page-looks", "picture-website"]),
+  "dns": Object.freeze(["mail-servers"]),
+  "summarize": Object.freeze(["key-points"]),
 });
 
 // DIRECTED NAMES: "X-to-Y" jobs a tool answers to that its tags do not write,
@@ -149,6 +158,8 @@ export const DIRECTED_NAMES = Object.freeze({
   // A page is read by its link; html-to-markdown takes the page's source.
   "extract": Object.freeze(["page-to-markdown", "webpage-to-markdown", "url-to-markdown", "link-to-markdown"]),
   "transcribe": Object.freeze(["video-to-text", "audio-to-text", "video-to-transcript", "recording-to-text"]),
+  // A PDF given by its link is still the PDF reader's, not the page reader's.
+  "pdf-to-markdown": Object.freeze(["pdf-link-to-markdown", "pdf-url-to-markdown"]),
   "v1-videos": Object.freeze(["prompt-to-video", "script-to-video", "description-to-video"]),
 });
 
@@ -182,18 +193,32 @@ const READ_VERBS = ["fetch", "get", "read", "open", "download", "grab", "load", 
 const READ_VERB_PAGES = ["web-page", "webpage", "page", "website", "article"];
 const READ_NOUNS = ["text", "content"];
 const READ_NOUN_PAGES = ["web-page", "page", "webpage", "website", "article", "url"];
+// A page turned into its text is the same read, asked as a conversion: "a web
+// page to clean text", "turn a page into text", "the link as plain text". The
+// joining word ("to" is a function word, set aside before the window is read)
+// and the kind of text asked for stand between the page and the content noun,
+// so each form is a phrase of its own; the bounds decide as before whether
+// the words around it make it another task ("pdf page as text"). A "link"
+// counts only in these joined forms: "link text" alone is a link's anchor.
+const READ_KINDS = ["clean", "plain", "readable"];
+const READ_JOINS = ["as", "into"];
+const READ_JOINED_PAGES = [...READ_NOUN_PAGES, "link"];
 export const READ_PAGE_PHRASES = Object.freeze([
   ...READ_VERBS.flatMap((v) => READ_VERB_PAGES.map((p) => `${v}-${p}`)),
   ...READ_NOUNS.flatMap((n) => READ_NOUN_PAGES.map((p) => `${p}-${n}`)),
   ...READ_NOUNS.flatMap((n) => READ_NOUN_PAGES.map((p) => `${n}-from-${p}`)),
+  ...READ_NOUNS.flatMap((n) => READ_NOUN_PAGES.flatMap((p) => READ_KINDS.map((k) => `${p}-${k}-${n}`))),
+  // A form the plain table already holds ("page as text") counts anywhere and stays there.
+  ...READ_NOUNS.flatMap((n) => READ_JOINED_PAGES.flatMap((p) => READ_JOINS.flatMap((j) => [`${p}-${j}-${n}`, ...READ_KINDS.map((k) => `${p}-${j}-${k}-${n}`)]))).filter((p) => !PHRASE_ALIASES.extract.includes(p)),
 ]);
 export const BOUNDED_PHRASE_ALIASES = Object.freeze({
   "extract": READ_PAGE_PHRASES,
 });
-// The words that may stand beside a bounded phrase: the fetching verbs, what
+// The words that may stand beside a bounded phrase: the fetching verbs, the
+// verb of a conversion ("convert a web page to text", "turn a page into text"), what
 // a buyer asks the read for (clean, plain or readable text, as markdown), and
 // the words a request is put in ("i need", "how can i", "give me", "then", "from").
-export const PHRASE_BOUNDS = Object.freeze(new Set([...READ_VERBS, "extract", "scrape", "pull", "copy", "need", "want", "give", "show", "return", "i", "how", "can", "please", "just", "only", "all", "then", "as", "from", "into", "with",
+export const PHRASE_BOUNDS = Object.freeze(new Set([...READ_VERBS, "extract", "scrape", "pull", "copy", "convert", "turn", "need", "want", "give", "show", "return", "i", "how", "can", "please", "just", "only", "all", "then", "as", "from", "into", "with",
   "clean", "plain", "readable", "raw", "full", "main", "whole", "entire", "text", "content", "contents", "markdown"]));
 const BOUND_OPENERS = new Set(READ_VERBS);
 // A link the query writes, set aside before the bounds are read.

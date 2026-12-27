@@ -30,7 +30,10 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { minOf, pushAll } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { RAILS } from "../src/rails.js";
+import { hostedRails } from "../src/rails.js";
+// The files read here are static: they state the hosted service's list
+// (RAILS plus each counted gated rail).
+const RAILS = hostedRails();
 import { failedCallFootnote } from "../src/settlement-footnote.js";
 import { execFileSync } from "node:child_process";
 import { childJson } from "./lib/child-json.js";
@@ -275,7 +278,7 @@ const FORBIDDEN = [
   },
   {
     re: new RegExp(`\\bUSDC on (?!${USDC_RAILS}\\b)\\d+ chains\\b|\\bUSDC on Base \\+ (?!${USDC_RAILS - 1}\\b)\\d+ more chains\\b|\\b(?!${ALL_RAILS}\\b)\\d+ chains total\\b`, "i"),
-    why: `src/rails.js lists ${USDC_RAILS} USDC chains and ${ALL_RAILS} chains in all; derive the figure from RAILS or drop it`,
+    why: `src/rails.js lists ${USDC_RAILS} USDC chains and ${ALL_RAILS} chains in all; derive the figure from hostedRails() or drop it`,
     exempt: new Map([["src/changelog.js", "dated release notes are a historical record: each entry describes what shipped on its date"]]),
   },
   {
@@ -999,12 +1002,14 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/avm-validity.js", [1, "an Algorand payment refused before the run for its validity window"]],
     ["src/evm-validity.js", [1, "an EVM authorization refused before the run for its validity window"]],
     ["src/inflight-cover.js", [6, "the cover admission's refusals before the handler (src/inflight-cover.js), for payments taken after the handler"]],
+    ["src/unpaid-input-check.js", [1, "UNPAID_INPUT_HINT, the hint on an input refused before the 402: the check answers only a request that presents no payment, credential or proof of any kind, before any handler runs"]],
     ["src/idempotency.js", [2, "a 409 for a second request while the first runs: this request claims no credential and places no hold on any method (a push transfer is held by the first)"]],
     ["src/hangup-settlement.js", [2, "the x402 before-settle refusal (x402 only), and the client-gone text, written to a closed connection where the charge was cancelled; a push transfer in that state is booked as owed by the hang-up recorder and no buyer reads the body"]],
     ["src/server.js", [9, "the exact sentence passed through withPushException (drain middleware, drain abort, composite restart, replay-store outage), the option-A 402 for an upto or batched payment, and the 499 bodies written to a closed connection; a settle-first run's failure is restated after the claim (src/settle-first-body.js)"]],
-    ["src/mcp-http.js", [7, "the connector's own summary of an HTTP answer, with the push clause where Tempo is offered and none on a body that says it settled before the run (settledBeforeRun), and its own refusals before any call"]],
+    ["src/mcp-http.js", [6, "the connector's own summary of an HTTP answer, with the push clause where Tempo is offered and none on a body that says it settled before the run (settledBeforeRun), and its own refusals before any call"]],
     ["src/mcp-tasks.js", [3, "the pattern that reads the connector's own refusal (served to nobody), and a task's restart notice when the sales ledger holds no sale for the run: it says what the books hold and where a payment the wallet shows is checked, with the push exception and the settle-first sentence"]],
     ["src/mcp-oauth.js", [2, "the connector's sign-in refusal: no tool call is made"]],
+    ["src/credits-key-intake.js", [1, "CREDITS_NOT_CHARGED_SENTENCE, the end of every refusal of a credits call: the gate answers it before the handler runs, with no hold placed (credits only)"]],
     ["src/credits.js", [1, "the credits gate when no hold could be placed (one shared answer): credits only, nothing held"]],
     ["src/credits-account.js", [2, "a prepaid credits notice: credits only"]],
     ["src/first-call-allowance.js", [1, "the note on a served first call: x402 EVM exact only, and the before-settle hook skips settlement"]],
@@ -1060,8 +1065,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/paid-answer-contract.js": "b764004046f0",
     "src/challenge-life.js": "6ccbfa3f2e1a",
     "src/conformance.js": "16f4212b1d19",
-    "src/credits-account.js": "6d9e5be31612",
-    "src/credits.js": "28c9ea17a39c",
+    "src/credits-account.js": "382c505e0b9f",
+    "src/credits.js": "d91b53fbfce8",
     "src/discovery.js": "a7fd1cfbd6f1",
     "src/evm-validity.js": "faeb2c9d2597",
     "src/first-call-allowance.js": "e3fa889310ca",
@@ -1070,9 +1075,10 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/gateway-wire.js": "47c1f5dbf3d4",
     "src/hangup-settlement.js": "39b7a8f9bd39",
     "src/idempotency.js": "aae111b2e1fc",
-    "src/inflight-cover.js": "757b7352f77d",
+    "src/inflight-cover.js": "f37a9de4de31",
     "src/ledger-catalog.js": "909cec093d07",
-    "src/mcp-http.js": "84c9e4cd1409",
+    "src/credits-key-intake.js": "d5e9cd542f03",
+    "src/mcp-http.js": "906fb943cb4c",
     "src/mcp-oauth.js": "d6e99eb92b8e",
     "src/mcp-tasks.js": "f13f216083fc",
     "src/model-catalog.js": "f96f3dd01c15",
@@ -1112,6 +1118,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/redact-chat-kit.js": "87fae8e1a36b",
     "src/tools/search.js": "aa3228d46d93",
     "src/tools/weather-kit.js": "0b0bfd77c1f2",
+    "src/unpaid-input-check.js": "f7c1e2ee2687",
     "src/verify-hint.js": "98e1af6e04af",
     "src/what-is-mpp.js": "2c6f81654c74",
     "src/x402-buyer.js": "3fbb3bc1c69d",

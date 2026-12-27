@@ -24,6 +24,53 @@ const b = createComputeBudget({ budgetMs: 100, windowMs: 1000 });
 b.record(60, 1000); ok(!b.over(1000), "under budget: not over");
 b.record(50, 1100); ok(b.over(1100), "110 ms of compute inside the window is over a 100 ms budget");
 ok(!b.over(2200), "the window rolls: a second later the budget is free again");
+// The short wait at the shared budget (createBudgetGrace): a caller's own
+// first search no longer refuses its next one. A fake clock; `sleep` advances it.
+{
+  const { createBudgetGrace } = await import("../src/load-shed.js");
+  let t = 10_000;
+  const clock = { now: () => t, sleep: async (ms) => { t += ms; } };
+  const budget = createComputeBudget({ budgetMs: 800, windowMs: 1000 });
+  const grace = createBudgetGrace({ budget, waitMs: 1500, maxWaiters: 2, stepMs: 50, reserveMs: 200, ...clock });
+  ok(await grace.admit() === true && t === 10_000, "under budget: admitted at once, with no wait");
+  // One caller's first search spent 900 ms: the budget reads over for the second that follows.
+  budget.record(900, t);
+  ok(budget.over(t), "precondition: one 900 ms search puts the 800 ms budget over");
+  const started = t;
+  ok(await grace.admit() === true, "the next search, sent at once, is held and then admitted (it was refused 503 before)");
+  ok(t - started > 0 && t - started <= 1050, `it waited for the rolling window and no longer (${t - started} ms)`);
+  ok(budget.spent(t) === 200, "a search admitted after a wait charges its reserve as it starts");
+  ok(grace.status().admittedAfterWait === 1 && grace.status().waiting === 0, "the wait is counted and no waiter is left");
+  // A budget that stays over (many callers) still refuses, after the wait.
+  const busy = { over: () => true, record() {}, spent: () => 0 };
+  const held = createBudgetGrace({ budget: busy, waitMs: 1500, maxWaiters: 2, stepMs: 50, ...clock });
+  const t0 = t;
+  ok(await held.admit() === false && t - t0 >= 1500 && t - t0 < 1600, "a budget still over after the wait refuses, as before");
+  // At most maxWaiters are held: the next is refused at once.
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const parked = createBudgetGrace({ budget: busy, waitMs: 1500, maxWaiters: 2, stepMs: 50, now: () => t, sleep: () => gate });
+  const a1 = parked.admit(), a2 = parked.admit();
+  await Promise.resolve();
+  ok(parked.status().waiting === 2, "two searches are held");
+  const t1 = t;
+  ok(await parked.admit() === false && t === t1, "a third is refused at once: the held searches are bounded");
+  t += 2000; release();
+  ok(await a1 === false && await a2 === false && parked.status().waiting === 0, "the held ones end when their wait does");
+  // Waiters are let through a few per window, never all together.
+  const b2 = createComputeBudget({ budgetMs: 800, windowMs: 1000 });
+  b2.record(900, t);
+  const many = createBudgetGrace({ budget: b2, waitMs: 1500, maxWaiters: 16, stepMs: 50, reserveMs: 200, ...clock });
+  const at = [];
+  await Promise.all(Array.from({ length: 6 }, () => many.admit().then((okd) => { if (okd) at.push(t); })));
+  at.sort((x, y) => x - y);
+  ok(at.length === 4 && many.status().refused === 2 && b2.spent(t) <= 800, `six searches held together: four start as the window frees (their reserves fill it) and the others are refused, never all six at once (${at.length} started)`);
+  const off = createBudgetGrace({ budget: busy, waitMs: 0, ...clock });
+  const t2 = t;
+  ok(await off.admit() === false && t === t2, "a wait of 0 refuses at once (the earlier behavior)");
+  const src = serverSource();
+  ok(/discoveryCpuBudget\.over\(\) && !\(await discoveryBudgetGrace\.admit\(\)\)/.test(src), "the search path waits at the shared budget before it sheds");
+}
 ok(shouldShedFree({ inFlight: 0, lagMs: 0 }) === null, "a healthy server sheds nothing");
 ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 4, now: Date.now() + 120_000 }) === "lag", "a saturated event loop sheds free traffic (after the boot warm-up)");
 ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 4 }) === null, "lag does not shed during the boot warm-up");
@@ -191,9 +238,22 @@ const bootOpts2 = {
 try {
   srv2 = await bootServer(bootOpts2);
   const base2 = srv2.url;
-  const statuses = [];
-  for (let i = 0; i < 6; i++) statuses.push((await fetch(`${base2}/api/route?q=${encodeURIComponent(`json csv convert ${i}`)}`, from(`198.51.100.${i}`))).status);
-  ok(statuses.includes(503) && statuses[0] === 200, `past the global CPU budget, uncached searches from DIFFERENT addresses are refused (${statuses.join(",")})`);
+  const search = (i) => fetch(`${base2}/api/route?q=${encodeURIComponent(`json csv convert ${i}`)}`, from(`198.51.100.${i}`));
+  // One search puts the 1 ms budget over. The next, sent at once by another
+  // address, is held until the window frees and served (it was refused before).
+  const one = (await search(0)).status;
+  const heldStarted = Date.now();
+  const two = await search(1);
+  ok(one === 200 && two.status === 200 && Date.now() - heldStarted < 1500, `a search sent while the shared budget is over is held briefly and served (${one},${two.status} after ${Date.now() - heldStarted} ms)`);
+  // A burst past the budget is still refused: the first held search takes the
+  // freed window (its reserve fills this 1 ms budget) and the others end their wait refused.
+  const statuses = (await Promise.all([2, 3, 4, 5, 6].map((i) => search(i)))).map((r) => r.status);
+  ok(statuses.includes(503) && statuses.includes(200), `past the global CPU budget, a burst of uncached searches from DIFFERENT addresses is refused (${statuses.join(",")})`);
+  {
+    const refusedOne = await Promise.all([7, 8, 9].map((i) => search(i)));
+    const shedBody = await refusedOne.find((r) => r.status === 503)?.json();
+    ok(shedBody?.reason === "discovery-budget" && shedBody.retryAfterSeconds === 2, "the refusal names the shared budget as its reason");
+  }
   // With the crawler off the index never reads ready, and answers computed then
   // are deliberately not cached, so the ordering is pinned from source instead.
   const src = serverSource();

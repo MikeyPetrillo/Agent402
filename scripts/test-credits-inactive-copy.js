@@ -72,7 +72,7 @@ ok(rcpt.text.includes(CREDITS_INACTIVE_SENTENCE), "the purchase receipt email ca
 const p = Object.values(CREDIT_PACKS)[0];
 ok(creditsProductData(p).description.includes(CREDITS_INACTIVE_SENTENCE) && creditsProductData(p, { topup: true }).description.includes(CREDITS_INACTIVE_SENTENCE), "the Stripe product description (pack and top-up) carries it");
 const creditsSrc = readFileSync(join(ROOT, "src/credits.js"), "utf8");
-ok((creditsSrc.match(/custom_text: \{ submit: \{ message: `[^`]*never expires? and carr(y|ies) no fees[^`]*\$\{CREDITS_INACTIVE_SENTENCE\}/g) || []).length === 2, "both checkout pay-button texts carry it");
+ok((creditsSrc.match(/custom_text: \{ submit: \{ message: ownVoice\(`[^`]*never expires? and carr(y|ies) no fees[^`]*\$\{CREDITS_INACTIVE_SENTENCE\}/g) || []).length === 2, "both checkout pay-button texts carry it");
 ok(/inactiveNote: CREDITS_INACTIVE_SENTENCE/.test(readFileSync(join(ROOT, "src/credits-account.js"), "utf8")) && /s\.inactiveNote/.test(readFileSync(join(ROOT, "assets/credits/account.js"), "utf8")), "the balance page reads it from session.json");
 ok(/inactiveBalance: CREDITS_INACTIVE_SENTENCE/.test(serverSource()), "/api/pricing's credits terms carry it as a field");
 

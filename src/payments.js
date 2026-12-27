@@ -1,3 +1,4 @@
+import { ConfigError } from "./config-error.js";
 import { pushAll } from "./spread-safe.js";
 import { readJsonCapped } from "./capped-body.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
@@ -10,6 +11,7 @@ import { withoutNextOutput } from "./next-call.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { stashVerifiedPayment, verifiedPaymentOf } from "./verified-payment.js";
 import { defaultSolanaRpcs } from "./rpc-terms.js";
+import { tokenAccountsByOwner } from "./solana-token-accounts.js";
 import { handlerInputOf } from "./handler-input.js";
 import { boundedResponseSchemaFor, boundedSchema } from "./openapi-schema.js";
 import { encodePaymentRequiredHeader, decodePaymentRequiredHeader } from "@x402/core/http";
@@ -105,7 +107,7 @@ import { createRailWatch, railWatchSettings } from "./rail-watch.js";
 import { svmPaymentAuthority, isSvmNetwork } from "./svm-payer.js";
 import { mcpX402Dispatch, mcpX402Knows } from "./mcp-x402-routes.js";
 import { batchSettlementRequested, batchNetworksWanted, batchNetworksListed, batchStoreMode, makeBatchStores, selectBatchNetworks, newBatchScheme, setBatchOffer, startBatchManagers, batchIntervals } from "./batch-settlement.js";
-import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
+import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { paymentNonceShapeRefusal, NONCE_SHAPE_REASON } from "./payment-nonce-shape.js";
 import { rememberHint as rememberNonceHint } from "./verify-hint.js";
 
@@ -1185,7 +1187,7 @@ export const UPTO_ACCEPT_JSON_BYTES = 340;
 // hint), with its comma, rounded up (scripts/test-batch-settlement.js reads
 // the real one). Never charged to a listing, and never withheld for the
 // listing's room either: every route the scheme applies to offers it, and the
-// BNB and Gateway judgments below count its bytes first.
+// Gateway judgment below counts its bytes first.
 export const BATCH_ACCEPT_JSON_BYTES = 360;
 /** An x402 extension declaration as a 402 carries it when only its `info`
  *  is read by anyone (builder-code, payment-identifier): the SDK helper's
@@ -1773,7 +1775,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "exchange-spread": `One coin's price on every major venue measured against the cross-venue median: deviation per venue in basis points, high-to-low and interquartile spread, quoted bid-ask, volume share and flags for stale or outlier tickers. Use it when an agent needs cross-exchange price dispersion or wants to know which venues price a coin away from the market. ${COINGECKO_ATTRIBUTION}`,
   "dex-pool-health": `Measured health of one DEX pool by network and address: a 0-100 score, liquidity tier, 24h turnover, buy share, the size distribution and wallet concentration of its latest trades, a price-impact estimate and flags for thin liquidity, new pools, one-sided flow and repeat-wallet trading. Use it when an agent is sizing a swap or screening a pool before it trades there. ${COINGECKO_ATTRIBUTION}`,
   "defi-screener": `Screen the DeFi category's largest tokens with computed columns: share of category market cap, turnover, 24h move against the category, 7-day move, drawdown from the high and dilution, sortable and filterable, with category totals. Use it when an agent needs a ranked DeFi token screen rather than a raw market list. ${COINGECKO_ATTRIBUTION}`,
-  "dex-volume-board": `A network's decentralized exchanges ranked by share of 24h volume across its top pools, with liquidity share, turnover, pool count, buy share and a concentration index. Use it when an agent needs to know where on-chain spot volume trades on a network. ${COINGECKO_ATTRIBUTION}`,
+  "dex-volume-board": `A network's decentralized exchanges ranked by share of 24h volume across its 20 largest pools, with liquidity share, turnover, pool count, buy share and a concentration index. Use it when an agent needs to know where on-chain spot volume trades on a network. ${COINGECKO_ATTRIBUTION}`,
   "chain-board": `Blockchains ranked by native asset: share of the whole crypto market cap, 24h move against the market, turnover, drawdown from the high and the chains each asset fuels with EVM chain ids. Use it when an agent compares chains by the market weight of their native asset. ${COINGECKO_ATTRIBUTION}`,
   "lending-rates": "Supply and borrow rates for the major assets on Aave v3 and Compound v3, read from the lending contracts on Ethereum, Base, Arbitrum One, OP Mainnet or Polygon at the latest block: APY and APR per market, utilization, and per asset which protocol pays more to suppliers and charges less to borrowers. Use it when an agent compares stablecoin or ETH lending yields across protocols from on-chain state.",
   // 2026-12-01: the weekly listing check found our listing matched "web search"
@@ -3526,8 +3528,15 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // the budget judgment had left them off most production 402s with no word
   // anywhere). A 402 they take past 16 accepts gives the channel up first, in
   // the cap's stated order (CAP_DROP_FIRST, src/accepts-cap.js).
-  // Routes whose 402 leaves no room for the BNB Chain accept beside their listing.
-  const bnbWithheld = new WeakSet();
+  // BNB Chain's accept is a regular one, like every other chain's plain
+  // accept: on every route its family applies to, never judged against a
+  // listing's room (it was, until 2.29.15, and most routes left it off).
+  // Measured with every rail and switch on (scripts/test-402-header-budget.js):
+  // no 402 grows past the bound that suite holds. What gives way is what
+  // already gave way first: where the list passes 16 the Base channel, then
+  // the Gateway batched accept on Arc (CAP_DROP_FIRST), and on the routes
+  // with the least header room the MPP session challenges
+  // (src/mpp-sessions.js SESSION_402_HEADER_BUDGET_BYTES).
   // The Gateway batched networks past the default ones (GATEWAY_BUDGET_FREE_CAIP2)
   // that fit each route's budget beside its listing. A route with no entry
   // (not judged) offers none of them: fail closed.
@@ -3546,7 +3555,6 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       const fit = gatewayExtraFit.get(item);
       rails = { ...rails, gatewayKinds: new Map([...rails.gatewayKinds].filter(([c]) => GATEWAY_BUDGET_FREE_CAIP2.has(c) || (fit instanceof Set && fit.has(c)))) };
     }
-    if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
     if (!uptoWithheld.has(item)) return build(item, rails);
     const kept = uptoNetworkKept(rails.uptoCaip2);
     return build(item, { ...rails, uptoCaip2: kept ? [kept] : [] });
@@ -3676,14 +3684,6 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // The channel and CASHCAT accepts this route offers: counted first in
       // the judgments below, never judged themselves.
       const channelNets = batchCaip2.length ? acceptsFor(item).filter((a) => a.scheme === "batch-settlement").length : 0;
-      // The BNB Chain accept (src/bnb-rail.js) the same way, ahead of no
-      // other accept's room. Judged on the configured rails, so a rail
-      // restored after boot meets the same verdict.
-      if (configuredRails.evm.includes(BNB_CAIP2)) {
-        const extra = acceptsFor(item).some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0;
-        const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + channelNets * BATCH_ACCEPT_JSON_BYTES;
-        if (spent + bnbAcceptJsonBytes(bnbToken()) > CHALLENGE_VARIABLE_MAX_BYTES) bnbWithheld.add(item);
-      }
       // The Gateway batched accepts past the default networks the same way,
       // after every other accept's room, network by network in offer order:
       // each one that still fits is offered on this route, the rest are not.
@@ -3694,7 +3694,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         let spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes)
           + channelNets * BATCH_ACCEPT_JSON_BYTES
           + (all.some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0)
-          + (configuredRails.evm.includes(BNB_CAIP2) && !bnbWithheld.has(item) ? bnbAcceptJsonBytes(bnbToken()) : 0);
+          + (all.some((x) => x.network === BNB_CAIP2) ? bnbAcceptJsonBytes(bnbToken()) : 0);
         const fit = new Set();
         for (const a of extras) {
           const bytes = gatewayAcceptJsonBytes(gatewayKinds.get(a.network));
@@ -4491,7 +4491,7 @@ export function registerWalletBlocklistHook(server) {
     return {
       abort: true,
       reason: "wallet_blocked",
-      message: "This wallet is blocked for terms-of-service violations (see https://agent402.tools/terms). Contact help@agent402.tools.",
+      message: WALLET_BLOCKED_DETAIL,
     };
   }, {
     reason: WALLET_CHECK_FAILED,
@@ -6422,17 +6422,19 @@ export function summarizeFacilitatorError(err) {
 const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 function warnIfSolanaTokenAccountMissing(owner) {
   (async () => {
-    const res = await fetch(defaultSolanaRpcs()[0], {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", id: 1, method: "getTokenAccountsByOwner",
-        params: [owner, { mint: SOLANA_USDC_MINT }, { encoding: "jsonParsed" }],
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    const j = await readJsonCapped(res);
-    if (Array.isArray(j?.result?.value) && j.result.value.length === 0) {
+    const call = async (method, params) => {
+      const res = await fetch(defaultSolanaRpcs()[0], {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const j = await readJsonCapped(res);
+      if (j?.error) throw Object.assign(new Error(String(j.error.message || j.error.code).slice(0, 160)), { code: j.error.code });
+      return j?.result;
+    };
+    const accounts = await tokenAccountsByOwner(call, owner, { mint: SOLANA_USDC_MINT });
+    if (Array.isArray(accounts?.value) && accounts.value.length === 0) {
       console.warn(
         `WARNING: Solana payTo ${owner} has NO USDC token account - every buyer's Solana ` +
           "payment will fail on-chain simulation (InvalidAccountData) until one exists. " +
@@ -6494,7 +6496,7 @@ async function resolveFacilitatorConfig(network) {
     return { url: process.env.FACILITATOR_URL };
   }
   if (network !== "base-sepolia") {
-    throw new Error(
+    throw new ConfigError(
       `Network is "${network}" but no facilitator is configured. ` +
         "Set CDP_API_KEY_ID + CDP_API_KEY_SECRET (free at portal.cdp.coinbase.com) " +
         "or FACILITATOR_URL. The default x402.org facilitator only supports base-sepolia testnet." +

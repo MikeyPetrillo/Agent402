@@ -61,7 +61,7 @@ import { assertRobotsAllow } from "./robots-gate.js";
 import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal } from "../settle-first.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { measureAudio, transcodeSpeech, inputFormatOf, SPEECH_CODECS } from "./media-kit.js";
-import { admissionCallerOf } from "../dispatch-caller.js";
+import { placeCallerOf } from "../dispatch-caller.js";
 import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { NOT_CHARGED, notChargedOn } from "../not-charged.js";
 import { upstreamCosts } from "../upstream-costs.js";
@@ -471,7 +471,7 @@ export async function prepareAudioWithinCap(buf, filename, tierSlug, req = null,
   const deadlineAt = decodeDeadlineAt(req, diarize, tierSlug);
   // The decode pool admits per caller (media-kit.js): this call's caller, or
   // the caller that dispatched it when it runs as a step with no request.
-  const who = admissionCallerOf(req);
+  const who = placeCallerOf(req);
 
   let measured = null, undecodable = null, unavailable = null, format = sniffed, cut = null;
   try {

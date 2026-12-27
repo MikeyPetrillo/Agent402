@@ -18,6 +18,7 @@
 // Exactly 8 catalog flagships so hosted tools/list stays ~15 with meta tools
 // (Glama's well-scoped band is 3–15).
 
+import { pasteCommand } from "./settings.js";
 export const FLAGSHIP_SLUGS = [
   "pdf-to-markdown",
   "us-macro-series",
@@ -110,6 +111,7 @@ const LISTED_DOTTED = new Set([
   ...Object.values(META_MCP_NAMES),
   ...Object.values(MCP_CALL_ALIASES),
   ...Object.values(PAY_MCP_NAMES),
+  "decide.feedback",
 ]);
 
 /**
@@ -207,7 +209,7 @@ export const META_OUTPUT_SCHEMAS = {
     properties: {
       task: { type: "string" },
       results: { type: "array", items: toolHit, description: "Ranked matches; top pick first" },
-      matches: { type: "array", items: toolHit, description: "Alias of results on the stdio package" },
+      matches: { type: "array", items: toolHit, description: "Deprecated alias of results on the stdio package: in structuredContent only, for clients that read it; the text carries results once" },
       workflows: { type: "array", items: workflowHit },
       workflowsUsage: { type: "string" },
       relatedSellers: { type: "array", items: { type: "object", additionalProperties: true } },
@@ -236,14 +238,20 @@ export const META_OUTPUT_SCHEMAS = {
       spendControls: { additionalProperties: true },
       balanceAndHistory: { type: "object", additionalProperties: true },
       service: { type: "string" },
+      summary: { type: "string", description: "One sentence: how this server pays and whether the wallet is ready, empty, unread or invalid" },
       mode: { type: "string" },
+      walletState: { type: "string", description: "With a wallet key set: ready, empty, unknown (the balance read failed), not-read or invalid-key" },
+      balances: { type: "array", items: { type: "object", additionalProperties: true }, description: "What each wallet network holds: network, asset, address, usd, state (read, unknown, not-read)" },
+      preferProofOfWork: { type: "boolean", description: "True while the pure-CPU tools run free through proof-of-work before any other way to pay (AGENT402_PREFER_POW; on by default with only a credits key)" },
       wallet: { description: "EVM address when a key is configured" },
       solanaWallet: { description: "Solana address when a key is configured" },
       network: { type: "string" },
       networks: { type: "array", items: { type: "string" } },
       tools: { type: "integer" },
       payableWithCompute: { type: "integer" },
-      walletOnly: { type: "integer" },
+      needPayment: { type: "integer", description: "Tools proof-of-work does not pay: creditsPay plus walletOnly" },
+      creditsPay: { type: "integer", description: "Of needPayment, how many a prepaid credits key pays" },
+      walletOnly: { type: "integer", description: "Of needPayment, how many only a wallet pays" },
       workflows: { description: "Skill-pack count or detail object" },
       note: { type: "string" },
       install: { type: "object", additionalProperties: true },
@@ -540,7 +548,11 @@ export function outputSchemaFromExample(example) {
 }
 
 /** Wrap a JSON object as MCP CallToolResult with structuredContent. */
-export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
+// The text block is the same JSON as structuredContent, written compact (no
+// indentation): the MCP spec asks a tool that returns structured content to
+// also return the serialized JSON as text, for clients that read only text,
+// and the indentation was a quarter of every answer's characters.
+export function mcpJsonResult(obj, text = JSON.stringify(obj)) {
   return {
     content: [{ type: "text", text }],
     structuredContent: obj && typeof obj === "object" && !Array.isArray(obj) ? obj : { result: obj },
@@ -552,7 +564,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Grok Build notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.23.10";
+export const AGENT402_MCP_VERSION = "0.24.0";
 /** What to do after changing the pinned version (the text src/mcp-flagship.js
  *  serves): an app's first start on a new version downloads it, which can
  *  outlast the app's start-up limit. */
@@ -572,6 +584,58 @@ export function clipToolDescription(text, max = TOOL_DESCRIPTION_MAX) {
   return head.slice(0, sp > 0 ? sp : max - 1).replace(/[,;:\-\s]+$/, "") + ".";
 }
 
+// ---------------------------------------------------------------------------
+// What a listed catalog tool says first: when to reach for it. A model picks a
+// tool from its listing, so each listed description leads with one "Use when"
+// line, then how it is paid, then what it does. The same lines are served by
+// the stdio package and the hosted connector (this block is kept identical in
+// mcp/output-schemas.js and src/mcp-flagship.js; mcp/test.js holds both lists
+// to it).
+export const FLAGSHIP_USE_WHEN = Object.freeze({
+  "pdf-to-markdown": "Use when you have a link to a PDF and need its text.",
+  "us-macro-series": "Use when you need an official US economic series by its ID (GDP, CPI, jobs, Treasury yields, rates).",
+  "weather-current": "Use when you need the current weather in a place.",
+  render: "Use when a web page builds its content with JavaScript and a plain fetch returns an empty shell.",
+  "stock-quote": "Use when you need a current stock price by ticker.",
+  transcribe: "Use when you have a link to an audio file and need its transcript.",
+  "memory-read": "Use when you need a value this wallet saved earlier with memory.write.",
+  "memory-write": "Use when you need to save a value to read back in a later session.",
+  decide: "Use when a job needs several tools in order and you want a priced plan before anything runs. For one tool, use catalog.find (free).",
+  "decide-execute": "Use when you hold a decide.plan answer and want Agent402 to run its steps: pass that plan's decisionId.",
+});
+/** A listed description written for the connector, where the catalog's own
+ *  text names an HTTP route a connector user never calls. */
+export const FLAGSHIP_LISTING_TEXT = Object.freeze({
+  "decide-execute": "Runs a plan from decide.plan (its decisionId), or a free sketch (steps: tool slugs from catalog.find, in order): Agent402's own steps run directly, and outside steps are bought from the seller and resold at Agent402's price. Paid from a wallet on Base only; credits do not pay it. You pay what the run spent, up to the plan's budget.",
+});
+const USE_WHEN_SENTENCE = /(?:^|[.!?]\s+)(Use when [^.]*\.)/;
+/** { lead, rest }: the tool's "Use when" line (its own from the table, else
+ *  the one its catalog text carries, else one made from its name) and the
+ *  catalog text without that sentence. */
+export function useWhenOf(slug, description, name = "") {
+  const text = String(description ?? "").replace(/\s+/g, " ").trim();
+  const m = USE_WHEN_SENTENCE.exec(text);
+  const rest = m ? text.replace(m[1], "").replace(/\s+/g, " ").trim() : text;
+  const lead = FLAGSHIP_USE_WHEN[slug] || (m ? m[1] : `Use when you need this tool: ${String(name || slug).replace(/\.+$/, "")}.`);
+  return { lead, rest };
+}
+/** A listed catalog tool's description: its "Use when" line, how it is paid
+ *  (`access`), what it does, then `tail`, held to the listing limit. */
+export function listedDescription(slug, access, description, tail = "", name = "") {
+  const { lead, rest } = useWhenOf(slug, FLAGSHIP_LISTING_TEXT[slug] ?? description, name);
+  return clipToolDescription(`${lead} ${access} ${rest}${tail}`);
+}
+/** A listed tool's title for a person: the catalog's name for it, else its
+ *  slug in words ("unit-convert" reads "Unit convert"). Never the bare slug. */
+export function humanTitle(name, slug) {
+  const n = String(name ?? "").trim();
+  if (n && n !== slug) return n;
+  const words = String(slug ?? "").replace(/[-_.]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Agent402 tool";
+}
+/** True when `text` carries a "Use when" line (the bar every listed tool meets). */
+export const hasUseWhen = (text) => /\bUse when \S/.test(String(text ?? ""));
+
 export function mcpInstallHints(baseUrl) {
   const hosted = `${baseUrl}/mcp`;
   return {
@@ -588,12 +652,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.23.10"],
+          args: ["-y", "agent402-mcp@0.24.0"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.23.10",
+    npm: "npx -y agent402-mcp@0.24.0",
     warmCache: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version`,
     afterVersionChange: afterVersionChangeText(),
     // One command: the client configs, a wallet only when asked, a free proof call.
@@ -625,21 +689,38 @@ export function hostedConnectorWiresFor(baseUrl) {
   return String(baseUrl || "").replace(/\/+$/, "") === HOSTED_SERVICE_URL ? HOSTED_CONNECTOR_WIRES : {};
 }
 
-export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, demand = true, stock = false } = {}) {
+/** How the hosted connector's paid tools are paid, in the words of its one
+ *  line: the signed-in credits connector first where the server offers it,
+ *  then the wires taken in the call, else the npm package's two ways. Kept
+ *  word for word in src/mcp-flagship.js and mcp/output-schemas.js. */
+function hostedPayWords(baseUrl, { x402 = false, mpp = false, cardConnector = false, creditsKey = true } = {}) {
+  const wires = [x402 && "x402", mpp && "MPP"].filter(Boolean).join(" or ");
+  const card = cardConnector ? `from prepaid credits, with no wallet, at ${String(baseUrl).replace(/\/$/, "")}/mcp/credits` : "";
+  if (wires) return `other tools paid ${card ? `${card}, or ` : ""}in the call over ${wires} from a wallet`;
+  if (card) return `other tools paid ${card}, or on the npm package with a credits key or a wallet`;
+  return creditsKey ? "other tools run on the npm package, most paid by a credits key and all by a wallet" : "others need a wallet on the npm package";
+}
+
+export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, demand = true, stock = false, card = false, credits = false, freePow = false, creditsKey = true, cardConnector = false } = {}) {
   const install = mcpInstallHints(baseUrl);
   const hosted = install.hostedUrl;
   return [
-    "Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. Per-call tools and metered models, paid in USDC, or free through proof-of-work for the pure-CPU tools; the applied layer of Agentic Finance.",
+    "Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. Per-call tools and metered models, " + (card || credits ? "paid by card with prepaid credits or in USDC from a wallet" : "paid in USDC") + ", or free through proof-of-work for the pure-CPU tools; the applied layer of Agentic Finance.",
+    // How this server pays, first: a card buyer needs no wallet.
+    ...(credits ? [`This server pays with prepaid credits bought by card: no wallet is needed. ${freePow ? "The pure-CPU tools run free through proof-of-work and use no credits. " : ""}payment.info gives the balance.`]
+      : card ? [`No wallet? Pay by card: get prepaid credits at ${baseUrl}/credits, then run \`${pasteCommand("login", { version: AGENT402_MCP_VERSION, env: { AGENT402_URL: baseUrl } })}\` in a terminal and restart this server.`] : []),
     // market.quote only where the server lists a stock quote (it is listed then).
-    `Flagship tools: pdf.markdown (PDF to markdown), macro.series (US economic series), weather.current (current weather anywhere), browser.render, ${stock ? "market.quote, " : ""}audio.transcribe, memory.read, memory.write.`,
+    `Flagship tools: pdf.markdown (PDF to markdown), macro.series (US economic series), weather.current (current weather anywhere), browser.render, ${stock ? "market.quote, " : ""}audio.transcribe${credits ? "" : ", memory.read, memory.write"}.`,
     "Long tail: catalog.search lists tools by keyword, catalog.find returns the best match with its input schema and price, catalog.call runs a tool by slug.",
     // Only where the decide tools are listed: an instruction must never name a
     // tool the connector does not advertise.
     ...(decide ? ["Multi-step jobs: decide.plan returns a call-ready plan (tools, order, fallbacks, inputs); decide.execute runs it. The plan fee is credited toward the run."] : []),
     // demand.request is named only where it is listed (the hosted connector).
-    `Also: server.describe (connector details), payment.info (wallet and payment setup)${demand ? ", demand.request (report a missing tool)" : ""}.`,
+    `Also: server.describe (connector details), payment.info (${credits ? "balance and" : "wallet and"} payment setup)${demand ? ", demand.request (report a missing tool)" : ""}.`,
     `Install (npm package, pinned): ${install.claudeCodeNpm}`,
-    `Hosted connector (proof-of-work tools free; ${x402 || mpp ? `other tools paid in the call over ${[x402 && "x402", mpp && "MPP"].filter(Boolean).join(" or ")} from a wallet` : "others need a wallet on the npm package"}): ${install.claudeCodeHosted}`,
+    `Hosted connector (proof-of-work tools free; ${hostedPayWords(baseUrl, { x402, mpp, cardConnector, creditsKey })}): ${install.claudeCodeHosted}`,
+    // The connector an app signs in to, named only while the server offers it.
+    ...(cardConnector && !credits ? [`No wallet? Pay by card: connect ${String(baseUrl).replace(/\/$/, "")}/mcp/credits instead and sign in with your email; paid calls spend prepaid credits.`] : []),
     `Grok Build (formerly Cursor) mcp.json: { "mcpServers": { "agent402": { "url": "${hosted}" } } }`,
     `Docs: ${baseUrl}/llms.txt · status ${baseUrl}/status`,
     `Terms: use of this server is subject to the Terms of Service at ${baseUrl}/terms.`,

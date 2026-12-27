@@ -32,7 +32,7 @@ const { docs, docFor } = createDocumentCache();
 import { timedSync } from "./boot-timing.js";
 import { redactSecrets } from "./tools/redact.js";
 import { mppIndexSnapshot } from "./mpp-index.js";
-import { serveSellerRow } from "./listing-text.js";
+import { serveSellerRow } from "./own-copy.js";
 import { TEMPO_USDC, tempoMinSettled, tempoMinPayers, tempoRpc, primeTempoInboundCount } from "./tempo-buyer.js";
 import { OUR_EVM_WALLETS } from "./revenue-live.js";
 

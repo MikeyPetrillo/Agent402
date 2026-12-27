@@ -7,7 +7,9 @@
 // throwing client) never forgets an answer or locks a released claim. The Redis
 // half runs against REDIS_URL (required under CI).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
-import { createLocalIdempotencyStore, createIdempotencyStore, IDEM_TTL_MS } from "../src/idempotency-store.js";
+import { createLocalIdempotencyStore, createIdempotencyStore, IDEM_TTL_MS, PENDING_REMOVALS_DOC, PENDING_REMOVALS_MAX, PENDING_REMOVAL_STUCK_MS } from "../src/idempotency-store.js";
+import { createJsonDocument } from "../src/json-document.js";
+import { withLargeAnswers } from "../src/idempotency-large.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -201,6 +203,136 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const none = createIdempotencyStore({ redis: async () => null });
   ok(await none.set("x", null, 4, { ttlMs: 1 }) === true, "with no Redis there is nothing more to remove");
   A.stop(); none.stop();
+}
+// ---- a charged rewrite Redis did not take -------------------------------------
+// An answer first kept without its charge and kept again as charged: when
+// Redis does not take the second write, its earlier copy is still there for
+// another process to replay without the charge. The write says it was not
+// kept, so the caller drops the key (before: it answered true).
+{
+  const kv = new Map(); let up = true;
+  const fake = {
+    get: async (k) => { if (!up) throw new Error("down"); return kv.has(k) ? kv.get(k) : null; },
+    set: async (k, v, o) => { if (!up) throw new Error("down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
+  };
+  const A = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20 });
+  const B = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20 });
+  await A.set("paid", { v: "uncharged" }, 20);
+  up = false;
+  ok(await A.set("paid", { v: "charged" }, 20, { replaces: true }) === false, "a charged rewrite Redis did not take is not reported kept");
+  ok(await A.set("first", { v: 1 }, 10) === true, "control: a first answer Redis did not take is still kept on this process");
+  // What the caller does with a rewrite that was not kept: it drops the key.
+  await A.set("paid", null, 4, { ttlMs: 1 });
+  up = true;
+  ok(await A.get("paid") === null, "this process reads nothing for the dropped key");
+  await sleep(120);
+  ok(!kv.has("idem:b:paid") && await B.get("paid") === null, "and once the removal lands another process reads nothing either, never the uncharged copy");
+  ok(await A.set("paid2", { v: "uncharged" }, 20) === true && await A.set("paid2", { v: "charged" }, 20, { replaces: true }) === true && (await B.get("paid2"))?.v === "charged", "control: a charged rewrite Redis takes is kept, and another process reads it");
+  const none = createIdempotencyStore({ redis: async () => null });
+  ok(await none.set("solo", { v: 1 }, 10, { replaces: true }) === true, "control: with no Redis the rewrite is kept on this process");
+  A.stop(); B.stop(); none.stop();
+}
+// ---- a removal Redis did not take is every process's to send ------------------
+// The removal is written to one document every process reads (the state
+// database's in production; here one document object stands for it). A
+// process that did not ask for the removal, and the asking process after a
+// restart, read the key as holding nothing and send the removal themselves.
+// Before: the pending removal lived in the asking process's memory, so both
+// replayed the copy Redis still held (an answer kept without its charge).
+{
+  const kv = new Map(); let writes = true;
+  const fake = {
+    get: async (k) => (kv.has(k) ? kv.get(k) : null),
+    set: async (k, v, o) => { if (!writes) throw new Error("writes down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
+  };
+  const doc = createJsonDocument({ name: "idem-pending-test", log: () => {}, failLog: () => {} });
+  const make = (o = {}) => createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20, pendingDoc: doc, pendingPollMs: 0, ...o });
+  const keysOf = async () => Object.keys((await doc.read({ quiet: true })).body?.keys || {});
+  ok(/^[a-z0-9][a-z0-9._:-]*$/.test(PENDING_REMOVALS_DOC) && PENDING_REMOVALS_MAX >= 100 && PENDING_REMOVAL_STUCK_MS >= 10_000, "the pending list has a document name, a count bound and a stuck age");
+
+  // Normal replay across processes, with the list in place and empty.
+  const A = make(), B = make();
+  await A.set("plain", { v: "answer" }, 20);
+  ok((await B.get("plain"))?.v === "answer" && (await A.get("plain"))?.v === "answer", "control: an ordinary answer one process kept is replayed by another");
+  ok((await keysOf()).length === 0, "control: nothing is listed while every write lands");
+
+  // Redis stops taking writes at the removal (reads still answer).
+  await A.set("paid", { v: "uncharged" }, 20);
+  ok((await B.get("paid"))?.v === "uncharged", "control: before its removal the copy is read by the other process");
+  writes = false;
+  ok(await A.set("paid", null, 4, { ttlMs: 1 }) === false && kv.has("idem:b:paid"), "the removal is not taken, and Redis still holds the copy");
+  ok((await keysOf()).includes("paid") && A.pendingRemovals().held === 1 && A.pendingRemovals().persisted === 1, `the removal is written to the shared list (${JSON.stringify(await keysOf())})`);
+  ok(await A.get("paid") === null, "the asking process reads nothing");
+  // A second process: once it has read the list, the key holds nothing for it.
+  await B._pollPendingRemovals();
+  ok(await B.get("paid") === null && B.pendingRemovals().listed === 1, "a second process reads nothing for the listed key, though Redis still answers with the copy");
+  ok((await B.get("plain"))?.v === "answer", "control: the second process still replays every other answer");
+  // The asking process restarts while Redis still refuses writes.
+  A.stop();
+  const A2 = make();
+  ok(await A2.get("paid") === null, "after a restart the process reads nothing for the key (its first lookup waits for the list)");
+  ok((await A2.get("plain"))?.v === "answer", "control: after a restart ordinary answers are still replayed from Redis");
+  ok(kv.has("idem:b:paid") && (await keysOf()).includes("paid"), "the removal stays listed while Redis refuses it");
+  const view = withLargeAnswers(A2).largeAnswers().pendingRemovals;
+  ok(view && view.listed === 1 && view.shared === true && view.stuck === 0 && view.oldestMs >= 0, `the operator view counts the pending removal (${JSON.stringify(view)})`);
+  // Redis takes writes again: whichever process polls sends it, and the list empties.
+  writes = true;
+  await B._pollPendingRemovals();
+  ok(!kv.has("idem:b:paid") && (await keysOf()).length === 0 && B.pendingRemovals().resent === 1, "a process that never asked for the removal sends it once Redis takes writes, and the list empties");
+  await A2._pollPendingRemovals();
+  ok(await A2.get("paid") === null && await B.get("paid") === null && A2.pendingRemovals().listed === 0, "the copy is gone for every process");
+  await A2.set("paid", { v: "new" }, 20);
+  ok((await B.get("paid"))?.v === "new", "control: an answer kept for the key afterwards is replayed again");
+
+  // A stuck removal is counted once it has waited past the bound.
+  writes = false;
+  const realNow = Date.now;
+  await B.set("stuck", null, 4, { ttlMs: 1 });
+  Date.now = () => realNow() + PENDING_REMOVAL_STUCK_MS + 1;
+  const stuck = B.pendingRemovals();
+  Date.now = realNow;
+  ok(stuck.stuck === 1 && stuck.oldestMs > PENDING_REMOVAL_STUCK_MS, `a removal that has waited past the bound reads as stuck (${JSON.stringify(stuck)})`);
+  // A new answer for a key whose removal is still pending is not kept over it.
+  ok(await B.set("stuck", { v: "later" }, 20) === false && await B.get("stuck") === null, "while a key's removal is pending a new answer for it is not kept");
+  writes = true;
+  await B._pollPendingRemovals();
+
+  // Bounded by count and by age.
+  const small = createJsonDocument({ name: "idem-pending-test-small", log: () => {}, failLog: () => {} });
+  const C = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: small, pendingPollMs: 0, pendingMax: 3, ttlMs: 60_000 });
+  await C.set("warm", { v: 1 }, 10);
+  writes = false;
+  for (let i = 0; i < 6; i++) await C.set(`many-${i}`, null, 4, { ttlMs: 1 });
+  const kept = Object.keys((await small.read({ quiet: true })).body.keys);
+  ok(kept.length === 3 && kept.includes("many-5") && C.pendingRemovals().droppedForRoom === 3, `the list keeps at most its bound, the soonest to end going first (${kept})`);
+  const aged = createJsonDocument({ name: "idem-pending-test-aged", log: () => {}, failLog: () => {} });
+  const D = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: aged, pendingPollMs: 0, ttlMs: 30 });
+  await D.set("warm", { v: 1 }, 10);
+  await D.set("old", null, 4, { ttlMs: 1 });
+  await sleep(60);
+  await D.set("young", null, 4, { ttlMs: 1 });
+  ok(JSON.stringify(Object.keys((await aged.read({ quiet: true })).body.keys)) === JSON.stringify(["young"]), "an entry ends with the answer's own life");
+  writes = true;
+
+  // A list that cannot be read: lookups go on as before, and the failure is counted.
+  const unread = { read: async () => ({ ok: false }), update: async () => ({ ok: false }) };
+  const E = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20, pendingDoc: unread, pendingPollMs: 0 });
+  ok((await E.get("plain"))?.v === "answer" && E.pendingRemovals().listReadFailed === 1, "a list that cannot be read stops no replay, and the failed read is counted");
+  writes = false;
+  ok(await E.set("x", null, 4, { ttlMs: 1 }) === false && E.pendingRemovals().persistFailed === 1 && await E.get("x") === null, "a removal the list could not take is still held by its own process, and counted");
+  writes = true;
+  // The timer: with a poll interval a second process picks the list up on its own.
+  const doc2 = createJsonDocument({ name: "idem-pending-test-timer", log: () => {}, failLog: () => {} });
+  const F = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: doc2, pendingPollMs: 0 });
+  const G = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: doc2, pendingPollMs: 15 });
+  await F.set("timed", { v: "uncharged" }, 20);
+  writes = false; await F.set("timed", null, 4, { ttlMs: 1 }); F.stop();
+  await sleep(60);
+  ok(await G.get("timed") === null, "on its timer a second process learns of the removal");
+  writes = true;
+  await sleep(60);
+  ok(!kv.has("idem:b:timed"), "and sends it when Redis takes writes, the asking process gone");
+  for (const x of [B, A2, C, D, E, G]) x.stop();
 }
 // ---- shared, real Redis -----------------------------------------------------
 const url = String(process.env.REDIS_URL || "").trim();

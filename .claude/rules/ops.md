@@ -326,8 +326,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   (the newest night up to today and the oldest night held). The server
   holds only the vault's READ-ONLY credential (`BACKUP_VAULT_S3_*` on the agent402 service), reads that
   object hourly, probes once that its credential cannot write, and the backup word reads `unproven`
-  when the copy or the drill is not current, or the newest night is dated after today (operator detail in `backup.vault`: copy, drill,
-  credential). The vault's own lifecycle rule on `backups/` is `BACKUP_KEEP_DAYS` minus the copy
+  when the copy or the drill is not current, or the newest night is dated after today, and also when no vault is
+  configured on a boot whose backup is expected (production with a state database; 2.29.15: a nightly run nothing
+  has restored is not proof). Operator detail in `backup.vault`: `configured`, copy, drill, `lastDrill` (date, night,
+  result), credential; `backup.lastSuccess`, `lastRunBytes` and `storedBytes` beside it. Rollback past 2.29.15: the
+  word reads `ok` again with no vault. The vault's own lifecycle rule on `backups/` is `BACKUP_KEEP_DAYS` minus the copy
   window (12): a copy's age counts from when it is written, so no vault copy outlives the period
   /privacy and /dpa publish for its night; a lifecycle rule deletes by age, so a backup outage longer than it
   leaves no night (the `stale` word pages after 26 h). Tests: `scripts/test-backup.js`,
@@ -662,7 +665,7 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   `SOR_SPEND_HARD_CAP_ATOMIC`, each held an hour; paged under "Router spend per minute OVER its
   ceiling", closed on `ok` or `off`. Detail in `index-router.md` (`src/router-spend-window.js`).
 - **Words with a grace period:** `sharedLimits` reads `degraded` for a minute after any one failed
-  Redis command and `replayStore` reads `pending` until the next retry pass, so each carries a
+  Redis command and `replayStore` reads `pending` until the next retry pass (or `local` for a minute after a payment claim fell back to one process), so each carries a
   second word, `alert`, that reads `sustained` once the first has held ten minutes without a break
   (`SHARED_LIMITS_ALERT_AFTER_MS`, `REPLAY_STORE_ALERT_AFTER_MS`; kept in process memory, so a
   restart starts the count again). `sharedLimits.alert` also reads `sustained` while failures recur: 1% of the last

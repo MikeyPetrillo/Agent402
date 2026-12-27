@@ -63,7 +63,7 @@ ok(isCountedRail("aws") && isPrivateRail("aws") && publicRailName("aws") === "ma
 const bs = salesBySource({ days: 30 });
 const all = bs.allTime;
 const line = (k, b = all) => b.sources.find((s) => s.source === k);
-ok(JSON.stringify(all.sources.map((s) => s.source)) === JSON.stringify(SALE_SOURCES.map((s) => s.key)) && JSON.stringify(SALE_SOURCES.map((s) => s.key)) === JSON.stringify(["x402", "mpp", "card", "credits", "aws", "marketplace"]), "one line per source, in display order: CASHCAT is a sub-row of its chain, never a source of its own");
+ok(JSON.stringify(all.sources.map((s) => s.source)) === JSON.stringify(SALE_SOURCES.map((s) => s.key).filter((k) => k !== "seller-ads")) && JSON.stringify(SALE_SOURCES.map((s) => s.key)) === JSON.stringify(["x402", "mpp", "card", "seller-ads", "credits", "aws", "marketplace"]), "one line per source, in display order: CASHCAT is a sub-row of its chain, never a source of its own");
 const x = line("x402");
 ok(x.sales === 3 && near(x.usd, 0.08) && JSON.stringify(x.byChain.map((c) => [c.chain, c.name, c.asset, c.sales, c.usd])) === JSON.stringify([["robinhood", "Robinhood Chain", undefined, 2, 0.07], ["base", "Base", "USDC", 1, 0.01]]), `x402: three sales, $0.08, split by chain, CASHCAT counted under Robinhood Chain (${JSON.stringify(x.byChain)})`);
 ok(near(x.byChain.reduce((a, c) => a + c.usd, 0), x.usd) && x.byChain.reduce((a, c) => a + c.sales, 0) === x.sales, "the chain rows add up to the x402 line");
@@ -284,6 +284,41 @@ ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "
   }
   const capRest = await markAwsSalesInternal({ fromMs: t2 - 3600_000, toMs: t2 + 3600_000, apply: true });
   ok(capApply.changed === 50 && capApply.more === true && capRest.changed === 1 && capRest.more === false, `applied: 50 marked with more to come, then the last one (${capApply.changed}, ${capRest.changed}, more ${capRest.more})`);
+}
+
+// --- seller ads: one line of their own, card and USDC, in the total once ---
+{
+  const { sellerAdReturns, withSellerAdReturns, sellerAdLine } = await import("../src/seller-ad-income.js");
+  const { operatorRevenueSourcesPage } = await import("../src/operator-revenue-sources.js");
+  const { publicChainAssetSplit } = await import("../src/revenue-sources.js");
+  const before = salesBySource({ days: 30 }).allTime, L = (b, k) => b.sources.find((s) => s.source === k);
+  ok(!L(before, "seller-ads"), "ads off and none sold: no line names them");
+  // Both methods are booked as the server books them (src/server.js, the ads' recordSale): slug seller-ad on rail card.
+  ok(/recordSale: \(\{ priceUsd, tx, billing, email \}\) => recordSale\(\{ slug: SELLER_AD_SLUG, priceUsd, rail: "card", network: "stripe"/.test(serverSource()), "the server books an ad on rail card, whichever way it was paid");
+  for (const tx of ["pi_ad1", "pi_ad2", "pi_ad3"]) recordSale({ slug: "seller-ad", priceUsd: 10, rail: "card", network: "stripe", payer: null, tx, wire: "stripe-checkout" });
+  const sold = salesBySource({ days: 30 }), a = L(sold.allTime, "seller-ads");
+  ok(a.sales === 3 && near(a.usd, 30) && JSON.stringify(L(sold.allTime, "card")) === JSON.stringify(L(before, "card")), `three ads are on their own line, and the card line is as before (${JSON.stringify(a)})`);
+  ok(sold.allTime.sales === before.sales + 3 && near(sold.allTime.usd, before.usd + 30) && near(sold.allTime.sources.reduce((n, s) => n + s.usd, 0), sold.allTime.usd) && near(salesSummary({ days: 30 }).totals.external.revenueUsd, sold.allTime.usd), "each is in the total once, and the total is still the public one");
+  const now = Date.now(), at = (d) => new Date(now - d * 86_400_000).toISOString(), ad = (id, more) => ({ id, email: `${id}@seller.test`, sessions: {}, refunds: [], ...more });
+  const ads = Object.fromEntries([
+    ad("a1", { status: "ended", pi: "pi_ad1", paidAt: at(60), paidCents: 1000, refunds: [{ key: "r1", pi: "pi_ad1", cents: 400, state: "done", refundId: "re_1", doneAt: at(50) }] }),
+    // Paid in USDC; one refund went back, one failed, one is not finished.
+    ad("a2", { status: "refused", paidWith: "usdc", pi: "pi_ad2", paidAt: at(9), paidCents: 1000, refunds: [{ key: "r1", pi: "pi_ad2", cents: 300, state: "done", refundId: "re_2", doneAt: at(3) }, { key: "r2", pi: "pi_ad2", cents: 200, state: "approval", at: at(3) }], books: { pi_ad2: { due: 500, disputes: {}, refunds: [{ id: "re_2", cents: 300, key: "r1", ok: true }, { id: "re_2b", cents: 200, key: "r2", gone: true }] } } }),
+    // A lost dispute: the bank took it, we sent nothing. Its second payment was never kept, so its refund is on no side.
+    ad("a3", { status: "active", pi: "pi_ad3", paidAt: at(5), paidCents: 1000, refunds: [{ key: "s2", pi: "pi_more", cents: 1000, state: "done", refundId: "re_3", doneAt: at(1) }], books: { pi_ad3: { due: 1000, disputes: { dp_1: { state: "known", took: 100 } }, refunds: [] }, pi_more: { due: 1000, disputes: {}, refunds: [{ id: "re_3", cents: 1000, key: "s2", ok: true }] } } }),
+    ad("a4", { status: "waiting", free: { invite: "inv_1", at: at(2) } }), ad("a5", { status: "ended", free: { invite: "inv_2", at: at(45) } }),
+    ad("own", { status: "ended", pi: "pi_own", paidAt: at(5), paidCents: 1000, refunds: [{ key: "r1", pi: "pi_own", cents: 1000, state: "done", refundId: "re_9", doneAt: at(4) }] }),
+  ].map((x) => [x.id, x]));
+  const held = JSON.stringify(ads), r = sellerAdReturns(ads, { since: now - 30 * 86_400_000, own: (e) => e === "own@seller.test" });
+  ok(JSON.stringify(r) === JSON.stringify({ allTime: { refunds: 2, refundsCents: 700, bankCents: 100, freeAds: 2 }, recent: { refunds: 1, refundsCents: 300, bankCents: 100, freeAds: 1 }, now: { paid: 4, waiting: 1, running: 1, refundsOwedUsd: 2 } }) && JSON.stringify(ads) === held, `refunds that went back, each window by its day; not a failed one, one never kept, or our own (${JSON.stringify(r)})`);
+  const full = withSellerAdReturns(sold, r), all2 = sellerAdLine(full.allTime), rec = sellerAdLine(full.recent);
+  ok(all2.orders === 3 && all2.grossUsd === 30 && all2.refundsSent.count === 2 && all2.refundsSent.usd === 7 && all2.takenByBanksUsd === 1 && all2.netUsd === 22 && rec.netUsd === 26 && JSON.stringify(all2.freeAds) === '{"count":2,"usd":0}', `orders, gross, refunds sent, net and free ads (${JSON.stringify(all2)})`);
+  ok(full.allTime.sales === sold.allTime.sales && full.allTime.usd === sold.allTime.usd && !("netUsd" in a), "beside the line only: no total moves, and the kept breakdown is not changed");
+  const page = operatorRevenueSourcesPage("https://example.test", full);
+  ok(/Seller ads<\/span><span class="rs-num">3<\/span><span class="rs-num">\$30\.0000/.test(page) && /Refunds sent<\/span><span class="rs-num">2<\/span><span class="rs-num">-\$7\.0000/.test(page) && /Net<\/span><span class="rs-num"><\/span><span class="rs-num">\$22\.0000/.test(page) && /Free ads<\/span><span class="rs-num">2<\/span><span class="rs-num">\$0\.0000<\/span><span class="rs-extra">a count, not sales/.test(page), "the page shows the same lines");
+  const blind = sellerAdLine(withSellerAdReturns(sold, null).allTime);
+  ok(blind.grossUsd === 30 && blind.netUsd === null && blind.refundsSent === null && /could not be read/.test(operatorRevenueSourcesPage("https://example.test", withSellerAdReturns(sold, null))), "the ads' records unread: gross only, and no net is claimed");
+  ok(!/seller-ads|netUsd/.test(JSON.stringify([publicChainAssetSplit(full), publicRevenueBody({ rails: [] }, { sales: salesSummary({ days: 30 }), bySource: full })])), "no public answer carries the line");
 }
 
 rmSync(dir, { recursive: true, force: true });

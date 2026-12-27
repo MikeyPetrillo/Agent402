@@ -45,7 +45,7 @@ const PID_TMP = /\$\{[^}]*\}\.\$\{\s*process\.pid\s*\}[^`]*\.tmp/;
 const WINDOW = 6;
 // A read by path, and the reads that are not of a path another user can plant.
 const READ_BY_PATH = /(?<![\w.])(?:fs\.)?(?:readFileSync|readFile|createReadStream)\s*\(/;
-const READ_ALLOWED = /(?:readFileSync|readFile)\s*\(\s*(?:0\s*[,)]|new URL\(\s*["'`]\.\/package\.json["'`]|join\(\s*HERE\s*,\s*["'`]package\.json["'`]\)|`\/proc\/|fd\s*,)/;
+const READ_ALLOWED = /(?:readFileSync|readFile)\s*\(\s*(?:0\s*[,)]|new URL\(\s*["'`]\.\/package\.json["'`]|new URL\(rel, from\)|join\(\s*HERE\s*,\s*["'`]package\.json["'`]\)|`\/proc\/|fd\s*,)/;
 /** Rule 5's findings in one file's text: [{ line, rule }]. */
 export function readFindingsOf(text) {
   const out = [];

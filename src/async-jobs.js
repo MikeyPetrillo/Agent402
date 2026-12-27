@@ -255,7 +255,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // replay, so a job orphaned by a restart is worded from its own sale
     // (src/mcp-tasks.js).
     const runKey = newRunKey();
-    try { rec = await store.create({ slug: def.slug, controller: ctl, runKey }); } catch { rec = null; }
+    try { rec = await store.create({ slug: def.slug, controller: ctl, runKey, caller: ip }); } catch { rec = null; }
     if (!rec) releaseResult();
     if (!rec) return res.status(503).json({ error: "async_unavailable", hint: pushException(req, `A job could not be recorded. Send the call with Prefer: wait=<seconds> (the route's maxSeconds) instead of Prefer: respond-async to wait on this connection. ${NOT_CHARGED}`) });
     perIp.set(ip, (perIp.get(ip) || 0) + 1);
@@ -387,6 +387,8 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       if (!rec) return res.status(404).json({ error: "job_not_found", hint: "Unknown job id. Job links are valid for one hour." });
       if (rec === "expired") return res.status(410).json({ error: "job_expired", hint: "This job link has expired. Job links are valid for one hour." });
       const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });
+      // A finished answer handed over: a full store may let it go first.
+      if (done) { try { store.noteRead?.(id); } catch { /* advisory */ } }
       if (doc.pollIntervalSeconds) res.set("Retry-After", String(doc.pollIntervalSeconds));
       return await sendJson(res, doc, hold.pace(readPace));
     } finally { hold.release(); }

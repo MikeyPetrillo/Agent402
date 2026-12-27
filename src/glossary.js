@@ -67,7 +67,7 @@ export const GLOSSARY = [
     def: "A server that answers ONE 402 with both an x402 offer and an MPP challenge for the same resource at the same price, and accepts either credential on the retry. Agent402's paid routes are dual-stack.",
     see: [["/what-is-mpp#live", "where MPP settles today"], ["/sell", "sell dual-stack"]] },
   { id: "proof-of-work-tier", name: "Proof-of-work tier (free tier)", alt: ["PoW tier", "free tier"],
-    def: `Agent402's no-wallet path: a pure-CPU tool can be paid for with a short proof-of-work solve, signed, single-use and scoped to the tool, which costs the caller ${powCostPhrase()} and the operator nothing. Tools that spend money upstream (search, LLM gateway, browser) are wallet-only.`,
+    def: `Agent402's no-wallet path: a pure-CPU tool can be paid for with a short proof-of-work solve, signed, single-use and scoped to the tool, which costs the caller ${powCostPhrase()} and the operator nothing. Tools that spend money upstream (search, LLM gateway, browser) are paid per call, by card credits or from a wallet.`,
     see: [["/blog/proof-of-work-free-tier", "why a free tier"], ["/pricing", "which tools are free"]] },
   { id: "smart-order-router", name: "Smart Order Router (SOR)", alt: ["route-and-execute", "cross-seller routing"],
     def: `One call that resolves a task to the best seller, Agent402's own catalog or an indexed external seller, buys the result on the chain the agent paid on, and sells it to the agent with a receipt. ${routingProofSentence()}`,

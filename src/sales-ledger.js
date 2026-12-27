@@ -66,7 +66,7 @@ import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
 import { x402SalesSql } from "./payer-origin.js";
-import { buildSourceBreakdown, PACK_RAIL, WALLET_PACK_RAIL, MPP_WIRES, saleSourceOf } from "./revenue-sources.js";
+import { buildSourceBreakdown, PACK_RAIL, SELLER_AD_SALE_SLUG, WALLET_PACK_RAIL, MPP_WIRES, saleSourceOf } from "./revenue-sources.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isOwnCreditsKey, isOwnCardEmail, ownCreditsKeyIds } from "./own-sales.js";
 import { partialFields } from "./partial-answer.js";
@@ -1526,6 +1526,15 @@ const qPayerBySlug = db.prepare(`
   FROM sales /* buyer-view */ WHERE payer = ? AND rail IN ${BUYER_RAILS_SQL} AND ${ONCE_SQL} AND ts >= ?
   GROUP BY slug ORDER BY n DESC, usd DESC LIMIT 50`);
 const qPayerAnySale = db.prepare(`SELECT 1 AS hit FROM sales WHERE payer = ? AND rail IN ${PAYING_RAILS_SQL} AND ${ONCE_SQL} LIMIT 1`);
+const qPayerPaidUsd = db.prepare(`SELECT SUM(price_usd) AS usd FROM sales WHERE payer = ? AND internal = 0 AND rail IN ${PAYING_RAILS_SQL} AND ${ONCE_SQL}`);
+/** What this payer's outside paid sales come to, at any time, in dollars (the
+ *  headroom of its runs on short-lived payments, src/paid-record.js; the
+ *  caller keeps the answer a short time). Database mode: the mirror. */
+export function payerPaidUsd(payer) {
+  const p = normalizePayerAddress(payer);
+  if (!p) return 0;
+  return Number(qPayerPaidUsd.get(p)?.usd) || 0;
+}
 /** True when this payer has any paid sale on the books, at any time (the
  *  first-call allowance's "not new" test, src/first-call-allowance.js).
  *  Database mode: the mirror, at most REFRESH_MS behind another container. */
@@ -2603,10 +2612,10 @@ function* salesSummarySteps({ days = 30, detailed = false } = {}) {
 // refunded one is valued at what was kept, so this view and the /revenue
 // line agree.
 const qSourcePage = db.prepare(`
-  SELECT rail, network, wire, asset, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
+  SELECT rail, network, wire, asset, CASE WHEN slug = '${SELLER_AD_SALE_SLUG}' THEN 1 ELSE 0 END AS ad, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
          SUM(CAST(ROUND((CASE WHEN rail = '${PACK_RAIL}' THEN ${CARD_KEPT_USD_SQL} ELSE ${SALE_AMOUNT_SQL} END) * ${NANO_PER_USD}) AS INTEGER)) AS nano
   ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR (rail = '${PACK_RAIL}' AND ${CARD_KEPT_SQL}) OR rail = '${WALLET_PACK_RAIL}')
-  GROUP BY rail, network, wire, asset, recent`);
+  GROUP BY rail, network, wire, asset, ad, recent`);
 // The token amounts of the external sales paid in a non-dollar token
 // (CASHCAT), summed in BigInt: an 18-decimal amount does not fit a SQL sum.
 const MPP_WIRES_SQL = "(" + MPP_WIRES.map((w) => "'" + w + "'").join(",") + ")";
@@ -2628,9 +2637,9 @@ function* salesBySourceSteps({ days = 30, now = Date.now() } = {}) {
   const tokens = [];
   yield* windowPages(0, (a, b) => {
     for (const r of qSourcePage.all(recentSince, a, b, 0)) {
-      const key = [r.rail, r.network, r.wire, r.asset, r.recent].join("\u0000");
+      const key = [r.rail, r.network, r.wire, r.asset, r.ad, r.recent].join("\u0000");
       const g = groups.get(key);
-      if (g) { g.n += r.n; g.nano += Number(r.nano) || 0; } else groups.set(key, { rail: r.rail, network: r.network, wire: r.wire, asset: r.asset, recent: r.recent, n: r.n, nano: Number(r.nano) || 0 });
+      if (g) { g.n += r.n; g.nano += Number(r.nano) || 0; } else groups.set(key, { rail: r.rail, network: r.network, wire: r.wire, asset: r.asset, ad: r.ad, recent: r.recent, n: r.n, nano: Number(r.nano) || 0 });
     }
     for (const t of qSourceTokensPage.all(recentSince, a, b, 0)) tokens.push(t);
   });
@@ -3606,6 +3615,35 @@ export function scoreboardLedger(opts = {}) { return runSteps(scoreboardLedgerSt
 /** scoreboardLedger across event-loop turns (same answer). */
 export function scoreboardLedgerAsync(opts = {}) { return runStepsAsync(scoreboardLedgerSteps(opts)); }
 
+
+// ---------------------------------------------------------------------------
+// What a seller who may advertise here is told of our buyers
+// (src/ad-audience.js): the paid tool calls of outside buyers in [from, to),
+// and how many wallets paid for them. Two numbers and no address leave here.
+// A purchase on a card page (rail card: a report, a subscription, an ad) and a
+// subscription's recurring payment are no tool call, and a row that moved no
+// money is no paid one. A credits row's payer is a key, not a wallet.
+const qAudiencePage = db.prepare(`
+  SELECT rail, payer, COUNT(*) AS n
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND rail <> 'card' AND ${SALE_AMOUNT_SQL} > 0
+    AND (wire IS NULL OR wire <> 'mpp-tempo-subscription') AND ts < ?
+  GROUP BY rail, payer`);
+function* outsideAudienceSteps({ from, to }) {
+  let calls = 0;
+  const wallets = new Set();
+  yield* windowPages(from, (a, b) => {
+    for (const r of qAudiencePage.all(a, b, from, to)) {
+      const wallet = r.payer ? String(r.payer).replace(/^tempo:/, "") : null, evm = wallet && /^0x[0-9a-f]{40}$/i.test(wallet);
+      const key = evm ? wallet.toLowerCase() : wallet;
+      if (key && BURNERS.has(key)) continue;
+      calls += Number(r.n) || 0;
+      if (key && r.rail !== "credits") wallets.add(key);
+    }
+  });
+  return { calls, wallets: wallets.size };
+}
+/** `{ calls, wallets }` in [from, to), across event-loop turns. */
+export function outsideAudienceAsync(opts) { return runStepsAsync(outsideAudienceSteps(opts)); }
 
 // ---------------------------------------------------------------------------
 // Wallets by week (operator only, counts only, computed on read): the paying

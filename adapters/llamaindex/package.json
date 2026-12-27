@@ -1,7 +1,7 @@
 {
   "name": "agent402-function-tools",
-  "version": "0.6.2",
-  "description": "Agent402 tools as FunctionTool instances, for use with LlamaIndex TS (Agentic Finance over x402 or MPP): turn tools from Agent402's catalog of 500+ pay-per-call tools and skill packs into function tools, one per catalog tool, with payment handled by agent402-client. Free via proof-of-work for the pure-CPU tools, or pay per call in USDC on 10 chains or USDG on Robinhood Chain. Formerly agent402-llamaindex.",
+  "version": "0.6.3",
+  "description": "Agent402 tools as FunctionTool instances, for use with LlamaIndex TS (Agentic Finance over x402 or MPP): one per tool of Agent402's 500+ pay-per-call tools, with payment handled by agent402-client. Formerly agent402-llamaindex.",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
@@ -21,7 +21,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test.js"
+    "test": "node -e \"const t=['test.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\""
   },
   "keywords": [
     "llamaindex",
@@ -58,7 +58,7 @@
   },
   "homepage": "https://agent402.tools",
   "dependencies": {
-    "agent402-client": ">=0.15.0 <1.0.0"
+    "agent402-client": ">=0.15.3 <1.0.0"
   },
   "peerDependencies": {
     "llamaindex": ">=0.12.0 <1"

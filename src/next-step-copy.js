@@ -9,6 +9,7 @@
 // is named only while credits are on sale AND the connector sign-in is on
 // (creditsConnectorOn, the pair /start reads); otherwise the sentence names
 // the free tools on a phone and the wallet setup, and nothing about cards.
+import { waitInWords } from "./wait-words.js";
 import { creditsConnectorOn, creditsSalesEnabled, CREDITS_CONNECTOR_PATH, creditsPayPhrase } from "./credits-sales.js";
 
 /** /start's sections a next step links to (src/start-page.js ids). */
@@ -20,19 +21,7 @@ export const START_APPS_PATH = "/start#apps";
  *  (read like src/payer.js freeModeOn, per call so a test can set it). */
 export const freeModeServer = (env = process.env) => env.FREE_MODE === "true";
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-/**
- * A wait in words: the limiter's whole seconds, kept exactly, and minutes or
- * hours beside them once the wait is long enough that seconds read badly.
- */
-export function waitInWords(retryAfterSeconds) {
-  const s = Math.max(1, Math.ceil(Number(retryAfterSeconds) || 1));
-  if (s < 120) return plural(s, "second");
-  const minutes = Math.round(s / 60);
-  if (minutes < 60) return `about ${plural(minutes, "minute")} (${s} seconds)`;
-  return `about ${plural(Math.round(s / 3600), "hour")} (${s} seconds)`;
-}
+export { waitInWords };
 
 /**
  * The next step for a caller on the hosted connector.

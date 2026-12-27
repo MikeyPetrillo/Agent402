@@ -35,13 +35,23 @@ import { existsSync } from "node:fs";
 // outside server.js reaches the paying functions, so the buyer module is never
 // imported whole).
 import { tempoRpc } from "./tempo-buyer.js";
+import { laneLogBlocks } from "./evm-log-ranges.js";
 
 export const PAYEE_TOTALS_DOC = "payee-totals";
 export const PAYEE_TOTALS_MAX_CALLS = 200;
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const ALGORAND_USDC_ASSET_ID = 31566704;
+// One log read's block range: it starts at EVM_PAGE_START, doubles after each
+// answered read up to EVM_PAGE_MAX and narrows on a refusal, unless the
+// reader states its lane's bound (`maxLogBlocks`: the keyed lane's
+// GETLOGS_MAX_BLOCKS, src/evm-log-ranges.js, set where the readers are built
+// when the chain's RPC is that lane), and then no read is wider than it. A
+// year is read over many steps: the cursor (`next`) is kept, each step spends
+// at most its budget of calls, and `complete` stays false until the year's
+// last block is read.
 const EVM_PAGE_START = 50_000, EVM_PAGE_MAX = 2_000_000;
+const pageMaxOf = (reader) => (Number.isSafeInteger(reader?.maxLogBlocks) && reader.maxLogBlocks >= 1 ? Math.min(reader.maxLogBlocks, EVM_PAGE_MAX) : EVM_PAGE_MAX);
 const RANGE_RE = /too many blocks|exceeds? range|limited to a \d+ range|range too large|block range|ranges over|query returned more than|exceeds max results|retry with the range|archive|10,?000 results/i;
 
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -108,7 +118,8 @@ async function stepEvm({ wallet, st, reader, budget, start, end, nowSec }) {
   const over = nowSec >= end;
   if (over && !Number.isInteger(st.last)) st.last = (await firstBlockAtOrAfter(reader, budget, end, head, st, "findLast")) - 1;
   const to = over ? st.last : head;
-  st.page = Math.min(EVM_PAGE_MAX, Math.max(1, Number(st.page) || EVM_PAGE_START));
+  const pageMax = pageMaxOf(reader);
+  st.page = Math.min(pageMax, Math.max(1, Number(st.page) || EVM_PAGE_START));
   while (st.next <= to) {
     const b = Math.min(to, st.next + st.page - 1);
     spend(budget);
@@ -130,7 +141,7 @@ async function stepEvm({ wallet, st, reader, budget, start, end, nowSec }) {
     }
     st.next = b + 1;
     st.through = b;
-    st.page = Math.min(EVM_PAGE_MAX, st.page * 2);
+    st.page = Math.min(pageMax, st.page * 2);
   }
   st.complete = over && st.next > to;
 }
@@ -385,7 +396,8 @@ export async function payeeTotalsReaders(wallets, env = process.env) {
       const url = evmBuyerRpc(w.chain, env);
       if (!url) continue;
       const rpc = (m, p) => rpcCall([url], m, p, 8000);
-      readers[w.chain] = { rpc, logs: (f) => evmLogsRead(f, { chain: w.chain, caller: "payee-totals", env, fallback: (_urls, m, p) => rpc(m, p) }) };
+      const bound = laneLogBlocks(url);
+      readers[w.chain] = { rpc, ...(Number.isFinite(bound) ? { maxLogBlocks: bound } : {}), logs: (f) => evmLogsRead(f, { chain: w.chain, caller: "payee-totals", env, fallback: (_urls, m, p) => rpc(m, p) }) };
     } else if (w.family === "solana") {
       const { solanaHistoryRead } = await import("./solana-history-rpc.js");
       readers.solana = { rpc: (m, p) => solanaHistoryRead(m, p, { background: true, caller: "payee-totals" }) };

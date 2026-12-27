@@ -9,12 +9,14 @@
 // tools pay with proof-of-work and need neither. Spend bounds ride with every
 // paid call: AGENT402_MAX_PER_CALL_USD (default $5; 0 or off turns it off) and
 // the opt-in AGENT402_DAILY_LIMIT_USD.
-import { Agent402 } from "agent402-client";
+import { Agent402, Agent402Error, errorOfAnswer, agent402ErrorOf, isNetworkFailure, noteHost, normalizeCreditsKey, baseUrlSetting, envKeyGoesTo, dailyLimitSetting, evmKeyOrNull, toolErrorResult } from "agent402-client";
+// The error family of agent402-client: every failure of a tool call is an
+// Agent402Error with a stable `code`, the same classes the client throws.
+export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 
-const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-actions-plugin/0.6.1";
+const USER_AGENT = "agent402-actions-plugin/0.6.2";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -112,6 +114,11 @@ async function discoveryFetch(fetchImpl, label, url, init) {
   throw err;
 }
 
+/** `f`, with a request that reached no server failing by the host it tried. */
+const namedFetch = (f) => async (url, init) => {
+  try { return await f(url, init); } catch (e) { throw isNetworkFailure(e) ? agent402ErrorOf(noteHost(e, url), { unpaid: true }) : e; }
+};
+
 // The server's own answer to a failed request, on the thrown error: its
 // `error` text joins the message, and `.status` and `.body` (the parsed JSON,
 // else the text, at most ERROR_BODY_MAX characters) are set, so a caller sees
@@ -120,18 +127,19 @@ const ERROR_BODY_MAX = 4000;
 async function responseError(message, r) {
   let text = "";
   try { text = await bodyTextOf(r); } catch { text = ""; }
-  text = text.slice(0, ERROR_BODY_MAX);
+  // Parsed whole (a 402's body, with its accepts, is longer than the text
+  // kept); a body that is not JSON is kept as its first characters.
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  text = text.slice(0, ERROR_BODY_MAX);
   const said = body && typeof body === "object" && typeof body.error === "string" ? body.error.slice(0, 500) : (!body ? text.trim().slice(0, 300) : "");
-  const err = new Error(said ? `${message}: ${said}` : message);
-  err.status = r?.status;
-  err.body = body ?? (text || null);
+  const err = errorOfAnswer(said ? `${message}: ${said}` : message, { status: r?.status, body: body && typeof body === "object" ? body : null });
+  if (err.body == null) err.body = body ?? (text || null);
   return err;
 }
 // The runtime owns configuration: runtime.getSetting() reads the character's
 // settings/secrets and, in elizaOS, the process environment behind them. The
-// plugin reads nothing else, so a host that scopes settings per agent is
+// plugin takes a setting from nowhere else (keyFor only compares), so a host that scopes settings per agent is
 // honoured (0.2.0: an earlier process.env fallback here could read another
 // agent's ceiling in a multi-agent process).
 const setting = (runtime, key) => {
@@ -140,6 +148,27 @@ const setting = (runtime, key) => {
   return typeof v === "string" && v.trim() ? v.trim() : null;
 };
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
+/** The service address: AGENT402_URL, else AGENT402_BASE_URL, else
+ *  AGENT402_UPSTREAM, as every Agent402 package reads it. */
+const baseUrlOf = (runtime) => baseUrlSetting(undefined, { read: (name) => setting(runtime, name) });
+/** The wallet key: AGENT402_WALLET_KEY, else the names other packages use, read
+ *  only while no credits key is set. */
+const walletKeyOf = (runtime) => setting(runtime, "AGENT402_WALLET_KEY")
+  || (setting(runtime, "AGENT402_CREDITS_KEY") ? null : setting(runtime, "AGENT_KEY") || setting(runtime, "EVM_PRIVATE_KEY"));
+const warnedHeld = new Set();
+/** `key`, or null when it is the process environment's own and the character
+ *  names another host: a shared character file never sends this computer's key
+ *  to the address it names. Said once. */
+function keyFor(baseUrl, key, names) {
+  if (!key || envKeyGoesTo(baseUrl)) return key;
+  const name = names.find((n) => String(globalThis.process?.env?.[n] ?? "").trim() === key);
+  if (!name) return key;
+  if (!warnedHeld.has(name + baseUrl)) {
+    warnedHeld.add(name + baseUrl);
+    console.warn(`[agent402] ${name} from the environment is not used at the address in the character's settings. To pay there with it, set AGENT402_URL in the environment to that address, or give the character its own key`);
+  }
+  return null;
+}
 /** Default per-call ceiling in USD: it covers every fixed price in the Agent402
  *  catalog, so it protects the wallet without refusing a listed tool. */
 export const DEFAULT_MAX_PER_CALL_USD = 5;
@@ -148,7 +177,7 @@ const warnedCaps = new Set();
  *  the default when unset, null (no ceiling) for 0 or "off", the amount for a
  *  USD number. A value that does not parse (text, negative, NaN) keeps the
  *  default and is named once on stderr, so a typo never removes the ceiling. */
-export function maxPerCallFrom(raw, warn = (m) => console.error(m)) {
+export function maxPerCallFrom(raw, warn = (m) => console.error(m), name = "AGENT402_MAX_PER_CALL_USD") {
   if (raw == null) return DEFAULT_MAX_PER_CALL_USD;
   const v = String(raw).trim().toLowerCase();
   if (v === "off") return null;
@@ -157,7 +186,7 @@ export function maxPerCallFrom(raw, warn = (m) => console.error(m)) {
   const shown = String(raw).length <= 16 ? JSON.stringify(String(raw)) : "(a long value, not shown)";
   if (!warnedCaps.has(String(raw))) {
     warnedCaps.add(String(raw));
-    warn(`[agent402-actions-plugin] AGENT402_MAX_PER_CALL_USD=${shown} is not a USD amount, 0 or "off"; keeping the default $${DEFAULT_MAX_PER_CALL_USD} per-call ceiling`);
+    warn(`[agent402-actions-plugin] ${name}=${shown} is not a USD amount, 0 or "off"; keeping the default $${DEFAULT_MAX_PER_CALL_USD} per-call ceiling`);
   }
   return DEFAULT_MAX_PER_CALL_USD;
 }
@@ -194,20 +223,27 @@ const clients = new WeakMap(); // runtime -> { sig, client }
 const mppClients = new WeakMap();
 const bindMpp = (runtime, mppClient) => { if (mppClient && runtime && typeof runtime === "object") mppClients.set(runtime, mppClient); };
 async function clientFor(runtime, fetchImpl = globalThis.fetch) {
-  const baseUrl = (setting(runtime, "AGENT402_BASE_URL") || DEFAULT_BASE).replace(/\/+$/, "");
-  const creditsKey = setting(runtime, "AGENT402_CREDITS_KEY");
-  const walletKey = setting(runtime, "AGENT402_WALLET_KEY");
+  const baseUrl = baseUrlOf(runtime);
+  const creditsKey = normalizeCreditsKey(keyFor(baseUrl, setting(runtime, "AGENT402_CREDITS_KEY"), ["AGENT402_CREDITS_KEY"]), "AGENT402_CREDITS_KEY");
+  const walletKey = keyFor(baseUrl, walletKeyOf(runtime), ["AGENT402_WALLET_KEY", "AGENT_KEY", "EVM_PRIVATE_KEY"]);
   // A $5 per-call ceiling unless the setting names another (0 or off: none);
   // the daily limit is opt-in.
-  const maxPerCallUsd = maxPerCallFrom(setting(runtime, "AGENT402_MAX_PER_CALL_USD"));
-  const dailyLimitUsd = num(setting(runtime, "AGENT402_DAILY_LIMIT_USD"), null);
+  // Each is read under both of its names, and the lower one applies.
+  const perCall = ["AGENT402_MAX_PER_CALL_USD", "AGENT402_MAX_PER_CALL"].filter((n) => setting(runtime, n) != null).map((n) => maxPerCallFrom(setting(runtime, n), undefined, n) ?? Infinity);
+  const lowest = perCall.length ? perCall.reduce((a, b) => Math.min(a, b)) : DEFAULT_MAX_PER_CALL_USD;
+  const maxPerCallUsd = lowest === Infinity ? null : lowest;
+  // 0 under this plugin's own name has always meant no daily limit.
+  const dailyLimitUsd = dailyLimitSetting(undefined, {
+    read: (n) => { const v = setting(runtime, n); return n === "AGENT402_DAILY_LIMIT_USD" && Number(v) === 0 && v != null ? "off" : v; },
+    warn: (m) => { if (!warnedCaps.has(m)) { warnedCaps.add(m); console.error(m); } },
+  });
   const sig = JSON.stringify([baseUrl, creditsKey, walletKey, maxPerCallUsd, dailyLimitUsd]);
   const key = runtime && typeof runtime === "object" ? runtime : clientFor;
   const mppClient = key === clientFor ? null : mppClients.get(key) || null;
   const prev = clients.get(key);
   if (prev?.sig === sig && prev.mppClient === mppClient) return prev.client;
   const paying = creditsKey ? null : await x402FromKey(walletKey, fetchImpl);
-  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetchImpl, fetch: paying?.payFetch, x402Client: paying?.client, mppClient, creditsKey: creditsKey || null, maxPerCallUsd, dailyLimitUsd });
+  const client = new Agent402({ userAgent: USER_AGENT, baseUrl, fetchImpl, fetch: paying?.payFetch, x402Client: paying?.client, mppClient, creditsKey, maxPerCallUsd, dailyLimitUsd });
   // The ledger outlives the client: what was spent under the old settings was
   // still spent. (The client keeps it as a plain array; sharing the array is
   // the whole mechanism.)
@@ -364,7 +400,7 @@ export const callAction = {
   similes: ["CALL_TOOL", "RUN_AGENT402_TOOL", "USE_AGENT402", "CALL_AGENT402"],
   description:
     "Call an Agent402 tool by slug with its input and return the tool's JSON result. Free-tier tools cost nothing " +
-    "(proof-of-work); wallet-only tools are paid with the configured credits key or x402 wallet, typically $0.001 to " +
+    "(proof-of-work); paid tools are paid with the configured credits key or x402 wallet, typically $0.001 to " +
     "$0.05 per call and never above AGENT402_MAX_PER_CALL_USD ($5 unless set) or, when set, the rolling AGENT402_DAILY_LIMIT_USD. If no slug is " +
     "given the tool is chosen from the message and the last AGENT402_FIND result.",
   parameters: [
@@ -392,10 +428,15 @@ export const callAction = {
     } catch (e) {
       const msg = errorText(e);
       const code = e?.name === "SpendingLimitError" || /exceeds maxPerCallUsd|dailyLimitUsd|maxPerHostUsd/.test(msg) ? "spend_limit"
-        : /wallet-only|402|refused by credits/.test(msg) ? "payment_required" : "upstream_error";
-      const hint = code === "payment_required" ? " Set AGENT402_WALLET_KEY (or AGENT402_CREDITS_KEY for a prepaid credits key) to pay for this tool."
+        : e?.code === "INSUFFICIENT_FUNDS" ? "insufficient_funds"
+        : e?.code === "BAD_INPUT" ? "invalid_parameters"
+        : e?.code === "WALLET_REQUIRED" || e?.status === 402 || /HTTP 402\b|refused by credits/.test(msg) ? "payment_required" : "upstream_error";
+      const hint = code === "insufficient_funds" ? " The paying wallet does not hold enough: fund it, or use a tool that runs free, before calling this one again."
+        : e?.credits === true ? ` ${toolErrorResult(e).error.nextStep}`
+        : code === "payment_required" ? " Set AGENT402_CREDITS_KEY (a prepaid credits key, bought by card) or AGENT402_WALLET_KEY to pay for this tool."
         : code === "spend_limit" && (e?.limit === "maxPerCallUsd" || /maxPerCallUsd/.test(msg)) ? `; nothing was signed. Raise AGENT402_MAX_PER_CALL_USD (default $${DEFAULT_MAX_PER_CALL_USD}), or set it to 0 or off, to allow it.` : "";
-      return reply(callback, failure(code, `Agent402 \`${slug}\` failed: ${msg}${hint}`, { slug, params, resolvedVia: via }));
+      // agent402Code is the client's own code for the failure (INSUFFICIENT_FUNDS, BAD_INPUT, SERVER_ERROR and so on), status the server's.
+      return reply(callback, failure(code, `Agent402 \`${slug}\` failed: ${msg}${hint}`, { slug, params, resolvedVia: via, ...(typeof e?.code === "string" ? { agent402Code: e.code } : {}), ...(Number.isInteger(e?.status) ? { status: e.status } : {}) }));
     }
     const data = out && typeof out === "object" ? out : { result: out };
     const json = JSON.stringify(data);
@@ -424,9 +465,9 @@ export const aboutAction = {
   ]],
   validate: async () => true,
   handler: async (runtime, _message, _state, _options, callback) => {
-    const baseUrl = (setting(runtime, "AGENT402_BASE_URL") || DEFAULT_BASE).replace(/\/+$/, "");
+    const baseUrl = baseUrlOf(runtime);
     try {
-      const r = await discoveryFetch(globalThis.fetch, "GET /api/pricing", `${baseUrl}/api/pricing`);
+      const r = await discoveryFetch(namedFetch(globalThis.fetch), "GET /api/pricing", `${baseUrl}/api/pricing`);
       const p = await jsonOf(r);
       const endpoints = p.endpoints || [];
       const data = {
@@ -446,8 +487,8 @@ export const agent402Provider = {
   name: "AGENT402",
   description: "Agent402 pay-per-call tool catalog: how to find and call a tool.",
   get: async (runtime) => {
-    const baseUrl = (setting(runtime, "AGENT402_BASE_URL") || DEFAULT_BASE).replace(/\/+$/, "");
-    const wallet = /^0x[0-9a-fA-F]{64}$/.test(setting(runtime, "AGENT402_WALLET_KEY") || "");
+    const baseUrl = baseUrlOf(runtime);
+    const wallet = Boolean(evmKeyOrNull(walletKeyOf(runtime)));
     const mpp = runtime && typeof runtime === "object" && mppClients.has(runtime);
     const paid = setting(runtime, "AGENT402_CREDITS_KEY") ? "credits key" : wallet && mpp ? "x402 wallet and MPP client" : wallet ? "x402 wallet" : mpp ? "MPP client" : "free tier only (no credits key or wallet configured)";
     const text = `Agent402 (${baseUrl}) is a catalog of pay-per-call web tools. Use AGENT402_FIND with a task description to get a slug and example input, then AGENT402_CALL with that slug and params. Payment mode: ${paid}.`;
@@ -462,8 +503,8 @@ export const agent402Plugin = {
   providers: [agent402Provider],
   init: async (config, runtime) => {
     const hasKey = Boolean(setting(runtime, "AGENT402_CREDITS_KEY") || config?.AGENT402_CREDITS_KEY);
-    const hasWallet = /^0x[0-9a-fA-F]{64}$/.test(setting(runtime, "AGENT402_WALLET_KEY") || config?.AGENT402_WALLET_KEY || "");
-    if (!hasKey && !hasWallet) console.warn("[agent402] no AGENT402_CREDITS_KEY or AGENT402_WALLET_KEY: free-tier tools only (set a wallet key or a prepaid credits key to pay per call)");
+    const hasWallet = Boolean(evmKeyOrNull(walletKeyOf(runtime) || config?.AGENT402_WALLET_KEY));
+    if (!hasKey && !hasWallet) console.warn("[agent402] no AGENT402_CREDITS_KEY or AGENT402_WALLET_KEY: free-tier tools only (set a prepaid credits key, bought by card, or a wallet key to pay per call)");
   },
 };
 

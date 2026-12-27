@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "agent402-structured-tools"
 dynamic = ["version"]
-description = "Agent402 tools for use with LangChain in Python (the applied layer of Agentic Finance): turn Agent402's catalog of 500+ pay-per-call tools and skill packs (x402 or MPP) into structured tools for Python agents via four meta-tools. The pure-CPU tools are free via proof-of-work - no wallet, no API keys. Formerly agent402-langchain."
+description = "Agent402 tools for use with LangChain in Python (the applied layer of Agentic Finance): turn Agent402's catalog of 500+ pay-per-call tools and skill packs (x402 or MPP) into structured tools for Python agents via four meta-tools. The pure-CPU tools are free via proof-of-work, with no wallet and no API key; paid tools take a prepaid credits key bought by card, or a wallet. Formerly agent402-langchain."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

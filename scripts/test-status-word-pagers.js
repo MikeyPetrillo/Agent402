@@ -98,6 +98,51 @@ const MIN = 60_000;
     });
     down = false;
     await waitUntil(() => replayGuardStoreStatus().status === "ok", { stepMs: 10 });
+
+    // A claim that falls back to this process's own claim (the store did not
+    // answer and the route does not require the shared claim) is counted and
+    // read on the same word.
+    const { _resetClaimHealth, CLAIM_FALLBACK_HOLD_MS } = await import("../src/replay-guard.js");
+    _resetClaimHealth();
+    const f0 = Date.now() + 3 * 60 * MIN;
+    await check("replayStore: a claim the store took is counted and is no fallback", async () => {
+      assert.equal(await g.begin("n:pager-shared", f0), "ok");
+      await g.release("n:pager-shared");
+      const full = replayGuardStoreStatus({ full: true, now: f0 });
+      assert.deepEqual([full.status, full.alert, full.claimFallbacks.total, full.claimFallbacks.claims, full.claimFallbacks.lastHourRate], ["ok", "ok", 0, 1, 0]);
+    });
+    down = true;
+    await check("replayStore: a claim that fell back reads local for the hold, alert ok; the operator view carries the count and the rate", async () => {
+      assert.equal(await g.begin("n:pager-local", f0), "ok", "served on this process's own claim");
+      await g.release("n:pager-local");
+      assert.deepEqual(replayGuardStoreStatus({ now: f0 + 1000 }), { status: "local", alert: "ok" });
+      const full = replayGuardStoreStatus({ full: true, now: f0 + 1000 });
+      assert.deepEqual(full.claimFallbacks, { total: 1, claims: 2, lastHour: 1, lastHourClaims: 2, lastHourRate: 0.5, lastAgoMs: 1000 });
+      assert.deepEqual(replayGuardStoreStatus({ now: f0 + CLAIM_FALLBACK_HOLD_MS + 1 }), { status: "ok", alert: "ok" }, "the word clears once the hold has passed with no further fallback");
+    });
+    await check("replayStore: a claim the route requires is refused, never a fallback", async () => {
+      assert.equal(await g.begin("n:pager-required", f0, { requireShared: true }), "unavailable");
+      assert.equal(replayGuardStoreStatus({ full: true, now: f0 + 1000 }).claimFallbacks.total, 1);
+    });
+    const f1 = f0 + 30 * MIN;
+    await check("replayStore: fallbacks that keep arriving for ten minutes read sustained; a break clears both words", async () => {
+      for (let i = 0; i <= 20; i++) { assert.equal(await g.begin(`n:pager-run-${i}`, f1 + i * 30_000), "ok"); await g.release(`n:pager-run-${i}`); }
+      assert.deepEqual(replayGuardStoreStatus({ now: f1 + 9 * MIN }), { status: "local", alert: "ok" }, "inside the grace period (read as of nine minutes in, the last fallback being later)");
+      assert.deepEqual(replayGuardStoreStatus({ now: f1 + 10 * MIN + 1000 }), { status: "local", alert: "sustained" });
+      const hour = replayGuardStoreStatus({ full: true, now: f1 + 10 * MIN + 1000 }).claimFallbacks;
+      assert.deepEqual([hour.total, hour.lastHour, hour.lastHourClaims], [22, 22, 23]);
+      assert.deepEqual(replayGuardStoreStatus({ now: f1 + 10 * MIN + CLAIM_FALLBACK_HOLD_MS + 1 }), { status: "ok", alert: "ok" });
+    });
+    await check("replayStore: a fallback after a break starts its own grace period, and the hour's figures forget the old ones", async () => {
+      const f2 = f1 + 3 * 60 * MIN;
+      assert.equal(await g.begin("n:pager-later", f2), "ok");
+      await g.release("n:pager-later");
+      assert.deepEqual(replayGuardStoreStatus({ now: f2 + 1 }), { status: "local", alert: "ok" });
+      const hour = replayGuardStoreStatus({ full: true, now: f2 + 1 }).claimFallbacks;
+      assert.deepEqual([hour.total, hour.lastHour, hour.lastHourClaims, hour.lastHourRate], [23, 1, 1, 1]);
+    });
+    down = false;
+    _resetClaimHealth();
   } finally {
     __setTestClient(null);
   }
@@ -253,6 +298,9 @@ await check("Worker: replayStore pages only on alert=sustained, clears on ok", (
   assert.equal(j({ replayStore: { status: "pending" } })[RS], "quiet");
   assert.equal(j({ replayStore: { status: "ok", alert: "ok" } })[RS], "good");
   assert.equal(j({ replayStore: { status: "unknown" } })[RS], "quiet");
+  // The same word while payment claims fall back to one process's own claim.
+  assert.equal(j({ replayStore: { status: "local", alert: "sustained" } })[RS], "bad");
+  assert.equal(j({ replayStore: { status: "local", alert: "ok" } })[RS], "quiet");
   assert.equal(j({})[RS], "quiet");
 });
 for (const [T, field, bad, good, neither] of NEW_WORDS) {
@@ -975,11 +1023,12 @@ await rm(dir, { recursive: true, force: true });
     mppEvmDomainFallback: "a flag ({ enabled }), not a status word; its hold schedule stays on the operator view",
     inflightCover: "operator view only: the in-flight coverage counts behind coverageReads, which pages",
     privacyRepresentatives: "operator view only: a setup reading (which representative setting is unset or unreadable, src/privacy-representatives.js); an unset one prints nothing on /privacy and /dpa, so no call or page fails while it reads attention",
+    toolRequirements: "operator view only: a setup reading with no status word (the listed tools this server cannot run and the setting or program each needs, src/tool-requirements.js); the same list is in the boot log, and a call to one is answered uncharged",
     blockingDomains: "operator view only, while BLOCKING_DOMAINS=on: counts of the record's waiting notes, notes dropped past PENDING_MAX and failed writes (src/blocking-domains.js); a lost note is one caller less toward a public list entry, never a call answered differently",
     fundingRunway: "operator view only: a forecast from readings the low-water words already take, each of which pages on its own word (src/funding-runway.js); low-soon is mailed once to the operator (src/funding-notice.js)",
     operatorSignIn: "paged, as operatorGuessing beside it, by a private mail to the operator (src/operator-sign-in-watch.js sendOperatorNotice): a public issue would tell whoever holds a stolen credential that it was noticed",
     operatorLegacyToken: "operator view only: a rollout reading (the shared operator token is still accepted beside per-actor tokens, src/operator-actors.js); the operator turns it off with OPERATOR_LEGACY_TOKEN=off, and no call or page is answered differently while it reads attention",
-    sellerAdReview: "operator view only: a paid seller ad waits for a person's decision; the operator is mailed when it starts waiting, again before its wait ends, and each day while a refund is owed (src/seller-ads.js)",
+    sellerAdReview: "operator view only: a paid seller ad waits for a person's decision; the operator is mailed when it starts waiting, again before its wait ends, each day while a matched one waits past its wait (the word then reads overdue), and each day while a refund is owed (src/seller-ads.js)",
   };
   const server = serverSource();
   const start = server.indexOf('app.get("/api/gateway-status"');

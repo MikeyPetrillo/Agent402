@@ -393,6 +393,25 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   of exactly that name first (`recipientMatch`); a name that fits several organizations and none exactly is a 422
   with `candidates` (names and UEIs) thrown before the synthesis call, unless the input says `match: "any"` (the
   card path does: that buyer has paid). Suite: `scripts/test-contractor-report-switch.js`.
+  Organizations only (`src/contractor-person.js`, whose header states the rule and its known limits): a search that
+  reads as an individual (a person-shaped name with no organization of exactly that name, a record typed as an
+  individual, a sole proprietor under their own name) is a 422 `individual-recipient` thrown before any award read
+  on the name path and before the synthesis call on every path, its message naming no person; the card checkout
+  asks the same question before it makes a payment session (`contractorPrecheck`). Records that read as individuals
+  are left out of the profile, award, sub-award and `candidates` lists and counted. Recipient records are never
+  merged on a name: figures cover one UEI plus the UEIs its profile links by a stated parent (`linkedUeis`), and
+  other records of the same name are listed as separate, unmerged UEIs.
+- **One rewrite for figures the fact-check cannot trace** (`src/report-rewrite.js`): every report kit that runs
+  `checkReportGrounding` calls `rewriteUnsupported` (or `checkedReportProse`) once after its first check. The writer
+  is shown its draft and the figures not found, the rewrite is checked the same way, and the text with fewer
+  untraceable figures ships; never a second rewrite. It runs only when the run's spend plus `rewriteCostBoundUsd`
+  fits the tier's `maxUpstreamUsd` and the report deadline has room, and a rewrite that fails is swallowed (the
+  first draft is the answer; a buyer who hung up is rethrown). The `grounding.rewrite` record holds the first and
+  final verdicts; `groundingNote` says how many figures could still not be confirmed and never that a report
+  passed. `REPORT_REWRITE=off` turns it off. The check itself also clears a figure it can recompute from figures
+  the same sentence writes (`operandDerivations`: sum, mean, difference, ratio, percent, approximation), counted in
+  `derivedBy`. `scripts/report-grounding-measure.js` prints flag rates with and without that pass over labelled
+  fixtures. Suite: `scripts/test-report-grounding.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription

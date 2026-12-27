@@ -124,8 +124,18 @@ try {
     ok(Array.isArray(celo.leaderboard) && celo.leaderboard.length <= 3 && typeof celo.warming === "boolean" && celo.include === "external" && celo.sortServed === "calls", "the Celo board takes the same include, sort and top rules");
     ok(typeof celo.windowLabel === "string" && typeof celo.maxCallUsd === "number" && celo.cache && "cachedAt" in celo.cache, "the Celo board carries the envelope's window, ceiling and cache keys");
     ok(/left out of this chain's scan/.test(celo.concentrationLegend?.selfRow || ""), "its legend says no row is ours");
-    const base = await (await fetch(`${BASE}/api/leaderboard?chain=nope`)).json();
-    ok(base.chain === undefined && base.spec === "x402-leaderboard/1", "control: an unknown chain value serves the Base board as before");
+    // A chain that is not ranked is refused by name, never answered the Base
+    // board: an unknown value and a chain we settle on but do not rank alike.
+    for (const asked of ["nope", "polygon", "POLYGON"]) {
+      const r = await fetch(`${BASE}/api/leaderboard?chain=${asked}`);
+      const b = await r.json();
+      ok(r.status === 400 && b.error === "chain_not_ranked" && b.chain === asked.toLowerCase() && b.leaderboard === undefined && Array.isArray(b.ranked) && b.ranked.includes("base") && b.ranked.includes("celo") && /Ranked chains: /.test(b.message || ""), `?chain=${asked} answers 400 chain_not_ranked with the ranked chains (got ${r.status} ${b.error})`);
+    }
+    for (const asked of ["", "base", "BASE"]) {
+      const r = await fetch(`${BASE}/api/leaderboard?chain=${asked}`);
+      const b = await r.json();
+      ok(r.status === 200 && b.spec === "x402-leaderboard/1" && b.chain === undefined && Array.isArray(b.leaderboard), `control: chain=${asked || "(empty)"} serves the Base board as before`);
+    }
     const page = await (await fetch(`${BASE}/leaderboard`)).text();
     ok(/<section id="celo"/.test(page) && page.includes("/api/leaderboard?chain=celo"), "/leaderboard has the Celo section");
   }

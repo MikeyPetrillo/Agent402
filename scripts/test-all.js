@@ -533,6 +533,13 @@ for (const [path, methods] of paths) {
     // here is 404. scripts/test-seller-reputation.js drives it on a seeded index,
     // with its re-check route (a POST that needs an indexed seller too).
     if (path === "/api/reputation" || path === "/api/reputation/recheck") continue;
+    // POST /api/index/owner-choice reads a file the seller's own host serves;
+    // a sweep names no such host, so the honest answer here is 400.
+    // scripts/test-seller-first-use.js drives it with the file read passed in.
+    // POST /api/index/register and /api/index/check read the origin they are
+    // given, so the same holds; scripts/test-seller-live-check.js and the
+    // registration suites drive them.
+    if (path === "/api/index/owner-choice" || path === "/api/index/register" || path === "/api/index/check") continue;
     if (strictCovered.has(`${method} ${path}`)) { strictSkipped++; continue; }
     if (coingeckoHanded.has(`${method} ${path}`)) { coingeckoSkipped++; continue; }
     cats[cat] = cats[cat] || { pass: 0, total: 0 };

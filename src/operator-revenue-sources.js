@@ -31,6 +31,15 @@ function sourceBlock(s) {
   for (const c of s.byChain || s.byNetwork || []) parts.push(chainRow(c));
   if (s.reports) parts.push(`<div class="rs-row rs-sub">${row("Reports", s.reports.sales, usd(s.reports.usd))}</div>`, `<div class="rs-row rs-sub">${row("Subscriptions", s.subscriptions.sales, usd(s.subscriptions.usd))}</div>`);
   if (s.packsSold) parts.push(`<div class="rs-row rs-sub">${row("Packs sold", s.packsSold.sales, usd(s.packsSold.usd), "shown, not added")}</div>`);
+  if (s.source === "seller-ads" && "netUsd" in s) {
+    const sub = (...r) => parts.push(`<div class="rs-row rs-sub">${row(...r)}</div>`);
+    if (s.refundsSent) {
+      sub("Refunds sent", s.refundsSent.count, `-${usd(s.refundsSent.usd)}`, "shown, not in the total");
+      if (s.takenByBanksUsd > 0) sub("Taken back by banks", "", `-${usd(s.takenByBanksUsd)}`, "shown, not in the total");
+      sub("Net", "", s.netUsd < 0 ? `-${usd(-s.netUsd)}` : usd(s.netUsd));
+      sub("Free ads", s.freeAds.count, usd(0), "a count, not sales");
+    } else sub("Refunds and net", "", "unknown", "the ads' records could not be read");
+  }
   return `<div class="rs-row rs-source">${row(esc(s.label), s.sales, usd(s.usd))}</div>${parts.join("")}`;
 }
 
@@ -69,7 +78,7 @@ export function operatorRevenueSourcesPage(baseUrl, bySource) {
   const body = `
 <div class="rs-wrap">
   <h1 class="ml-h1-display rs-h1">Revenue by payment source</h1>
-  <p class="rs-p">${esc(b.allTime?.note || "")} ${esc(b.allTime?.creditsNote || "")}</p>
+  <p class="rs-p">${esc(b.allTime?.note || "")} ${esc(b.allTime?.creditsNote || "")}${b.allTime?.sellerAdsNote ? ` ${esc(b.allTime.sellerAdsNote)}` : ""}</p>
   <p class="rs-p"><a href="/__operator">Back to operator</a> &middot; <a href="/__operator/revenue-by-source.json">JSON</a></p>
   ${windowBlock(`Last ${b.recent?.days ?? 30} days`, b.recent)}
   ${windowBlock("All time", b.allTime)}

@@ -17,6 +17,12 @@
 //             SAME verifyX402 callback the x402 path uses - so an operator who
 //             already settles x402 on the edge takes MPP with no new code.
 //
+// Not here: MPP's native `tempo/charge` method. The edge gate mints no Tempo
+// challenge in any token (USDC.e, pathUSD or OUSD) and takes no Tempo
+// credential, since a Tempo payment is broadcast only after the response is
+// known and the edge gate never sees the response. A wallet that pays only on
+// Tempo needs the Node build (tempo.js) in front of the site.
+//
 // Receipts: the edge gate answers null (allow) and never sees the operator's
 // response, so it cannot mirror a Payment-Receipt; `receiptFor(tx)` is
 // exported for an operator whose verifier learns the settlement hash.

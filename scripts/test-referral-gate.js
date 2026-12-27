@@ -440,15 +440,15 @@ if (ONLY_PART !== "2") {
     }
     // The documented defaults are the code's.
     {
-      const envDoc = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+      // .env.example is a short generated starter file and names no
+      // marketplace setting (scripts/test-self-host-docs.js), so the defaults
+      // are documented in the rules and the gate's own list.
       const rules = readFileSync(new URL("../.claude/rules/payments.md", import.meta.url), "utf8");
       const gateDoc = readFileSync(new URL("../src/referral-gate.js", import.meta.url), "utf8");
       const D = gateMod.REFERRAL_DEFAULTS, B = gateMod.REFERRAL_DELIVERABLE_BYTES;
       const all = (text, re) => [...text.matchAll(re)].map((m) => Number(m[1]));
       const same = (list, want) => list.length >= 1 && list.every((n) => n === want);
       const docs = {
-        "REFERRAL_SETTLE_MS in .env.example": [all(envDoc, /^# REFERRAL_SETTLE_MS=(\d+)/gm), D.settleMs],
-        "REFERRAL_MAX_ANSWER_BYTES in .env.example": [all(envDoc, /^# REFERRAL_MAX_ANSWER_BYTES=(\d+)/gm), B],
         "REFERRAL_SETTLE_MS in the rules": [all(rules, /`REFERRAL_SETTLE_MS`, default (\d+)/g), D.settleMs],
         "REFERRAL_MAX_ANSWER_BYTES in the rules": [all(rules, /`REFERRAL_MAX_ANSWER_BYTES`\*\* \((\d+):/g), B],
         "REFERRAL_MAX_ANSWER_BYTES in the rules' settings list": [all(rules, /`REFERRAL_MAX_ANSWER_BYTES` \((\d+),/g), B],
@@ -456,7 +456,7 @@ if (ONLY_PART !== "2") {
         "REFERRAL_MAX_ANSWER_BYTES in the gate's own list": [all(gateDoc, /^ \*   REFERRAL_MAX_ANSWER_BYTES +\((\d+)\)/gm), B],
       };
       const off = Object.entries(docs).filter(([, [list, want]]) => !same(list, want)).map(([k, [list, want]]) => `${k}: ${list.join("/") || "not found"} (code ${want})`);
-      ok(off.length === 0 && !/\b65536\b|65,536/.test(rules.split("\n").filter((l) => /Referral copies|REFERRAL_MAX_ANSWER_BYTES/.test(l)).join("\n")), `the settle wait and the answer bound documented in .env.example, the rules and the gate's own list are the code's defaults (${off.join("; ") || "7 of 7"})`);
+      ok(off.length === 0 && !/\b65536\b|65,536/.test(rules.split("\n").filter((l) => /Referral copies|REFERRAL_MAX_ANSWER_BYTES/.test(l)).join("\n")), `the settle wait and the answer bound documented in the rules and the gate's own list are the code's defaults (${off.join("; ") || "5 of 5"})`);
     }
     // The most one answer may be: the bytes the marketplace passes on to a buyer.
     const { REFERRAL_DELIVERABLE_BYTES } = gateMod;
@@ -2156,8 +2156,8 @@ try {
       let nthO = 0; // one call of its own per oversized ask (as above)
       const big = async (acct, n, ip) => send(`${appO.url}/ref/big`, { body: { n: n >= 64_000 ? n + nthO++ : n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
       const named = (w) => w.reasons.filter((x) => /^oversized answers from one address/.test(x));
-      const envDoc = readFileSync(new URL("../.env.example", import.meta.url), "utf8"), rules = readFileSync(new URL("../.claude/rules/payments.md", import.meta.url), "utf8");
-      ok(appO.config.oversizeAlert === 30 && gateMod.REFERRAL_DEFAULTS.oversizeAlert === 30 && referralConfig({ ...ENV, REFERRAL_OVERSIZE_ALERT: "5" }).oversizeAlert === 5 && referralConfig({ ...ENV, REFERRAL_OVERSIZE_ALERT: "abc" }).oversizeAlert === 30 && /^# REFERRAL_OVERSIZE_ALERT=30 /m.test(envDoc) && rules.includes("`REFERRAL_OVERSIZE_ALERT` (30)") && rules.includes("`REFERRAL_OVERSIZE_ALERT` (30,"), `REFERRAL_OVERSIZE_ALERT defaults to 30, reads its setting, and is documented at 30 in .env.example and the rules (${appO.config.oversizeAlert})`);
+      const rules = readFileSync(new URL("../.claude/rules/payments.md", import.meta.url), "utf8");
+      ok(appO.config.oversizeAlert === 30 && gateMod.REFERRAL_DEFAULTS.oversizeAlert === 30 && referralConfig({ ...ENV, REFERRAL_OVERSIZE_ALERT: "5" }).oversizeAlert === 5 && referralConfig({ ...ENV, REFERRAL_OVERSIZE_ALERT: "abc" }).oversizeAlert === 30 && rules.includes("`REFERRAL_OVERSIZE_ALERT` (30)") && rules.includes("`REFERRAL_OVERSIZE_ALERT` (30,"), `REFERRAL_OVERSIZE_ALERT defaults to 30, reads its setting, and is documented at 30 in the rules (${appO.config.oversizeAlert})`);
       // Twelve different addresses, one oversized answer each: nothing to read.
       const spread = [];
       for (let i = 0; i < 12; i++) spread.push((await big(newAccount(), 70_000, freshIp())).status);
@@ -5535,7 +5535,8 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
       same.push(`${method}:${ref.status === unknown.status && norm(ref.text) === norm(unknown.text) && pick(ref) === pick(unknown) ? "same" : `DIFF ${ref.status}/${unknown.status} ${pick(ref) === pick(unknown) ? "" : "headers"}`}`);
     }
     ok(same.every((x) => x.endsWith(":same")), `with the gate off /ref answers exactly what an unknown path answers: status, body and headers (${same.join(", ")})`);
-    ok(!/referral/i.test(off.log()), "and the boot log says nothing about it");
+    // The [state] line names this suite's own data directory, whose label is "referral-off".
+    ok(!/referral/i.test(off.log().replace(/^\[state\] .*$/gm, "")), "and the boot log says nothing about it");
     const op = await call(`${off.url}/__operator/referral.json`, { method: "GET", headers: { "x-operator-token": TOKEN_OP } });
     const noToken = await call(`${off.url}/__operator/referral.json`, { method: "GET" });
     ok(op.status === 200 && op.json?.enabled === false && noToken.status === 404, `the operator view says the gate is off, and answers 404 without the token (${op.status}, ${noToken.status})`);
@@ -5588,7 +5589,7 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
     const ref = await call(`${free.url}/ref/hash`, { body: { text: "a" } });
     const unknown = await call(`${free.url}/zzz/hash`, { body: { text: "a" } });
     const directFree = await call(`${free.url}/api/hash`, { body: { text: "abc" } });
-    ok(directFree.status === 200 && ref.status === unknown.status && ref.status === 404 && ref.headers.get("content-type") === unknown.headers.get("content-type") && !/referral/i.test(free.log()), `in FREE_MODE the gate is never built, even fully configured: /ref is an unknown path (${ref.status}) and the log says nothing`);
+    ok(directFree.status === 200 && ref.status === unknown.status && ref.status === 404 && ref.headers.get("content-type") === unknown.headers.get("content-type") && !/referral/i.test(free.log().replace(/^\[state\] .*$/gm, "")), `in FREE_MODE the gate is never built, even fully configured: /ref is an unknown path (${ref.status}) and the log says nothing`);
   } finally { await free.stop(); }
 }
 
@@ -6210,17 +6211,21 @@ try {
     const PRECHECK = "Missing required parameter: text";
     const comparable = (r, other) => { if (!r.json || typeof r.json !== "object") return r.text; const o = { ...r.json }; delete o.transaction; delete o.howToCall; if (r.json.error === PRECHECK || other?.json?.error === PRECHECK) delete o.error; return JSON.stringify(o); };
     const differs = [];
-    let ran = 0;
+    let ran = 0, refusedAlgo = 0;
     for (const [name, method, suffix, headers, body] of shapes) {
       const d = await fetch(`${srv.url}/api/hash${suffix}`, { method, headers: { ...headers, ...xff(), "payment-signature": await payDirect() }, body });
       const r = await fetch(`${srv.url}/ref/hash${suffix}`, { method, headers: { ...headers, ...xff(), "payment-signature": await payRef() }, body });
       const dr = { status: d.status, text: await d.text() }, rr = { status: r.status, text: await r.text() };
       for (const x of [dr, rr]) { try { x.json = JSON.parse(x.text); } catch { x.json = null; } }
       if (rr.status === 200) ran++;
+      if (name === "a POST naming an algorithm the tool refuses") refusedAlgo = [dr, rr].filter((x) => x.status === 400 && /must be one of/.test(x.json?.error || "")).length;
       if (process.env.SHAPE_DEBUG) console.log(`# SHAPE ${name}\n#   D ${dr.status} ${dr.text.slice(0, 260)}\n#   R ${rr.status} ${rr.text.slice(0, 260)}`);
       if (dr.status !== rr.status || comparable(dr, rr) !== comparable(rr, dr) || (rr.status === 400 && !("expected" in rr.json && "required" in rr.json && "example" in rr.json)) || (rr.status === 200 && !/^0x[0-9a-f]{64}$/.test(rr.json?.transaction || "")) || /\/api\/|howToCall/.test(rr.text)) differs.push(`${name}: direct ${dr.status} ${comparable(dr, rr).slice(0, 90)} | /ref ${rr.status} ${comparable(rr, dr).slice(0, 90)}`);
     }
-    ok(ran >= 9 && differs.length === 0, `a paid request with the buyer's own input (${shapes.length} shapes of method, body, content type and query; ${ran} ran the tool) gets on /ref the answer or the refusal the direct route gives for it (${differs.join("; ") || "none differ"})`);
+    // Eight of the shapes run the tool. The shape that names an algorithm the tool refuses is a 400 on both
+    // routes: hash reads "algorithm" as its algo field and refuses a value outside its list
+    // (src/tools/listed-option.js), where it once ran on the default.
+    ok(ran >= 8 && refusedAlgo === 2 && differs.length === 0, `a paid request with the buyer's own input (${shapes.length} shapes of method, body, content type and query; ${ran} ran the tool) gets on /ref the answer or the refusal the direct route gives for it (${differs.join("; ") || "none differ"})`);
   }
 
   {

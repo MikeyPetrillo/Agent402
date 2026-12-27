@@ -358,6 +358,7 @@ ok(nexted, "gate: a $19 call on a $19.997 key is authorized (balance >= price)")
   ok(wrong.r.statusCode === 429 && wrong.next === false && wrong.r.body?.reason === "rate_limited", "past the bound a wrong key from that client is answered 429");
   ok(JSON.stringify(wrong.r.body) === JSON.stringify(wrong2.r.body) && wrong2.r.statusCode === 429, "...and every failed key there answers identically");
   ok(!/\d/.test(String(wrong.r.body?.error)), "the 429 names no count or window");
+  ok(/Retry-After/.test(wrong.r.body?.error), "...and says which header carries the wait");
   const fresh1 = tryKey("a402_" + "x".repeat(40), "198.51.100.7"), fresh2 = tryKey("a402_" + "y".repeat(40), "198.51.100.7");
   ok(fresh1.r.statusCode === 402 && JSON.stringify(fresh1.r.body) === JSON.stringify(fresh2.r.body), "under the bound an unknown key and a wrong key answer identically");
   ok(cr.badKeyStats().failures >= badMax && cr.badKeyStats().clientsOverThreshold === 1, "a client past the threshold is counted for the operator view");

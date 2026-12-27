@@ -8,11 +8,13 @@
 // surfaces (llms.txt, MCP instructions, package READMEs) point at it, so the
 // points live in ONE place and read the same everywhere. First-party
 // claims only: no comparisons, no third-party names, evergreen "500+" counts.
+import { isHostedService } from "./operator-identity.js";
 import { monitorSalesEnabled } from "./wind-down.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { esc } from "./ledger-chrome.js";
 import { routingProofSentence } from "./routing-proof.js";
-import { RAILS, countWord } from "./rails.js";
+import { RAILS_COUNT, liveRails, countWord } from "./rails.js";
 import { STRIPE_MIN_USD } from "./mpp-stripe.js";
 import { MAX_FULL_PER_SUB_30D } from "./monitor-scheduler.js";
 
@@ -59,11 +61,13 @@ export const WHY_POINTS = [
   {
     id: "no-wallet",
     kicker: "04 / NO WALLET",
-    t: "Some calls need no wallet.",
-    h: "Some calls need no wallet.",
-    s: "Proof-of-work pays for the pure-CPU tools, and cards pay over MPP and at report checkout.",
-    p: `Proof-of-work pays for the pure-CPU tools, cards over MPP pay any route priced at $${STRIPE_MIN_USD.toFixed(2)} or more, and card checkout sells the finished reports, beside USDC or USDG on ${RAILS.length} chains and native MPP on Tempo. An agent with a wallet never needs an account.`,
-    links: [["/pricing", "ways to pay"], ["/reports", "card checkout"]],
+    // Getters: while credits are on sale the card route leads (src/credits-sales.js).
+    get t() { return creditsSalesEnabled() ? "Most paid tools need no wallet." : "Some calls need no wallet."; },
+    get h() { return this.t; },
+    get s() { return creditsSalesEnabled() ? "Card credits pay for most paid tools, and proof-of-work pays for the pure-CPU ones." : "Proof-of-work pays for the pure-CPU tools, and cards pay over MPP and at report checkout."; },
+    // A getter: the count is the live offer when the page is served (src/rails.js).
+    get p() { return `${creditsSalesEnabled() ? "Prepaid credits bought by card pay for most paid tools from one balance, with no wallet and nothing to sign. " : ""}Proof-of-work pays for the pure-CPU tools, cards over MPP pay any route priced at $${STRIPE_MIN_USD.toFixed(2)} or more, and card checkout sells the finished reports, beside ${RAILS_COUNT} and native MPP on Tempo. An agent with a wallet never needs an account.`; },
+    get links() { return [creditsSalesEnabled() ? ["/credits", "buy credits"] : ["/pricing", "ways to pay"], ["/reports", "card checkout"]]; },
     more: [],
   },
   {
@@ -92,8 +96,8 @@ export const WHY_POINTS = [
     kicker: "07 / PROOF",
     t: "Everything is checkable.",
     h: "Everything is checkable.",
-    s: "Outside uptime probes, a daily real-money canary, published transactions, open source and an on-chain operator identity.",
-    p: `Uptime is observed by two probes outside production, a real-money canary buys through every on-chain rail daily, transactions are published by rail and by wire, and the whole server is open source and self-hostable. The deterministic tools are pure code with no model in their path (parsers, hashes, math, a real browser), and the ones that DO run a model are named rather than blended in: the \`/v1\` gateway tiers, the report products, the image, speech, transcription, embedding and AI-answer tools, the Decide planner, and the judgment model that can pick among the router's shortlisted candidates. Every 402 also carries the SHAPE of the answer before you pay: its first x402 accept declares an outputSchema, so an agent can check what came back against what was promised instead of taking a status code on trust. The operator is identified on-chain too: Agent402 is agent ${ERC8004_AGENT_ID} in the ERC-8004 Identity Registry on Base, and \`/.well-known/agent-registration.json\` is the record that registration points at, beside an A2A agent card at \`/.well-known/agent-card.json\`. So an agent can resolve who serves this catalog from the chain rather than from this page.`,
+    s: isHostedService() ? "Outside uptime probes, a daily real-money canary, published transactions, open source and an on-chain operator identity." : "Published transactions, open source, a declared answer shape.",
+    p: `${isHostedService() ? "Uptime is observed by two probes outside production, a real-money canary buys through every on-chain rail daily, transactions are" : "Transactions are"} published by rail and by wire, and the whole server is open source and self-hostable. The deterministic tools are pure code with no model in their path (parsers, hashes, math, a real browser), and the ones that DO run a model are named rather than blended in: the \`/v1\` gateway tiers, the report products, the image, speech, transcription, embedding and AI-answer tools, the Decide planner, and the judgment model that can pick among the router's shortlisted candidates. Every 402 also carries the SHAPE of the answer before you pay: its first x402 accept declares an outputSchema, so an agent can check what came back against what was promised instead of taking a status code on trust.${isHostedService() ? ` The operator is identified on-chain too: Agent402 is agent ${ERC8004_AGENT_ID} in the ERC-8004 Identity Registry on Base, and \`/.well-known/agent-registration.json\` is the record that registration points at, beside an A2A agent card at \`/.well-known/agent-card.json\`. So an agent can resolve who serves this catalog from the chain rather than from this page.` : ""}`,
     links: [["/proof", "receipts"], ["/status", "status"]],
     more: [["/revenue", "transactions"], ["/.well-known/agent-registration.json", "on-chain identity"], [REPO_URL, "source"]],
   },
@@ -209,10 +213,12 @@ export function whyDocsSectionHtml() {
  * from the same sources as the full rows, each linking its proof. `note` is a
  * shared sentence the card prints under its line (the settle-first exception
  * beside the failed-call claim; empty when settle-first is off). */
-export function whyHomeClaims() {
+export function whyHomeClaims({ mpp = true } = {}) {
   return [
     { id: "never-charged", t: WHY_POINTS.find((w) => w.id === "never-charged").t, s: "An error cancels settlement; a Tempo payment sent first is recorded as a refund owed.", note: SETTLE_FIRST_SENTENCE, link: ["/docs#why-never-charged", "how it settles"] },
-    { id: "one-key", t: "One wallet pays for all of it.", s: "500+ tools, model tiers, media and reports, each paid per call from the same wallet.", link: ["/docs#why-one-key", "what it covers"] },
-    { id: "chains", t: `Pay on ${RAILS.length} chains or over MPP.`, s: "Every settled x402 call returns a receipt naming its chain transaction, or its batch transfer id.", link: ["/proof", "receipts"] },
+    creditsSalesEnabled()
+      ? { id: "one-key", t: "One card balance or one wallet.", s: "A wallet pays 500+ tools, model tiers, media and reports per call; prepaid credits bought by card pay most of them.", link: ["/docs#why-one-key", "what it covers"] }
+      : { id: "one-key", t: "One wallet pays for all of it.", s: "500+ tools, model tiers, media and reports, each paid per call from the same wallet.", link: ["/docs#why-one-key", "what it covers"] },
+    { id: "chains", t: isHostedService() ? `Pay on ${liveRails().length} chains or over MPP.` : `Pay on ${liveRails().length === 1 ? `one network, ${liveRails()[0].name}` : `${liveRails().length} networks`}${mpp ? ", or over MPP" : ""}.`, s: "Every settled x402 call returns a receipt naming its chain transaction, or its batch transfer id.", link: ["/proof", "receipts"] },
   ];
 }

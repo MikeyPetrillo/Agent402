@@ -3,7 +3,7 @@
   "name": "tools.agent402/agent402",
   "title": "Agent402.Tools: payments and trust for AI agents",
   "description": "Agentic Finance: your AI acts on live pages, market data, images and voice, paid by card or x402/MPP",
-  "version": "0.23.10",
+  "version": "0.24.0",
   "repository": {
     "url": "https://github.com/MikeyPetrillo/Agent402",
     "source": "github"
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "agent402-mcp",
-      "version": "0.23.10",
+      "version": "0.24.0",
       "transport": {
         "type": "stdio"
       },
@@ -30,6 +30,12 @@
           "description": "Hex private key of an EVM wallet funded with USDC on any EVM rail the server offers (Base, Polygon, Arbitrum One, Monad, Celo, Arc, Ink) or USDG on Robinhood Chain; use SOLANA_AGENT_KEY for Solana. Stellar and Algorand are not signed by this package. Unset = proof-of-work mode (free pure-CPU tools).",
           "isRequired": false,
           "isSecret": true
+        },
+        {
+          "name": "AGENT402_PREFER_POW",
+          "description": "Optional: whether the pure-CPU tools run free through proof-of-work. With only a credits key this is on by default, and off debits those tools from the credits. With a wallet it is off by default (proof-of-work steps in only when the wallet cannot cover the call), and on runs them free.",
+          "isRequired": false,
+          "isSecret": false
         },
         {
           "name": "AGENT402_BUDGET",
@@ -45,7 +51,7 @@
         },
         {
           "name": "AGENT402_CREDITS_KEY",
-          "description": "Prepaid credits key (a402_...) for Agent402's own services. With it set and no wallet key, every tool except the wallet-scoped ones (memory, usage) and the outside-seller routes (router.execute, seller-payability, decide.execute, the flight tools) is debited from the key; the list price is debited only on a successful call.",
+          "description": "Prepaid credits key (a402_...) for Agent402's own services. With it set and no wallet key, every tool except the wallet-scoped ones (memory, usage) and the outside-seller routes (router.execute, seller-payability, decide.execute, the flight tools) is debited from the key, and the pure-CPU tools run free through proof-of-work (AGENT402_PREFER_POW=off debits those too); the list price is debited only on a successful call.",
           "isRequired": false,
           "isSecret": true
         },
@@ -177,7 +183,7 @@
         },
         {
           "name": "AGENT402_TEMPO_RPC_URL",
-          "description": "The Tempo RPC an MPP session's opening transaction is built against (default: Tempo's public RPC).",
+          "description": "The Tempo RPC an MPP session's opening transaction is built against, and the wallet's Tempo token balances are read from (default: Tempo's public RPC).",
           "isRequired": false,
           "isSecret": false
         },
@@ -199,6 +205,7 @@
         "catalog.find",
         "catalog.search",
         "decide.execute",
+        "decide.feedback",
         "decide.plan",
         "demand.request",
         "macro.series",
@@ -213,7 +220,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:9200fa36621b24d013137572ce5f750c9e0ec4d4916c9c3d142720d5a2f84412"
+      "toolsDigest": "sha256:e9f3ea29a8794bccda7cac0e6ef2a419ed66f2120c39f4830b366fa202d89321"
     }
   }
 }

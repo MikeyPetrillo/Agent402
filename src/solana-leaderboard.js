@@ -52,6 +52,7 @@ import { scanCoverage } from "./partial-answer.js";
 import { sellerProvided } from "./listing-text.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
+import { tokenAccountsByOwner } from "./solana-token-accounts.js";
 
 export const SOLANA_LB_CACHE_FILE = process.env.SOLANA_LB_CACHE_FILE || "/data/solana-leaderboard.json";
 // Twice a day at the board's fixed slots (src/board-refresh-slots.js): the
@@ -225,7 +226,7 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
 
   if (!st.ata) {
     if (st.ata === null && Number(st.ataCheckedAt) && now - st.ataCheckedAt < noAccountRecheckMs) return finish();
-    const accounts = await call("getTokenAccountsByOwner", [payTo, { mint: USDC_MINT }, { encoding: "jsonParsed" }]);
+    const accounts = await tokenAccountsByOwner(call, payTo, { mint: USDC_MINT });
     st.ata = accounts?.value?.[0]?.pubkey || null;
     st.ataCheckedAt = now;
     if (!st.ata) return finish();
@@ -490,6 +491,9 @@ export function solanaPayeeSettled(payTo) {
   }
   return settledPayTos.set.has(payTo);
 }
+
+/** The board's own row of one payTo (its windows, and the flags that say whether they are whole), or null. */
+export const solanaPayToRow = (payTo) => (current.rows || []).find((r) => r?.payTo === payTo) || null;
 
 /** Evidence maps for the router: origin -> credits / payers (max across a seller's payTos). */
 export function solanaEvidenceByOrigin(snapshot = current) {

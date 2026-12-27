@@ -25,6 +25,7 @@
 // twice a day; the endpoint reads from cache so each request is sub-millisecond.
 
 import { isRetiredNetwork } from "./rails.js";
+import { laneLogBlocks, isKeyedLogLane } from "./evm-log-ranges.js";
 import { readJsonCapped, RPC_SCAN_MAX_BYTES } from "./capped-body.js";
 import { existsSync } from "node:fs";
 import { createDocumentCache } from "./json-document.js";
@@ -88,6 +89,10 @@ export const DEFAULTS = {
   windowSeconds: windowSecondsFromEnv(),
   // Free-tier Base RPCs cap eth_getLogs at 10,000 blocks per call; chunk a wide
   // window into ranges no larger than this so it still scans cleanly.
+  // One eth_getLogs range, in blocks (CHUNK_BLOCKS). A scan whose RPC list
+  // holds the keyed lane builds no range wider than that lane's bound
+  // (laneLogBlocks, src/evm-log-ranges.js), whatever this says; a list of
+  // other lanes keeps this width.
   chunkBlocks: parseInt(process.env.CHUNK_BLOCKS || "9000", 10),
   maxCallUsd: parseFloat(process.env.MAX_CALL_USD || "0.75"),
   // A transfer that matches a price the seller publishes is admitted above
@@ -1217,8 +1222,11 @@ export async function runLeaderboard(overrides = {}) {
   for (let i = 0; i < padded.length; i += opts.walletChunk) walletChunks.push(padded.slice(i, i + opts.walletChunk));
   const start = win.start;
   const blockChunks = [];
-  for (let from = start; from <= latest; from += opts.chunkBlocks) {
-    blockChunks.push([from, Math.min(from + opts.chunkBlocks - 1, latest)]);
+  // With the keyed lane in the list no range passes its bound, whatever the
+  // caller's chunk says (a call over the list can land on it).
+  const chunkBlocks = laneLogBlocks(opts.rpcs || [], Number.isSafeInteger(opts.chunkBlocks) && opts.chunkBlocks >= 1 ? opts.chunkBlocks : 9000);
+  for (let from = start; from <= latest; from += chunkBlocks) {
+    blockChunks.push([from, Math.min(from + chunkBlocks - 1, latest)]);
   }
   onProgress(`      ${blockChunks.length} block chunk(s) × ${walletChunks.length} wallet chunk(s) = ${walletChunks.length * blockChunks.length} eth_getLogs call(s) for a full read`);
   // A wide (7d) window means many more chunks than the old 24h scan — any
@@ -1251,7 +1259,7 @@ export async function runLeaderboard(overrides = {}) {
     // cache's cursor for every wallet, the whole window for a wallet read for
     // the first time, the rest folded from the rows already read.
     const r = await opts.logCache.scan({
-      wallets, start, latest, chunkBlocks: opts.chunkBlocks, walletChunk: opts.walletChunk, pad,
+      wallets, start, latest, chunkBlocks, walletChunk: opts.walletChunk, pad,
       readLogs: async (from, to, chunk) => {
         if (cut()) throw cutError();
         // A yield point: a persist, an export or another scan waiting gets the turn (src/heavy-turns.js).
@@ -1342,6 +1350,13 @@ export async function runLeaderboard(overrides = {}) {
       // The primary RPC only, one attempt: a refusal is answered by splitting
       // the job, not by walking every public fallback.
       const fundingRpc = opts.fundingRpc || ((method, params) => rpcCall(primary, method, params, { passes: 1 }));
+      // What the funding reads may ask of that lane (src/seller-funding.js):
+      // the keyed lane answers eth_getLogs for a bounded range and reads a
+      // payer's history by address; another lane keeps the reads it had
+      // (no bound of ours, history by block ranges). `fundingLane` is the
+      // test seam for a stubbed fundingRpc.
+      const keyedFunding = opts.fundingLane ? opts.fundingLane === "keyed" : (!opts.fundingRpc && isKeyedLogLane(primary?.[0]));
+      const fundingLane = { maxLogBlocks: keyedFunding ? laneLogBlocks(primary) : Infinity };
       const maxCalls = Number.isFinite(opts.fundingMaxCalls) ? opts.fundingMaxCalls : FUNDING_DEFAULTS.maxCalls;
       // One control for the whole scan: its timeouts, its stop, and each
       // wallet's share of the history and gap reads (src/seller-funding.js).
@@ -1359,6 +1374,7 @@ export async function runLeaderboard(overrides = {}) {
         windowStartBlock: start,
         walletChunk: opts.walletChunk,
         maxCalls,
+        ...fundingLane,
         ignore: new Set([...(OUR_EVM_WALLETS || [])].map((w) => String(w).toLowerCase())),
         now: nowMs,
         ctl,
@@ -1367,11 +1383,11 @@ export async function runLeaderboard(overrides = {}) {
       // The whole history of every payer a wallet has not seen before (and
       // the credit of a known payer about to be funded for the first time),
       // from what is left of the budget.
-      const history = await readPayerHistory({ rpc: fundingRpc, token: chain.token, state, wallets: paidList, windowStartBlock: start, historyFromBlock: Number.isFinite(opts.fundingHistoryFromBlock) ? opts.fundingHistoryFromBlock : historyFromBlockFor(chain.token), walletChunk: opts.walletChunk, maxCalls: Math.max(0, maxCalls - facts.calls), ...share, onProgress });
+      const history = await readPayerHistory({ rpc: fundingRpc, ...fundingLane, addressTransfers: keyedFunding, token: chain.token, state, wallets: paidList, windowStartBlock: start, historyFromBlock: Number.isFinite(opts.fundingHistoryFromBlock) ? opts.fundingHistoryFromBlock : historyFromBlockFor(chain.token), walletChunk: opts.walletChunk, maxCalls: Math.max(0, maxCalls - facts.calls), ...share, onProgress });
       // Once per wallet whose pools start before the window: what its funded
       // payers paid it in between (see readFundingGaps), within what is left
       // of the budget.
-      const gapRead = await readFundingGaps({ rpc: fundingRpc, token: chain.token, state, wallets: paid.map((w) => w.wallet), windowStartBlock: start, maxCalls: Math.max(0, maxCalls - facts.calls - history.stats.calls), ...share, onProgress });
+      const gapRead = await readFundingGaps({ rpc: fundingRpc, ...fundingLane, token: chain.token, state, wallets: paid.map((w) => w.wallet), windowStartBlock: start, maxCalls: Math.max(0, maxCalls - facts.calls - history.stats.calls), ...share, onProgress });
       // The same rule the fold applies: a transfer the board would count is a
       // payment, anything larger is not a tool call.
       const classify = (wallet, micro) => {
@@ -1387,6 +1403,10 @@ export async function runLeaderboard(overrides = {}) {
       const g = gapRead.stats;
       fundingScan = {
         calls: facts.calls + h.calls + gapRead.stats.calls, refusals: facts.refusals + h.refusals + (gapRead.stats.refusals || 0), wallets: facts.wallets,
+        // The history read by address (the keyed lane): wallets read by it,
+        // its calls (in historyCalls too), wallets past their calls (they
+        // wait), and why it was put down for the scan. Absent on another lane.
+        ...(keyedFunding ? { historyWalletsByAddress: h.byAddress, historyTransferCalls: h.transferCalls, historyWalletsByAddressTooLarge: h.transferTooLarge, ...(h.transferOff ? { historyByAddressOff: h.transferOff } : {}) } : {}),
         historyCalls: h.calls, historyWallets: h.wallets, historyWalletsRead: h.read, historyWalletsFailed: h.failed, historyPayers: h.payers, historyPayersFunded: h.funded, creditReads: h.creditReads,
         // Counts only: wallets whose reads went past their share, were refused
         // over the narrowest range, need more calls than a scan has (or lost
@@ -1407,7 +1427,7 @@ export async function runLeaderboard(overrides = {}) {
         partial: facts.behind > 0 || !!facts.transportError || h.failed > 0 || h.waiting > 0 || !!h.transportError || gapRead.stats.failed > 0 || gapRead.stats.waiting > 0 || facts.budgetExhausted || h.budgetExhausted || gapRead.stats.budgetExhausted || !!ctl.stop,
         stateWallets: state.wallets.size, statePairs: fundingPairCount(state), stateKnownPayers: fundingKnownCount(state),
       };
-      onProgress(`      funding read: ${fundingScan.calls} eth_getLogs call(s) over ${facts.wallets} wallet(s) (${h.calls} for ${h.payers} new payer(s)), ${facts.caughtUp} caught up${facts.behind ? `, ${facts.behind} behind` : ""}${h.failed ? `, ${h.failed} with history pending` : ""}${fundingReadNotes(fundingScan)}`);
+      onProgress(`      funding read: ${fundingScan.calls} call(s)${h.byAddress ? ` (${h.byAddress} wallet history read(s) by address)` : ""} over ${facts.wallets} wallet(s) (${h.calls} for ${h.payers} new payer(s)), ${facts.caughtUp} caught up${facts.behind ? `, ${facts.behind} behind` : ""}${h.failed ? `, ${h.failed} with history pending` : ""}${fundingReadNotes(fundingScan)}`);
     } catch (e) {
       fundingScan = { error: redactSecrets(String(e?.message || e)).slice(0, 160), partial: true };
       onProgress(`      funding read failed: ${fundingScan.error}`);

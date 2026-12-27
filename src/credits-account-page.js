@@ -7,8 +7,9 @@
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
-import { signInLifeWords, lowBalanceWords } from "./credits-figures.js";
+import { signInLifeWords, lowBalanceRuleWords } from "./credits-figures.js";
 import { startTemplate, START_CSS } from "./credits-start.js";
+import { creditsPersonalUsOn, personalUseNote } from "./credits-sales.js";
 
 export const ACCOUNT_CSS = `
   .acct-bal{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-4h);margin-top:var(--sp-2)}
@@ -24,8 +25,9 @@ export const ACCOUNT_CSS = `
   .acct-row input{min-height:40px;width:9em;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:0 var(--sp-2)}
   .acct-row select{min-height:40px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:var(--fs-md);padding:0 var(--sp-2)}
   .acct-row label{display:flex;flex-direction:column;gap:var(--sp-1);font-size:var(--fs-sm);font-weight:500;color:var(--ink)}
+  .acct-row label{min-width:0;max-width:100%}.acct-row select{max-width:100%}
   .acct-check{display:flex!important;flex-direction:row!important;align-items:center;gap:var(--sp-2);min-height:24px;font-weight:400!important;color:var(--muted)!important}
-  .acct-section{margin-top:var(--sp-5)}
+  .acct-section{margin-top:var(--sp-5)}#app,.acct-section>.acct-card,#app>.acct-card{margin-top:var(--sp-3)}
   .acct-section h3{font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-1);color:var(--ink)}
   .acct-section h2,.acct-name{font-weight:700;font-size:var(--fs-lg);line-height:1.3;margin:0 0 var(--sp-1);color:var(--ink)}
   .acct-section p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:var(--sp-1) 0 0;max-width:var(--measure)}
@@ -66,7 +68,7 @@ export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", st
     <h1>Your credits balance</h1>
     <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>
   </header>
-  <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-pay="${esc(String(payPhrase || "card"))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
+  <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-pay="${esc(String(payPhrase || "card").replace(" (USDC)", ""))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
   ${startTemplate(start)}
   <template id="acct-signin">
     <section class="acct-signin">
@@ -78,7 +80,8 @@ export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", st
           <button class="btn btn-primary" type="submit">Email me a sign-in code</button>
           <div class="err" id="err-email" aria-live="polite"></div>
         </form>
-        <p class="note">The code works once, for ${signInLifeWords()}. Keys are stored only as a hash, so a lost key cannot be shown again; once signed in you can issue a new one.</p>
+        <p class="note">We email you a six-digit code: no password to remember. The code works once, for ${signInLifeWords()}. After you sign in you pay at checkout, then use your credits from this page, your AI app or your own code.</p>${creditsPersonalUsOn() ? `
+        <p class="note" id="acct-personal"><strong>Buying for yourself?</strong> ${personalUseNote()}</p>` : ""}
       </div>
     </section>
   </template>
@@ -136,7 +139,7 @@ export function creditsNoticeOffPage(baseUrl, keyId, k) {
 <div class="wrap ml-col" style="padding-top:var(--sp-6);">
   <div class="status">
     <h2>Stop low-balance emails</h2>
-    <p>We email you once each time the balance on key <span style="font-family:var(--font-mono)">${esc(keyId)}</span> drops under ${lowBalanceWords()}. Receipts and sign-in links still arrive.</p>
+    <p>We email you once each time the balance on key <span style="font-family:var(--font-mono)">${esc(keyId)}</span> drops under ${lowBalanceRuleWords()}. Receipts and sign-in links still arrive.</p>
     <form method="post" action="/credits/low-balance/off" style="margin-top:var(--sp-4h)">
       <input type="hidden" name="key" value="${esc(keyId)}"><input type="hidden" name="k" value="${esc(k)}"><input type="hidden" name="confirm" value="1">
       <button class="btn btn-primary" type="submit">Stop these emails</button>

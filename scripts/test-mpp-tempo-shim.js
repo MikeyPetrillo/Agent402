@@ -193,15 +193,16 @@ try {
 }
 
 const PATH_USD_ADDRESS = "0x20c0000000000000000000000000000000000000";
+const DEFAULT_TEMPO_TOKENS = ["0x20C000000000000000000000b9537d11c60E8b50", "0x20c0000000000000000000006a37DA5C996874BE"]; // USDC.e, then OUSD
 proc = await boot({ ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY: "" });
 try {
   await waitHealthy();
   const r402 = await fetch(`${B}/api/uuid`);
   const wwwAuth = r402.headers.get("www-authenticate");
   const challenges = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": wwwAuth }));
-  const tempoCh = challenges.find((c) => c.method === "tempo");
-  ok(!!tempoCh, "tempo challenge still minted with TEMPO_CURRENCY unset (currency now has a default)");
-  ok(tempoCh?.request?.currency === PATH_USD_ADDRESS, `defaults to PathUSD's verified address when TEMPO_CURRENCY is unset (got ${tempoCh?.request?.currency})`);
+  const tempoChs = challenges.filter((c) => c.method === "tempo" && c.intent === "charge");
+  ok(tempoChs.length > 0, "tempo challenge still minted with TEMPO_CURRENCY unset (currency now has a default)");
+  ok(tempoChs.map((c) => c.request?.currency).join() === DEFAULT_TEMPO_TOKENS.join(), `defaults to USDC.e then OUSD when TEMPO_CURRENCY is unset (got ${tempoChs.map((c) => c.request?.currency).join()})`);
 } finally {
   proc.kill("SIGKILL");
 }

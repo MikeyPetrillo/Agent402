@@ -30,12 +30,14 @@
 // The 13F information table is fetched only when its DECLARED SIZE is under a
 // cap: the largest index complexes publish tables in the tens of megabytes, and
 // a free page must be able to decline that read.
+import { brandName } from "./own-copy.js";
+import { sellerOrgLd } from "./site-org.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgRef } from "./site-org.js";
 import { createJsonDocument } from "./json-document.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbLd as sharedBreadcrumbLd, sepRowCss, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
-import { HUMAN_PRODUCTS } from "./human-checkout.js";
+import { HUMAN_PRODUCTS, NOT_ON_SALE_HERE, cardReportsOnSale } from "./human-checkout.js";
 import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS, INSIDER_MAX_DAYS } from "./tools/insider-flow-kit.js";
 import { FUND_TIERS } from "./tools/fund-report-kit.js";
 import { DOSSIER_TIERS } from "./tools/dossier-kit.js";
@@ -584,7 +586,7 @@ function buySection({ family, input, headline, blurb, alertKind = null }) {
   return `${alertKind ? alertFormHtml({ kind: alertKind, target: input, source: `/reports/${family.key || alertKind}` }) : ""}<div class="pg-buy">
   <h2>${esc(headline)}</h2>
   <p>${esc(blurb)}</p>
-  <button class="btn btn-primary" data-buy-product="${esc(family.product)}" data-buy-input="${esc(input)}">Get the full report, $${esc(price)} →</button>
+  ${cardReportsOnSale() ? `<button class="btn btn-primary" data-buy-product="${esc(family.product)}" data-buy-input="${esc(input)}">Get the full report, $${esc(price)} →</button>` : `<p class="note" data-not-on-sale><b>${NOT_ON_SALE_HERE}</b></p>`}
   <div class="err" id="err-buy"></div>
   <div class="pg-agent"><span>agents: <code>${esc(family.route)}</code></span> <span>with <code>${esc(family.agentBody(input))}</code></span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
   <p class="note pg-meta-tags" style="margin-top:var(--sp-3);"><span><a href="/tools/${esc(family.toolSlug)}" style="color:var(--muted);">Sample output and API docs</a></span><span><a href="/reports" style="color:var(--muted);">all reports</a></span></p>
@@ -607,8 +609,8 @@ function productLd(baseUrl, family, name, description, canonical) {
     "@context": "https://schema.org", "@type": "Product",
     name: `${p.label}: ${name}`, description,
     image: `${baseUrl}/tools/${p.slug}/card.png`,
-    brand: { "@type": "Brand", name: "Agent402" },
-    offers: { "@type": "Offer", price: (p.price / 100).toFixed(2), priceCurrency: "USD", availability: "https://schema.org/InStock", url: canonical, seller: { "@type": "Organization", name: "Havok Holdings LLC" } },
+    brand: { "@type": "Brand", name: brandName() },
+    offers: { "@type": "Offer", price: (p.price / 100).toFixed(2), priceCurrency: "USD", availability: `https://schema.org/${cardReportsOnSale() ? "InStock" : "OutOfStock"}`, url: canonical, seller: sellerOrgLd(baseUrl) },
   };
 }
 function datasetLd(baseUrl, { name, description, canonical, modified }) {

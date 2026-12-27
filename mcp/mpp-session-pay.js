@@ -112,13 +112,13 @@ export function depositFor(option, maxRaw) {
  *  state lives in the method's own store, so a later call on the same origin
  *  signs a voucher on the open channel. */
 export async function sessionClient({ account, rpcUrl, recipient, maxDepositRaw, maxAtomicRaw, escrow }) {
-  const { Session } = await import("mppx/tempo");
+  const { tempo: tempoMethods } = await import("mppx/client");
   const { createClient, http } = await import("viem");
   const { tempo } = await import("viem/chains");
   const url = rpcUrl || tempo.rpcUrls.default.http[0];
   const client = createClient({ account, chain: tempo, transport: http(url) });
   let entry = null;
-  const method = Session.Client.session({
+  const method = tempoMethods.session({
     account,
     getClient: async () => client,
     maxDeposit: (toUsd(maxDepositRaw)).toFixed(SESSION_DECIMALS),

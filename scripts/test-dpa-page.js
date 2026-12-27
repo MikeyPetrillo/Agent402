@@ -77,7 +77,7 @@ ok(!/#[0-9a-fA-F]{3,6}\b/.test(readFileSync(new URL("../src/dpa.js", import.meta
   }
   const server = serverSource();
   ok(/const OP_SESSION_IDLE_MS = opSessionIdleMs\(\);/.test(server) && /import \{ OP_SESSION_TTL_MS, opSessionIdleMs \} from "\.\/operator-session-limits\.js";/.test(server), "the server enforces the same session limits the page states");
-  ok(/app\.get\("\/dpa", \(_req, res\) => htmlCache\(res, 300, 900\)\.send\(dpaPage\(BASE_URL\)\)\);/.test(server), "served at /dpa, cached like the legal pages");
+  ok(/app\.get\("\/dpa", \(_req, res\) => htmlCache\(res, 300, 900\)\.send\(HOSTED \? dpaPage\(BASE_URL\) : operatorNoticePage\(BASE_URL, "dpa"\)\)\);/.test(server), "served at /dpa on the hosted service (a server run by someone else shows its operator's notice), cached like the legal pages");
 }
 
 // The page-speed beacon measures visits to our own site, where we are the

@@ -50,30 +50,32 @@ const text = decodeEntities(stripTags(stripInlineTags(own))).replace(/\s+/g, " "
 
 const edge = readFileSync(new URL("../tollbooth/edge.js", import.meta.url), "utf8");
 ok(/if \(mode === "all"\) return true;/.test(pkg)
-  && /if \(mode === "strict"\) return isBot\(req\.headers\["user-agent"\] \|\| ""\) \|\| !looksHuman\(req\);/.test(pkg)
-  && /if \(mode === "strict"\) return isBot\(request\.headers\.get\("user-agent"\) \|\| ""\) \|\| !looksHuman\(request\);/.test(edge),
-  "the middleware and the Worker define all = every client, strict = known AI crawlers plus anything not a real browser");
-ok(text.includes("all: charge every client") && text.includes("strict: charge known AI crawlers and anything not a browser") && !/paywall everyone|everything non-human/.test(text),
+  && [pkg, edge].every((src) => /strictCharges = makeStrictRule\(\{ charged: agentLists\.charged,/.test(src) && /if \(mode === "strict"\) return strictCharges\(/.test(src)),
+  "the middleware and the Worker define all = every client, and read strict from the one rule in bots.js");
+ok(text.includes("all: charge every client") && text.includes("strict: charge AI crawlers and anything not a browser, search engine, link preview or monitor") && !/paywall everyone|everything non-human/.test(text),
   "mode labels say what each mode charges (all charges people too; strict passes real browsers)");
-ok(/observe = config\.observe/.test(pkg) && !/mode: "observe"/.test(own) && text.includes("observe: true"),
+ok(/readObserve\(observeOption/.test(pkg) && !/mode: "observe"/.test(own) && text.includes("observe: true"),
   "observe is shown as the boolean option it is, never as a mode value (which would charge)");
 ok(!/statsToken/.test(pkg) && !/statsToken|\?token=/.test(own), "no statsToken option and no ?token= query: neither exists in the package");
-ok(/TOLLBOOTH_ADMIN_TOKEN/.test(pkg) && /startsWith\("Bearer "\)/.test(pkg) && text.includes("TOLLBOOTH_ADMIN_TOKEN gates both and is read from an Authorization: Bearer header"),
-  "the dashboard token is the proxy's TOLLBOOTH_ADMIN_TOKEN, sent as a Bearer header");
+const adminAuth = readFileSync(new URL("../tollbooth/admin-auth.js", import.meta.url), "utf8");
+const workerSrc = readFileSync(new URL("../tollbooth/worker.js", import.meta.url), "utf8");
+ok(/TOLLBOOTH_ADMIN_TOKEN/.test(pkg) && /TOLLBOOTH_ADMIN_TOKEN/.test(workerSrc) && /\^Bearer\\s\+/.test(adminAuth) && /LOGIN_PATH = "\/__tollbooth\/login"/.test(adminAuth)
+  && text.includes("TOLLBOOTH_ADMIN_TOKEN makes the page and the JSON private: open /__tollbooth in a browser and sign in with the token, or send it in an Authorization: Bearer header"),
+  "the dashboard token is TOLLBOOTH_ADMIN_TOKEN on the proxy and the Worker, entered in the browser sign-in or sent as a Bearer header");
 ok(text.includes("reverse proxy (npx agent402-tollbooth) and the Cloudflare Worker also serve a dashboard at /__tollbooth"),
   "the /__tollbooth dashboard is attributed to the proxy and the Worker, not the middleware");
-ok(/adaptive = config\.adaptive \?\? \(process\.env\.TOLLBOOTH_ADAPTIVE === "true"\)/.test(pkg) && text.includes("adaptive: true raises its difficulty"),
+ok(/adaptive = config\.adaptive \?\? readBool\(setting\("TOLLBOOTH_ADAPTIVE"\), "TOLLBOOTH_ADAPTIVE"\)/.test(pkg) && text.includes("adaptive: true raises its difficulty"),
   "adaptive proof-of-work is described as the opt-in it is");
 ok(!/waitlist|platform proxy|platform gateways|href="\/compare"/i.test(own), "no retired comparison copy or link");
 ok(!/GPTBot|ClaudeBot|CCBot|Perplexity|Googlebot|Coinbase/.test(text), "no third-party company or bot names in the copy");
 ok(!/Solana|Stellar/.test(text), "no chain the shown snippet cannot settle (the CLI and this snippet settle EVM USDC; Solana/Stellar need another scheme)");
-ok(text.includes("One file: middleware.js") && readFileSync(new URL("../tollbooth/deploy/nextjs/middleware.js", import.meta.url), "utf8").length > 0,
+ok(text.includes("One file: proxy.js on Next.js 16, middleware.js before.") && readFileSync(new URL("../tollbooth/deploy/nextjs/middleware.js", import.meta.url), "utf8").length > 0,
   "the Next.js template is the middleware.js file it ships");
 ok(/activePath: "\/sell"/.test(readFileSync(new URL("../src/tollbooth-landing.js", import.meta.url), "utf8")), "the page highlights Sell in the nav");
 
 // ---- 2. render the snippet the way the browser does -------------------------
 const snippetJs = readFileSync(new URL("../assets/js/tollbooth-snippet.js", import.meta.url), "utf8");
-function renderSnippet(mode, wallet = "0x000000000000000000000000000000000000dEaD", price = "$0.002") {
+function renderSnippet(mode, wallet = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", price = "$0.002") {
   const els = {
     wallet: { value: wallet, addEventListener() {} },
     price: { value: price, addEventListener() {} },
@@ -154,7 +156,7 @@ const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update
   const payFetch = wrapFetchWithPayment(fetch, client);
   r = await payFetch(`${base}/article`, { headers: BOT });
   ok(r.status === 200 && r.headers.get("x-tollbooth-paid") === "x402" && (await r.text()) === "the article", "bots: a stock @x402/fetch client pays and is served");
-  ok(settles.length === 1 && settles[0].paymentRequirements?.payTo === "0x000000000000000000000000000000000000dEaD",
+  ok(settles.length === 1 && settles[0].paymentRequirements?.payTo === "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
     "bots: the x402 middleware settled the payment once, to the payTo in the snippet");
   ok(gate.stats().x402Paid === 1 && gate.stats().powSolved === 1, "bots: gate.stats() counts the x402 payment and the proof-of-work");
 }
@@ -163,7 +165,9 @@ const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update
   let r = await fetch(`${base}/article`, { headers: BROWSER });
   ok(r.status === 200, "strict: a real browser request (browser user-agent asking for HTML) passes");
   r = await fetch(`${base}/article`, { headers: { "user-agent": "curl/8.4.0" } });
-  ok(r.status === 402, "strict: anything that is not a real browser is charged");
+  ok(r.status === 402, "strict: a script is charged");
+  r = await fetch(`${base}/article`, { headers: { "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" } });
+  ok(r.status === 200, "strict: a search engine passes");
 }
 {
   const { base } = await boot("all");
@@ -181,7 +185,7 @@ const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update
   // Name the gate so the test can read its stats; nothing else changes.
   // and the wallet placeholder a reader replaces gets a real address.
   const named = code.replace("app.use(createTollbooth({ payTo, price, x402 }));", "const gate = createTollbooth({ payTo, price, x402 });\napp.use(gate);")
-    .replace('const payTo = "0xYourWallet";', 'const payTo = "0x000000000000000000000000000000000000dEaD";');
+    .replace('const payTo = "0xYourWallet";', 'const payTo = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";');
   ok(named !== code, "/integrations/tollbooth: the example mounts createTollbooth({ payTo, price, x402 })");
   const { base, gate } = await boot("integration", named);
   let r = await fetch(`${base}/article`, { headers: BOT });
@@ -192,6 +196,40 @@ const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update
   r = await wrapFetchWithPayment(fetch, client)(`${base}/article`, { headers: BOT });
   ok(r.status === 200 && settles.length === before + 1, "/integrations/tollbooth: a stock x402 client pays and the payment settles once");
   ok(gate.stats().x402Paid === 1, "/integrations/tollbooth: gate.stats() counts it");
+}
+
+{
+  // A plain node:http site (no Express): the same stock x402 middleware, a
+  // stock client, the stub facilitator. The payment settles once, after the
+  // site's own handler answered.
+  const { paymentMiddleware } = await import("@x402/express");
+  const { HTTPFacilitatorClient, x402ResourceServer } = await import("@x402/core/server");
+  const { ExactEvmScheme } = await import("@x402/evm/exact/server");
+  const { createTollbooth } = await import("../tollbooth/index.js");
+  const payTo = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  const x402 = paymentMiddleware(
+    { "/*": { accepts: [{ scheme: "exact", network: "eip155:8453", price: "$0.002", payTo }], description: "paid access", mimeType: "text/plain" } },
+    new x402ResourceServer(new HTTPFacilitatorClient({ url: process.env.X402_FACILITATOR_URL })).register("eip155:8453", new ExactEvmScheme()),
+  );
+  const gate = createTollbooth({ payTo, price: "$0.002", x402 });
+  const server = createServer((req, res) => gate(req, res, () => { res.setHeader("Content-Type", "text/plain"); res.end("the article"); }));
+  servers.push(server);
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  let r = await fetch(`${base}/article`, { headers: BROWSER });
+  ok(r.status === 200 && (await r.text()) === "the article", "node:http: a person browsing is served free");
+  r = await fetch(`${base}/article`, { headers: BOT });
+  const quote = await r.json();
+  ok(r.status === 402 && r.headers.get("payment-required") && /Payment /.test(r.headers.get("www-authenticate") || "") && quote.proofOfWork?.challenge && quote.accepts?.[0]?.payTo === payTo,
+    "node:http: a known AI crawler gets the gate's 402 with the x402 offer, an MPP challenge and a proof-of-work");
+  const before = settles.length;
+  const client = new x402Client();
+  registerExactEvmScheme(client, { signer: privateKeyToAccount(generatePrivateKey()) });
+  r = await wrapFetchWithPayment(fetch, client)(`${base}/article`, { headers: BOT });
+  ok(r.status === 200 && r.headers.get("x-tollbooth-paid") === "x402" && r.headers.get("payment-response") && (await r.text()) === "the article",
+    "node:http: a stock @x402/fetch client pays and is served the site's own answer");
+  ok(settles.length === before + 1 && settles[settles.length - 1].paymentRequirements?.payTo === payTo && gate.stats().x402Paid === 1,
+    "node:http: the payment settled once, to the configured payTo, and gate.stats() counts it");
 }
 
 for (const s of servers) await new Promise((r) => s.close(() => r()));

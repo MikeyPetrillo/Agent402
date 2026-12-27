@@ -64,6 +64,52 @@ const turn = () => new Promise((r) => setTimeout(r, 5));
   const S = createShortLifeRuns({ limits: slow, on: true });
   S.hold("w", 10).release(); await turn(); await turn(); await turn();
   ok((await limits.windowRead(SHORT_LIFE_NAME, "w", { windowMs: 1000 })).sum === 0, "a run that ends before its entry lands leaves none behind");
+  // A WALLET THAT HAS PAID: its runs going count alone only past what its paid history covers.
+  {
+    const cuts = createCutRuns({ limits: createMemoryLimits() }), bar = CUT_RUNS_MAX * 10;
+    const paid = (going, headroom, own = 0) => cuts.due("w", 10, going, { alone: false, own, headroom });
+    ok(await paid(bar + 99, 100) === false && await paid(bar + 100, 100) === true && await paid(bar + 100, () => 100) === true && await paid(Promise.resolve(bar + 100), 100) === true, "a paying wallet's runs going settle the next first once they pass what its history covers, on every process's figure");
+    ok(await paid(bar, 0) === true && await paid(bar - 1, 0) === false && await cuts.due("w", 10, bar - 1) === false && await cuts.due("w", 10, bar) === true, "a record that covers nothing is held as a wallet that never paid, and that wallet is as it was");
+    ok(await paid(1e12, undefined) === false && await paid(1e12, Infinity) === false && await paid(1e12, () => { throw new Error("no ledger"); }) === false && await paid(1e12, NaN) === false, "a history that cannot be read never counts a paying wallet's runs alone, as before");
+    let reads = 0;
+    await paid(bar - 1, () => { reads++; return 0; });
+    ok(reads === 0, "the history is read only once the runs going reach the first figure");
+    // One figure for every process: two processes' runs come to the cap together, not each.
+    const limits = createMemoryLimits(), P1 = createShortLifeRuns({ limits, on: true }), P2 = createShortLifeRuns({ limits, on: true });
+    const held = [];
+    for (let i = 0; i < CUT_RUNS_MAX + 2; i++) held.push((i % 2 ? P2 : P1).hold("p", 10));
+    const next = P2.hold("p", 10);
+    ok(next.own < bar + 20 && await next.before === bar + 20 && await cuts.due("p", 10, next.before, { alone: false, own: next.own, headroom: 20 }) === true && await cuts.due("p", 10, next.before, { alone: false, own: next.own, headroom: 21 }) === false, `the cap is counted over every process, not once for each (${next.own} here, ${await next.before} in all)`);
+    for (const r of [...held, next]) r.release();
+  }
+  // What a wallet's history covers (src/paid-record.js): PAID_HEADROOM_X times what the ledger shows it has paid.
+  {
+    const pr = await import("../src/paid-record.js");
+    const W = "0x" + "ab".repeat(20);
+    pr._resetPaidRecordForTest();
+    pr.setPaidRecordLedger({});
+    ok(pr.paidHeadroomMicro(W) === 0 && pr.paidHeadroomMicro("") === 0, "a wallet with no paid record has no headroom");
+    let usd = 0.001, sumReads = 0, loaded = true, has = true;
+    pr.setPaidRecordLedger({ payerHasPaidSale: () => has, salesLedgerLoaded: () => loaded, payerPaidUsd: () => { sumReads++; if (usd === null) throw new Error("away"); return usd; } });
+    ok(pr.paidHeadroomMicro(W, 1_000) === Math.round(0.001 * pr.PAID_HEADROOM_X * 1e6), `one cheap payment covers ${pr.PAID_HEADROOM_X} times its own price and no more (${pr.paidHeadroomMicro(W, 1_000)} micro-dollars)`);
+    usd = 25;
+    ok(pr.paidHeadroomMicro(W, 2_000) === Math.round(0.001 * pr.PAID_HEADROOM_X * 1e6) && pr.paidHeadroomMicro(W, 1_000 + 60_000) === 25 * pr.PAID_HEADROOM_X * 1e6 && sumReads === 2, "the sum is kept a short time, then read again: a regular buyer's headroom grows with what it paid");
+    pr._resetPaidRecordForTest();
+    usd = null;
+    ok(pr.paidHeadroomMicro(W) === Infinity, "a sum that cannot be read limits nothing");
+    usd = 5; loaded = false;
+    ok(pr.paidHeadroomMicro(W) === Infinity, "nor does a ledger not yet loaded");
+    loaded = true; has = false;
+    ok(pr.paidHeadroomMicro(W) === 0, "control: a wallet the ledger does not know has none");
+    has = true; usd = 0; pr.notePaidSettlement(W);
+    ok(pr.paidHeadroomMicro(W) === 0, "a settlement the ledger does not show yet covers nothing by itself");
+    ok(pr.notePaidAmount(W, 0.02) === true && pr.notePaidAmount(W, 0.03) === true && pr.notePaidAmount(W, -1) === false && pr.paidHeadroomMicro(W) === Math.round(0.05 * pr.PAID_HEADROOM_X * 1e6), "what this process saw it pay counts at once, before the ledger shows it");
+    usd = 1; pr._setPaidUsdForTest(null);
+    ok(pr.paidHeadroomMicro(W, 5 * 60_000) === 1 * pr.PAID_HEADROOM_X * 1e6, "the larger of the two figures counts, never their sum");
+    pr.setPaidRecordLedger({ payerHasPaidSale: () => true, salesLedgerLoaded: () => true });
+    ok(pr.paidHeadroomMicro(W) === Infinity, "with no sum to read a paying wallet is as it was");
+    pr._resetPaidRecordForTest(); pr.setPaidRecordLedger({});
+  }
   const M = createShortLifeRuns({ on: false }), h = M.hold("w", 10);
   ok(h.before === 0 && M.inFlight("w") === 10 && (h.release(), M.inFlight("w")) === 0, "with no shared store the count is this process's own, read at once");
 }

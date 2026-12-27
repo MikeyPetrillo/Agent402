@@ -156,7 +156,7 @@ export const BLS_RUN_READ_CAP = 12;
 export const CG_NIGHTLY_READ_CAP = 200;
 export const CG_EXAMPLE_READS = Object.freeze({
   "crypto-price": 2, "stablecoin-peg": 2, "exchanges": 2, "rwa-asset": 2,
-  "chain-board": 3, "token-diligence": 4, "dex-volume-board": 3, "dex-pool-health": 3,
+  "chain-board": 3, "token-diligence": 4, "dex-pool-health": 3,
   // The derivatives list is paged: its example (one coin at the default floor)
   // reads about 18 pages, at most its page cap (FUNDING_PAGE_CAP).
   "funding-screener": 24,

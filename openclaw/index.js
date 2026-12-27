@@ -6,8 +6,8 @@ import { mkdirSync, openSync, writeSync, fchmodSync, closeSync, constants as fsC
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { buildProvider, setActiveProxy, setCachedRoutes, DEFAULT_PORT, PLUGIN_ID } from "./provider.js";
-import { startProxy, loadRoutes, DEFAULT_UPSTREAM } from "./proxy.js";
-import { stripTrailingSlashes } from "./models.js";
+import { startProxy, loadRoutes, resolveUpstream, envKeysGoTo, cleanCreditsKey, isCreditsKeyForm, keySpaceNote } from "./proxy.js";
+export { cleanCreditsKey, isCreditsKeyForm };
 import { readOwnFile } from "./staged-write.js";
 import { acceptUsd, acceptAmount, guardSignedAmount, acceptValidityTooLong, MAX_VALIDITY_SECONDS } from "./known-assets.js";
 export { acceptUsd, acceptAmount, signedPaymentProblem, signedValidityProblem, KNOWN_ASSETS, MAX_VALIDITY_SECONDS } from "./known-assets.js";
@@ -33,7 +33,7 @@ export const SPEND_FILE = () => join(CONFIG_DIR(), "model-provider-spend.json");
 const WALLET_KEY_SHAPE = /^0x[0-9a-fA-F]{64}$/;
 
 /** Generate a fresh EVM spending key into `file` (directory 0700, file 0600,
- *  never overwriting an existing file). Needs viem (an optional peer).
+ *  never overwriting an existing file). Needs viem (installed with this package).
  *  Returns { address, file, created }: created is false when the file already
  *  held a key (its address is read back). Null when viem is not installed or
  *  the file holds no key. */
@@ -63,28 +63,50 @@ export async function createWalletFile(file) {
 
 /** Wallet key precedence: plugin config > env > ~/.openclaw/agent402/wallet.key
  *  (the wallet `setup` generates when no payment method exists yet) > the
- *  config directory's wallet.key (the wallet `start` generates). Only a
- *  well-formed 0x + 64 hex key counts; anything else is "no wallet". */
+ *  config directory's wallet.key (the wallet `start` generates) > the names
+ *  other Agent402 packages read, AGENT_KEY then EVM_PRIVATE_KEY, and those only
+ *  while no credits key is set. Only a well-formed 0x + 64 hex key counts;
+ *  anything else is "no wallet". While pluginConfig.upstream is an address
+ *  envKeysGoTo refuses, only pluginConfig.walletKey counts. */
 export function resolveWalletKey(pluginConfig = {}) {
   const cands = [
     typeof pluginConfig.walletKey === "string" ? pluginConfig.walletKey.trim() : "",
-    (process.env.AGENT402_WALLET_KEY || "").trim(),
   ];
+  if (!envKeysGoTo(pluginConfig.upstream)) return cands.find((k) => WALLET_KEY_SHAPE.test(k)) || null;
+  cands.push((process.env.AGENT402_WALLET_KEY || "").trim());
   for (const f of [WALLET_KEY_FILE(), CONFIG_WALLET_KEY_FILE()]) {
     // Read only a plain file this user owns (./staged-write.js readOwnFile).
     try { cands.push(readOwnFile(f).trim()); } catch { /* missing or refused */ }
   }
+  if (!resolveCreditsKey(pluginConfig)) for (const n of ["AGENT_KEY", "EVM_PRIVATE_KEY"]) {
+    const k = String(process.env[n] || "").trim();
+    cands.push(/^[0-9a-fA-F]{64}$/.test(k) ? `0x${k}` : k);
+  }
   return cands.find((k) => WALLET_KEY_SHAPE.test(k)) || null;
 }
 
-/** Credits key precedence: plugin config > env > ~/.openclaw/agent402/credits.key. */
+/** Credits key precedence: plugin config > env > ~/.openclaw/agent402/credits.key.
+ *  While pluginConfig.upstream is an address envKeysGoTo refuses, only the
+ *  plugin config counts. */
 export function resolveCreditsKey(pluginConfig = {}) {
-  const fromCfg = typeof pluginConfig.creditsKey === "string" ? pluginConfig.creditsKey.trim() : "";
+  const fromCfg = typeof pluginConfig.creditsKey === "string" ? cleanCreditsKey(pluginConfig.creditsKey) : "";
   if (fromCfg) return fromCfg;
-  const fromEnv = (process.env.AGENT402_CREDITS_KEY || "").trim();
+  if (!envKeysGoTo(pluginConfig.upstream)) return null;
+  const fromEnv = cleanCreditsKey(process.env.AGENT402_CREDITS_KEY);
   if (fromEnv) return fromEnv;
-  try { return readOwnFile(CREDITS_KEY_FILE()).trim(); } catch { /* missing or refused */ }
+  try { return cleanCreditsKey(readOwnFile(CREDITS_KEY_FILE())); } catch { /* missing or refused */ }
   return null;
+}
+
+/** The sentence to print when a key set in the environment or stored on this
+ *  computer is not used, because pluginConfig.upstream (named by `from`) is an
+ *  address envKeysGoTo refuses; "" when nothing is held back. */
+export function heldKeysNotice(pluginConfig = {}, from = "upstream in the plugin config") {
+  if (envKeysGoTo(pluginConfig.upstream) || resolveCreditsKey(pluginConfig) || resolveWalletKey(pluginConfig)) return "";
+  const anywhere = { ...pluginConfig, upstream: undefined };
+  const kind = resolveCreditsKey(anywhere) ? "credits key" : resolveWalletKey(anywhere) ? "wallet key" : "";
+  if (!kind) return "";
+  return `the ${kind} from the environment or stored on this computer is not used at ${pluginConfig.upstream}, because that address came from ${from}. To pay there with it, set the address with AGENT402_URL instead${from.startsWith("--") ? "" : `, or set ${kind === "credits key" ? "creditsKey" : "walletKey"} in the plugin config`}`;
 }
 
 // x402 wallet payment - optional (peer deps) and, when the wallet has a
@@ -121,11 +143,20 @@ export function uncappedAcknowledged(pluginConfig = {}) {
 }
 /** Kept for callers of earlier releases: `off` needs no acknowledgment now. */
 export const uncappedRefused = () => false;
+/** A cap read under both of its names: the lower one, a value that does not
+ *  parse counting as `bad`. AGENT402_MAX_USD_PER_DAY=0 lets nothing be paid, as
+ *  in the other Agent402 packages; 0 under this package's own names is off. */
+function lowestSet(names, bad) {
+  const set = names.filter((n) => Object.prototype.hasOwnProperty.call(process.env, n)).map((name) => {
+    const raw = process.env[name];
+    return { name, raw: name === "AGENT402_MAX_USD_PER_DAY" && String(raw).trim() !== "" && Number(raw) === 0 ? "0.000001" : raw };
+  });
+  return set.sort((a, b) => (readCap(a.raw) ?? bad) - (readCap(b.raw) ?? bad))[0] ?? null;
+}
 /** The configured per-call value and where it came from, or null when unset. */
 function capSetting(pluginConfig = {}) {
   if (pluginConfig.maxPerCallUsd != null) return { name: "maxPerCallUsd", raw: pluginConfig.maxPerCallUsd };
-  if (Object.prototype.hasOwnProperty.call(process.env, "AGENT402_MAX_PER_CALL_USD")) return { name: "AGENT402_MAX_PER_CALL_USD", raw: process.env.AGENT402_MAX_PER_CALL_USD };
-  return null;
+  return lowestSet(["AGENT402_MAX_PER_CALL_USD", "AGENT402_MAX_PER_CALL"], DEFAULT_MAX_PER_CALL_USD);
 }
 /** Infinity for 0 / off, the amount for a USD number, null when it does not parse. */
 function readCap(raw) {
@@ -142,8 +173,7 @@ function readCap(raw) {
 export const DEFAULT_DAILY_LIMIT_USD = 10;
 function dailySetting(pluginConfig = {}) {
   if (pluginConfig.dailyLimitUsd != null) return { name: "dailyLimitUsd", raw: pluginConfig.dailyLimitUsd };
-  if (Object.prototype.hasOwnProperty.call(process.env, "AGENT402_DAILY_LIMIT_USD")) return { name: "AGENT402_DAILY_LIMIT_USD", raw: process.env.AGENT402_DAILY_LIMIT_USD };
-  return null;
+  return lowestSet(["AGENT402_DAILY_LIMIT_USD", "AGENT402_MAX_USD_PER_DAY"], DEFAULT_DAILY_LIMIT_USD);
 }
 /** The daily cap in USD: the configured value, else `fallback` (Infinity =
  *  off). A value that does not parse keeps `fallback`'s finite default, or
@@ -243,7 +273,7 @@ export async function resolvePayFetch(pluginConfig = {}, log = () => {}) {
       return Object.assign(wrapFetchWithPayment(fetch, client), { x402Client: client, walletAddress: account.address });
     }
   } catch (e) {
-    log(`[agent402-model-provider] x402 wallet payment unavailable (${e?.message || e}); install @x402/fetch @x402/evm viem, or use a credits key`);
+    log(`[agent402-model-provider] x402 wallet payment unavailable (${e?.message || e}); reinstall agent402-model-provider, or use a credits key`);
     return null;
   }
 }
@@ -258,7 +288,7 @@ const plugin = {
   register(api) {
     const cfg = api.pluginConfig || {};
     const port = Number(cfg.port) || DEFAULT_PORT;
-    const upstream = stripTrailingSlashes(cfg.upstream || process.env.AGENT402_UPSTREAM || DEFAULT_UPSTREAM);
+    const { upstream, conflict } = resolveUpstream(cfg.upstream);
     const pricing = String(cfg.pricing || process.env.AGENT402_PRICING || "metered").toLowerCase() === "flat" ? "flat" : "metered";
     const log = (m) => api.logger?.info?.(m);
     api.registerProvider(buildProvider({ port }));
@@ -268,9 +298,13 @@ const plugin = {
         id: "agent402-proxy",
         start: async () => {
           if (started) return;
+          if (conflict) log(`[agent402-model-provider] ${conflict}`);
+          const held = heldKeysNotice(cfg);
+          if (held) log(`[agent402-model-provider] ${held}`);
           const creditsKey = resolveCreditsKey(cfg);
+          if (creditsKey && !isCreditsKeyForm(creditsKey)) log(`[agent402-model-provider] the credits key set here is not one (a402_ and the characters after it)${keySpaceNote(creditsKey)}, so calls will be refused: copy the whole key again, or run \`npx agent402-model-provider setup\`. The value is never printed.`);
           const payFetch = creditsKey ? null : await resolvePayFetch(cfg, log);
-          try { setCachedRoutes(await loadRoutes(upstream, fetch, { pricing })); } catch (e) { log(`[agent402-model-provider] could not read ${upstream}/v1/models yet: ${e?.message || e}`); }
+          try { setCachedRoutes(await loadRoutes(upstream, fetch, { pricing })); } catch (e) { log(`[agent402-model-provider] could not read the models yet: ${e?.message || e}`); }
           const dailyProblem = dailyLimitProblem(cfg);
           if (dailyProblem) log(dailyProblem);
           started = await startProxy({ upstream, creditsKey, payFetch, port, pricing, log, maxPerCallUsd: maxPerCallUsd(cfg), dailyLimitUsd: dailyLimitUsd(cfg), spendFile: Number.isFinite(dailyLimitUsd(cfg)) ? SPEND_FILE() : null });

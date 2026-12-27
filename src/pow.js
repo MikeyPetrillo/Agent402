@@ -63,23 +63,29 @@ const absorbStmt = db.prepare("INSERT OR IGNORE INTO pow_used (challenge, exp) V
 const pruneStmt = db.prepare("DELETE FROM pow_used WHERE exp < ?");
 
 // ── Postgres mode ────────────────────────────────────────────────────────────
-// The single-use check must stay synchronous (the gate in src/server.js calls
-// verifySolution inline), so the local table above stays the check, and the
-// database is the way two containers share it:
-//   - a challenge this container accepts is written to `<schema>.pow_used`
-//     afterwards, through one ordered queue (ON CONFLICT DO NOTHING);
+// Two containers share the used challenges through `<schema>.pow_used`.
+//   - THE GATE (src/server.js) redeems through claimSolution: after the local
+//     checks it INSERTs the challenge (ON CONFLICT DO NOTHING) and the row
+//     count decides, before anything is served. One container gets the row;
+//     every other is refused "challenge already used". The wait is bounded
+//     (POW_PG_CLAIM_MS, default 400 ms). A table that does not answer inside
+//     it: a pure-CPU tool is served on the local check below (the write is
+//     queued, and a second serving in that outage is counted), and a tool the
+//     caller marks `failClosed` (a free tool with a real cost per call) is
+//     refused, so it is never served twice.
+//   - verifySolution stays synchronous for a caller that cannot wait: the
+//     local table is its check and the challenge is written to the shared
+//     table afterwards through one ordered queue. On that path alone a
+//     solution accepted by one container can be accepted by another before
+//     its next refresh (POW_PG_REFRESH_MS, 3 s by default).
 //   - every POW_PG_REFRESH_MS a refresh (under no lease; a plain SELECT on
 //     the used_at index) pulls the challenges written since its last position
-//     into the local table, so a challenge the OTHER container accepted is
-//     refused here from then on. The first load imports the local file once
-//     and pulls every unexpired row before the server listens.
-// THE WINDOW THIS LEAVES: a solution accepted by one container can be
-// accepted again by the other if it arrives there before that container's
-// next refresh (up to POW_PG_REFRESH_MS, 3 s by default, plus the queue's
-// write latency). It is the same class of window the cross-replica replay
-// guard accepts (src/replay-guard.js): a second serving of a pure-CPU tool,
-// never a second charge. A conflict on the write counts it (powReplayStatus)
-// so the size of the window is visible rather than assumed.
+//     into the local table, so a challenge another container accepted is
+//     refused here without a round trip. The first load imports the local
+//     file once and pulls every unexpired row before the server listens.
+// A second serving is a pure-CPU answer, never a charge. Each one is counted
+// (powReplayStatus windowHits), as are the claims the table decided, refused
+// and did not answer.
 // The refresh reads by used_at (the statement's start time) with a margin
 // behind its last position rather than by id: an id assigned earlier can
 // commit later than a higher one, and a position taken from the higher id
@@ -88,6 +94,9 @@ const T = () => `${stateDbSchema()}.pow_used`;
 const PG_REFRESH_MS = clampInt(process.env.POW_PG_REFRESH_MS, 3000, 500, 60_000);
 const PG_REFRESH_MARGIN_MS = 10_000;
 const PG_PRUNE_EVERY_MS = 60_000;
+// The longest a redemption waits for the shared table's answer.
+const PG_CLAIM_MS = clampInt(process.env.POW_PG_CLAIM_MS, 400, 20, 5_000);
+const claimStats = { shared: 0, refused: 0, unanswered: 0, failedClosed: 0, lastWaitMs: 0, maxWaitMs: 0 };
 let pgLoader = null; // the first load, retried until it lands
 // Accepted challenges not yet in the shared table. A failed write keeps them
 // here; the next accept, flush or retry timer writes them. Expired ones are
@@ -196,8 +205,39 @@ export function powReplayReady() { return PG ? pgLoader.ready().then(() => true,
 export async function powReplayFlush() { if (PG) await pgDrain(); }
 /** Postgres mode only: pull the other containers' used challenges now; resolves how many were new here. */
 export async function powReplaySync() { return PG ? pgPull() : 0; }
-/** One word plus the count of accepted solutions the shared table already held (the window above). */
-export function powReplayStatus() { return { mode: PG ? "shared" : "local", windowHits: pgWindowHits }; }
+/** One word plus the count of accepted solutions the shared table already held
+ *  (served twice), and what the atomic claim decided: `shared` won there,
+ *  `refused` already held there, `unanswered` no answer inside the bound,
+ *  `failedClosed` the part of those refused instead of served. */
+export function powReplayStatus() { return { mode: PG ? "shared" : "local", windowHits: pgWindowHits, claims: { ...claimStats, boundMs: PG_CLAIM_MS } }; }
+
+/**
+ * The atomic claim of one challenge in the shared table, waited for at most
+ * PG_CLAIM_MS: "won" (this container inserted the row), "taken" (the row was
+ * there: another container redeemed it) or "unanswered". An insert that
+ * outlives the wait is left to finish: landing late it is this container's
+ * row (or, finding one, a counted second serving), and failing it is queued
+ * for the ordered retry.
+ */
+async function pgClaim(challenge, exp) {
+  const t0 = performance.now();
+  let timer;
+  const sent = (async () => { await pgLoader.ready(); return stateQuery(`INSERT INTO ${T()} (challenge, exp) VALUES ($1, $2) ON CONFLICT (challenge) DO NOTHING`, [challenge, exp]); })();
+  let late = false;
+  sent.then((r) => { if (late && r.rowCount === 0) pgWindowHits++; }, () => { if (late) pgRecordUsed(challenge, exp); });
+  const verdict = await Promise.race([
+    sent.then((r) => (r.rowCount === 1 ? "won" : "taken"), () => "failed"),
+    new Promise((resolve) => { timer = setTimeout(() => resolve("unanswered"), PG_CLAIM_MS); }),
+  ]);
+  clearTimeout(timer);
+  claimStats.lastWaitMs = Math.round((performance.now() - t0) * 100) / 100;
+  claimStats.maxWaitMs = Math.max(claimStats.maxWaitMs, claimStats.lastWaitMs);
+  if (verdict === "unanswered") { late = true; return verdict; }
+  // A write that failed outright is queued at once: the local mark is made
+  // either way, and the other containers learn it when the table answers.
+  if (verdict === "failed") { pgRecordUsed(challenge, exp); return "unanswered"; }
+  return verdict;
+}
 
 // Tools that cost real money or reach the network are NOT compute-payable —
 // they stay wallet-only so PoW can't be used to farm Chromium/egress/storage.
@@ -724,6 +764,39 @@ export function issueChallenge(slug, { probe = false } = {}) {
  * caller books as internal traffic.
  */
 export function verifySolution(headerValue, slug) {
+  const r = verifyLocal(headerValue, slug);
+  if (!r.ok) return r;
+  // Shared with the other containers after the fact (see Postgres mode above).
+  if (PG) pgRecordUsed(r.challenge, r.exp);
+  return { ok: true, probe: r.probe };
+}
+
+/** Where a redemption is refused although the solution is sound. */
+export const POW_STORE_UNANSWERED_REASON = "the shared store did not answer, so this tool is not served free right now; pay for the call, or solve a fresh challenge shortly";
+
+/**
+ * verifySolution for the gate: the same checks, then, with the shared table
+ * configured, the atomic claim there before the call is served (see Postgres
+ * mode above). Resolves what verifySolution returns. `failClosed` is for a
+ * free tool with a real cost per call: when the table does not answer inside
+ * the bound it is refused (the challenge stays used) instead of served on the
+ * local check.
+ */
+export async function claimSolution(headerValue, slug, { failClosed = false } = {}) {
+  const r = verifyLocal(headerValue, slug);
+  if (!r.ok) return r;
+  if (!PG) return { ok: true, probe: r.probe };
+  const verdict = await pgClaim(r.challenge, r.exp);
+  if (verdict === "won") { claimStats.shared++; return { ok: true, probe: r.probe }; }
+  if (verdict === "taken") { claimStats.refused++; return { ok: false, reason: "challenge already used" }; }
+  claimStats.unanswered++;
+  if (failClosed) { claimStats.failedClosed++; return { ok: false, reason: POW_STORE_UNANSWERED_REASON, storeUnanswered: true }; }
+  return { ok: true, probe: r.probe };
+}
+
+/** Every check that needs no other container, ending with this one's own
+ *  single-use mark. On success also the challenge and its expiry. */
+function verifyLocal(headerValue, slug) {
   if (typeof headerValue !== "string" || !headerValue) return { ok: false, reason: "missing solution" };
   const sep = headerValue.lastIndexOf(":");
   if (sep < 0) return { ok: false, reason: "malformed solution (expected <token>:<nonce>)" };
@@ -785,11 +858,9 @@ export function verifySolution(headerValue, slug) {
   } catch {
     return { ok: false, reason: "challenge already used" };
   }
-  // Shared with the other containers after the fact (see Postgres mode above).
-  if (PG) pgRecordUsed(challenge, exp);
   // Prune here too, so a solve-heavy/issue-light workload can't grow the table.
   pruneStmt.run(Math.floor(Date.now() / 1000));
-  return { ok: true, probe: isProbe };
+  return { ok: true, probe: isProbe, challenge, exp };
 }
 
 // --- Heartbeat token --------------------------------------------------------
@@ -848,7 +919,7 @@ export function powInfo(baseUrl, computeSlugs) {
     submitHeader: "X-Pow-Solution",
     submitFormat: "<token>:<nonce>",
     eligibleTools: computeSlugs,
-    note: "Network/browser/storage tools (render, screenshot, pdf, memory, http-check, etc.) remain wallet-only via x402.",
+    note: "Network/browser/storage tools (render, screenshot, pdf, memory, http-check, etc.) have no proof-of-work tier: they are paid per call, by a prepaid credits key or from a wallet (memory takes a wallet only).",
     solverExample:
       'const c = await (await fetch(BASE+"/api/pow/challenge?slug=hash")).json();\n' +
       'const { createHash } = await import("node:crypto");\n' +

@@ -10,6 +10,11 @@
 /** What a credits key looks like, for an answer that refuses a malformed one. */
 export const CREDITS_KEY_FORM = "a402_ followed by 32 to 64 letters, digits, hyphens or underscores";
 export const MALFORMED_KEY_MESSAGE = `Malformed credits key: a credits key is ${CREDITS_KEY_FORM}, sent as Authorization: Bearer a402_<key>.`;
+/** What every refusal of a credits call ends with: the hold is taken only
+ *  for a call that runs, so a refused call moved nothing. */
+export const CREDITS_NOT_CHARGED_SENTENCE = "Nothing was charged for this call.";
+/** Where a signed-in holder adds credits to a balance or issues a new key. */
+export const CREDITS_BALANCE_PAGE_PATH = "/credits/account";
 
 // Bearer (any case), then the token: surrounding whitespace and one pair of
 // matching quotes (or a stray one on either end) set aside.

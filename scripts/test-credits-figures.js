@@ -71,7 +71,7 @@ const WHERE = [
   ["link", "signInEmail", (v) => `It works once, for ${v}.`], ["link", "answer", (v) => `it works once, for ${v}.`], ["link", "accountPage", (v) => `The code works once, for ${v}.`],
   ["idle", "privacy", (v) => `ends after ${v} without use`], ["idle", "privacy", (v) => `(${v} without use`],
   ["max", "privacy", (v) => `after ${v} at most`], ["max", "privacy", (v) => `, ${v} at most, or when you sign out)`],
-  ["low", "privacy", (v) => `drops under ${v},`], ["low", "terms", (v) => `drops under ${v} unless`], ["low", "lowEmail", (v) => `drops under ${v}.`], ["low", "noticeOff", (v) => `drops under ${v}.`],
+  ["low", "privacy", (v) => `at most ${v}), and a notice`], ["low", "terms", (v) => `at most ${v}) unless`], ["low", "lowEmail", (v) => `at most ${v})`], ["low", "noticeOff", (v) => `at most ${v}).`],
 ];
 for (const [fig, s, words] of WHERE) {
   ok(flat(base[s]).includes(words(now[fig])), `${s} states the ${fig} figure as configured: "${words(now[fig])}"`);

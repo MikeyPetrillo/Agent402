@@ -33,6 +33,7 @@ import { assertOwnPaidTarget, capFromEnv, guardCappedSigning } from "./lib/buyer
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { createHmac } from "node:crypto";
 import { installPublicLog, figure, outsideText } from "./lib/public-log.js";
+import { tokenAccountsByOwner } from "../src/solana-token-accounts.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) money figures print as words.
 installPublicLog();
 const raw = (process.env.SOLANA_BURNER_KEY || "").trim();
@@ -43,7 +44,7 @@ const rpc = async (method, params) => {
   const j = await r.json(); if (j.error) throw new Error(`${method}: ${j.error.message}`); return j.result;
 };
 const usdcOf = async (owner) => {
-  const res = await rpc("getTokenAccountsByOwner", [owner, { mint: USDC_MINT }, { encoding: "jsonParsed" }]).catch(() => null);
+  const res = await tokenAccountsByOwner(rpc, owner, { mint: USDC_MINT }).catch(() => null);
   return res ? Number(res?.value?.[0]?.account?.data?.parsed?.info?.tokenAmount?.uiAmount || 0) : null;
 };
 const secret = (process.env.POW_SECRET || "").trim();

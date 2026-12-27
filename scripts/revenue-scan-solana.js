@@ -32,6 +32,7 @@
 //   SOLANA_RPCS          comma-separated JSON-RPC endpoints
 import { fileURLToPath } from "node:url";
 import { OWN_SOLANA_WALLETS } from "../src/own-wallet-list.js";
+import { tokenAccountsByOwner } from "../src/solana-token-accounts.js";
 // Local, not imported from ./revenue-scan.js: the production image ships this
 // file without its sibling (Dockerfile; scripts/test-image-runtime-scripts.js).
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -165,11 +166,7 @@ async function main() {
   // Layer 1: token accounts + current balance (one cheap call).
   let accounts;
   try {
-    const res = await rpc("getTokenAccountsByOwner", [
-      WALLET,
-      { mint: USDC_MINT },
-      { encoding: "jsonParsed" },
-    ]);
+    const res = await tokenAccountsByOwner(rpc, WALLET, { mint: USDC_MINT });
     accounts = res?.value || [];
   } catch (e) {
     bailSoft(e.message);

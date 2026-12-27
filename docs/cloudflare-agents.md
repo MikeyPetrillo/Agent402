@@ -153,6 +153,6 @@ dossier, fund, SEC filing, domain audit, token risk, recall, insider) run
 $0.60 to $2.00 over x402 or MPP, or $2 to $5 by card at
 https://agent402.tools/reports, where the price includes payment processing.
 Networks: Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink,
-Stellar and Algorand (USDC), plus Robinhood Chain (USDG): 11 in total.
+Stellar and Algorand (USDC), plus Robinhood Chain (USDG) and BNB Chain (USD1): 12 in total.
 MPP (Machine Payments Protocol) is accepted on the same 402 (Base/Celo,
 or natively on Tempo).

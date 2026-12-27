@@ -27,12 +27,13 @@ import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { checkReportGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, neutralizeQuoteMarkers, nameWithholder, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { rewriteUnsupported } from "../report-rewrite.js";
 import { CONTRACT_TOOLS } from "./contract-kit.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 import { readTokenFacts, probeDexPairs, privilegedFunctions, TOKEN_CHAIN_NAMES } from "./token-facts.js";
 import { markResaleCleared } from "../resale-terms.js";
-import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, quotedTokenLabel, tokenLabel } from "../token-claims.js";
+import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, tokenClaimViolations, quotedTokenLabel, tokenLabel } from "../token-claims.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
 export { probeDexPairs, privilegedFunctions };
@@ -188,7 +189,7 @@ function makeTokenRiskHandlerInner(tierSlug, deps = {}) {
     // copy the grounding check reads withholds it, so a figure written into a
     // name never supports a figure in the report).
     const quoteLabel = (v, max) => quotedTokenLabel(v, max);
-    const infoBlockOf = (q) => `Name ${q(tokenName, TOKEN_NAME_MAX)} (symbol ${q(tokenSymbol, TOKEN_SYMBOL_MAX)}; both set by the deployer, quoted as data). Total supply ${totalSupply} (whole tokens, from the token's own totalSupply and decimals). Holder count ${facts.holderCount ?? whyNot(facts, "holderCount")}. ` +
+    const infoBlockOf = (q) => `Name ${q(tokenName, TOKEN_NAME_MAX)} (symbol ${q(tokenSymbol, TOKEN_SYMBOL_MAX)}; both set by the deployer, quoted as data). Total supply ${totalSupply} (whole tokens, from the token's own totalSupply and decimals). Holder count ${facts.holderCount ?? whyNot(facts, "holderCount")}${facts.holderScan?.partial && facts.holderCount != null ? ` (PARTIAL: as of block ${facts.holderScan.toBlock}, ${facts.holderScan.note})` : ""}. ` +
       (top
         ? `Market (deepest DEX pair with this token as base): price ${top.priceUsd != null ? `$${top.priceUsd}` : "unknown"}, market cap ${fmtUsdLoose(top.marketCap)}, FDV ${fmtUsdLoose(top.fdv)}.`
         : `Market price and cap were NOT checked (${dex ? "no listed DEX pair has this token as its base" : "the DexScreener probe failed"}).`);
@@ -197,7 +198,7 @@ function makeTokenRiskHandlerInner(tierSlug, deps = {}) {
       ? (verified ? `Source is VERIFIED on Sourcify (${v.match || "match"}) - compiler ${v.compiler || "?"}, verified at ${v.verifiedAt || "?"}.` : "Source is NOT VERIFIED on Sourcify - the contract's code cannot be independently reviewed here. This is a notable risk signal (though some legitimate contracts are verified only elsewhere).")
       : "The Sourcify verification read FAILED - source verification was NOT checked.";
     const holderBlockOf = (q) => (ranked.length
-      ? `Top holders computed from the token's full Transfer history (up to 10; share of total supply; [burn/dead] = out of circulation, [contract] = pool/bridge/staking/etc., [EOA] = externally-owned wallet):\n` + ranked.map((r, i) => `${i + 1}. ${r.address || "?"} - ${fmtPct(r.share)} [${holderType(r)}]${r.locked ? " LOCKED" : ""}${r.name ? ` (${q(r.name, TOKEN_NAME_MAX)})` : ""}`).join("\n") + `\nConcentration: top holder ${fmtPct(top1)}, top ${Math.min(ranked.length, 10)} ${fmtPct(top10)} of supply (this includes any burn/dead and pool/contract holders - weigh those differently from wallet concentration).`
+      ? `${facts.holderScan?.partial ? `PARTIAL HOLDER DATA (${facts.holderScan.note} of ${facts.holderScan.fromBlock} to ${facts.holderScan.headBlock}): these are the holders AS OF BLOCK ${facts.holderScan.toBlock}, not today's, and each share is of the supply held at that block. Say so wherever a holder figure is used.\n` : ""}Top holders computed from the token's ${facts.holderScan?.partial ? "Transfer history up to that block" : "full Transfer history"} (up to 10; share of ${facts.holderScan?.partial ? "the supply held at the last block scanned" : "total supply"}; [burn/dead] = out of circulation, [contract] = pool/bridge/staking/etc., [EOA] = externally-owned wallet):\n` + ranked.map((r, i) => `${i + 1}. ${r.address || "?"} - ${fmtPct(r.share)} [${holderType(r)}]${r.locked ? " LOCKED" : ""}${r.name ? ` (${q(r.name, TOKEN_NAME_MAX)})` : ""}`).join("\n") + `\nConcentration: top holder ${fmtPct(top1)}, top ${Math.min(ranked.length, 10)} ${fmtPct(top10)} of supply (this includes any burn/dead and pool/contract holders - weigh those differently from wallet concentration).`
       : `Holder concentration was NOT checked: ${reasonOf(facts, "topHolders") || "no holder list was computed"}.`);
     const scanBlock = t.scan
       ? (scan ? `Static pattern scan (heuristic, not an audit) of the verified source: ${scan.summary ? JSON.stringify(scan.summary) : `${(scan.findings || []).length} findings`}. Findings: ${(scan.findings || []).slice(0, 25).map((f) => `${f.severity || "?"}: ${f.title || f.rule || f.pattern || "finding"}${f.line ? ` (line ${f.line})` : ""}`).join("; ") || "none"}.`
@@ -243,17 +244,29 @@ Write a clear, structured report of up to ${t.words} words: SNAPSHOT (what the t
     // a draft that judges it is written once more with the violation named,
     // and a second one that still does is withheld (502, not charged).
     const draft = async (note) => {
+      const t0 = Date.now();
       const sd = await ask({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user);
       spent += costOf(sd);
       // Links only to listed sources, no images or HTML (src/report-grounding.js).
       const prose = sanitizeReportProse(textOf(sd), web?.sources || []);
       if (!prose) throw bad(`Token risk synthesis produced nothing.${notChargedHere()}`, 502);
-      return { prose };
+      return { prose, sd, tookMs: Date.now() - t0, prompt: synthPrompt + note };
     };
-    const { prose, rewrites } = await checkedTokenProse(draft, { names: [tokenName, tokenSymbol], label: "token risk report" });
+    const drafted = await checkedTokenProse(draft, { names: [tokenName, tokenSymbol], label: "token risk report" });
+    const { rewrites } = drafted;
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const wh = nameWithholder();
-    const grounding = checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names });
+    const groundingOf = (text) => { const wh = nameWithholder(); return checkReportGrounding(text, promptOf(wh), { withheldNames: wh.names }); };
+    // Figures the check cannot find get one rewrite inside the tier's
+    // ceilings (src/report-rewrite.js); a rewrite that judges the token is
+    // never used.
+    const checked = await rewriteUnsupported({
+      first: { prose: drafted.prose, grounding: groundingOf(drafted.prose) }, draftText: textOf(drafted.sd), sd: drafted.sd, tookMs: drafted.tookMs, prompt: drafted.prompt,
+      spentUsd: spent, capUsd: t.maxUpstreamUsd, maxTokens: t.synthMaxTokens, timeoutMs: SYNTH_TIMEOUT_MS, slug: tierSlug,
+      call: (messages, max_tokens) => ask({ model: reportSynthModel(), messages, max_tokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user),
+      finish: (text) => { const again = sanitizeReportProse(text, web?.sources || []); return tokenClaimViolations(again, { names: [tokenName, tokenSymbol] }).length ? null : { prose: again, grounding: groundingOf(again) }; },
+    });
+    spent += checked.spentUsd;
+    const { prose, grounding } = checked;
     const report = prose;
 
     // 5) DATA APPENDIX.
@@ -273,7 +286,7 @@ Write a clear, structured report of up to ${t.words} words: SNAPSHOT (what the t
     const meta = {
       tier: tierSlug, address, chain,
       name: tokenName, symbol: tokenSymbol,
-      verified_source: verified, holder_count: facts.holderCount ?? null,
+      verified_source: verified, holder_count: facts.holderCount ?? null, holder_scan: facts.holderScan ?? null,
       top1_share_pct: top1, top10_share_pct: top10,
       scan_findings: scan?.findings?.length ?? null,
       probes: { chain: true, dexPairs: !!dex, sourcify: !!facts.verification, simulation: facts.pool?.simulated === true, holders: ranked.length > 0, scan: !!scan },
@@ -316,6 +329,7 @@ const OUT_EXAMPLE = {
     "symbol": "LINK",
     "verified_source": true,
     "holder_count": null,
+    "holder_scan": null,
     "top1_share_pct": null,
     "top10_share_pct": null,
     "scan_findings": null,
@@ -403,7 +417,7 @@ const OUT_EXAMPLE = {
 export const TOKEN_RISK_TOOLS = [
   {
     route: "POST /v1/token-risk", name: "Token and contract risk report (on-chain evidence)", slug: "token-risk", category: "llm", price: TOKEN_RISK_TIERS["token-risk"].price,
-    description: "Hand over a token contract address (and chain) and get one evidence-based, model-backed on-chain risk report built from facts computed here: verified source and privileged functions from the verified ABI, owner and renounced state, upgradeable proxy from its storage slots, buy and sell tax and honeypot from a simulated buy and sell (nothing is sent), supply and market context from the chain and DEX pairs, and holder concentration (top-1 / top-10 share, pools told apart from wallets) where the token's history is small enough to index. A fact not computed is named with its reason. The report states facts and what each shows, never a verdict on the token and never advice: a deterministic check reads every report before it is returned, a report that judges the token is written once more and then withheld, and every answer carries a notice that these are facts read from the chain and named public sources, that on-chain data cannot detect off-chain fraud and that it is not investment advice. USDC (x402/MPP). Not cached.",
+    description: "Hand over a token contract address (and chain) and get one evidence-based, model-backed on-chain risk report built from facts computed here: verified source and privileged functions from the verified ABI, owner and renounced state, upgradeable proxy from its storage slots, buy and sell tax and honeypot from a simulated buy and sell (nothing is sent), supply and market context from the chain and DEX pairs, and holder concentration (top-1 / top-10 share, pools told apart from wallets) where the token's history is small enough to index (a history longer than the scan budget is read in part from the token's creation block: the report and meta.holder_scan then say the holders are as of the last block scanned, not today's). A fact not computed is named with its reason. The report states facts and what each shows, never a verdict on the token and never advice: a deterministic check reads every report before it is returned, a report that judges the token is written once more and then withheld, and every answer carries a notice that these are facts read from the chain and named public sources, that on-chain data cannot detect off-chain fraud and that it is not investment advice. USDC (x402/MPP). Not cached.",
     pageSummary: "A model-backed, cited on-chain risk report for one token contract. Facts computed here: verified source and privileged functions, owner and proxy state, simulated buy and sell tax (nothing is sent), supply, DEX pairs and holder concentration; uncomputed facts are named with reasons. Facts, never a verdict on the token; not investment advice. Not cached.",
     tags: ["crypto", "token", "risk", "holders", "concentration", "contract", "verified-source", "onchain", "agent", "premium"],
     upstreamHosts: ["sourcify.dev", "api.dexscreener.com", "base-rpc.publicnode.com", "mainnet.base.org", "ethereum-rpc.publicnode.com", "polygon-bor-rpc.publicnode.com", "arbitrum-one-rpc.publicnode.com", "arb1.arbitrum.io", "optimism-rpc.publicnode.com", "bsc-rpc.publicnode.com", "gnosis-rpc.publicnode.com", "forno.celo.org", "bsc-dataseed.bnbchain.org", "rpc.gnosischain.com"],

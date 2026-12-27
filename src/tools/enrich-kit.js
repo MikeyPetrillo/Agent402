@@ -17,6 +17,8 @@
 // Covered by scripts/test-enrich-kit.js (offline validation; live upstream
 // checks opt-in via ENRICH_LIVE_TEST=1).
 
+import { isHostedService } from "../operator-identity.js";
+import { DATA_UA } from "../user-agents.js";
 import { ssrfDispatcher, safeFetch } from "./fetch-guard.js";
 import { sourceField } from "./source-field.js";
 import { assertRobotsAllow } from "./robots-gate.js";
@@ -114,7 +116,7 @@ export function wikimediaLaneState() {
 async function readJson(url, upstream, headers = {}, step = "lookup") {
   const ctx = { label: upstream, step, timeoutMs: TIMEOUT_MS, tag: "[enrich]" };
   const res = await upstreamFetch(url, {
-    headers: { Accept: "application/json", "User-Agent": "Agent402/1.0 (+https://agent402.tools)", ...headers },
+    headers: { Accept: "application/json", "User-Agent": isHostedService() ? "Agent402/1.0 (+https://agent402.tools)" : DATA_UA, ...headers },
     dispatcher: ssrfDispatcher,
   }, ctx);
   // The source's own limit or failure is marked sourceOutage (the answer's
@@ -1013,14 +1015,14 @@ export const ENRICH_TOOLS = [
         example: {
           found: true,
           url: "https://agent402.tools/",
-          iconUrl: "https://agent402.tools/favicon.ico?v=4",
-          finalIconUrl: "https://agent402.tools/favicon.ico?v=4",
+          iconUrl: "https://agent402.tools/favicon.png?v=4",
+          finalIconUrl: "https://agent402.tools/favicon.png?v=4",
           contentType: "image/png",
           bytes: 76462,
           dataUri: "data:image/png;base64,iVBORw0KGgo…",
           declared: [
             { href: "https://agent402.tools/favicon.svg?v=4", rel: "icon", sizes: null, type: "image/svg+xml", mask: false },
-            { href: "https://agent402.tools/favicon.ico?v=4", rel: "icon", sizes: "512x512", type: "image/png", mask: false },
+            { href: "https://agent402.tools/favicon.png?v=4", rel: "icon", sizes: "512x512", type: "image/png", mask: false },
             { href: "https://agent402.tools/favicon.ico?v=4", rel: "shortcut icon", sizes: null, type: null, mask: false },
             { href: "https://agent402.tools/logo.png?v=3", rel: "apple-touch-icon", sizes: null, type: null, mask: false },
           ],

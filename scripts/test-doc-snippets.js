@@ -73,11 +73,24 @@ function addPackage(dir) {
   const ctor = src.match(/constructor\s*\(\s*\{([\s\S]*?)\}\s*=\s*\{\}\s*\)/);
   OURS.set(pj.name, { dir, exports: exp, options, shape, specOptions: specs ? keysOf(specs[1]) : null, ctor: ctor ? keysOf(ctor[1].replace(/\s+/g, " ")) : null });
 }
+// What a per-slug adapter's agent402Tools() resolves to: the list, the
+// runner, the client, the slugs it left out, and for the two raw-API packages
+// the loop helpers (each name is read back from the package's own source).
+const RESULT_KEYS = {
+  default: ["tools", "execute", "client", "dropped"],
+  "agent402-function-calling": ["tools", "execute", "client", "dropped", "responsesTools", "toolMessage", "toolMessages", "functionCallOutput", "functionCallOutputs"],
+  "agent402-messages-tools": ["tools", "execute", "client", "dropped", "toolResult", "toolResults"],
+};
 for (const d of readdirSync(join(ROOT, "adapters"))) if (existsSync(join(ROOT, "adapters", d, "package.json"))) addPackage(join("adapters", d));
+for (const [pkg, keys] of Object.entries(RESULT_KEYS)) {
+  if (pkg === "default") continue;
+  const src = readFileSync(join(ROOT, OURS.get(pkg).dir, "index.js"), "utf8");
+  for (const k of keys.filter((x) => !RESULT_KEYS.default.includes(x))) ok(new RegExp(`\\b${k}\\b`).test(src.slice(src.indexOf("export function loopHelpers("))), `control: ${pkg} loopHelpers gives "${k}"`);
+}
 for (const d of ["client", "tollbooth"]) addPackage(d);
 ok(OURS.get("agent402-function-calling")?.shape === "per-slug" && OURS.get("agent402-structured-tools")?.shape === "array" && OURS.get("agent402-stream-tools")?.shape === "keyed",
   "control: the source reader classifies per-slug, array and keyed adapters");
-ok(OURS.get("agent402-function-calling").options.join() === "baseUrl,slugs,fullCatalog,freeOnly,fetch,maxPerCallUsd,dailyLimitUsd,maxPerHostUsd,x402Client,mppClient" && OURS.get("agent402-structured-tools").options.join() === "baseUrl,fetch,fetchImpl,maxPerCallUsd,dailyLimitUsd,x402Client,mppClient",
+ok(OURS.get("agent402-function-calling").options.join() === "baseUrl,slugs,fullCatalog,freeOnly,fetch,maxPerCallUsd,dailyLimitUsd,maxPerHostUsd,x402Client,mppClient,creditsKey,withReceipt,returnErrors,onDroppedSlug" && OURS.get("agent402-structured-tools").options.join() === "baseUrl,fetch,fetchImpl,maxPerCallUsd,dailyLimitUsd,x402Client,mppClient,creditsKey,asyncTimeoutMs,withReceipt,returnErrors",
   "control: the source reader extracts each adapter's real option names");
 ok(OURS.get("agent402-client").ctor?.includes("creditsKey") && !OURS.get("agent402-client").ctor.includes("agentKey"), "control: the Agent402 constructor options are read from source");
 
@@ -264,7 +277,7 @@ for (const page of pages) {
       const binding = c[1];
       if (info.shape === "per-slug") {
         ok(binding.startsWith("{"), `${page}: ${pkg} returns { tools, execute, client } - destructure it`);
-        if (binding.startsWith("{")) for (const k of keysOf(binding.slice(1, -1))) ok(["tools", "execute", "client"].includes(k), `${page}: ${pkg} result has "${k}"`);
+        if (binding.startsWith("{")) for (const k of keysOf(binding.slice(1, -1))) ok((RESULT_KEYS[pkg] || RESULT_KEYS.default).includes(k), `${page}: ${pkg} result has "${k}"`);
         const freeOnlyOff = /freeOnly\s*:\s*false/.test(args);
         const slugList = args.match(/slugs\s*:\s*\[([^\]]*)\]/);
         if (!freeOnlyOff && slugList) for (const sl of slugList[1].match(/["']([^"']+)["']/g) || []) {
@@ -371,8 +384,7 @@ ok(blocks > 50 && imports > 30 && toolCalls >= 12, `the sweep measured something
       const code = decode(m[1]);
       if (/npx\s+(?:-y\s+)?agent402-model-provider(?:@\S+)?\s+proxy/.test(code)) {
         openclawBlocks++;
-        ok(/npm i(?:nstall)?\s+agent402-model-provider\b[^\n]*@x402\/fetch[^\n]*@x402\/evm[^\n]*viem/.test(code) || /npx\s+(?:-y\s+)?-p\s+agent402-model-provider/.test(code),
-          `${page}: the wallet proxy block installs agent402-model-provider with @x402/fetch, @x402/evm and viem in one folder`);
+ok(!/@x402\/fetch/.test(code), `${page}: the wallet proxy block installs agent402-model-provider alone, which brings what a wallet needs`);
       }
       if (/npx\s+agent402-tollbooth/.test(code) && /TOLLBOOTH_FACILITATOR_URL|TOLLBOOTH_CDP_API_KEY/.test(code)) {
         tollBlocks++;

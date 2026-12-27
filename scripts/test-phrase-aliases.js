@@ -108,7 +108,9 @@ for (const q of ["current gold price", "current stock price", "current price", "
 // ---- bounded phrases: the reader's everyday words, with nothing beside them that is another job ----
 for (const [q, words] of [["text of a web page", "page text web"], ["fetch a web page", "fetch page web"], ["how do i get a web page", "get page web"], ["i need the text of a web page", "page text web"],
   ["get a page's content", "content get page"], ["clean text from a url", "from text url"], ["article text", "article text"], ["download the article", "article download"],
-  ["fetch a web page https://example.com/post", "fetch page web"], ["read www.example.com/post as a web page", null], ["give me the clean text of this page", "page text"]]) {
+  ["fetch a web page https://example.com/post", "fetch page web"], ["read www.example.com/post as a web page", null], ["give me the clean text of this page", "clean page text"],
+  // A page turned into its text: the joining word and the kind of text stand inside the phrase.
+  ["convert a web page to clean text", "clean page text web"], ["turn a page into text", "into page text"], ["the link as plain text", "as link plain text"], ["a website as readable text", "as readable text website"]]) {
   const got = phraseAliasHits(q)?.get("extract");
   const w = got ? [...got].sort().join(" ") : null;
   ok(words === null ? !got || !got.has("read") : w === words, `"${q}" writes the reader's phrase (${w || "none"})`);

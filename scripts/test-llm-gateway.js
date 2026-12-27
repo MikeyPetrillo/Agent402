@@ -45,7 +45,7 @@ ok(canonicalModel("gpt-6-luna") === "openai/gpt-6-luna", "bare gpt name maps to 
 ok(canonicalModel("claude-opus-4") === "anthropic/claude-opus-4", "bare claude name maps to anthropic/");
 ok(canonicalModel("gemini-3.5-flash-lite") === "google/gemini-3.5-flash-lite", "bare gemini name maps to google/");
 ok(canonicalModel("o3-mini") === "openai/o3-mini", "bare o3 name maps to openai/");
-ok(canonicalModel("claude-haiku-4-5-20251001") === "anthropic/claude-haiku-4.5" && canonicalModel("claude-opus-4-1-20250805") === "anthropic/claude-opus-4.1", "Anthropic dated ids (what Claude Code / the SDKs send) resolve to the OpenRouter family id");
+ok(canonicalModel("claude-haiku-4-5-20251001") === "anthropic/claude-haiku-4.5" && canonicalModel("claude-opus-4-6-20260204") === "anthropic/claude-opus-4.6", "Anthropic dated ids (what Claude Code / the SDKs send) resolve to the OpenRouter family id");
 // Sonnet 4.5 retired 2026-11-30 (RETIRING_MODELS): its dated id, a stock SDK
 // default, resolves past the family id to the successor that serves it.
 ok(canonicalModel("claude-sonnet-4-5-20250929") === "anthropic/claude-sonnet-5.5" && canonicalModel("anthropic/claude-sonnet-4.5") === "anthropic/claude-sonnet-5.5", "the retired Sonnet 4.5 dated id resolves to its successor, claude-sonnet-5.5");
@@ -58,7 +58,7 @@ ok(canonicalModel("x-ai/grok") === "x-ai/grok-4.7" && canonicalModel("grok") ===
 ok(tierAllows("v1-chat-premium", "anthropic/claude-opus-5") && canonicalModel("anthropic/claude-opus-5") === "anthropic/claude-opus-5", "claude-opus-5 by name is still served on premium as itself");
 // 2026-11-12: ids that left a default, fallback or auto rung stay admitted
 // where they were, so a caller naming one keeps being served.
-for (const [slug, id] of [["v1-chat-nano", "deepseek/deepseek-chat"], ["v1-chat", "deepseek/deepseek-chat"], ["v1-chat-auto", "deepseek/deepseek-chat"], ["v1-chat-grounded", "deepseek/deepseek-chat"], ["v1-chat-auto", "qwen/qwen-2.5-coder-32b-instruct"], ["v1-chat-grounded", "qwen/qwen-2.5-coder-32b-instruct"], ["v1-chat", "anthropic/claude-haiku-4.5"], ["v1-chat-metered", "anthropic/claude-haiku-4.5"], ["v1-chat-pro", "x-ai/grok-4.6"], ["v1-chat-premium", "anthropic/claude-opus-5"], ["v1-chat-premium", "anthropic/claude-fable-5.1"]]) {
+for (const [slug, id] of [["v1-chat-nano", "deepseek/deepseek-chat"], ["v1-chat", "deepseek/deepseek-chat"], ["v1-chat-auto", "deepseek/deepseek-chat"], ["v1-chat-grounded", "deepseek/deepseek-chat"], ["v1-chat", "anthropic/claude-haiku-4.5"], ["v1-chat-metered", "anthropic/claude-haiku-4.5"], ["v1-chat-pro", "x-ai/grok-4.6"], ["v1-chat-premium", "anthropic/claude-opus-5"], ["v1-chat-premium", "anthropic/claude-fable-5.1"]]) {
   ok(tierAllows(slug, id), `${id} stays admitted on ${slug}`);
 }
 ok(canonicalModel("anthropic/claude-opus-5-fast") === "anthropic/claude-opus-5-fast", "a concrete id under the family is left alone");
@@ -674,7 +674,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     // text than the o200k count this clamp does. Dropping either makes the bound dishonest in
     // the unsafe direction.
     ok(Math.abs(withCache.inUsd - plain * 1.25 * NEW_TOKENIZER_FACTOR) < 1e-12, "worst-case input prices BOTH the cache write (1.25x) and the newer tokenizer (the clamp stays an honest bound)");
-    ok(tokenizerFactor("anthropic/claude-sonnet-4.6") === 1 && tokenizerFactor("anthropic/claude-opus-4.1") === 1 && tokenizerFactor("openai/gpt-4o") === 1,
+    ok(tokenizerFactor("anthropic/claude-sonnet-4.6") === 1 && tokenizerFactor("anthropic/claude-opus-4.6") === 1 && tokenizerFactor("openai/gpt-4o") === 1,
       "models on the OLD tokenizer, and every non-Anthropic model, take no correction");
     ok(tokenizerFactor("anthropic/claude-opus-5") === NEW_TOKENIZER_FACTOR && tokenizerFactor("anthropic/claude-sonnet-5") === NEW_TOKENIZER_FACTOR,
       "Claude 4.7 and later take the newer-tokenizer correction");
@@ -2390,6 +2390,48 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
       ok(!K.flexModelIds().includes(OLD) && K.flexEligible(NEW), "its flex row leaves with the date; gemini-3.8-flash keeps its own");
     } finally { K.setRetiringClockForTest(null); }
   }
+  // Four ids the upstream catalog dates for removal (read 2026-12-25), each
+  // admitted by a family prefix: as itself on its own tiers the second before
+  // its day, and by its named successor on those same tiers from the day.
+  {
+    const { RETIRING_MODELS } = K;
+    const homes = (id) => Object.keys(TIERS).filter((s) => tierAllows(s, K.canonicalModel(id), id)).join(",");
+    for (const [OLD, day, NEW, flat, tiers] of [
+      ["google/gemini-3.1-flash-lite-preview", "2026-12-28", "google/gemini-3.1-flash-lite", ["v1-chat-nano", "v1-chat"], "v1-chat-nano,v1-chat,v1-chat-auto,v1-chat-grounded,v1-chat-metered"],
+      ["mistralai/codestral-2508", "2026-12-31", "mistralai/mistral-small-2603", ["v1-chat"], "v1-chat,v1-chat-metered"],
+      ["anthropic/claude-opus-4.1", "2027-01-08", "anthropic/claude-opus-5.5", ["v1-chat-premium"], "v1-chat-premium,v1-chat-metered"],
+      ["qwen/qwen3.8-2.4t-a95b", "2027-01-19", "qwen/qwen4-max", ["v1-chat"], "v1-chat,v1-chat-metered"],
+    ]) {
+      const e = RETIRING_MODELS[OLD], at = Date.parse(`${day}T00:00:00Z`);
+      ok(e?.until === day && e.use === NEW && e.asItselfUntil === true && !e.keepOn && !Object.hasOwn(RETIRING_MODELS, NEW), `${OLD}: scheduled for ${day}, successor ${NEW}, itself not retiring`);
+      ok(!Object.values(TIERS).some((t) => [t.defaultModel, t.defaultModelCompat, ...(t.defaultsElsewhere || []), ...(t.fallbacks || [])].includes(OLD)), `no tier default or fallback names ${OLD}`);
+      K.setRetiringClockForTest(() => at - 1000);
+      try {
+        const before = flat.map((slug) => validateRequest({ model: OLD, messages: m1, max_tokens: 64 }, slug));
+        ok(homes(OLD) === tiers && before.every((v) => v.model === OLD && v.__substitutedFrom === undefined), `the second before ${day}: ${OLD} is served as itself on ${tiers}`);
+      } finally { K.setRetiringClockForTest(null); }
+      K.setRetiringClockForTest(() => at);
+      try {
+        ok(homes(OLD) === tiers && K.canonicalModel(OLD) === NEW && K.canonicalModel(`${OLD}:nitro`) === `${NEW}:nitro` && K.substitutedFrom(OLD) === OLD, `from ${day}: ${OLD} stays on ${tiers}, read as ${NEW}`);
+        for (const slug of flat) {
+          const v = validateRequest({ model: OLD, messages: m1, max_tokens: 64 }, slug);
+          ok(v.model === NEW && v.__substitutedFrom === OLD, `${slug}: from ${day} ${OLD} is served by ${NEW}, the swap named`);
+        }
+      } finally { K.setRetiringClockForTest(null); }
+    }
+    // Anthropic's dated id, as a stock SDK sends it, follows the same entry.
+    K.setRetiringClockForTest(() => Date.parse("2027-01-08T00:00:00Z"));
+    try {
+      const v = validateRequest({ model: "claude-opus-4-1-20250805", messages: m1, max_tokens: 64 }, "v1-chat-premium");
+      ok(v.model === "anthropic/claude-opus-5.5" && v.__substitutedFrom === "anthropic/claude-opus-4.1", "claude-opus-4-1-20250805 is served by claude-opus-5.5 from 2027-01-08");
+    } finally { K.setRetiringClockForTest(null); }
+    // Control: a neighbor with no entry (the image model the prefix does not
+    // admit, a sibling qwen id) is read as itself on every day.
+    K.setRetiringClockForTest(() => Date.parse("2027-02-01T00:00:00Z"));
+    try {
+      ok(K.canonicalModel("google/gemini-3.1-flash-lite") === "google/gemini-3.1-flash-lite" && K.canonicalModel("qwen/qwen3.8-max-prime") === "qwen/qwen3.8-max-prime" && K.canonicalModel("anthropic/claude-opus-4.6") === "anthropic/claude-opus-4.6" && K.canonicalModel("mistralai/mistral-large-2512") === "mistralai/mistral-large-2512", "control: ids with no entry are never substituted");
+    } finally { K.setRetiringClockForTest(null); }
+  }
   // gpt-4o, gpt-4o-mini, gpt-4.1 and gpt-4.1-mini left the tier lists; keepOn
   // keeps each admitted, as itself, on exactly the tiers that admitted it.
   {
@@ -2624,24 +2666,46 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(bySlug["v1-chat-pro"].discovery.input.model === "openai/gpt-6.1-terra" && flatTierQuoteUsd("v1-chat-pro", "openai/gpt-6.1-terra") === priceOf("v1-chat-pro"), "pro: the example names gpt-6.1-terra at the pro price");
 }
 
-// gemini-3.1-flash-lite's named replacement on nano: admitted and advertised
-// only while the table carries its own row; 3.1 stays beside it, and the
-// tiers that list 3.5 without a gate keep it either way.
+// Three ids left a tier whose max_price their listed price is above
+// (2026-12-25): gemini-3.5-flash-lite left nano, qwen3.8-max-prime is refused
+// by name on base, qwen-2.5-coder-32b-instruct left auto and grounded. Each
+// stays where it fits, and a caller naming it gets the wrong-tier answer.
 {
-  const { setUpstreamCostsForTest } = await import("../src/upstream-costs.js");
-  const { advertisedPrefixes, ROW_GATED_IDS } = await import("../src/tools/llm-gateway-kit.js");
-  const NEW = "google/gemini-3.5-flash-lite", OLD = "google/gemini-3.1-flash-lite";
-  const onNano = () => tierAllows("v1-chat-nano", NEW) && advertisedPrefixes("v1-chat-nano").includes(NEW) && modelsList().data.some((m) => m.id === NEW && m.x402?.tier === "v1-chat-nano");
-  ok(ROW_GATED_IDS["v1-chat-nano"].includes(NEW) && !!ROW(NEW), "nano gates gemini-3.5-flash-lite on its own row, which the table carries");
-  ok(onNano() && tierAllows("v1-chat-nano", OLD), "with the row: nano admits and advertises 3.5, and still admits 3.1");
-  const full = upstreamCosts();
-  setUpstreamCostsForTest({ ...full, models: full.models.filter(([p]) => p !== NEW) });
-  try {
-    ok(!tierAllows("v1-chat-nano", NEW) && !advertisedPrefixes("v1-chat-nano").includes(NEW), "without its own row (only google/ answers it): nano neither admits nor advertises 3.5");
-    ok(tierAllows("v1-chat-nano", OLD) && tierAllows("v1-chat", NEW), "control: 3.1 on nano and 3.5 on base are unchanged without the row");
-    ok([":nitro", ":floor"].every((sfx) => !tierAllows("v1-chat-nano", `${NEW}${sfx}`) && tierAllows("v1-chat-nano", `${OLD}${sfx}`)), "without its row: 3.5:nitro and :floor stay out of nano too (control: 3.1 with the same suffixes is admitted)");
-  } finally { setUpstreamCostsForTest(full); }
-  ok(onNano(), "the row back: nano admits 3.5 again");
+  const { advertisedPrefixes, ROW_GATED_IDS, crossTierHome, reasoningProfile, defaultReasoningFor } = await import("../src/tools/llm-gateway-kit.js");
+  const { refusalReason } = await import("../src/refusal-reason.js");
+  const said = (model, slug) => { try { validateRequest({ model, messages: [{ role: "user", content: "hi" }] }, slug, { clamp: false }); return null; } catch (e) { return e; } };
+  const NEW = "google/gemini-3.5-flash-lite", OLD = "google/gemini-3.1-flash-lite", PRIME = "qwen/qwen3.8-max-prime", CODER = "qwen/qwen-2.5-coder-32b-instruct";
+  const P = (slug) => TIERS[slug].maxPrice;
+  ok(!!ROW(NEW) && !tierAllows("v1-chat-nano", NEW) && !advertisedPrefixes("v1-chat-nano").includes(NEW) && !(ROW_GATED_IDS["v1-chat-nano"] || []).includes(NEW) && [":nitro", ":floor"].every((sfx) => !tierAllows("v1-chat-nano", `${NEW}${sfx}`)), "nano no longer admits or advertises gemini-3.5-flash-lite, with its row in the table and with a routing suffix");
+  ok(tierAllows("v1-chat-nano", OLD) && advertisedPrefixes("v1-chat-nano").includes(OLD), "control: nano keeps gemini-3.1-flash-lite");
+  ok(["v1-chat", "v1-chat-auto", "v1-chat-grounded", "v1-chat-metered"].every((slug) => tierAllows(slug, NEW)) && tierFor(NEW) === "v1-chat" && crossTierHome("v1-chat-nano", NEW) === "v1-chat", "gemini-3.5-flash-lite stays on base, auto, grounded and metered; base is its home, and nano quotes base's price for it");
+  ok(modelsList().data.some((m) => m.id === NEW && m.x402?.tier === "v1-chat") && !modelsList().data.some((m) => m.id === NEW && m.x402?.tier === "v1-chat-nano"), "/v1/models lists gemini-3.5-flash-lite on base, not on nano");
+  let e = said(NEW, "v1-chat-nano");
+  ok(e?.statusCode === 400 && e.message === `Model "${NEW}" is served by the v1-chat tier - call /v1/chat/completions (price $0.02/call), or /v1/metered/chat/completions (the same model, quoted per request from $0.001) instead.` && refusalReason(e.message, 400) === "model_wrong_tier", `gemini-3.5-flash-lite named on nano without base's price: the wrong-tier 400 (${e?.message})`);
+  ok(ROW(NEW).completion > P("v1-chat-nano").completion && ROW(NEW).prompt <= P("v1-chat").prompt && ROW(NEW).completion <= P("v1-chat").completion, "its row is above nano's completion bound and inside base's");
+
+  ok(!tierAllows("v1-chat", PRIME) && [":nitro", ":floor", "-1209"].every((sfx) => !tierAllows("v1-chat", `${PRIME}${sfx}`)) && tierAllows("v1-chat-metered", PRIME) && tierFor(PRIME) === "v1-chat-metered" && crossTierHome("v1-chat", PRIME) === null, "qwen3.8-max-prime is refused by name on base (suffixes and a dated id too) and served on metered, its only home");
+  ok(tierAllows("v1-chat", "qwen/qwen3.8-max-0902") && tierAllows("v1-chat", "qwen/qwen4-max") && tierAllows("v1-chat", "qwen/qwen3.8-flash"), "control: the qwen/ family is still admitted on base");
+  ok(!Object.entries(TIERS).some(([slug, t]) => slug !== "v1-chat" && t.notServed), "only base carries a notServed list: metered takes base's prefixes, never its refusals");
+  e = said(PRIME, "v1-chat");
+  ok(e?.statusCode === 400 && e.message === `Model "${PRIME}" is served by the v1-chat-metered tier - call /v1/metered/chat/completions (quoted per request from $0.001) instead.` && refusalReason(e.message, 400) === "model_wrong_tier", `qwen3.8-max-prime named on base: the wrong-tier 400 names the metered route once, with no flat price (${e?.message})`);
+  ok(ROW(PRIME).prompt > P("v1-chat").prompt && ROW(PRIME).completion > P("v1-chat").completion, "its row is above base's bound on both units");
+
+  ok(["v1-chat-auto", "v1-chat-grounded"].every((slug) => !tierAllows(slug, CODER) && !advertisedPrefixes(slug).includes(CODER)) && tierAllows("v1-chat", CODER) && tierAllows("v1-chat-metered", CODER) && tierFor(CODER) === "v1-chat", "qwen-2.5-coder-32b-instruct left auto and grounded; base and metered still serve it");
+  for (const slug of ["v1-chat-auto", "v1-chat-grounded"]) {
+    e = said(CODER, slug);
+    ok(e?.statusCode === 400 && e.message === `Model "${CODER}" is served by the v1-chat tier - call /v1/chat/completions (price $0.02/call), or /v1/metered/chat/completions (the same model, quoted per request from $0.001) instead.`, `qwen-2.5-coder-32b-instruct named on ${slug}: the wrong-tier 400 (${e?.message})`);
+  }
+  ok(["v1-chat-auto", "v1-chat-grounded"].every((slug) => tierAllows(slug, "deepseek/deepseek-chat")), "control: deepseek-chat stays admitted on auto and grounded");
+
+  // Opus 5.6 and Sonnet 5.6 carry reasoning rows like 5.5's; the bare family names still serve 5.5.
+  for (const [id, slug] of [["anthropic/claude-opus-5.6", "v1-chat-premium"], ["anthropic/claude-sonnet-5.6", "v1-chat-pro"]]) {
+    const prof = reasoningProfile(id), was = reasoningProfile(id.replace("5.6", "5.5"));
+    ok(prof?.id === id && prof.mandatory === true && JSON.stringify(prof.efforts) === JSON.stringify(was.efforts) && !prof.efforts.includes("none"), `${id} has its own reasoning row: mandatory, the efforts of 5.5`);
+    ok(tierAllows(slug, id) && tierAllows("v1-chat-metered", id) && canonicalModel(id) === id, `${id} is served as itself on ${slug} and metered`);
+    ok(JSON.stringify(defaultReasoningFor(id, "v1-chat-metered")) === '{"effort":"low"}', `${id} on metered gets the lowest effort it takes, never enabled:false`);
+  }
+  ok(PREFIX_CANONICAL["anthropic/claude-opus"] === "anthropic/claude-opus-5.5" && PREFIX_CANONICAL["anthropic/claude-sonnet"] === "anthropic/claude-sonnet-5.5", "the bare Opus and Sonnet names still serve 5.5");
 }
 
 // gpt-6.3-astra on premium: admitted and advertised only while the table

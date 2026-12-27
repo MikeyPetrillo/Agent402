@@ -10,8 +10,13 @@
 //                    the EIP-1822 slot and the ZeppelinOS slots (proxy)
 //     eth_simulateV1 a small buy then sell against the token's deepest pool
 //                    (taxes, honeypot); nothing is ever sent
-//     eth_getLogs    the Transfer history, read whole on the keyed lane only,
-//                    for a token small enough (holders)
+//     eth_getCode    at block heights, on the keyed lane only: the block the
+//                    token's code first appears at (where its history starts)
+//     eth_getLogs    the Transfer history from that block, on the keyed lane
+//                    only, in ranges of at most GETLOGS_MAX_BLOCKS blocks
+//                    under a budget of ranges, for a token small enough
+//                    (holders; a history longer than the budget is read in
+//                    part and the answer says which blocks: holderScan)
 //   Sourcify (v2 API): verification, ABI and source of the token and of its
 //     implementation when it is a proxy (privileged functions, selfdestruct)
 //   DexScreener: the token's pairs (the pool to simulate against, liquidity)
@@ -19,13 +24,16 @@
 // A field this module cannot compute is null, and `limits` names it with the
 // reason; nothing is guessed. Every read is bounded: one deadline per call
 // (FACTS_BUDGET_MS), a cap on RPC requests (MAX_RPC_REQUESTS) and a cap on
-// the Transfer logs a holder index reads (HOLDER_LOG_CAP).
+// the Transfer logs a holder index reads (HOLDER_LOG_CAP); the holder index
+// has its own caps on requests and log ranges (HOLDER_RPC_REQUESTS_MAX,
+// HOLDER_LOG_RANGES_MAX).
 import { decodeAbiParameters, encodeFunctionData, formatUnits, hexToString, parseAbi } from "viem";
 import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
 import { readBytesCapped, declaredLength, discardBody, decodeUtf8 } from "../capped-body.js";
 import { evmRpcLanesFor } from "../evm-rpcs.js";
 import { PUBLICNODE_RPCS, CHAIN_OWN_RPCS, alchemyRpcFor, answerRpcLanes } from "../rpc-terms.js";
 import { markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
+import { GETLOGS_MAX_BLOCKS, planLogRanges } from "../evm-log-ranges.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
@@ -60,6 +68,34 @@ export const FACTS_BUDGET_MS = 16_000;
 export const RPC_READ_MS = 6_000;
 export const MAX_RPC_REQUESTS = 10;
 export const HOLDER_LOG_CAP = 10_000;
+// THE HOLDER INDEX. A balance is the sum of every Transfer since the token's
+// first, so the history is read FROM THE TOKEN'S CREATION BLOCK, oldest
+// first, and never from the middle.
+//   1. The creation block: the first block the address holds code at, found
+//      by eth_getCode at block heights, CREATION_PROBES heights to a request
+//      (each request narrows the span about eight times; kept per token for
+//      the life of the process, since it does not change). A contract
+//      destroyed and created again at the same address reads as created at
+//      one of those moments: a documented residual.
+//   2. The Transfer logs from there to the head, in ranges of at most
+//      GETLOGS_MAX_BLOCKS blocks (the keyed lane's bound,
+//      src/evm-log-ranges.js), HOLDER_LOG_BATCH ranges to a request, at most
+//      HOLDER_LOG_RANGES_MAX ranges a call.
+// A history that fits is read whole: the holders are the head's. One that
+// does not is read as far as the budget goes and the answer SAYS SO
+// (`holderScan.partial`, the blocks scanned, "partial: scanned blocks X to
+// Y"): the holders are then those of block Y, each share is of the supply
+// those blocks moved, and no caller is handed part of a history as the whole.
+// A history that cannot be started (no keyed lane, the creation block or the
+// first range not read) gives no holder fields, with the reason in `limits`.
+export const HOLDER_LOG_RANGES_MAX = 30;
+export const HOLDER_LOG_BATCH = 10;
+export const CREATION_PROBES = 8;
+// head + creation rounds (ten for a head near 2^30) + log batches, each tried twice at most.
+export const HOLDER_RPC_REQUESTS_MAX = 20;
+const CREATION_MEMO_MAX = 500;
+const creationBlocks = new Map(); // "chain|token" -> block (insertion order: oldest first)
+export function __resetHolderHistoryForTest() { creationBlocks.clear(); }
 // A Transfer log is about 0.5 KB as JSON; a history whose declared size passes
 // 2 KB a log holds HOLDER_LOG_CAP or more and is not parsed.
 export const HOLDER_LOG_MAX_BYTES = HOLDER_LOG_CAP * 2048;
@@ -164,7 +200,8 @@ export async function rpcBatch(state, calls, step, { lanes = state.lanes, timeou
   for (let n = 0; n < walk.length; n++) {
     const url = walk[n];
     if (n > 0 && keyedOnly) await new Promise((r) => setTimeout(r, SINGLE_LANE_RETRY_PAUSE_MS));
-    if (state.requests >= MAX_RPC_REQUESTS) throw Object.assign(bad(`the chain read's request budget (${MAX_RPC_REQUESTS}) was spent before ${step}`, 503), { attribution: "ours", budgetSpent: true });
+    const maxRequests = state.maxRequests ?? MAX_RPC_REQUESTS;
+    if (state.requests >= maxRequests) throw Object.assign(bad(`the chain read's request budget (${maxRequests}) was spent before ${step}`, 503), { attribution: "ours", budgetSpent: true });
     const left = state.deadline - Date.now();
     if (left < 500) throw Object.assign(bad(`the chain read's time budget was spent before ${step}`, 503), { attribution: "ours", budgetSpent: true });
     state.requests++;
@@ -416,8 +453,10 @@ export async function readTokenFacts({ chain, address }, deps = {}) {
 
   // 5) Holders, from the whole Transfer history on the keyed lane.
   const hold = await holderIndex(state, { chain, token, supplyBig, env, lane: deps.holderLane });
-  if (hold.ok) sources.push("chain RPC: Transfer logs (eth_getLogs)");
-  else { limit("holderCount", "holder index not available for this token", hold.why); limit("topHolders", "holder index not available for this token", hold.why); }
+  if (hold.ok) {
+    sources.push(hold.scan.partial ? `chain RPC: Transfer logs (eth_getLogs), ${hold.scan.note}` : "chain RPC: Transfer logs (eth_getLogs) from the token's creation block");
+    if (hold.scan.partial) for (const field of ["holderCount", "topHolders"]) limits.push({ field, reason: `${hold.scan.note} of ${hold.scan.fromBlock} to ${hold.scan.headBlock}: holders as of block ${hold.scan.toBlock}, not the head`, detail: String(hold.scan.reason || "").slice(0, 200) });
+  } else { limit("holderCount", "holder index not available for this token", hold.why); limit("topHolders", "holder index not available for this token", hold.why); }
 
   for (const [f, why] of Object.entries(NOT_DERIVABLE)) limit(f, why);
 
@@ -434,7 +473,7 @@ export async function readTokenFacts({ chain, address }, deps = {}) {
     slippageModifiable: fromAbi("slippageModifiable", flags.slippageModifiable), tradingCooldown: fromAbi("tradingCooldown", flags.tradingCooldown),
     antiWhale: fromAbi("antiWhale", flags.antiWhale), antiWhaleModifiable: fromAbi("antiWhaleModifiable", flags.antiWhaleModifiable),
     selfdestruct, externalCall: null,
-    holderCount: hold.ok ? hold.count : null, lpHolderCount: null, lpTotalSupply, lpLockedPct, lpTopHolders: [],
+    holderCount: hold.ok ? hold.count : null, holderScan: hold.ok ? hold.scan : null, lpHolderCount: null, lpTotalSupply, lpLockedPct, lpTopHolders: [],
     dexes: (dex?.pairs || []).slice(0, 6).map((p) => ({ name: p.dex, type: p.labels.join(",") || null, liquidityUsd: p.liquidityUsd, pair: p.pair })),
     creatorAddress: null, creatorPct: null, ownerPct, trustList: null, fakeToken: null,
     pool: poolAddr ? { address: poolAddr, dex: pool.dex, simulated: sim.ran } : null,
@@ -506,20 +545,80 @@ export function taxPct(sent, arrived) {
   return p < 0.01 ? 0 : round2(p);
 }
 
-/** Holder count and the top ten, from every Transfer the token ever logged:
- *  read only on the keyed lane, only whole (one request from block 0), and
- *  only under HOLDER_LOG_CAP logs. */
+/** The first block `token` holds code at, at or before `head` (where it is
+ *  known to hold code), by eth_getCode at block heights on `hs`'s lane:
+ *  CREATION_PROBES heights a request, until one block is left. Resolves
+ *  { block } or { why }. */
+export async function creationBlockOf(hs, { chain, token, head }) {
+  const memo = `${chain}|${token}`;
+  if (creationBlocks.has(memo)) return { block: creationBlocks.get(memo) };
+  const hex = (n) => `0x${n.toString(16)}`;
+  // Code is absent below `lo` and present at `hi`.
+  let lo = 0, hi = head;
+  while (lo < hi) {
+    const at = [...new Set(Array.from({ length: CREATION_PROBES }, (_, i) => lo + Math.floor(((hi - lo) * i) / CREATION_PROBES)))];
+    let r;
+    try { r = await rpcBatch(hs, at.map((b) => ({ method: "eth_getCode", params: [token, hex(b)] })), "creation block", { timeoutMs: 8_000 }); }
+    catch (e) { return { why: `the token's creation block was not read (${String(e?.message || e).slice(0, 120)})` }; }
+    let moved = false;
+    for (let i = 0; i < at.length; i++) {
+      const code = resultOf(r[i]);
+      if (code == null) return { why: `the token's creation block was not read (${String(r[i]?.error?.message || "no result").slice(0, 120)})` };
+      if (code !== "0x") { hi = at[i]; moved = true; break; }
+      lo = at[i] + 1; moved = true;
+    }
+    if (!moved) return { why: "the token's creation block was not read" };
+  }
+  if (creationBlocks.size >= CREATION_MEMO_MAX) creationBlocks.delete(creationBlocks.keys().next().value);
+  creationBlocks.set(memo, lo);
+  return { block: lo };
+}
+
+/** Holder count and the top ten, from the token's Transfer logs since its
+ *  creation block (see THE HOLDER INDEX): read only on the keyed lane, oldest
+ *  first, in ranges of at most GETLOGS_MAX_BLOCKS blocks, at most
+ *  HOLDER_LOG_RANGES_MAX of them, and only under HOLDER_LOG_CAP logs.
+ *  Resolves { ok: true, count, top, scan } (scan.partial when the head was
+ *  not reached) or { ok: false, why }. */
 export async function holderIndex(state, { chain, token, supplyBig, env, lane }) {
   const url = lane === undefined ? holderLogLane(chain, env) : lane;
   if (!url) return { ok: false, why: "no keyed log lane for this chain" };
   if (state.deadline - Date.now() < OPTIONAL_FLOOR_MS) return { ok: false, why: "the request's time budget was spent" };
-  let logs;
+  // Its own request budget, on the keyed lane, inside the call's deadline.
+  const hs = { lanes: [url], requests: 0, maxRequests: HOLDER_RPC_REQUESTS_MAX, deadline: state.deadline };
+  const hex = (n) => `0x${n.toString(16)}`;
+  let logs = [], head, created, readTo = null, rangesRead = 0, stopped = null, planned = 0;
   try {
-    const r = await rpcBatch(state, [{ method: "eth_getLogs", params: [{ address: token, fromBlock: "0x0", toBlock: "latest", topics: [TRANSFER_TOPIC] }] }], "transfer history", { lanes: [url], timeoutMs: 8_000, maxBytes: HOLDER_LOG_MAX_BYTES });
-    if (r[0]?.error || !Array.isArray(r[0]?.result)) return { ok: false, why: `the history read was refused (${String(r[0]?.error?.message || "no result").slice(0, 120)})` };
-    logs = r[0].result;
-  } catch (e) { return { ok: false, why: e?.tooLarge ? `the history holds ${HOLDER_LOG_CAP} or more transfers` : String(e?.message || e).slice(0, 160) }; }
-  if (logs.length >= HOLDER_LOG_CAP) return { ok: false, why: `the history holds ${HOLDER_LOG_CAP} or more transfers` };
+    const h = await rpcBatch(hs, [{ method: "eth_blockNumber", params: [] }], "chain head", { timeoutMs: 8_000 });
+    head = isHex(h[0]?.result) ? Number(BigInt(h[0].result)) : NaN;
+    if (h[0]?.error || !Number.isSafeInteger(head)) return { ok: false, why: `the chain head was not read (${String(h[0]?.error?.message || "no result").slice(0, 120)})` };
+    const c = await creationBlockOf(hs, { chain, token, head });
+    if (c.why) return { ok: false, why: c.why };
+    created = c.block;
+    const plan = planLogRanges(created, head, { maxCalls: HOLDER_LOG_RANGES_MAX });
+    planned = plan.planned;
+    if (plan.notFullyRead) stopped = `the history spans ${plan.planned} log ranges of ${GETLOGS_MAX_BLOCKS} blocks and a holder index reads at most ${HOLDER_LOG_RANGES_MAX} a call`;
+    const batches = [];
+    for (let i = 0; i < plan.ranges.length; i += HOLDER_LOG_BATCH) batches.push(plan.ranges.slice(i, i + HOLDER_LOG_BATCH));
+    const answers = await Promise.all(batches.map((ranges) => rpcBatch(hs, ranges.map(([a, b]) => ({ method: "eth_getLogs", params: [{ address: token, fromBlock: hex(a), toBlock: hex(b), topics: [TRANSFER_TOPIC] }] })), "transfer history", { timeoutMs: 8_000, maxBytes: HOLDER_LOG_MAX_BYTES })
+      .catch((e) => ({ failed: e?.tooLarge ? `a stretch of the history holds ${HOLDER_LOG_CAP} or more transfers` : String(e?.message || e).slice(0, 160) }))));
+    // Oldest first, and only an unbroken run from the creation block counts.
+    scan: for (let bi = 0; bi < batches.length; bi++) {
+      const r = answers[bi];
+      if (r.failed) { stopped = `a log read did not complete (${r.failed})`; break; }
+      for (let i = 0; i < batches[bi].length; i++) {
+        const part = r[i];
+        if (part?.error || !Array.isArray(part?.result)) { stopped = `a log read was refused (${String(part?.error?.message || "no result").slice(0, 120)})`; break scan; }
+        if (logs.length + part.result.length >= HOLDER_LOG_CAP) { stopped = `the history holds ${HOLDER_LOG_CAP} or more transfers`; break scan; }
+        const [a, b] = batches[bi][i];
+        for (const l of part.result) { const n = parseInt(l?.blockNumber, 16); if (!(n >= a && n <= b)) { stopped = "a log read answered a transfer outside its range"; break scan; } logs.push(l); }
+        readTo = b; rangesRead++;
+      }
+    }
+  } catch (e) { return { ok: false, why: String(e?.message || e).slice(0, 160) }; }
+  // Nothing read from the creation block on: no index at all.
+  if (readTo === null) return { ok: false, why: stopped || "the Transfer history was not read" };
+  const complete = readTo >= head && !stopped;
   const bal = new Map();
   const add = (a, v) => bal.set(a, (bal.get(a) || 0n) + v);
   for (const l of logs) {
@@ -536,11 +635,19 @@ export async function holderIndex(state, { chain, token, supplyBig, env, lane })
   if (top.length) {
     try { codes = await rpcBatch(state, top.map(([a]) => ({ method: "eth_getCode", params: [a, "latest"] })), "holder code"); } catch { codes = []; }
   }
+  // A partial scan's shares are of the supply those blocks moved (the sum of
+  // the balances at its last block), never of today's supply.
+  const tracked = held.reduce((a, [, v]) => a + v, 0n);
+  const note = `partial: scanned blocks ${created} to ${readTo}`;
   return {
     ok: true, count: held.length,
     top: top.map(([address, v], i) => {
       const c = resultOf(codes[i]);
-      return { address, tag: null, isContract: c == null ? null : c !== "0x", percent: pctOf(v, supplyBig), locked: null };
+      return { address, tag: null, isContract: c == null ? null : c !== "0x", percent: pctOf(v, complete ? supplyBig : tracked), locked: null };
     }),
+    scan: {
+      partial: !complete, fromBlock: created, toBlock: readTo, headBlock: head, logRangesRead: rangesRead, logRangesNeeded: planned, transfersRead: logs.length,
+      ...(complete ? {} : { note, reason: stopped, asOfBlock: readTo, percentBasis: `share of the supply held at block ${readTo}, from the transfers scanned` }),
+    },
   };
 }

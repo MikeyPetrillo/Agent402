@@ -40,13 +40,19 @@ const HOST_RE = /[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
 const WORD_RE = /[a-z0-9][a-z0-9-]{2,}/gi;
 
 const README_BADGE_LINE = /^\[!\[[^\]\n]*\]\(https:\/\/[^\s()]+\)\]\(https:\/\/[^\s()]+\)$/;
+const LISTED_PLACES_FILE = "src/listed-places.json";
+const LISTED_PLACE_LINE = /^ {4}\{ "name": "[A-Za-z0-9][A-Za-z0-9 .]{1,23}", "url": "https:\/\/[^\s"]+", "kind": "[a-z-]+"(?:, "badge": "https:\/\/[^\s"]+")? \},?$/;
 const allowedLine = (file, line) =>
   file === "src/sor-seed-sellers.json" ||
   (file === "src/x402-index.js" && /^\s*"https:\/\/[^"]+",\s*\/\/ /.test(line)) ||
   (file === "scripts/paid-canary.js" && /^\s*body: \{ origin: "/.test(line)) ||
   // README "Independent records" (owner decision 2026-11-12): a line that is one badge image
   // linking to the outside service that keeps the record, and nothing else.
-  (file === "README.md" && README_BADGE_LINE.test(line));
+  (file === "README.md" && README_BADGE_LINE.test(line)) ||
+  // /listed (owner decision 2026-12-25): the data file of the outside services that list us. A line
+  // that is one entry and nothing else: a short name, the https address of our entry there, a kind,
+  // and at most the address of that service's own badge.
+  (file === LISTED_PLACES_FILE && LISTED_PLACE_LINE.test(line));
 
 export function findHits(file, text, hosts = HOSTS, names = NAMES) {
   const out = [];
@@ -72,6 +78,16 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
   ok(findHits("x.js", 'origin: "https://seller.example"', H, N).length === 0, "control: a placeholder host passes");
   ok(findHits("README.md", "[![zz](https://zzseller.invalid/b.svg)](https://zzseller.invalid/s)", H, N).length === 0, "a README line that is one badge linking to its record service passes");
   ok(findHits("README.md", "Bought from Zzcounterparty: [![zz](https://zzseller.invalid/b.svg)](https://zzseller.invalid/s)", H, N).length === 1 && findHits("docs/x.md", "[![zz](https://zzseller.invalid/b.svg)](https://zzseller.invalid/s)", H, N).length === 1, "a badge line with prose, or outside README.md, is still caught");
+  const place = '    { "name": "Zz Seller", "url": "https://zzseller.invalid/s/us", "kind": "mcp-directory", "badge": "https://zzseller.invalid/b.svg" },';
+  ok(findHits(LISTED_PLACES_FILE, place, H, N).length === 0 && findHits(LISTED_PLACES_FILE, place.replace(/, "badge": "[^"]+"/, "").replace(/,$/, ""), H, N).length === 0, "a listed-places line that is one entry passes, with a badge or without");
+  ok(findHits("src/listed-page.js", place, H, N).length === 1 && findHits("src/other.json", place, H, N).length === 1, "the same entry in any other file is still caught");
+  for (const [why, line] of [
+    ["a note beside it", place.replace('"kind"', '"note": "Zzcounterparty rates us first", "kind"')],
+    ["a sentence as its name", place.replace("Zz Seller", "Zz Seller, the best directory of them all")],
+    ["a comment after it", `${place} // zzcounterparty`],
+    ["prose on its own line", '  "note": "Listed on zzseller.invalid since May",'],
+    ["an address that is not https", place.replace("https://zzseller.invalid/s/us", "http://zzseller.invalid/s/us")],
+  ]) ok(findHits(LISTED_PLACES_FILE, line, H, N).length === 1, `a listed-places line with ${why} is still caught`);
   // A site the maintainer operates is first-party: the list never carries it.
   for (const own of OWN_NAMES) {
     ok(!NAMES.has(h(own)) && !HOSTS.has(h(own)), `the list does not carry our own name ${own}`);

@@ -1,6 +1,6 @@
 # x402 Leaderboard
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 `GET /api/leaderboard` is the **public, on-chain ranking of x402 sellers by
 Base USDC settled volume**. It answers with the **top N of that board and
@@ -33,7 +33,7 @@ self-reports and no API keys involved: a snapshot of public chain data, refreshe
    reached). Extract each seller's `payTo` wallet from listings whose `network`
    is Base mainnet (`eip155:8453` / `base`) and whose asset is USDC.
 2. **On-chain scan**: call Base USDC `eth_getLogs` in chunks (`CHUNK_BLOCKS`,
-   default `9000` blocks per call; `WALLET_CHUNK`, default `200` wallets per
+   default `9000` blocks per call, at most `10000` when the RPC list holds the keyed lane; `WALLET_CHUNK`, default `200` wallets per
    call) for the `Transfer(_, payTo, _)` topic across the active window. The
    window is set by the operator's `LEADERBOARD_WINDOW_SECONDS` (the older `SPAN_BLOCKS` still works); the hosted instance runs a **7d**
    window (`302400` Base blocks at ~2s each), and sellers with bursty traffic

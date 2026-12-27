@@ -31,8 +31,22 @@ const USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
   await ok(cur.resolveTempoCurrency("usdc") === USDC_E && cur.resolveTempoCurrency("pathusd") === cur.TEMPO_PATH_USD_ADDRESS, "the usdc and pathusd names still resolve as before");
   await ok(cur.resolveTempoCurrency("0x2000000000000000000000000000000000000000") === "0x2000000000000000000000000000000000000000", "an address is kept as written");
 
+  // The paywall package's token table (tollbooth/tempo.js) is the server's:
+  // the same names, addresses and decimals, and the same default pair.
+  {
+    const tb = await import("../tollbooth/tempo.js");
+    await ok(tb.TEMPO_TOKENS.map((t) => `${t.name}|${t.label}|${t.address}|${t.decimals}`).join() === cur.TEMPO_DOLLAR_TOKENS.map((t) => `${t.alias}|${t.label}|${t.address}|${t.decimals}`).join(), "the paywall package names the server's Tempo tokens: same names, labels, addresses and decimals");
+    for (const t of cur.TEMPO_DOLLAR_TOKENS) await ok(tb.resolveTempoToken(t.alias.toUpperCase()) === cur.resolveTempoCurrency(t.alias), `the name ${t.alias} resolves to the same address in the paywall package and the server`);
+    await ok(tb.TEMPO_DEFAULT_CURRENCIES.join() === cur.tempoCurrencyList({}).join() && cur.tempoCurrencyList({}).join() === [USDC_E, OUSD].join(), "with no currency set, the paywall package and the server both offer USDC.e then OUSD");
+    await ok(tb.tempoConfig({ apiKey: "k", recipient: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed" }).currencies.join() === [USDC_E, OUSD].join(), "a paywall with defaults mints for USDC.e then OUSD");
+  }
+  // The shared reader of TEMPO_CURRENCY: unset or blank is the default pair, and a set value is exactly what it lists.
+  await ok(cur.TEMPO_DEFAULT_CURRENCY === "usdc,ousd" && cur.tempoCurrencyList({ TEMPO_CURRENCY: " , " }).join() === [USDC_E, OUSD].join(), "TEMPO_CURRENCY unset or blank reads as usdc,ousd");
+  await ok(cur.tempoCurrencyList({ TEMPO_CURRENCY: "pathusd" }).join() === cur.TEMPO_PATH_USD_ADDRESS && cur.tempoCurrencyList({ TEMPO_CURRENCY: "usdc" }).join() === USDC_E, "a server that set one token offers that token alone, with nothing added");
+  await ok(cur.tempoCurrencyList({ TEMPO_CURRENCY: `ousd,${OUSD.toLowerCase()},usdc` }).join() === [OUSD, USDC_E].join(), "a token listed twice is offered once, in the order written");
+
   const saved = { ...process.env };
-  Object.assign(process.env, { MPP_SECRET_KEY: "x".repeat(40), TEMPO_API_KEY: "stub", TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD", TEMPO_CURRENCY: "usdc,ousd" });
+  Object.assign(process.env, { MPP_SECRET_KEY: "x".repeat(40), TEMPO_API_KEY: "stub", TEMPO_RECIPIENT_ADDRESS: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", TEMPO_CURRENCY: "usdc,ousd" });
   delete process.env.TEMPO_RELAY;
   const tempo = await import("../src/mpp-tempo.js");
   const info = tempo.tempoDiscoveryInfo();
@@ -67,7 +81,15 @@ const USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
   await ok(mppOffersFor({ priceUsd: 0.01 }).filter((o) => o.method === "tempo").map((o) => o.description).join("|") === "USDC.e on Tempo|pathUSD on Tempo|OUSD on Tempo", "usdc,pathusd,ousd: all three are offered, OUSD last");
   // Single charges only: no session is offered in OUSD.
   const { mppSessionCurrencyLabels } = await import("../src/mpp-sessions.js");
-  await ok(mppSessionCurrencyLabels().join("|") === "USDC.e|pathUSD" && mppSessionCurrencyLabels({ TEMPO_CURRENCY: "ousd" }).join() === "pathUSD" && mppSessionCurrencyLabels({}).join() === "pathUSD", "a session names every listed token except OUSD");
+  await ok(mppSessionCurrencyLabels().join("|") === "USDC.e|pathUSD" && mppSessionCurrencyLabels({ TEMPO_CURRENCY: "ousd" }).join() === "pathUSD" && mppSessionCurrencyLabels({}).join() === "USDC.e", "a session names every listed token except OUSD (USDC.e alone on the default list)");
+  // With TEMPO_CURRENCY unset the Tempo method offers the default pair.
+  {
+    const keep = process.env.TEMPO_CURRENCY;
+    delete process.env.TEMPO_CURRENCY;
+    await ok(tempo.tempoDiscoveryInfo()?.currencies.join() === [USDC_E, OUSD].join() && tempo.tempoCurrencyPhrase() === "USDC.e or OUSD", `TEMPO_CURRENCY unset: the Tempo method offers USDC.e then OUSD (${tempo.tempoCurrencyPhrase()})`);
+    await ok(mppOffersFor({ priceUsd: 0.01 }).filter((o) => o.method === "tempo").map((o) => o.description).join("|") === "USDC.e on Tempo|OUSD on Tempo", "and the offers name both");
+    process.env.TEMPO_CURRENCY = keep;
+  }
   // A debt paid in OUSD stays payable after OUSD leaves the offer.
   const { tempoRefundTokens } = await import("./refund-run.js");
   const after = tempoRefundTokens([USDC_E]);
@@ -76,6 +98,25 @@ const USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
   await ok(!tempoRefundTokens([USDC_E]).includes(other) && tempoRefundTokens([other])[0] === other, "and in no other token, unless the live 402 offers it");
   process.env.TEMPO_CURRENCY = "ousd";
   await ok(tempo.tempoDiscoveryInfo()?.currency === OUSD, "the name resolves where TEMPO_CURRENCY names OUSD alone");
+  // A testnet server offers no Tempo mainnet charge unless the operator opts in.
+  {
+    const warned = [];
+    const realWarn = console.warn;
+    console.warn = (...a) => warned.push(a.join(" "));
+    try {
+      await ok(tempo.tempoConfigured() === true && tempo.tempoWithheldOnTestnet() === false, "control: on a mainnet NETWORK (or none) the Tempo method is configured");
+      process.env.NETWORK = "base-sepolia";
+      await ok(tempo.tempoConfigured() === false && tempo.tempoEnabled() === false && tempo.tempoDiscoveryInfo() === null, "NETWORK=base-sepolia: the Tempo method is off, so no mainnet charge is offered");
+      await ok(mppOffersFor({ priceUsd: 0.01 }).every((o) => o.method !== "tempo"), "and no offer names Tempo");
+      tempo.tempoConfigured();
+      await ok(warned.length === 1 && /TEMPO_ON_TESTNET=on/.test(warned[0]) && /base-sepolia/.test(warned[0]) && /4217/.test(warned[0]), `the server says so once, naming the setting (${warned.length} lines)`);
+      process.env.TEMPO_ON_TESTNET = "on";
+      await ok(tempo.tempoConfigured() === true && tempo.tempoDiscoveryInfo()?.currency === OUSD, "TEMPO_ON_TESTNET=on offers it on a testnet server");
+      process.env.TEMPO_ON_TESTNET = "yes";
+      await ok(tempo.tempoConfigured() === false, "only the exact value on opts in");
+      await ok(tempo.tempoWithheldOnTestnet({ NETWORK: "base" }) === false && tempo.tempoWithheldOnTestnet({}) === false && tempo.tempoWithheldOnTestnet({ NETWORK: " Base-Sepolia " }) === true, "a mainnet NETWORK is never withheld");
+    } finally { console.warn = realWarn; delete process.env.NETWORK; delete process.env.TEMPO_ON_TESTNET; }
+  }
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
   Object.assign(process.env, saved);
 
@@ -106,6 +147,18 @@ try {
   const w2 = await rig.wallet("tempo");
   const paidE = await rig.pay(w2, ROUTE, { tempoCurrency: USDC_E });
   await ok(paidE.status === 200 && rig.outcomesOf(w2).settled === 1, `control: a USDC.e credential still pays (${paidE.status})`);
+} finally { await rig.stop(); }
+
+// A server on its defaults (TEMPO_CURRENCY unset): USDC.e then OUSD, and a
+// wallet that holds only OUSD pays it.
+rig = await bootPaidWires({ label: "tempo-ousd-default", env: { TEMPO_CURRENCY: "" } });
+try {
+  const offer = await rig.offerOf(ROUTE);
+  const tc = tempoChallenges(offer);
+  await ok(offer.status === 402 && tc.length === 2 && tc[0].request.currency === USDC_E && tc[1].request.currency === OUSD, `with TEMPO_CURRENCY unset the 402 offers USDC.e then OUSD (${tc.map((c) => c.request.currency).join(",")})`);
+  const w = await rig.wallet("tempo");
+  const paid = await rig.pay(w, ROUTE, { tempoCurrency: OUSD });
+  await ok(paid.status === 200 && !!paid.headers.get("payment-receipt") && rig.outcomesOf(w).settled === 1, `an OUSD credential pays a server on its defaults (${paid.status} ${paid.text.slice(0, 160)})`);
 } finally { await rig.stop(); }
 
 // Not listed, not taken: the same OUSD credential against a server whose

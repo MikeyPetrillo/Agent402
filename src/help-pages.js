@@ -14,6 +14,8 @@ import { COMPANY_MAILBOXES } from "./company.js";
 import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { REPO_URL, repoUrl } from "./repo-link.js";
 import { proseHtml } from "./prose-html.js";
+import { termsText } from "./terms.js";
+import { sellerAdRefundItems } from "./seller-ads-copy.js";
 
 export const REFUNDS_PATH = "/refunds";
 export const SUPPORT_PATH = "/support";
@@ -28,8 +30,8 @@ const header = (crumbNav, h1, lede) => `
     <p style="${P}margin:0;">${lede}</p>
   </div>
 </header>`;
-const section = (h, inner, links = []) => `
-<section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
+const section = (h, inner, links = [], id = "") => `
+<section${id ? ` id="${esc(id)}"` : ""} style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
   <div style="display:grid;grid-template-columns:260px 1fr;gap:var(--sp-6);padding-bottom:var(--sp-7);border-bottom:1px solid var(--hairline);" class="hp-2col">
     <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">${esc(h)}</h2>
     <div>
@@ -57,6 +59,27 @@ export function clausesBySection(doc) {
   return groups;
 }
 
+/** Where the terms' passage on prepaid credits and their refunds starts, and
+ *  the sentence that follows it (the daily purchase limit). */
+const CREDITS_TERMS_FROM = "Prepaid credits are consumed as you call tools";
+const CREDITS_TERMS_UNTIL = " One buyer may buy at most ";
+/**
+ * The terms of service's own sentences on prepaid credits and their refunds,
+ * cut from the terms as text (src/terms.js termsText), word for word (the
+ * space the removed markup leaves before a comma is closed): this
+ * page types none of them. [] when the passage is not found, so the page
+ * prints no credits section and never a paraphrase.
+ */
+export function creditsRefundSentences(baseUrl) {
+  let text = "";
+  try { text = termsText(baseUrl); } catch { return []; }
+  const from = text.indexOf(CREDITS_TERMS_FROM);
+  const until = from < 0 ? -1 : text.indexOf(CREDITS_TERMS_UNTIL, from);
+  if (from < 0 || until < 0) return [];
+  // A sentence ends at a period before a space and a capital letter.
+  return text.slice(from, until).replace(/ ([,.;:])/g, "$1").split(/(?<=\.) (?=[A-Z])/).map((s) => s.trim()).filter(Boolean);
+}
+
 /**
  * @param {string} baseUrl
  * @param {object} doc  the refund terms document (refundTermsFullDocumentCached)
@@ -66,17 +89,33 @@ export function refundsPage(baseUrl, doc) {
   const title = "Refunds on Agent402";
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Refunds", REFUNDS_PATH]]);
   const description = "When a call is charged, when it is not, and how an amount owed back is repaid under the terms, with a lookup for one transaction.";
-  const groups = clausesBySection(doc);
+  const all = clausesBySection(doc);
+  // Card payments first (credits, then reports), on-chain payments after.
+  const isCard = (g) => g.section === "By card";
+  const groups = [...all.filter(isCard), ...all.filter((g) => !isCard(g))];
+  const creditLines = creditsRefundSentences(baseUrl);
+  const paras = [];
+  for (let i = 0; i < creditLines.length; i += 3) paras.push(creditLines.slice(i, i + 3).join(" "));
+  const credits = creditLines.length ? section("Prepaid credits, bought by card", `
+      <p style="${P}">The sentences below are the terms of service on prepaid credits and their refunds, word for word. To ask for an unspent balance back, sign in on your <a href="/credits/account" style="color:var(--ink);">balance page</a>.</p>
+      <div data-quote="terms-credits">${paras.map((t) => `<p style="${P}">${esc(t)}</p>`).join("\n      ")}</div>`, [["/credits/account", "Your balance page"], ["/terms#refunds", "Terms of service"]], "credits") : "";
+  const groupHtml = (g) => section(g.section, g.clauses.map((c) => `<p style="${P}" data-clause="${esc(String(c.id || ""))}">${proseHtml(c.text, esc)}</p>`).join("\n      "));
   const lookup = section("Check a payment", `
-      <p style="${P}">Enter the settlement transaction of a payment to see whether an amount is recorded as owed back for it and whether it was repaid. The answer is JSON.</p>
+      <p style="${P}">For a payment made from a wallet: enter the settlement transaction of the payment to see whether an amount is recorded as owed back for it and whether it was repaid. The answer is JSON.</p>
       <form class="hp-form" action="/api/refunds" method="GET">
         <label for="hp-tx">Transaction hash, signature or id</label>
         <input type="text" id="hp-tx" name="tx" required autocomplete="off" spellcheck="false">
         <button type="submit" class="btn btn-secondary">Look it up</button>
       </form>`, [["/terms", "Terms of service"], [REFUND_TERMS_PATH, "These rules as data"], [SUPPORT_PATH, "Support"]]);
+  // The advertising terms' own items, while ads are sold or a record of one is held.
+  const adItems = sellerAdRefundItems(baseUrl);
+  const ads = adItems.length ? section("Ads for your own service", `
+      <p style="${P}">The paragraphs below are items of the <a href="/advertising-terms#outside-services" style="color:var(--ink);">advertising terms</a>, word for word.</p>
+      <div data-quote="advertising-terms">${adItems.map((t) => `<p style="${P}">${t}</p>`).join("\n      ")}</div>`, [["/advertising-terms#outside-services", "Advertising terms"]], "ads") : "";
   const body = `${header(crumbs.nav, "Refunds.", `${esc(String(doc?.governs || "The terms of service govern."))} The paragraphs below are the refund clauses of the <a href="/terms" style="color:var(--ink);">terms of service</a>, word for word.`)}
+${credits}${groups.filter(isCard).map(groupHtml).join("")}
 ${lookup}
-${groups.map((g) => section(g.section, g.clauses.map((c) => `<p style="${P}" data-clause="${esc(String(c.id || ""))}">${proseHtml(c.text, esc)}</p>`).join("\n      "))).join("")}
+${groups.filter((g) => !isCard(g)).map(groupHtml).join("")}${ads}
 ${ledgerFooterCompact()}`;
   const jsonLd = [crumbs.ld, { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) }];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", extraCss: HELP_CSS, jsonLd, body });

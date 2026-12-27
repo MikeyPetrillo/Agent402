@@ -24,7 +24,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test.js"
+    "test": "node -e \"const t=['test.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\""
   },
   "keywords": [
     "agent402",

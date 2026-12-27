@@ -220,7 +220,7 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
       return { h1: h1.textContent, lede: lede.textContent };
     };
     const listed = await runAs("?pack=credits-20");
-    ok(listed.h1 === "Buy $20 of credits" && listed.lede === "Sign in with your email, then pay by card or crypto (USDC).", `a pack on sale names its price and the pay phrase the server rendered (${listed.h1} ${listed.lede})`);
+    ok(listed.h1 === "Buy $20 of credits" && listed.lede === "Sign in with your email, then pay by card or crypto. No password and no crypto needed.", `a pack on sale names its price and the pay phrase the server rendered (${listed.h1} ${listed.lede})`);
     for (const id of ["credits-999", "credits-3", "credits-100"]) {
       const r = await runAs(`?pack=${id}`);
       ok(r.h1 === "Your credits balance" && !/Buy \$/.test(r.h1), `a pack id not on sale (${id}) leaves the heading as it is (${r.h1})`);

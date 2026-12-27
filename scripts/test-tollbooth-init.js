@@ -27,7 +27,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdtempSync, openSync, rea
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildInitConfig, parseConfig, discoveryDocument, runInit, LISTING_AGENT_TOKENS, DISCOVERY_PATH } from "../tollbooth/init.js";
+import { buildInitConfig, parseConfig, discoveryDocument, runInit, robotsAllowedAgents, robotsConflicts, robotsAdvice, readRobots, LISTING_AGENT_TOKENS, DISCOVERY_PATH } from "../tollbooth/init.js";
 import { normaliseManifestTools } from "../src/x402-index.js";
 import { PROBE_UA, ROUTER_UA } from "../src/user-agents.js";
 import { oursMs } from "./lib/ours-clock.js";
@@ -35,7 +35,7 @@ import { oursMs } from "./lib/ours-clock.js";
 const CLI = fileURLToPath(new URL("../tollbooth/index.js", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const PAYTO = "0x000000000000000000000000000000000000dEaD";
+const PAYTO = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
 const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", accept: "text/html,application/xhtml+xml" };
 
 // ---------------------------------------------------------------- 1. validation
@@ -83,7 +83,7 @@ const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Ap
 
 // Start the CLI and read the bound port from its banner.
 async function start(args, env = {}) {
-  const child = spawn(process.execPath, [CLI, ...args], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [CLI, ...args], { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   child.stdout.on("data", (c) => { out += c; });
   child.stderr.on("data", (c) => { out += c; });
@@ -122,6 +122,108 @@ const dir = mkdtempSync(join(tmpdir(), "a402-tb-init-"));
     const human = await fetch(`http://127.0.0.1:${g.port}/page`, { headers: BROWSER });
     ok(human.status === 200 && (await human.text()) === "upstream /page", "a browser is proxied to the upstream free");
   } catch (e) { ok(false, `the init config boots (${String(e?.message || e).slice(0, 300)})`); } finally { await stop(g); }
+  // Who pays, without code: init writes the two lists, the gate reads them, a
+  // start-up flag wins over the file, and a list that cannot be read is refused.
+  {
+    const agentsFile = join(dir, "agents.env");
+    const ri = spawnSync(process.execPath, [CLI, "init", "--upstream", UP, "--port", "0", "--charge-agents", "SomeNewBot, OtherBot", "--free-agents", "GPTBot", "--out", agentsFile], { encoding: "utf8" });
+    const at = ri.status === 0 ? readFileSync(agentsFile, "utf8") : "";
+    ok(/^TOLLBOOTH_CHARGE_AGENTS=SomeNewBot,OtherBot$/m.test(at) && /^TOLLBOOTH_FREE_AGENTS=GPTBot$/m.test(at), `init --charge-agents and --free-agents write the two settings (exit ${ri.status}${ri.stderr ? `: ${ri.stderr.trim()}` : ""})`);
+    const short = spawnSync(process.execPath, [CLI, "init", "--free-agents", "a", "--out", join(dir, "short.env")], { encoding: "utf8" });
+    ok(short.status === 2 && /too short/.test(short.stderr) && !existsSync(join(dir, "short.env")), "init refuses a token too short to mean anything and writes no file");
+    const hit = async (port, ua) => (await fetch(`http://127.0.0.1:${port}/page`, { headers: { "user-agent": ua } })).status;
+    let a1 = null;
+    try {
+      a1 = await start(["--config", agentsFile]);
+      ok(await hit(a1.port, "SomeNewBot/1.0") === 402 && await hit(a1.port, "GPTBot/1.2") === 200 && await hit(a1.port, "ClaudeBot/1.0") === 402 && await hit(a1.port, "ThirdBot/1.0") === 200,
+        "the gate charges the added agents, lets the exempt one through, and treats every other agent as before");
+      ok(/who pays: .*the agents you added \(SomeNewBot, OtherBot\)/.test(a1.out()) && /who is free: people, search engines, link previews, uptime monitors, .*assistants .*the agents you named \(GPTBot\)/.test(a1.out()), "the banner names what was added and who is exempt");
+    } catch (e) { ok(false, `the agents config boots (${String(e?.message || e).slice(0, 300)})`); } finally { await stop(a1); }
+    let a2 = null;
+    try {
+      a2 = await start(["--config", agentsFile, "--free-agents", "ClaudeBot", "--charge-agents", "ThirdBot"]);
+      ok(await hit(a2.port, "ClaudeBot/1.0") === 200 && await hit(a2.port, "GPTBot/1.2") === 402 && await hit(a2.port, "ThirdBot/1.0") === 402 && await hit(a2.port, "SomeNewBot/1.0") === 200,
+        "--free-agents and --charge-agents at start win over the file");
+    } catch (e) { ok(false, `the flags boot (${String(e?.message || e).slice(0, 300)})`); } finally { await stop(a2); }
+    const refused = spawnSync(process.execPath, [CLI, "--config", agentsFile], { encoding: "utf8", env: { PATH: process.env.PATH, TOLLBOOTH_FREE_AGENTS: "zz" }, timeout: 20_000 });
+    ok(refused.status === 1 && /TOLLBOOTH_FREE_AGENTS/.test(refused.stderr) && /Refusing to start/.test(refused.stderr), `TOLLBOOTH_FREE_AGENTS with a two-character token refuses the start (exit ${refused.status})`);
+    const noValue = spawnSync(process.execPath, [CLI, "--free-agents"], { encoding: "utf8", env: { PATH: process.env.PATH }, timeout: 20_000 });
+    ok(noValue.status === 2 && /--free-agents needs a value/.test(noValue.stderr), "--free-agents with no value exits 2");
+  }
+  // Presets, and the robots.txt advice init prints.
+  {
+    const throws = (o) => { try { buildInitConfig(o); return null; } catch (e) { return e.message; } };
+    ok(/--preset is training, training\+search or all/.test(throws({ preset: "search" }) || "") && buildInitConfig({ preset: "Training+Search" }).entries.some(([k, v]) => k === "TOLLBOOTH_PRESET" && v === "training+search")
+      && buildInitConfig({}).entries.some(([k, v]) => k === "TOLLBOOTH_PRESET" && v === "training+search") && buildInitConfig({ preset: "all" }).entries.some(([k, v]) => k === "TOLLBOOTH_PRESET" && v === "all"),
+      "--preset writes TOLLBOOTH_PRESET and refuses an unknown name; a new config with none given charges training crawlers and AI search indexers (training+search)");
+    const ROBOTS = [
+      "# who may crawl", "User-agent: Googlebot", "User-agent: GPTBot", "Allow: /", "",
+      "User-agent: OAI-SearchBot", "Disallow: /private", "",
+      "User-agent: ChatGPT-User", "Disallow:", "",
+      "User-agent: Bytespider", "Disallow: /", "",
+      "User-agent: Applebot", "Allow: /", "",
+      "User-agent: <script>alert(1)</script>", "Allow: /", "",
+      "User-agent: *", "Allow: /", "",
+    ].join("\n");
+    ok(JSON.stringify(robotsAllowedAgents(ROBOTS)) === '["Googlebot","GPTBot","OAI-SearchBot","ChatGPT-User","Applebot"]',
+      `robots.txt: the agents allowed by name are read; "*", a group closed with Disallow: / and a name that is not a product token are left out (${robotsAllowedAgents(ROBOTS).join(",")})`);
+    ok(robotsConflicts(ROBOTS).join() === "GPTBot,OAI-SearchBot" && robotsConflicts(ROBOTS, { preset: "all" }).join() === "GPTBot,OAI-SearchBot,ChatGPT-User" && robotsConflicts(ROBOTS, { preset: "training" }).join() === "GPTBot" && robotsConflicts(ROBOTS, { preset: "training+search" }).join() === "GPTBot,OAI-SearchBot",
+      "robots.txt: the default leaves the invited user-triggered fetcher free, preset all charges all three; classic indexers (Googlebot, Applebot) are never named");
+    ok(robotsConflicts(ROBOTS, { freeAgents: "GPTBot,OAI-SearchBot,ChatGPT-User" }).length === 0 && robotsConflicts(ROBOTS, { mode: "all", freeAgents: "Googlebot" }).join() === "GPTBot,OAI-SearchBot,ChatGPT-User,Applebot" && robotsConflicts(ROBOTS, { chargeAgents: "Applebot" }).includes("Applebot"),
+      "robots.txt: the free list clears a conflict, mode all charges every invited agent not on it, and an added agent counts");
+    const site = createServer((req, res) => { if (req.url === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain" }); return res.end(ROBOTS); } res.writeHead(200); res.end("page"); });
+    await new Promise((r) => site.listen(0, "127.0.0.1", r));
+    const SITE = `http://127.0.0.1:${site.address().port}`;
+    // Asynchronous: the site answering /robots.txt lives in this process.
+    const run = (args) => new Promise((resolve) => {
+      const c = spawn(process.execPath, [CLI, "init", "--port", "0", "--force", "--out", join(dir, "advice.env"), ...args], { env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "", stderr = "";
+      c.stdout.on("data", (d) => { stdout += d; });
+      c.stderr.on("data", (d) => { stderr += d; });
+      c.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+    let r = await run(["--upstream", SITE]);
+    ok(r.status === 0 && /^wrote /m.test(r.stdout) && /warning: http:\/\/127\.0\.0\.1:\d+\/robots\.txt allows these agents by name, and this gate charges them: GPTBot, OAI-SearchBot$/m.test(r.stdout)
+      && /--free-agents "GPTBot,OAI-SearchBot"/.test(r.stdout) && /--preset training \(still charges 1 of them\)/.test(r.stdout) && !/script/.test(r.stdout),
+      `init warns, exit 0, when the gate would charge an agent robots.txt allows by name, and says how to leave them free (exit ${r.status}: ${r.stdout.split("\n").slice(3, 5).join(" | ").slice(0, 200)})`);
+    // The advice keeps what the owner already freed: following it must not
+    // start charging an agent that was free before.
+    r = await run(["--upstream", SITE, "--preset", "all", "--free-agents", "Applebot-Extended,GPTBot"]);
+    ok(r.status === 0 && /this gate charges them: OAI-SearchBot, ChatGPT-User$/m.test(r.stdout) && /--free-agents "Applebot-Extended,GPTBot,OAI-SearchBot,ChatGPT-User"/.test(r.stdout),
+      `the suggested --free-agents list keeps the entries already given and adds the new ones (${(/--free-agents "[^"]*"/.exec(r.stdout) || ["none"])[0]})`);
+    r = await run(["--upstream", SITE, "--observe"]);
+    const observed = readFileSync(join(dir, "advice.env"), "utf8");
+    ok(r.status === 0 && /^TOLLBOOTH_OBSERVE=true$/m.test(observed) && /^TOLLBOOTH_PRESET=training\+search$/m.test(observed) && /observe mode: this config counts and charges nothing/.test(r.stdout),
+      "init --observe writes an observe-mode config and says so");
+    ok(/who pays: training crawlers and AI search indexers/.test(r.stdout) && /--preset all/.test(r.stdout) && /sign in with the TOLLBOOTH_ADMIN_TOKEN/.test(r.stdout) && /Authorization: Bearer/.test(r.stdout),
+      "init says who a new config charges, how to change it, and both ways into the dashboard");
+    ok(/no --public-url was given/.test(r.stdout), "init says what the 402 names when no --public-url is given");
+    r = await run(["--upstream", SITE, "--observ"]);
+    ok(r.status === 2 && /--observ\b/.test(r.stderr) && /did you mean --observe\?/.test(r.stderr), `init --observ is refused and names --observe (exit ${r.status})`);
+    r = await run(["--upstream", SITE, "--payment-required", "--no-robots-check"]);
+    ok(r.status === 2 && /--payment-required needs --payto/.test(r.stderr), "init --payment-required without a way to take a payment is refused");
+    r = await run(["--upstream", SITE, "--free-paths", "/robots.txt,/feeds/*", "--stats-file", join(dir, "stats.json"), "--no-robots-check"]);
+    const extra = readFileSync(join(dir, "advice.env"), "utf8");
+    ok(r.status === 0 && /^TOLLBOOTH_FREE_PATHS=\/robots\.txt,\/feeds\/\*$/m.test(extra) && /^TOLLBOOTH_STATS_FILE=.*stats\.json$/m.test(extra), "init --free-paths and --stats-file write their settings");
+    r = await run(["--upstream", SITE, "--preset", "training", "--free-agents", "GPTBot"]);
+    ok(r.status === 0 && !/warning:/.test(r.stdout) && /^TOLLBOOTH_PRESET=training$/m.test(readFileSync(join(dir, "advice.env"), "utf8")), "with a preset and a free list that clear every conflict, init prints no warning");
+    r = await run(["--upstream", UP, "--public-url", SITE]);
+    ok(r.status === 0 && /warning: .*robots\.txt allows/.test(r.stdout), "the public address, when given, is the site whose robots.txt is read");
+    r = await run(["--upstream", SITE, "--public-url", "http://127.0.0.1:9"]);
+    ok(r.status === 0 && /warning: .*robots\.txt allows/.test(r.stdout), "a public address that does not answer: the upstream's robots.txt is read in its place");
+    r = await run(["--upstream", SITE, "--no-robots-check"]);
+    ok(r.status === 0 && !/robots/.test(r.stdout), "--no-robots-check skips the read");
+    await new Promise((res) => site.close(res));
+    r = await run(["--upstream", SITE]);
+    ok(r.status === 0 && /^wrote /m.test(r.stdout) && /note: could not read http:\/\/127\.0\.0\.1:\d+\/robots\.txt \(.+\), so the check of who it allows by name was skipped/.test(r.stdout) && !/warning:/.test(r.stdout),
+      `a site that cannot be reached is one note, the file is still written and the exit code is 0 (exit ${r.status})`);
+    const advice404 = await robotsAdvice([["TOLLBOOTH_UPSTREAM", "https://site.example"]], { fetchImpl: async () => new Response("no", { status: 404 }) });
+    const advice500 = await robotsAdvice([["TOLLBOOTH_UPSTREAM", "https://site.example"]], { fetchImpl: async () => new Response("no", { status: 503 }) });
+    const adviceNone = await robotsAdvice([["TOLLBOOTH_SECRET", "x"]], { fetchImpl: async () => { throw new Error("must not be called"); } });
+    ok(advice404.length === 0 && advice500.length === 1 && /HTTP 503/.test(advice500[0]) && adviceNone.length === 0, "no robots.txt (404) is no line, a server error is one note, and a config with no site reads nothing");
+    const big = await readRobots("https://site.example", { fetchImpl: async () => new Response("User-agent: GPTBot\nAllow: /\n" + "#".repeat(2_000_000)) });
+    ok(big.text.length <= 512 * 1024 && robotsAllowedAgents(big.text).join() === "GPTBot", `a huge robots.txt is read up to a bound (${big.text.length} characters kept)`);
+  }
   // The environment wins over the file.
   let h = null;
   try {

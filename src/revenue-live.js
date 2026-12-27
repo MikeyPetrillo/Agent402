@@ -4,10 +4,11 @@
 // every rail's wallet balance and the recent inbound stablecoin transfers:
 // Base / Polygon / Arbitrum / Robinhood Chain via public-RPC eth_getLogs
 // (same approach as scripts/revenue-scan.js), Solana via
-// getTokenAccountsByOwner. Results are cached for 60s so a page refresh is
+// an owner's token accounts (src/solana-token-accounts.js). Results are cached for 60s so a page refresh is
 // instant and public RPCs see at most one scan a minute; a flaky chain shows
 // "unavailable" for that rail instead of breaking the page. Balances and
 // transfers are public on-chain data — this page just saves the tab-cycling.
+import { isHostedService } from "./operator-identity.js";
 import { minOf, pushAll } from "./spread-safe.js";
 import { readJsonCapped, RPC_SCAN_MAX_BYTES } from "./capped-body.js";
 import { dataRoot } from "./data-root.js";
@@ -19,7 +20,7 @@ import { createJsonDocument } from "./json-document.js";
 import { trackStoreReady, leased } from "./state-db.js";
 import { blocksForSeconds, blockTimeChanges, refreshBlockMs } from "./chain-block-time.js";
 import { rpcHeaderReader } from "./block-clock.js";
-import { OWN_EVM_WALLETS, OWN_SOLANA_WALLETS } from "./own-wallet-list.js";
+import { ownEvmWalletsFrom, ownSolanaDefault } from "./own-wallet-list.js";
 import { standingBand } from "./standing.js";
 import { join } from "node:path";
 import { ONFINALITY_RPCS, PUBLICNODE_RPCS } from "./rpc-terms.js";
@@ -70,6 +71,7 @@ export const MAX_CALL_USD = parseFloat(process.env.MAX_CALL_USD || "0.75");
 // this set books our own spend as somebody else's revenue, and both addresses
 // live only inside Railway keys with no _ADDRESS variable, so nothing in the
 // tree could have told you they existed. Derived from the keys, not guessed.
+const OWN_EVM_IN_USE = ownEvmWalletsFrom(process.env, { server: true });
 export const OUR_EVM_WALLETS = new Set(
   // Canary/burner EVM addresses (public; keys live only in CI). Rotated
   // 2026-07-17: 0xfeda7403… retired (drained), 0x902dcf34… is the current
@@ -85,15 +87,17 @@ export const OUR_EVM_WALLETS = new Set(
   // gateway-batched route from a Gateway deposit, so its buys are internal.
   // 0x606fe24f… is the paid canary's MPP session wallet.
   // The addresses live in src/own-wallet-list.js, shared with the scans.
-  (process.env.OUR_WALLETS || OWN_EVM_WALLETS.join(","))
-    .toLowerCase().split(",").map((s) => s.trim()).filter(Boolean)
+  // OUR_WALLETS replaces the committed list; OUR_WALLETS_EXTRA adds to
+  // whichever is in use (ownEvmWalletsFrom).
+  OWN_EVM_IN_USE.wallets
 );
+if (OWN_EVM_IN_USE.dropped) console.warn(`[revenue-live] OUR_WALLETS_EXTRA: ${OWN_EVM_IN_USE.dropped} entr${OWN_EVM_IN_USE.dropped === 1 ? "y is" : "ies are"} not a 0x address of 40 hex characters and ${OWN_EVM_IN_USE.dropped === 1 ? "was" : "were"} dropped`);
 // Default = the canary's Solana burner (public address; the key lives only
 // in CI secrets) — its daily $0.05 self-buys are internal, not revenue.
 export const OUR_SOLANA_WALLETS = new Set(
   // The third entry is the Solana spending wallet (route-execute's upstream
   // payer; its public address, derived from SOLANA_UPSTREAM_BUYER_KEY).
-  (process.env.OUR_SOLANA_WALLETS || OWN_SOLANA_WALLETS.join(","))
+  (process.env.OUR_SOLANA_WALLETS || ownSolanaDefault(process.env))
     .split(",").map((s) => s.trim()).filter(Boolean)
 );
 // Same convention for Stellar: the canary burner's public address is committed;
@@ -350,6 +354,7 @@ import { setEvmActivityUidBlocks } from "./evm-activity-store.js";
 import { REVENUE_SNAPSHOT_TTL_MS, revenueSnapshotCadence, revenueLedgerCadence } from "./refresh-cadence.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { STYLE_OPEN } from "./style-hash.js";
+import { tokenAccountsByOwner } from "./solana-token-accounts.js";
 export { SOLANA_RPCS };
 
 // Stellar/Algorand REST endpoints. Alchemy doesn't serve these chains, so each
@@ -864,7 +869,17 @@ export function railDisplayName(label) {
  *  (src/rails.js RETIRED_RAILS) takes no new payment, so its read-config is
  *  kept only to name and count its past sales (the ledger's history and
  *  totals read every key of EVM; nothing scans a retired chain again). */
-export function scannedEvmKeys() { return Object.keys(EVM).filter((k) => !isRetiredNetwork(k)); }
+export function scannedEvmKeys(env = process.env) {
+  const live = Object.keys(EVM).filter((k) => !isRetiredNetwork(k));
+  // The hosted service's wallet receives on every chain in the table, so it
+  // reads them all. A server run by someone else reads only the networks it
+  // is configured to accept (NETWORK and PAYMENT_NETWORKS): a testnet boot
+  // has no reason to query the mainnet RPC of a chain it does not sell on,
+  // and those reads only logged errors.
+  if (isHostedService(env.BASE_URL, env)) return live;
+  const mine = new Set([String(env.NETWORK || "base"), ...String(env.PAYMENT_NETWORKS || "").split(",")].map((n) => n.trim().toLowerCase()).filter(Boolean));
+  return live.filter((k) => mine.has(k.toLowerCase()));
+}
 
 /** A public per-chain map ({ chain: figures }) with the retired rails folded
  *  into one RETIRED_NETWORKS_KEY row while RETIRED_RAILS_PRESENTATION is
@@ -1068,7 +1083,7 @@ async function solanaRail(wallet) {
   const out = { rail: "Solana", asset: "USDC", wallet: wallet || null, explorer: wallet ? `https://solscan.io/account/${wallet}` : null, balance: null, recent: [], error: null };
   if (!wallet) { out.error = "the Solana receiving wallet is not configured on this server"; return out; }
   try {
-    const res = await rpcCall(SOLANA_RPCS, "getTokenAccountsByOwner", [wallet, { mint: USDC_SOL_MINT }, { encoding: "jsonParsed" }], 6000);
+    const res = await tokenAccountsByOwner((m, p) => rpcCall(SOLANA_RPCS, m, p, 6000), wallet, { mint: USDC_SOL_MINT });
     out.balance = (res?.value || []).reduce((s, a) => s + (a?.account?.data?.parsed?.info?.tokenAmount?.uiAmount || 0), 0);
     // Query the TOKEN ACCOUNT for signatures (not the wallet) — USDC transfers
     // hit the associated token account, not the owner address.
@@ -1855,7 +1870,7 @@ export async function solanaActivity(wallet, { days = 30, maxPages = SCAN_MAX_PA
   if (!tokenAccount) {
     try {
       solanaActivityCounters.accountReads++;
-      const res = await call("getTokenAccountsByOwner", [wallet, { mint: USDC_SOL_MINT }, { encoding: "jsonParsed" }], 6000);
+      const res = await tokenAccountsByOwner((m, p) => call(m, p, 6000), wallet, { mint: USDC_SOL_MINT });
       const found = res?.value?.[0]?.pubkey || null;
       if (found) st.ata = found;
       tokenAccount = found || wallet;

@@ -101,14 +101,32 @@ try {
   })).toString("base64");
   const pay = (cred, body, headers = {}) => fetch(`${B}/api/batch`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": cred, ...headers }, body });
   const ATTACKER = "0x00000000000000000000000000000000000000a1";
+  // The requirements a determined caller can sign for a batch the pre-payment
+  // input check refuses unquoted: the batch's own, read from the 402 that
+  // answers a payment signed for a valid batch, else the valid batch's.
+  const requirementsFor = async (body, headers = {}) => {
+    const unpaid = await offer(body, headers);
+    if (unpaid.accept) return { accept: unpaid.accept, unpaid: unpaid.status };
+    const valid = await offer(JSON.stringify({ slug: "onchain-sql-lean", inputs: [{ sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" }] }));
+    const own = await offer(body, { ...headers, "payment-signature": credential(valid.accept, `0x${"7".repeat(63)}${String(Date.now() % 10)}`, ATTACKER) });
+    return { accept: own.accept || valid.accept, unpaid: unpaid.status };
+  };
   const BUYER = "0x00000000000000000000000000000000000000b2";
   const sqlInputs = (n) => Array.from({ length: n }, (_, i) => ({ sql: `SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > ${i} LIMIT 1` }));
 
   // 1. The review's PoC: an empty query last.
   {
     const body = JSON.stringify({ slug: "onchain-sql-lean", inputs: [...sqlInputs(19), { sql: "" }] });
-    const q = await offer(body);
-    ok(q.status === 402 && q.accept, `the batch is quoted (${q.status})`);
+    // The bad batch is refused before any quote (the pre-payment input check).
+    // The attacker gets its quote another way: a payment signed for a valid
+    // batch, sent with the bad one, is answered 402 with the bad batch's own
+    // requirements, and those are signed next.
+    const unpaid = await offer(body);
+    ok(unpaid.status === 400 && !unpaid.accept, `the bad batch is refused before any quote (${unpaid.status})`);
+    const valid = await offer(JSON.stringify({ slug: "onchain-sql-lean", inputs: sqlInputs(20) }));
+    ok(valid.status === 402 && valid.accept, `a valid batch of the same size is quoted (${valid.status})`);
+    const q = await offer(body, { "payment-signature": credential(valid.accept, freshNonce(), ATTACKER) });
+    ok(q.status === 402 && q.accept, `a payment signed for the valid batch, sent with the bad one, is answered its own requirements (${q.status})`);
     const cred = credential(q.accept, freshNonce(), ATTACKER);
     const sql0 = counts.sql, s0 = counts.settled;
     const statuses = [];
@@ -166,7 +184,8 @@ try {
     ok(direct.status === 403, `control: the tool's own route refuses another site (${direct.status})`);
     await direct.text();
     const body = JSON.stringify({ slug: "onramp-link", inputs: [{ address: "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0", network: "base", amount: "10" }] });
-    const q = await offer(body, evil);
+    const q = await requirementsFor(body, evil);
+    ok(q.unpaid === 400 && q.accept, `the batch is refused before any quote (${q.unpaid})`);
     const o0 = counts.onramp, s0 = counts.settled;
     const r = await pay(credential(q.accept, freshNonce(), BUYER), body, evil);
     const j = await r.json().catch(() => ({}));
@@ -175,7 +194,8 @@ try {
   // 4. A faucet drip through the batch.
   {
     const body = JSON.stringify({ slug: "testnet-fund", inputs: [{ address: "0x1111111111111111111111111111111111111111" }, { address: "not-an-address" }] });
-    const q = await offer(body);
+    const q = await requirementsFor(body);
+    ok(q.unpaid === 400 && q.accept, `the batch is refused before any quote (${q.unpaid})`);
     const f0 = counts.faucet, s0 = counts.settled;
     const r = await pay(credential(q.accept, freshNonce(), BUYER), body);
     const j = await r.json().catch(() => ({}));

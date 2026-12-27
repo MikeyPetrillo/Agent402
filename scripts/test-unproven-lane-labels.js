@@ -14,13 +14,15 @@ import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const ok = (c, m) => { if (!c) { console.error(`FAIL - ${m}`); process.exit(1); } pass++; console.log(`ok - ${m}`); };
+// The route answered an unpaid read with a 402 (networksVerifiedAt): a priced
+// row with no such read is not callable now (scripts/test-seller-row-answers.js).
 const origin = "https://unproven-seller.example";
 const now = Date.now();
 const entry = {
   manifest: { name: "Catalog audit", homepage: origin }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
   payToByNetwork: { "eip155:8453": "0x3D7718d5D868AF1Daae41D757244DE73DF72FB53" },
   evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
-  tools: [{ seller: origin, method: "POST", route: "/v1/catalog-audit", slug: "catalog-audit", name: "Catalog audit", description: "Validate a product catalog feed for duplicate ids and GTIN checksum errors", category: "data", tags: [], price: 0.05, networks: ["eip155:8453"] }],
+  tools: [{ seller: origin, method: "POST", route: "/v1/catalog-audit", slug: "catalog-audit", name: "Catalog audit", description: "Validate a product catalog feed for duplicate ids and GTIN checksum errors", category: "data", tags: [], price: 0.05, networks: ["eip155:8453"], networksVerifiedAt: now }],
 };
 const dir = mkdtempSync(join(tmpdir(), "a402-unproven-"));
 const file = join(dir, "x402-index-cache.json");

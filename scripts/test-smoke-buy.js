@@ -69,10 +69,15 @@ try {
 
   // The pay network: Base unless SMOKE_NETWORK names another EVM buyer chain
   // (a name or its CAIP-2 id); anything else is refused before a key is read.
+  // The refusal names the chains of the buyer table itself
+  // (src/evm-buyer-chains.js), so a chain added there is named with no edit here.
+  const { SMOKE_NETWORK_NAMES } = await import("./lib/smoke-network.js");
+  const PAY_NAMES = SMOKE_NETWORK_NAMES.join(", ");
+  check(SMOKE_NETWORK_NAMES[0] === "base" && ["arc", "celo", "monad", "polygon", "arbitrum", "robinhood"].every((n) => SMOKE_NETWORK_NAMES.includes(n)) && !SMOKE_NETWORK_NAMES.includes("solana"), `the pay chains are the buyer table's: Base first, each EVM buyer chain, no other family (${PAY_NAMES})`);
   runCase("unknown pay network", { SMOKE_NETWORK: "solana", SMOKE_EXPECT: "" },
-    'smoke-buy: SMOKE_NETWORK "solana" is not an EVM chain this check pays on (base, arc, celo, polygon, arbitrum, robinhood, or a CAIP-2 id of one); not paying');
+    `smoke-buy: SMOKE_NETWORK "solana" is not an EVM chain this check pays on (${PAY_NAMES}, or a CAIP-2 id of one); not paying`);
   runCase("two pay networks", { SMOKE_NETWORK: "base,celo", SMOKE_EXPECT: "" },
-    'smoke-buy: SMOKE_NETWORK "base,celo" is not an EVM chain this check pays on (base, arc, celo, polygon, arbitrum, robinhood, or a CAIP-2 id of one); not paying');
+    `smoke-buy: SMOKE_NETWORK "base,celo" is not an EVM chain this check pays on (${PAY_NAMES}, or a CAIP-2 id of one); not paying`);
   runCase("pay network by name", { SMOKE_NETWORK: " Celo ", SMOKE_EXPECT: "" }, NO_KEY);
   runCase("pay network by CAIP-2 id", { SMOKE_NETWORK: "eip155:137", SMOKE_EXPECT: "" }, NO_KEY);
   {

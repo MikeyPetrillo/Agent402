@@ -117,7 +117,7 @@ import { ANSWER_CLASSES, identicalAnswerFlags } from "./answer-shape.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { salePathGroup } from "./sale-path.js";
 import { positiveNum as num } from "./env-num.js";
-import { unansweredSettings, callerOf } from "./unanswered-rule.js";
+import { unansweredSettings, callerOf, distinctCallers } from "./unanswered-rule.js";
 import { gasCheckSettings } from "./facilitator-gas.js";
 
 // The cap src/upstream-deadline.js records on the signal it sends (the same
@@ -911,7 +911,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
         if ((row.o?.[iDl] || 0) + (row.b?.[iDl] || 0)) dlBuckets.push(Number(b));
       }
       okBy.set(name, okB);
-      unStats.push({ upstream: name, deadline: c.deadline, shortDeadline: Math.max(0, c.deadline - heavyDl), egress: c.egress, answered, calls: answered + held, callers: callers.size, dlBuckets });
+      unStats.push({ upstream: name, deadline: c.deadline, shortDeadline: Math.max(0, c.deadline - heavyDl), egress: c.egress, answered, calls: answered + held, callers: distinctCallers(callers), dlBuckets });
     }
     const heldShare = (x) => (x.calls ? (x.deadline + x.egress) / x.calls : 0);
     const heldUps = unStats.filter((x) => x.calls >= un.minCalls && heldShare(x) >= un.rate);
@@ -1027,10 +1027,11 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
         for (const k of row?.bk || []) buyers.add(k);
       }
       const was = sellerSpreading.has(host);
-      const spreading = buyers.size >= th.sellerSpreadMinBuyers || (was && buyers.size >= th.sellerSpreadClearBuyers);
+      const reached = distinctCallers(buyers);
+      const spreading = reached >= th.sellerSpreadMinBuyers || (was && reached >= th.sellerSpreadClearBuyers);
       if (spreading) stillSpreading.add(host);
       if (!failuresDay) continue;
-      sellerRows.push({ seller: host, status: spreading ? "spreading" : "ok", buyers: buyers.size, failures, failures24h: failuresDay });
+      sellerRows.push({ seller: host, status: spreading ? "spreading" : "ok", buyers: reached, failures, failures24h: failuresDay });
     }
     sellerSpreading.clear();
     for (const h of stillSpreading) sellerSpreading.add(h);

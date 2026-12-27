@@ -103,6 +103,45 @@ const evmWallet = { chain: "base", family: "evm", token: TOKEN, address: W };
   ok(st().totals[R1].atomic === "4000000" && st().totals[R1].payments === 2 && st().complete === true && st().last === 664, "once the year is over the scan stops at its last block and is complete");
 }
 
+{
+  // THE RANGE BOUND (src/evm-log-ranges.js): on a reader whose RPC is the
+  // keyed lane (it states maxLogBlocks) one log read covers at most 10,000
+  // blocks, in order, with no gap and no overlap; a budget that ends first
+  // leaves the year not complete. A reader of another lane keeps its pages.
+  const { GETLOGS_MAX_BLOCKS } = await import("../src/evm-log-ranges.js");
+  const BIG_HEAD = 44_999; // the year so far: blocks 0..44,999, ten minutes apart
+  const during = () => (START + BIG_HEAD * 600 + 10) * 1000;
+  const bigReader = (extra = { maxLogBlocks: GETLOGS_MAX_BLOCKS }) => {
+    const ranges = [];
+    return { ranges, ...extra,
+      rpc: async (m, p) => (m === "eth_blockNumber" ? "0x" + BIG_HEAD.toString(16) : { timestamp: "0x" + (START + parseInt(p[0], 16) * 600).toString(16) }),
+      logs: async (f) => { const a = parseInt(f.fromBlock, 16), b = parseInt(f.toBlock, 16); ranges.push([a, b]); return [mkLog(a, W, R1, 1_000_000)].filter(() => a === 0 || a === 40_000); } };
+  };
+  const reader = bigReader(), store = memStore();
+  const r = await payeeTotalsStep({ year: YEAR, wallets: [evmWallet], readers: { base: reader }, store, maxCalls: 200, now: during });
+  const st = store.peek().years[YEAR][`base:${W}`];
+  ok(reader.ranges.length === 5 && reader.ranges.every(([a, b]) => b - a + 1 <= GETLOGS_MAX_BLOCKS) && reader.ranges[0][0] === 0 && reader.ranges.at(-1)[1] === BIG_HEAD && reader.ranges.every(([a], i, all) => i === 0 || a === all[i - 1][1] + 1), `45,000 blocks are five log reads of at most 10,000 blocks, in order, no gap and no overlap (${JSON.stringify(reader.ranges)})`);
+  ok(r.wallets[0].state === "caught-up" && st.through === BIG_HEAD && st.totals[R1].atomic === "2000000" && st.totals[R1].payments === 2, "...and every range's transfers are counted once");
+  // A budget that ends first: the cursor is kept and the year is not complete.
+  const shortReader = bigReader(), shortStore = memStore();
+  let steps = 0, state = "more";
+  const first = await payeeTotalsStep({ year: YEAR, wallets: [evmWallet], readers: { base: shortReader }, store: shortStore, maxCalls: 20, now: during });
+  const mid = structuredClone(shortStore.peek().years[YEAR][`base:${W}`]);
+  ok(first.wallets[0].state === "more" && mid.complete === false && mid.next > 0 && mid.next <= BIG_HEAD && shortReader.ranges.length < 5, `a budget that ends before the last range leaves the wallet "more", not complete, its cursor at block ${mid.next}`);
+  state = first.wallets[0].state;
+  while (state === "more" && steps++ < 50) state = (await payeeTotalsStep({ year: YEAR, wallets: [evmWallet], readers: { base: shortReader }, store: shortStore, maxCalls: 20, now: during })).wallets[0].state;
+  ok(state === "caught-up" && shortReader.ranges.every(([a, b]) => b - a + 1 <= GETLOGS_MAX_BLOCKS) && shortReader.ranges.every(([a], i, all) => i === 0 || a === all[i - 1][1] + 1) && shortStore.peek().years[YEAR][`base:${W}`].totals[R1].atomic === "2000000", "later steps resume at the cursor and count the same totals");
+  // A reader of another lane (no bound stated) keeps the pages it had: 50,000 blocks first, doubling.
+  const other = bigReader({});
+  await payeeTotalsStep({ year: YEAR, wallets: [evmWallet], readers: { base: other }, store: memStore(), maxCalls: 200, now: during });
+  ok(other.ranges.length === 1 && other.ranges[0][0] === 0 && other.ranges[0][1] === BIG_HEAD, "a reader that states no bound (a lane that is not the keyed one) reads the 45,000 blocks in one page, as before");
+  // The readers are built with the bound only where the chain's RPC is the keyed lane.
+  const { payeeTotalsReaders } = await import("../src/payee-totals.js");
+  const keyedReaders = await payeeTotalsReaders([{ chain: "base", family: "evm" }], { EVM_RPC_8453: "https://base-mainnet.g.alchemy.com/v2/made-up" });
+  const otherReaders = await payeeTotalsReaders([{ chain: "base", family: "evm" }], { EVM_RPC_8453: "https://base.rpc.example" });
+  ok(keyedReaders.base?.maxLogBlocks === GETLOGS_MAX_BLOCKS && otherReaders.base && otherReaders.base.maxLogBlocks === undefined, "payeeTotalsReaders states the 10,000-block bound for a chain read on the keyed lane and none for another RPC");
+}
+
 // --- Solana ---------------------------------------------------------------------
 const SW = "SpendWallet1111111111111111111111111111111", MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", S1 = "SellerOwner11111111111111111111111111111111", S2 = "SellerOwner22222222222222222222222222222222";
 const bal = (owner, amount, mint = MINT) => ({ mint, owner, uiTokenAmount: { amount: String(amount) } });

@@ -189,13 +189,13 @@ function memStore({ latencyMs = 0 } = {}) {
   };
   return s;
 }
-async function harness({ table = {}, latencyMs = 0, balances = [] } = {}) {
+async function harness({ table = {}, latencyMs = 0, balances = [], account = null, mailOn = undefined } = {}) {
   useGuardsTable({ ...BASE_TABLE, mcpOAuth: { ...BASE_TABLE.mcpOAuth, ...table } });
   const stores = { grants: memStore({ latencyMs }), clients: memStore({ latencyMs }), reqs: memStore({ latencyMs }) };
   const clock = { t: Date.now() };
   const sent = [];
   const credits = { balancesForEmail: async () => balances, grantSpentToday: async () => 0 };
-  const oa = createMcpOAuth({ credits, store: stores.grants, clientStore: stores.clients, requestStore: stores.reqs, secret: "s".repeat(32), baseUrl: "https://agent402.tools", limits: createMemoryLimits(), now: () => clock.t, sendEmail: async (m) => { sent.push({ to: m.to, code: (/\b(\d{6})\b/.exec(m.text) || [])[1] }); return true; }, log: () => {} });
+  const oa = createMcpOAuth({ credits, store: stores.grants, clientStore: stores.clients, requestStore: stores.reqs, ...(account ? { account } : {}), ...(mailOn ? { mailOn } : {}), secret: "s".repeat(32), baseUrl: "https://agent402.tools", limits: createMemoryLimits(), now: () => clock.t, sendEmail: async (m) => { sent.push({ to: m.to, code: (/\b(\d{6})\b/.exec(m.text) || [])[1] }); return true; }, log: () => {} });
   const app = express();
   oa.mount(app, { express, clientIp: (r) => String(r.headers["x-test-ip"] || "127.0.0.1") });
   app.use((req, res) => res.status(404).json({ fellThrough: true }));
@@ -231,6 +231,16 @@ const signedIn = (html) => /name="keyId"|No open balance/.test(html);
     for (let i = 0; i <= n; i++) codes.push((await h.register(`2001:db8:5:6:${(i + 1).toString(16)}::${i + 1}`)).status);
     ok(codes.slice(0, n).every((c) => c === 201) && codes[n] === 429, `addresses in one IPv6 /64 share one registration count (${codes.join(",")})`);
     ok((await h.register("2001:db8:5:7::1")).status === 201, "another /64 has its own count");
+  } finally { h.close(); }
+}
+
+// With no mail provider the sign-in says so, and asks for no code.
+{
+  const h = await harness({ mailOn: () => false });
+  try {
+    const s = await h.start("198.51.100.8", await h.client("198.51.100.8"));
+    const r = await h.post(s, { action: "email", email: "nobody@example.com" }), html = await r.text();
+    ok(r.status === 503 && /cannot send email, so no sign-in code was sent/.test(html) && !/name="code"/.test(html) && h.sent.length === 0, `a sign-in on a server that cannot send mail says no code was sent (${r.status})`);
   } finally { h.close(); }
 }
 
@@ -433,18 +443,78 @@ async function inParallel(jobs, pool = 48) { await Promise.all(Array.from({ leng
     ok((await h.page(early)).status === 200, "and the unrelated sign-in started before the flood is kept: no one else's live sign-in is let go");
   } finally { h.close(); }
 }
-// A full map never lets go of another requester's live sign-in: a newcomer
-// with nothing to give up is refused (429, never 503); a browser holding a
-// sign-in of its own starts a new one in its place.
+// A full map never lets go of a sign-in someone is in the middle of (a code
+// mailed and still good): a newcomer with nothing else to make room from is
+// refused (429, never 503); a browser holding a sign-in of its own starts a
+// new one in its place.
 {
   const h = await harness({ table: { pendingMax: 1 } });
   try {
     const c1 = await h.client("198.18.20.1"), c2 = await h.client("198.18.20.2");
     const first = await h.start("198.18.20.1", c1);
+    await h.post(first, { action: "email", email: "midway@example.com" });
+    const code = h.sent.at(-1)?.code;
     const a2 = await h.authorize("198.18.20.2", c2);
-    ok(first.status === 303 && a2.status === 429 && (await h.page(first)).status === 200, `past the global pending cap a newcomer is refused and the live sign-in is kept (${first.status}, ${a2.status})`);
+    ok(first.status === 303 && a2.status === 429 && (await h.page(first)).status === 200, `past the global pending cap a newcomer is refused and the sign-in with a mailed code is kept (${first.status}, ${a2.status})`);
     const again = await h.start("198.18.20.1", c1, first.cookie);
     ok(again.status === 303 && again.pageStatus === 200, `a browser holding a pending sign-in starts a new one in its own one's place (${again.status})`);
+    ok(/^\d{6}$/.test(code || ""), "setup: the code was mailed");
+  } finally { h.close(); }
+}
+// A map filled with sign-ins nobody has acted on does not close sign-in to a
+// newcomer: the oldest of the holder with the most gives way. A sign-in with
+// a mailed code is kept through it, and its code still signs the person in.
+{
+  const L = BASE_TABLE.mcpOAuth;
+  const P = 6;
+  const h = await harness({ table: { pendingMax: P, authorizePerIp: 1000, registerPerIp: 1000, pendingPerClient: Math.max(L.pendingPerClient, P + 4) } });
+  try {
+    const victim = await h.start("198.18.21.1", await h.client("198.18.21.1"));
+    await h.post(victim, { action: "email", email: "kept@example.com" });
+    const code = h.sent.at(-1)?.code;
+    // Idle rows from addresses of their own, one each, until the map is full.
+    for (let i = 0; i < P - 1; i++) await h.authorize(`198.18.22.${i + 1}`, await h.client(`198.18.22.${i + 1}`));
+    ok(Object.keys(h.stores.reqs.body.reqs || {}).length === P, "setup: the pending map is full of other requesters' sign-ins");
+    const fresh = await h.start("198.18.23.1", await h.client("198.18.23.1"));
+    ok(fresh.status === 303 && fresh.pageStatus === 200, `a newcomer starts a sign-in on a full map whose rows nobody acted on (${fresh.status})`);
+    ok(Object.keys(h.stores.reqs.body.reqs || {}).length <= P, "and the map stays inside its cap");
+    for (let i = 0; i < P * 2; i++) await h.authorize(`198.18.24.${i + 1}`, await h.client(`198.18.24.${i + 1}`));
+    ok((await h.page(victim)).status === 200, "a sign-in with a mailed code is kept while newcomers take the map's room");
+    ok(signedIn(await (await h.post(victim, { action: "code", code })).text()), "and its code still signs the person in");
+  } finally { h.close(); }
+}
+// A full app does not let go of a sign-in with a mailed code: newcomers to
+// the app are admitted and the person mid sign-in still signs in.
+{
+  const L = BASE_TABLE.mcpOAuth;
+  const h = await harness({ table: { authorizePerIp: 1000, pendingMax: Math.max(L.pendingMax, 3 * L.pendingPerClient + 10) } });
+  try {
+    const shared = await h.client("198.18.25.1");
+    const victim = await h.start("198.18.26.1", shared);
+    await h.post(victim, { action: "email", email: "app-user@example.com" });
+    const code = h.sent.at(-1)?.code;
+    const codes = [];
+    for (let i = 0; i < L.pendingPerClient + 3; i++) codes.push((await h.authorize(`198.18.27.${i + 1}`, shared)).status);
+    ok(codes.every((c) => c === 303), `newcomers to a full app are admitted (${[...new Set(codes)].join(",")})`);
+    ok((await h.page(victim)).status === 200, "a full app keeps the sign-in whose code was mailed");
+    ok(signedIn(await (await h.post(victim, { action: "code", code })).text()), "and that person signs in with the code they were sent");
+    ok(Object.values(h.stores.reqs.body.reqs || {}).filter((r) => r.clientId === shared).length <= L.pendingPerClient, "and the app's pending sign-ins stay at its cap");
+  } finally { h.close(); }
+}
+// One address, one app, an app share below the address cap: a stranger's
+// sign-ins in the app never let go of another person's on that address.
+{
+  const L = BASE_TABLE.mcpOAuth;
+  const share = Math.max(1, L.pendingPerAddress - 1);
+  const h = await harness({ table: { pendingPerClient: share, authorizePerIp: 1000 } });
+  try {
+    const ip = "203.0.113.77";
+    const app1 = await h.client("198.18.28.1");
+    const victim = await h.start(ip, app1);
+    const codes = [];
+    for (let i = 0; i < L.pendingPerAddress + 3; i++) codes.push((await h.authorize(ip, app1)).status);
+    ok(codes.every((c) => c === 303 || c === 429), `a stranger's sign-ins in the same app on the same address are answered or refused (${[...new Set(codes)].join(",")})`);
+    ok((await h.page(victim)).status === 200, "a stranger on the same address and the same app does not let go of another person's pending sign-in");
   } finally { h.close(); }
 }
 
@@ -552,6 +622,15 @@ async function inParallel(jobs, pool = 48) { await Promise.all(Array.from({ leng
       ok(invalid(unknown), `${label}: a well-formed token that is not on file is answered 401 invalid_token (${unknown.status})`);
       const credits = await fetch(`${h.U}/mcp/credits`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${live}` }, body: "{}" });
       ok(invalid(credits), `${label}: /mcp/credits answers the revoked token 401 invalid_token too (${credits.status})`);
+      // A caller that is no MCP client (a script, a link followed from a doc)
+      // is told where a person signs in: /credits, in a Link header and in
+      // the error's data. The code and the challenge are unchanged.
+      const bare = await fetch(`${h.U}/mcp/credits`, { headers: { accept: "application/json" } });
+      const bareBody = await bare.json().catch(() => ({}));
+      ok(bare.status === 401 && /^Bearer realm="agent402", resource_metadata="/.test(bare.headers.get("www-authenticate") || "") && bareBody.error?.code === -32001 && bareBody.jsonrpc === "2.0",
+        `${label}: a GET of /mcp/credits with no token keeps its 401, its challenge and its JSON-RPC error (${bare.status}, ${bareBody.error?.code})`);
+      ok(/<[^>]+\/credits>; rel="help"/.test(bare.headers.get("link") || "") && /\/credits$/.test(bareBody.error?.data?.credits || "") && /open \S+\/credits\./.test(bareBody.error?.data?.hint || "") && bareBody.error?.data?.charged === false,
+        `${label}: and it links /credits, the page a person can open (${bare.headers.get("link")}; ${bareBody.error?.data?.credits})`);
     } finally { h.close(); }
   }
 }
@@ -569,7 +648,9 @@ async function inParallel(jobs, pool = 48) { await Promise.all(Array.from({ leng
     const a = await send("198.18.61.1", "one@example.com");
     const b = await send("198.18.61.1", "One+again@example.com");
     ok(a.status === 200 && b.status === 429 && /Too many requests/.test(b.html) && h.sent.length === 1, `a second code from one requester to one mailbox in a day is refused, its "+tag" spelling too (${a.status}, ${b.status})`);
-    await send("198.18.61.2", "one@example.com");
+    // A second network's first send to that mailbox, from another /24 (the
+    // allowance past the mailbox's ceiling is one per wider network).
+    await send("198.18.63.2", "one@example.com");
     const c = await send("198.18.61.1", "three@example.com");
     ok(c.status === 429 && /Too many requests/.test(c.html) && h.sent.length === 2, `past the service-wide hourly budget a network that already sent today is refused with the same answer (${c.status}, ${h.sent.length} sent)`);
     const d = await send("198.18.62.4", "four@example.com");
@@ -629,8 +710,12 @@ for (const [label, over] of [["the minimum table", Object.fromEntries(Object.key
       let drainer = 0;
       for (let i = 0; i < share + 3; i++) if (await send("2001:db8:80:1::1", `spray${i}@example.com`)) drainer++;
       ok(drainer === share, `${label}: one network takes at most its share of the service-wide budget (${drainer} of ${G})`);
+      // Rotating /64s inside the drainer's own /48 takes nothing more: the /48 has one share in all.
+      let rotated = 0;
+      for (let n = 2; n < 8; n++) if (await send(`2001:db8:80:${n}::1`, `rot${n}@example.com`)) rotated++;
+      ok(rotated === 0, `${label}: other /64s of that network's /48 add nothing to its share (${rotated} more)`);
       let sent = drainer;
-      for (let n = 2; sent < G + 2 && n < 200; n++) if (await send(`2001:db8:80:${n}::1`, `fill${n}@example.com`)) sent++;
+      for (let n = 2; sent < G + 2 && n < 200; n++) if (await send(`2001:db8:${(0x8000 + n).toString(16)}:1::1`, `fill${n}@example.com`)) sent++;
       const fresh = await send("2001:db8:81:1::1", "owner@example.com");
       ok(fresh, `${label}: with the budget spent, a network with no send today still gets one code`);
       ok(!(await send("2001:db8:81:1::1", "owner2@example.com")), `${label}: and its next one waits for the budget`);
@@ -645,12 +730,51 @@ for (const [label, over] of [["the minimum table", Object.fromEntries(Object.key
       const client = await h.client("198.18.82.1");
       let got = 0;
       for (let n = 1; n <= 4 * D + 10; n++) {
-        const s = await h.start(`2001:db8:82:${n}::1`, client);
+        const s = await h.start(`2001:db8:${(0x8200 + n).toString(16)}:1::1`, client);
         const before = h.sent.length;
         await (await h.post(s, { action: "email", email: n % 2 ? "target@example.com" : "Target+x@example.com" })).text();
         if (h.sent.length > before) got++;
       }
       ok(got === 2 * D, `${label}: ${4 * D + 10} networks put ${got} codes in one mailbox in a day (its ceiling ${D} plus a first-send allowance of ${D})`);
+    } finally { h.close(); }
+  }
+  // (3b) That first-send allowance is taken once per wider network: one
+  // visitor rotating /64s inside a /48 fills the ceiling and takes none of
+  // the allowance, so the owner's own network still gets its first send.
+  {
+    const D = label === "the minimum table" ? 1 : Math.min(T.sendsPerEmailDay, 6);
+    const h = await harness({ table: { ...over, ...room, sendsPerEmailDay: D, sendsPerEmail: 100_000, sendsPerIp: 100_000, sendsGlobalPerHour: 100_000, pendingPerAddress: 100_000, pendingPerClient: 100_000 } });
+    try {
+      const client = await h.client("198.18.86.1");
+      const send = async (ip, email) => { const s = await h.start(ip, client); const before = h.sent.length; await (await h.post(s, { action: "email", email })).text(); return h.sent.length > before; };
+      let got = 0;
+      for (let n = 1; n <= 4 * D + 10; n++) if (await send(`2001:db8:86:${n}::1`, n % 2 ? "owned@example.com" : "Owned+x@example.com")) got++;
+      ok(got === D, `${label}: ${4 * D + 10} /64s of one /48 put ${got} codes in one mailbox (its ceiling ${D}, nothing from the first-send allowance)`);
+      ok(await send("2001:db8:87:1::1", "owned@example.com"), `${label}: and the owner's own network still gets its first code of the day`);
+    } finally { h.close(); }
+  }
+  // (3c) Many distinct networks fill the mailbox's ceiling and spend its
+  // first-send allowance. A browser signed in to that mailbox on the balance
+  // page (the account cookie) is the owner's and is still sent a code; a new
+  // network with no session, and a browser signed in to another mailbox, are
+  // not. The owner's pass is bounded for the mailbox too.
+  {
+    const D = label === "the minimum table" ? 1 : Math.min(T.sendsPerEmailDay, 6);
+    const sessions = new Map([["sid-owner", "Owned+home@example.com"], ["sid-other", "other@example.com"]]);
+    const h = await harness({ table: { ...over, ...room, sendsPerEmailDay: D, sendsPerEmail: 100_000, sendsPerIp: 100_000, sendsGlobalPerHour: 100_000, pendingPerAddress: 100_000, pendingPerClient: 100_000 }, account: { sessionEmail: async (sid) => sessions.get(sid) || null } });
+    try {
+      const client = await h.client("198.18.88.1");
+      const send = async (ip, email, sid = null) => { const s = await h.start(ip, client); const before = h.sent.length; await (await h.post({ ...s, cookie: sid ? `${s.cookie}; a402_acct=${sid}` : s.cookie }, { action: "email", email })).text(); return h.sent.length > before; };
+      let got = 0;
+      for (let n = 1; n <= 4 * D + 10; n++) if (await send(`2001:db8:${(0x8800 + n).toString(16)}:1::1`, "owned@example.com")) got++;
+      ok(got === 2 * D, `${label}: setup, ${4 * D + 10} networks spent the mailbox's ceiling and its first-send allowance (${got})`);
+      ok(!(await send("2001:db8:8900:1::1", "owned@example.com")), `${label}: a new network with no balance-page session gets no code then`);
+      ok(!(await send("2001:db8:8901:1::1", "owned@example.com", "sid-other")), `${label}: a browser signed in to another mailbox gets none either`);
+      ok(!(await send("2001:db8:8903:1::1", "owned@example.com", "sid-unknown")), `${label}: nor one whose session cookie names no live session`);
+      ok(await send("2001:db8:8902:1::1", "owned@example.com", "sid-owner"), `${label}: after many networks, the browser signed in to that mailbox is still sent its code`);
+      let more = 1;
+      for (let n = 0; n < D + 4; n++) if (await send(`2001:db8:${(0x8a00 + n).toString(16)}:1::1`, "Owned@example.com", "sid-owner")) more++;
+      ok(more === D, `${label}: the owner's pass is bounded for the mailbox across networks (${more} of ${D})`);
     } finally { h.close(); }
   }
   // (4) An app's pending sign-ins: one requester network holds at most its
@@ -798,6 +922,9 @@ try {
   // on only with the sign-in: set aside by its exact text as it rides in the
   // JSON body, asserted present once with the switch on and absent with it off.
   const CARD_LINE = JSON.stringify(`\nNo wallet? Pay by card: connect ${SITE}/mcp/credits instead and sign in with your email; paid calls spend prepaid credits bought by card or another method the checkout offers.`).slice(1, -1);
+  // ...and that line's address in the "other tools" words (hostedPayWords),
+  // set aside the same way.
+  const CARD_WAY = `from prepaid credits, with no wallet, at ${SITE}/mcp/credits, or `;
   const onAnswers = [];
   for (let i = 0; i < UNAUTH_PROBES.length; i++) {
     const r = await mcp(B, UNAUTH_PROBES[i]);
@@ -811,7 +938,7 @@ try {
       `${label}: ${refusal ? `the next step names the credits connector with the switch on and the wallet with it off (${nOn}/${nOff})` : "carries no next-step sentence"}`);
     const init = UNAUTH_PROBES[i].method === "initialize";
     ok(init ? timesIn(onText, CARD_LINE) === 1 && timesIn(offText, CARD_LINE) === 0 : timesIn(onText, CARD_LINE) + timesIn(offText, CARD_LINE) === 0, `${label}: ${init ? "the instructions name the card sign-in with the switch on, not with it off" : "carries no card line"}`);
-    ok(r.status === offAnswers[i].status && withoutNext(onText.split(CARD_LINE).join(""), NEXT.on) === withoutNext(offText, NEXT.off) && headerSet(r.headers) === headerSet(offAnswers[i].headers), `${label} answers as with the switch off (status, headers, body${refusal ? " but its next step" : ""})`);
+    ok(r.status === offAnswers[i].status && withoutNext(onText.split(CARD_LINE).join("").split(CARD_WAY).join(""), NEXT.on) === withoutNext(offText, NEXT.off) && timesIn(onText, CARD_WAY) === (init ? 1 : 0) && timesIn(offText, CARD_WAY) === 0 && headerSet(r.headers) === headerSet(offAnswers[i].headers), `${label} answers as with the switch off (status, headers, body${refusal ? " but its next step" : ""})`);
   }
   ok((await (await fetch(`${B}/privacy`)).text()).includes('id="connected-apps"'), "switch on: the privacy page says what a connected app keeps");
   const otherBearer = await mcp(B, UNAUTH_PROBES[2], { token: "sk-something-else" });
@@ -1102,7 +1229,7 @@ try {
   const capText = c.json?.result?.content?.[0]?.text || "";
   ok(c.json?.result?.isError && /daily spending cap is reached/.test(capText) && /It resets at 00:00 UTC; raise the cap on your balance page/.test(capText) && /\/credits\/account/.test(capText) && /Nothing was charged/.test(capText), "past the cap: a clear tool error that says when the cap resets, with the balance page link, nothing charged");
   c = await call(T.access_token, "memory-read", { key: "k" });
-  ok(c.json?.result?.isError && /wallet-identity bound/.test(c.json.result.content[0].text) && /Nothing was charged/.test(c.json.result.content[0].text), "an identity-bound route is refused under a grant");
+  ok(c.json?.result?.isError && /keeps its data under the wallet that pays for it/.test(c.json.result.content[0].text) && /Nothing was charged/.test(c.json.result.content[0].text), "an identity-bound route is refused under a grant");
   c = await call(T.access_token, "seller-payability", { url: "https://seller.example/api" });
   ok(c.json?.result?.isError && /only on Agent402's own services/.test(c.json.result.content[0].text), "a route that buys from an outside seller is refused under a grant");
   c = await call(T.access_token, "base64", { text: "hello" });

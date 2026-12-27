@@ -10,11 +10,14 @@
 // scripts/lib/server-source.js. The two activity maps are handed back for the
 // memory-store registrations server.js makes below the call.
 import { stellarRail, stellarActivity, algorandRail, algorandActivity } from "../revenue-live.js";
+import { CHAIN_PAGES } from "../market-page.js";
+import { railNotOffered } from "../rails.js";
+import { operatorNoticePage } from "../operator-pages.js";
 import { stellarPage, stellarSellers } from "../stellar-page.js";
 import { algorandPage, algorandSellers } from "../algorand-page.js";
 
 export function registerChainRailPages(app, ctx) {
-const { BASE_URL, chainPageExtras, chainPayable, getIndexSnapshot, hostEntryFigures, htmlCache, labelledSnapshotAsync, sendErrorPage, urlHostOf } = ctx;
+const { BASE_URL, chainPageExtras, chainPayable, getIndexSnapshot, hostEntryFigures, htmlCache, labelledSnapshotAsync, sendErrorPage, sendAdPage, urlHostOf } = ctx;
 // @inline-begin
 // /stellar's receipt strip reuses stellarRail with the same 60s cache
 // discipline the /revenue page applies: a public page must not turn every
@@ -78,6 +81,7 @@ async function getStellarActivityFor(wallet) {
 // rail, plus live settlement receipts. stellarRail is best-effort (6s Horizon
 // timeouts internally); a flake renders the honest "unavailable" line.
 app.get("/stellar", async (req, res) => {
+  if (railNotOffered(CHAIN_PAGES.stellar.caip2)) return htmlCache(res, 300, 900).send(operatorNoticePage(BASE_URL, "chain", { path: "/stellar", name: "Stellar" }));
   try {
     const snapshot = getIndexSnapshot();
     const sellers = stellarSellers(snapshot);
@@ -89,7 +93,9 @@ app.get("/stellar", async (req, res) => {
     const selectedSeller = picked
       ? { local: !!picked.local, host: picked.local ? null : urlHostOf(picked.homepage || picked.origin), name: picked.displayName || null }
       : null;
-    htmlCache(res, 120, 600).send(stellarPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, stellarWallet: selfWallet || undefined, host: hostEntryFigures("stellar"), payable: chainPayable("stellar"), ...chainPageExtras("stellar") }));
+    const html = stellarPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, stellarWallet: selfWallet || undefined, host: hostEntryFigures("stellar"), payable: chainPayable("stellar"), ...chainPageExtras("stellar") });
+    if (req.query.seller) return htmlCache(res, 120, 600).send(html);
+    sendAdPage(req, res, html, "chain", { network: CHAIN_PAGES.stellar.caip2 });
   } catch (e) {
     sendErrorPage(res, 500);
   }
@@ -165,6 +171,7 @@ async function getAlgorandActivityFor(wallet) {
 // Algorand rail, plus live settlement receipts. algorandRail is best-effort
 // (6s timeouts internally); a flake renders the honest "unavailable" line.
 app.get("/algorand", async (req, res) => {
+  if (railNotOffered(CHAIN_PAGES.algorand.caip2)) return htmlCache(res, 300, 900).send(operatorNoticePage(BASE_URL, "chain", { path: "/algorand", name: "Algorand" }));
   try {
     const snapshot = getIndexSnapshot();
     const sellers = algorandSellers(snapshot);
@@ -182,7 +189,9 @@ app.get("/algorand", async (req, res) => {
     const selectedSeller = picked
       ? { local: !!picked.local, host: picked.local ? null : urlHostOf(picked.homepage || picked.origin), name: picked.displayName || null }
       : null;
-    htmlCache(res, 120, 600).send(algorandPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, algorandWallet: selfWallet || undefined, host: hostEntryFigures("algorand"), payable: chainPayable("algorand"), ...chainPageExtras("algorand") }));
+    const html = algorandPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, algorandWallet: selfWallet || undefined, host: hostEntryFigures("algorand"), payable: chainPayable("algorand"), ...chainPageExtras("algorand") });
+    if (req.query.seller) return htmlCache(res, 120, 600).send(html);
+    sendAdPage(req, res, html, "chain", { network: CHAIN_PAGES.algorand.caip2 });
   } catch (e) {
     sendErrorPage(res, 500);
   }

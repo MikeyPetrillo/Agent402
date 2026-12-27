@@ -499,6 +499,18 @@ try {
     own._resetOwnSales();
   }
 
+  // ---- an invoice's row follows its charge down only when that one payment paid it whole ----
+  {
+    for (const [tx, usd] of [["in_pgwhole", 4], ["in_pgsplit", 7]]) await sl.recordSale({ slug: "monitor", priceUsd: usd, rail: "card", network: "stripe", payer: null, tx, wire: "stripe-subscription" });
+    await sl.salesLedgerFlush();
+    const mark = async (tx, o) => { await sl.markCardChargeReversed([tx], o); const v = (await q(`SELECT refunded_usd FROM ${S}.sales WHERE tx = $1`, [tx]))[0].refunded_usd; return v === null ? "null" : Number(v); };
+    const whole = [await mark("in_pgwhole", { refundedUsd: 4, chargedUsd: 4 }), await mark("in_pgwhole", { refundedUsd: 1, chargedUsd: 4 }), await mark("in_pgwhole", { refundedUsd: 0, chargedUsd: 4 })];
+    ok(whole.join() === "4,1,null", `an invoice one payment paid whole follows that charge's total down, and nothing refunded is stored as none (${whole})`);
+    const split = [await mark("in_pgsplit", { refundedUsd: 2, chargedUsd: 3 }), await mark("in_pgsplit", { refundedUsd: 1, chargedUsd: 3 }), await mark("in_pgsplit", { refundedUsd: 0, chargedUsd: 3 }), await mark("in_pgsplit", { refundedUsd: 3, chargedUsd: 3 })];
+    ok(split.join() === "2,2,2,3", `an invoice a payment did not pay whole is never lowered by that payment's total; it only grows (${split})`);
+    const over = await mark("in_pgwhole", { refundedUsd: 9, chargedUsd: 4 });
+    ok(over === 4, `a total above the price is stored as the price (${over})`);
+  }
   // ---- a refunded or disputed card charge leaves the card payments line (markCardChargeReversed) ----
   {
     const c0 = sl.cardSales({ days: 30 });

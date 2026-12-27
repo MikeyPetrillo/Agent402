@@ -74,7 +74,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (119 scripts, one process each)
+# @step 2: Offline suites (130 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
@@ -124,6 +124,10 @@ t node scripts/test-svm-facilitator-split.js
 t node scripts/test-find.js
 # /api/find synonym table: every rule names a catalog word and ranks its tool (offline)
 t node scripts/test-find-synonyms.js
+# /api/find: plain task wordings for the tools agents buy most find their tool in the first three rows; neighbors and misses hold (booted, free mode)
+t node scripts/test-find-task-phrasings.js
+# Sibling tools take each other's field name for the same content (csv/text, json/data, name/host): equal answers both ways, the schema's name wins, a missing field stays a 400 (offline)
+t node scripts/test-input-field-aliases.js
 # /api/find scope: a part of the task not offered is set aside and named, real words are not "corrected", website queries rank chain and API-spec tools last (booted, offline)
 t node scripts/test-find-scope.js
 # catalog.search row text: whole sentences, never cut mid-word, and covers for multi-check tools and skill packs (offline, then booted)
@@ -201,6 +205,23 @@ t node scripts/test-rh-boot-primary.js
 t node scripts/test-ink-rail.js
 # BNB Chain (eip155:56, 18-decimal tokens, BNB_RAIL): every base-unit conversion right at 18 decimals; off, named nowhere; on, PayAI alone settles one exact accept (offline + paid boots vs stubs)
 t node scripts/test-bnb-rail.js
+# Self-hosting, data directory: a checkout keeps its file stores in its own data/ (0700), a container and AGENT402_DATA_DIR as before; state left in the shared temp directory is named at boot, never adopted silently (offline + one boot)
+t node scripts/test-data-root.js
+# Self-hosting, payment rails: one boot summary lists every rail on or off with the setting that turns it on (names only); /api/rails lists the off ones, the setting on the operator view only (offline + paid boot vs stubs)
+t node scripts/test-rail-summary.js
+# Self-hosting, tools that need a key or a program: logged at boot, marked on /api/find, a search tool with no key answers a free 503 ahead of the paywall; the switched tool table against a real boot (offline + paid boots vs stubs)
+t node scripts/test-tool-requirements.js
+# Self-hosting, generated files: .env.example, the rails table and the tools tables are what scripts/gen-self-host-docs.js writes; the starter file's order and form; the pages' loading steps (offline)
+t node scripts/test-self-host-docs.js
+# Self-hosting, who runs the server: a server run by someone else names its own operator (or "run by its operator"), its own wallet and contacts on every public surface, shows a short notice in place of the hosted legal pages, and makes no hosted-only claim (offline + two paid boots vs stubs)
+t node scripts/test-operator-identity.js
+t node scripts/test-own-copy.js
+# Self-hosting, own prices and off switches: TOOL_OVERRIDES_FILE/_JSON reprice a tool on every surface and the 402, a disabled tool answers 404 and leaves discovery, a bad entry stops the boot with one line and no stack trace (offline + paid boots vs stubs)
+t node scripts/test-tool-overrides.js
+# The hosted service renders as before: booted with the hosted origin and no new variable, each listed page and file is byte for byte the committed snapshot (one paid boot vs stubs)
+t node scripts/test-hosted-render-unchanged.js
+# Self-hosting, quick start: the wiki's own commands boot a free-mode server from a copy of .env.example and its two checks answer (one boot)
+t node scripts/test-self-host-quickstart.js
 # Ink graduated: in RAILS right after Arc, /ink serves with the payTo's explorer link, and every surface (nav, strip, chain list, llms.txt, openapi, manifest, pricing, sitemap)
 t node scripts/test-ink-graduation.js
 # Every 402 fits with Ink graduated: worst routes project at or under 15,484 total header bytes; a 402 exposes exactly the listed headers it carries; the MPP evm challenge
@@ -299,7 +320,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (59 scripts, one process each)
+# @step 3: Offline suites (60 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -385,6 +406,8 @@ t node scripts/test-image-metadata-bounds.js
 t node scripts/test-image-heic.js
 # HEIC_DECODE off (the default): HEIC photos answer 415 with no decoder loaded, no listing offers HEIC, image-exif still answers
 t node scripts/test-heic-switch.js
+# HEIC_DECODE on, a server that charges: no free path (proof of work, trial, free connector call, first-call allowance) decodes a HEIC photo; a paid call does
+t node scripts/test-heic-free-paths.js
 # A worker module imported outside a worker thread leaves its importer running with its console intact; check-bazaar.mjs walks every tool module to its verdict (offline)
 t node scripts/test-worker-module-import.js
 # Secretless worker isolation (F02/F04/F06 — worker auth/dispatch, client round-trip, secret-guard refuses to boot with a payment secret — offline)
@@ -415,7 +438,7 @@ t node scripts/test-tempo-sponsor-fee-token.js
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (62 scripts, one process each)
+# @step 4: Offline suites (70 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -432,6 +455,10 @@ t node scripts/test-html-tags.js
 t node scripts/test-case-fold-indexes.js
 # Sell hub page tests (offline, fixture snapshot)
 t node scripts/test-sell-page.js
+# Seller glossary: every status word the API can give a seller has a meaning and an action; a word added to a legend or to the index source fails until it has one (offline)
+t node scripts/test-seller-status-words.js
+# Seller status page, the tool directory's filters, sort, paging and price labels, and the ad sale line (offline, boots a server over a made-up index)
+t node scripts/test-seller-status-page.js
 # Marketplace index page tests (offline, fixture snapshot)
 t node scripts/test-marketplace-index-page.js
 # Router alias-collapse tests (redirect aliases, subset guard, Sybil slots — offline)
@@ -480,6 +507,8 @@ t node scripts/test-legal-summary.js
 t node scripts/test-ops-page-words.js
 # /trust and the /company contact block state only what the code runs (offline)
 t node scripts/test-trust-page.js
+# /listed prints only the listings its data file holds, each a plain link, with one no-endorsement line (offline)
+t node scripts/test-listed-page.js
 # The refund terms document follows each switch it reads and the refund run's own families (offline)
 t node scripts/test-refund-terms-doc.js
 # Sentences a review found contradicting the code, pinned to its constants
@@ -494,6 +523,16 @@ t node scripts/test-package-readme-claims.js
 t node scripts/test-meta-adapter-caps.js
 # Catalog-listing adapters: the default set (three catalog tools and the connector's flagships, under 128), the fullCatalog opt-in, the generated catalog-tools.js copies and the catalog tools' runner (offline stub)
 t node scripts/test-adapter-catalog-tools.js
+# Framework adapters pay a wallet-only tool from a prepaid credits key: the creditsKey option, AGENT402_CREDITS_KEY, the caps, a malformed key never printed (offline stub)
+t node scripts/test-adapter-credits-key.js
+# One error family with stable codes in agent402-client and every adapter; an unfunded wallet holds nothing against the caps on the built-in host (paid boot on port 0, stub facilitator)
+t node scripts/test-client-errors.js
+# The client and adapters as a first user meets them: strict TypeScript samples, the README tool loops run as written against an unfunded wallet, require() and import(), the package table (offline)
+t node scripts/test-package-usage.js
+# Every published package's test script: the guarded form (runs in a checkout, skips with one line in an installed package), its files in the tree and in CI, its imports declared (offline)
+t node scripts/test-package-test-scripts.js
+# llms-install.md's tool list is the npm package's own tools/list (no key, credits key, wallet key), and its README's payment table matches what it signs (offline)
+t node scripts/test-llms-install-tools.js
 # Published packages ship TypeScript declarations: types conditions, strict nodenext consumers compile, runtime and declared exports agree, a misuse fails (offline, typescript)
 t node scripts/test-package-types.js
 # Package renames: each new name at its version, each earlier name's forwarding release exports the same names and warns once, no published name carries another party's mark, the publish job orders them (offline)

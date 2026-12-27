@@ -7,12 +7,14 @@
 // Agent402 as its applied layer, with every claim linked to a live surface.
 // Same design system as what-is-mpp.js. No live counts baked into copy:
 // evergreen "500+" only, per the project rule.
+import { isHostedService } from "./operator-identity.js";
 import { siteOrgLd } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { routingProofSentence } from "./routing-proof.js";
 import { resolveRailCountTokens } from "./rails.js";
 import { CARD_ART_VERSION } from "./brand-mark.js";
 import { articleDates } from "./page-dates.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 
 // The one-sentence definition: the visible lede and the DefinedTerm description.
 const DEFINITION = "Agentic Finance (AIFI) is software agents paying and getting paid on their own: per request, from a non-custodial wallet, over the open protocols x402 and MPP, with a verifiable receipt for each call.";
@@ -20,9 +22,10 @@ const DEFINITION = "Agentic Finance (AIFI) is software agents paying and getting
 // The stack, the agentic payments / commerce distinction and what one purchase
 // looks like on the wire live in the long-form post and the glossary; this page
 // links them instead of retelling them.
+const CARD_ANSWER = "Not to buy here: most paid tools also take a prepaid credits key, bought by card. ";
 const FAQS = [
-  { q: "Do agents need crypto to take part?", a: "To pay, an agent needs a wallet holding a stablecoin (USDC, or USDG on Robinhood Chain, or a dollar token on Tempo) on a supported chain; gas is sponsored on the EVM rails, so no native token is required. Most pure-CPU tools are also payable with a proof-of-work solve instead of money." },
-  { q: "Is it live today?", a: "Yes. Agent402 settles on {{railCount}} x402 chains plus Tempo over MPP, and a daily canary buys real tools over both wires. Every figure on the revenue page links to its on-chain proof." },
+  { q: "Do agents need crypto to take part?", a: "{{card}}To pay over x402 or MPP, an agent needs a wallet holding a stablecoin (USDC, or USDG on Robinhood Chain, or a dollar token on Tempo) on a supported chain; gas is sponsored on the EVM rails, so no native token is required. Most pure-CPU tools are also payable with a proof-of-work solve instead of money." },
+  { q: "Is it live today?", a: isHostedService() ? "Yes. Agent402 settles on {{railCount}} x402 chains plus Tempo over MPP, and a daily canary buys real tools over both wires. Every figure on the revenue page links to its on-chain proof." : "Yes. The networks this server accepts are listed in /.well-known/x402, and its settled payments are on the revenue page." },
 ];
 
 // Where Agent402 sits: one row per thing a reader can do, each with its page.
@@ -36,7 +39,7 @@ const ROLES = [
 
 export function agenticFinancePage(baseUrl) {
   // Rail counts resolve from the live offer at render (src/rails.js).
-  const faqs = FAQS.map((f) => ({ ...f, a: resolveRailCountTokens(f.a) }));
+  const faqs = FAQS.map((f) => ({ ...f, a: resolveRailCountTokens(f.a.replace("{{card}}", creditsSalesEnabled() ? CARD_ANSWER : "")) }));
   const roles = ROLES.map(([h, p, links]) => [h, p.replace("{{routingProof}}", routingProofSentence()), links]);
   const canonical = `${baseUrl}/agentic-finance`;
   const title = "What is Agentic Finance (AIFI)? Agents that pay and get paid";

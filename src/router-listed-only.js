@@ -10,6 +10,7 @@
 // listed digest (a subdomain of a listed domain is the same seller).
 // ROUTER_EXCLUDED_SELLER_HASHES adds digests (comma separated) at runtime.
 import { createHash } from "node:crypto";
+import { ownerListedOnly } from "./owner-listing-choice.js";
 
 const digest = (s) => createHash("sha256").update(s).digest("hex").slice(0, 20);
 
@@ -46,7 +47,11 @@ const CACHE_MAX = 5000;
 export function sellerListedOnly(ref, { env = process.env } = {}) {
   const set = listedSet(env);
   const host = hostOf(ref);
-  if (!host || !set.size) return false;
+  if (!host) return false;
+  // The seller's own choice (src/owner-listing-choice.js): its exact
+  // origin and prefix, read from memory, never cached here so lifting it takes effect at once.
+  if (ownerListedOnly(ref)) return true;
+  if (!set.size) return false;
   const hit = cache.get(host);
   if (hit !== undefined) return hit;
   const labels = host.split(".");

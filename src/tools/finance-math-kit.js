@@ -17,6 +17,9 @@ function bad(message) {
   return err;
 }
 
+/** A rate above 1 is read as written (6.5 is 650%), and the answer says so:
+ *  it is most often a percentage sent where a decimal belongs. */
+const rateReadAs = (r) => (r > 1 ? { note: `annualRate ${r} was read as ${+(r * 100).toPrecision(12)}% a year. For ${r}%, send ${+(r / 100).toPrecision(12)}.` } : {});
 function finite(value, field) {
   const n = Number(value);
   if (!Number.isFinite(n)) {
@@ -107,6 +110,7 @@ export const FINANCE_MATH_TOOLS = [
       const principal = finite(i.principal, "principal");
       if (principal <= 0) throw bad('"principal" must be positive');
       const annualRate = finite(i.annualRate, "annualRate");
+      const rateNote = rateReadAs(annualRate);
       const years = finite(i.years, "years");
       if (years <= 0) throw bad('"years" must be positive');
       const n = i.compoundingPerYear === undefined ? 12 : positiveInt(i.compoundingPerYear, "compoundingPerYear");
@@ -119,6 +123,7 @@ export const FINANCE_MATH_TOOLS = [
       const effectiveAnnualRate = Math.pow(1 + periodicRate, n) - 1;
 
       return {
+        ...rateNote,
         futureValue: round2(futureValue),
         totalInterest: round2(futureValue - principal),
         effectiveAnnualRate: round6(effectiveAnnualRate),
@@ -160,6 +165,7 @@ export const FINANCE_MATH_TOOLS = [
       const principal = finite(i.principal, "principal");
       if (principal <= 0) throw bad('"principal" must be positive');
       const annualRate = finite(i.annualRate, "annualRate");
+      const rateNote = rateReadAs(annualRate);
       if (annualRate < 0) throw bad('"annualRate" must be non-negative');
       const termYears = finite(i.termYears, "termYears");
       if (termYears <= 0) throw bad('"termYears" must be positive');
@@ -178,6 +184,7 @@ export const FINANCE_MATH_TOOLS = [
       const totalPaid = payment * periods;
 
       return {
+        ...rateNote,
         payment: round2(payment),
         totalPaid: round2(totalPaid),
         totalInterest: round2(totalPaid - principal),
@@ -226,6 +233,7 @@ export const FINANCE_MATH_TOOLS = [
       const principal = finite(i.principal, "principal");
       if (principal <= 0) throw bad('"principal" must be positive');
       const annualRate = finite(i.annualRate, "annualRate");
+      const rateNote = rateReadAs(annualRate);
       if (annualRate < 0) throw bad('"annualRate" must be non-negative');
       const termYears = finite(i.termYears, "termYears");
       if (termYears <= 0) throw bad('"termYears" must be positive');
@@ -271,6 +279,7 @@ export const FINANCE_MATH_TOOLS = [
       }
 
       return {
+        ...rateNote,
         payment: round2(payment),
         totalPaid: round2(payment * periods),
         totalInterest: round2(payment * periods - principal),
@@ -587,7 +596,7 @@ export const FINANCE_MATH_TOOLS = [
   // --- CAGR ------------------------------------------------------------------
   {
     route: "POST /api/cagr", name: "CAGR", slug: "cagr", category: "data", price: "$0.001",
-    description: "Compound annual growth rate between a beginning and ending value over N years: (end/begin)^(1/years)-1. Also returns total growth over the whole period.",
+    description: "Compound annual growth rate between a beginning and an ending value. Computed over N years as (end/begin)^(1/years)-1. Also returns total growth over the whole period.",
     tags: ["finance", "cagr", "growth", "return", "annualized"],
     discovery: {
       bodyType: "json",
@@ -613,7 +622,7 @@ export const FINANCE_MATH_TOOLS = [
   // --- Sharpe ratio ----------------------------------------------------------
   {
     route: "POST /api/sharpe-ratio", name: "Sharpe ratio", slug: "sharpe-ratio", category: "data", price: "$0.001",
-    description: "Risk-adjusted return: (mean return minus risk-free rate) / sample standard deviation of returns (n-1). Pass periodsPerYear to also get the annualized ratio (× sqrt(periodsPerYear)).",
+    description: "Risk-adjusted return of a list of period returns. Computed as (mean return minus risk-free rate) / sample standard deviation of returns (n-1). Pass periodsPerYear to also get the annualized ratio (× sqrt(periodsPerYear)).",
     tags: ["finance", "sharpe", "risk", "return", "volatility", "portfolio"],
     discovery: {
       bodyType: "json",

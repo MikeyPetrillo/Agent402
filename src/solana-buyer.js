@@ -21,6 +21,7 @@ import { disableVendorSpendControls } from "./x402-spend-controls.js";
 import { assertSigningAllowed } from "./signing-halt.js";
 import { OUR_SOLANA_WALLETS } from "./revenue-live.js";
 import { noteFundingReading } from "./funding-runway.js";
+import { tokenAccountsByOwner } from "./solana-token-accounts.js";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const SOLANA_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
@@ -115,7 +116,7 @@ export async function rpcCall(method, params, { fetchImpl = fetch, timeoutMs = 6
 const SVM_WINDOW_MS = () => (Number(process.env.SOR_SVM_WINDOW_HOURS) || 168) * 3600 * 1000;
 export async function solanaInboundCount(payTo, { windowMs = SVM_WINDOW_MS(), limit = 500, fetchImpl = fetch, stopAt = Infinity, maxTxReads = 120, detail = false } = {}) {
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(payTo || ""))) throw new Error("payTo is not a plausible Solana address");
-  const accounts = await rpcCall("getTokenAccountsByOwner", [payTo, { mint: USDC_MINT }, { encoding: "jsonParsed" }], { fetchImpl });
+  const accounts = await tokenAccountsByOwner((m, p) => rpcCall(m, p, { fetchImpl }), payTo, { mint: USDC_MINT });
   const ata = accounts?.value?.[0]?.pubkey;
   if (!ata) return detail ? { credits: 0, payers: 0, truncated: false, read: 0, recent: 0 } : 0; // no USDC account = nobody has ever paid this address USDC
   const sigs = await rpcCall("getSignaturesForAddress", [ata, { limit }], { fetchImpl });
@@ -463,7 +464,7 @@ export async function createSvmPaymentPayload(signer, paymentRequirements) {
  */
 export async function confirmSvmNotDebited({ wallet, sinceUnix, graceMs = 8000, blockhash = null, lastValidBlockHeight = null, maxWaitMs = 90_000, pollMs = 2000, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   if (!wallet) throw new Error("confirmSvmNotDebited: wallet required");
-  const accounts = await rpcCall("getTokenAccountsByOwner", [wallet, { mint: USDC_MINT }, { encoding: "jsonParsed" }], { fetchImpl });
+  const accounts = await tokenAccountsByOwner((m, p) => rpcCall(m, p, { fetchImpl }), wallet, { mint: USDC_MINT });
   const ata = accounts?.value?.[0]?.pubkey;
   const cutoff = Number(sinceUnix) - 5;
   const started = now();
@@ -530,7 +531,7 @@ export async function svmBuyerStatus({ fetchImpl = fetch } = {}) {
   if (!svmBuyerConfigured()) return { status: "unconfigured" };
   try {
     const { address } = await getUpstreamBuyerSvm();
-    const accounts = await rpcCall("getTokenAccountsByOwner", [address, { mint: USDC_MINT }, { encoding: "jsonParsed" }], { fetchImpl });
+    const accounts = await tokenAccountsByOwner((m, p) => rpcCall(m, p, { fetchImpl }), address, { mint: USDC_MINT });
     const usd = Number(accounts?.value?.[0]?.account?.data?.parsed?.info?.tokenAmount?.uiAmount || 0);
     const low = Number(process.env.SOLANA_UPSTREAM_BUYER_LOW_USD || "0.5");
     noteFundingReading("solana", usd, low);

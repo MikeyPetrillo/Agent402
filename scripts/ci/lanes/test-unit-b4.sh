@@ -169,13 +169,21 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (206 scripts, one process each)
+# @step 3: Offline suites (213 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
 t node scripts/test-tollbooth-init.js
 # Tollbooth CLI stops cleanly on SIGTERM/SIGINT: a request in flight is answered, exit 0; past the grace period it is cut, exit 1 (real CLI process)
 t node scripts/test-tollbooth-sigterm.js
+# What a site owner relies on: an empty setting, a broken stats file or a bad observe value never hides the site or charges by surprise
+t node scripts/test-tollbooth-owner.js
+# One signed payment buys one page, a page paid for is not lost, the counts add up, failing payments raise an alert
+t node scripts/test-tollbooth-payments.js
+# Every sequence of payment service answers, repeats and restarts, on every way the gate takes a payment (generated): money moved means a page or a true answer, never charged twice, one row per payment
+t node scripts/test-tollbooth-states.js
+# every kind of payment from its real client is accepted, and no copy changed in what nobody signed buys a second page (offline)
+t node scripts/test-tollbooth-identity-fuzz.js
 # /tollbooth install snippet runs against the package for every mode (observe, bots, strict, all; PoW unlock, stock x402 buy vs stub facilitator)
 t node scripts/test-tollbooth-landing.js
 # /crawler claims vs the real crawl (robots exemptions, fallback documents, User-Agent on every probe - offline stub origins)
@@ -236,6 +244,10 @@ t node scripts/test-contract-prewarm.js
 t node scripts/test-index-persist-last-good.js
 # A crawl read of ours that did not complete keeps the last good entry: no unroutable seller, no backoff (offline)
 t node scripts/test-crawl-read-incomplete.js
+# A seller row's failed-read, unresolved-host and stale states: the error is kept and reads plainly, a host name unresolved for a whole run is the seller's, a listing not re-read turns stale and later leaves, a route's live 402 is a paywall reading, and a host the index does not hold has a state (offline, made-up hosts)
+t node scripts/test-seller-data-states.js
+# /api/index?seller= as served: priceUsd on every row, no callable-now without a 402 from the route, stale and registry-only rows, and the not-listed answer (FREE_MODE boot, seeded index)
+t node scripts/test-seller-row-answers.js
 # A seller without /.well-known/x402 keeps its catalog when its /openapi.json, /agents.json or /llms.txt answers 304 (offline)
 t node scripts/test-index-fallback-304.js
 # A crawled entry keeps the slim manifest; a 304 derives the same catalog from the packed body (offline)
@@ -399,6 +411,9 @@ t node scripts/test-font-licenses.js
 t node scripts/test-ci-tree-gate.js
 # Single-resource x402 manifest (spec 402-body shape; chains reach an OpenAPI-sourced row — offline)
 t node scripts/test-single-resource-manifest.js
+# A manifest resource written verb-first before a URL ("POST https://host/v1/x") reads as that
+# verb's route; a row stored in the earlier shape is replaced at the next read (offline)
+t node scripts/test-manifest-verb-led-resources.js
 # Seller catalogue payment terms reach the index row in all three shapes (nested accepts, flat
 # fields, one service-wide block); base-unit amounts are never read as dollars (offline)
 t node scripts/test-manifest-catalogue-payment.js

@@ -21,6 +21,8 @@
   }
   function bind(el) { try { if (window.a402BindWidows) window.a402BindWidows(el || root); } catch (e) {} }
   function usd(n) { var v = Number(n || 0); return "$" + (v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(4) : v.toFixed(2)); }
+  // A balance is cut, never rounded up: it is never shown as more than it holds.
+  function held(n) { var v = Math.floor(Number(n || 0) * 1e4 + 1e-3) / 1e4; return "$" + v.toFixed(4).replace(/(\.\d\d\d*?)0+$/, "$1"); }
   function when(v) { var d = new Date(v || ""); return isNaN(d.getTime()) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); }
   var NAMES = { charge: "Charge", purchase: "Purchase", topup: "Top-up", refund: "Refund", hold: "Held for a call", key: "New key issued", revoked: "Key revoked" };
 
@@ -62,7 +64,7 @@
     var state = b.refund ? (b.refund.state === "refunded" ? "Refunded" : "Refund in progress") : b.disabled ? (b.revoked ? "Key revoked" : "Switched off") : "Active";
     root.appendChild(h("div", { class: "sp-card" }, [
       h("h2", { text: "Balance" }),
-      h("div", { class: "sp-amt", text: usd(b.balanceUsd) }),
+      h("div", { class: "sp-amt", text: held(b.balanceUsd) }),
       h("div", { class: "sp-meta" }, [h("span", { text: "Key id " + (v.keyId || "") }), h("span", { text: state }), h("span", { text: "Spent " + usd(b.spentUsd) }), h("span", { text: (b.calls || 0) + " calls" })]),
     ]));
     var resets = when(t.resetsAt);

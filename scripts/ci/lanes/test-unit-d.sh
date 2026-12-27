@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (319 scripts, one process each)
+# @step 1: Offline suites (323 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -164,6 +164,10 @@ t node scripts/test-credits-purchase-checks.js
 t node scripts/test-credits-guards.js
 # Credits for people: top-ups within the cap, refunds across payments, email sign-in, history and CSV, a new key, receipts and the low-balance email; absent with sales off.
 t node scripts/test-credits-account.js
+# The card buyer's path: its pages, the card named beside every wallet line, and first in each quick start (offline)
+t node scripts/test-card-path-pages.js
+t node scripts/test-card-route-named.js
+t node scripts/test-card-route-order.js
 # The balance page code sign-in: single use, tries, lockout, expiry, one answer for every address; the chosen pack leads to its checkout; the thanks page shows a webhook-minted key once to the browser that paid (offline)
 t node scripts/test-credits-code-sign-in.js
 # A key holder's spend view (/credits/spend, GET /api/credits/spend): only the key presented, 401 with no data without one, private and no-store varying on Authorization, values equal to the ledger's (balance, today, limits, reset, activity, connected apps), no credits offer while sales are off (offline, one FREE_MODE boot)
@@ -416,6 +420,7 @@ t node scripts/test-pack-step-guards.js
 t node scripts/test-skill-step-inputs.js
 # The charge sentence prints on a route call and never inside a step (marks offline, then its own FREE_MODE server on port 0)
 t node scripts/test-not-charged-scope.js
+t node scripts/test-unpaid-refusal-charged.js
 # A pack's copy matches its run mode (chain vs fanout); wallet-audit reads a token the wallet holds (offline)
 t node scripts/test-pack-copy-modes.js
 # The content-pipeline guide and wiki derive the EVM-only, no-Tempo stages from isLongRunningSlug (offline)
@@ -619,7 +624,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (64 scripts, one process each)
+# @step 2: Offline suites (65 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -675,6 +680,8 @@ t node scripts/test-answer-ceiling.js
 # Blocking-domains record and list: final answer only, digests not identities, threshold, window, cap, route on and off (boots free-mode)
 t node scripts/test-blocking-domains.js
 t node scripts/test-credits-ops-counts.js
+# A credits key back after a long idle period: counted for the operator, served as any other, digests only with the network watch on (offline)
+t node scripts/test-credits-key-watch.js
 # The starter balance: each grant bound (mailbox ever, address, network, day total) with a control, one inbox in every spelling, never a sale, refund, top-up, wind-down or campaign, only at a first sign-in on the credits connector; the dispute funds-withdrawn backstop (offline)
 t node scripts/test-credits-starter.js
 t node scripts/test-upstream-hard-caps.js

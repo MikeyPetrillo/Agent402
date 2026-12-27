@@ -6,12 +6,12 @@
 # Base pinned by the multi-arch index digest (amd64 and arm64 both listed) to
 # Node 24.24.0, the patch every other image in this repository runs
 # (scripts/test-dockerfile-node-patch.js keeps them on one patch).
-FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 WORKDIR /app
 # Exact versions: the tollbooth release this tree builds and the x402 packages
 # the repository's lockfile tests it against (test-supply-chain-guards keeps
 # them equal), so a rebuild never picks up a release nobody here ran.
-RUN npm init -y >/dev/null 2>&1 && npm install agent402-tollbooth@0.14.7 @x402/express@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0
+RUN npm init -y >/dev/null 2>&1 && npm install agent402-tollbooth@0.15.0 @x402/express@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0
 ENV PORT=4021
 EXPOSE 4021
 # The packages are installed by root and only read at run time, so the proxy

@@ -6,6 +6,8 @@ import { windDownOn } from "./wind-down.js";
 import { sanctionedCountries, PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
 import { MALFORMED_KEY_MESSAGE } from "./credits-key-intake.js";
 import { stateDbEnabled } from "./state-db.js";
+import { creditsSetupNeeds } from "./card-setup.js";
+import { isHostedService } from "./operator-identity.js";
 
 // The sentence every surface that says credits never expire carries beside it
 // (scripts/test-credits-inactive-copy.js). The years and the state depend on
@@ -35,8 +37,12 @@ export const creditsSalesSwitch = () => /^(1|true|on|yes)$/i.test(String(process
 /** Credits are on sale: the switch is set AND the private purchase-check table
  *  (src/credits-guards.js) is complete AND the service is not winding down
  *  (src/wind-down.js). Without the table nothing is sold; while winding down
- *  nothing new is sold, and every surface that reads this stops offering. */
-export const creditsSalesEnabled = () => creditsSalesSwitch() && creditsGuardsReady() && !windDownOn();
+ *  nothing new is sold, and every surface that reads this stops offering.
+ *  A self-hosted copy also needs what delivers a key: src/card-setup.js, which
+ *  answers "nothing missing" on the hosted service. */
+export const creditsSalesEnabled = () => creditsSalesSwitch() && creditsGuardsReady() && !windDownOn() && creditsSetupNeeds().length === 0;
+/** The operator of a copy turned sales on and a setting is still missing. */
+export const creditsNotReadyHere = () => creditsSalesSwitch() && !windDownOn() && !creditsSalesEnabled() && !isHostedService();
 /** The surfaces that serve a key already sold (the balance page, the spend
  *  view, the refund request, an app connected to a balance): on while credits
  *  are on sale, and on while winding down, so a holder keeps reaching the
@@ -157,6 +163,10 @@ export const CREDITS_OTHER_METHODS = "another method the checkout offers";
  *  for a checkout that excludes the stablecoin method whatever the switch
  *  says (the directory connector's sign-in). */
 export const creditsPayPhrase = ({ noCrypto = false } = {}) => (creditsCryptoOn() && !noCrypto ? `card, crypto (USDC) or ${CREDITS_OTHER_METHODS}` : `card or ${CREDITS_OTHER_METHODS}`);
+/** The same phrase in everyday words, for the lines a card buyer reads first:
+ *  the methods in the same order with no token name. The page names the token
+ *  once, where it lists the ways to pay (src/credits-page.js). */
+export const creditsPayPlain = (opts) => creditsPayPhrase(opts).replace(" (USDC)", "");
 /** The short form, for buttons and headings ("Buy by card"): it names the
  *  first method only, and the sentence beside it is the long form. */
 export const creditsPayShort = ({ noCrypto = false } = {}) => (creditsCryptoOn() && !noCrypto ? "card or crypto" : "card");
@@ -208,7 +218,7 @@ export const personalUseTerms = () => {
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-25";
+export const TERMS_VERSION = "2026-12-27";
 
 // Hard ceilings in code: credits stay a small, closed-loop balance spent only
 // on our own services whatever the settings say. A setting may lower either
@@ -256,15 +266,21 @@ export const creditsBalanceMaxCents = () => {
 // and this one (never a day after today, UTC), and a credits checkout records
 // that printed date as the terms version the buyer accepted. With sales off
 // the pages keep their own dates.
-export const CREDITS_SALES_TERMS_DATE = "2026-12-25";
+export const CREDITS_SALES_TERMS_DATE = "2026-12-27";
 export function creditsLegalDate(own, today = new Date().toISOString().slice(0, 10)) {
   if (!creditsSalesEnabled()) return own;
   return CREDITS_SALES_TERMS_DATE > own && CREDITS_SALES_TERMS_DATE <= today ? CREDITS_SALES_TERMS_DATE : own;
 }
+/** The day /privacy's text on the connector sign-in's cookies was last written. The page prints the later of it and its own date while the sign-in is on. */
+export const CONNECTOR_PRIVACY_DATE = "2026-12-27";
 const LEGAL_DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
 /** A rendered legal page with its "last updated" date moved to creditsLegalDate. */
 export function withCreditsSalesDate(html) {
   return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${creditsLegalDate(own)}.`);
+}
+/** A rendered /privacy page: its date moved to CONNECTOR_PRIVACY_DATE while the connector sign-in is on (never a day after today). */
+export function withConnectorDate(html, today = new Date().toISOString().slice(0, 10)) {
+  return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${creditsConnectorOn() && CONNECTOR_PRIVACY_DATE > own && CONNECTOR_PRIVACY_DATE <= today ? CONNECTOR_PRIVACY_DATE : own}.`);
 }
 /** The terms version a credits checkout records: the date /terms prints now. */
 export const creditsTermsVersion = () => legalSwitchDate(legalSwitchDate(legalSwitchDate(creditsLegalDate(TERMS_VERSION), "FORM_INBOX", { on: formInboxDataServed(), textDate: FORM_INBOX_TERMS_DATE }), "SELLER_ADS", { on: false }), "CREDITS_MPP_PURCHASE", { on: creditsApiPurchaseOn(), textDate: CREDITS_PURCHASE_TERMS_DATE });
@@ -363,6 +379,6 @@ export function noAccountsSentence(off) {
 // says so and names the paths that do take payment.
 export function creditsTopupFields(baseUrl) {
   // While a key can be topped up from a wallet, the answer also names where an agent reads how.
-  if (creditsSalesEnabled()) return { topup: `${baseUrl}/credits`, ...(creditsApiPurchaseOn() ? { topupFromWallet: `${baseUrl}${CREDITS_PURCHASE_PATH}/setup` } : {}) };
+  if (creditsSalesEnabled()) return { topup: `${baseUrl}/credits`, balancePage: `${baseUrl}/credits/account`, ...(creditsApiPurchaseOn() ? { topupFromWallet: `${baseUrl}${CREDITS_PURCHASE_PATH}/setup` } : {}) };
   return { topup: null, topupNote: "New credits are not on sale; a key already issued keeps working. Pay per call with a wallet over x402 or MPP instead.", pay: `${baseUrl}/api/pricing` };
 }

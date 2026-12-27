@@ -65,7 +65,7 @@ ok(Object.values(RETIRED_TOOLS).every((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.retire
   const files = [];
   const walk = (dir) => { for (const f of readdirSync(join(root, dir))) { const rel = `${dir}/${f}`; if (/node_modules|\/generated\//.test(rel)) continue; const st = statSync(join(root, rel)); if (st.isDirectory()) walk(rel); else if (/\.(js|md|json|txt)$/.test(f)) files.push(rel); } };
   for (const d of ["src", "wiki", "docs"]) walk(d);
-  for (const f of ["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "openclaw/README.md"]) files.push(f);
+  for (const f of ["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "tollbooth/REFERENCE.md", "openclaw/README.md"]) files.push(f);
   const offers = files.filter((f) => !SKIP.has(f)).filter((f) => { try { return OFFER.test(readTextSync(join(root, f), "utf8")); } catch { return false; } });
   ok(offers.length === 0, `no surface offers code execution after its retirement (${offers.join(", ") || "none"})`);
 }
@@ -123,7 +123,7 @@ ok(Object.values(RETIRED_TOOLS).every((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.retire
 {
   const { readFileSync } = await import("node:fs");
   const src = serverSource();
-  ok(/assertRetiredRegistryConsistent\(new Set\(Object\.values\(CATALOG\)\.map\(\(d\) => d\.slug\)\)\)/.test(src), "server.js runs the registry guard over the catalog's own slugs at boot");
+  ok(/assertRetiredRegistryConsistent\(new Set\(\[\.\.\.Object\.values\(CATALOG\)\.map\(\(d\) => d\.slug\), \.\.\.\[\.\.\.TOOL_OVERRIDES_APPLIED\.disabled\.values\(\)\]\.map\(\(d\) => d\.slug\)\]\)\)/.test(src), "server.js runs the registry guard over the catalog's own slugs at boot (with the ones an operator switched off, which are still what a retired route moved to)");
   ok(src.indexOf("assertRetiredRegistryConsistent(new Set(") < src.indexOf("app.listen("), "...before the server listens");
 }
 
@@ -271,7 +271,7 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
   const missed = AS_TOOL.filter(([line, slug]) => namedRetired(line).join() !== slug).map(([line]) => line);
   ok(missed.length === 0, `control: a retired slug used as a tool name is found in each form (missed: ${missed.join(" / ") || "none"})`);
   const tracked = execFileSync("git", ["ls-files"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).split("\n")
-    .filter((f) => /^(README\.md|llms-install\.md)$|^(wiki|docs)\/.*\.(md|txt)$|^(mcp|client|tollbooth|openclaw|adapters|examples|facilitator)\/(.*\/)?README\.md$/.test(f) && !/(^|\/)CHANGELOG(?:-archive)?\.md$/.test(f));
+    .filter((f) => /^(README\.md|llms-install\.md)$|^(wiki|docs)\/.*\.(md|txt)$|^(mcp|client|tollbooth|openclaw|adapters|examples|facilitator)\/(.*\/)?README\.md$|^tollbooth\/REFERENCE\.md$/.test(f) && !/(^|\/)CHANGELOG(?:-archive)?\.md$/.test(f));
   const found = [];
   for (const f of tracked) for (const slug of namedRetired(readTextSync(new URL(`../${f}`, import.meta.url), "utf8"))) found.push(`${f}: ${slug}`);
   const must = ["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "wiki/Tool-Catalog.md", "docs/ecosystem-listings.md", "llms-install.md"];

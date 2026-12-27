@@ -19,6 +19,17 @@ import { ownStoreEnv } from "./own-stores.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LISTENING = /listening on :(\d+)/;
+/** Stands in for the operator's search key on a paid test boot; not a key. */
+export const SEARCH_KEY_PLACEHOLDER = "placeholder-not-a-key";
+
+/** Whether a boot gets the placeholder search key: a paid boot whose suite
+ *  names no BRAVE_API_KEY of its own (any value, the empty one included) and
+ *  whose caller's environment holds none. */
+export function needsSearchKeyPlaceholder({ suiteEnv = {}, inherited = process.env, freeMode = "" } = {}) {
+  if (/^(1|true|on|yes)$/i.test(String(freeMode || ""))) return false;
+  if (Object.hasOwn(suiteEnv || {}, "BRAVE_API_KEY")) return false;
+  return String(inherited?.BRAVE_API_KEY ?? "").trim() === "";
+}
 
 /**
  * Start a server and wait until it answers `readyPath`.
@@ -43,7 +54,23 @@ export async function bootServer({ env = {}, unset = [], stores = "boot", entry 
   let exited = null;
   // PAYMENT_LOCAL_SIGNATURE_CHECK off unless the suite says otherwise
   // (scripts/lib/local-signature-check.js).
-  const childEnv = { ...process.env, PAYMENT_LOCAL_SIGNATURE_CHECK: process.env.PAYMENT_LOCAL_SIGNATURE_CHECK ?? "off", ...(stores ? ownStoreEnv(stores) : {}), ...env, PORT: "0" };
+  // TEST_RENDER_AS_HOSTED: a suite's server listens on a loopback address, and
+  // the suites assert what the hosted service serves (its legal pages, its
+  // mailboxes, its claims), so a test boot renders as the hosted service
+  // unless the suite says otherwise (`TEST_RENDER_AS_HOSTED: ""`, as the
+  // self-host suites do). src/operator-identity.js reads it outside
+  // NODE_ENV=production only.
+  const childEnv = { ...process.env, PAYMENT_LOCAL_SIGNATURE_CHECK: process.env.PAYMENT_LOCAL_SIGNATURE_CHECK ?? "off", TEST_RENDER_AS_HOSTED: "1", ...(stores ? ownStoreEnv(stores) : {}), ...env, PORT: "0" };
+  // A paid server with no search key answers its search tools a free 503 ahead
+  // of the paywall (src/tool-requirements.js). Suites read those routes' 402 as
+  // the hosted service sends it, so a paid boot gets a placeholder key unless
+  // the suite names one (an empty value keeps the server keyless). An unpaid
+  // call never reaches the handler, so the placeholder is never sent anywhere.
+  // A blank value inherited from the caller's environment is no key and not a
+  // suite's choice: a run with its secrets blank (a fork's CI run, the local
+  // lane runner) exports BRAVE_API_KEY="" to every suite, and those suites
+  // read the same 402s. Only the suite's own `env` keeps a server keyless.
+  if (needsSearchKeyPlaceholder({ suiteEnv: env, inherited: process.env, freeMode: childEnv.FREE_MODE })) childEnv.BRAVE_API_KEY = SEARCH_KEY_PLACEHOLDER;
   for (const k of unset) if (k !== "PORT") delete childEnv[k];
   const child = spawn(process.execPath, [...args, entry], {
     cwd: ROOT,

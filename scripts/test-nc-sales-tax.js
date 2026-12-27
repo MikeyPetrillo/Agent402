@@ -185,7 +185,7 @@ ok(termsDate === TERMS_VERSION, `TERMS_VERSION is the date in the /terms source 
   if (prev === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prev;
 }
 // G.S. 105-164.7(2): the tax-included statement on each taxable tool's page.
-ok(/if \(ncTaxableKind\(tool\.slug\)\) facts\.push\(`Sales tax: the price includes North Carolina sales tax/.test(src("pages.js")), "taxable tool pages state the price includes NC sales tax");
+ok(/if \(ncTaxableKind\(tool\.slug\) && isHostedService\(baseUrl\)\) facts\.push\(`Sales tax: the price includes North Carolina sales tax/.test(src("pages.js")), "the hosted service's taxable tool pages state the price includes NC sales tax");
 ok(/const keyIds = \[\.\.\.new Set\(rows\.filter\(\(r\) => r\.rail === "credits" && r\.creditsKey\)\.map\(\(r\) => r\.creditsKey\)\)\];/.test(serverSource()) && /billingForKey: \(id\) => keyBilling\.get\(id\)/.test(serverSource()), "the operator report looks credits keys up from the ledger's credits_key, never the payer column");
 ok(/walletSalesFromNc: report\.walletSalesFromNc/.test(serverSource()) && /buyer_region AS buyerRegion/.test(src("sales-ledger.js")), "the operator report carries the wallet line, read from the ledger's region column");
 ok(/ncTaxReport\(rows/.test(serverSource()) && /externalSalesForSlugs\(Object\.keys\(NC_TAXABLE_SLUGS\)/.test(serverSource()), "the operator report is built from the sales ledger");

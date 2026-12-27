@@ -365,15 +365,18 @@ ok(/Credits have no expiry date and carry no fees/.test(tOnText) && /Routes that
 ok(!tOnText.includes("unspent balance under $10") && !/non-refundable/.test(tOnText.slice(tOnText.indexOf("Prepaid credits are consumed"), tOnText.indexOf("Prepaid credits are consumed") + 300)), "/terms (on) drops the $10 exception and the non-refundable rule");
 ok(tOffText.includes("non-refundable except where required by law, with one exception: an unspent balance under $10") && !tOffText.includes("/api/credits/refund") && !/no key holds more than/.test(tOffText), "/terms (off) keeps the sentence issued keys were sold under and offers no refund route");
 // A fraud warning (src/credits.js fraudWarning, approveFraudRefund): the key
-// is frozen; the refund is automatic only to the warned payment's own card
-// and only when that payment can take the whole balance back; otherwise a
-// person approves the ordinary refund, which goes to the payment methods that paid,
-// newest first (scripts/test-credits-purchase-checks.js drives both). Both
+// is frozen; the refund goes to the warned payment's own card when that
+// payment can take the whole balance back, after a person's review, or with
+// none only in the cases the automatic refunds cover (a case the card
+// network stopped itself, src/card-case.js) and within their daily total;
+// otherwise a person approves the ordinary refund, which goes to the payment
+// methods that paid, newest first (scripts/test-credits-purchase-checks.js
+// drives both). The sentence is src/terms.js FRAUD_WARNING_REFUND. Both
 // branches say so; with sales off the freezes are stated beside the sentence
 // issued keys were sold under.
-const FRAUD_RULE = /possibly fraudulent[^.]*frozen, and its unspent balance is refunded to that payment's card when that payment can take all of it back \(automatically while our automatic refunds are on and within their daily limit, otherwise after our review\), or else after our review to the payment methods that paid for the key, newest payment first/;
+const FRAUD_RULE = /possibly fraudulent[^.]*frozen, and its unspent balance is refunded to that payment's card when that payment can take all of it back \(after our review, or without one in the cases our automatic refunds cover, within their daily limit\), or else after our review to the payment methods that paid for the key, newest payment first/;
 ok(FRAUD_RULE.test(tOnText) && !/refunded to that payment's card, automatically or after our review/.test(tOnText), "/terms (on) states where a fraud-warning refund goes on each path the code takes");
-ok(/A disputed card purchase or top-up freezes the key it loaded until the dispute's outcome/.test(tOnText) && /a fraud warning on one freezes the key, and its unspent balance is refunded to that payment's card when that payment can take all of it back \(automatically while our automatic refunds are on and within their daily limit, otherwise after our review\), or else after our review to the payment methods that paid for the key, newest payment first/.test(tOnText), "/terms (on) refund paragraph states the same rule");
+ok(/A disputed card purchase or top-up freezes the key it loaded until the dispute's outcome/.test(tOnText) && /a fraud warning on one freezes the key, and its unspent balance is refunded to that payment's card when that payment can take all of it back \(after our review, or without one in the cases our automatic refunds cover, within their daily limit\), or else after our review to the payment methods that paid for the key, newest payment first/.test(tOnText), "/terms (on) refund paragraph states the same rule");
 ok(FRAUD_RULE.test(tOffText) && /A disputed card purchase freezes the key it loaded until the dispute's outcome, decided by the card network and reported by Stripe/.test(tOffText) && tOffText.includes("A refunded or disputed purchase disables the key that purchase issued"), "/terms (off) states the dispute and fraud-warning freezes beside the sentence keys were sold under");
 // Each page has a date of its own (/terms is TERMS_VERSION; /privacy the date
 // its source prints), and the on-sale date moves either only when it is later.

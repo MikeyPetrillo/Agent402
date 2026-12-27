@@ -3,10 +3,12 @@
 //   discovery, mimeType?, handler(input) -> result | { __binary, contentType } }
 // Handlers receive merged { ...query, ...body } and throw { statusCode: 400 }
 // (via bad()) for invalid input.
+import { noteAmbiguousDates } from "./ambiguous-date.js";
+import { listedOption } from "./listed-option.js";
 import { limiterKey } from "../rate-limit.js";
 import { createHash, createHmac, randomBytes, randomUUID, randomInt } from "node:crypto";
 import { isKind, sourceFieldMissing } from "./source-field.js";
-import { resolveMx, Resolver } from "node:dns/promises";
+import { resolveHedged, reverseNameOf } from "./dns-resolve.js";
 import { mailboxProviderOf } from "./mailbox-provider.js";
 import { markEndsAtCeiling, capByCeiling, atCeiling, ceilingPassed, ceilingCutError, assertBeforeCeiling } from "../run-ceiling.js";
 import { isIP } from "node:net";
@@ -196,6 +198,15 @@ function base32Decode(str) {
   return Buffer.from(out);
 }
 
+/** The input checks of hash: the text and a listed algorithm. */
+function readHashInput(input) {
+  const text = capText(need(input, "text"));
+  if (input.algo && typeof input.algo !== "string") throw bad('"algo" must be a string');
+  const algo = (input.algo || "sha256").toLowerCase();
+  if (!HASH_ALGOS.includes(algo)) throw bad(`algo must be one of: ${HASH_ALGOS.join(", ")}`);
+  return { text, algo };
+}
+const ENCODE_MODES = ["encode", "decode"];
 const encodingTools = [
   {
     route: "POST /api/hash",
@@ -208,6 +219,9 @@ const encodingTools = [
     discovery: {
       bodyType: "json",
       input: { text: "hello world", algo: "sha256" },
+      // `algorithm` (or `alg`) sent for `algo` is read as it (src/input-aliases.js):
+      // left unread, a caller who named an algorithm got sha256 without a word.
+      aliasOptional: ["algo"],
       inputSchema: {
         properties: {
           text: { type: "string", description: "Text to hash (max 100KB)" },
@@ -217,11 +231,11 @@ const encodingTools = [
       },
       output: { example: { algo: "sha256", hex: "b94d27…", base64: "uU0n…" } },
     },
+    // The handler's own input checks, read before a payment is asked for
+    // (src/unpaid-input-check.js) and by the payment gates.
+    validateInput: (input) => { readHashInput(input); },
     handler: (input) => {
-      const text = capText(need(input, "text"));
-      if (input.algo && typeof input.algo !== "string") throw bad('"algo" must be a string');
-      const algo = (input.algo || "sha256").toLowerCase();
-      if (!HASH_ALGOS.includes(algo)) throw bad(`algo must be one of: ${HASH_ALGOS.join(", ")}`);
+      const { text, algo } = readHashInput(input);
       const h = createHash(algo).update(text);
       const buf = h.digest();
       return { algo, hex: buf.toString("hex"), base64: buf.toString("base64") };
@@ -238,6 +252,9 @@ const encodingTools = [
     discovery: {
       bodyType: "json",
       input: { text: "payload", key: "secret", algo: "sha256" },
+      // `algorithm` (or `alg`) sent for `algo` is read as it (src/input-aliases.js):
+      // left unread, a caller who named an algorithm got sha256 without a word.
+      aliasOptional: ["algo"],
       inputSchema: {
         properties: {
           text: { type: "string", description: "Message to sign (max 100KB)" },
@@ -280,7 +297,7 @@ const encodingTools = [
     },
     handler: (input) => {
       const text = capText(need(input, "text"));
-      const mode = input.mode === "decode" ? "decode" : "encode";
+      const mode = listedOption(input, "mode", ENCODE_MODES);
       if (mode === "encode") return { mode, result: Buffer.from(text, "utf8").toString("base64") };
       const normalized = text.replace(/-/g, "+").replace(/_/g, "/");
       const decoded = Buffer.from(normalized, "base64");
@@ -309,7 +326,7 @@ const encodingTools = [
     },
     handler: (input) => {
       const text = capText(need(input, "text"));
-      const mode = input.mode === "decode" ? "decode" : "encode";
+      const mode = listedOption(input, "mode", ENCODE_MODES);
       if (mode === "encode") return { mode, result: Buffer.from(text, "utf8").toString("hex") };
       if (!/^[0-9a-fA-F]*$/.test(text) || text.length % 2) throw bad("Not a valid hex string");
       return { mode, result: Buffer.from(text, "hex").toString("utf8") };
@@ -338,7 +355,7 @@ const encodingTools = [
     },
     handler: (input) => {
       const text = capText(need(input, "text"));
-      const mode = input.mode === "decode" ? "decode" : "encode";
+      const mode = listedOption(input, "mode", ENCODE_MODES);
       const component = input.component !== false && input.component !== "false";
       try {
         const result =
@@ -1111,7 +1128,7 @@ const textTools = [
     slug: "case",
     category: "text",
     price: "$0.001",
-    description: "Convert text between camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE, Title Case, lowercase and UPPERCASE.",
+    description: "Convert text from one letter case to another. Targets: camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE, Title Case, lowercase and UPPERCASE.",
     tags: ["case", "camel", "snake", "kebab", "text"],
     aliases: ["lowercase", "uppercase", "capitalize"],
     discovery: {
@@ -1637,6 +1654,7 @@ const timeTools = [
     },
   },
 ];
+noteAmbiguousDates(timeTools, { "time-convert": ["value"], "cron-next": ["from"], "date-diff": ["from", "to"] });
 
 // ---------------------------------------------------------------------------
 // Validation & parsing
@@ -1713,6 +1731,9 @@ function compareSemver(a, b) {
 }
 
 // email-validate's MX lookup, replaceable in a test (no network there).
+// Through the shared lookup (dns-resolve.js): the domain is the caller's, and
+// an answer for a name that leads into the host's private zone is not read back.
+const resolveMx = (name) => resolveHedged(name, "MX");
 let mxLookup = resolveMx;
 /** Test seam: `fn(domain)` answers the MX rows; no argument restores DNS. */
 export function _setMxLookupForTest(fn) { mxLookup = typeof fn === "function" ? fn : resolveMx; }
@@ -1849,13 +1870,15 @@ const validationTools = [
       }
       let ptr = [];
       if (scope === "public") {
-        // The system resolver, on an instance of its own so that a run's
-        // ceiling (src/run-ceiling.js; none on a direct route) can end the query.
-        const resolver = new Resolver();
-        const off = atCeiling(() => resolver.cancel());
+        // The shared lookup (dns-resolve.js: a reverse name that is an alias
+        // is answered by the public resolvers), under a signal of its own so
+        // that a run's ceiling (src/run-ceiling.js; none on a direct route)
+        // can end the query.
+        const ending = new AbortController();
+        const off = atCeiling(() => ending.abort());
         try {
           assertBeforeCeiling();
-          ptr = await resolver.reverse(ip);
+          ptr = await resolveHedged(reverseNameOf(ip), "PTR", { signal: ending.signal });
         } catch (e) {
           // A lookup the ceiling ended is a run that did not finish, never "no PTR record".
           if (e?.ceilingCut || ceilingPassed()) throw ceilingCutError();

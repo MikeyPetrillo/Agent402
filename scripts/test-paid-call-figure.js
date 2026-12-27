@@ -4,8 +4,9 @@
 //   - the price is the tool's catalog price, and no other dollar figure appears
 //     (no cost, no revenue);
 //   - a live figure with no reading is served hidden, never as a placeholder;
-//   - home, /101 and a tool page carry the figure, its styles and the
-//     first-party script (no inline script);
+//   - /101 and a tool page carry the figure, its styles and the first-party
+//     script (no inline script); the home page no longer does (its paid-call
+//     section is src/paid-call-assembly.js);
 //   - the script under reduced motion leaves every step lit and starts no
 //     timer; with motion allowed it lights the steps in order once on screen.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -57,9 +58,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(/<h2 class="tp-h2">Watch a call get paid<\/h2>/.test(tp) && /<figure class="pc" data-pc/.test(tp) && /<code class="pc-v">GET \/api\/uuid<\/code>/.test(tp), "a tool page shows its own call");
   ok(/<script src="\/js\/paid-call\.js\?v=[^"]+" defer><\/script>/.test(tp) && tp.includes(".pc-track{"), "a tool page loads the figure's styles and first-party script");
   const home = ledgerHomePage("http://127.0.0.1:3000", catalog, {}, {}, [], { chainsOffered: 12 });
-  ok(/<section id="paid-call"[\s\S]*Watch a call get paid\.[\s\S]*<code class="pc-v">GET \/api\/answer<\/code>[\s\S]*\$0\.08 USDC/.test(home), "home shows the cited-answer call at its catalog price");
-  ok(/<section id="paid-call"[\s\S]*?<a href="\/leaderboard"[^>]*>See the leaderboard →<\/a>[\s\S]*?<\/section>/.test(home), "the home paid-call band links the leaderboard (spec D-4)");
-  ok(/<code class="pc-v">on 12 chains<\/code>/.test(home), "home reads the chain count the server offers");
+  ok(!/Watch a call get paid|<figure class="pc"|\.pc-track\{|\/js\/paid-call\.js/.test(home), "home carries neither the figure nor its styles and script");
+  ok(/<a href="\/leaderboard"/.test(home), "home still links the leaderboard");
   const deck = x402101Page("https://agent402.tools", { demoTool: catalog["GET /api/uuid"] });
   ok(/<section class="s101-slide" id="recap"[\s\S]*?<figure class="pc" data-pc[\s\S]*?<\/section>/.test(deck) && /\$0\.001 USDC/.test(deck), "/101 shows the demo's call on the recap slide");
   ok(!/<figure class="pc"/.test(x402101Page("https://agent402.tools")) , "/101 leaves the figure out with no demo tool");

@@ -12,8 +12,8 @@
 // next settlement re-harvests the live 402.
 //
 // Pure, and read from /api/pricing alone (the document the presence check
-// already reads); the one import beside the plan's is src/rails.js, which
-// imports nothing that needs an install, so the check step runs it before the
+// already reads); the imports beside the plan's are src/rails.js and
+// src/bnb-rail.js, which import nothing that needs an install, so the check step runs it before the
 // install, like the rest of the check.
 //
 // Classes, most urgent first (CLASS_RANK): "amount" (an amount that is not a
@@ -22,6 +22,7 @@
 // kind a buyer's spend policy refuses outright), then "asset" and "network",
 // then "scheme".
 import { RAILS, GATED_RAILS, RETIRED_RAILS, railKey } from "../../src/rails.js";
+import { BNB_CAIP2, BNB_TOKENS } from "../../src/bnb-rail.js";
 import { usdMicros } from "./keepalive-plan.js";
 import { minOf } from "./spread-safe.js";
 
@@ -34,8 +35,10 @@ export const CLASS_RANK = Object.freeze({ amount: 0, asset: 1, network: 1, schem
 const ALL_RAILS = [...RAILS, ...GATED_RAILS, ...RETIRED_RAILS];
 const CAIP_BY_NAME = new Map(ALL_RAILS.map((r) => [railKey(r), r.caip2]));
 const RETIRED = new Set(RETIRED_RAILS.map((r) => r.caip2));
-// The stablecoin's decimals per network: Stellar's USDC carries 7, every other rail's 6.
-const decimalsOf = (caip2) => (String(caip2).startsWith("stellar:") ? 7 : 6);
+// The stablecoin's decimals per network: Stellar's USDC carries 7, BNB Chain's
+// dollar tokens 18, every other rail's 6.
+const BNB_DECIMALS = Object.values(BNB_TOKENS)[0].decimals;
+const decimalsOf = (caip2) => (String(caip2).startsWith("stellar:") ? 7 : caip2 === BNB_CAIP2 ? BNB_DECIMALS : 6);
 const usdOf = (v) => usdMicros(v) / 1e6;
 
 /** What the live catalog offers, from /api/pricing: { offered (a Set of

@@ -53,6 +53,9 @@
 // a rollback to the previous build reads current claims and reports.
 import { pushAll } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
+import { ownVoice } from "./own-copy.js";
+import { cardCheckoutHeld } from "./card-setup.js";
+import { isHostedService } from "./operator-identity.js";
 import Stripe from "stripe";
 import { existsSync, unlinkSync, readdirSync, statSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
@@ -243,6 +246,19 @@ export function unchunkInput(meta) {
 export function humanCheckoutEnabled() {
   return Boolean((process.env.STRIPE_SECRET_KEY || "").trim());
 }
+/** Whether a card purchase is offered: checkout is set up, and on a
+ *  self-hosted copy a payment can be delivered too (src/card-setup.js). */
+export const cardCheckoutOffered = () => humanCheckoutEnabled() && !cardCheckoutHeld();
+
+/** Whether this server can sell a finished report by card: checkout is set up
+ *  and a model can write the report. A self-hosted copy shows a report it
+ *  cannot sell as not on sale; the hosted service's pages never ask. */
+export function cardReportsOnSale(env = process.env) {
+  const has = (k) => String(env[k] || "").trim() !== "";
+  return isHostedService(env.BASE_URL, env) || (has("STRIPE_SECRET_KEY") && !cardCheckoutHeld(env) && (has("OPENROUTER_API_KEY") || has("OPENAI_API_KEY")));
+}
+/** What a page says in place of a buy button when it is not. */
+export const NOT_ON_SALE_HERE = "Not on sale by card on this server.";
 
 export const STALE_CLAIM_MS = 10 * 60_000;   // a claim older than this with no local job is abandoned
 const MAX_TAKEOVERS = 1;                      // one regeneration after an abandonment, then refund
@@ -507,6 +523,10 @@ if (USE_PG) {
  * @param {string} deps.baseUrl
  * @param {string} [deps.storeDir]        override for tests
  * @param {(sale:object)=>void} [deps.onSale]  called once per DELIVERED report (accounting)
+ * @param {(product:object,input:string)=>Promise<void>} [deps.precheck]  asked
+ *   before a payment session is made: it throws (an error with a 4xx
+ *   statusCode, its message safe to show) for an input the product is not
+ *   sold on, so that buyer is never charged and refunded
  * @param {(p:object)=>string|null} [deps.signDelivery]  a signed receipt for a
  *   paid purchase and its delivered report ({ product, input, reportText,
  *   priceUsd, paymentIntent, deliveredAt }; src/receipt-signing.js
@@ -514,7 +534,7 @@ if (USE_PG) {
  * @param {()=>number} [deps.now]
  * @param {(s:string)=>void} [deps.log]
  */
-export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSale, signDelivery = null, onDelivered = null, onFailed = null, now = () => Date.now(), log = console.log, owedResolveTimeoutMs = OWED_RESOLVE_TIMEOUT_MS, owedResolveRetryMs = OWED_RESOLVE_RETRY_MS, owedListWaitMs = OWED_LIST_WAIT_MS, owedRetryWaitMs = OWED_RETRY_WAIT_MS, owedRetryAbandonMs = OWED_RETRY_ABANDON_MS, sessionReadWaitMs = SESSION_READ_WAIT_MS, sessionReadAbandonMs = SESSION_READ_ABANDON_MS, readbackCallTimeoutMs = READBACK_CALL_TIMEOUT_MS, indexDelayMs = 60_000, tagSecret = null }) {
+export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSale, precheck = null, signDelivery = null, onDelivered = null, onFailed = null, now = () => Date.now(), log = console.log, owedResolveTimeoutMs = OWED_RESOLVE_TIMEOUT_MS, owedResolveRetryMs = OWED_RESOLVE_RETRY_MS, owedListWaitMs = OWED_LIST_WAIT_MS, owedRetryWaitMs = OWED_RETRY_WAIT_MS, owedRetryAbandonMs = OWED_RETRY_ABANDON_MS, sessionReadWaitMs = SESSION_READ_WAIT_MS, sessionReadAbandonMs = SESSION_READ_ABANDON_MS, readbackCallTimeoutMs = READBACK_CALL_TIMEOUT_MS, indexDelayMs = 60_000, tagSecret = null }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* best-effort; writes will fail loudly below */ }
   const INFLIGHT = join(dir, "_inflight.json");   // sessionId -> claimedAt (ms)
@@ -782,6 +802,9 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     const input = String(inputValue ?? "").trim();
     if (!input) { const e = new Error(`Please provide ${p.inputLabel}.`); e.statusCode = 400; throw e; }
     if (input.length > 2000) { const e = new Error("Input is too long."); e.statusCode = 400; throw e; }
+    // An input the product is not sold on (the federal contractor report is
+    // not written on an individual) is refused here, before any payment.
+    if (precheck) await precheck(p, input);
     // The buyer accepts the terms (checkbox, naming the courts and the class
     // waiver), sees the refund rule above the pay button, asks for the report
     // to start at once (the withdrawal acknowledgment), and may turn the
@@ -817,7 +840,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       success_url: `${baseUrl}/r/{CHECKOUT_SESSION_ID}`,
       cancel_url: `${baseUrl}/reports?canceled=1`,
       // A one-off charge.
-      payment_intent_data: { description: `Agent402 ${p.label}` },
+      payment_intent_data: { description: ownVoice(`Agent402 ${p.label}`) },
     }, baseUrl);
     return { id: session.id, url: session.url };
   }

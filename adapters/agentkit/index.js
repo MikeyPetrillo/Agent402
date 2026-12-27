@@ -19,12 +19,14 @@
 // list for hosts that wrap actions themselves; `agent402ActionProvider()`
 // wraps them with AgentKit's customActionProvider.
 
-import { Agent402 } from "agent402-client";
+import { Agent402, Agent402Error, errorOfAnswer, agent402ErrorOf, isNetworkFailure, noteHost, normalizeCreditsKey, creditsKeySetting, baseUrlSetting, maxPerCallSetting, creditsPayFor } from "agent402-client";
+// The error family of agent402-client: every failure of a tool call is an
+// Agent402Error with a stable `code`, the same classes the client throws.
+export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 
-const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-action-provider/0.5.1";
+const USER_AGENT = "agent402-action-provider/0.5.2";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -122,6 +124,11 @@ async function discoveryFetch(fetchImpl, label, url, init) {
   throw err;
 }
 
+/** `f`, with a request that reached no server failing by the host it tried. */
+const namedFetch = (f) => async (url, init) => {
+  try { return await f(url, init); } catch (e) { throw isNetworkFailure(e) ? agent402ErrorOf(noteHost(e, url), { unpaid: true }) : e; }
+};
+
 // The server's own answer to a failed request, on the thrown error: its
 // `error` text joins the message, and `.status` and `.body` (the parsed JSON,
 // else the text, at most ERROR_BODY_MAX characters) are set, so a caller sees
@@ -130,13 +137,14 @@ const ERROR_BODY_MAX = 4000;
 async function responseError(message, r) {
   let text = "";
   try { text = await bodyTextOf(r); } catch { text = ""; }
-  text = text.slice(0, ERROR_BODY_MAX);
+  // Parsed whole (a 402's body, with its accepts, is longer than the text
+  // kept); a body that is not JSON is kept as its first characters.
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  text = text.slice(0, ERROR_BODY_MAX);
   const said = body && typeof body === "object" && typeof body.error === "string" ? body.error.slice(0, 500) : (!body ? text.trim().slice(0, 300) : "");
-  const err = new Error(said ? `${message}: ${said}` : message);
-  err.status = r?.status;
-  err.body = body ?? (text || null);
+  const err = errorOfAnswer(said ? `${message}: ${said}` : message, { status: r?.status, body: body && typeof body === "object" ? body : null });
+  if (err.body == null) err.body = body ?? (text || null);
   return err;
 }
 
@@ -161,18 +169,21 @@ export function resolveMaxPerCallUsd(v, warn = (m) => console.error(m)) {
 /**
  * The three actions, as plain AgentKit custom-action definitions.
  * @param {object} [opts]
- * @param {string} [opts.baseUrl="https://agent402.tools"]
+ * @param {string} [opts.baseUrl]  the service address (default AGENT402_URL, else https://agent402.tools)
  * @param {typeof fetch} [opts.fetchImpl]  fetch used for free discovery and as the base of the paying fetch
  * @param {object} [opts.zod]              a zod module (loaded from the host when omitted)
- * @param {number|string} [opts.maxPerCallUsd=5]  ceiling on one paid call (USD); over it the call is refused before paying. 0 or "off" turns it off; a value that does not parse keeps the default and is named on stderr
- * @param {number} [opts.dailyLimitUsd]    ceiling on rolling-24h paid spend (USD)
+ * @param {number|string} [opts.maxPerCallUsd=5]  ceiling on one paid call (USD); over it the call is refused before paying. left out, AGENT402_MAX_PER_CALL is read. 0 or "off" turns it off; a value that does not parse keeps the default and is named on stderr
+ * @param {number} [opts.dailyLimitUsd]    ceiling on rolling-24h paid spend (USD); left out, AGENT402_MAX_USD_PER_DAY is read; null is none
  * @param {number} [opts.maxPerHostUsd]    ceiling on rolling-24h paid spend to one seller host (USD)
  * @param {string[]} [opts.payees]         only pay these payTo addresses (lowercased EVM); anything else is refused before signing
- * @param {string} [opts.creditsKey]       prepaid credits key (a402_...); pays wallet-only tools on Agent402's own services without a wallet
+ * @param {string} [opts.creditsKey]       prepaid credits key (a402_...); pays most paid tools, those on Agent402's own services, without a wallet. Left out, AGENT402_CREDITS_KEY is read when the wallet provider can sign no payment and no mppClient is given; null reads neither
  * @param {object} [opts.mppClient]        an mppx client (Mppx.create from mppx/client) or any signer with createCredential(response); MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone
  */
-export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = globalThis.fetch, zod, maxPerCallUsd: maxPerCallSetting, dailyLimitUsd = null, maxPerHostUsd = null, payees = null, creditsKey = null, mppClient = null } = {}) {
-  const maxPerCallUsd = resolveMaxPerCallUsd(maxPerCallSetting);
+export async function agent402Actions({ baseUrl, fetchImpl = globalThis.fetch, zod, maxPerCallUsd: maxPerCallOption, dailyLimitUsd, maxPerHostUsd = null, payees = null, creditsKey, mppClient = null } = {}) {
+  const maxPerCallUsd = resolveMaxPerCallUsd(maxPerCallSetting(maxPerCallOption));
+  // A key passed here pays and is checked now. Left out, the environment's is
+  // read once a call finds no wallet to pay from (a wallet wins).
+  const passedKey = normalizeCreditsKey(creditsKey);
   const z = zod || (await loadZod());
   // ONE client per wallet provider for the life of these actions. The rolling
   // daily and per-host ceilings live in the client's ledger, so a client built
@@ -186,31 +197,34 @@ export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = glob
     if (clients.has(key)) return clients.get(key);
     // The x402 client is handed to agent402-client too, which holds every
     // payment it signs to the ceilings below (guardX402Client).
-    const paying = creditsKey ? null : await x402For(walletProvider, fetchImpl, { payees, guarded: true });
-    const client = new Agent402({ userAgent: USER_AGENT, baseUrl: base, fetch: paying?.payFetch, x402Client: paying?.client, fetchImpl, creditsKey, mppClient, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd });
+    const paying = passedKey ? null : await x402For(walletProvider, fetchImpl, { payees, guarded: true });
+    const key402 = passedKey ?? (creditsKey === undefined && !paying && !mppClient ? creditsKeySetting(undefined, { baseUrl }) : null);
+    const client = new Agent402({ userAgent: USER_AGENT, baseUrl: base, fetch: paying?.payFetch, x402Client: paying?.client, fetchImpl, creditsKey: key402, mppClient, maxPerCallUsd, dailyLimitUsd, maxPerHostUsd });
     clients.set(key, client);
     return client;
   };
   // Linear trailing-slash strip (a /\/+$/ regex on caller input is the
   // polynomial-ReDoS shape CodeQL flags; same fix as openclaw/models.js).
-  let base = String(baseUrl);
+  let base = String(baseUrlSetting(baseUrl));
   while (base.endsWith("/")) base = base.slice(0, -1);
 
   const find = {
     name: "agent402_find",
     description:
       "Find an Agent402 tool for a task (web search, page render, PDFs, OCR, market and crypto data, SEC filings, DNS/TLS " +
-      "checks), payable over x402 in USDC or free via proof-of-work. Returns the best-matching tools with slug, price, " +
-      "whether a wallet is needed, and a ready example. Free: no payment is made.",
+      "checks), free via proof-of-work or paid by a prepaid credits key (bought by card) or in USDC over x402. Returns the best-matching tools with slug, price, " +
+      "payWith (what pays for it), and a ready example. Free: no payment is made.",
     schema: z.object({
       task: z.string().min(1).describe("What you need done, in your own words, e.g. 'extract the article at a URL'"),
       k: z.number().int().min(1).max(10).optional().describe("How many matches to return (default 5)"),
     }),
     invoke: async ({ task, k = 5 }) => {
-      const r = await discoveryFetch(fetchImpl, "agent402_find failed (GET /api/find)", `${base}/api/find?q=${encodeURIComponent(task)}&k=${k}`);
+      const r = await discoveryFetch(namedFetch(fetchImpl), "agent402_find failed (GET /api/find)", `${base}/api/find?q=${encodeURIComponent(task)}&k=${k}`);
       const j = await jsonOf(r);
       const rows = (j.results || []).map((t) => ({
-        slug: t.slug, name: t.name, price: t.price, route: t.route, walletRequired: t.computePayable === false || t.walletOnly === true,
+        slug: t.slug, name: t.name, price: t.price, route: t.route,
+        payWith: !(t.computePayable === false || t.walletOnly === true) ? "proof-of-work (free)" : creditsPayFor(t) ? "a credits key (by card) or a wallet" : "a wallet",
+        walletRequired: t.computePayable === false || t.walletOnly === true,
         description: t.description, example: t.example ?? t.input ?? null,
       }));
       return JSON.stringify({ query: task, results: rows });
@@ -221,7 +235,7 @@ export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = glob
     name: "agent402_call",
     description:
       "Call an Agent402 tool by slug (from agent402_find) with its input and return the result. Pays for the call: " +
-      "proof-of-work for free-tier tools, or an x402 USDC micropayment on Base signed by this wallet for wallet-only tools " +
+      "proof-of-work for free-tier tools, and, for paid tools, the prepaid credits key when one is set or an x402 USDC payment on Base signed by this wallet " +
       "(prices are typically $0.001 to $0.05). The result is the tool's JSON.",
     schema: z.object({
       slug: z.string().min(1).describe("Tool slug, e.g. 'hash', 'extract', 'render'"),
@@ -255,7 +269,7 @@ export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = glob
     description: "What Agent402 is, how it is paid, and how many tools it serves right now. Free.",
     schema: z.object({}),
     invoke: async () => {
-      const r = await discoveryFetch(fetchImpl, "agent402_about failed (GET /api/pricing)", `${base}/api/pricing`);
+      const r = await discoveryFetch(namedFetch(fetchImpl), "agent402_about failed (GET /api/pricing)", `${base}/api/pricing`);
       const p = await jsonOf(r);
       const endpoints = p.endpoints || [];
       return JSON.stringify({
@@ -263,7 +277,7 @@ export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = glob
         baseUrl: base,
         tools: endpoints.length,
         freeTier: endpoints.filter((e) => e.computePayable).length,
-        pay: "x402 (USDC on Base and other chains) from this wallet, or proof-of-work for free-tier tools; a prepaid credits key, where sold or already issued, also pays on Agent402's own services",
+        pay: "a prepaid credits key (bought by card where sold) for Agent402's own services, or x402 (USDC on Base and other chains) from this wallet; proof-of-work for free-tier tools",
         discover: `${base}/api/find?q=<task>`,
         docs: `${base}/llms.txt`,
       });

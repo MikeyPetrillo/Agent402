@@ -21,16 +21,19 @@
 // ({ name, description, args, executable }) for hosts that wrap them
 // themselves; it needs no framework package.
 
-import { Agent402, evmKeyOrNull } from "agent402-client";
+import { Agent402, evmKeyOrNull, Agent402Error, WalletRequiredError, errorOfAnswer, agent402ErrorOf, isNetworkFailure, noteHost, toolErrorResult, creditsKeySetting, baseUrlSetting, maxPerCallSetting, creditsPayFor } from "agent402-client";
+// The error family of agent402-client: every failure of a tool call is an
+// Agent402Error with a stable `code`, the same classes the client throws.
+export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 
-const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-worker-functions/0.3.1";
+const USER_AGENT = "agent402-worker-functions/0.3.2";
 
 /** The hosted connector's flagship tools, by catalog slug (src/mcp-flagship.js
  *  FLAGSHIP_SLUGS; the package's test holds the two lists equal). A slug the
- *  server does not list is skipped at build time and named in `skipped`. */
+ *  server does not list is skipped at build time and named in `skipped`, and so
+ *  is one a credits key does not pay for when a credits key is the only payment. */
 export const FLAGSHIP_SLUGS = Object.freeze([
   "pdf-to-markdown",
   "us-macro-series",
@@ -135,7 +138,8 @@ async function discoveryFetch(fetchImpl, label, url) {
   let attempts = 0;
   for (;;) {
     attempts++;
-    r = await fetchImpl(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS) });
+    try { r = await fetchImpl(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS) }); }
+    catch (e) { throw isNetworkFailure(e) ? agent402ErrorOf(noteHost(e, url), { unpaid: true }) : e; }
     if (r.ok) return r;
     if (attempts >= DISCOVERY_ATTEMPTS) break;
     const wait = await shedRetryWaitMs(r);
@@ -154,13 +158,14 @@ const ERROR_BODY_MAX = 4000;
 async function responseError(message, r) {
   let text = "";
   try { text = await bodyTextOf(r); } catch { text = ""; }
-  text = text.slice(0, ERROR_BODY_MAX);
+  // Parsed whole (a 402's body, with its accepts, is longer than the text
+  // kept); a body that is not JSON is kept as its first characters.
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  text = text.slice(0, ERROR_BODY_MAX);
   const said = body && typeof body === "object" && typeof body.error === "string" ? body.error.slice(0, 500) : (!body ? text.trim().slice(0, 300) : "");
-  const err = new Error(said ? `${message}: ${said}` : message);
-  err.status = r?.status;
-  err.body = body ?? (text || null);
+  const err = errorOfAnswer(said ? `${message}: ${said}` : message, { status: r?.status, body: body && typeof body === "object" ? body : null });
+  if (err.body == null) err.body = body ?? (text || null);
   return err;
 }
 
@@ -261,10 +266,18 @@ function callFailure(slug, e) {
     return failed(`Agent402 refused to pay for ${slug}: ${msg}${perCall && !/set it to 0 or "off"/.test(msg) ? `; nothing was signed. Raise maxPerCallUsd (default $${DEFAULT_MAX_PER_CALL_USD}), or set it to 0 or "off", to allow it` : ""}`);
   }
   if (e?.name === "WalletRequiredError") {
-    return failed(`Agent402 tool ${slug} is wallet-only and this worker has no way to pay: nothing was signed or charged. Build the worker with walletKey (a spending key), payFetch with x402Client, mppClient (MPP) or creditsKey to pay for it, or pick a free-tier tool from agent402_find.`);
+    const walletOnly = msg.includes(WalletRequiredError.WALLET_ONLY_HINT);
+    return failed(`Agent402 tool ${slug} is paid and this worker has no way to pay for it: nothing was signed or charged. Build the worker with ${walletOnly ? "" : "creditsKey (a prepaid credits key, bought by card), "}walletKey (a spending key), payFetch with x402Client or mppClient (MPP) to pay for it${walletOnly ? " (a credits key does not pay for this tool)" : ""}, or pick a free-tier tool from agent402_find.`);
   }
-  return failed(`Agent402 ${slug} failed: ${msg}`);
+  if (e?.code === "INSUFFICIENT_FUNDS") {
+    return failed(`Agent402 ${slug} was not paid for: the paying wallet does not hold enough (${msg}). Do not call it again until the wallet is funded; pick a free-tier tool from agent402_find meanwhile.`);
+  }
+  // A credits refusal says to top up, change a limit or use a wallet.
+  const next = e?.credits === true && e.status === 402 ? ` ${toolErrorResult(e).error.nextStep}` : "";
+  return failed(`Agent402 ${slug} failed${typeof e?.code === "string" ? ` [${e.code}]` : ""}: ${msg}${next}`);
 }
+
+const payWithOf = (row, free) => (free ? "proof-of-work (free)" : creditsPayFor(row) ? "a credits key (by card) or a wallet" : "a wallet");
 
 const fnName = (slug) => `agent402_${String(slug).replace(/[^a-zA-Z0-9]+/g, "_")}`.slice(0, 64);
 
@@ -292,13 +305,13 @@ function inputSchemaOf(method, op) {
  * resolves to `{ status: "done" | "failed", feedback }` and never throws.
  *
  * @param {object} [opts]
- * @param {string} [opts.baseUrl="https://agent402.tools"]
+ * @param {string} [opts.baseUrl]  the service address (default AGENT402_URL, else https://agent402.tools)
  * @param {typeof fetch} [opts.fetchImpl]   fetch for free discovery and as the base of the paying fetch
  * @param {typeof fetch} [opts.payFetch]    a fetch that pays over x402 (wrapped by @x402/fetch); pass x402Client with it so the ceilings hold on the payment that is signed
  * @param {object} [opts.x402Client]        the x402 client behind payFetch
  * @param {object} [opts.mppClient]        an mppx client (Mppx.create from mppx/client) or any signer with createCredential(response); MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone
  * @param {string} [opts.walletKey]         a hex EVM spending key; the paying fetch is built from it (needs @x402/fetch, @x402/evm, viem)
- * @param {string} [opts.creditsKey]        a prepaid credits key (a402_...) for Agent402's own services
+ * @param {string} [opts.creditsKey]        a prepaid credits key (a402_...) for Agent402's own services; left out, AGENT402_CREDITS_KEY is read when no wallet option is passed (null reads neither)
  * @param {number|string} [opts.maxPerCallUsd=5]  ceiling on one paid call (USD); 0 or "off" turns it off
  * @param {number} [opts.dailyLimitUsd]     ceiling on rolling 24-hour paid spend (USD), opt-in
  * @param {number} [opts.maxPerHostUsd]     ceiling on rolling 24-hour paid spend to one seller host (USD), opt-in
@@ -306,16 +319,20 @@ function inputSchemaOf(method, op) {
  * @returns {Promise<{ specs: object[], client: Agent402, slugs: string[], skipped: string[] }>}
  */
 export async function agent402FunctionSpecs({
-  baseUrl = DEFAULT_BASE, fetchImpl = globalThis.fetch, payFetch, x402Client, mppClient = null, walletKey, creditsKey = null,
-  maxPerCallUsd: maxPerCallSetting, dailyLimitUsd, maxPerHostUsd, slugs = FLAGSHIP_SLUGS,
+  baseUrl: address, fetchImpl = globalThis.fetch, payFetch, x402Client, mppClient = null, walletKey, creditsKey: creditsOption,
+  maxPerCallUsd: maxPerCallOption, dailyLimitUsd, maxPerHostUsd, slugs: slugsOption,
 } = {}) {
+  const slugs = slugsOption === undefined ? FLAGSHIP_SLUGS : slugsOption;
+  const wallet = Boolean(walletKey != null || payFetch || x402Client || mppClient);
+  const creditsKey = creditsKeySetting(creditsOption, { wallet, baseUrl: address });
+  const baseUrl = baseUrlSetting(address);
   if (typeof baseUrl !== "string" || !/^https?:\/\//i.test(baseUrl)) throw new TypeError("[agent402-worker-functions] baseUrl must be an http(s) URL");
   if (slugs != null && (!Array.isArray(slugs) || slugs.some((s) => typeof s !== "string"))) throw new TypeError("[agent402-worker-functions] slugs must be an array of catalog slugs");
   if (walletKey != null && payFetch) throw new TypeError("[agent402-worker-functions] pass walletKey or payFetch, not both");
   let base = baseUrl;
   while (base.endsWith("/")) base = base.slice(0, -1);
-  const maxPerCall = resolveMaxPerCallUsd(maxPerCallSetting);
-  const daily = optionalCeiling("dailyLimitUsd", dailyLimitUsd);
+  const maxPerCall = resolveMaxPerCallUsd(maxPerCallSetting(maxPerCallOption));
+  const daily = dailyLimitUsd === undefined ? undefined : optionalCeiling("dailyLimitUsd", dailyLimitUsd);
   const perHost = optionalCeiling("maxPerHostUsd", maxPerHostUsd);
   const paying = walletKey != null && !creditsKey ? await x402FromKey(walletKey, fetchImpl) : null;
   // ONE client for the life of these functions: the rolling daily and per-host
@@ -337,7 +354,7 @@ export async function agent402FunctionSpecs({
   };
   const row = (e) => ({
     slug: e.slug, name: e.name, price: e.price, category: e.category,
-    walletRequired: e.computePayable === false, modelBacked: e.modelBacked === true,
+    payWith: payWithOf(e, e.computePayable !== false), walletRequired: e.computePayable === false, modelBacked: e.modelBacked === true,
     description: shortDesc(e.description),
   });
   const rowsOf = (k) => {
@@ -349,7 +366,7 @@ export async function agent402FunctionSpecs({
     name: "agent402_search",
     description:
       "List Agent402 catalog tools whose name, slug, category or description contain every word of a query " +
-      "(for example 'dns', 'pdf', 'crypto price'). Each row has slug, price, category and whether a wallet is needed. Free: no payment is made.",
+      "(for example 'dns', 'pdf', 'crypto price'). Each row has slug, price, category and whether it is paid (by card with a credits key, or from a wallet). Free: no payment is made.",
     args: [
       { name: "query", description: "Words the tool's name or description should contain", type: "string" },
       { name: "limit", description: `How many rows to return (default 10, at most ${MAX_ROWS})`, type: "number", optional: true },
@@ -382,7 +399,7 @@ export async function agent402FunctionSpecs({
     name: "agent402_find",
     description:
       "Resolve a task to the best-matching Agent402 tools (web pages, PDFs, OCR, market and crypto data, DNS and TLS checks and more), " +
-      "each with slug, price, whether a wallet is needed, its input schema and a ready example. Run one with agent402_call. Free: no payment is made.",
+      "each with slug, price, whether it is paid (by card with a credits key, or from a wallet), its input schema and a ready example. Run one with agent402_call. Free: no payment is made.",
     args: [
       { name: "task", description: "What you need done, in your own words, for example 'extract the article text from a URL'", type: "string" },
       { name: "k", description: `How many matches to return (default 5, at most ${MAX_ROWS})`, type: "number", optional: true },
@@ -397,7 +414,7 @@ export async function agent402FunctionSpecs({
         const j = await jsonOf(r);
         const results = (j.results || []).map((t) => ({
           slug: t.slug, name: t.name, price: t.price, route: t.route,
-          walletRequired: t.computePayable === false || t.walletOnly === true,
+          payWith: payWithOf(t, !(t.computePayable === false || t.walletOnly === true)), walletRequired: t.computePayable === false || t.walletOnly === true,
           description: shortDesc(t.description), inputSchema: t.inputSchema ?? null, example: t.example ?? t.input ?? null,
         }));
         const out = { task, results };
@@ -413,8 +430,8 @@ export async function agent402FunctionSpecs({
     name: "agent402_call",
     description:
       "Run an Agent402 tool by slug (from agent402_find or agent402_search) with its input as a JSON object, and return the tool's JSON. " +
-      "Free-tier tools are paid with a few seconds of proof-of-work; wallet-only tools are paid over x402 in USDC from this worker's " +
-      "spending key, under its per-call ceiling (and its daily ceiling when one is set).",
+      "Free-tier tools are paid with a few seconds of proof-of-work; paid tools from this worker's prepaid credits key (bought by card) or its " +
+      "wallet (USDC), under its per-call ceiling (and its daily ceiling when one is set).",
     args: [
       { name: "slug", description: "Tool slug, for example 'hash', 'extract' or 'dns-lookup'", type: "string" },
       { name: "params", description: "The tool's input as a JSON object, in the shape of the example agent402_find returned, for example {\"text\":\"hello\"}", type: "string", optional: true },
@@ -448,7 +465,7 @@ export async function agent402FunctionSpecs({
           baseUrl: base,
           tools: endpoints.length,
           freeTier: endpoints.filter((e) => e.computePayable).length,
-          pay: "proof-of-work for free-tier tools; x402 (USDC) from this worker's spending key for wallet-only tools; a prepaid credits key, where sold or already issued, also pays on Agent402's own services",
+          pay: "proof-of-work for free-tier tools; a prepaid credits key (bought by card where sold) for paid tools on Agent402's own services, or x402 (USDC) from this worker's spending key",
           spending: client.spendingSummary(),
           discover: `${base}/api/find?q=<task>`,
           docs: `${base}/llms.txt`,
@@ -477,7 +494,8 @@ export async function agent402FunctionSpecs({
     for (const slug of wanted) {
       const found = ops.get(slug);
       const entry = priced.get(slug);
-      if (!found || !entry) { skipped.push(slug); continue; }
+      if (!found || !entry || (slugsOption === undefined && creditsKey && !wallet && !creditsPayFor(entry))) { skipped.push(slug); continue; }
+      if (creditsKey && !wallet && !creditsPayFor(entry)) console.warn(`[agent402-worker-functions] slugs: "${slug}" takes a wallet payment, not a credits key (creditsPay: false in /api/pricing): every call to it will be refused with this key`);
       listed.push(slug);
       specs.push(slugSpec(slug, entry, inputSchemaOf(found.method, found.op), client));
     }
@@ -496,7 +514,7 @@ function slugSpec(slug, entry, schema, client) {
     type: Array.isArray(p?.type) ? p.type.find((t) => t !== "null") || "string" : p?.type || "string",
     ...(required.has(name) ? {} : { optional: true }),
   }));
-  const pay = entry.computePayable === false ? `Wallet-only, ${entry.price} per call over x402 from this worker's spending key.` : `Free tier (proof-of-work), listed at ${entry.price}.`;
+  const pay = entry.computePayable === false ? `Paid, ${entry.price} per call, ${creditsPayFor(entry) ? "from a prepaid credits key (by card) or a wallet" : "from a wallet"}.` : `Free tier (proof-of-work), listed at ${entry.price}.`;
   return {
     name: fnName(slug),
     description: `${shortDesc(entry.description)} ${pay}${entry.modelBacked ? " Model-backed." : ""}`.trim(),
@@ -557,7 +575,7 @@ export async function agent402Worker(opts = {}) {
     name: opts.name || "Agent402 tools",
     description: opts.description ||
       "Finds and runs Agent402 web tools: search the catalog, find the tool for a task, call it by slug, and the flagship tools directly. " +
-      "Free-tier tools run by proof-of-work; wallet-only tools are paid in USDC over x402 under a per-call ceiling.",
+      "Free-tier tools run by proof-of-work; paid tools are paid from a prepaid credits key or a wallet, under a per-call ceiling.",
     functions,
     getEnvironment: async () => ({ agent402: { spending: client.spendingSummary() } }),
   });

@@ -137,6 +137,16 @@ ok(typed.length === 0, `no src/ module types an agent402-* package version${type
   const guides = readFileSync(fileURLToPath(new URL("../src/guides.js", import.meta.url)), "utf8");
   const claudeCode = guides.slice(guides.indexOf("## Claude Code"), guides.indexOf("## Grok Build (formerly Cursor)"));
   ok(claudeCode.includes("# After changing the pinned version") && claudeCode.includes("${afterVersionChangeCommands()}"), "the agent-hosts guide's Claude Code block prints them");
+  // /start (the wallet path, the one that runs the npm package) and /quickstart (beside its pinned npm
+  // install line) print the hints' own sentence, once each, so the two pages cannot drift from the hints.
+  const { startPage, walletSetup } = await import("../src/start-page.js");
+  const { quickstartPage } = await import("../src/quickstart.js");
+  const { pageText } = await import("./lib/html-text.js");
+  const said = afterVersionChangeText();
+  const start = pageText(startPage("https://example.test", {})), quick = pageText(quickstartPage("https://example.test"));
+  ok(walletSetup("https://example.test").afterVersionChange === said && start.split(said).length === 2, "/start says what to do after a version change, in the install hints' words, once");
+  ok(quick.split(said).length === 2, "/quickstart says the same sentence, once");
+  ok(start.indexOf(said) > start.indexOf("Then add the npm server to your app") && quick.indexOf(said) > quick.indexOf("Free npm install") && quick.indexOf(said) < quick.indexOf("Wallet (optional)"), "on both pages the step follows the pinned npm install it is about");
   const install = readFileSync(fileURLToPath(new URL("../llms-install.md", import.meta.url)), "utf8");
   ok(/## Changing the pinned version/.test(install) && install.includes(warm) && install.includes(global), "llms-install.md has the section with both pinned commands");
 }

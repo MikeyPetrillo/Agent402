@@ -23,6 +23,7 @@
 //   • Failed crawls log a stale marker; they never crash the process.
 //   • The router uses the same lexical scoring shape as /api/find so rankings
 //     are consistent whether a buyer searches local-only or cross-seller.
+import { serviceName } from "./own-copy.js";
 import { pushAll, unshiftAll } from "./spread-safe.js";
 import { resolveLocalRefs } from "./openapi-deref.js";
 import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
@@ -36,6 +37,8 @@ import { StringDecoder } from "node:string_decoder";
 import { createDocumentCache } from "./json-document.js";
 import { shared, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { createListingsStore, listingsStoreEnabled } from "./index-listings-pg.js";
+import { PAYWALL_REASONS } from "./paywall-reasons.js";
+import { directoryPriceFilter, directorySort, priceFilterKeeps, sortByPrice } from "./tool-directory-price.js";
 import { trackStoreReady, leased, stateDbEnabled, stateQuery, stateDbSchema, records, importOnce, pgJsonTextMayChange, largeRowTimeoutMs, isStatementTimeout, withStateTx } from "./state-db.js";
 import { PARTS_COLLECTION, PARTS_ORPHAN_GRACE_MS, isParted, isPartedHeader, headerHashes, partId, splitEntry, assembleEntry } from "./index-parts.js";
 import { SELLER_TOOL_CAP, capSellerEntry, sellerToolsTotal, toolCapLegend, freshListBase, isDescribedTool } from "./seller-tool-cap.js";
@@ -204,13 +207,14 @@ import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
 import { requestContractOf, requestContractFromInputSchema, packRequestContract, requestContractProjection, requestContractStrength, prewarmRequestContract, requestContractNamesOf } from "./request-contract.js";
 import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
-import { RAILS } from "./rails.js";
+import { liveRails } from "./rails.js";
 import { CHAIN_PAGES, RETIRED_CHAIN_PAGES } from "./market-page.js";
 import { TESTNET_NET_RE, TESTNET_CAIP2, dropTestnetOnlyRows, testnetOnlyRow, TESTNET_ONLY_ERROR } from "./testnet-networks.js";
 import { WELL_KNOWN_PATH, discoveryNote } from "./discovery-note.js";
 import { judgeFreeResponse } from "./tool-judge.js";
 import { acceptsOfChallenge, challengeFromLive402, unfillableExtensionOf, quoteFromAccepts, probeMethodsFor, probeAttemptsFor, isQuoteResponse, joinSellerRoute } from "./x402-live-quote.js";
 import { evmDomainsOfAccepts, domainTruthFor } from "./evm-usdc-domain.js";
+import { crawlErrorCause, plainCrawlError } from "./crawl-error-cause.js";
 import { priceToMicroUsd, priceUsdOf, isPricedAboveZero, atomicContext, atomicAmountToDollars, tickerBaseUnitDollars, DOLLAR_READING_CEILING, saysDollars, tokenDecimalsOf } from "./price-usd.js";
 // Re-exported: the dataset snapshot, the server and the tests import it from here.
 export { priceToMicroUsd };
@@ -221,7 +225,7 @@ import { routeExecuteCovers, routeExecuteHint } from "./tools/route-execute.js";
 import { screenTexts, ROW_FIELD_READINGS } from "./listing-screen-offload.js";
 import { payeeAddressOk, solanaAddressOk, stellarAddressOk, algorandAddressOk } from "./payee-address.js";
 import { servePayeeFields } from "./payee-proof.js";
-import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegistration, ensureSellerRegistrations } from "./stats.js";
+import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegistration, ensureSellerRegistrations, sellerRegistrationFirstSeen } from "./stats.js";
 
 import { REPO_URL } from "./repo-link.js";
 import { unescapeTemplateSegments } from "./template-path.js";
@@ -316,6 +320,7 @@ export function isSelfSeller(origin, { baseUrl = "", redirectedTo = null } = {})
 // this is the multiplier.
 // 30 min crawl, 1 hr discovery: defined in src/crawl-cadence.js so the pages
 // that quote the cadence read the same constants without importing this file.
+import { LISTING_STALE_AFTER_MS } from "./crawl-cadence.js";
 import { CRAWL_INTERVAL_MS, DISCOVERY_INTERVAL_MS, isSlowOrigin, SLOW_ORIGINS, LIVE_QUOTE_MAX_AGE_MS, NETWORKS_VERIFY_AGE_MS, QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS, ROUTE_PROBE_MIN_INTERVAL_MS, PAYWALL_PROBE_MORE_ROUTES, PAYWALL_SCORING_PER_CYCLE, PAYWALL_SCORING_MIN_GAP_MS } from "./crawl-cadence.js";
 import { operatorKey } from "./operator-key.js";
 import { CRAWLER_UA, CRAWLER_TOKEN } from "./user-agents.js";
@@ -1382,6 +1387,31 @@ function* leftOutSteps(rows, kept = [], before = null) {
   }
   return out.length ? out : null;
 }
+// A LISTING NOBODY RE-READ DOES NOT STAY HEALTHY. An entry holds the outcome
+// of its last read, and an origin the crawl stopped reaching (its operator's
+// share of a cycle or of a day's requests went to other hosts) kept health 1
+// and routable true for as long as it was listed. An entry whose last read
+// is more than LISTING_STALE_AFTER_MS (src/crawl-cadence.js) behind the
+// index's newest read is stale: healthScore reads 0 and isRoutable false, and
+// the row says `stale: true`. The measure is the newest read stored
+// (indexClockAt), not the wall clock: an index whose crawl is off or failing
+// holds no newer read, so nothing in it turns stale for that. The clock is
+// advanced by this process's own reads and loads only (a crawl, a pulled row,
+// a warm start, the router worker's copy of those): an entry some other
+// writer stores does not move it.
+let indexClockAt = 0;
+function noteIndexRead(v) {
+  const at = Number(v?.fetchedAt);
+  if (at > indexClockAt && at <= Date.now() + 60_000) indexClockAt = at;
+}
+/** Was this entry last read too long before the index's newest read? */
+export function listingStale(entry, clockAt = indexClockAt) {
+  const at = Number(entry?.fetchedAt);
+  return at > 0 && clockAt > 0 && clockAt - at > LISTING_STALE_AFTER_MS;
+}
+export { LISTING_STALE_AFTER_MS };
+/** Test seam: the newest read the index holds (set it, or read it). */
+export function __indexClockForTest(at) { if (at !== undefined) indexClockAt = Number(at) || 0; return indexClockAt; }
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
@@ -1389,6 +1419,8 @@ class IndexCache extends Map {
     // (src/seller-tool-cap.js) and then cleaned, so the route index, the
     // persist, the replica and every reader hold the same list.
     v = cleanSellerEntry(capSellerEntry(v));
+    // A read that completed ends a run of unresolved lookups (HOST_UNRESOLVED_AFTER).
+    if (v && typeof v === "object" && v.dnsFail && !v.error && v.originResponded !== false && !v.readIncomplete) v = { ...v, dnsFail: undefined };
     // Mainnet only (src/testnet-networks.js): a row offered only on testnets
     // is never stored, and an entry left with no row is not listed at all,
     // whichever path found the seller (a registration, the crawl, a registry).
@@ -2533,6 +2565,28 @@ export function liveProofAt(t) {
   const learnedAt = (t?.quoteSource === "live-402" || t?.quoteSource === "live-200") ? Number(t?.quoteObservedAt) || 0 : 0;
   return Math.max(Number(t?.liveProvenAt) || 0, Number(t?.networksVerifiedAt) || 0, Number(t?.freeObservedAt) || 0, learnedAt);
 }
+/** When this route last answered an unpaid request of ours with a 402, ms (0
+ *  when it never has): the live read of its quote, of its accepted networks,
+ *  or of the proof an undeclared row needs. A 200 to that request (a route
+ *  with no paywall on it, quoteSource live-200) is not one. */
+export function live402At(t) {
+  const quoted = t?.quoteSource === "live-402" ? Number(t?.quoteObservedAt) || 0 : 0;
+  return Math.max(Number(t?.liveProvenAt) || 0, Number(t?.networksVerifiedAt) || 0, quoted);
+}
+/** The evidence that a paid route is behind a working paywall: "live-402"
+ *  (it answered our unpaid request with a 402), "settled-listing" (the row
+ *  was minted from a registry's record of a payment settled at it), or null.
+ *  The router's label reads it: a priced row with none is not shown as
+ *  callable now (src/server.js withDispatchFields). */
+export const PAYWALL_EVIDENCE_LEGEND = "paywallEvidence says what shows a paid route is behind a working paywall: live-402 (the route answered this server's unpaid request with HTTP 402, at live402At), settled-listing (the row comes from a registry's record of a payment settled at it), or null when neither is held yet. A priced route with null is not marked callable now: it reads routerDispatchReason paywall_unverified until an unpaid read of it answers 402, which the crawl takes on its own and a re-registration takes at once.";
+export function paywallEvidenceOf(t) {
+  if (live402At(t) > 0) return "live-402";
+  return t?.provenance === "bazaar" ? "settled-listing" : null;
+}
+function paywallEvidenceProjection(t) {
+  const at = live402At(t);
+  return { paywallEvidence: paywallEvidenceOf(t), ...(at > 0 ? { live402At: new Date(at).toISOString() } : {}) };
+}
 /** An undeclared row whose last live proof is older than the window. */
 export function needsLiveProof(t, now = Date.now()) {
   return t?.declared === false && now - liveProofAt(t) > LIVE_PROOF_MAX_AGE_MS;
@@ -2631,7 +2685,8 @@ const AFTER_RESTORE = {
 };
 function removalRecord(k, r) {
   const kf = Array.isArray(r?.knownFrom) ? REMOVAL_SOURCES.filter((x) => r.knownFrom.includes(x)) : null;
-  return { origin: k, removedAt: Number(r?.removedAt) || 0, note: typeof r?.note === "string" ? r.note.slice(0, 500) : "", ...(kf ? { knownFrom: kf } : {}) };
+  // `byOwner`: the origin's own listing choice file asked for it (src/owner-listing-choice.js), so the same file can lift it.
+  return { origin: k, removedAt: Number(r?.removedAt) || 0, note: typeof r?.note === "string" ? r.note.slice(0, 500) : "", ...(kf ? { knownFrom: kf } : {}), ...(r?.byOwner === true ? { byOwner: true } : {}) };
 }
 /** How a removed origin returns once restored: the first source in REMOVAL_SOURCES order, else null. */
 function removalReturn(knownFrom) {
@@ -2813,18 +2868,18 @@ function removalHeld(key) {
   return held;
 }
 
-export function removeOrigin(raw, { note = "" } = {}) {
+export function removeOrigin(raw, { note = "", byOwner = false } = {}) {
   ensureRemovalsLoaded();
   const key = strictOriginKey(raw);
   if (!key) return { error: STRICT_ORIGIN_ERROR };
   if (!removedOrigins.has(key) && removedOrigins.size >= REMOVED_ORIGINS_MAX) return { error: `removed list is full (${REMOVED_ORIGINS_MAX})` };
-  const rec = removedOrigins.get(key) || { origin: key, removedAt: Date.now(), note: String(note || "").slice(0, 500), knownFrom: removalHeld(key).knownFrom };
+  const rec = removedOrigins.get(key) || { origin: key, removedAt: Date.now(), note: String(note || "").slice(0, 500), knownFrom: removalHeld(key).knownFrom, ...(byOwner ? { byOwner: true } : {}) };
   removedOrigins.set(key, rec);
   persistRemovedOrigins();
   const held = purgeOrigin(key);
   persistSubmittedSeeds();
   if (held.successions) persistSuccessions();
-  console.log(`[x402-index] origin removed by operator: ${key}`);
+  console.log(`[x402-index] origin removed by ${rec.byOwner ? "its owner's listing choice file" : "operator"}: ${key}`);
   return { removed: true, origin: key, removedAt: rec.removedAt, held, ...removalReturn(rec.knownFrom ?? null) };
 }
 
@@ -2840,6 +2895,14 @@ export function restoreOrigin(raw) {
   noteDeleted(removedFile(), key);
   persistRemovedOrigins();
   return { restored: true, origin: key, ...removalReturn(rec?.knownFrom ?? null) };
+}
+
+/** How a removal of this exact origin was made: "owner" (its own listing
+ *  choice file), "operator", or null when it is not removed by its own key. */
+export function removalMadeBy(raw) {
+  ensureRemovalsLoaded();
+  const rec = removedOrigins.get(strictOriginKey(raw));
+  return rec ? (rec.byOwner === true ? "owner" : "operator") : null;
 }
 
 /** Every removed origin, newest first, for the operator surface. */
@@ -3010,6 +3073,13 @@ export function __testPersistToStateDb(entries) { return persistIndexCacheToStat
 /** Test hook: set (or, with no rows, clear) the registry rows held for one origin. */
 export function __testSetBazaarTools(origin, rows) { if (Array.isArray(rows)) bazaarToolsByOrigin.set(origin, rows); else bazaarToolsByOrigin.delete(origin); }
 
+/** A submitted address as people type it: with no scheme it is read as https,
+ *  as the free listing check reads it. Anything with a scheme is left alone. */
+export function withHttpsScheme(raw) {
+  const v = typeof raw === "string" ? raw.trim() : "";
+  return v && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v) && !/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) ? `https://${v}` : raw;
+}
+
 /** Validate a raw submitted origin. Returns { origin } (normalized) or { error }. */
 export function validateOriginInput(raw, { selfOrigin, allowPath = false } = {}) {
   let u;
@@ -3140,7 +3210,7 @@ async function readMarker(origin, fetchImpl, opts = {}) { return readOriginMarke
  *  or a refusal. An origin that answered without the document (404, 410, a
  *  body past the size read, a
  *  redirect off it, a body that is not JSON) does not call it. */
-export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noAnswer = null } = {}) {
+export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noAnswer = null, text = false } = {}) {
   let reached = false, offOrigin = false;
   const unread = () => { if (!offOrigin && !reached) noAnswer?.(); return null; };
   try {
@@ -3163,7 +3233,7 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noA
     const res = fetchImpl
       ? await fetchImpl(url).then(async (r) => { if (r.status === 404 || r.status === 410) reached = true; return r.ok ? { html: await r.text(), finalUrl: r.url || url } : null; })
       : await safeFetch(url, {
-        headers: { accept: "application/json" }, maxBytes: 4096, userAgent: CRAWLER_UA, ...(timeoutMs ? { timeoutMs } : {}),
+        headers: { accept: text ? "text/plain, */*;q=0.1" : "application/json" }, maxBytes: 4096, userAgent: CRAWLER_UA, ...(timeoutMs ? { timeoutMs } : {}),
         // A marker served from another origin is never a proof (below), so a
         // redirect that leaves this origin is not followed at all.
         beforeRedirect: (next) => { if (!sameOrigin(next, origin)) { offOrigin = true; throw new Error("the marker redirects off its origin"); } },
@@ -3185,6 +3255,12 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noA
     // A path seller's marker must also come from under its own prefix: another
     // app on the same host is not the seller.
     if (res.finalUrl && !(sellerPrefixOf(origin) ? isUnderSeller(res.finalUrl, origin) : sameOrigin(res.finalUrl, origin))) return null;
+    // The owner's choice file (`text`) at the root of a host speaks for every
+    // seller on it, so it is served at the root: a redirect into a path on the
+    // same host may be another seller's.
+    if (text && res.finalUrl && !sellerPrefixOf(origin) && new URL(res.finalUrl).pathname !== path) return null;
+    // `text`: the document as served (the owner's listing choice file is plain text).
+    if (text) return String(res.html).slice(0, 4000);
     return JSON.parse(String(res.html).slice(0, 4000));
   } catch { return unread(); }
 }
@@ -3247,6 +3323,59 @@ const registerDeadlineMs = () => { const n = Number(process.env.INDEX_REGISTER_D
 const registrationsInFlight = new Map(); // origin + replaces -> the running verification
 const REGISTER_PENDING = Symbol("register-pending");
 const REGISTER_PENDING_NOTE = "verification of this origin is still running (its discovery lists resources that are slow to answer); the listing completes in the background when it finishes. Check GET /api/index?seller=<origin> in a minute or two; if the origin is not listed then, its x402 surface could not be verified, and registering again retries.";
+/**
+ * The answer to a registration whose read listed nothing. A document that
+ * came back as something other than JSON is named: the address that was
+ * fetched, the status and content type received, and the cause in the same
+ * words the seller's index row uses (src/crawl-error-cause.js). The parser's
+ * own message, which quotes the start of the body, is not sent. One line with
+ * the same fields is logged for the operator.
+ */
+export function registerFailureReply(origin, v) {
+  const message = String(v?.error || "no x402 surface found (manifest, OpenAPI, or Bazaar entry)");
+  const fallbacks = Array.isArray(v?.fallbackErrors) ? v.fallbackErrors : [];
+  // The manifest's own read first, else the first fallback document that did not parse.
+  let cause = crawlErrorCause(message), read = cause?.raw ? v?.errorRead || null : null;
+  if (!cause?.raw || !read) {
+    for (const f of fallbacks) {
+      const c = crawlErrorCause(f?.error);
+      if (c?.raw && f.read) { cause = c; read = f.read; break; }
+    }
+  }
+  if (!cause?.raw) return namedFailureReply(origin, v, message, fallbacks);
+  const where = read?.url || null;
+  const got = read ? [read.status ? `HTTP ${read.status}` : null, read.contentType ? `content type ${read.contentType}` : "no usable content type"].filter(Boolean).join(", ") : null;
+  const summary = plainCrawlError(cause, where);
+  const error = `${summary}${got ? `: we received ${got}` : ""}. Serve the document as JSON at that address and register again.`;
+  console.warn(`[index-register] not listed origin=${JSON.stringify(String(origin).slice(0, 300))} cause=${cause.code} url=${JSON.stringify(where)} status=${read?.status ?? "unknown"} contentType=${JSON.stringify(read?.contentType ?? null)}`);
+  return { listed: false, origin, error, errorCause: cause.code, errorSummary: cause.summary, ...(read ? { fetched: { url: where, status: read.status, contentType: read.contentType } } : {}) };
+}
+/** The documents a registration read tried after the manifest, by path. */
+const REGISTER_FALLBACK_PATHS = Object.freeze(["/openapi.json", "/agents.json", "/llms.txt"]);
+const MANIFEST_PATH = "/.well-known/x402";
+/**
+ * A failure that is not a parser's message (a 404, a host that does not
+ * resolve, a timeout): the answer names the address that was read, the status
+ * it returned when there was one, and each other document tried with what it
+ * returned, so no cause arrives without its URL. A message that came from no
+ * read (the tunnel cap, a testnet-only listing, "no x402 surface found" with
+ * no entry) is answered as it is.
+ */
+function namedFailureReply(origin, v, message, fallbacks) {
+  const cause = crawlErrorCause(message);
+  // Only an entry the crawl wrote says a document was read.
+  if (!v || typeof v !== "object" || !v.fetchedAt || !cause || cause.code === "other") return { listed: false, origin, error: message };
+  const base = String(origin).replace(/\/+$/, "");
+  const url = `${base}${MANIFEST_PATH}`;
+  const tried = fallbacks
+    .filter((f) => f && REGISTER_FALLBACK_PATHS.includes(f.path))
+    .map((f) => { const c = crawlErrorCause(f.error); return { url: `${base}${f.path}`, status: c?.status ?? f.read?.status ?? null, errorCause: c?.code || null, errorSummary: c?.raw ? c.summary : c?.code && c.code !== "other" ? c.summary : null }; })
+    .filter((t) => t.errorCause && t.errorCause !== "other" && t.errorCause !== "backed-off");
+  const also = tried.length ? ` Also read: ${tried.map((t) => `${t.url} (${t.errorSummary})`).join("; ")}.` : "";
+  const error = `${url}: ${cause.summary}.${also} An origin is listed once one of its documents (the manifest, an OpenAPI document, agents.json or llms.txt) names a paid route.`;
+  console.warn(`[index-register] not listed origin=${JSON.stringify(String(origin).slice(0, 300))} cause=${cause.code} url=${JSON.stringify(url)} status=${cause.status ?? "none"}`);
+  return { listed: false, origin, error, errorCause: cause.code, errorSummary: cause.summary, errorDetail: message.slice(0, 300), fetched: { url, status: cause.status ?? null, contentType: null }, ...(tried.length ? { alsoRead: tried } : {}) };
+}
 export async function registerOrigin(origin, { crawl, replaces = null, deadlineMs = registerDeadlineMs(), registrant = null, waitlistAdmit = false } = {}) {
   if (isRemovedOrigin(origin) || (replaces && isRemovedOrigin(replaces))) return { listed: false, origin, removed: true, error: REMOVED_ORIGIN_ERROR };
   if (!removalsKnown()) return { listed: false, origin, notLoaded: true, error: REMOVALS_NOT_LOADED_ERROR };
@@ -3460,7 +3589,15 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
       recordSellerRegistrationSeen(origin, { settled: originHasSettled(origin), inheritFirstSeenFrom: succession?.ok ? replaces : null });
       return { listed: true, origin, seller: sellerSummary(origin, cache.get(origin) || v), ...(succession ? { succession } : {}) };
     }
-    return { listed: false, origin, error: String(v?.error || "no x402 surface found (manifest, OpenAPI, or Bazaar entry)") };
+    const reply = registerFailureReply(origin, v);
+    // NOTHING WAS LISTED, SO NO ROW STAYS (isUnreadRow): the read's own error
+    // entry goes, with the crawl seed a warm start gave an earlier one, unless
+    // something other than this registration vouches for the origin. What the
+    // read found is kept in memory for the status lookup (listingStateOf).
+    if (isUnreadRow(origin)) { cache.delete(origin); discoveredSeeds.delete(origin); }
+    if (!cache.has(origin)) noteUnreadRegistration(origin, reply);
+    // A move asked for with `replaces` is said to have not happened.
+    return { ok: false, ...reply, ...(replaces ? { replaces, replacesApplied: false, replacesNote: `nothing was moved from ${replaces}: the new origin was not listed, so the old one keeps its listing and its history. Register again with "replaces" once the new origin lists.` } : {}) };
   };
   // The waiting line (submissionDoor): a full list, or one with origins
   // already waiting, answers a new origin with its place instead of a read.
@@ -4656,6 +4793,30 @@ async function parseInCrawlLane(text, docRef = null) {
   crawlDerivations.parses++;
   let mode = "in place", longest = 0, total = 0, pieces = 1;
   try {
+    return await parseInCrawlLaneInner(text, docRef, (m, l, t, n) => { mode = m; longest = l; total = t; pieces = n; });
+  } catch (e) {
+    // A document that is not JSON: the error carries what was read (its
+    // address, status and content type), so the answer to whoever asked for
+    // the read can name them (registerFailureReply). Never the body.
+    if (docRef?.read && e && typeof e === "object" && !e.keptPrevious && !e.landingHeld) e.readOf = docRef.read;
+    throw e;
+  } finally {
+    if (longest >= CRAWL_TURN_LOG.turnMs) console.log(`[x402-index] crawl parse ${crawlDocLabel(docRef, text)}: ${mode} longest=${Math.round(longest)}ms total=${Math.round(total)}ms pieces=${pieces}`);
+  }
+}
+/** What one document read returned, for an answer or a log line: the address
+ *  without its query, the status and the media type. Seller-chosen text is
+ *  cut to a token's characters; no part of the body is kept. */
+export function readOfDocument(res, url) {
+  let address = null;
+  try { const u = new URL(String(res?.finalUrl || url)); address = `${u.origin}${u.pathname}`.slice(0, 300); } catch { address = null; }
+  const type = String(res?.contentType || "").split(";")[0].trim().toLowerCase();
+  const status = Number(res?.status);
+  return { url: address, status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null, contentType: /^[a-z0-9!#$&^_.+-]{1,40}\/[a-z0-9!#$&^_.+-]{1,60}$/.test(type) ? type : null };
+}
+async function parseInCrawlLaneInner(text, docRef, note) {
+  let mode = "in place", longest = 0, total = 0, pieces = 1;
+  try {
     if (parsesOffLoop(text)) {
       const r = await parseOffLoop(text, { turn: crawlLaneTurn, span: (fn) => laneSpan("crawl-parse", fn) });
       if (r.ok) { mode = "in pieces"; longest = r.longestMs; total = r.totalMs; pieces = r.pieces; return r.value; }
@@ -4678,7 +4839,7 @@ async function parseInCrawlLane(text, docRef = null) {
     try { return laneSpan("crawl-parse", () => JSON.parse(text)); }
     finally { longest = total = performance.now() - t0; }
   } finally {
-    if (longest >= CRAWL_TURN_LOG.turnMs) console.log(`[x402-index] crawl parse ${crawlDocLabel(docRef, text)}: ${mode} longest=${Math.round(longest)}ms total=${Math.round(total)}ms pieces=${pieces}`);
+    note(mode, longest, total, pieces);
   }
 }
 /** A document the crawl does not parse (src/crawl-parse.js KEEP_PREVIOUS):
@@ -5072,6 +5233,11 @@ const MANIFEST_HTTP_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", 
 
 // Marks a manifest row whose ref was written host-relative (no scheme or host).
 const MANIFEST_HOST_RELATIVE = Symbol("manifestHostRelativeRef");
+// A catalogue reference led by a word and spaces: "POST /v1/thing",
+// "post https://host/v1/thing". Group 1 is the word, group 2 what follows it.
+const VERB_LED_REF = /^([A-Za-z]+)\s+(\S.*)$/;
+// What may follow the word: a path, or an http(s) URL.
+const VERB_LED_TARGET = /^(?:\/|https?:\/\/)/i;
 
 function manifestToolRichness(t) {
   if (!t) return 0;
@@ -5779,11 +5945,19 @@ function* manifestRowsPassSteps(manifest, originUrl, exampleOf, wideKeys, seen) 
         if (!exampleMemo.has(m)) exampleMemo.set(m, manifestEntryExample(raw, m || null, { path: examplePath, origin: origin.origin }));
         return exampleMemo.get(m);
       };
-      // "POST /exchange/sell-clams" — a verb glued to a path.
-      const verb = /^([A-Za-z]+)\s+(\/.*)$/.exec(ref);
-      if (verb && MANIFEST_HTTP_METHODS.has(verb[1].toUpperCase())) {
-        if (!methodList.length) methodList.push(verb[1].toUpperCase());
-        ref = verb[2];
+      // "POST /exchange/sell-clams" or "POST https://host/v1/thing": a verb
+      // written before the path or the URL. The verb is the route's method
+      // and the rest is the reference. Another word before a path or URL, or
+      // a verb before anything else, names no route: the entry is skipped,
+      // never read as a path.
+      const verb = VERB_LED_REF.exec(ref);
+      if (verb) {
+        const isVerb = MANIFEST_HTTP_METHODS.has(verb[1].toUpperCase()), isTarget = VERB_LED_TARGET.test(verb[2]);
+        if (isVerb !== isTarget) continue;
+        if (isVerb) {
+          if (!methodList.length) methodList.push(verb[1].toUpperCase());
+          ref = verb[2];
+        }
       }
       let u;
       try { u = new URL(ref, origin); } catch { continue; }
@@ -5915,8 +6089,8 @@ export function dropDeclaredFreeEndpoints(tools = [], manifest) {
     let ref = typeof item === "string" ? item.trim()
       : firstSellerText(item?.path, item?.route, item?.url);
     if (!ref) continue;
-    const verb = /^([A-Za-z]+)\s+(\/.*)$/.exec(ref);
-    if (verb) ref = verb[2];
+    const verb = VERB_LED_REF.exec(ref);
+    if (verb && VERB_LED_TARGET.test(verb[2])) ref = verb[2];
     try {
       const path = unescapeTemplateSegments(new URL(ref, "https://placeholder.invalid").pathname).replace(/\/$/, "") || "/";
       if (path && path !== "/") free.add(path);
@@ -7053,13 +7227,15 @@ export function paywallExampleRunHeld(pw, now = Date.now()) {
   const at = Number(pw.at);
   return at > 0 && now - at < ROUTE_PROBE_MIN_INTERVAL_MS;
 }
-/** Does THIS crawl of the origin probe its paywall? `force` is an explicit
- *  re-registration (bounded upstream by the per-origin forced-crawl window);
- *  an expired failure spends the per-cycle re-check budget; otherwise the
- *  rotation decides. */
+/** Does THIS crawl of the origin probe its paywall? `force: true` is an
+ *  explicit re-registration (bounded upstream by the per-origin forced-crawl
+ *  window); an expired failure spends the per-cycle re-check budget, and so
+ *  does the read a seller's re-check request asked for (`force:
+ *  PAYWALL_ASKED`), under every hold below; otherwise the rotation decides. */
+export const PAYWALL_ASKED = "asked";
 function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null, origin = null } = {}) {
   if (PAYWALL_PROBES_PER_CYCLE === 0) return false;
-  if (force) return true;
+  if (force === true) return true;
   // Read once a week, like its price reads, whatever the rotation or an
   // expired failure would make due (readThisWeekAboveRouterCaps).
   if (tools && paywallReadThisWeekAboveRouterCaps(prev, tools, now)) return false;
@@ -7067,7 +7243,7 @@ function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null,
   // inside the per-route interval, though the re-check window comes round.
   if (paywallShapeRefusalHeld(prev?.paywall, now)) return false;
   if (paywallExampleRunHeld(prev?.paywall, now)) return false;
-  if (paywallRecheckBudget > 0 && paywallVerdictExpired(prev?.paywall, now)) { paywallRecheckBudget--; return true; }
+  if (paywallRecheckBudget > 0 && (force === PAYWALL_ASKED || paywallVerdictExpired(prev?.paywall, now))) { paywallRecheckBudget--; return true; }
   // The rotation first, so its cursor moves exactly as it would without the
   // scoring reads below and every other seller keeps its turn.
   if (paywallProbeDue()) return true;
@@ -8666,15 +8842,8 @@ async function probePaywall(tools, { redirectedTo = null, gated = false, probeEx
 // to guess whether the route was free, asked for an account, moved or broke.
 // Every verdict other than a 402 carries one of these codes as `reason`; the
 // two probe_* codes are the no-verdict readings (ok null), never a failure.
-export const PAYWALL_REASONS = Object.freeze({
-  answered_free: "the paid route answered 2xx to an unpaid request, so it is not paywalled",
-  auth_required: "the paid route answered 401 or 403: it asks for an account credential, not a payment",
-  redirected: "the paid route answered a redirect instead of a 402",
-  client_error: "the paid route answered a 4xx other than 402",
-  server_error: "the paid route answered a 5xx",
-  probe_malformed: "our unpaid probe was not a well-formed request for this route; no verdict",
-  probe_incomplete: "our unpaid probe did not complete; no verdict",
-});
+// The table is src/paywall-reasons.js (the seller glossary reads it there).
+export { PAYWALL_REASONS };
 /** The reason code for a non-402 HTTP status of a paywall probe, or null. */
 export function paywallFailureReason(status) {
   const s = Number(status);
@@ -8779,7 +8948,7 @@ const PAYWALL_NOT_SENT = Symbol("paywall-not-sent");
 async function paywallForCrawl(prev, tools, { origin = null, redirectedTo, force, pastDeadline, gated, probeExamples = null }) {
   if (pastDeadline()) return prev?.paywall ?? null;
   const turn = paywallProbeTurn(prev, { force, tools, origin });
-  if (!turn) return prev?.paywall ?? null;
+  if (!turn) return paywallFromRouteRead(prev?.paywall, tools, { origin, redirectedTo }) ?? prev?.paywall ?? null;
   const v = await probePaywall(tools, { redirectedTo, gated, probeExamples });
   // A scoring read that sent nothing (no paid route to ask, or the host's
   // load controls held it back) gives its place back to the next seller.
@@ -8790,7 +8959,32 @@ async function paywallForCrawl(prev, tools, { origin = null, redirectedTo, force
       if (v === PAYWALL_NOT_SENT) paywallTriedAt.delete(origin); // held back, not asked: due on its next crawl
     }
   }
-  return v === PAYWALL_NOT_SENT ? (prev?.paywall ?? null) : v;
+  return v === PAYWALL_NOT_SENT || v == null ? (paywallFromRouteRead(prev?.paywall, tools, { origin, redirectedTo }) ?? prev?.paywall ?? null) : v;
+}
+// A LIVE 402 READ OF A ROUTE IS A PAYWALL READING. The paywall probe reaches a
+// seller on a rotation and from two small budgets per cycle, days apart
+// across the index, and until it did the seller's `paywall` read null (never
+// probed) and its reputation record held no paywall reading, though the
+// crawl had sent one of its paid routes an unpaid request for its price and
+// read a 402. That is the same observation the probe makes, already paid
+// for in requests. When the crawl sends no probe this turn, the newest such
+// read stands as the seller's reading: ok, status 402, at the time it was
+// read, `via: "route-read"`, with no timing (it was not timed) and the MPP
+// flag left as it was. It never replaces a reading at least as new, and
+// never a failed verdict, which keeps its own re-check window
+// (paywallVerdictExpired).
+export function paywallFromRouteRead(held, tools, { origin = null, redirectedTo = null } = {}) {
+  if (held && typeof held === "object" && held.ok === false) return null;
+  const heldAt = Number(held?.at) || 0;
+  let newest = 0, row = null;
+  for (const t of Array.isArray(tools) ? tools : []) {
+    if (!isPaywallCandidate(t)) continue;
+    const at = live402At(t);
+    if (at > newest) { newest = at; row = t; }
+  }
+  if (!row || !(newest > heldAt)) return null;
+  const url = sellerRouteUrl(probeOriginOf(row.seller || origin, redirectedTo), row.route);
+  return { ok: true, status: 402, url: url || null, at: newest, mpp: held?.mpp ?? null, via: "route-read" };
 }
 // The answers to our own malformed probe request, read as no verdict.
 const PAYWALL_PROBE_SHAPE_STATUSES = new Set([400, 415, 422]);
@@ -9165,6 +9359,17 @@ async function crawlRead(url, opts) {
     throw e;
   }
 }
+/** The seller's live check (src/seller-live-check.js) reads through a
+ *  registration's own requests, counted for its caller the same way: a
+ *  document read, a robots.txt verdict and one unpaid route probe. Nothing it
+ *  reads reaches the index. */
+export function sellerCheckReads(registrant, run) {
+  return runAsRegistrant(registrant, () => unscheduledReads.run(true, () => run({
+    document: (url, opts) => crawlRead(url, opts),
+    robotsForbids: (key, path) => robotsForbids(key, path),
+    probe: (url, opts) => probeSellerRoute(url, { ...opts, load: { kind: "paywall" } }),
+  })));
+}
 export async function __crawlSellerForTest(originUrl, opts) { return crawlSeller(originUrl, opts); }
 // Where an origin's read was last held back (LandingHeld): the host its
 // documents redirect to. Its scheduled crawl then waits, without a request to
@@ -9200,7 +9405,9 @@ async function crawlScheduled(origin, outcome = { ours: false }, { asked = false
   if (plan.skip) { noteTurnNotRead(origin); return plan.skip; }
   landingHeldOn.delete(origin);
   sellerLoad.noteSlowRead(origin, "x402");
-  const read = await crawlSeller(origin, { scheduled: true, revisitIntervalMs: plan.intervalMs }, outcome);
+  // A read a re-check request asked for takes the paywall reading too
+  // (paywallProbeTurn), so the request ends measured, not "not probed".
+  const read = await crawlSeller(origin, { scheduled: true, revisitIntervalMs: plan.intervalMs, ...(asked ? { forcePaywall: PAYWALL_ASKED } : {}) }, outcome);
   if (read?.landingHeld) { noteTurnNotRead(origin); return read.heldBy ? "budget" : "landing"; }
   // A document not parsed: the turn passes with the entry as it was, under the reason word.
   if (read?.keptPrevious) { if (read.keptPrevious !== KEEP_PREVIOUS.ended) noteTurnNotRead(origin); return read.keptPrevious; }
@@ -9314,6 +9521,7 @@ let crawlCycleTally = { done: 0, ours: 0, read: 0 };
 let lastCycleOursShare = 0;
 /** Close a cycle's tally: the share of crawls that ended on our side. */
 function closeCrawlCycleTally() {
+  closeLookupCycle(); // before the tally it reads is cleared
   const { done, ours, read } = crawlCycleTally;
   lastCycleOursShare = read >= CRAWL_OURS_MIN_SAMPLE && done > 0 ? ours / done : 0;
   crawlCycleTally = { done: 0, ours: 0, read: 0 };
@@ -9430,8 +9638,38 @@ export function crawlReadFields(v) {
       note: "our last read of this seller's documents did not complete (our time limit, our resolver or our size limit); the listing from the last completed read stands",
     };
   }
-  if (v?.error) out.errorKind = v.errorOurs ? "our-read-incomplete" : "seller-answer";
+  // Not re-read within the bound (listingStale): said in a field, with when
+  // the last read was, beside health 0 and routable false.
+  out.stale = listingStale(v);
+  if (out.stale) out.staleNote = `this listing was last read on ${new Date(Number(v.fetchedAt)).toISOString().slice(0, 10)} and has not been re-read within ${Math.round(LISTING_STALE_AFTER_MS / 3_600_000)} hours of the index's newest read, so it is shown as not routable until its next completed read`;
+  // THE ERROR A READER SEES. `error` is what the last failed read of this
+  // origin's manifest said. A registry-only record (the origin answered no
+  // read of its own documents, originResponded false) stores none, so its
+  // row read routable false with no cause at all: it now says what the read
+  // found. A parser's own message ("Unexpected token '<' ...") is served as
+  // the cause in plain words, with the stored text beside it as errorDetail.
+  const stored = v?.error ? String(v.error) : null;
+  const registry = !stored && v?.originResponded === false ? registryOnlyError(v) : null;
+  const message = stored || registry?.message || null;
+  if (message) {
+    const cause = crawlErrorCause(message);
+    const summary = cause ? cause.summary.replace("the document URL", "the manifest URL") : message;
+    out.error = cause?.raw ? summary : message;
+    out.errorKind = (stored ? v.errorOurs : registry.ours) ? "our-read-incomplete" : "seller-answer";
+    out.errorCause = registry && !registry.read ? "registry-only" : cause?.code || "other";
+    out.errorSummary = registry && !registry.read ? registry.message : summary;
+    if (cause?.raw) out.errorDetail = message.slice(0, 300);
+  }
   return out;
+}
+/** What a registry-only record's last read of the origin found: the manifest
+ *  read's own error when the crawl kept it (readError), else the first
+ *  fallback document's, else that nothing of its own answered. */
+function registryOnlyError(v) {
+  if (typeof v.readError === "string" && v.readError) return { message: v.readError, ours: v.readErrorOurs === true, read: true };
+  const f = Array.isArray(v.fallbackErrors) ? v.fallbackErrors.find((x) => x && typeof x.error === "string" && x.error && !/^probe backed off\b/.test(x.error)) : null;
+  if (f) return { message: f.error, ours: false, read: true };
+  return { message: "this origin has not answered a read of its own documents; the listing comes from a registry", ours: false, read: false };
 }
 function heldEntry(prev, message, now = Date.now()) {
   return { ...prev, readIncomplete: { at: now, error: String(message || "").slice(0, 160) } };
@@ -9443,7 +9681,9 @@ function heldEntry(prev, message, now = Date.now()) {
  *  answer from the seller counts toward the backoff (crawlReadFailureIsOurs);
  *  our own side's failures count a slower step (noteProbeOursFailure). */
 async function probePath(originUrl, path, { manifestPublished = false, conditional = true, ...opts } = {}) {
-  if (!probeDue(originUrl, path)) throw new Error(`probe backed off: ${path}`);
+  // `backedOff`: no request was sent, so this says nothing new about the path
+  // (the failed crawl keeps the error its last real read gave, see crawlSeller).
+  if (!probeDue(originUrl, path)) throw Object.assign(new Error(`probe backed off: ${path}`), { backedOff: true });
   // Every per-origin probe already funnels through here, so this is the one
   // place robots has to be checked for it to be checked everywhere.
   const forbidden = await robotsForbids(originUrl, path, { manifestPublished });
@@ -9489,7 +9729,10 @@ async function probePath(originUrl, path, { manifestPublished = false, condition
   } catch (e) {
     // A hop we did not send says nothing about this path: no backoff step.
     if (e?.landingHeld) throw e;
-    if (!crawlReadFailureIsOurs(e)) noteProbeOutcome(originUrl, path, false);
+    // A host whose name has not resolved for a whole run is on the back-off
+    // of any failed path, not the slower one of a failure of ours.
+    const unresolved = isLookupUnavailable(e) && Number(cache.get(originUrl)?.dnsFail?.run) >= HOST_UNRESOLVED_AFTER;
+    if (!crawlReadFailureIsOurs(e) || unresolved) noteProbeOutcome(originUrl, path, false);
     else noteProbeOursFailure(originUrl, path);
     throw e;
   }
@@ -9550,14 +9793,14 @@ async function probeDoc(originUrl, path, opts, prevParsed) {
 }
 /** probeDoc's reading of an answer already in hand (`res`, from probePath). */
 async function probeDocFrom(res, originUrl, path, opts, prevParsed) {
-  const from = { origin: originUrl, doc: path };
+  const from = { origin: originUrl, doc: path, read: readOfDocument(res, `${originUrl}${path}`) };
   if (!res.notModified) return { parsed: await parseInCrawlLane(res.html, from), body: res.html, reused: false, finalUrl: res.finalUrl || null };
   // The previous document may be held packed; it is read only on a 304.
   const prevDoc = typeof prevParsed === "function" ? await prevParsed() : prevParsed;
   if (prevDoc != null) return { parsed: prevDoc, reused: true, finalUrl: res.finalUrl || null };
   rememberValidator(originUrl, path, null);
   const fresh = await probePath(originUrl, path, opts);
-  return { parsed: await parseInCrawlLane(fresh.html, from), body: fresh.html, reused: false, finalUrl: fresh.finalUrl || null };
+  return { parsed: await parseInCrawlLane(fresh.html, { ...from, read: readOfDocument(fresh, `${originUrl}${path}`) }), body: fresh.html, reused: false, finalUrl: fresh.finalUrl || null };
 }
 
 // WHAT A CRAWLED ENTRY KEEPS OF ITS MANIFEST. The parsed document is needed
@@ -9998,6 +10241,8 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
     discoveryPath: reuse.path,
     // A registry-only entry says why each surface gave nothing, as read now.
     fallbackErrors: registryOnly ? fallbackErrors : undefined,
+    // What the manifest read last found stands with it (this read sent none).
+    ...(registryOnly ? {} : { readError: undefined, readErrorOurs: undefined }),
     history: rollHistory(prev, !registryOnly),
     originResponded: !registryOnly,
     paywall,
@@ -10015,6 +10260,68 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
  *  derives every document afresh rather than pairing a 304 with an entry this
  *  crawl never wrote. A crawl that read a document the crawl does not parse
  *  (KeptPrevious) is the same: `{ keptPrevious, error }`, the entry untouched. */
+// A HOST NAME THAT NEVER RESOLVES IS THE SELLER'S HOST NOT RESOLVING. A
+// lookup our resolver could not finish (SERVFAIL, no answer: fetch-guard's
+// lookupUnavailable) is read as our side, and one such failure says nothing
+// about the name. But a name whose zone is gone answers SERVFAIL on every
+// resolver for good, and its row then said "temporarily unavailable on this
+// server; retry shortly" under errorKind our-read-incomplete for as long as
+// it was listed. So the record counts the reads in a row that ended this way
+// (`dnsFail`: { run, since }, on the entry, so a restart keeps it), one per
+// crawl. At HOST_UNRESOLVED_AFTER (a whole health window of reads) the row
+// says the host does not resolve, as the seller's answer; the crawl keeps
+// retrying on the back-off every failed path has, and the first read that
+// resolves clears the count and the error with it (IndexCache.set).
+//
+// NEVER WHEN OUR RESOLVER IS FAILING FOR EVERYONE. A read counts toward the
+// run only while lookups are otherwise working: not when the last cycle's
+// reads failed broadly on our side (lastCycleOursShare), and not when names
+// that resolved on their last read are failing now in number (a mass
+// failure: at least CRAWL_OURS_MIN_SAMPLE of them and LOOKUP_MASS_SHARE of
+// the cycle's reads, this cycle or the last). A run is frozen then, never
+// reset, so an outage of ours neither blames a seller nor clears one.
+export const HOST_UNRESOLVED_AFTER = HEALTH_WINDOW;
+export const LOOKUP_MASS_SHARE = 0.05;
+let cycleFreshLookupFailures = 0;
+let lastCycleLookupMass = false;
+const isLookupUnavailable = (e) => e?.code === "EDNSUNAVAILABLE";
+function lookupMassNow() {
+  return cycleFreshLookupFailures >= CRAWL_OURS_MIN_SAMPLE && cycleFreshLookupFailures >= LOOKUP_MASS_SHARE * Math.max(1, crawlCycleTally.read);
+}
+/** Is our own resolver failing broadly (so a failed lookup is no evidence about one host)? */
+export function lookupsFailingBroadly() {
+  return lastCycleOursShare >= CRAWL_OURS_SIDE_SHARE || lastCycleLookupMass || lookupMassNow();
+}
+function closeLookupCycle() {
+  lastCycleLookupMass = lookupMassNow();
+  cycleFreshLookupFailures = 0;
+}
+/** The run of unresolved reads after this crawl's manifest read ended in `e`:
+ *  { state, blamed }. `state` is the entry's next `dnsFail` (undefined ends
+ *  the run). A read that was not sent (a backed-off path) changes nothing. */
+function lookupRunAfter(prev, e, now = Date.now()) {
+  const held = prev?.dnsFail && Number(prev.dnsFail.run) > 0 ? { run: Number(prev.dnsFail.run), since: Number(prev.dnsFail.since) || now } : null;
+  if (e?.backedOff) return { state: held || undefined, blamed: Boolean(held) && held.run >= HOST_UNRESOLVED_AFTER };
+  if (!isLookupUnavailable(e)) return { state: undefined, blamed: false };
+  // A name that resolved on its last read and fails now: counted for the mass check.
+  if (!held && prev && typeof prev === "object" && !prev.error && prev.originResponded !== false) cycleFreshLookupFailures++;
+  const state = lookupsFailingBroadly() ? held || undefined : { run: (held?.run || 0) + 1, since: held?.since || now };
+  return { state, blamed: Boolean(state) && state.run >= HOST_UNRESOLVED_AFTER };
+}
+/** The row's error once a host name has not resolved for a whole run. */
+export function hostUnresolvedMessage(state) {
+  const since = Number(state?.since) > 0 ? ` (since ${new Date(Number(state.since)).toISOString().slice(0, 10)})` : "";
+  return `This seller's host name did not resolve on our last ${Number(state?.run) || HOST_UNRESOLVED_AFTER} reads${since}: its DNS answers with a failure or not at all. We keep retrying, and the listing returns as soon as the name resolves.`;
+}
+/** Test seam: the mass-failure state of the lookup check. */
+export function __lookupCycleForTest({ fresh = null, lastMass = null, close = false } = {}) {
+  if (fresh !== null) cycleFreshLookupFailures = fresh;
+  if (lastMass !== null) lastCycleLookupMass = lastMass;
+  if (close) closeLookupCycle();
+  return { fresh: cycleFreshLookupFailures, lastMass: lastCycleLookupMass, broadly: lookupsFailingBroadly() };
+}
+/** Test seam: lookupRunAfter. */
+export function __lookupRunAfterForTest(prev, e, now) { return lookupRunAfter(prev, e, now); }
 async function crawlSeller(originUrl, opts = {}, outcome = { ours: false }) {
   let read = true;
   try { return await crawlSellerOnce(originUrl, opts, outcome); }
@@ -10036,7 +10343,7 @@ async function crawlSeller(originUrl, opts = {}, outcome = { ours: false }) {
     noteLandingHeld(originUrl, e.landingHost);
     return { landingHeld: e.landingHost || true, error: String(e.message || e), ...(e.heldBy ? { heldBy: e.heldBy, retryAfterSeconds: e.retryAfterSeconds || 0 } : {}) };
   }
-  finally { if (read) { keptPreviousUntil.delete(originUrl); keptRuns.delete(originUrl); crawlCycleTally.done++; crawlCycleTally.read++; if (outcome.ours) crawlCycleTally.ours++; noteOperatorRead(originUrl, !!outcome.ours); } }
+  finally { if (read) { noteIndexRead(cache.get(originUrl)); keptPreviousUntil.delete(originUrl); keptRuns.delete(originUrl); crawlCycleTally.done++; crawlCycleTally.read++; if (outcome.ours) crawlCycleTally.ours++; noteOperatorRead(originUrl, !!outcome.ours); } }
 }
 async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false, scheduled = false, revisitIntervalMs = 0 } = {}, outcome = { ours: false }) {
   const pastDeadline = () => deadlineAt > 0 && Date.now() >= deadlineAt;
@@ -10124,13 +10431,14 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         openapiExamples = probeExampleMemo.get(originUrl, "openapi") || new Map();
         openapiKey = priorMemo && priorMemo.openapiKey !== "none" ? priorMemo.openapiKey : "validated";
       } else {
-        let text = res.html;
+        let text = res.html, readRes = res;
         if (res.notModified) {
           rememberValidator(originUrl, "/openapi.json", null);
-          text = (await probePath(originUrl, "/openapi.json", { maxBytes: MAX_OPENAPI_BYTES })).html;
+          readRes = await probePath(originUrl, "/openapi.json", { maxBytes: MAX_OPENAPI_BYTES });
+          text = readRes.html;
         }
         openapiHash = await crawlBodyHash(text);
-        const from = { origin: originUrl, doc: "/openapi.json", chars: text.length };
+        const from = { origin: originUrl, doc: "/openapi.json", chars: text.length, read: readOfDocument(readRes, `${originUrl}/openapi.json`) };
         const body = await parseInCrawlLane(text, from);
         openapi = body;
         openapiTools = await normaliseOpenapiToolsSliced(openapi, originUrl);
@@ -10356,10 +10664,13 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // then a failed crawl is no verdict on the seller, and a recent good entry
     // is kept as it was (crawlHoldsLastGood).
     let oursFailed = crawlReadFailureIsOurs(e);
+    // The run of reads on which this host's name did not resolve (see
+    // HOST_UNRESOLVED_AFTER), counted once per crawl from the manifest read.
+    const lookup = lookupRunAfter(prev, e);
     const noteFallback = (path, err) => {
       if (err?.landingHeld || err?.keptPrevious) throw err;
       if (crawlReadFailureIsOurs(err)) oursFailed = true;
-      fallbackErrors.push({ path, error: String(err?.message || err).slice(0, 160) });
+      fallbackErrors.push({ path, error: String(err?.message || err).slice(0, 160), ...(err?.readOf ? { read: err.readOf } : {}) });
     };
     const holdOnOurs = () => {
       if (!oursFailed) return false;
@@ -10384,9 +10695,10 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     };
     // The OpenAPI read before its parse: a document listing the same bytes as
     // the one the entry was derived from may need none (fallbackReadUnchanged).
-    let openapiText, openapiReadError = null;
+    let openapiText, openapiReadError = null, openapiReadOf = null;
     try {
       const openapiRes = await fetchOpenapi({ conditional: false });
+      openapiReadOf = readOfDocument(openapiRes, `${originUrl}/openapi.json`);
       openapiText = await fallbackBody(originUrl, "/openapi.json", openapiRes, { maxBytes: MAX_OPENAPI_BYTES });
     } catch (err) {
       if (err?.landingHeld || err?.keptPrevious) throw err;
@@ -10427,7 +10739,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     try {
       if (openapiReadError) throw openapiReadError;
       const text = openapiText;
-      const from = { origin: originUrl, doc: "/openapi.json", chars: typeof text === "string" ? text.length : 0 };
+      const from = { origin: originUrl, doc: "/openapi.json", chars: typeof text === "string" ? text.length : 0, read: openapiReadOf };
       const parsed = await parseInCrawlLane(text, from);
       if (bazaarTools.length || await crawlWalkLaned("signal", from, openapiHasPaymentSignalSteps(parsed))) {
         openapi = parsed;
@@ -10451,16 +10763,17 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     //    carries a payment signal. A plain JSON file is not an x402 seller.
     if (!openapiTools.length) {
       try {
-        let text;
+        let text, agentsReadOf = null;
         if (agentsRead) {
           if (agentsRead.error) throw agentsRead.error;
           text = agentsRead.text;
         } else {
           const agentsRes = await probePath(originUrl, "/agents.json", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
+          agentsReadOf = readOfDocument(agentsRes, `${originUrl}/agents.json`);
           text = await fallbackBody(originUrl, "/agents.json", agentsRes, { maxBytes: MAX_OPENAPI_BYTES });
         }
         agentsKey = await crawlBodyHash(text);
-        const from = { origin: originUrl, doc: "/agents.json", chars: typeof text === "string" ? text.length : 0 };
+        const from = { origin: originUrl, doc: "/agents.json", chars: typeof text === "string" ? text.length : 0, read: agentsReadOf };
         const parsed = await parseInCrawlLane(text, from);
         if (bazaarTools.length || await crawlWalkLaned("signal", from, openapiHasPaymentSignalSteps(parsed))) {
           const fromAgents = await normaliseOpenapiToolsSliced(parsed, originUrl);
@@ -10646,6 +10959,16 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         // while never having responded — and the marketplace rendered them
         // "healthy". A crawl completing is not a seller answering.
         originResponded: openapiTools.length > 0,
+        // What the manifest read found, kept on a registry-only record: its
+        // `error` stays null (the crawl completed from registry rows), and
+        // without this the row said routable false and gave no cause. A read
+        // that was not sent (a backed-off path) keeps the last real one.
+        ...(openapiTools.length ? { readError: undefined, readErrorOurs: undefined }
+          : e?.backedOff && prev?.readError ? { readError: prev.readError, readErrorOurs: prev.readErrorOurs }
+          : e?.backedOff && prev?.error ? { readError: String(prev.error).slice(0, 300), readErrorOurs: prev.errorOurs || undefined }
+          : lookup.blamed ? { readError: hostUnresolvedMessage(lookup.state), readErrorOurs: undefined }
+          : { readError: String(e?.message || e).slice(0, 300), readErrorOurs: crawlReadFailureIsOurs(e) || undefined }),
+        dnsFail: lookup.state,
         paywall,
       }));
       if (openapiTools.length) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "fallback", path: openapiPath, openapiKey: fallbackOpenapiKey, agentsKey, docKey: openapiPath === "/agents.json" ? agentsKey : openapiPath === "/llms.txt" ? llmsKey : fallbackOpenapiKey, registryHash: fallbackRegistryHash, examples: { openapi: (probeExamples?.size || 0) > 0 } });
@@ -10665,8 +10988,17 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       // Whether a read of ours failed (a timeout, a connection that never
       // completed): the record then says our read did not complete, not that
       // the seller's document failed.
-      errorOurs: oursFailed || undefined,
-      error: String(e.message || e),
+      // A read that was not sent (the path is backed off) is no new answer:
+      // the error the last real read gave stands, with whose side it was on,
+      // instead of "probe backed off" taking its place. A host whose name
+      // has not resolved for a whole run reads as the seller's answer.
+      ...(lookup.blamed ? { errorOurs: undefined, error: hostUnresolvedMessage(lookup.state) }
+        : e?.backedOff && prev?.error ? { errorOurs: prev.errorOurs || undefined, error: prev.error }
+        : { errorOurs: oursFailed || undefined, error: String(e.message || e) }),
+      // What the manifest read returned when its body was not JSON (in memory
+      // only: the registration answer reads it, the stored row does not keep it).
+      errorRead: !lookup.blamed && !e?.backedOff && e?.readOf ? e.readOf : undefined,
+      dnsFail: lookup.state,
       // A seller who has excluded us in robots.txt is EXCLUDED, not broken and
       // not absent. Flagged so /index can say so; reporting it as a crawl
       // failure would file their deliberate choice under our outage count, and
@@ -10678,6 +11010,8 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       fetchedAt: Date.now(),
       history: rollHistory(prev, false),
     });
+    // Blamed on the seller's host: the cycle's our-side share does not count it.
+    if (lookup.blamed) outcome.ours = false;
   }
 }
 
@@ -10712,6 +11046,7 @@ function synthManifestFromOpenapi(originUrl, openapi, tools) {
 // A seller with no history yet (just discovered) is treated as healthy so we
 // don't unfairly exclude brand-new sellers on their first crawl cycle.
 function healthScore(entry) {
+  if (listingStale(entry)) return 0; // not re-read: no recent outcome to score
   const h = entry?.history;
   if (!Array.isArray(h) || h.length === 0) return 1;
   return h.reduce((a, b) => a + b, 0) / h.length;
@@ -10722,6 +11057,7 @@ function healthScore(entry) {
 // observed serving. Falling back to history would be nice but the latest
 // success/failure is the most actionable bit.
 function isRoutable(entry) {
+  if (listingStale(entry)) return false;
   const h = entry?.history;
   if (!Array.isArray(h) || h.length === 0) return true; // never-crawled: give benefit of doubt
   // A record synthesised entirely from a registry is not evidence the seller
@@ -11414,7 +11750,32 @@ const CRAWL_ORIGINS_PER_OPERATOR = Math.max(1, Number(process.env.CRAWL_ORIGINS_
  *  (a seller's re-check request, src/seller-reputation.js) puts an origin
  *  among its operator's places this cycle ahead of the rotation: it takes one
  *  of the `cap` places, never an extra one. */
-export function originsDueThisCycle(origins, cycle = 0, cap = CRAWL_ORIGINS_PER_OPERATOR, { slowWaiting = (o) => sellerLoad.slowWaiting(o, "x402"), prefer = null } = {}) {
+// When an origin last had a scheduled turn: its last read (completed, failed
+// or held), or a turn that passed without one for a reason other than its
+// operator's spent day. A turn the spent day took is not counted, so when the
+// day rolls the origins that waited longest are read first.
+const turnPassedAt = new Map();
+function noteTurnPassed(origin, at = Date.now()) {
+  turnPassedAt.delete(origin);
+  turnPassedAt.set(origin, at);
+  while (turnPassedAt.size > LANDING_HELD_CAP) turnPassedAt.delete(turnPassedAt.keys().next().value);
+}
+function lastTurnAt(origin) {
+  const v = cache.get(origin);
+  return Math.max(Number(v?.fetchedAt) || 0, Number(v?.readIncomplete?.at) || 0, turnPassedAt.get(origin) || 0);
+}
+/** Test seam: lastTurnAt, and noting a passed turn. */
+export function __lastTurnAtForTest(origin, passedAt) { if (passedAt !== undefined) noteTurnPassed(origin, passedAt); return lastTurnAt(origin); }
+// LEAST RECENTLY READ FIRST. The rotation moved on every cycle, also on the
+// cycles in which the operator's day of requests was already spent
+// (src/seller-load.js) and nothing was read, so the hosts read on a given
+// day were set by the rotation's arithmetic: an operator with more hosts
+// than a day's requests reach kept re-reading some and left others unread
+// for weeks. With `readAt(origin)` (when the origin last had a turn: its
+// last read, or a turn that passed for a reason other than the spent day)
+// the places go to the origins that have waited longest, never read first,
+// equal times in the cycle's order. Without it the rotation decides, as before.
+export function originsDueThisCycle(origins, cycle = 0, cap = CRAWL_ORIGINS_PER_OPERATOR, { slowWaiting = (o) => sellerLoad.slowWaiting(o, "x402"), prefer = null, readAt = null } = {}) {
   const byOperator = new Map();
   for (const o of origins) {
     const k = operatorKey(o);
@@ -11425,6 +11786,10 @@ export function originsDueThisCycle(origins, cycle = 0, cap = CRAWL_ORIGINS_PER_
   for (const [, list] of byOperator) {
     if (list.length <= cap) { for (const o of list) due.add(o); continue; }
     const picked = new Set(typeof prefer === "function" ? list.filter((o) => prefer(o)).slice(0, cap) : []);
+    if (typeof readAt === "function") {
+      const waited = list.map((o, n) => ({ o, at: Number(readAt(o)) || 0, n })).sort((a, b) => a.at - b.at || a.n - b.n);
+      for (let i = 0; i < waited.length && picked.size < cap; i++) picked.add(waited[i].o);
+    }
     const offset = (cycle * cap) % list.length;
     for (let i = 0; i < list.length && picked.size < cap; i++) picked.add(list[(offset + i) % list.length]);
     for (const o of picked) due.add(o);
@@ -11551,7 +11916,7 @@ async function runCrawl() {
       const seeds = seedList();
       const start = seeds.length ? (cycle - 1) % seeds.length : 0;
       const ordered = seeds.length ? [...seeds.slice(start), ...seeds.slice(0, start)] : seeds;
-      const due = originsDueThisCycle(ordered, crawlCycle, CRAWL_ORIGINS_PER_OPERATOR, { prefer });
+      const due = originsDueThisCycle(ordered, crawlCycle, CRAWL_ORIGINS_PER_OPERATOR, { prefer, readAt: lastTurnAt });
       // A slow origin left out while it waits its slow cycle is a turn we put
       // off: the hold of its last good listing counts from here (turnNotReadAt).
       if (SLOW_ORIGINS.size) { const dueSet = new Set(due); for (const o of ordered) if (!dueSet.has(o) && sellerLoad.slowWaiting(o, "x402")) noteTurnNotRead(o); }
@@ -11574,6 +11939,9 @@ async function runCrawl() {
       const outcome = { ours: false };
       const skip = await crawlScheduled(origin, outcome, { asked: Boolean(prefer?.(origin)) });
       if (skip) skipped.set(origin, skip); else oursByOrigin.set(origin, outcome.ours);
+      // A turn that passed without a read, for a reason other than its
+      // operator's spent day, is still a turn taken (lastTurnAt).
+      if (skip && skip !== "budget") noteTurnPassed(origin);
     };
     // Origins that share one landing host's allowance are read one after
     // another, least recently read first (landingTurns): the rotation above
@@ -11633,6 +12001,8 @@ async function runCrawl() {
       : (okCounts.seen ? okCounts.ok / okCounts.seen : null);
     let release;
     try { release = releaseDeadSubmissions(fraction); } catch (e) { release = { released: 0, reason: `error: ${String(e?.message || e).slice(0, 120)}` }; }
+    // Listings not read for the release window past the stale bound leave the index.
+    try { expireUnreadListings(fraction); } catch (e) { console.log(`[x402-index] unread-listing pass failed: ${String(e?.message || e).slice(0, 160)}`); }
     // The waiting line moves into the slots free now (released above, or
     // never filled); the reads run in the background, after this cycle.
     let admitted = 0;
@@ -11891,6 +12261,36 @@ function releaseDeadSubmissions(okFraction) {
   return { released: releasable.length, reason: "released" };
 }
 
+// A STALE LISTING DOES NOT STAY LISTED FOR GOOD. A stale entry (listingStale)
+// is shown as not routable; one still unread a whole release window later
+// (the tunnel window for a quick-tunnel hostname, the plain one otherwise,
+// counted from the stale bound) leaves the index the way a released
+// submission does: the entry and its discovered seed go, and a registry that
+// still lists the origin, or a new registration, brings it back through a
+// fresh read. Never an operator-curated seed, and never a submitted origin
+// (its slot is released on its own clock, releaseDeadSubmissions, which a
+// stale entry no longer holds back). Under the same outage guard as the
+// release, and counted on the index's own newest read like the stale bound.
+export function unreadListingExpired(origin, entry, clockAt = indexClockAt) {
+  const at = Number(entry?.fetchedAt);
+  if (!(at > 0) || !(clockAt > 0)) return false;
+  return clockAt - at > LISTING_STALE_AFTER_MS + (isEphemeralTunnelOrigin(origin) ? TUNNEL_RELEASE_AFTER_MS : RELEASE_AFTER_MS);
+}
+function expireUnreadListings(okFraction) {
+  if (okFraction === null || !(okFraction >= RELEASE_MIN_CYCLE_OK)) return 0;
+  const curated = new Set(configuredSeeds());
+  const gone = [];
+  for (const [origin, v] of cache) {
+    if (curated.has(origin) || submittedSeeds.has(origin) || !unreadListingExpired(origin, v)) continue;
+    gone.push(origin);
+  }
+  for (const origin of gone) { discoveredSeeds.delete(origin); cache.delete(origin); }
+  if (gone.length) console.log(`[x402-index] expired ${gone.length} listing(s) not read within the release window past the stale bound (${gone.filter(isEphemeralTunnelOrigin).length} quick-tunnel)`);
+  return gone.length;
+}
+/** Test seam: one expiry pass at this cycle ok share. */
+export function __expireUnreadListingsForTest(okFraction = 1) { return expireUnreadListings(okFraction); }
+
 // Post-cycle churn/conversion pass over ONLY self-serve-submitted origins
 // (not the operator-curated DEFAULT_SEEDS or registry-discovered sellers -
 // seller_registrations tracks /sell signups specifically). An origin whose
@@ -11900,7 +12300,9 @@ function releaseDeadSubmissions(okFraction) {
 function recordSubmittedSellerObservations() {
   for (const origin of submittedSeeds) {
     const entry = cache.get(origin);
-    if (!entry || entry.error || entry.readIncomplete) continue;
+    // A stale entry was not seen this cycle: stamping it kept a submission
+    // slot held for good by a listing nobody was reading.
+    if (!entry || entry.error || entry.readIncomplete || listingStale(entry)) continue;
     recordSellerRegistrationSeen(origin, { settled: originHasSettled(origin) });
   }
 }
@@ -12327,7 +12729,7 @@ async function parseJsonSliced(text, tick) {
 }
 
 // The keys persistedEntryOf writes only when set.
-const ROW_OPTIONAL_KEYS = ["fallbackErrors", "redirectedTo", "updatedAt", "toolsTotal", "toolsCapped"];
+const ROW_OPTIONAL_KEYS = ["fallbackErrors", "redirectedTo", "updatedAt", "toolsTotal", "toolsCapped", "errorOurs", "originResponded", "readError", "readErrorOurs", "dnsFail"];
 function persistedEntryOf(v, slimTools = null) {
   {
     // A failure with nothing to show is not re-seeded; the crawl re-decides.
@@ -12341,7 +12743,16 @@ function persistedEntryOf(v, slimTools = null) {
       tools: slimTools ?? (Array.isArray(v.tools) ? v.tools.map(slimToolForPersist) : []),
       fetchedAt: v.fetchedAt ?? null,
       error: v.error ? String(v.error).slice(0, 300) : null,
-      ...(v.error && Array.isArray(v.fallbackErrors) && v.fallbackErrors.length ? { fallbackErrors: v.fallbackErrors.slice(0, 5) } : {}),
+      ...((v.error || v.originResponded === false) && Array.isArray(v.fallbackErrors) && v.fallbackErrors.length ? { fallbackErrors: v.fallbackErrors.slice(0, 5) } : {}),
+      // Whose side a stored error is on, that the origin itself did not
+      // answer, what its last read found and the run of unresolved lookups:
+      // each written only when set, so a restart serves the same error, kind
+      // and cause the crawl recorded (they read "seller-answer" or nothing
+      // until the next crawl otherwise).
+      ...(v.error && v.errorOurs === true ? { errorOurs: true } : {}),
+      ...(v.originResponded === false ? { originResponded: false } : {}),
+      ...(!v.error && v.originResponded === false && typeof v.readError === "string" && v.readError ? { readError: v.readError.slice(0, 300), ...(v.readErrorOurs === true ? { readErrorOurs: true } : {}) } : {}),
+      ...(Number(v.dnsFail?.run) > 0 ? { dnsFail: { run: Number(v.dnsFail.run), since: Number(v.dnsFail.since) || 0 } } : {}),
       source: v.source ?? null,
       // Same class as `payment` above: published by /api/index, never
       // persisted, so it read null for every warm-started origin.
@@ -12788,6 +13199,7 @@ export async function pullIndexChanges({ pageSize = 1000, maxPages = 20 } = {}) 
         // kept from the held one, so both containers hold the same content.
         for (const k of ROW_OPTIONAL_KEYS) if (!(k in body)) delete next[k];
         cache.set(id, next);
+        noteIndexRead(next);
         // The row holds this copy's stamp already: nothing to write back.
         stampDirty.delete(id);
         // Held as stored (the copy the cache keeps, cleaned), so this
@@ -13457,6 +13869,7 @@ function foldWarmEntry(origin, v) {
   // (a zero payer figure without the measured marker is unknown).
   const tools = Array.isArray(v.tools) ? v.tools.map((t) => (t && typeof t === "object" && t.quality && typeof t.quality === "object" ? { ...t, quality: qualityFromStored(t.quality) } : t)) : v.tools;
   cache.set(origin, { ...v, ...(Array.isArray(tools) ? { tools } : {}), warmStarted: true });
+  noteIndexRead(v);
   // CRITICAL: re-seed the crawler with every warm-started origin (see the
   // legacy loader below for the incident that made this load-bearing).
   discoveredSeeds.add(origin);
@@ -13525,6 +13938,7 @@ function _loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
     for (const [origin, v] of entries) {
       if (typeof origin !== "string" || !origin || cache.has(origin)) continue;
       cache.set(origin, { ...v, warmStarted: true });
+      noteIndexRead(v);
       loaded.push(origin);
       // CRITICAL: re-seed the crawler with every warm-started origin. The crawl
       // loop only visits seedList() — a cache entry whose origin is in no seed
@@ -13677,13 +14091,13 @@ function buildLocalEntry({ baseUrl, catalog, prices, network, toolCount, walletN
   }));
   return {
     origin: LOCAL_SELLER,
-    displayName: walletName ? `Agent402.Tools (${walletName})` : "Agent402.Tools",
+    displayName: walletName ? `${serviceName()} (${walletName})` : serviceName(),
     homepage: baseUrl,
     network,
     // Every rail this host settles on (CAIP-2) — same shape crawled sellers get
     // from their 402 accepts, so the marketplace roster's Chain column renders
     // us like any other seller instead of an empty dash.
-    networks: RAILS.map((r) => r.caip2),
+    networks: liveRails().map((r) => r.caip2),
     toolCount,
     tools,
     fetchedAt: Date.now(),
@@ -14418,6 +14832,10 @@ function* sellerListingFieldsSteps(tools, bazaarRows) {
   return { networks: [...networks], stellarWallet: stellar, algorandWallet: algorand, paidToolCount: flagged ? paid : undefined };
 }
 
+/** What the two price fields of a route row mean (the seller detail, the
+ *  tools directory and the route answer each serve both). */
+export const PRICE_FIELDS_LEGEND = "priceUsd is the route's price as a number of US dollars per call (0.005 is half a cent), the field to compute with; it reads 0 with priceKnown false when no price could be read, and with freeObserved true when the route answered an unpaid request without a paywall. price is the same price as the text it was listed with (\"$0.02\", \"$0.005000\" or a bare number, depending on the seller) and is kept for clients that already read it.";
+
 // How many of a seller's tools one detail response carries. Bounded because a
 // single origin can publish thousands and this endpoint is free; the number is
 // published on the response so the bound is never mistaken for the catalogue.
@@ -14436,6 +14854,74 @@ function detailRowText(t) {
     tags: Array.isArray(t.tags) && t.tags.length ? t.tags : undefined,
   };
 }
+// A ROW NO READ EVER VERIFIED IS NOT A LISTING. A registration needs no proof
+// of control, and its read used to leave an entry behind whether or not it
+// found anything: the answer said `listed: false` while the origin appeared in
+// /api/index and /marketplace and its status page said it was listed, so
+// anyone could put any domain in the directory. Such a row holds an error and
+// nothing else: no tool, no manifest, no good read in its history. It is
+// unread unless something other than a registration vouches for the origin
+// (a registry this index reads lists it, the operator seeded it, or it was
+// listed here before). An unread row is served on no public surface; a failed
+// registration leaves none behind (registerOriginNow). Rows stored before this
+// rule stay in the store, counted and dropped by the operator
+// (unreadRegistrationRows, dropUnreadRegistrationRows).
+let curatedSeedMemo = { env: null, set: new Set() };
+function curatedSeedSet() {
+  const env = String(process.env.X402_INDEX_SEEDS || "");
+  if (curatedSeedMemo.env !== env) curatedSeedMemo = { env, set: new Set(configuredSeeds()) };
+  return curatedSeedMemo.set;
+}
+export function isUnreadRow(origin, v = cache.get(origin)) {
+  if (!v || !v.error) return false;
+  if ((Array.isArray(v.tools) && v.tools.length > 0) || v.manifest) return false;
+  if (Array.isArray(v.history) && v.history.includes(1)) return false;
+  if (submittedSeeds.has(origin) || curatedSeedSet().has(origin)) return false;
+  const registry = bazaarToolsByOrigin.get(origin);
+  if (Array.isArray(registry) && registry.length > 0) return false;
+  return true;
+}
+/** The unread rows the store holds, for the operator: a count and the origins
+ *  (at most `limit`), each with its last read's cause. Reads memory only. */
+export function unreadRegistrationRows({ limit = 500 } = {}) {
+  const rows = [];
+  let total = 0;
+  for (const [origin, v] of cache) {
+    if (!isUnreadRow(origin, v)) continue;
+    total++;
+    if (rows.length < limit) rows.push({ origin, lastReadAt: v.fetchedAt ? new Date(v.fetchedAt).toISOString() : null, error: String(v.error).slice(0, 200), errorCause: crawlErrorCause(v.error)?.code || null });
+  }
+  return { total, listed: rows.length, rows };
+}
+/** Drop every unread row (or only `origins`): the entry and its crawl seed go,
+ *  and no removal is recorded, so the owner can register the origin later.
+ *  `confirm` false reads and drops nothing. */
+export function dropUnreadRegistrationRows({ origins = null, confirm = false } = {}) {
+  const only = Array.isArray(origins) ? new Set(origins.map((o) => String(o))) : null;
+  const hit = [];
+  for (const [origin, v] of cache) if ((!only || only.has(origin)) && isUnreadRow(origin, v)) hit.push(origin);
+  if (!confirm) return { dropped: 0, wouldDrop: hit.length, origins: hit.slice(0, 500) };
+  for (const origin of hit) { cache.delete(origin); discoveredSeeds.delete(origin); }
+  if (hit.length) console.log(`[x402-index] operator dropped ${hit.length} unread row(s) left by registrations that listed nothing`);
+  return { dropped: hit.length, origins: hit.slice(0, 500) };
+}
+// What the last registration read of an origin found when it listed nothing
+// (memory only, bounded): the status lookup says why, with no row kept.
+const UNREAD_NOTES_MAX = 2000;
+const unreadNotes = new Map(); // origin -> { at, error, errorCause, errorSummary }
+function noteUnreadRegistration(origin, reply) {
+  unreadNotes.delete(origin);
+  if (unreadNotes.size >= UNREAD_NOTES_MAX) unreadNotes.delete(unreadNotes.keys().next().value);
+  unreadNotes.set(origin, { at: Date.now(), error: String(reply?.error || "").slice(0, 400), errorCause: reply?.errorCause || null, errorSummary: reply?.errorSummary || null });
+}
+function unreadNoteOf(origin) {
+  const n = unreadNotes.get(origin);
+  if (n) return { lastReadAt: new Date(n.at).toISOString(), lastError: n.error, ...(n.errorCause ? { errorCause: n.errorCause, errorSummary: n.errorSummary } : {}) };
+  const v = cache.get(origin);
+  if (!v || !isUnreadRow(origin, v)) return null;
+  const c = crawlErrorCause(v.error);
+  return { lastReadAt: v.fetchedAt ? new Date(v.fetchedAt).toISOString() : null, lastError: String(v.error).slice(0, 400), ...(c?.code ? { errorCause: c.code, errorSummary: c.summary } : {}) };
+}
 export function sellerDetail(originOrHost) {
   // One matcher for every lookup (findSellerKey): an exact key, or a host. A
   // path seller is found by its prefixed URL.
@@ -14446,6 +14932,54 @@ export function sellerDetail(originOrHost) {
   }
   return null;
 }
+// "AM I LISTED?" FOR A HOST THE INDEX DOES NOT HOLD. /api/index?seller=<host>
+// answered "seller not found in the index" for every origin it holds no entry
+// for, whether nobody ever named it or it is waiting in the submission line,
+// being read right now, registered and not answering, or found in a registry
+// and not yet read. Each of those is a state this module already tracks; this
+// names the one that applies, in one word (`state`) and one sentence, and
+// says how to get listed. Reads memory only: no lookup, no request.
+export const LISTING_STATES = Object.freeze({
+  "waiting-in-line": "registered and waiting for a free submission slot; it is read automatically when one frees up",
+  "being-read": "its turn came up and it is being read now; it is listed once a read verifies it",
+  "registration-not-read": "a registration named this origin and its read found no x402 documents, so it is not listed; registering again reads it again",
+  "registered-not-listed": "registered, and no read of it has produced a listing yet (its documents did not answer, or listed no paid route); it is read again on the normal crawl cycle",
+  "discovered-not-listed": "named by a registry this index reads, and no read of the origin itself has produced a listing yet",
+  "testnet-only": "its routes are offered only on test networks, which this index does not list",
+  "removed": "removed from the index at its owner's request; it is not read or listed",
+  "moved": "this origin was replaced by another one, named in succeededBy",
+  "released": "registered here before; its slot was released after it stopped answering, and registering again lists it once a read verifies it",
+  "not-listed": "this index holds nothing for this host",
+});
+/** The state of a host or origin the index holds NO entry for (sellerDetail
+ *  answers the ones it holds): { state, note, origin, ... }. `origin` is the
+ *  stored origin the state was found under, or the https origin asked for. */
+export function listingStateOf(originOrHost) {
+  const q = String(originOrHost || "").trim().toLowerCase().slice(0, 512).replace(/(?<!\/)\/+$/, "");
+  if (!q) return null;
+  const bare = q.replace(/^https?:\/\//, "");
+  const candidates = /^https?:\/\//.test(q) ? [q] : [`https://${bare}`, `http://${bare}`];
+  const say = (state, origin, extra = {}) => ({ state, note: LISTING_STATES[state], origin, ...extra });
+  for (const o of candidates) {
+    if (isRemovedOrigin(o)) return say("removed", o);
+    const heir = succeededBy(o);
+    if (heir) return say("moved", o, { succeededBy: heir });
+    const waiting = submissionWaitlist.get(o);
+    if (waiting) return say("waiting-in-line", o, { queued: true, place: waitlistPlace(o), waiting: submissionWaitlist.size, joinedAt: new Date(waiting.at).toISOString(), keptDays: days(SUBMISSION_WAITLIST_MAX_AGE_MS) });
+    if (waitlistAdmitting.has(o)) return say("being-read", o, { queued: true });
+    if (testnetOnlyOrigins.has(o)) return say("testnet-only", o);
+    if (submittedSeeds.has(o)) return say("registered-not-listed", o, { registered: true });
+    const unread = unreadNoteOf(o);
+    if (unread) return say("registration-not-read", o, unread);
+    if (discoveredSeeds.has(o)) return say("discovered-not-listed", o);
+  }
+  for (const o of candidates) {
+    const first = sellerRegistrationFirstSeen(o);
+    if (first) return say("released", o, { registered: true, firstRegisteredAt: new Date(Number(first)).toISOString() });
+  }
+  return say("not-listed", candidates[0]);
+}
+
 /** The ?seller= detail of one seller with only the rows `from` to `to` (inside
  *  SELLER_TOOLS_CAP); `only` answers those rows alone, without the seller-wide
  *  fields. The seller's-eye check (src/seller-eye.js) reads a record this way,
@@ -14456,7 +14990,7 @@ export function sellerDetailRange(originOrHost, from, to, { only = false } = {})
   return v ? sellerDetailOf(key, v, { from, to, only }) : null;
 }
 /** The origins the index holds, for the seller's-eye check's pass. */
-export function sellerEyeOrigins() { return [...cache.keys()]; }
+export function sellerEyeOrigins() { return [...cache.keys()].filter((o) => !isUnreadRow(o)); }
 /** The shared background turn's bound (bgSliceUntil), for a pass outside this
  *  module that takes its slices from the same turn (src/seller-eye.js). */
 export function backgroundSliceUntil() { return bgSliceUntil(); }
@@ -14592,6 +15126,13 @@ function detailToolRow(origin, t, deliveryRoutes) {
     // A price is served only as a figure we parsed, as on /api/index/tools
     // and /api/route: a stored sentence reads null here too.
     price: servedListingPrice(t.price ?? null),
+    // ONE NUMBER, ONE UNIT, ON EVERY ROW. `price` above is the seller's own
+    // text and its shape varies by row ("$0.02", "$0.005000", a bare number),
+    // sometimes inside one seller, and this view was the one row surface with
+    // no numeric twin: /api/route and /api/index/tools already carry
+    // priceUsd. US dollars per call, as a number; 0 with priceKnown false
+    // when no price could be read (the meaning it has on those surfaces).
+    priceUsd: priceUsdOf(servedListingPrice(t.price ?? null)) ?? 0,
     ...priceKnownProjection(t),
     // The route-execute tier that covers this row's price, as the route
     // rows carry it: the seller view turns it into the same callable-now
@@ -14618,6 +15159,8 @@ function detailToolRow(origin, t, deliveryRoutes) {
     // came from, and when it last answered us live. An undeclared row
     // that stops answering leaves the listing (see stampDeclared).
     ...listingBasisProjection(t),
+    // What shows this route's paywall works (paywallEvidenceOf).
+    ...paywallEvidenceProjection(t),
     // This route's price reading and the router's delivery on it (the
     // method is stated once, in toolReputationLegend).
     reputation: toolReputationSummaryOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
@@ -14685,7 +15228,7 @@ function sellerDetailOf(origin, v, rows = null) {
     paywall: paywallWithReason(v.paywall),
     // What our own crawl and paid calls say about this seller over a rolling
     // window (src/seller-reputation.js), as the free summary: a verdict and
-    // a word per metric, no score, sample size or count. The paid
+    // a word per metric with the readings it holds and needs, no score. The paid
     // seller-reputation tool carries the measurements behind each word.
     reputation: reputationSummaryOf(sellerReputation(origin)),
     toolReputationLegend: TOOL_REPUTATION_SUMMARY_LEGEND,
@@ -14743,6 +15286,8 @@ function sellerDetailOf(origin, v, rows = null) {
     // otherwise tell a short history from a truncated one.
     history: Array.isArray(v.history) ? v.history.slice(-HEALTH_WINDOW) : [],
     healthWindow: HEALTH_WINDOW,
+    priceLegend: PRICE_FIELDS_LEGEND,
+    paywallEvidenceLegend: PAYWALL_EVIDENCE_LEGEND,
     listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days: one that answers our reads without a 402 for 7 days leaves the listing (we read a route about once a week, so that takes about two weeks or more), as does one whose method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
     historyLegend: `the last ${HEALTH_WINDOW} crawl outcomes, oldest first: 1 = the crawl found routes (the manifest parsed, or an OpenAPI, agents.json or llms.txt read listed them), 0 = it found none. Fewer than ${HEALTH_WINDOW} entries means we have crawled this origin that many times, not that entries were dropped. Paywall liveness is measured separately and reported as \`paywall\`.`,
     // THE CAP HAS TO ANNOUNCE ITSELF. This list has been cut at 500 with
@@ -15020,6 +15565,8 @@ function* indexSnapshotSteps({ baseUrl, catalog, prices, network, toolCount, wal
   const remote = [];
   for (const [origin, v] of [...cache.entries()]) {
     if (isSelfOrigin(origin, v) || aliasOrigins.has(origin)) continue;
+    // A row no read verified is not a seller (isUnreadRow).
+    if (v.error && isUnreadRow(origin, v)) continue;
     if (remote.length % SNAPSHOT_YIELD_SELLERS === SNAPSHOT_YIELD_SELLERS - 1) yield;
     // The tool-derived fields, walked in steps (one seller can list 100k tools).
     const crawledRows = v.tools || [];
@@ -16909,7 +17456,7 @@ export function _routerReplicaApply(msg) {
   if (msg.t === "cache") {
     if (msg.clear) cache.clear();
     for (const o of msg.del || []) cache.delete(o);
-    for (const [o, v] of msg.set || []) cache.set(o, v);
+    for (const [o, v] of msg.set || []) { cache.set(o, v); noteIndexRead(v); }
     return;
   }
   if (msg.t === "bazaarTools" || msg.t === "bazaarQuality") {
@@ -17638,6 +18185,10 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
       // stored string that is not a price whole is served as no price.
       price: external ? servedListingPrice(t.price) : t.price,
       priceUsd: parsePrice(t.price),
+      // An outside row says what shows its paywall works (paywallEvidenceOf):
+      // the router's label does not mark a priced row callable without it.
+      // A row with none carries no such field here (the seller detail says null).
+      ...(external && paywallEvidenceOf(t) ? paywallEvidenceProjection(t) : {}),
       ...priceKnownProjection(t),
       ...priceConflictProjection(t),
       // "x402" = we have positive evidence this is payable in-protocol (a price,
@@ -17853,7 +18404,7 @@ export function indexMemoryFigures({ sampleBytes = false } = {}) {
  *  (src/seller-reputation.js), which folds each entry's newest crawl,
  *  paywall and price reading. Our own hosts are never in the cache. */
 export function* sellerEntriesForReputation() {
-  for (const [origin, v] of cache) yield [origin, v];
+  for (const [origin, v] of cache) { if (v?.error && isUnreadRow(origin, v)) continue; yield [origin, v]; }
 }
 /** The raw entry stored under an exact seller key (no matching), or null. */
 export function sellerEntryByKey(key) { return (typeof key === "string" && cache.get(key)) || null; }
@@ -17932,7 +18483,9 @@ export function findSellerKey(originOrHost) {
   const qBare = noScheme(q);
   const hostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
   let hostHit = null;
-  for (const origin of cache.keys()) {
+  for (const [origin, v] of cache) {
+    // An unread row is no seller (isUnreadRow): the lookup names its state instead.
+    if (v?.error && isUnreadRow(origin, v)) continue;
     const k = origin.toLowerCase();
     if (hasScheme ? k === q : noScheme(k) === qBare) return origin;
     if (hostOf(origin) === qBare && (!hostHit || (sellerPrefixOf(hostHit) && !sellerPrefixOf(origin)))) hostHit = origin;
@@ -18004,7 +18557,7 @@ export function allIndexedToolsAsync(args = {}) {
   if (listingsOn()) return listings.directory(args).then((d) => (d && Array.isArray(d.results) ? { ...d, results: d.results.map(withSellerProvided) } : d));
   return runSlicedAsync(indexedToolsSteps(args));
 }
-function* indexedToolsSteps({ search = "", category = "", network = "", offset = 0, limit = 100, excludeOrigin = "", ourTools = [], source = "" } = {}) {
+function* indexedToolsSteps({ search = "", category = "", network = "", offset = 0, limit = 100, excludeOrigin = "", ourTools = [], source = "", price = "", sort = "" } = {}) {
   const rows = interleavedIndexRows(ourTools, excludeOrigin);
   const q = String(search || "").trim().toLowerCase();
   const terms = q ? queryTerms(q, { max: 8 }) : [];
@@ -18012,7 +18565,12 @@ function* indexedToolsSteps({ search = "", category = "", network = "", offset =
   const net = String(network || "").trim().toLowerCase();
 
   const src = String(source || "").trim().toLowerCase();
+  // The price filter (free, paid, unknown) and the price sort read one
+  // number per row (src/tool-directory-price.js), the one the page's cell labels.
+  const priceIs = directoryPriceFilter(price);
+  const order = directorySort(sort);
   const keep = (t) => {
+    if (priceIs && !priceFilterKeeps(priceIs, t)) return false;
     if (src === "ours" && !t.ours) return false;
     if (src === "third-party" && t.ours) return false;
     if (cat && String(t.category || "").toLowerCase() !== cat) return false;
@@ -18023,9 +18581,19 @@ function* indexedToolsSteps({ search = "", category = "", network = "", offset =
     return terms.every((term) => hay.includes(term));
   };
   let filtered = rows;
-  if (terms.length || cat || net || src) {
+  if (terms.length || cat || net || src || priceIs) {
     filtered = [];
     for (let i = 0; i < rows.length; i++) { if (keep(rows[i])) filtered.push(rows[i]); if (i % 1000 === 999) yield; }
+  }
+  if (order) {
+    // The whole directory in one price order is kept with the rows it was
+    // sorted from (they are replaced, never mutated); a filtered set is sorted
+    // as asked.
+    if (filtered === rows) {
+      const memo = (priceOrderMemo.rows === rows ? priceOrderMemo : (priceOrderMemo = { rows, by: {} }));
+      if (!memo.by[order]) { yield; memo.by[order] = sortByPrice(rows, order); yield; }
+      filtered = memo.by[order];
+    } else { yield; filtered = sortByPrice(filtered, order); yield; }
   }
   let described = 0;
   for (let i = 0; i < filtered.length; i++) { if (filtered[i].described) described++; if (i % 5000 === 4999) yield; }
@@ -18052,6 +18620,8 @@ function* indexedToolsSteps({ search = "", category = "", network = "", offset =
 // crawler walking the pages paid it per page. Only the filter and the slice
 // run per request now.
 let indexRowsMemo = { key: null, at: 0, rows: null };
+// The unfiltered directory in each price order, for the rows object it was built from.
+let priceOrderMemo = { rows: null, by: {} };
 // A directory this small rebuilds inline (a few ms); a larger one is served
 // stale while a background rebuild runs in slices (the production build was
 // 1.5-1.8 s of one synchronous turn, 2026-09-25).

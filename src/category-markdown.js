@@ -7,6 +7,7 @@
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable } from "./pow.js";
 import { callPriceLabel } from "./quoted-from.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 import { mppOffered } from "./site-org.js";
 
 /** Bytes one category catalog may take (scripts/test-agent-catalogs.js). */
@@ -41,7 +42,7 @@ export function categoryMarkdown(baseUrl, catalog, key) {
 
 ${oneLine(cat.blurb)}
 
-${tools.length} tools. Pay per call over x402${mppOffered() ? " or MPP" : ""} (the 402 on each route names the ways it takes); input schemas: ${baseUrl}/openapi.json?category=${key}. All categories: ${baseUrl}/tools.md
+${tools.length} tools. Pay per call ${creditsSalesEnabled() ? `by card with a prepaid credits key (${baseUrl}/credits; most tools take one), or from a wallet over` : "over"} x402${mppOffered() ? " or MPP" : ""} (the 402 on each route names the ways it takes); input schemas: ${baseUrl}/openapi.json?category=${key}. All categories: ${baseUrl}/tools.md
 
 ${lines.join("\n")}
 `;

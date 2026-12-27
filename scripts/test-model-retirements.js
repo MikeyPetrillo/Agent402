@@ -24,6 +24,10 @@ const RETIRING = [
   { vendor: "OpenAI", ids: ["gpt-image-2", "openai/gpt-image-2", "gpt-image-2-2026-04-21"], retires: "2027-02-10" },
   { vendor: "Google", ids: ["gemini-4-argon", "google/gemini-4-argon"], retires: "2026-12-15" },
   { vendor: "Google", ids: ["gemini-3.6-flash", "google/gemini-3.6-flash"], retires: "2027-01-28" },
+  { vendor: "Google", ids: ["gemini-3.1-flash-lite-preview", "google/gemini-3.1-flash-lite-preview"], retires: "2026-12-28" },
+  { vendor: "Mistral", ids: ["codestral-2508", "mistralai/codestral-2508"], retires: "2026-12-31" },
+  { vendor: "Anthropic", ids: ["claude-opus-4-1-20250805", "anthropic/claude-opus-4-1-20250805", "claude-opus-4-1", "anthropic/claude-opus-4.1"], retires: "2027-01-08" },
+  { vendor: "Qwen", ids: ["qwen3.8-2.4t-a95b", "qwen/qwen3.8-2.4t-a95b"], retires: "2027-01-19" },
 ];
 
 function sources(dir, out = []) {
@@ -126,6 +130,22 @@ const NOTICE_2026_12_11 = {
     const keeps = ["v1-chat-pro", "v1-chat-metered"].every((t) => e?.keepOn?.includes(t));
     if (e?.until === "2027-01-28" && e.use === "google/gemini-3.8-flash" && e.asItselfUntil === true && keeps) pass++;
     else { fail++; console.log(`FAIL google/gemini-3.6-flash: RETIRING_MODELS ${e ? `${e.until} -> ${e.use}` : "missing"} (upstream date: 2027-01-28 -> google/gemini-3.8-flash, kept on pro and metered)`); }
+  }
+  // The upstream catalog's expiration dates (openrouter.ai/api/v1/models,
+  // read 2026-12-25) for four ids a family prefix admits: each is scheduled
+  // on that date with the successor below, which is not itself retiring, and
+  // the scan group above carries the same date.
+  const CATALOG_DATES_2026_12_25 = {
+    "google/gemini-3.1-flash-lite-preview": ["2026-12-28", "google/gemini-3.1-flash-lite"],
+    "mistralai/codestral-2508": ["2026-12-31", "mistralai/mistral-small-2603"],
+    "anthropic/claude-opus-4.1": ["2027-01-08", "anthropic/claude-opus-5.5"],
+    "qwen/qwen3.8-2.4t-a95b": ["2027-01-19", "qwen/qwen4-max"],
+  };
+  for (const [id, [until, use]] of Object.entries(CATALOG_DATES_2026_12_25)) {
+    const e = RETIRING_MODELS[id];
+    const group = RETIRING.find((r) => r.ids.includes(id));
+    if (e?.until === until && e.use === use && e.asItselfUntil === true && !Object.hasOwn(RETIRING_MODELS, use) && group?.retires === until) pass++;
+    else { fail++; console.log(`FAIL ${id}: scan group ${group?.retires ?? "missing"}, RETIRING_MODELS ${e ? `${e.until} -> ${e.use}` : "missing"} (upstream date: ${until} -> ${use})`); }
   }
   // Every scan id that is also a RETIRING_MODELS key carries the same date.
   for (const r of RETIRING) for (const id of r.ids) {

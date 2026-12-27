@@ -70,9 +70,9 @@ ok(sl.sharedLimitsMode() === "redis", "the shared store is Redis (not process me
       const reg = (srv, path, origin) => fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ origin }) });
       for (const path of ["/api/mpp-index/register", "/api/index/register"]) {
         const codes = [];
-        for (let i = 0; i < 5; i++) codes.push((await reg(A, path, `https://seller-${i}.invalid`)).status);
+        for (let i = 0; i < 5; i++) codes.push((await reg(A, path, `https://a402-limits-selftest-${i}.dev`)).status);
         ok(codes.every((c) => c !== 429), `${path}: five registrations on A are admitted (${codes.join(",")})`);
-        const sixth = await reg(B, path, "https://seller-6.invalid");
+        const sixth = await reg(B, path, "https://a402-limits-selftest-6.dev");
         ok(sixth.status === 429, `${path}: the IP's sixth, on B, is refused (${sixth.status})`);
       }
     }

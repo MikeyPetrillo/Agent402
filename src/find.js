@@ -45,8 +45,10 @@ const TIMEZONE_WORDS = (() => {
   return set;
 })();
 // A month or a weekday names WHEN, never what: "public holidays in june"
-// asks for the holidays tool, and no tool describes June.
+// asks for the holidays tool, and no tool describes June. "tomorrow" and
+// "tonight" are the same kind of word ("will it rain tomorrow").
 const CALENDAR_WORDS = new Set([
+  "tomorrow", "tonight",
   "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
   "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
 ]);
@@ -270,7 +272,7 @@ export function applyFrontDoorTerms(terms, q, { opening = true } = {}) {
   // "google" or "bing" before one of its own products ("google maps places",
   // "bing maps") names that product, not a web search.
   if (!terms.includes("web-search") && (
-    /\b(search\s+the\s+web|web\s+search|search\s+online|(?:google|bing)\s+(?!(?:maps?|places|sheets?|docs?|drive|calendar|ads|analytics|cloud|play|photos|translate|flights|workspace|gmail|firebase|fonts|my\s+business|business\s+profile|search\s+console)\b)|look\s+up\s+online|look\s+up\s+on\s+the\s+web|find\s+on\s+the\s+web)\b/.test(ql)
+    /\b(search\s+the\s+(?:web|internet)|web\s+search|internet\s+search|search\s+online|(?:google|bing)\s+(?!(?:maps?|places|sheets?|docs?|drive|calendar|ads|analytics|cloud|play|photos|translate|flights|workspace|gmail|firebase|fonts|my\s+business|business\s+profile|search\s+console)\b)|look\s+up\s+online|look\s+up\s+on\s+the\s+(?:web|internet)|find\s+on\s+the\s+(?:web|internet)|look\s+(?:it|this|that|something|things)\s+up\s+(?:online|on\s+the\s+(?:web|internet)))\b/.test(ql)
     || /\b(search|look\s+up)\s+(for\s+)?(pages?|sites?|urls?|links?)\b/.test(ql)
   )) {
     terms.push("web-search");

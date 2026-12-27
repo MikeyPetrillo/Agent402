@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (46 scripts, one process each)
+# @step 1: Offline suites (47 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -53,6 +53,8 @@ t node scripts/test-mcp-prompts.js
 t node scripts/test-mcp-limits.js
 # Hosted connector limiters count a signed-in request on its account and every other on its address (an IPv6 /64): two accounts behind one address hold their own buckets, each no larger than an address's (offline, bare express + mountMcp)
 t node scripts/test-mcp-account-limits.js
+# A paying call meets no request limit on the hosted connector (credits sign-in, x402 or MPP in _meta, well past both counts); an unpaid caller is still 429; a payment-shaped call that reaches no paywall is unpaid; refused payments are counted and a flood of them is 429 before any paywall is asked; the route's own answers are not counted (offline, bare express + mountMcp, stubbed paywalls)
+t node scripts/test-mcp-paying-calls.js
 # A paid tool asked with no payment and a free tool past its limit on the hosted connector say the next step with a link that opens on a phone (/start#phone and /start#fund, or the credits connector sign-in only while credits are on sale and the sign-in is on), the limit says when it resets in words, the transport 429 too (two FREE_MODE boots, port 0)
 t node scripts/test-refusal-next-step.js
 # Hosted connector bounds: a free answer past the size ceiling is cut to valid JSON with answerBound fields, catalog.search holds its row maximum for any limit, a refusing limiter

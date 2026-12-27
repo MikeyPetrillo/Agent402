@@ -6,7 +6,7 @@
 // accepted chain. Each entry's `summary` is reused verbatim by /llms-full.txt.
 import { getWalletHtml } from "./get-a-wallet.js";
 import { siteOrgRef } from "./site-org.js";
-import { GUIDE_SITE, GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink } from "./ask402-links.js";
+import { GUIDE_SITE, GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink, guideText } from "./ask402-links.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { connectorWires, connectorPayText, connectorLongCallText, X402_MCP_PAYMENT_KEY, X402_MCP_RECEIPT_KEY } from "./connector-pay.js";
@@ -113,7 +113,7 @@ const agent = new Agent402({ fetch: payFetch, x402Client: client, maxPerCallUsd:
 
 const page = await agent.call("extract", { url: "https://example.com" });`;
 
-const MCP_ASK = `// tools/call on https://agent402.tools/mcp for a wallet-only tool, no credential yet
+const MCP_ASK = `// tools/call on https://agent402.tools/mcp for a paid tool, no credential yet
 {
   "content": [{ "type": "text", "text": "This tool needs payment ..." }],
   "isError": true,
@@ -129,7 +129,7 @@ const MCP_ASK = `// tools/call on https://agent402.tools/mcp for a wallet-only t
 // the paid result carries _meta["org.paymentauth/receipt"]`;
 
 // The x402 MCP transport's first ask, as the connector answers it.
-const MCP_X402_ASK = `// tools/call on https://agent402.tools/mcp for a wallet-only tool, no payment yet
+const MCP_X402_ASK = `// tools/call on https://agent402.tools/mcp for a paid tool, no payment yet
 {
   "content": [
     { "type": "text", "text": "{\\"x402Version\\":2,\\"accepts\\":[ ... ]}" },
@@ -328,7 +328,7 @@ export const LEARN = [
         `<ol><li><strong>A local MCP server pays underneath.</strong> The assistant talks to a stdio server on your machine (${C(`npx -y agent402-mcp@${AGENT402_MCP_VERSION}`)}). When a tool call hits a 402, that server pays it with the key you configured and returns the result. The assistant never sees the payment.</li><li><strong>A hosted connector asks, and the client pays.</strong> The assistant talks to a remote MCP endpoint (${C("https://agent402.tools/mcp")}). A wallet-only tool answers with the payment offer attached, and a client that speaks ${CONNECTOR.phrase || "x402 or MPP, where the instance takes one in the call,"} pays and repeats the call.</li></ol>`,
       ]],
       ["The local server", [
-        P(`Configure one of three things: ${C("AGENT_KEY")} (an EVM key holding USDC, signing x402 payments), ${C("AGENT402_CREDITS_KEY")} (${creditsSalesEnabled() ? "a prepaid card-credits key" : "a prepaid card-credits key bought earlier"}, sent as a Bearer token and debited only on success), or nothing, in which case the pure-CPU tools pay with proof-of-work. ${C("AGENT402_MAX_PER_CALL")} and ${C("AGENT402_BUDGET")} are checked before any payment is signed.`),
+        P(`Configure one of three things: ${C("AGENT_KEY")} (an EVM key holding USDC, signing x402 payments), ${C("AGENT402_CREDITS_KEY")} (${creditsSalesEnabled() ? "a prepaid card-credits key" : "a prepaid card-credits key bought earlier"}, sent as a Bearer token and debited only on success), or nothing. With only a credits key, or with nothing, the pure-CPU tools run free through proof-of-work. ${C("AGENT402_MAX_PER_CALL")} and ${C("AGENT402_BUDGET")} are checked before any payment is signed.`),
         { code: `{
   "mcpServers": {
     "agent402": {
@@ -341,7 +341,7 @@ export const LEARN = [
         P(`<strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong> ${getWalletHtml({ code: C })}`),
       ]],
       ["The hosted connector", [
-        P(`On the hosted connector the pure-CPU tools run free (rate-limited). A wallet-only tool called without payment returns a readable tool result, so a host that pays neither wire still shows the user something useful.${CONNECTOR.names.length ? "" : ` ${connectorPayText({ code: C })}`}`),
+        P(`On the hosted connector the pure-CPU tools run free (rate-limited). A paid tool called without payment returns a readable tool result, so a host that pays neither wire still shows the user something useful.${CONNECTOR.names.length ? "" : ` ${connectorPayText({ code: C })}`}`),
         ...(CONNECTOR.x402 ? [
           P(`<strong>Over x402.</strong> That first result is an error result whose first text block is the x402 PaymentRequired as JSON. An x402 MCP client signs one of its accepts and calls again with the payment in ${C(X402_MCP_PAYMENT_KEY)}; the paid result carries the settle receipt in ${C(X402_MCP_RECEIPT_KEY)}. A free tool at its rate limit answers with its x402 offer too, so a call that pays is served past the limit.${connectorLongCallText({ code: C })}`),
           { code: MCP_X402_ASK },
@@ -413,7 +413,7 @@ export function learnPage(baseUrl, slug) {
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:var(--measure);">${esc(l.term)}</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 var(--sp-2);max-width:var(--measure);">${esc(l.summary)}</p>
-    ${l.guide ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);max-width:var(--measure);">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
+    ${l.guide && guideText("shown") ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);max-width:var(--measure);">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
     <div class="lp-body">
 ${sections}
       <h2>Related</h2>
@@ -444,7 +444,7 @@ export function learnIndex(baseUrl) {
   <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">How agents pay for APIs</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>. For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>.${guideText(` For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.`)}</p>
     <div class="lr-cards ml-grid ml-grid-2">
 ${cards}
     </div>

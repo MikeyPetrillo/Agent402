@@ -108,7 +108,7 @@ export function searchTools(q, { catalog, powSlugs, weakScore = 3, max = SEARCH_
 // screen reader meets "Ad" before anything the payer wrote; the name, price and
 // words; the disclosure. The name is the size of a result's title, never larger.
 // A seller's words sit behind a rule, as a quotation; our own catalog words do not.
-const AD_CSS = `
+export const AD_CSS = `
 .sp-ad{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);}
 .sp-ad h2.sp-ad-label{font-family:var(--font-body);font-size:var(--fs-sm);font-weight:700;line-height:1.4;color:var(--ink);margin:0;padding:var(--sp-3) var(--sp-5);border-bottom:1px solid var(--hairline);overflow-wrap:break-word;}
 .sp-ad-body{padding:var(--sp-4h) var(--sp-5) var(--sp-5);}
@@ -126,12 +126,12 @@ const AD_CSS = `
 @media (max-width:640px){.sp-ad h2.sp-ad-label{padding:var(--sp-3) var(--sp-4);}.sp-ad-body{padding:var(--sp-4) var(--sp-4) var(--sp-4h);}.sp-ad-note{padding:var(--sp-3) var(--sp-4) var(--sp-3h);}}
 @media (pointer:coarse){.sp-ad-body h3 a{display:inline-flex;align-items:center;min-height:var(--tap-min);max-width:100%;overflow-wrap:anywhere;}}
 `;
-function adCard(ad) {
+export function adCard(ad) {
   if (!ad || !Array.isArray(ad.sponsored) || !ad.sponsored[0]) return "";
   const r = ad.sponsored[0];
   const note = `<p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p>`;
   // A seller ad (src/seller-ads.js): the seller's own service, its words named as its own, its price in one voice with the words that say whose it is.
-  if (r.outsideService === true) return `<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sellerProvided.sellerName)} (${esc(r.sponsor.domain)})</h2><div class="sp-ad-body"><h3><a href="${esc(r.link)}" rel="sponsored nofollow noopener">${esc(r.sellerProvided.name)}</a></h3><p class="sp-price">${esc(r.endpoint.price)} a call when we read it, paid to that seller</p><p class="sp-ad-words sp-ad-says"><span class="sp-ad-who">The seller says:</span> ${esc(r.sellerProvided.description)}</p></div>${note}</section>`;
+  if (r.outsideService === true) return `<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">${esc(r.label)}: ${r.freePlacement === true ? "free placement for" : "paid for by"} ${esc(r.sellerProvided.sellerName)} (${esc(r.sponsor.domain)})</h2><div class="sp-ad-body"><h3><a href="${esc(r.link)}" rel="sponsored nofollow noopener">${esc(r.sellerProvided.name)}</a></h3><p class="sp-price">${esc(r.endpoint.price)} a call when we read it, paid to that seller</p><p class="sp-ad-words sp-ad-says"><span class="sp-ad-who">The seller says:</span> ${esc(r.sellerProvided.description)}</p></div>${note}</section>`;
   // A sponsored tool of our own catalog: our price figure as a catalog row sets it, our description with no quote rule.
   return `<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sponsor?.name)}</h2><div class="sp-ad-body"><h3><a href="${esc(`/tools/${r.slug}`)}">${esc(r.name || r.slug)}</a></h3>${r.price ? `<p class="sp-price sp-ad-ours"><span class="sp-ad-fig">${esc(r.price)}</span> a call, first call free for a new wallet</p>` : ""}${r.description ? `<p class="sp-ad-words">${esc(r.description)}</p>` : ""}</div>${note}</section>`;
 }
@@ -151,7 +151,7 @@ const HOUSE_CSS = `
 .sp-house-fig{display:block;font-size:var(--fs-xl);font-weight:600;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums;}
 @media (max-width:900px){.sp-house{grid-template-columns:minmax(0,1fr);padding:var(--sp-4) var(--sp-4);}.sp-house-offer{justify-content:space-between;border-left:0;padding-left:0;border-top:1px dashed var(--dash);padding-top:var(--sp-4);}}
 `;
-const houseCard = (o) => `<section class="sp-group sp-house" aria-label="Advertise here"><div class="sp-house-text"><h2>Advertise here</h2><p>For businesses based in the United States: one labeled ad that can show after the results of matching tool searches.</p></div><div class="sp-house-offer"><p class="sp-house-price"><span class="sp-house-fig">${esc(o.price)}</span> for ${esc(o.days)} days, paid by card</p><a class="btn btn-secondary" href="${esc(o.href)}">See how ads work</a></div></section>`;
+const houseCard = (o) => `<section class="sp-group sp-house" aria-label="Advertise here"><div class="sp-house-text"><h2>Advertise here</h2><p>For businesses based in the United States: one labeled ad that can show after the results of matching tool searches, on our homepage and on our marketplace pages.</p></div><div class="sp-house-offer"><p class="sp-house-price"><span class="sp-house-fig">${esc(o.price)}</span> for ${esc(o.days)} days, paid by card</p><a class="btn btn-secondary" href="${esc(o.href)}">See how ads work</a></div></section>`;
 
 const SEARCH_CSS = `
 .sp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}

@@ -257,7 +257,7 @@ ${section("wire", `
 ${section("pay", `
   ${eyebrow("06 / PAYING")}
   ${h2("Paid per call, and not for a call that failed.")}
-  ${p(`Every route here takes the catalog's 402 handshake over x402 or MPP. The speech tools are wallet-only; there is no proof-of-work tier for a model call. ${link("/how-to-pay", "How to pay")} walks every rail.`)}
+  ${p(`Every route here takes the catalog's 402 handshake over x402 or MPP. The speech tools are paid; there is no proof-of-work tier for a model call. ${link("/how-to-pay", "How to pay")} walks every rail.`)}
   ${p(`The payment settles only after a response below 400 is ready, so on x402, on MPP's evm method and on a Tempo charge a 4xx or 5xx (a text over the cap, a format the tier does not serve, an upstream that could not answer) is not charged. ${SETTLE_FIRST_SENTENCE} A 200 is charged only if its settlement then succeeds. ${link("/proof", "/proof")} shows settled receipts against their quotes, and ${link("/status", "/status")} measures the paid path from outside.`)}
 `)}
 

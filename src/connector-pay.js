@@ -56,7 +56,7 @@ export function connectorWires({ x402 = connectorX402Enabled(), mpp = connectorM
 export function connectorPayShort(opts) {
   const w = connectorWires(opts);
   return w.names.length
-    ? `Wallet-only tools are payable in the call over ${w.phrase} (how: /agents.md)`
+    ? `Paid tools are payable in the call over ${w.phrase} (how: /agents.md)`
     : "This instance runs in free mode: its connector takes no payment";
 }
 
@@ -66,12 +66,12 @@ export function connectorPayText({ code = (s) => s, ...opts } = {}) {
   const w = connectorWires(opts);
   // No wire: a FREE_MODE boot, the one boot that mounts no x402 loopback.
   if (!w.names.length) {
-    return "This instance runs in free mode, with no paywall: its connector serves the proof-of-work tools and answers a wallet-only tool with setup text, and every route is open over HTTP.";
+    return "This instance runs in free mode, with no paywall: its connector serves the proof-of-work tools and answers a paid tool with setup text, and every route is open over HTTP.";
   }
   const ways = [];
   if (w.x402) ways.push(`over x402 (the first ask is a tool result whose first text block is the x402 PaymentRequired as JSON; an x402 MCP client signs one of its accepts and calls again with the payment in ${code(X402_MCP_PAYMENT_KEY)}, and the settle receipt returns in ${code(X402_MCP_RECEIPT_KEY)})`);
   if (w.mpp) ways.push(`over MPP (the challenges ride in ${code(MPP_MCP_ASK_KEY)}; an mppx MCP client pays and calls again with the credential in ${code(MPP_MCP_CREDENTIAL_KEY)})`);
-  return `A wallet-only tool is payable in the call on the hosted connector, ${ways.join(", or ")}, at the price the HTTP route quotes.${w.x402 ? " A free tool at its rate limit answers with its x402 offer too, so a call that pays is served past the limit." : ""}${connectorLongCallText({ code, ...opts })}`;
+  return `A paid tool is payable in the call on the hosted connector, ${ways.join(", or ")}, at the price the HTTP route quotes.${w.x402 ? " A free tool at its rate limit answers with its x402 offer too, so a call that pays is served past the limit." : ""}${connectorLongCallText({ code, ...opts })}`;
 }
 
 /** The scope of the in-call claim: the x402 wire on the connector is blocking

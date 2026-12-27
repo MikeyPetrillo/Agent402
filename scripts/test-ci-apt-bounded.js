@@ -45,5 +45,20 @@ ok(DIRECT[0].test(helper) && DIRECT[1].test(helper), "the patterns match the hel
 ok(!DIRECT.some((re) => re.test(code("# npx playwright install --with-deps chromium\necho hi"))), "a commented-out install is not counted (control)");
 ok(/timeout 170 npx playwright install --with-deps chromium/.test(helper) && /sudo timeout 170 apt-get update -q\b/.test(helper) && /sudo timeout 170 apt-get install /.test(helper) && /tail -n 25 "\$LOG"/.test(helper) && /for i in 1 2 3/.test(helper) && /--playwright-chromium/.test(helper), "the helper bounds each attempt, retries three times, prints apt's last lines on a failed attempt and serves the Playwright install");
 
+// The two other engines (scripts/test-cross-browser.js): the helper bounds
+// their install too, and the one job that runs those journeys installs them
+// first, on every run (WebKit's system libraries are not on the image).
+{
+  ok(/timeout 240 npx playwright install --with-deps webkit firefox/.test(helper) && /--playwright-webkit-firefox takes no packages/.test(helper), "the helper serves a bounded WebKit and Firefox install");
+  const deploy = readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");
+  const lanes = [...deploy.matchAll(/^  ([a-z0-9-]+):\n/gm)].map((m) => ({ name: m[1], at: m.index }));
+  const laneOf = (idx) => lanes.filter((l) => l.at <= idx).pop()?.name;
+  const installAt = deploy.indexOf("run: bash scripts/ci-apt-install.sh --playwright-webkit-firefox");
+  const runAt = deploy.indexOf("node scripts/test-cross-browser.js --self-test && node scripts/test-cross-browser.js");
+  const step = installAt >= 0 ? deploy.slice(deploy.lastIndexOf("      - name:", installAt), installAt) : "";
+  ok(installAt >= 0 && runAt > installAt && laneOf(installAt) === laneOf(runAt), `the lane that runs the cross-browser journeys installs both engines before them (${laneOf(runAt)})`);
+  ok(step.length > 0 && !/^\s+if:/m.test(step) && /timeout-minutes: \d+/.test(step), "that install is not skipped on a browser cache hit, and has its own time limit");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

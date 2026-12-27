@@ -16,6 +16,7 @@
 // Served whenever credits are configured, as GET /api/credits/balance is: a
 // key already issued keeps spending while sales are off, so its holder can
 // still see where it went. Copy that offers credits reads creditsSalesEnabled.
+import { BAD_KEY_SLOW_DOWN } from "./wait-words.js";
 import { readFileSync } from "node:fs";
 import { ledgerShell, ledgerFooterCompact, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
@@ -130,7 +131,7 @@ export function mountCreditsSpend(app, { credits, grantsForKey = null, salesOn, 
     // behind a shared address with a guesser still reads its own spend), and
     // an unknown one from a held client is answered 429, not 401, so the hold
     // also hides which guesses missed.
-    const tooMany = () => { res.set("Retry-After", String(credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ error: "Too many requests with a credits key from this client. Try again later.", reason: "rate_limited" }); };
+    const tooMany = () => { res.set("Retry-After", String(credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ error: BAD_KEY_SLOW_DOWN, reason: "rate_limited" }); };
     let view = null;
     try { view = await credits.spendView(key, { limit: SPEND_ROWS, grantsOf: grantsForKey }); }
     catch (e) {

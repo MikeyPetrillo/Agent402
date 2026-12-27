@@ -25,6 +25,8 @@
 // the stream finishes.) Streamed responses are not idempotency-replayable (the
 // cache hooks res.json only).
 
+import { isHostedService } from "../operator-identity.js";
+import { baseOf } from "../own-copy.js";
 import { limiterKey } from "../rate-limit.js";
 import { loopbackGrantOf } from "../mcp-loopback.js";
 import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, sentDetailOf, DETAILS, DEFAULT_DETAIL } from "./image-input-tokens.js";
@@ -154,7 +156,10 @@ export const STEALTH_MODEL_IDS = Object.freeze([]);
 // 2026-11-12: deepseek-v4.1-flash takes every rung deepseek-chat held (1M
 // context against 164k, tools, listed below it), and qwen3.8-flash takes the
 // fast code rung from qwen-2.5-coder-32b-instruct (32k context, no tools).
-// Both replaced ids stay admitted on auto and grounded (AUTO_KEEP_ADMITTED).
+// deepseek-chat stays admitted on auto and grounded (AUTO_KEEP_ADMITTED).
+// 2026-12-25: qwen-2.5-coder-32b-instruct left that list. Its listed prompt
+// price sits above these two tiers' max_price, so no endpoint could serve it
+// there; a caller naming it is pointed to the base tier, which serves it.
 export const AUTO_QUALITIES = ["fast", "balanced", "best"];
 export const AUTO_RANKINGS = {
   // fast — cheapest/snappiest serving; right for high-frequency loop turns.
@@ -191,8 +196,9 @@ const CODE_RE = /```|\bfunction\s*\(|\bdef\s+\w+\s*\(|\bimport\s+[\w{.]|\bconsol
 const REASONING_RE = /[∑∫√π≠≤≥]|\bprove\b|\btheorem\b|\bderive\b|\bcalculate\b|\bsolve\b|\bequation\b|\bintegral\b|\bprobability\b|\bhow many\b|\bstep[ -]by[ -]step\b|\blogic puzzle\b|\briddle\b/i;
 const LONG_CHARS = 8000;
 /** Ids that left AUTO_RANKINGS but stay admitted on the routed tiers, so a
- *  caller that names one keeps being served. */
-const AUTO_KEEP_ADMITTED = ["deepseek/deepseek-chat", "qwen/qwen-2.5-coder-32b-instruct"];
+ *  caller that names one keeps being served. Only an id whose listed price
+ *  fits those tiers' max_price belongs here. */
+const AUTO_KEEP_ADMITTED = ["deepseek/deepseek-chat"];
 const autoPrefixes = () => [...new Set([...Object.values(AUTO_RANKINGS).flatMap((byCategory) => Object.values(byCategory).flat()), ...AUTO_KEEP_ADMITTED])];
 
 /** Deterministic prompt classifier for the auto tier. Tolerates malformed
@@ -268,7 +274,11 @@ export const TIERS = {
       // gemini-2.0-flash-lite was removed here 2026-08-04: the model is gone
       // from OpenRouter entirely (verified against the live models list).
       // gemini-2.5-flash-lite left 2026-09-29 (upstream expiration 2026-10-20): served by its successor via RETIRING_MODELS.
-      "google/gemini-3.1-flash-lite", "google/gemini-3.5-flash-lite", // inside this tier's max_price
+      // gemini-3.5-flash-lite left 2026-12-25: its standard endpoints list a
+      // completion price above this tier's max_price. The base tier serves it,
+      // and a caller naming it on this route is quoted base's price
+      // (crossTierHome).
+      "google/gemini-3.1-flash-lite", // inside this tier's max_price
       // inception/mercury-2.5 left 2026-11-08 (upstream expiration): served by gemini-3.1-flash-lite via RETIRING_MODELS.
       // llama-3.2-1b-instruct and llama-3.2-3b-instruct left 2026-11-20 (upstream expiration): served by ministral-3b-2512 via RETIRING_MODELS.
       // ministral-3b/8b were renamed upstream to the -2512 ids (the bare ids
@@ -301,6 +311,10 @@ export const TIERS = {
     maxInputChars: 32_000,
     maxTokens: 2048,
     maxPrice: { prompt: 2.5, completion: 8 }, // catastrophe bound above the priciest family prefix
+    // Exact ids a family prefix below would admit but whose listed price is
+    // above the bound: refused here by name (tierAllows), so the caller gets
+    // the answer naming the tier that serves the model, not a failed attempt.
+    notServed: ["qwen/qwen3.8-max-prime"],
     // Server-chosen failover after the requested model's own successor, as on
     // nano: a base call whose model has no available host is answered by one
     // of these instead of an error. Each fallback is re-clamped at its own
@@ -335,6 +349,9 @@ export const TIERS = {
       // (REQUIRED_MODEL_ROWS), never the family's.
       "google/gemini-4-hydrogen", "qwen/qwen4-max",
       "deepseek/", "meta-llama/", "mistralai/", "qwen/",
+      // qwen3.8-max-prime is listed above this tier's max_price on both units,
+      // so the qwen/ family does not admit it here (notServed below); the
+      // metered tier serves it, priced by its own row.
       // Meta's Muse models. Glimmer 30B (live 2026-09-23): reasoning mandatory (see REASONING_MODELS). The "-contributor" listings
       // are refused by name in refuseCostVariants: a buyer's prompt is never
       // routed to a listing priced for the provider's use of the data.
@@ -906,6 +923,30 @@ export const RETIRING_MODELS = Object.freeze({
   // KEEP until the date: drop its asItself rows only after 2027-01-28, once
   // one live substituted call is read (test-dated-rows warns ahead of it).
   "google/gemini-3.6-flash": { until: "2027-01-28", use: "google/gemini-3.8-flash", asItselfUntil: true, keepOn: ["v1-chat-pro", "v1-chat-metered"], asItself: { flex: true, efforts: ["minimal", "low", "medium", "high"], mandatory: true } },
+  // Four ids the upstream catalog stamps with an expiration date (read
+  // 2026-12-25), each admitted by a family prefix that stays listed, so none
+  // needs keepOn. SCHEDULED: served as itself until its day, then by the
+  // successor on the tiers that admitted it, the swap named.
+  // gemini-3.1-flash-lite-preview (2026-12-28; nano, base, auto, grounded and
+  // metered through the gemini-3.1-flash-lite prefix): the same model's GA
+  // id, at the same list price, context window and reasoning efforts.
+  "google/gemini-3.1-flash-lite-preview": { until: "2026-12-28", use: "google/gemini-3.1-flash-lite", asItselfUntil: true },
+  // codestral-2508 (2026-12-31; base and metered through mistralai/). The
+  // vendor's deprecations table names no alternative, and the catalog lists
+  // no other Codestral. mistral-small-2603 is the vendor's current general
+  // model with no expiration date: listed below codestral, a larger context
+  // window, tools and sampling knobs, reasoning off unless asked for.
+  "mistralai/codestral-2508": { until: "2026-12-31", use: "mistralai/mistral-small-2603", asItselfUntil: true },
+  // Claude Opus 4.1 (2027-01-08; premium and metered through the claude-opus
+  // family prefix). As for Opus 4.5 above, the successor is the premium
+  // default, listed far below it with its own row. The dated id
+  // (claude-opus-4-1-20250805) resolves here.
+  "anthropic/claude-opus-4.1": { until: "2027-01-08", use: "anthropic/claude-opus-5.5", asItselfUntil: true },
+  // qwen3.8-2.4t-a95b (2027-01-19; base and metered through qwen/): served
+  // by qwen4-max, the family's current flagship, which base lists by id
+  // with its own row. It lists below the retiring id, with the same 1M
+  // context and tools.
+  "qwen/qwen3.8-2.4t-a95b": { until: "2027-01-19", use: "qwen/qwen4-max", asItselfUntil: true },
 });
 let retiringClock = () => Date.now();
 /** Tests only: read scheduled retirements against another clock (null resets). */
@@ -1222,10 +1263,10 @@ function prefixesAdmit(tier, id) {
  *  quoting it at nano. */
 /** Exact ids a tier lists that it admits only while the private cost table
  *  carries the id's own row (never a broader prefix): without it the tier
- *  neither serves nor advertises the id. gemini-3.5-flash-lite is Google's
- *  named replacement for gemini-3.1-flash-lite (deprecations page, read
- *  2026-12-05: shutdown no earlier than 2027-05-07); the nano tier keeps
- *  3.1 until that date and admits its successor beside it. */
+ *  neither serves nor advertises the id. */
+//
+// gemini-3.5-flash-lite was gated on nano this way until 2026-12-25, when it
+// left that tier (its standard endpoints sit above nano's completion bound).
 //
 // gpt-6.3-astra (OpenRouter 2026-12-11, the same list price as 6.2-astra) is
 // gated on premium the same way, beside 6.2-astra, and its row is NOT a
@@ -1236,9 +1277,16 @@ function prefixesAdmit(tier, id) {
 // with every routing suffix stripped (":nitro", ":floor", any ":<tag>"), the
 // way the tier's prefixes admit it, so a suffix never walks past the switch.
 export const ROW_GATED_IDS = Object.freeze({
-  "v1-chat-nano": Object.freeze(["google/gemini-3.5-flash-lite"]),
   "v1-chat-premium": Object.freeze(["openai/gpt-6.3-astra"]),
 });
+/** True when the tier names `id` (canonical, lower-case) in its `notServed`
+ *  list: the exact id, a dated snapshot of it or any ":<tag>" variant. Read
+ *  per tier, so the metered tier, which takes every flat tier's prefixes and
+ *  no such list, still serves the model. */
+function notServedOn(tierSlug, id) {
+  const base = String(id).split(":")[0];
+  return (TIERS[tierSlug]?.notServed || []).some((g) => base === g || base.startsWith(`${g}-`));
+}
 function rowGatedOut(tierSlug, id) {
   const base = String(id).split(":")[0];
   const gated = (ROW_GATED_IDS[tierSlug] || []).some((g) => base === g || base.startsWith(`${g}-`));
@@ -1252,6 +1300,7 @@ export function tierAllows(tierSlug, model, requested) {
   const id = canonicalModel(model).toLowerCase();
   if (retiringModel(id)) return false;
   if (rowGatedOut(tierSlug, id)) return false;
+  if (notServedOn(tierSlug, id)) return false;
   if (variantOutOfRow(id)) return false;
   if ([tier.defaultModel, tier.defaultModelCompat].some((d) => d && d.toLowerCase() === id)) return true;
   // Belt for refuseCostVariants: a "-contributor" listing is never admitted
@@ -2638,7 +2687,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
       throw bad(
         `${tier.route.split(" ")[1]} serves only "${tier.lockedModel}" - the model is locked to this route. ` +
         (home && home !== tierSlug
-          ? routeHint(`"${model}" is served by the ${home} tier: call ${TIERS[home].route.split(" ")[1]} (price $${tierPriceLabel(TIERS[home].price)}/call).`, `"${model}" is not served on this route.`)
+          ? routeHint(`"${model}" is served by the ${home} tier: call ${TIERS[home].route.split(" ")[1]} (${TIERS[home].metered ? `quoted per request from $${tierPriceLabel(TIERS[home].price)}` : `price $${tierPriceLabel(TIERS[home].price)}/call`}).`, `"${model}" is not served on this route.`)
           : `Omit "model" (or send "${tier.lockedModel}")${routeHint("; GET /v1/models lists every model and its tier")}.`)
       );
     }
@@ -2693,6 +2742,11 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
       throw bad(routeHint(`Model "auto" is routed by the ${AUTO_TIER} tier - call ${TIERS[AUTO_TIER].route.split(" ")[1]} (price $${tierPriceLabel(TIERS[AUTO_TIER].price)}/call), or send the body here and pay the auto price the 402 quotes.`, 'Model "auto" is not served on this route at this price: send the body again and pay the price the 402 quotes.'));
     }
     const home = tierFor(model);
+    // A model only the metered tier serves (a flat tier's notServed id): one
+    // way forward, and its price is a per-request quote, never a flat one.
+    if (home && TIERS[home].metered) {
+      throw bad(routeHint(`Model "${model}" is served by the ${home} tier - call ${TIERS[home].route.split(" ")[1]} (quoted per request from $${tierPriceLabel(TIERS[home].price)}) instead.`, `Model "${model}" is not served on this route.`));
+    }
     throw bad(
       home
         // Name BOTH ways forward: the model's flat home tier and the metered
@@ -3116,6 +3170,10 @@ export const REASONING_MODELS = [
   // Claude Sonnet 5.5 (pro, via the claude-sonnet prefix): reasoning MANDATORY,
   // default effort high (live catalog 2026-09-29); pro injects "low".
   { id: "anthropic/claude-sonnet-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
+  // Claude Sonnet 5.6 (pro, via the claude-sonnet prefix, at Sonnet 5.5's list
+  // price): reasoning MANDATORY, default effort medium (live catalog
+  // 2026-12-25); pro injects "low".
+  { id: "anthropic/claude-sonnet-5.6", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // Claude Haiku 5.5 (base via the claude-haiku prefix, by its explicit id):
   // adaptive thinking, default effort medium, no "none" (live catalog
   // 2026-10-14, which lists default_effort but neither mandatory nor
@@ -3127,6 +3185,11 @@ export const REASONING_MODELS = [
   // 2026-09-24). Same treatment as opus-5: premium leaves the model default,
   // metered injects "low". Priced on the newer tokenizer (tokenizerFactor).
   { id: "anthropic/claude-opus-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
+  // Claude Opus 5.6 (premium and metered, via the claude-opus prefix, at Opus
+  // 5.5's list price): reasoning MANDATORY, default effort medium (live
+  // catalog 2026-12-25). Same treatment as opus-5.5. Without this row the
+  // lowest-effort default sent it `enabled: false`, which it refuses.
+  { id: "anthropic/claude-opus-5.6", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // GPT-6 Luna and Sol: reasoning default-on at medium, "none" supported
   // (live catalog 2026-09-24). Prefix rows cover the -pro twins.
   { prefix: "openai/gpt-6-luna", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
@@ -6033,5 +6096,5 @@ export function modelsList() {
       x402: { tier: "v1-audio-speech", endpoint: SPEECH_PATH, priceUsd: SPEECH_PRICE, maxInputChars: speechMaxCharsFor(m, SPEECH_MAX_CHARS), voices: [...m.voices] },
     });
   }
-  return { object: "list", data, terms_of_service: "https://agent402.tools/terms", note: "Prefixes ending in /* allow the whole vendor family. Pay per call over x402 or MPP (every 402 lists the accepted rails) - no API key. Bare OpenAI-style names (gpt-4o-mini) are accepted and mapped. Use constitutes acceptance of the terms_of_service (acceptable-use policy included)." };
+  return { object: "list", data, terms_of_service: `${isHostedService() ? "https://agent402.tools" : baseOf()}/terms`, note: "Prefixes ending in /* allow the whole vendor family. Pay per call over x402 or MPP (every 402 lists the accepted rails) - no API key. Bare OpenAI-style names (gpt-4o-mini) are accepted and mapped. Use constitutes acceptance of the terms_of_service (acceptable-use policy included)." };
 }

@@ -44,6 +44,7 @@ const isSeamName = (n) => /(?:^|_)(?:TEST|DEBUG)(?:_|$)/.test(n);
 const GATED = /NODE_ENV\s*===\s*["']test["']|FREE_MODE|testSeam/;
 // Reads whose own production refusal is a few lines away, each pinned by text.
 const OWN_GATE = {
+  "src/operator-identity.js:TEST_RENDER_AS_HOSTED": /return env\.NODE_ENV !== "production" && env\.TEST_RENDER_AS_HOSTED === "1";/,
   "src/mcp-loopback.js:MCP_LOOPBACK_TEST_SECRET": /const production = env\.NODE_ENV === "production" \|\| !!env\.RAILWAY_ENVIRONMENT_NAME;\s*\n\s*if \(given && !production/,
   "src/x402-hook-guard.js:X402_HOOK_FAULT_FOR_TEST": /const ENV_FAULTS = process\.env\.NODE_ENV === "test" && process\.env\.X402_HOOK_FAULT_FOR_TEST\s*\n\s*\? new Set\(String\(process\.env\.X402_HOOK_FAULT_FOR_TEST\)/,
   "src/rails.js:RAILS_TEST_GRADUATE": /if \(process\.env\.NODE_ENV === "test"\) \{\s*\n\s*const keys = String\(process\.env\.RAILS_TEST_GRADUATE/,

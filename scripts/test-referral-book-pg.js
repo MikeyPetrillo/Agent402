@@ -158,7 +158,11 @@ try {
       symlinkSync(join(repo, "node_modules"), join(oldDir, "node_modules"));
     } catch { if (oldDir !== "sim") { try { rmSync(oldDir, { recursive: true, force: true }); } catch { /* temp */ } } oldDir = "sim"; }
     console.log(`  (the older build: ${oldDir === "sim" ? "this build's book over the whole-document store (the old commit is not in this clone)" : `commit ${OLD_BUILD_REF.slice(0, 9)}`})`);
-    const child = fork(fileURLToPath(import.meta.url), ["--old-worker", oldDir], { env: process.env, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+    // The older build knows no data root of its own: with no POW_DB_PATH it opens
+    // one fixed file in the system temp folder, which every other process of
+    // that build on this machine opens too. It gets a file of its own.
+    const oldStores = mkdtempSync(join(tmpdir(), "a402-old-book-stores-"));
+    const child = fork(fileURLToPath(import.meta.url), ["--old-worker", oldDir], { env: { ...process.env, POW_DB_PATH: join(oldStores, "pow.db") }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
     let seq = 0;
     const waiting = new Map();
     let readyOld;
@@ -199,6 +203,7 @@ try {
     } finally {
       try { child.kill(); } catch { /* gone */ }
       if (oldDir !== "sim") { try { rmSync(oldDir, { recursive: true, force: true }); } catch { /* temp */ } }
+      try { rmSync(oldStores, { recursive: true, force: true }); } catch { /* temp */ }
     }
   }
 

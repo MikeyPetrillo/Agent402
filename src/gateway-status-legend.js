@@ -52,7 +52,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   sanctionsScreen: { status: ["fresh", "stale", "missing", "unknown"] },
   sanctionsReport: { status: ["clear", "due", "attention", "unknown"] },
   childSafetyReport: { status: ["clear", "pending", "due", "unknown"] },
-  sellerAdReview: { status: ["clear", "pending", "due", "refund-pending", "unknown"] },
+  sellerAdReview: { status: ["clear", "pending", "due", "overdue", "refund-pending", "unknown"] },
   privacyRepresentatives: { status: ["ok", "attention"] },
   operatorLegacyToken: { status: ["off", "in-use", "attention", "unknown"] },
   formInboxSweep: { status: ["ok", "stale", "unknown"] },
@@ -107,7 +107,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   onchainSqlBusy: { status: ["ok", "alert", "off", "unknown"] },
   robinhoodSettler: { status: ["ok", "relayer", "off", "unknown"] },
   cashcatQuote: { status: ["off", "ok", "stale", "refused", "paused", "unknown"] },
-  replayStore: { status: ["ok", "pending", "unknown"], alert: SUSTAINED },
+  replayStore: { status: ["ok", "pending", "local", "unknown"], alert: SUSTAINED },
   mppSubscriptions: { status: ["on", "off", "failed"] },
   subscriptionRenewals: { status: ["ok", "unconfirmed", "off", "unknown"] },
   directUpstream: { status: ["off", "starting", "ok", "degraded", "unknown"] },
@@ -123,8 +123,10 @@ export const STATUS_FIELD_WORDS = Object.freeze({
 });
 
 /** Fields of the answer that carry no status word (a fact, a date, the
- *  legend itself) or only counts on the operator view. */
-export const NON_WORD_FIELDS = Object.freeze(["configured", "legend", "mppEvmDomainFallback", "loopLag", "inflightCover"]);
+ *  legend itself) or only counts on the operator view. toolRequirements is
+ *  the operator's list of tools this server cannot run and what each needs
+ *  (src/tool-requirements.js): a count and requirement rows, never a word. */
+export const NON_WORD_FIELDS = Object.freeze(["configured", "legend", "mppEvmDomainFallback", "loopLag", "inflightCover", "toolRequirements"]);
 
 /** One sentence per word. No figure, no name of an outside party. */
 export const STATUS_WORD_LEGEND = Object.freeze({
@@ -232,6 +234,10 @@ export const FIELD_WORD_LEGEND = Object.freeze({
   sellerAdReview: Object.freeze({
     pending: "A paid seller ad waits for us to read it before it starts.",
     due: "A paid seller ad needs a person's decision now: a screen matched it, its payment drew a warning, its wait is about to end, or a refund waits for approval.",
+    overdue: "A paid seller ad still waits for a person's decision after the time we gave ourselves to read it.",
+  }),
+  replayStore: Object.freeze({
+    local: "The shared payment store did not answer a moment ago, so a payment was claimed on one server alone; it is still charged once.",
   }),
   sellerEye: Object.freeze({
     attention: "A seller's listing here differs from the documents that seller published, on two checks of it in a row; we review it.",

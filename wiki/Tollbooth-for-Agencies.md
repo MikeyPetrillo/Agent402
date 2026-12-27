@@ -1,6 +1,6 @@
 # Tollbooth for SEO agencies
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 A playbook for agencies (boutique → mid-market) that want to add **"we'll
 put a price on AI crawling of your site, and settle it straight to your
@@ -49,9 +49,9 @@ classifier changes.
 
 | Mode | Who pays | When to use it |
 |---|---|---|
-| `bots` (default) | The 28 crawler/scraper user-agents in `AI_BOTS` | News publishers, blogs, anyone who still wants Googlebot/Bingbot. **Pick this by default.** |
-| `all` | Anyone but a `free()` match | API endpoints, paywalled APIs, anything where you don't want passive scraping |
-| `strict` | Anyone without a real-browser UA + HTML `Accept` | Premium content where you accept some false-positive friction |
+| `bots` (default) | Training crawlers and AI search indexers (`TOLLBOOTH_PRESET=training` charges training crawlers only; `all` adds assistants fetching a page for a person) | News publishers, blogs, anyone who still wants Googlebot/Bingbot. **Pick this by default.** |
+| `all` | Anyone but a `free()` match, people included | API endpoints, paywalled APIs, anything where you don't want passive scraping |
+| `strict` | Those, and anyone that is not a browser, a search engine, a link preview or a monitor | Premium content where scripts and feed readers should pay too |
 
 Configure per-site via the `mode` option or the `TOLLBOOTH_MODE` env. You
 can also override with custom `charge(req)` / `free(req)` predicates for
@@ -121,11 +121,11 @@ client's wallet history:
 | Client stack | Recommended deployment |
 |---|---|
 | **Node / Express** | `app.use(createTollbooth(...))` directly. About 5 min. |
-| **Next.js** | `middleware.js` template at `tollbooth/deploy/nextjs`. About 5 min. |
-| **Anything behind Cloudflare** | Cloudflare Worker template at `tollbooth/deploy/cloudflare`. About 10 min, KV-backed, no origin change. |
-| **WordPress** | The Agent402 Tollbooth plugin (beta; see `tollbooth/deploy/wordpress`). Upload, activate and observe; to take USDC or proof-of-work, deploy the companion Worker the plugin README describes. |
+| **Next.js** | `proxy.js` (Next.js 16 and later) or `middleware.js` template at `tollbooth/deploy/nextjs`. About 5 min. |
+| **Anything behind Cloudflare** | Cloudflare Worker template at `tollbooth/deploy/cloudflare`. About 10 min, KV-backed, no origin change. Proof-of-work only: to take USDC, run the Node proxy. |
+| **WordPress** | The Agent402 Tollbooth plugin (beta; see `tollbooth/deploy/wordpress`). Upload, activate and observe; to take USDC or proof-of-work, run the verifier service the plugin README describes (the stock Cloudflare Worker is proof-of-work only and is not that verifier). |
 | **Any other backend** | Run the package as a reverse proxy: `TOLLBOOTH_UPSTREAM=https://origin.example.com npx agent402-tollbooth`. To settle x402, install `agent402-tollbooth @x402/express @x402/core @x402/evm` together and run it from that folder. Drop into a Docker compose. |
-| **Static (Netlify / Vercel)** | Sit a Cloudflare Worker in front. The Worker template works unchanged. |
+| **Static (Netlify / Vercel)** | Sit a Cloudflare Worker in front. The Worker template works unchanged (proof-of-work only). |
 
 The portability is the agency selling point: your install playbook is
 *the same gate on any of the above stacks*, just a different deploy

@@ -25,9 +25,19 @@ const totalOf = (r) => ({ refundedUsd: r?.amountRefundedCents == null ? null : N
 export function createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits, sellerAds = () => null }) {
   return {
     // A refund failed, or none stands: the sale follows the charge's total as it was read (it may go down). Nothing else moves.
+    // A credits key held for this charge's reading is held no longer, and a refund by hand that failed after its
+    // credit left the key is owed (src/credits.js releaseUnreadRefund, handRefundFell): a store that does not
+    // answer leaves the event unacknowledged.
     onChargeTotal: async (paymentIntent, reversal) => {
       try { await markCardChargeReversed([paymentIntent, ...(reversal?.invoiceIds || [])], totalOf(reversal)); } catch { /* accounting never breaks the webhook */ }
+      const c = credits();
+      if (!c) return;
+      await c.releaseUnreadRefund?.(paymentIntent);
+      const f = reversal?.failedRefund;
+      if (f) await c.handRefundFell?.(paymentIntent, { id: f.id, amountCents: f.amountCents, totalCents: reversal.amountRefundedCents });
     },
+    // A refund was told of and its charge could not be read: the credit it names is not spent meanwhile.
+    onRefundUnread: async (paymentIntent, said) => { await credits()?.holdUnreadRefund?.(paymentIntent, said); },
     onChargeReversed: async (paymentIntent, type, reversal) => {
       const disputed = type === "charge.dispute.created";
       try {

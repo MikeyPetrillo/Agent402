@@ -70,24 +70,18 @@ const PUBLIC_MAINNET = PUBLICNODE_RPCS.solana;
 
 // The shared Solana JSON-RPC list (revenue-live re-exports it). Keyed first for
 // live head reads: the balance read timed out against the rate-limited public
-// RPCs from the datacenter, so getTokenAccountsByOwner and friends stay on it.
+// RPCs from the datacenter, so the token account reads and friends stay on it.
 //
-// getTokenAccountsByOwner (note, 2026-12-13): Agave 4.5 marks it deprecated,
-// with getProgramAccounts, getTokenAccountsByDelegate, getTokenLargestAccounts,
-// getLargestAccounts and getSupply, and plans to remove them from the validator
-// in Agave 5.0; the release notes point clients at an indexer. No successor
-// method is on the public mainnet RPC: getTokenAccountsByOwnerV2 answered
-// -32601 "Method not found" there on 2026-12-13 (it is a provider extension,
-// not an Agave method), so nothing here moves yet. When 5.0 reaches the lanes
-// we read, a mint-filtered read (every site below but the portfolio one passes
-// one mint) that only needs the owner's associated account becomes a
-// getAccountInfo of that derived address, with the current call kept as the
-// fallback while a lane still serves it; a site that must see every account of
-// the mint needs an indexed read. Sites: revenue-live.js (2), revenue-ledger.js, rail-cover.js,
-// payments.js, svm-clarify.js, solana-leaderboard.js, solana-buyer.js (3),
-// tools/wallet-balances-rpc.js (2, by program id: the whole SPL portfolio,
-// which needs an indexed read), and scripts/revenue-scan-solana.js,
-// solana-sor-live.js, solana-refund-send.js, refund-run.js.
+// An owner's token accounts (2026-12-25): Agave 4.5 marks getTokenAccountsByOwner
+// deprecated, with getProgramAccounts, getTokenAccountsByDelegate,
+// getTokenLargestAccounts, getLargestAccounts and getSupply, and Agave 5.0
+// removes them from the validator; the release notes name no successor method
+// and point clients at an indexer. Every site reads through
+// src/solana-token-accounts.js: the scan while a lane serves it, and for a
+// mint-filtered read on a lane that does not (the permitted public lane, on
+// 4.5.2, already answers it with a refusal), a getAccountInfo of the owner's
+// associated account. tools/wallet-balances-rpc.js reads by program id (the
+// whole SPL portfolio) and needs an indexed read once no lane serves the scan.
 export const SOLANA_RPCS = (process.env.SOLANA_RPCS || defaultSolanaRpcs().join(",")).split(",").map((s) => s.trim()).filter(Boolean);
 
 const list = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean);

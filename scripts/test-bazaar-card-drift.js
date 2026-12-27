@@ -62,6 +62,10 @@ const healthyAccepts = (units) => [exact(BASE, units), exact(ARB, units), exact(
 // --- 1. the classes, against a healthy control --------------------------------
 {
   ok(cardFindings(card("healthy", healthyAccepts(2000)), rowOf("healthy"), OFFER).length === 0, "control: a card that says only what the route offers (Stellar in 7 decimals) has no finding");
+  const BNB = "eip155:56", usd1 = "0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d";
+  const withBnb = offerFromPricing({ ...PRICING, payment: { ...PRICING.payment, networks: [...PRICING.payment.networks, "bnb"] } });
+  ok(cardFindings(card("healthy", [exact(BNB, "2000000000000000", { asset: usd1 })]), rowOf("healthy"), withBnb).length === 0, "control: $0.002 in BNB Chain's 18-decimal dollar token has no finding");
+  ok(cardFindings(card("healthy", [exact(BNB, "2000000000000000000", { asset: usd1 })]), rowOf("healthy"), withBnb).some((f) => f.cls === "amount"), "$2 there on a $0.002 route is an amount finding");
   const s = cardFindings(card("fixed-a", [exact(BASE, 2000), exact(RH, SENTINEL, { asset: CASHCAT })]), rowOf("fixed-a"), OFFER);
   ok(s.some((f) => f.cls === "amount" && /hard ceiling/.test(f.why) && f.field === `accepts[${RH} exact].amount`), `the uint256 sentinel is an amount finding (${s.map((f) => f.why).join("; ")})`);
   ok(s.some((f) => f.cls === "asset" && /minimum price/.test(f.why)), "CASHCAT on a route under its minimum price is an asset finding");

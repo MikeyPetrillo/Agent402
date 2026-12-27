@@ -3,8 +3,8 @@
 // (scripts/lib/canary-cap-drop.js, wired in scripts/paid-canary.js).
 //
 //   1. An EVM rail the server reports cut by the cap's own order (an option
-//      in the drop order; CAP_DROP_FIRST names only the Base channel since
-//      2026-12-14, so an EVM rail's order is passed in) is a SKIP, never a failure; the same rail missing
+//      in the drop order; CAP_DROP_FIRST names no plain accept, only the Base channel since
+//      2026-12-14 and the Gateway batched accept on Arc, so an EVM rail's order is passed in) is a SKIP, never a failure; the same rail missing
 //      with no such report still fails (the negative assertion, against that
 //      live control).
 //   2. CASHCAT and the x402 lnbtc entry, cut past the order: CAP-DROPPED
@@ -35,7 +35,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { readCapDrop, capDropVerdict, missingOptionOutcome, CASHCAT_OPTION, LNBTC_OPTION, BATCH_OPTION, BATCH_LEG_KEY, expectedOptions, liveOptions, legFor, auditOfferedOptions, OPTIONS_WITHOUT_LEG } from "./lib/canary-cap-drop.js";
-import { CAP_DROP_FIRST, ACCEPTED_TAIL_CUTS } from "../src/accepts-cap.js";
+import { CAP_DROP_FIRST, ACCEPTED_TAIL_CUTS, capDropKey } from "../src/accepts-cap.js";
 import { canaryRailPlan, CELO_SKIP_REASON, configuredNetworksFrom, readConfiguredNetworks, absentLegOutcome, fundingDue } from "./lib/canary-rail-plan.js";
 import { RETIRED_RAILS } from "../src/rails.js";
 
@@ -45,9 +45,11 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // A drop order and an accepted list as a test names them (production's are empty).
 const ORDERED = "exact@eip155:137";
 const ORDER = { byOrder: new Set([ORDERED]), accepted: [CASHCAT_OPTION, LNBTC_OPTION] };
-ok(JSON.stringify(CAP_DROP_FIRST.map((d) => `${d.scheme}@${d.network}`)) === JSON.stringify([BATCH_OPTION]) && ACCEPTED_TAIL_CUTS.length === 0, "production: the drop order names the Base channel alone, and no tail cut is accepted");
+const ARC_GATEWAY_OPTION = "gateway@eip155:5042";
+ok(JSON.stringify(CAP_DROP_FIRST.map(capDropKey)) === JSON.stringify([BATCH_OPTION, ARC_GATEWAY_OPTION]) && ACCEPTED_TAIL_CUTS.length === 0, "production: the drop order names the Base channel, then the Gateway batched accept on Arc, and no tail cut is accepted");
 const info = (word, options) => ({ word, options });
 ok(missingOptionOutcome(info("by-order", [{ option: BATCH_OPTION, network: "base", cut: "by-order" }]), BATCH_OPTION)?.kind === "skip", "the Base channel reported cut by production's own order is a SKIP");
+ok(missingOptionOutcome(info("by-order", [{ option: ARC_GATEWAY_OPTION, network: "arc", cut: "by-order" }]), ARC_GATEWAY_OPTION)?.kind === "skip", "so is the Gateway batched accept on Arc");
 
 // ---- 1. an EVM rail ---------------------------------------------------------
 {

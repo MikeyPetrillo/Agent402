@@ -29,10 +29,10 @@ try {
   {
     const d = payFetchDescription({ env: {}, autoUsd: 0.05 });
     ok(/x402 exact \(EVM, Solana\)/.test(d) && /upto \(EVM, a signed ceiling\)/.test(d), `the description names x402 exact and upto (${d})`);
-    ok(/MPP Tempo charge or session in USDC\.e/.test(d), "the description names the MPP session by default");
+    ok(/MPP Tempo charge \(USDC\.e\/pathUSD\/OUSD\) or session/.test(d), "the description names the Tempo tokens a charge is paid in, and the MPP session by default");
     ok(/under \$0\.05/.test(d) && !/Link/.test(d), "the auto-pay threshold is read from the caps, and Link is not named while it is off");
     const off = payFetchDescription({ env: { AGENT402_OUTSIDE_SESSIONS: "off" }, autoUsd: 0.05 });
-    ok(/MPP Tempo charge in USDC\.e/.test(off) && !/session/.test(off), "control: with sessions off, the description names the Tempo charge only");
+    ok(/MPP Tempo charge \(USDC\.e\/pathUSD\/OUSD\)\./.test(off) && !/session/.test(off), "control: with sessions off, the description names the Tempo charge only");
     const withLink = payFetchDescription({ env: {}, autoUsd: 0.05, linkPay: true });
     ok(/Link account/.test(withLink), "with Link on, the card seller is named");
     ok(d.length <= 400, `the default description fits the 400-character listing limit (${d.length})`);

@@ -8,6 +8,7 @@ import "./lib/file-mode.js";
 import { rmSync } from "node:fs";
 import { chargesAsTold } from "./lib/stripe-charges.js";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 const { createStripeSubscriptions, MONITOR_PRODUCTS } = await import("../src/stripe-subscriptions.js");
 
 const STORE = join("/tmp", `test-subs-${process.pid}.json`);
@@ -451,7 +452,51 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
       ok(asked.join() === "ch_later,ch_never" && seen.join() === "500" && (await s3.listUnread()).map((x) => x.id).join() === "ch_never", `the least tried is read first, and is finished while the other stays (${asked})`);
       const mail = unreadReversalMail(told[1]), sent = [];
       ok(/could not be finished for over a day/.test(mail.text) && /stripe_403/.test(mail.text) && !/ch_never|pi_b1|\$|500/.test(mail.text + mail.subject + mail.html), "the mail says why, and names no payment and no amount");
-      ok(await sendUnreadReversalNotice(told[1], { enabled: () => false }) === null && await sendUnreadReversalNotice(told[1], { enabled: () => true, send: async (m) => { sent.push(m); return true; } }) === true && sent.length === 1, "a server that is not ours mails nothing");
+      ok(await sendUnreadReversalNotice(told[1], { ours: () => false, mails: () => true, send: async (m) => { sent.push(m); return true; } }) === null && sent.length === 0 && await sendUnreadReversalNotice(told[1], { ours: () => true, mails: () => true, send: async (m) => { sent.push(m); return true; } }) === true && sent.length === 1, "a server that is not ours mails nothing");
+      ok(/Nothing was applied from a refund event's own figures/.test(mail.text) && /a dispute's hooks have run with the amount its event names/.test(mail.text) && !/from an event's own figures/.test(mail.text), "the mail says only of refunds that nothing was applied from the event's figures");
+      // Email is off on our own site on the day a row turns a day old: nothing is sent, the row is not marked as told,
+      // and the mail goes with the first reading after email is back, once.
+      {
+        const f4 = `${P2}.r4`, mails = { on: false }, out = [];
+        const notice = (rows) => sendUnreadReversalNotice(rows, { ours: () => true, mails: () => mails.on, send: async (m) => { out.push(m); return true; } });
+        const s4 = createStripeSubscriptions({ stripe: { ...stripe, invoicePayments: { list: async () => ({ data: [], has_more: false }) }, refunds: { list: async () => ({ data: [], has_more: false }) }, charges: { retrieve: async () => { throw refused(); } } }, baseUrl: "https://agent402.tools", storePath: f4, onChargeReversed: async () => {}, onUnreadLong: notice });
+        await s4.handleWebhook(Buffer.from(JSON.stringify({ id: "evt_long_off", object: "event", type: "charge.refunded", data: { object: old("off") } })), "goodsig").catch(() => {});
+        const b = JSON.parse(readFileSync(`${f4}.unread.json`, "utf8")); for (const x of Object.values(b)) x.since = new Date(Date.now() - 25 * 3_600_000).toISOString(); writeFileSync(`${f4}.unread.json`, JSON.stringify(b));
+        const lines = []; const quietErr = console.error; console.error = (...a) => { lines.push(a.join(" ")); };
+        await s4.rereadUnread(); await s4.rereadUnread();
+        const whileOff = out.length, marked = Object.values(JSON.parse(readFileSync(`${f4}.unread.json`, "utf8"))).filter((x) => x.toldAt).length;
+        mails.on = true; await s4.rereadUnread(); const first = out.length; await s4.rereadUnread(); await s4.rereadUnread();
+        console.error = quietErr;
+        ok(whileOff === 0 && marked === 0 && first === 1 && out.length === 1, `with email off that day nothing is marked as told, and the mail goes once email is back, once (${whileOff}, ${marked}, ${first}, ${out.length})`);
+        ok(lines.filter((l) => /kept for over a day/.test(l)).length === 1, "the log line is written once for a row, however often its mail is tried");
+        ok(await sendUnreadReversalNotice([{ since: "x" }], { ours: () => true, mails: () => false }) === false && await sendUnreadReversalNotice([], { ours: () => true, mails: () => true }) === null, "email off on our own site answers not sent; no rows, nothing to send");
+        for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(f4 + x); } catch { /* ignore */ }
+      }
+      // By itself the notice decides whose server this is from BASE_URL: only our own site mails the operator.
+      {
+        const was = process.env.BASE_URL, out = [], opts = { mails: () => true, send: async (m) => { out.push(m); return true; } }, got = [];
+        for (const base of ["https://staging.example.test", "", "https://agent402.tools.example.test", "https://agent402.tools"]) { process.env.BASE_URL = base; got.push(await sendUnreadReversalNotice(told[1], opts)); }
+        if (was === undefined) delete process.env.BASE_URL; else process.env.BASE_URL = was;
+        ok(got.join() === ",,,true" && out.length === 1, `left to itself, only a server whose BASE_URL is our own site mails the operator (${got.map(String)}; ${out.length} sent)`);
+        // And the server hands the webhook that notice, so the day-old rows reach it.
+        const server = serverSource();
+        ok(/import \{ sendUnreadReversalNotice \} from "\.\/unread-reversal-notice\.js";/.test(server) && /createStripeSubscriptions\(\{[^]{0,6000}?\bonUnreadLong: sendUnreadReversalNotice,/.test(server), "the server gives the webhook the operator notice for rows kept over a day");
+      }
+      // Two events of one charge at once: the second waits for the first, so the older reading is never applied last.
+      {
+        const f5 = `${P2}.r5`, order = []; let reads = 0;
+        const slowFirst = async (id) => { const mine = ++reads; if (mine === 1) await new Promise((r) => setTimeout(r, 150)); return { ...old("lane"), id, amount_refunded: mine === 1 ? 300 : 500, refunded: mine !== 1 }; };
+        const s5 = createStripeSubscriptions({ stripe: { ...stripe, invoicePayments: { list: async () => ({ data: [], has_more: false }) }, refunds: { list: async () => ({ data: [], has_more: false }) }, charges: { retrieve: slowFirst } }, baseUrl: "https://agent402.tools", storePath: f5, onChargeReversed: async (pi, t, x) => { order.push(x.amountRefundedCents); } });
+        const ev = (n) => s5.handleWebhook(Buffer.from(JSON.stringify({ id: `evt_lane_${n}`, object: "event", type: "charge.refunded", data: { object: old("lane") } })), "goodsig").catch(() => {});
+        await Promise.all([ev(1), ev(2)]);
+        ok(reads === 2 && order.join() === "300,500", `two events of one charge are read one after the other, so the newer reading is the last applied (${order}; ${reads} reads)`);
+        // Control: two charges do not wait for each other.
+        reads = 0; order.length = 0;
+        const other = (n, id) => s5.handleWebhook(Buffer.from(JSON.stringify({ id: `evt_lane_o${n}`, object: "event", type: "charge.refunded", data: { object: { ...old(id), payment_intent: `pi_${id}` } } })), "goodsig").catch(() => {});
+        await Promise.all([other(1, "laneA"), other(2, "laneB")]);
+        ok(order.join() === "500,300", `control: another charge's event does not wait behind a slow one (${order})`);
+        for (const x of ["", ".webhooks.json", ".unread.json"]) try { rmSync(f5 + x); } catch { /* ignore */ }
+      }
       delete world.mended;
     }
     for (const x of ["", ".webhooks.json", ".unread.json"]) for (const f of [`${P2}.r`, `${P2}.r2`, `${P2}.r3`]) try { rmSync(f + x); } catch { /* ignore */ }

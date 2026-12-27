@@ -42,6 +42,7 @@ export const ALLOW = [
 // a status. Each names why.
 export const NOT_ANSWERS = [
   { file: "src/stable-error-code.js", text: 'status: 429, code: "rate_limited"', why: "the published error-code table's row for 429, not an answer" },
+  { file: "src/seller-live-check.js", text: "const wait = (e) => ({ status: 429, retryAfterSeconds: held(e)", why: "a result handed to the route, which sets Retry-After from its retryAfterSeconds before it answers (src/server.js, INDEX_CHECK_PATH)" },
 ];
 
 function* files(dir) {

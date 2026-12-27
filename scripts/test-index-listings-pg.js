@@ -49,7 +49,9 @@ function entryFor(i) {
       description: j % 3 === 0 ? "" : `${pick(words)} ${pick(words)} for ${pick(words)} lookups by agents`,
       category: j % 11 === 0 ? undefined : pick(cats),
       tags: [pick(words), pick(words)],
-      price: j % 4 === 0 ? "$0.002" : 0.001 * (1 + (j % 3)),
+      // Most rows are priced; some are free (a zero price, or marked free) and some carry no price.
+      price: j % 13 === 5 ? 0 : j % 17 === 7 ? null : j % 4 === 0 ? "$0.002" : 0.001 * (1 + (j % 3)),
+      ...(j % 19 === 9 ? { paid: false } : {}),
       networks: [pick(nets), ...(j % 2 ? [pick(nets)] : [])],
     });
   }
@@ -82,6 +84,9 @@ const QUERIES = [
   { category: "finance" }, { category: "other" }, { network: "robinhood" }, { network: "solana", search: "token" },
   { source: "ours" }, { source: "third-party", offset: 300 }, { source: "third-party", category: "ai", search: "chat" },
   { search: "Shared" }, { search: "100%_" },
+  // The price filter and the price sort (src/tool-directory-price.js): one number per row on both sides.
+  { price: "free" }, { price: "paid", search: "weather" }, { price: "unknown" }, { price: "paid", source: "ours" },
+  { sort: "price-asc" }, { sort: "price-desc", offset: 100 }, { sort: "price-desc", category: "finance" }, { sort: "price-asc", price: "paid", network: "solana" },
 ];
 const run = async (q) => x.allIndexedToolsAsync({ ...q, ourTools, excludeOrigin: SELF });
 const stable = (r) => JSON.stringify(r);
@@ -274,15 +279,28 @@ try {
     ok(next.backfillPending() === 0 && next.status().versionDeferred === K && first.rewritten === REVERSION_BATCH && next.status().writes === REVERSION_BATCH,
       `the deploy's backfill lands in one flush as hash compares, with one batch of ${REVERSION_BATCH} rewritten (${JSON.stringify(first)}, ${next.status().writes} writes)`);
     ok((await rowsHeld()) === K + 1, "the directory holds every origin's rows while the rewrite runs (nothing partial)");
+    // The rows an older build wrote hold no price until they are rewritten.
+    await sdb.stateQuery(`UPDATE ${s}.index_listings SET price_usd = NULL WHERE origin LIKE 'https://deploy-%'`);
+    await sdb.stateQuery(`UPDATE ${s}.index_listing_origins SET serve_version = 40 WHERE origin LIKE 'https://deploy-%' AND serve_version < $1`, [LISTING_SERVE_VERSION]);
+    const plain = await next.directory({ limit: 5 });
+    for (const q of [{ price: "unknown" }, { price: "paid" }, { sort: "price-asc" }]) {
+      const d = await next.directory({ ...q, limit: 5 });
+      ok(d.pricePending === true && d.matched === plain.matched, `rows still without a stored price: ${JSON.stringify(q)} is left out and the answer says so`);
+    }
+    ok(!("pricePending" in plain), "a page that asks for no price is unaffected");
     ok(next.pending() > 0 && !next.reversionStatus().done, "the rewrite still has origins left, so the flush timer runs again");
     let flushes = 1;
     while (next.pending() > 0 && flushes < 20) { await next.flush(); flushes++; }
     const v = await versions();
     ok(next.reversionStatus().done && next.reversionStatus().rewritten === K && next.status().writes === K && flushes === Math.ceil((K + 1) / REVERSION_BATCH),
       `every origin is rewritten once, in batches of at most ${REVERSION_BATCH} (${flushes} flushes, ${next.status().writes} writes, ${JSON.stringify(v)})`);
+    ok(!("pricePending" in (await next.directory({ price: "unknown", limit: 5 }))), "the rewrite done, the price filter answers at once, though a row this process does not hold stays old");
+    await sdb.stateQuery(`UPDATE ${s}.index_listing_origins SET serve_version = 41 WHERE origin LIKE 'https://deploy-%'`);
+    const rebooted = storeAt(LISTING_SERVE_VERSION, "weather");
+    ok(!("pricePending" in (await rebooted.directory({ price: "unknown", limit: 5 }))) && !rebooted.reversionStatus().done, "a boot over rows that all carry a price filters from its first read, before any rewrite");
     const cats = (await sdb.stateQuery(`SELECT DISTINCT category_served AS c FROM ${s}.index_listings WHERE origin LIKE 'https://deploy-%' AND origin <> $1`, [notHeld])).rows.map((r) => r.c);
     ok(v[LISTING_SERVE_VERSION] === K && cats.length === 1 && cats[0] === "weather", `the rewritten columns are this build's (${cats.join(", ")})`);
-    ok(v[LISTING_SERVE_VERSION - 1] === 1 && (await rowsHeld()) === K + 1, "an origin this process does not hold is left as it is, never removed by the rewrite");
+    ok(v[40] === 1 && (await rowsHeld()) === K + 1, "an origin this process does not hold is left as it is, never removed by the rewrite");
     for (const o of [...deployed, notHeld]) await next.writeOrigin(o, null);
   }
 
@@ -319,9 +337,15 @@ try {
     const { readFileSync } = await import("node:fs");
     const server = serverSource();
     const toolsApi = server.slice(server.indexOf('app.get("/api/index/tools"'), server.indexOf('app.get("/api/index/tools"') + 2500);
-    const toolsPage = server.slice(server.indexOf('app.get("/marketplace/tools"'), server.indexOf('app.get("/marketplace/tools"') + 2000);
+    const toolsPage = server.slice(server.indexOf('app.get("/marketplace/tools"'), server.indexOf('app.get("/marketplace/tools"') + 4500);
     ok(/const ready = directoryReadiness\(\);/.test(toolsApi) && /const ready = directoryReadiness\(\);/.test(toolsPage),
       "/api/index/tools and /marketplace/tools read the directory's readiness, not the index's alone");
+    ok(/if \(data\.pricePending\) return res\.set\("Retry-After"[^\n]*no-store/.test(toolsPage) && /if \(data\.pricePending\) \{\s*return res\.status\(503\)[^\n]*no-store/.test(toolsApi),
+      "while stored prices are filled in, no page asked for by price is cached, and the API asks the caller to come back");
+    ok(/function ourToolsAsIndexRows\(\) \{\s*const sellerName = brandName\(\);/.test(server), "our own rows read the site's name once, not once per tool");
+    const { indexToolsPage } = await import("../src/index-tools-page.js");
+    const page = (extra) => indexToolsPage("https://agent402.tools", { results: [], total: 1, matched: 0, ours: 0, thirdParty: 1, described: 0, ...extra }, [], { price: "paid" });
+    ok(/not filtered or sorted by price yet/.test(page({ pricePending: true })) && !/not filtered or sorted by price yet/.test(page({})), "the page says its rows are not filtered yet, and only then");
   }
 
   // ---- reconcile: stored origins the cache no longer holds are removed -------

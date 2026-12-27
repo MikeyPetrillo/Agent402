@@ -9,6 +9,7 @@
 // lookup it links to.
 // scripts/test-refund-status-word.js fails a reader that maps the words on
 // its own.
+import { isHostedService } from "./operator-identity.js";
 
 /** A row status as the refund lookup names it: `blocked` reads `held`. */
 export function publicRefundStatus(status) {
@@ -29,7 +30,7 @@ export function refundAnswerStatus(status) {
 
 /** The sentence every refused payment's answer gives for a `remitted` row:
  *  the amount is no longer ours to pay; the state program holds it. */
-export const REMITTED_ANSWER = "Its refund went unclaimed for three years and was reported and paid to the North Carolina unclaimed property program, where the owner can claim it; it is no longer paid by us.";
+export const REMITTED_ANSWER = `Its refund went unclaimed for three years and was reported and paid to ${isHostedService() ? "the North Carolina" : "a state's"} unclaimed property program, where the owner can claim it; it is no longer paid by us.`;
 
 // The row an answer leads with: the one furthest from repaid, so a
 // transaction with a debt still owed never reads as settled.

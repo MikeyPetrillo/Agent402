@@ -222,6 +222,39 @@ const { mcpLoopbackHeaders, isMcpLoopback, loopbackDeadlineOf, CONNECTOR_SETTLE_
   ok(a2?.statusCode === 402 && a2.response.body.requiredSeconds === SLOW_TOOL_SECONDS.tts, "an Algorand payment short of a slow tool's figure is answered the route's 402, at the figure its guard always used");
   let a3 = null; try { await createRailValidityGuard({ answer: async () => null, refusal: () => new Error("x"), mark: () => {}, lifeOf: avmLife(5), log: () => {} })({ headers: {} }, "crypto-price"); } catch (x) { a3 = x; }
   ok(a3?.statusCode === 422, "with no 402 to build, the refusal is the 422 it always was");
+  // An Algorand payment on a default-length route with less than the default
+  // plus the settle allowance left is still admitted, and asks for its payment
+  // to be taken before the run (so the run is paid whatever the window cuts).
+  {
+    const { paymentLifeAsksSettleFirst } = rv;
+    const { DEFAULT_REQUIRED_SECONDS, AVG_ROUND_SECONDS } = await import("../src/avm-validity.js");
+    const algosdk = (await import("algosdk")).default;
+    const acct = algosdk.generateAccount();
+    const avm = (lastValid) => {
+      const sp = { fee: 1000, flatFee: true, minFee: 1000, firstValid: lastValid - 10, lastValid, genesisID: "mainnet-v1.0", genesisHash: new Uint8Array(Buffer.from("wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", "base64")) };
+      const stx = Buffer.from(algosdk.makePaymentTxnWithSuggestedParamsFromObject({ sender: acct.addr, receiver: acct.addr, amount: 1, suggestedParams: sp }).signTxn(acct.sk)).toString("base64");
+      return { x402Version: 2, accepted: { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=" }, payload: { paymentGroup: [stx], paymentIndex: 0 } };
+    };
+    const ROUND = 50_000_000;
+    const lifeAt = async (seconds, slug = "crypto-price") => railPaymentLife(reqWith(avm(ROUND + Math.round(seconds / AVG_ROUND_SECONDS))), slug, { roundNow: async () => ROUND });
+    const short = await lifeAt(22.4), stock = await lifeAt(28), slowRoute = await lifeAt(50.4, "tts");
+    ok(short?.rail === "avm" && short.requiredSeconds === DEFAULT_REQUIRED_SECONDS && short.remainingSeconds >= DEFAULT_REQUIRED_SECONDS && short.remainingSeconds < DEFAULT_REQUIRED_SECONDS + RAIL_SETTLE_ALLOWANCE_SECONDS && short.settleFirst === true,
+      `an Algorand payment with ${short?.remainingSeconds?.toFixed(1)} s left on a default route is admitted and asks to settle first (${JSON.stringify(short)})`);
+    ok(stock?.settleFirst === false && stock.remainingSeconds >= DEFAULT_REQUIRED_SECONDS + RAIL_SETTLE_ALLOWANCE_SECONDS, "control: algokit's default window (about 28 s) is settled after the run as before");
+    ok(slowRoute?.settleFirst === false && slowRoute.requiredSeconds === SLOW_TOOL_SECONDS.tts + RAIL_SETTLE_ALLOWANCE_SECONDS, "control: a route with a named figure keeps its own rule");
+    const lifeGuard = (life) => createRailValidityGuard({ answer: async (req, body) => ({ status: 402, headers: {}, body }), refusal: (a, t) => Object.assign(new Error(t), { statusCode: 402, response: a }), mark: () => {}, lifeOf: async () => life, log: () => {} });
+    const r1 = { headers: {} }, r2 = { headers: {} }, r3 = { headers: {} };
+    let e1 = null; try { await lifeGuard(short)(r1, "crypto-price"); } catch (x) { e1 = x; }
+    await lifeGuard(stock)(r2, "crypto-price");
+    let e3 = null; try { await lifeGuard({ ...short, remainingSeconds: 12, settleFirst: true })(r3, "crypto-price"); } catch (x) { e3 = x; }
+    ok(e1 === null && paymentLifeAsksSettleFirst(r1) === true && runWindowEndsAt(r1) != null && paymentLifeAsksSettleFirst(r2) === false && paymentLifeAsksSettleFirst({}) === false && paymentLifeAsksSettleFirst(null) === false, "the guard refuses nobody for it: it marks the request, and only that request");
+    ok(e3?.statusCode === 402 && paymentLifeAsksSettleFirst(r3) === false, "control: a payment under the route's own figure is still answered the route's 402, and is marked for nothing");
+    const serverSrc = src("src/server.js");
+    const plan = serverSrc.slice(serverSrc.indexOf("async function settleFirstPlanFor("), serverSrc.indexOf("async function refuseUnsettledWallet("));
+    ok(/if \(!due && settleFirstEnabled\(\) && kind === "exact" && lane !== BATCH_LANE && paymentLifeAsksSettleFirst\(req\)\) due = \{ reason: "payment-life" \};/.test(plan) && plan.indexOf("paymentLifeAsksSettleFirst(req)") < plan.indexOf("if (!due) return null;")
+      && serverSrc.indexOf("await assertRailValidityCovers(req, tool.slug);") < serverSrc.indexOf("settleFirst = await settleFirstPlanFor(req, res, tool);"),
+      "the settle-first plan reads the mark after the payment's life was read, on a route with a settle point, and arms the run");
+  }
   const server = src("src/server.js");
   ok(server.includes("await assertRailValidityCovers(req, tool.slug);") && server.indexOf("await assertRailValidityCovers(req, tool.slug);") < server.indexOf("withRunWindowCeiling(req, () => tool.handler(input, req))"), "the dispatcher reads the payment's life before the handler");
   ok(/exactRequiredOf\(req\)\) return;/.test(server), "the composite guard counts no such refusal against the buyer");

@@ -1,7 +1,7 @@
 {
   "name": "agent402-runner-tools",
-  "version": "0.4.2",
-  "description": "Agent402 tools for use with the OpenAI Agents SDK (Agentic Finance over x402 or MPP): turn Agent402's catalog of 500+ pay-per-call tools and skill packs into agent tools via four meta-tools (find/route/call/about), including the cross-seller x402 router. Free via proof-of-work for the pure-CPU tools, or pay per call in USDC on 10 chains or USDG on Robinhood Chain. Formerly agent402-openai-agents.",
+  "version": "0.4.3",
+  "description": "Agent402 tools for use with the OpenAI Agents SDK (Agentic Finance over x402 or MPP): Agent402's 500+ pay-per-call tools and skill packs as agent tools, through four meta-tools (find/route/call/about). Formerly agent402-openai-agents.",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
@@ -15,6 +15,10 @@
     "index.js",
     "known-assets.js",
     "mpp-guard.js",
+    "errors.js",
+    "async-job.js",
+    "settings.js",
+    "errors.d.ts",
     "index.d.ts",
     "README.md"
   ],
@@ -22,7 +26,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test.js"
+    "test": "node -e \"const t=['test.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\""
   },
   "keywords": [
     "openai",

@@ -30,9 +30,11 @@ let slowMs = 0, broken = false;
 const WIRES = [
   ["evm", () => ({ validForSeconds: 16 }), 9_000],
   ["svm", () => ({}), 5_000],
-  ["avm", () => ({ avmLastValid: roundNow() + 8 }), 16_000],
+  ["avm", () => ({ avmLastValid: roundNow() + 10 }), 26_000],
 ];
-// Algorand's round as the server counts it on from the one it read: 8 rounds are about 22 s.
+// Algorand's round as the server counts it on from the one it read: 10 rounds
+// are 28 s (a stock client's window), so the run's window is 22 s. A payment
+// with less than 26 s left is taken before its run instead (the last case below).
 const T0 = Date.now(), roundNow = () => 1500 + Math.floor((Date.now() - T0) / (AVG_ROUND_SECONDS * 1000));
 
 rig = await bootPaidWires({ label: "short-payment-cut-runs", env: () => ({ ...LIFE, REFUND_OWED_NOTICE_MINUTES: "0", X402_UPTO_NETWORKS: "eip155:8453" }) });
@@ -68,6 +70,17 @@ try {
     broken = false;
     const f3 = rig.st.events.length, r3 = await rig.pay(third, CHAT, opts());
     await ok(r3.status === 200 && orderOf(third, f3)[0] === "upstream", `${wire}: control, a model that fails fast counts against nobody (${r3.status} ${orderOf(third, f3)})`);
+  }
+  // An Algorand payment admitted with 20 to 26 s left (8 rounds, about 22 s)
+  // is taken BEFORE its run on its wallet's first call, so a run its window
+  // (16 s) would have cut is paid and completes. Nobody is refused.
+  {
+    const w = await funded("avm"), from = rig.st.events.length;
+    slowMs = 18_000;
+    const r = await rig.pay(w, CHAT, { avmLastValid: roundNow() + 8 });
+    slowMs = 0;
+    await ok(r.status === 200 && orderOf(w, from)[0] === "settle" && orderOf(w, from).includes("upstream") && rig.outcomesOf(w).settled === 1,
+      `avm: a first payment with about 22 s left is paid BEFORE its upstream call and its run completes past the window (${r.status} ${orderOf(w, from)} ${JSON.stringify(rig.outcomesOf(w))} ${r.status !== 200 ? r.text.slice(0, 200) : ""})`);
   }
   // An upto payment cannot settle first: after its cut runs its wallet is asked
   // for an exact one, uncharged, before anything runs.
@@ -115,6 +128,27 @@ try {
     const os = await Promise.all(Array.from({ length: 8 }, () => rig.pay(o, CHAT)));
     slowMs = 0;
     await ok(os.every((r) => r.status === 200) && orderOf(o, at)[0] === "upstream", `control: eight ordinary payments at once are served first (${os.map((r) => r.status)} ${orderOf(o, at).slice(0, 3)})`);
+  }
+  // What a wallet has paid is what its runs going may come to, beyond the first few, before they settle first.
+  {
+    // One cheap payment behind it buys no burst: past the ones that may run unpaid, each is paid first and served.
+    const HASH = { method: "POST", path: "/api/hash", body: { text: "cut" } };
+    const w = await funded("evm");
+    const cheap = await rig.pay(w, HASH), had = rig.outcomesOf(w).settled;
+    slowMs = 9_000;
+    const rs = await Promise.all(Array.from({ length: 8 }, () => rig.pay(w, CHAT, { validForSeconds: 16 })));
+    slowMs = 0;
+    const paid = rs.filter((r) => r.status === 200).length, unpaid = rs.length - paid;
+    await ok(cheap.status === 200 && had === 1 && unpaid <= CUT_RUNS_MAX + 1 && paid >= 8 - CUT_RUNS_MAX - 1 && rig.outcomesOf(w).settled === had + paid, `a wallet with one cheap payment behind it: eight short payments at once, at most ${CUT_RUNS_MAX + 1} run unpaid, none refused (${rs.map((r) => r.status)} ${JSON.stringify(rig.outcomesOf(w))})`);
+    // A buyer whose payments cover the runs it has going is served first, as ever.
+    const reg = await funded("evm");
+    for (let i = 0; i < 2; i++) await rig.pay(reg, CHAT);
+    const at = rig.st.events.length;
+    slowMs = 1_000;
+    const os = await Promise.all(Array.from({ length: 8 }, () => rig.pay(reg, CHAT, { validForSeconds: 45 })));
+    slowMs = 0;
+    const order = orderOf(reg, at);
+    await ok(os.every((r) => r.status === 200) && order.slice(0, 8).every((x) => x === "upstream") && rig.outcomesOf(reg).settled === 10, `control: a buyer that has paid for two such runs has eight going at once, each served first and paid after (${os.map((r) => r.status)} ${order.slice(0, 9)})`);
   }
   // GATEWAY_SETTLE_FIRST=off: no run settles first, cut runs or not.
   await rig.stop();

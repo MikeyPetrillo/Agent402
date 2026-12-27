@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (120 scripts, one process each)
+# @step 1: Offline suites (124 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -185,6 +185,12 @@ t node scripts/test-router-people-delivery.js
 t node scripts/test-router-people-company-worded.js
 # Sellers whose terms forbid passing their data on stay listed and are never labeled eligible or paid, on any chain (synthetic digests, offline, one free boot)
 t node scripts/test-router-listed-only.js
+# Licensed market data (stock, option and currency-market prices) stays listed and is resold only from a seller on the operator's clearance list, which ships empty; the stock tools' refusal points to the directory (offline)
+t node scripts/test-licensed-market-data.js
+# The licensed market data rule on listings shaped like the index's, classed by hand: exchange, vendor and unclear rows stay listed only, the rows it sets aside and keeps are pinned by count, a listing that says both stays in, a restricted venue is never lifted (offline fixture)
+t node scripts/test-licensed-market-data-rows.js
+# The operator clears licensed market data one seller or one route at a time: both lists ship empty, a route digest clears that method, origin and path and no other route of its seller, never a restricted venue, the helper prints the digests the server matches, and a seller that states a source and terms in every field is still listed only (offline)
+t node scripts/test-licensed-market-data-clearance.js
 # The personal-data classifier refuses everything the frozen main copy refused, except a phrase a list separator parts outside brackets or a lookup reached only through a tag; reported bypasses, a person-data output fuzz, the owner's buyable listings, denied owner outputs, linear time (offline, seeded corpus)
 t node scripts/test-route-category-differential.js
 # The personal-data rule and the hand-off families against real outside listing texts, scrubbed: every verdict frozen, every difference from main reviewed (offline fixture)
@@ -215,6 +221,8 @@ t node scripts/test-solana-leaderboard.js
 t node scripts/test-solana-leaderboard-checkpoint.js
 # Solana history reads public RPC first: keyed lane on 429/timeout/null, identical board, throws when every lane is down, pacing, counters (offline stub RPCs)
 t node scripts/test-solana-history-rpc.js
+# An owner's Solana token accounts read in one place: the scan while a lane serves it, the associated account on a lane that does not, every site through the helper (offline stub RPCs)
+t node scripts/test-solana-token-accounts.js
 # The Solana activity scan resumes from its state (one process and across a restart), queues for the public lane, and keeps the keyed fallback inside the day's background share
 t node scripts/test-solana-activity-resume.js
 # Two boots on one store: the second serves a wallet's chart from its stored scan state with no transaction read

@@ -31,6 +31,7 @@
 // Deploy: see README.md. Requires the STATUS_PROBE_TOKEN secret.
 import { planTitleAdoption, currentTitleFor } from "./previous-issue-titles.js";
 import { REOPEN_WINDOW_MS, reopenCandidate } from "./reopen-window.js";
+import { pushAlertUrl, pushEvents, sendPushAlert } from "./push-alert.js";
 
 const REQUIRED_NETWORK = "eip155:8453"; // Base is always expected in the offer
 const CATALOG_FLOOR = 400; // matches the heartbeat + sync-count floor
@@ -1281,10 +1282,12 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
     // reads pending until the next retry pass lands the mark, seconds after
     // a store blip, so the page reads alert=sustained (pending held ten
     // minutes without a break). ok clears; pending with alert=ok does neither.
+    // The same word reads local, and alert=sustained after ten minutes of it,
+    // while payment claims keep falling back to one process's own claim.
     title: "Scheduled check needs review: replay-store-marks",
     verdict: ({ gateway: b }) => sustainedVerdict(b.replayStore, ["ok"]),
     body: () =>
-      "/api/gateway-status reports replayStore.alert=sustained: a settled payment's consumed mark has waited ten minutes or more to reach the shared store (Redis). This process refuses that payment from its own mark and the retry loop keeps writing it; until it lands, another container does not see the mark and a restart drops it. Check the Redis service and the server log for [replay-guard] lines; the operator view of /api/gateway-status carries the counts. Auto-closes when replayStore.status reads ok.",
+      "/api/gateway-status reports replayStore.alert=sustained: a settled payment's consumed mark has waited ten minutes or more to reach the shared store (Redis). This process refuses that payment from its own mark and the retry loop keeps writing it; until it lands, another container does not see the mark and a restart drops it. Check the Redis service and the server log for [replay-guard] lines; the operator view of /api/gateway-status carries the counts. The same alert reads sustained when replayStore.status is local: for ten minutes or more, payment claims on routes that do not require the shared claim have been taken on one process alone because the store did not answer (claimFallbacks on the operator view carries the count and the rate over the last hour); each payment is still charged once, but a second container would not refuse it. Auto-closes when replayStore.status reads ok.",
   },
   {
     // The route judgment's daily token ceiling (jevSpend, src/tool-judge.js):
@@ -2114,8 +2117,14 @@ export async function run(env, timing = {}) {
   // Independent of the probe result: the balance and reachability alarms are
   // healthy-path work too, and their only other observer runs every few hours.
   const catchUp = env.GITHUB_ISSUES_TOKEN ? await readCatchUp(env.GITHUB_ISSUES_TOKEN) : null;
-  const alarms = await syncAlarms(env, { openList, probe: { paywallObserved: paywall?.observed === true, catchUp }, ...(timing.sleep ? { sleep: timing.sleep, confirmDelayMs: 0 } : {}) })
+  // The optional push channel (src/push-alert.js): off unless ALERT_WEBHOOK_URL
+  // is set. Its one POST comes out of the issue-write budget, so the worst
+  // run makes no more subrequests with it on.
+  const pushUrl = pushAlertUrl(env.ALERT_WEBHOOK_URL);
+  const alarms = await syncAlarms(env, { openList, probe: { paywallObserved: paywall?.observed === true, catchUp }, ...(pushUrl ? { maxWrites: MAX_ISSUE_WRITES - 1 } : {}), ...(timing.sleep ? { sleep: timing.sleep, confirmDelayMs: 0 } : {}) })
     .catch((e) => ({ opened: [], closed: [], bad: [], error: String(e?.message || e).slice(0, 100) }));
+  const events = pushUrl ? pushEvents({ outage, alarms, downTitle: DOWN_TITLE }) : [];
+  const push = events.length ? await sendPushAlert(pushUrl, events, { repo: ISSUES_REPO }) : null;
   const alarmLine = alarms.error
     ? `alarms skipped (${alarms.error})`
     : `alarms bad=[${alarms.bad.join(" ")}] opened=[${alarms.opened.join(" ")}]${alarms.commented?.length ? ` commented=[${alarms.commented.join(" ")}]` : ""} closed=[${alarms.closed.join(" ")}]${alarms.deferred?.length ? ` deferred=[${alarms.deferred.join(" ")}]` : ""}`;
@@ -2126,8 +2135,10 @@ export async function run(env, timing = {}) {
   const paywallLine = paywall?.observed === false ? ` | paywall NOT observed (${paywall.reason})` : "";
   // An unreadable run list neither pages nor closes, so it is logged every time.
   const catchUpLine = catchUp?.error ? ` | scheduled-runs NOT read (${catchUp.error})` : "";
-  console.log(`status-probe: ${fails.length ? `FAILS ${fails.join(" ")}` : "all healthy"} | ${paidLine}${paywallLine}${catchUpLine} | recorded=${recorded} | ${alarmLine} | ${outageLine}`);
-  return { ok: true, recorded, fails, components, paidCall, paywall, catchUp, alarms, outage };
+  // The push's result by status only, never its address.
+  const pushLine = push ? ` | push ${push.sent ? "sent" : `NOT sent (${push.error || push.status})`} events=${push.events}` : "";
+  console.log(`status-probe: ${fails.length ? `FAILS ${fails.join(" ")}` : "all healthy"} | ${paidLine}${paywallLine}${catchUpLine} | recorded=${recorded} | ${alarmLine} | ${outageLine}${pushLine}`);
+  return { ok: true, recorded, fails, components, paidCall, paywall, catchUp, alarms, outage, ...(push ? { push } : {}) };
 }
 
 export default {

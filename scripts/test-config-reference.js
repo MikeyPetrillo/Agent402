@@ -38,6 +38,14 @@ const stalePatterns = Object.keys(config.patterns || {}).filter((t) => !scan.tem
 ok(missingPatterns.length === 0 && stalePatterns.length === 0, `every name built at run time has its pattern listed, and no listed pattern is gone${list([...missingPatterns, ...stalePatterns])}`);
 const dollars = Object.entries(config.vars).filter(([, d]) => /\$\s?\d|—/.test(d)).map(([n]) => n);
 ok(dollars.length === 0, `no purpose line carries a dollar figure or an em dash${list(dollars)}`);
+// A purpose that ends in a bare "(on)" reads as the setting's default. A switch says how it is turned on and what it is unset.
+const bareState = Object.entries(config.vars).filter(([, d]) => /\((?:on|off)\)\.?$/.test(String(d).trim())).map(([n]) => n);
+ok(bareState.length === 0, `no purpose line ends in a bare (on) or (off): say "Set to on to ..." and "(off by default)"${list(bareState)}`);
+{
+  const { mediaMeterEnabled } = await import("../src/gateway-meter.js");
+  const { webBotAuthEnabled } = await import("../src/web-bot-auth.js");
+  for (const [n, read] of [["METERED_MEDIA", mediaMeterEnabled], ["WEB_BOT_AUTH", webBotAuthEnabled]]) ok(read({}) === false && read({ [n]: "on" }) === true && /^Set to on to .*\(off by default\)\.$/.test(config.vars[n]), `${n} is off unless set to on, and its purpose line says so`);
+}
 // A default that reads as a cost (a gas, fee, query or relayer figure, a
 // margin or markup, an exchange rate the server prices gas with) is never
 // printed: the variable is listed in docs/configuration.json `withheldDefaults`
@@ -178,6 +186,12 @@ ok(defaultOf("PLANTED_A", ["process.env.PLANTED_A || \"x\""]) === "x" && default
     EVM_VALIDITY_FLOOR: async () => (await import("../src/evm-validity.js")).evmValidityMode({}),
     // The task and job run bound the loopback dispatcher's waits are derived from (src/run-limits.js).
     AGENT402_MCP_TASK_RUN_MS: async () => unset(["AGENT402_MCP_TASK_RUN_MS"], async () => String((await import("../src/run-limits.js")).taskRunMs())),
+    // The Tempo tokens offered with the variable unset: the names the shared reader falls back to (src/tempo-currencies.js).
+    TEMPO_CURRENCY: async () => {
+      const m = await import("../src/tempo-currencies.js");
+      const names = m.tempoCurrencyList({}).map((a) => m.TEMPO_DOLLAR_TOKENS.find((t) => t.address === a)?.alias).join(",");
+      return names === m.TEMPO_DEFAULT_CURRENCY && m.tempoCurrencyList({ TEMPO_CURRENCY: " " }).join() === m.tempoCurrencyList({}).join() ? names : null;
+    },
     // With no keyed lane configured, the first Solana endpoint read (src/rpc-terms.js).
     SOLANA_RPC_URL: async () => unset(["SOLANA_RPC_URL", "ALCHEMY_API_KEY"], async () => (await import("../src/rpc-terms.js")).defaultSolanaRpcs({})[0] ?? null),
   };

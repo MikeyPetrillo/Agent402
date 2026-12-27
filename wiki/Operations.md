@@ -1,6 +1,6 @@
 # Operations
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Deploys and production probes run through GitHub Actions (`deploy.yml` and `heartbeat.yml` are the two described here; the repository carries others for canaries, refunds and listings); production runs on Railway: the main service (one or more replicas) with a Postgres state database, plus the render worker, the Stellar facilitator and the decide service as their own services.
 

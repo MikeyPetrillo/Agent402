@@ -69,6 +69,44 @@ export function createTokenBudget({ ratePerSecMs, burstMs, debtMs = burstMs, max
   };
 }
 
+/**
+ * A short wait at a shared compute budget, in place of an immediate refusal.
+ *
+ * The shared discovery budget is charged after a search runs and is read over
+ * one rolling second, so a single caller's own first search (a few hundred
+ * milliseconds on a full index) could put the budget over for the second that
+ * follows, and its next search, sent at once, was answered 503: a new agent's
+ * first three calls saw it on two. The budget frees within its window, so a
+ * search that arrives while it is over is held here for up to `waitMs` and
+ * runs as soon as the budget reads under; only one still over after the wait
+ * is refused, as before. A held search costs no compute. At most `maxWaiters`
+ * are held at once (the next is refused at once, as before), and each one
+ * admitted after a wait charges `reserveMs` to the budget as it starts, so a
+ * group of waiters is let through a few per window and never all together.
+ * `waitMs` 0 turns the wait off.
+ */
+export function createBudgetGrace({ budget, waitMs = 1500, maxWaiters = 16, stepMs = 50, reserveMs = 200, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let waiting = 0, admittedAfterWait = 0, refused = 0;
+  return {
+    /** Resolves true when the search may run, false when it is refused. */
+    async admit() {
+      if (!budget.over(now())) return true;
+      if (!(waitMs > 0) || waiting >= maxWaiters) { refused++; return false; }
+      waiting++;
+      const until = now() + waitMs;
+      try {
+        while (now() < until) {
+          await sleep(Math.max(1, Math.min(stepMs, until - now())));
+          if (!budget.over(now())) { budget.record(reserveMs, now()); admittedAfterWait++; return true; }
+        }
+        refused++;
+        return false;
+      } finally { waiting--; }
+    },
+    status() { return { waiting, admittedAfterWait, refused, waitMs, maxWaiters }; },
+  };
+}
+
 const LAG_SHED_MS = Number(process.env.SHED_LAG_MS) || 250;
 const INFLIGHT_SHED = Number(process.env.SHED_INFLIGHT) || 400;
 const counters = { shed: 0, shedLag: 0, shedInflight: 0, discoveryBudget: 0, discoveryInflight: 0, discoveryDeadline: 0, chainSellerView: 0, shedOther: 0, since: Date.now() };

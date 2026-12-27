@@ -1,6 +1,6 @@
 # Reports and Monitors
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Beside the 500+ per-call tools, Agent402 sells **outcome-priced report products** (one payment, one finished report) and **monthly monitors** that re-run a report when something changes. The same report endpoint serves two front doors:
 
@@ -37,7 +37,7 @@ Each report is a `POST` with a JSON body; the price is the whole outcome, not a 
 | `POST /v1/linkedin-article` | $1.10 | `{ topic, angle?, audience?, tone?, author?, cta?, length?, images?, hashtags? }` | Professional article package, ready to publish, formatted for posting on LinkedIn (not affiliated with LinkedIn): grounded web research with cited sources, three headline options, a hook-first body under subheads with facts linked to their sources, key takeaways, a companion post with hashtags, and generated images delivered in the sizes LinkedIn uses (article cover 1920x1080, link-share 1200x627, feed square and portrait, in-article 16:9). It delivers the package; it never posts |
 | `POST /v1/ipo-report` | $0.05 | `{ days?, keyword? }` | Deterministic IPO pipeline digest: 424B4 final prospectuses and S-1 / F-1 registrations on SEC EDGAR in the window, each filer classified (IPO, follow-on, SPAC) from its own EDGAR history, optional keyword filter on the filer's name. No synthesis, filing facts only |
 
-Every report route is wallet-only (no proof-of-work tier) and is listed in [`/api/pricing`](https://agent402.tools/api/pricing), `/openapi.json` and on its own `/tools/{slug}` page with a sample output. They are not cached: each call is a fresh run.
+Every report route is paid-only (no proof-of-work tier) and is listed in [`/api/pricing`](https://agent402.tools/api/pricing), `/openapi.json` and on its own `/tools/{slug}` page with a sample output. They are not cached: each call is a fresh run.
 
 One more report sits behind a server switch: with `CONTRACTOR_REPORT=on` a server also lists the model-backed federal contractor report (slug `contractor-report`, input `{ recipient, match? }`: a company name or its 12-character UEI, written from USAspending.gov award records). A name that fits several organizations and none exactly is answered with the candidates and their UEIs before any report is written; `"match": "any"` reports on every match. Without the switch the report is not listed or sold and its route answers a free 503; `/api/pricing` on the server you call shows whether it is offered and at what price.
 

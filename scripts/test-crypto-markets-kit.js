@@ -862,9 +862,11 @@ ok(!("tickers" in exp.exchange), "exchanges: profile does not relay the 70KB tic
 
 reset();
 routes = {
-  "/api/v3/exchanges/binance/tickers": (u) => {
-    ok(u.searchParams.get("coin_ids") === "ethereum,bitcoin" && u.searchParams.get("page") === "2" && u.searchParams.get("include_exchange_logo") === "false", "exchange-tickers: coin_ids + page forwarded");
-    return jsonRes(200, { name: "Binance", tickers: [
+  // The exchange's own document carries its 100 largest markets by volume; the
+  // paged ticker list (/exchanges/{id}/tickers) is never read.
+  "/api/v3/exchanges/binance": (u) => {
+    ok([...u.searchParams.keys()].length === 0, "exchange-tickers: the exchange's document is read, with no page and no coin filter sent upstream");
+    return jsonRes(200, { name: "Binance", description: "a long text the tool never reads", tickers: [
       { base: "ETH", target: "USDT", coin_id: "ethereum", target_coin_id: "tether", last: 2424.51, volume: 412000.5, converted_last: { btc: 0.0314, usd: 2424.6 }, converted_volume: { usd: 998000000 }, bid_ask_spread_percentage: 0.010004, trust_score: "green", is_anomaly: false, is_stale: false, trade_url: "https://www.binance.com/en/trade/ETH_USDT", last_traded_at: "2026-08-22T13:19:30+00:00" },
       { base: "BTC", target: "USDT", coin_id: "bitcoin", last: 77000, volume: 1, converted_last: {}, converted_volume: {}, trust_score: null, is_anomaly: true, is_stale: true },
       { base: "ETH", target: "USDC", coin_id: "ethereum", last: 2449, volume: 800, converted_last: { usd: 2449.0 }, converted_volume: { usd: 2000000 }, bid_ask_spread_percentage: 0.5, trust_score: "yellow", is_anomaly: false, is_stale: false },
@@ -872,8 +874,28 @@ routes = {
     ] });
   },
 };
-const tk = await h("exchange-tickers")({ exchange: "binance", coins: "ethereum, bitcoin", page: 2, limit: 2 });
-ok(tk.exchangeName === "Binance" && tk.count === 2 && tk.coins.join() === "ethereum,bitcoin" && tk.page === 2, "exchange-tickers: limit trims, filters echoed");
+const tk = await h("exchange-tickers")({ exchange: "binance", coins: "ethereum, bitcoin", page: 1, limit: 2 });
+ok(tk.exchangeName === "Binance" && tk.count === 2 && tk.coins.join() === "ethereum,bitcoin" && tk.page === 1, "exchange-tickers: limit trims, filters echoed");
+ok(tk.tickersRead === 4 && tk.scope === "the exchange's 4 largest markets by volume, filtered to the coins asked for", `exchange-tickers: the answer states the markets read and the filter (${tk.scope})`);
+{
+  // Every market read, no coin filter: the row with no coin id is listed too.
+  const all = await h("exchange-tickers")({ exchange: "binance", limit: 100 });
+  ok(all.count === 4 && all.tickersRead === 4 && all.scope === "the exchange's 4 largest markets by volume" && all.tickers[3].base === "X" && all.tickers[3].coinId === null, "exchange-tickers: without coins, every market read is listed");
+  const eth = await h("exchange-tickers")({ exchange: "binance", coins: "ETHEREUM", limit: 100 });
+  ok(eth.count === 2 && eth.tickers.every((t) => t.coinId === "ethereum") && eth.tickersRead === 4, "exchange-tickers: coins is matched here, among the markets read");
+  // One page: a page past the first is the caller's 400, before any read.
+  const before = Object.keys(routes).length;
+  for (const page of [2, 100]) {
+    let err = null;
+    try { await h("exchange-tickers")({ exchange: "binance", page }); } catch (e) { err = e; }
+    ok(err?.statusCode === 400 && /"page" is 1, the only page/.test(err.message), `exchange-tickers: page=${page} is refused with the reason (${err?.statusCode})`);
+  }
+  let v = null;
+  try { CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "exchange-tickers").validateInput({ exchange: "binance", page: 2 }); } catch (e) { v = e; }
+  ok(v?.statusCode === 400 && before === Object.keys(routes).length, "exchange-tickers: the page check runs in validateInput, before payment");
+  const def = CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "exchange-tickers");
+  ok(def.discovery.inputSchema.properties.page.maximum === 1 && /100 largest markets by volume/.test(def.description) && !/pages of up to 100/.test(def.description), "exchange-tickers: the listing and the schema state the one page read");
+}
 ok(tk.tickers[0].base === "ETH" && tk.tickers[0].trust === "green" && tk.tickers[0].anomaly === false && tk.tickers[0].lastTradedAt === "2026-08-22T13:19:30.000Z" && !("tradeUrl" in tk.tickers[0]) && !("targetCoinId" in tk.tickers[0]), "exchange-tickers: ticker shape, without the source's trade link");
 ok(tk.tickers[1].volumeSharePct === null && tk.tickers[1].anomaly === true && tk.tickers[1].stale === true && tk.tickers[1].trust === null && tk.tickers[1].flags.join() === "stale,anomaly", "exchange-tickers: sparse ticker -> nulls, flags boolean");
 ok(rawKeysOf(tk).length === 0 && !/2424\.51|412000\.5|2424\.6|998000000|0\.0314|0\.010004|77000|lastUsd":|spreadPct":/.test(JSON.stringify(tk)), `exchange-tickers: no market's price, volume or quoted spread is in the answer (${rawKeysOf(tk).join(", ") || "none"})`);

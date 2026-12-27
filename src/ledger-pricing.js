@@ -2,6 +2,7 @@
 // Two-plan split (FREE / PAID), price-by-category receipt table, "beat the
 // token math" comparison card, CTA, compact footer.
 
+import { sellerAdMention } from "./seller-ads-copy.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
@@ -49,6 +50,8 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const freeCount = tools.filter(isComputePayable).length;
   // Tools keyed on the signed payer are sold on the EVM rails alone (src/payments.js).
   const identityCount = tools.filter(isIdentityBoundRoute).length;
+  // Tools sold from a credits key alone (`creditsOnly`): no wallet payment reaches them.
+  const creditsOnlyCount = tools.filter((d) => d.creditsOnly === true).length;
 
   // Lightning (src/lightning-pay-copy.js) beside the chains while any of its
   // wires is on; null, and the page names no Lightning option, while all are off.
@@ -63,13 +66,18 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const wires = mpp ? "x402 or MPP" : "x402";
   const payHtml = esc(leadForSurface({ cards: credits, mpp }).pay).replace("by card", `<a id="pricing-card-path" href="${creditsUrlFrom("", OWN_SURFACE_SOURCES.pricing)}" style="color:var(--ink);">by card</a>`);
 
+  const adMention = sellerAdMention({ style: "font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;", linkStyle: "color:var(--ink);" });
+
   const canonical = baseUrl + "/pricing";
   // The card path is in the title only while credits are on sale (worded by
   // creditsPayShort: crypto only while CREDITS_CRYPTO is on).
   const title = credits
     ? `Pricing - pay per call by ${creditsPayShort()} or x402, 500+ tools | Agent402`
     : `Pricing - x402 pay-per-call, 500+ tools | Agent402`;
-  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, the rest of the 500+ from ${floor}.`;
+  // Every way to pay this page lists, in its first sentence (a search result
+  // shows little more): credits only while they are on sale, worded by
+  // creditsPayShort like the title.
+  const description = `Pay per call ${credits ? `with prepaid credits (bought by ${creditsPayShort()}), ` : ""}from a wallet in ${RAILS_SHORT}, or free with proof-of-work. From ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, the rest of the 500+ from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   // On the dark paid card the tick is --accent-lit: panels never take the page accent.
@@ -180,7 +188,8 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
         <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 var(--sp-4h);">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
         <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 var(--sp-4h);">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
         <div style="display:flex;flex-direction:column;gap:var(--sp-2);font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:var(--sp-4h);">
-          ${check(`Every tool on an EVM chain, including browser and memory`, true)}
+          ${check(`Every ${creditsOnlyCount ? "wallet-paid tool" : "tool"} on an EVM chain, including browser and memory`, true)}
+          ${creditsOnlyCount ? check(`${fmtNum(creditsOnlyCount)} ${creditsOnlyCount === 1 ? "tool is" : "tools are"} paid from a prepaid credits key only`, true) : ""}
           ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`, true) : ""}
           ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries", true)}
           ${check("Non-custodial on this rail: you sign, we hold no balance", true)}
@@ -207,7 +216,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
       ${gatewayRows.map((r, i) => receiptRow(r[0], r[1], i === gatewayRows.length - 1)).join("\n      ")}
     </div>
     <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-3);">full wire format: <a href="/docs#gateway" class="ml-tap" style="color:var(--faint);">/docs</a></div>
-    <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-2) 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${credits ? ' <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits, bought by card</a> pay this gateway and most paid tools with no wallet.' : ""}</p>
+    <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-2) 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${credits ? ` <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits</a>, bought by ${creditsPayShort()}, pay for this gateway and most paid tools with no wallet.` : ""}</p>
   </section>
 
   <!-- The volume path: an x402 exact payment is one authorization signed and
@@ -237,7 +246,14 @@ ${walletPerks.length ? `
     ${walletPerks.map(([key, line]) => `<p data-wallet-price="${key}" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-2);">${esc(line)}</p>`).join("\n    ")}
   </section>
 ` : ""}
-  <!-- CTA -->
+${adMention ? `
+  <!-- For a seller: the optional ad, only while a place for one is sold. -->
+  <section id="seller-ad" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-3);">If you sell an API</h2>
+    <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-2);">Listing it is free: <a href="/sell" style="color:var(--ink);">/sell</a>.</p>
+    ${adMention}
+  </section>
+` : ""}  <!-- CTA -->
   <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     <div style="border:1px solid var(--hairline);background:var(--panel);padding:var(--sp-6) var(--sp-6);display:flex;align-items:center;justify-content:space-between;gap:var(--sp-5);flex-wrap:wrap;border-radius:var(--radius);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0;color:var(--on-panel);">Start on the free tier</h2>

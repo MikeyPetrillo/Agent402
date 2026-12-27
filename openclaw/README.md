@@ -4,8 +4,8 @@ Part of [Agent402](https://agent402.tools), open source and self-hostable. Agent
 
 Agent402 as a model provider for use with [OpenClaw](https://openclaw.ai): explicit models
 **priced per request** from the body by default (metered), and the auto-routed
-tier at a **flat per-call price**, paid in **USDC over x402** from a wallet or with a
-prepaid credits key (agent402.tools/credits says whether packs are on sale). The
+tier at a **flat per-call price**, paid with a prepaid credits key bought by card (agent402.tools/credits says whether
+packs are on sale) or in **USDC over x402** from a wallet. The
 same key and gateway reach Agent402's 500+ pay-per-call tools; credits pay
 Agent402's own services, so the routes that buy from an outside seller
 (the route-execute tiers, `seller-payability`, `decide-execute` and the flight routes) need a wallet.
@@ -20,16 +20,56 @@ Guide: https://agent402.tools/guides/openclaw-model-provider
 
 ```bash
 openclaw plugins install npm:agent402-model-provider
-npm i @x402/fetch @x402/evm viem                 # wallet payment (optional peers; skip with a credits key)
-npx agent402-model-provider setup --write        # no key? with the wallet packages present it generates a wallet and prints the address to fund
+AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write   # pay by card: a key from https://agent402.tools/credits
 openclaw gateway restart
 ```
 
+No key? Run `npx agent402-model-provider setup --write` on its own: it makes a
+wallet on this computer and prints the address to send USDC to on Base.
+Everything a wallet needs is installed with the plugin.
+
 Requires Node.js 22 or later.
 
-The wallet packages are optional peers, so nothing installs them for you:
-without them `setup` generates no wallet and prints what to install.
-With them, no credits key and no `AGENT402_WALLET_KEY`, `setup` generates an EVM
+**Installing with no terminal (an agent, a script, CI).** OpenClaw asks two
+questions during the install. With no terminal to answer them it stops at each
+one: first it stops the install and asks for `--force`, then it reports that
+the plugin `requires capability consent` and asks for `--accept-capabilities`. Each question has a flag, and passing the
+flag is giving that answer yourself:
+
+```bash
+openclaw plugins install npm:agent402-model-provider --force --accept-capabilities
+```
+
+- `--force` confirms a source outside ClawHub: it tells OpenClaw you trust this
+  npm package and its publisher without ClawHub's review. It also overwrites a
+  copy of the plugin that is already installed.
+- `--accept-capabilities` accepts what the plugin declares it does. This plugin
+  declares one capability, text inference as the model provider `agent402`:
+  OpenClaw hands it model requests, and it pays Agent402 for each one and
+  forwards it. `openclaw plugins inspect agent402` lists the declared
+  capabilities.
+
+The flags are consent, so read what each one grants before passing it. An agent
+running the install for someone asks that person first; in a terminal, the
+first form asks the same two questions.
+
+### The Agent402 skill for OpenClaw
+
+The plugin is the model provider. The skill is separate: one file,
+[`skills/openclaw/agent402/SKILL.md`](https://github.com/MikeyPetrillo/Agent402/blob/main/skills/openclaw/agent402/SKILL.md),
+that tells an OpenClaw agent when an Agent402 tool fits a task and how to call
+and pay for it. From a checkout of the repository:
+
+```bash
+git clone https://github.com/MikeyPetrillo/Agent402
+openclaw skills install ./Agent402/skills/openclaw/agent402 --global
+```
+
+`--global` installs into the shared skills folder
+(`~/.openclaw/skills/agent402/SKILL.md`); copying the file there by hand does
+the same. `openclaw skills list` then shows `agent402`.
+
+With no credits key and no `AGENT402_WALLET_KEY`, `setup` generates an EVM
 wallet into `~/.openclaw/agent402/wallet.key` (0600, the only copy, never
 printed) and prints its address: send it USDC on Base and every call is paid
 from it over x402. `agent402-model-provider wallet` shows the address and balance;
@@ -92,7 +132,7 @@ named, before any payment.
 
 ```bash
 mkdir -p ~/agent402 && cd ~/agent402
-npm i agent402-model-provider @x402/fetch @x402/evm viem
+npm i agent402-model-provider
 npx agent402-model-provider start
 ```
 
@@ -119,7 +159,7 @@ claude
 under `start`, a daily cap (default $10 per UTC day), both checked on the
 amount the wallet signs before the payment leaves the machine. Set them with
 `--max-per-call` and `--daily-limit` (or `AGENT402_MAX_PER_CALL_USD`,
-`AGENT402_DAILY_LIMIT_USD`, or `maxPerCallUsd` and `dailyLimitUsd` in the
+`AGENT402_DAILY_LIMIT_USD`, or the names below, or `maxPerCallUsd` and `dailyLimitUsd` in the
 plugin config); `0` or `off` removes one, and a flag that does not parse stops
 `start` before anything runs. A call over a cap is answered with a 402 whose
 `code` is `spending_cap`, and nothing is paid. The day's total is kept in
@@ -138,7 +178,6 @@ read what the fetch signs; pass `{ x402Client }` or set both caps to `"off"`.
 ## Pay from a wallet instead
 
 ```bash
-npm i @x402/fetch @x402/evm viem
 npx agent402-model-provider setup    # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 export AGENT402_MAX_PER_CALL_USD=5   # per-call ceiling checked before signing (default 5; 0 or off turns it off)
 ```
@@ -181,6 +220,31 @@ Two ways the wallet can pay a metered call:
   quote. `agent402-model-provider doctor` says which mode the wallet is in.
 
 Credits-key buyers already pay actual usage on metered calls.
+
+## Settings read from the environment
+
+<!-- settings table: the same in every Agent402 package README -->
+Every Agent402 package reads the same names. An option passed in code wins.
+
+| Setting | What it sets | Other accepted names |
+|---|---|---|
+| `AGENT402_CREDITS_KEY` | The prepaid credits key (`a402_...`), bought by card. Quotes, spaces or a leading `Bearer ` around it are dropped | |
+| `AGENT402_URL` | The service address (default `https://agent402.tools`) | `AGENT402_BASE_URL`, `AGENT402_UPSTREAM` |
+| `AGENT402_MAX_PER_CALL` | The most one call may cost, in USD (default 5; `0` or `off` turns it off) | `AGENT402_MAX_PER_CALL_USD` |
+| `AGENT402_MAX_USD_PER_DAY` | The most paid calls may cost in a day, in USD (no cap unless set; the model provider's `start` command uses 10) | `AGENT402_DAILY_LIMIT_USD` |
+| `AGENT402_BUDGET` | The most the MCP server may spend in one session, in USD (no cap unless set). Only the MCP server reads it; in code, `maxTotalUsd` on the client is the same cap | |
+| `AGENT_KEY` | The EVM wallet key, in the packages that read one from a setting: the MCP server, the actions plugin and the model provider | `AGENT402_WALLET_KEY`, `EVM_PRIVATE_KEY` |
+
+When a cap is set under both of its names, the lower one applies. The address can be set under any of its three names. When two of them differ, the one listed first is used and a warning names it.
+
+A key from a setting is used only at the default address or one set with
+`AGENT402_URL` (or its other names). For any other address passed in code or
+with a flag, pass the key there too, or no key is used and a warning says so.
+<!-- /settings table -->
+
+The two caps hold what a wallet pays. A credits key's own limits are set on its balance page,
+https://agent402.tools/credits/account. A cap set under this package's own name keeps its meaning:
+`AGENT402_DAILY_LIMIT_USD=0` is off, and `AGENT402_MAX_USD_PER_DAY=0` lets the wallet pay nothing.
 
 ## Models and pricing
 

@@ -43,7 +43,7 @@ LLC: credit the entity, never a personal name.
   rail one lists rejoins the offer (`restoreRail`), an offered rail none confirms leaves it (`dropRail`, `src/payments.js`),
   a round nobody answers changes nothing; word `railWatch` on `/api/gateway-status` (`.claude/rules/payments.md`).
 - `src/rail-validity.js`, `src/run-window-ceiling.js`, `src/connector-run-limits.js`, `src/run-limits.js`: a paid run
-  ends inside its payment's life and its caller's wait. A short-lived x402 payment (Solana: what its blockhash has left, read by `src/svm-blockhash-life.js`, else 45 s from arrival;
+  ends inside its payment's life and its caller's wait. A short-lived x402 payment (Solana: what its blockhash has left, read by `src/svm-blockhash-life.js`, else a figure under the chain's 150 blocks counted from arrival;
   Algorand: its lastValid round) presents its expiry as the run's window, and one that cannot cover the route's
   fixed run plus settlement is answered the route's own 402 (`payment_expires_before_run`) before the handler,
   uncharged and counted by nobody; a Tempo pull transaction's `validBefore` is read the same way in the Tempo
@@ -79,6 +79,12 @@ LLC: credit the entity, never a personal name.
 - `src/find.js` (`/api/find`, the one ranking every search surface reads: words joined with meaning, `src/find-meaning.js`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
+- `src/seller-validate.js` (`POST /api/index/validate`: a pasted manifest, OpenAPI document or 402 answer read with
+  the registration's readers, nothing fetched or listed), `src/seller-live-check.js` (`POST /api/index/check`: the
+  same check on what the origin serves now, listing nothing), `src/reserved-hosts.js` (placeholder hosts a register
+  route refuses before any read), `src/owner-listing-choice.js` + `src/owner-choice-apply.js`
+  (`POST /api/index/owner-choice`: the word an origin serves at `/.well-known/agent402-removal.txt` removes its
+  listing or keeps it listed and not bought by the router; `.claude/rules/index-router.md`).
 - `src/tools/route-execute.js`: route-and-execute, buys from proven external sellers per chain
   (`src/x402-buyer.js`, `src/solana-buyer.js` whose external leg runs under `SOR_SVM_BUDGET_MS`,
   inside a recent blockhash's life, `src/tempo-buyer.js`, `src/algorand-sellers.js`).
@@ -107,6 +113,16 @@ LLC: credit the entity, never a personal name.
   `services/backup-vault/` (its own Railway cron service: copies each complete night into a vault bucket
   the server can only read, restores the newest into a throwaway Postgres monthly; the backup word
   reads `unproven` when either is not current; `.claude/rules/ops.md`).
+- `src/evm-log-ranges.js`: the block range of one `eth_getLogs` call on the keyed RPC lane: at most 10,000
+  blocks, counted inclusively (`GETLOGS_MAX_BLOCKS`). A wider read is paged in order under a budget of calls
+  its call site names, and a budget that ends first answers `notFullyRead` (`readLogsRanged`, `planLogRanges`);
+  a scanner with its own paging takes its widest range from `logSpanBlocks`. The bound is the keyed lane's:
+  `laneLogBlocks(lanes, own)` holds a read to it only when its lanes include the keyed one, and another
+  lane keeps the width it had. A new file that sends `eth_getLogs` is listed with its range rule in
+  `scripts/test-evm-logs-rpc.js`. `src/evm-address-transfers.js` is the keyed lane's read of one token's
+  transfers by sender and recipient over any block range (`readAddressTransfers`: paged under a page cap
+  and the caller's call budget, `complete` only when every page was answered and every transfer is one the
+  filter asked for; the seller-funding history read uses it, with the last blocks before the head read by logs).
 - `src/price-webhooks.js` (a signed POST when a watched list price changes: a registrant holds at
   most `PRICE_WEBHOOK_MAX_PER_PAYER`, a subscription lasts `PRICE_WEBHOOK_LIFETIME_DAYS` and is
   kept only when its call settles; `.claude/rules/cdn.md`),
@@ -142,6 +158,8 @@ LLC: credit the entity, never a personal name.
   an EU VAT number read in the Commission's register by `src/eu-vat-register.js`, only for a country sold now and with
   `SELLER_AD_VAT_REGISTER=on`; `SELLER_ADS_USDC=on`
   offers USDC beside the card to US orders outside New York, `src/seller-ads-usdc.js`;
+  `SELLER_ADS_FREE_WEEKS=on` takes the operator's invitation codes to a free week, at most 5 in all, with no payment and so no
+  refund or sale, `src/seller-ad-free.js`; the audience figures sellers read, `src/ad-audience.js`;
   `.claude/rules/payments.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
@@ -246,6 +264,20 @@ LLC: credit the entity, never a personal name.
   `PAID_ANSWER_CONTRACT=on`), `src/spend-statement.js` (`/api/spend-statement`: a buyer's own paid calls,
   signed with the receipt key, for a credits key, a wallet session or a one-time EVM wallet signature; reads only),
   and catalog fingerprints in `src/mcp-fingerprints.js` (`/api/tool-fingerprints`, beside the connector's).
+- `src/unpaid-input-check.js` (an unpaid request whose input the handler can only refuse reads its 400 before
+  any 402: the request-shape refusals, the tool's own `validateInput`, else a required field absent beside declared
+  names only; an empty request still reads the 402 and a request presenting any payment is left to its gate;
+  `UNPAID_INPUT_CHECK=off`; `scripts/test-unpaid-input-check.js` reads every route),
+  `src/wrong-method.js` (a registered machine route asked with another method answers 405 with Allow),
+  `src/stable-error-code.js` `ERROR_ANSWER_SHAPE` (one shape for an error answer: `error`, `errorCode`, `hint`,
+  `charged`; fields are added to an answer, never renamed), `src/tools/listed-option.js` (an option with a listed
+  set of values refuses an unknown value with 400, never a silent default).
+- `src/rails.js` chain copy is derived from the live offer (`liveRails()`: `RAILS` plus each gated rail the 402
+  offers): the `RAILS_*` strings are live bindings, copy built at import writes a token
+  (`resolveRailCountTokens`), and no page counts `RAILS.length` (`scripts/test-rail-count-one-source.js`).
+  Static text (README, wiki, docs, package READMEs) states `hostedRails()`: `RAILS` plus each gated rail marked
+  `counted` (BNB Chain: 12 networks). Counted is not settled: a rail moves into `RAILS` only after a payment settles on it.
+  `src/rate-limit.js` `FREE_TIER_LIMITS` is the one place a page or a 429 reads the free limit from.
 - `src/default-payer.js` (what the site says about the stdio package's `pay.fetch`: it pays other x402 sellers from
   the user's own wallet under default caps, never on the hosted connector; held equal to the package's caps),
   `src/payee-screen.js` (`/api/payee-screen`: free OFAC SDN yes or no for one payee, nothing kept),
@@ -700,7 +732,10 @@ registered no token opens a browser session (header automation unchanged); enrol
 ## Testing (run locally)
 - Free-mode boot: `FREE_MODE=true PORT=3000 node src/server.js`, then
   `TARGET_URL=http://localhost:3000 node scripts/test-all.js` and `scripts/test-mcp-all.js`.
-  If another app holds :3000, boot on a free port and export `TARGET_URL`.
+  If another app holds :3000, boot on a free port and export `TARGET_URL`. A hand-booted server keeps
+  its file stores in `data/` inside its own checkout (`src/data-root.js`; the first boot line names
+  the directory), never the shared temp directory, so two worktrees never open one SQLite file;
+  `AGENT402_DATA_DIR` moves it. `node scripts/self-host-quickstart.js` runs the wiki's quick start.
 - CI runs parallel lanes; `scripts/test-ci-gating.js` derives them and requires each to gate
   deploy/publish. Browser page checks and both catalog sweeps live in the sweeps lane.
   A lane's script list lives in `scripts/ci/lanes/<lane>.sh` under the `# @step N` its

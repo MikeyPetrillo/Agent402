@@ -98,15 +98,19 @@ function rangeAdmits(range, version) {
 // (`needs`), or a constructor option it hands the client (`option`). The JS
 // adapters hand the client `mppClient`, which 0.15.0 is the first to take (an
 // earlier client ignores it and pays MPP through the payment fetch).
+// They also import the error family (errorOfAnswer and the classes beside
+// it), which the release after 0.15.2 is the first to export: an earlier
+// client fails the import.
+const ERROR_FAMILY_FLOOR = Object.freeze({ needs: "errorOfAnswer", from: "0.15.3" });
 const MPP_CLIENT_FLOOR = Object.freeze({ option: "mppClient", from: "0.15.0" });
 const CLIENT_FLOORS = {
-  "agent402-action-provider": MPP_CLIENT_FLOOR,
-  "agent402-actions-plugin": MPP_CLIENT_FLOOR,
-  "agent402-messages-tools": MPP_CLIENT_FLOOR,
-  "agent402-function-tools": MPP_CLIENT_FLOOR,
-  "agent402-function-calling": MPP_CLIENT_FLOOR,
-  "agent402-agent-loop-tools": MPP_CLIENT_FLOOR,
-  "agent402-worker-functions": MPP_CLIENT_FLOOR,
+  "agent402-action-provider": ERROR_FAMILY_FLOOR,
+  "agent402-actions-plugin": ERROR_FAMILY_FLOOR,
+  "agent402-messages-tools": ERROR_FAMILY_FLOOR,
+  "agent402-function-tools": ERROR_FAMILY_FLOOR,
+  "agent402-function-calling": ERROR_FAMILY_FLOOR,
+  "agent402-agent-loop-tools": ERROR_FAMILY_FLOOR,
+  "agent402-worker-functions": ERROR_FAMILY_FLOOR,
 };
 /** True when `src` imports `needs` from agent402-client, or hands `option` to a `new Agent402({ ... })`. */
 export function usesClientApi(src, floor) {

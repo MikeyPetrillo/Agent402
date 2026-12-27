@@ -10,7 +10,7 @@ An agent that buys hundreds or thousands of calls in a burst, over x402 or MPP, 
 
 ## Throughput limits
 
-There is no per-wallet rate limit on paid calls. Every limit below answers before any payment is taken; the default column says how long to wait.
+There is no per-wallet rate limit on paid calls, and a paid call to an HTTP route meets no general request rate limit, nor does a paid tool call on the hosted connector. Every limit below answers before any payment is taken; the default column says how long to wait.
 
 | What is counted | Default | Source |
 |---|---|---|
@@ -23,10 +23,13 @@ There is no per-wallet rate limit on paid calls. Every limit below answers befor
 | Unpaid requests with a body over 100 KB to a route that reads its price from the body, per client address | 60 a minute, 1,200 an hour (429, `Retry-After: 60`); no raise once the address has paid | `src/large-body-gate.js`, limiter in `src/server.js` |
 | Paid calls in flight, per wallet, on every paid route that is not free through proof-of-work | the wallet's balance of the paying token on the paying chain must cover every call it has in flight plus the new one ([below](#paid-calls-in-flight)) | `src/inflight-cover.js` |
 | Jobs per client address | 4 at once (429, `Retry-After: 30`) | `ASYNC_JOBS_PER_CLIENT` in `src/async-jobs.js` |
+| Requests to the hosted connector (`/mcp`), per client address, or per account for an app signed in to pay from credits | 60 a minute and 600 an hour, for every request that is not a paid tool call. A tool call that is paid (from the signed-in account's credits, or by an x402 payment or an MPP credential in the call that is taken) is not counted. A call whose payment is refused is counted on its own, at 300 a minute and 3,000 an hour; past that, a call that carries a payment is refused until the count resets (429, `Retry-After` until the count resets). Calls that carry a payment not yet taken, in progress at once, are held to the room left in that count (503, `Retry-After: 5`, for a call past them, which is not counted) | `src/mcp-request-limits.js` (`AGENT402_MCP_REQ_PER_MIN`, `AGENT402_MCP_REQ_PER_HOUR`, `AGENT402_MCP_PAID_REQ_PER_MIN`, `AGENT402_MCP_PAID_REQ_PER_HOUR`) |
 
 On the two failed-settlement rows a buyer's failures count against that buyer alone. On the first, a reason about the payment itself is its balance, its signature, or an authorization already used or expired; a signed EVM payer is counted on the network each payment named, and a Tempo sender, a credits key or an address is one key. Its 429 names the network and when it lifts (`refusedNetwork`, `retryAfterSeconds`, `retry: "other-network"`), and the same wallet can pay on another network the route offers at once. A settlement that could not complete on this server's side or the facilitator's (a timeout, a connection error, an HTTP error, a billing limit on this server's own account) is never counted against the wallet; a run of those is an operator alarm. A burst of them across many buyers is an operator alarm (`settleFailures` for `/v1`, `unsettledReports` for report and media runs, each `ok` or `burst` on `/api/gateway-status`) and is not a refusal.
 
 An IPv6 /64 is one address. A stock x402 client sends one unpaid read and one paid retry per call, and only the unpaid read is counted. Once an address has paid, its unpaid price checks read against 10 times the figure for 10 minutes after each paid call (a final 200 that settled on any rail, or a credits debit; `PAID_QUOTE_TRUST_MINUTES` in `src/paid-quote-trust.js`, `PAID_CLIENT_QUOTE_MULTIPLIER` in `src/unpaid-quote-budget.js`). A `/v1/metered` quote past its plain figure needs a credit that a paid `/v1/metered` call earned, so a steady buyer is paced by its own paid calls and one cheap paid call raises the limit by only a few quotes. A payment credential that is refused still counts.
+
+A tool can also answer a paid call 429 or 503 on its own account. A few tools set a cap of their own (runs at once, or uses in a day) and name it in the 429 they answer. A tool whose source is unavailable, or that paces its reads of a source and has no turn in time, answers 503 with `Retry-After`. Neither is charged on x402 or credits; a Tempo transfer sent before the call is recorded as owed and repaid after on-chain proof. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
 
 ## Paid calls in flight
 

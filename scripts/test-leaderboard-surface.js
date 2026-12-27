@@ -38,7 +38,7 @@ ok(!sitemap.includes(`<loc>${BASE}/api/find</loc>`) && !sitemap.includes(`<loc>$
 const llms = llmsTxt(BASE, CATALOG);
 ok(llms.includes("/api/leaderboard"), "llms.txt mentions /api/leaderboard");
 ok(/leaderboard/i.test(llms), "llms.txt uses the word 'leaderboard'");
-ok(/eth_getLogs/.test(llms), "llms.txt explains the pipeline (eth_getLogs)");
+ok(/\/api\/leaderboard\): sellers by Base USDC settled/.test(llms), "llms.txt says what the leaderboard ranks by");
 ok(llms.includes("/api/route") && llms.includes("/api/find"), "llms.txt still advertises route + find");
 // MCP + SDK parity: the leaderboard primitive lives on three surfaces now;
 // llms.txt must mention all three so an LLM crawling the doc learns it can
@@ -54,7 +54,7 @@ ok(llms.includes("sellers.list"), "llms.txt names the MCP tool sellers.list");
   ok(sellersListWhere({ AGENT402_SHOW_ROUTER: "1" }).includes("hosted connector") && !sellersListWhere({}).includes("hosted"), "the scope follows the hosted switch");
 }
 ok(llms.includes("topSellers"), "llms.txt names the SDK method topSellers()");
-ok(/\?sort=usd\|calls/.test(llms), "llms.txt documents the ?sort=usd|calls param");
+ok(/\?sort=usd\|calls/.test((await import("../src/seo.js")).llmsFullTxt(BASE, CATALOG)), "llms-full.txt documents the ?sort=usd|calls param");
 
 // ---- service manifest (/.well-known/x402) ----
 const manifest = serviceManifest({

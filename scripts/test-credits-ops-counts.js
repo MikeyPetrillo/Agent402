@@ -70,7 +70,7 @@ const priceFor = (m, p) => (p === "/api/whois" ? { priceUsd: 0.001, slug: "whois
   const bad = `a402_${"z".repeat(8)}`;
   const m = call(`Bearer "${bad}"`);
   const text = JSON.stringify(m.res.body || {});
-  ok(!m.nexted && m.res.statusCode === 402 && m.res.body?.reason === "malformed" && m.res.body?.error === I.MALFORMED_KEY_MESSAGE && !text.includes(bad), `gate: a malformed key is answered with the form a key takes and never echoed (${m.res.body?.error})`);
+  ok(!m.nexted && m.res.statusCode === 402 && m.res.body?.reason === "malformed" && m.res.body?.error === `${I.MALFORMED_KEY_MESSAGE} ${I.CREDITS_NOT_CHARGED_SENTENCE}` && !text.includes(bad), `gate: a malformed key is answered with the form a key takes and never echoed (${m.res.body?.error})`);
   // A connector grant over its daily cap: refused, and counted.
   const settle = () => new Promise((r) => setTimeout(r, 50));
   const capped = call(undefined, () => ({ id: "g1", keyId: minted.keyId, capUsd: 0.0001 }));

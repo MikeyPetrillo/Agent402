@@ -18,6 +18,13 @@ services:
       TOLLBOOTH_PRICE: "$0.001"
       # TOLLBOOTH_FACILITATOR_URL: "https://x402.org/facilitator"   # base-sepolia dry run; pick a facilitator that settles TOLLBOOTH_NETWORK for mainnet
       # TOLLBOOTH_NETWORK: "base"
+      # Recommended first run: count, charge nothing. Remove it to start charging.
+      # TOLLBOOTH_OBSERVE: "true"
+      # Recommended: makes /__tollbooth private. Sign in with it in a browser,
+      # or send "Authorization: Bearer <token>". Generate: openssl rand -hex 24
+      # TOLLBOOTH_ADMIN_TOKEN: ${TOLLBOOTH_ADMIN_TOKEN}
+      # The public address of the site, when this proxy sits behind a CDN:
+      # TOLLBOOTH_RESOURCE_BASE: "https://your-site.example"
       # Optional: stop relying on UA detection (see the tollbooth README):
       # TOLLBOOTH_MODE: "strict"
       # TOLLBOOTH_ADAPTIVE: "true"

@@ -15,11 +15,13 @@
 //   node scripts/test-fetched-picture-budget.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { EventEmitter } from "node:events";
-import { createLargeBodyGate } from "../src/large-body-gate.js";
+import { readFileSync } from "node:fs";
+import { createLargeBodyGate, bodyPricedTwinRows, UNPAID_BODY_MAX_BYTES } from "../src/large-body-gate.js";
 import { runAsCallerOf, reserveFetchedBytes } from "../src/dispatch-caller.js";
 import { readPicture, FETCHED_PICTURE_RESERVE_FACTOR } from "../src/tools/picture-input.js";
 import { editPictureOptions, IMAGE_EDIT_MAX_REF_BYTES } from "../src/tools/llm-images-fast-kit.js";
 import { IMAGE_DESCRIBE_TOOLS, __setStepsForTest } from "../src/tools/image-describe-kit.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -98,6 +100,43 @@ const admit = (gate, req) => { const res = fakeRes(); req.res = res; let nexted 
   await thrown(() => runAsCallerOf(fits, () => tool.handler({ question: "Is there a dog?", imageUrls: ["https://pictures.example/a.png"] }, fits)));
   ok(fetched.length === 1, `(control) a describe call that fits reads its picture (${fetched.length})`);
   __setStepsForTest({});
+}
+
+// --- a copy priced from its body is on the gate too ---------------------------------
+// Such a copy is left off the large-body rows (it keeps the global parser), so
+// it had no reserve hook and its fetched pictures were read outside the budget.
+{
+  const large = [["/api/image-describe", 13 * MB], ["/api/image-ocr", 13 * MB], ["/api/unrelated", 2 * MB]];
+  const twins = { "/api/image-describe": ["/ref/image-describe"], "/api/image-ocr": ["/ref/image-ocr"] };
+  const rows = bodyPricedTwinRows(large, (p) => twins[p] || [], (twin) => twin === "/ref/image-describe");
+  ok(JSON.stringify(rows) === JSON.stringify([["/ref/image-describe", UNPAID_BODY_MAX_BYTES]]), `only the body-priced copy gets a row, at the global parser's size (${JSON.stringify(rows)})`);
+  let unread = 0;
+  const gate = createLargeBodyGate({ routes: [...large, ...rows], isPaid: (req) => req.headers["x-paid"] === "1", bodyQuoted: (req) => req.path === "/ref/image-describe", maxInflightBytes: 20 * MB, maxPerClientBytes: 20 * MB, clientKey: (req) => req.ip });
+  const tool = IMAGE_DESCRIBE_TOOLS[0];
+  const fetched = [];
+  __setStepsForTest({ fetch: async (u) => { fetched.push(u); throw Object.assign(new Error("stub"), { statusCode: 400 }); }, robots: async () => {} });
+  const urls = Array.from({ length: 10 }, (_, i) => `https://pictures.example/${i}.png`);
+  const req = fakeReq({ "content-length": "900", "x-paid": "1" }, "/ref/image-describe");
+  const { res, nexted } = admit(gate, req);
+  ok(nexted && typeof req.__largeBodyReserve === "function" && gate.inFlightBytes() === 900, `the copy's small body is counted and carries the reserve hook (${gate.inFlightBytes()})`);
+  const e = await thrown(() => runAsCallerOf(req, () => tool.handler({ question: "Is there a dog?", imageUrls: urls }, req)));
+  ok(e?.statusCode === 503 && fetched.length === 0, `ten pictures past the budget on the copy are answered busy before any fetch (${e?.statusCode}, fetched ${fetched.length})`);
+  await thrown(() => runAsCallerOf(req, () => tool.handler({ question: "Is there a dog?", imageUrls: urls.slice(0, 1) }, req)));
+  ok(fetched.length === 1 && gate.inFlightBytes() > 900, `(control) one picture fits, is read, and is held in the budget (${gate.inFlightBytes()})`);
+  res.emit("finish");
+  ok(gate.inFlightBytes() === 0, "the copy's body and pictures are released with the response");
+  // A body past the global parser is left to that parser (which refuses it), paid or not: never marked unread.
+  for (const paid of ["1", "0"]) {
+    const big = fakeReq({ "content-length": String(UNPAID_BODY_MAX_BYTES + 1), "x-paid": paid }, "/ref/image-describe");
+    const r = admit(gate, big);
+    if (big.__bodyUnread) unread++;
+    ok(r.nexted && gate.inFlightBytes() === 0 && typeof big.__largeBodyReserve !== "function", `a body over the global parser's size passes on to it uncounted (paid ${paid})`);
+  }
+  ok(unread === 0, "and is never treated as an empty body");
+  __setStepsForTest({});
+  // The server builds those rows from its own tables and hands them to the gate.
+  const src = serverSource();
+  ok(/const REFERRAL_BODY_PRICED_ROUTES = bodyPricedTwinRows\(LARGE_BODY_ROUTES,/.test(src) && /routes: \[\.\.\.LARGE_BODY_ROUTES, \.\.\.REFERRAL_BODY_PRICED_ROUTES\]/.test(src) && /REFERRAL_BODY_PRICED_PATHS\.has\(p\)/.test(src), "the server gates every body-priced copy of a large-body route and reads its body to quote it");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -249,8 +249,8 @@ export async function run({ ok, parts, setRig }) {
           rig.fund(w, 0n);
           const seen = [];
           for (let i = 0; i < 4; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}`); }
-          await ok(seen.join(" ") === "402:upstream-first 402:upstream-first 402:settle-only 429:nothing",
-            `a wallet with history whose payments stop settling: two runs served unpaid, the third settles first (no model call), the fourth is refused at the wallet's unchanged count with no settle call (${seen.join(" ")})`);
+          await ok(seen.join(" ") === "402:upstream-first 402:settle-only 402:settle-only 429:nothing",
+            `a wallet with history whose payments stop settling, the budget mode on: one run served unpaid, the second and third settle first (no model call), the fourth is refused at the wallet's unchanged count with no settle call (${seen.join(" ")})`);
         }
         // A buyer gone before the payment is verified: nothing settles.
         {
@@ -429,8 +429,8 @@ export async function run({ ok, parts, setRig }) {
       // (src/payments.js primaryAmbiguousStopApplies), and an unconfirmed settle
       // counts toward settling the wallet's next runs first like a buyer-caused
       // one (SETTLE_FIRST_COUNTED_CODES, src/settle-fault.js), never toward
-      // refusing it: two runs are served, then the payment settles first and
-      // runs nothing, and nobody is refused.
+      // refusing it: in this boot's budget mode one run is served, then the
+      // payment settles first and runs nothing, and nobody is refused.
       {
         const w = await withHistory();
         rig.st.settleAnswer = ({ id }) => (id === w.id ? { status: 500, body: { error: "facilitator unavailable" } } : null);
@@ -439,12 +439,15 @@ export async function run({ ok, parts, setRig }) {
         for (let i = 0; i < 3; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}:${r.json?.reason || ""}`); }
         const served = rig.st.completions - cFrom;
         rig.st.settleAnswer = null;
-        await ok(served === 2 && !seen.some((s) => s.startsWith("429")) && seen.slice(0, 2).every((s) => /^402:upstream-first:settlement-unconfirmed$/.test(s)) && /^402:settle-only/.test(seen[2]),
-          `a wallet with history whose primary settle answers 500: two runs are served and answered settlement-unconfirmed, the third settles first and runs nothing, none refused (${seen.join(" ")})`);
+        await ok(served === 1 && !seen.some((s) => s.startsWith("429")) && /^402:upstream-first:settlement-unconfirmed$/.test(seen[0]) && seen.slice(1).every((s) => /^402:settle-only/.test(s)),
+          `a wallet with history whose primary settle answers 500, the budget mode on: one run is served and answered settlement-unconfirmed, the next two settle first and run nothing, none refused (${seen.join(" ")})`);
       }
       // ---- control: a wallet with history whose settlements fail for the BUYER's reason ----
-      // The facilitator answers insufficient_funds (an underfunded wallet): two
-      // runs are served, then its payment settles first and runs nothing, as before.
+      // The facilitator answers insufficient_funds (an underfunded wallet). With
+      // the budget mode on (this boot), a wallet with history holding one such
+      // run settles its next payment first: one run is served, the rest run
+      // nothing. Under the budget the count stays SETTLE_FIRST_UNSETTLED_MAX
+      // (scripts/test-settle-first.js).
       {
         const w = await withHistory();
         rig.st.settleAnswer = ({ id, network, payer }) => (id === w.id ? { status: 200, body: { success: false, errorReason: "insufficient_funds", transaction: "", network, payer } } : null);
@@ -453,8 +456,8 @@ export async function run({ ok, parts, setRig }) {
         for (let i = 0; i < 3; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}`); }
         const served = rig.st.completions - cFrom;
         rig.st.settleAnswer = null;
-        await ok(served === 2 && !seen.some((s) => s.startsWith("429")) && seen.slice(0, 2).every((s) => s.endsWith(":upstream-first")) && seen[2].endsWith(":settle-only"),
-          `control, a wallet with history and insufficient funds: ${served} runs are served (the threshold), the third settles first and runs nothing, none refused (${seen.join(" ")})`);
+        await ok(served === 1 && !seen.some((s) => s.startsWith("429")) && seen[0].endsWith(":upstream-first") && seen.slice(1).every((s) => s.endsWith(":settle-only")),
+          `control, a wallet with history and insufficient funds, the budget mode on: ${served} run is served, the next two settle first and run nothing, none refused (${seen.join(" ")})`);
       }
 
       // ---- the metered tier: the amount is the one the payment was signed for ---

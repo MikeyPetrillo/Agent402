@@ -61,6 +61,8 @@ try {
     const paid = await rig.pay(good, DUB);
     await ok(paid.status === 200 && /^audio\//.test(paid.headers.get("content-type") || "") && decoded(paid.headers.get("x-dub-translation")).includes(MARK), `${wire}: a settled call answers the audio with the translation header (control: ${paid.status} ${paid.headers.get("content-type")})`);
     const broke = await rig.wallet(wire);
+    // A new Tempo wallet's first call is paid before the work (scripts/test-tempo-unpaid-runs.js), so this one has paid here.
+    if (wire === "tempo") { rig.fund(broke, 10n ** 12n); await rig.pay(broke, DUB); }
     rig.fund(broke, 0n, { shown: 10n ** 12n });
     const c0 = rig.st.completions;
     const r = await rig.pay(broke, DUB);

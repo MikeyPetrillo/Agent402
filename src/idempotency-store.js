@@ -16,6 +16,9 @@ import { randomUUID } from "node:crypto";
 import { getSharedRedisClient } from "./shared-limit.js";
 import { withLoopTimeout } from "./loop-deadline.js";
 import { delIfValue } from "./bounded-redis.js";
+import { stateDbEnabled } from "./state-db.js";
+import { createJsonDocument } from "./json-document.js";
+import { maxOf } from "./spread-safe.js";
 
 // Ten minutes; IDEM_TTL_MS overrides it (a paid-mode test shortens it to prove
 // a replay past the window is not served from the store).
@@ -51,7 +54,7 @@ export function createLocalIdempotencyStore({ ttlMs = IDEM_TTL_MS, maxEntries = 
       if (Date.now() - hit.at >= lifeOf(hit)) { bytes -= hit.bytes; entries.delete(key); return null; }
       return hit.body;
     },
-    async set(key, body, size, { ttlMs: life = null } = {}) {
+    async set(key, body, size, { ttlMs: life = null, replaces = false } = {}) {
       // Evict oldest entries (Map preserves insertion order: FIFO) until we fit.
       while ((entries.size >= maxEntries || bytes + size > maxBytes) && entries.size > 0) {
         const firstKey = entries.keys().next().value;
@@ -89,7 +92,21 @@ export function createLocalIdempotencyStore({ ttlMs = IDEM_TTL_MS, maxEntries = 
  */
 const REDIS_OP_MS = 1_000;
 const RELEASE_RETRY_MS = 5_000;
-export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedRedisClient, local = createLocalIdempotencyStore({ ttlMs }), opTimeoutMs = REDIS_OP_MS, releaseRetryMs = RELEASE_RETRY_MS } = {}) {
+// The removals Redis did not take, kept where every process reads them: one
+// document in the state database (key -> when the answer's own life ends).
+// The process that could not remove a key writes it there; every process
+// reads the list on a timer and at boot, reads a listed key as holding
+// nothing, and sends the removal itself until Redis takes it, so neither
+// another process nor this one after a restart replays the copy Redis still
+// holds. Bounded by age (an entry ends with the answer's life, when Redis
+// has dropped the copy itself) and by count (the soonest to end goes first).
+// Without a state database the list is this process's memory alone.
+export const PENDING_REMOVALS_DOC = "idempotency-pending-removals";
+export const PENDING_REMOVALS_MAX = 1_000;
+/** A removal still not taken after this long reads as stuck in the operator view. */
+export const PENDING_REMOVAL_STUCK_MS = 60_000;
+const defaultPendingDoc = () => (stateDbEnabled() ? createJsonDocument({ name: PENDING_REMOVALS_DOC, log: () => {}, failLog: () => {} }) : null);
+export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedRedisClient, local = createLocalIdempotencyStore({ ttlMs }), opTimeoutMs = REDIS_OP_MS, releaseRetryMs = RELEASE_RETRY_MS, pendingDoc = defaultPendingDoc(), pendingPollMs = releaseRetryMs, pendingMax = PENDING_REMOVALS_MAX } = {}) {
   // Whether Redis ever answered this process: until then nothing was written there.
   let reached = false;
   const client = async () => { try { const c = await redis(); if (c) reached = true; return c; } catch { return null; } };
@@ -97,19 +114,87 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
   // write: this process reads them as holding nothing, and the removal is sent
   // again until Redis takes it or the answer's own life has ended.
   const pendingClear = new Map(); // key -> until (ms)
-  let clearTimer = null;
-  const sendClear = async (key) => {
+  // The shared list as this process last read it (key -> until), and when
+  // each of its keys was first seen pending here (for the operator view).
+  let listed = new Map();
+  const pendingSince = new Map();
+  const counts = { persisted: 0, persistFailed: 0, resent: 0, listReadFailed: 0, droppedForRoom: 0 };
+  let clearTimer = null, pollTimer = null, stopped = false;
+  const sendClear = async (key, { carried = false } = {}) => {
     const c = await client();
-    if (!c) return !reached;
+    // No Redis: nothing was written there by this process. A key another
+    // process (or this one before a restart) listed may still be there.
+    if (!c) return !reached && !carried;
     try { await op(c.set(PREFIX + "b:" + key, "null", { PX: 1 })); return true; } catch { return false; }
   };
+  const entriesOf = (body) => (body && typeof body === "object" && !Array.isArray(body) && body.keys && typeof body.keys === "object" ? body.keys : {});
+  /** Add and remove keys of the shared list in one read-modify-write. */
+  const editList = async (add, remove) => {
+    if (!pendingDoc) return true;
+    const r = await pendingDoc.update((b) => {
+      const keys = { ...entriesOf(b) }, now = Date.now();
+      for (const k of remove) delete keys[k];
+      for (const [k, until] of add) keys[k] = until;
+      for (const [k, until] of Object.entries(keys)) if (!(Number(until) > now)) delete keys[k];
+      const order = Object.entries(keys).sort((x, y) => x[1] - y[1]);
+      while (order.length > pendingMax) { delete keys[order.shift()[0]]; counts.droppedForRoom++; }
+      return { keys };
+    }, { fallback: { keys: {} } }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    if (r?.ok) listed = new Map(Object.entries(entriesOf(r.body)).map(([k, v]) => [k, Number(v)]));
+    return r?.ok === true;
+  };
+  const notePending = (key) => { if (!pendingSince.has(key)) pendingSince.set(key, Date.now()); };
+  const holdClear = async (key, until) => {
+    pendingClear.set(key, until);
+    notePending(key);
+    if (!pendingDoc) return;
+    if (await editList([[key, until]], [])) counts.persisted++; else counts.persistFailed++;
+  };
+  const doneClear = (key) => {
+    pendingClear.delete(key);
+    pendingSince.delete(key);
+    if (pendingDoc && listed.has(key)) { listed.delete(key); void editList([], [key]); }
+  };
+  /** Read the shared list and send each of its removals; true when it was read. */
+  const pollList = async () => {
+    if (!pendingDoc) return true;
+    let r;
+    try { r = await pendingDoc.read({ quiet: true }); } catch { r = { ok: false }; }
+    if (!r?.ok) { counts.listReadFailed++; return false; }
+    const now = Date.now();
+    listed = new Map(Object.entries(entriesOf(r.body)).map(([k, v]) => [k, Number(v)]).filter(([, until]) => until > now));
+    for (const k of listed.keys()) notePending(k);
+    for (const k of [...pendingSince.keys()]) if (!listed.has(k) && !pendingClear.has(k)) pendingSince.delete(k);
+    // A key this process holds that the list lost (a failed write) is written again.
+    const missing = [...pendingClear].filter(([k, until]) => until > now && !listed.has(k));
+    if (missing.length && await editList(missing, [])) counts.persisted += missing.length;
+    const taken = [];
+    for (const key of listed.keys()) {
+      if (stopped) break;
+      if (await sendClear(key, { carried: true })) { taken.push(key); counts.resent++; } else break;
+    }
+    if (taken.length) {
+      // Whatever this process kept for the key goes with it, as on the process that asked.
+      for (const k of taken) { if (!pendingClear.has(k)) await local.set(k, null, 4, { ttlMs: 1 }).catch(() => {}); pendingClear.delete(k); pendingSince.delete(k); }
+      await editList([], taken);
+    }
+    return true;
+  };
+  // The first read of the list, which a lookup waits for (bounded): after a
+  // restart nothing is replayed before the removals left pending are known.
+  let firstPoll = pendingDoc ? withLoopTimeout(pollList(), opTimeoutMs, () => new Error("pending list read timeout")).catch(() => false).finally(() => { firstPoll = null; }) : null;
+  if (pendingDoc && Number(pendingPollMs) > 0) {
+    pollTimer = setInterval(() => { pollList().catch(() => {}); }, pendingPollMs);
+    pollTimer.unref?.();
+  }
+  const isPending = (key) => pendingClear.has(key) || listed.has(key);
   const scheduleClear = () => {
     if (clearTimer || pendingClear.size === 0) return;
     clearTimer = setTimeout(async () => {
       clearTimer = null;
       for (const [key, until] of [...pendingClear]) {
-        if (Date.now() >= until) { pendingClear.delete(key); continue; }
-        if (await sendClear(key)) { if (pendingClear.get(key) === until) pendingClear.delete(key); } else break;
+        if (Date.now() >= until) { doneClear(key); continue; }
+        if (await sendClear(key)) { if (pendingClear.get(key) === until) doneClear(key); } else break;
       }
       scheduleClear();
     }, releaseRetryMs);
@@ -147,7 +232,8 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     kind: "shared",
     local,
     async get(key) {
-      if (pendingClear.has(key)) return local.get(key);
+      if (firstPoll) await firstPoll;
+      if (isPending(key)) return pendingClear.has(key) ? local.get(key) : null;
       const c = await client();
       if (c) {
         try {
@@ -161,22 +247,35 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     },
     /** `body` null removes what the key holds; that answers false when Redis
      *  did not take the removal (an earlier answer may still be there for
-     *  another process to read), and it is then sent again (pendingClear). */
-    async set(key, body, size, { ttlMs: life = null } = {}) {
+     *  another process to read), and it is then sent again (pendingClear).
+     *  `replaces`: this answer stands in for an earlier copy of the key;
+     *  false when Redis did not take it. */
+    async set(key, body, size, { ttlMs: life = null, replaces = false } = {}) {
       const px = Number(life) > 0 ? Math.ceil(Number(life)) : ttlMs;
       await local.set(key, body, size, { ttlMs: px });
       if (body === null) {
-        if (await sendClear(key)) { pendingClear.delete(key); return true; }
-        pendingClear.set(key, Date.now() + ttlMs);
+        if (await sendClear(key, { carried: listed.has(key) })) { doneClear(key); return true; }
+        await holdClear(key, Date.now() + ttlMs);
         scheduleClear();
         return false;
       }
-      pendingClear.delete(key);
+      // A new answer for a key whose removal is still pending: the removal
+      // must land first, or it would take this answer with it later.
+      if (isPending(key)) {
+        if (!(await sendClear(key, { carried: true }))) { await local.set(key, null, 4, { ttlMs: 1 }); return false; }
+        doneClear(key);
+      }
       const c = await client();
+      let taken = false;
       if (c) {
-        try { await op(c.set(PREFIX + "b:" + key, JSON.stringify(body), { PX: px })); }
+        try { await op(c.set(PREFIX + "b:" + key, JSON.stringify(body), { PX: px })); taken = true; }
         catch { /* the local copy still replays on this container */ }
       }
+      // An answer kept again in place of an earlier copy (`replaces`: the
+      // charged form of one first kept without its charge) is kept only when
+      // Redis took it: otherwise the earlier copy may still be there for
+      // another process to read, and the caller drops the key.
+      if (replaces && !taken && reached) return false;
       return true;
     },
     async claim(key) {
@@ -222,6 +321,15 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
         scheduleRetry();
       }
     },
-    stop() { local.stop(); if (clearTimer) clearTimeout(clearTimer); clearTimer = null; if (retryTimer) clearTimeout(retryTimer); retryTimer = null; },
+    /** The removals Redis has not taken, for the operator view: how many
+     *  this process holds and the shared list names, the longest any has
+     *  waited here, and how many have waited past PENDING_REMOVAL_STUCK_MS. */
+    pendingRemovals() {
+      const now = Date.now(), ages = [...pendingSince.values()].map((at) => now - at);
+      return { held: pendingClear.size, listed: listed.size, shared: Boolean(pendingDoc), oldestMs: ages.length ? maxOf(ages) : 0, stuck: ages.filter((a) => a >= PENDING_REMOVAL_STUCK_MS).length, ...counts };
+    },
+    /** Test seam: read the shared list and send its removals now. */
+    _pollPendingRemovals: () => pollList(),
+    stop() { stopped = true; local.stop(); if (clearTimer) clearTimeout(clearTimer); clearTimer = null; if (retryTimer) clearTimeout(retryTimer); retryTimer = null; if (pollTimer) clearInterval(pollTimer); pollTimer = null; },
   };
 }

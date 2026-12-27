@@ -1,7 +1,7 @@
 {
   "name": "agent402-actions-plugin",
-  "version": "0.6.1",
-  "description": "Agent402 actions plugin for use with elizaOS (Agentic Finance): find and call pay-per-call web tools on a server that answers x402 and MPP on one 402. Pays in USDC over x402 from an EVM wallet or with an Agent402 prepaid credits key, under optional per-call and daily ceilings; pure-CPU tools are free via proof-of-work. Formerly elizaos-plugin-agent402.",
+  "version": "0.6.2",
+  "description": "Agent402 actions plugin for use with elizaOS (Agentic Finance): find and call pay-per-call web tools on a server that answers x402 and MPP, paid in USDC over x402 from an EVM wallet or with a prepaid credits key. Formerly elizaos-plugin-agent402.",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
@@ -17,7 +17,7 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node test.js && node test-runtime.js"
+    "test": "node -e \"const t=['test.js','test-runtime.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\""
   },
   "keywords": [
     "elizaos",
@@ -41,7 +41,7 @@
   },
   "homepage": "https://agent402.tools/guides/agent-hosts",
   "dependencies": {
-    "agent402-client": ">=0.15.0 <1.0.0"
+    "agent402-client": ">=0.15.3 <1.0.0"
   },
   "peerDependencies": {
     "@x402/evm": ">=2.0.0 <3",
@@ -74,11 +74,16 @@
         "sensitive": true,
         "description": "EVM private key holding USDC on Base; pays wallet-only tools over x402 (needs @x402/fetch, @x402/evm, viem installed)."
       },
-      "AGENT402_BASE_URL": {
+      "AGENT402_URL": {
         "type": "string",
         "required": false,
         "default": "https://agent402.tools",
-        "description": "Gateway base URL (self-hosters point this at their own instance)."
+        "description": "Service address (self-hosters point this at their own instance)."
+      },
+      "AGENT402_BASE_URL": {
+        "type": "string",
+        "required": false,
+        "description": "Other name for AGENT402_URL, read when that is not set."
       },
       "AGENT402_MAX_PER_CALL_USD": {
         "type": "string",

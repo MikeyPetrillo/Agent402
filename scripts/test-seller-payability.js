@@ -221,6 +221,11 @@ function toolWith({ listingsOf, bare, pay, spendOk = true, bareDelayMs = 0, bare
   ok(readChallenge({ header: "not-base64", body: "nope" }).readable === false, "an unreadable challenge says so rather than throwing");
   const f = payabilityFlags({ bare: { status: 402 }, challenge: { readable: true, priceUsd: 0.01 }, domains: [], paid: { status: 200 }, settled: true });
   ok(f.length === 1 && /nothing to fix/.test(f[0]), "flags: a clean run says so and nothing else");
+  for (const [what, over, field] of [["an unknown scheme", { scheme: "exakt" }, "scheme"], ["no timeout", { maxTimeoutSeconds: undefined }, "maxTimeoutSeconds"], ["no token name", { extra: undefined }, "extra"]]) {
+    const { tool } = toolWith({ bare: res402([accept(over)]) });
+    const r = await tool.handler({ url: "https://s.example" }, {});
+    ok(r.flags.some((x) => x.startsWith(`a stock x402 client cannot pay this 402: ${field} `)) && !r.flags.some((x) => /nothing to fix/.test(x)), `flags: ${what} is named even when our own payer got through (${r.flags[0]?.slice(0, 90)})`);
+  }
   const f2 = payabilityFlags({ bare: { status: 200 }, challenge: {}, domains: [], paid: null, settled: null });
   ok(f2.some((x) => /not paywalled/.test(x)) && !f2.some((x) => /nothing to fix/.test(x)), "flags: a 200 never reads as clean");
 }

@@ -34,7 +34,7 @@ const OTHERS = Object.keys(chains.EVM_BUYER_CHAINS).filter((c) => c !== "base");
 // --- the switch and the ceiling ------------------------------------------------
 ok(typeof U.unprovenAllowanceUsdFor === "function" && typeof U.unprovenAllowanceAtomicFor === "function" && typeof U.evmUnprovenChains === "function", "base-unproven exports the per-chain ceiling");
 const usdFor = (c) => (U.unprovenAllowanceUsdFor ? U.unprovenAllowanceUsdFor(c) : undefined);
-ok(JSON.stringify(OTHERS.slice().sort()) === JSON.stringify(["arbitrum", "arc", "celo", "polygon", "robinhood"]), `the other EVM router chains are Celo, Polygon, Arbitrum, Arc and Robinhood (${OTHERS})`);
+ok(JSON.stringify(OTHERS.slice().sort()) === JSON.stringify(["arbitrum", "arc", "celo", "monad", "polygon", "robinhood"]), `the other EVM router chains are Celo, Polygon, Arbitrum, Arc, Monad and Robinhood (${OTHERS})`);
 ok(OTHERS.every((c) => usdFor(c) === 0), "nothing listed: the tier is off on every chain but Base");
 ok(usdFor("base") === U.baseUnprovenAllowanceUsd() && usdFor("base") > 0, "Base keeps its own ceiling");
 ok(usdFor("solana") === 0 && usdFor("nonsense") === 0 && usdFor(undefined) === 0, "a chain outside the EVM buyer table has no ceiling here");
@@ -185,7 +185,7 @@ reset();
     manifest: { name: "Tide tables", homepage: origin }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
     payToByNetwork: { "eip155:42220": "0x3D7718d5D868AF1Daae41D757244DE73DF72FB53" },
     evmDomainByNetwork: { "eip155:42220": { name: chains.EVM_BUYER_CHAINS.celo.domain.name, version: chains.EVM_BUYER_CHAINS.celo.domain.version } },
-    tools: [{ seller: origin, method: "POST", route: "/v1/tide-table", slug: "tide-table", name: "Tide table", description: "Tide table for a harbor with high and low water times", category: "data", tags: [], price: 0.008, networks: ["eip155:42220"] }],
+    tools: [{ seller: origin, method: "POST", route: "/v1/tide-table", slug: "tide-table", name: "Tide table", description: "Tide table for a harbor with high and low water times", category: "data", tags: [], price: 0.008, networks: ["eip155:42220"], networksVerifiedAt: Date.now() }],
   };
   const dir = mkdtempSync(join(tmpdir(), "a402-evm-unproven-"));
   writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 1 }), JSON.stringify([origin, entry])].join("\n") + "\n");

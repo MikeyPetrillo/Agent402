@@ -191,6 +191,21 @@ ok(titleName("Hash", 2) === "Ha" && titleName("One two", 5) === "One", "titleNam
   }
 }
 {
+  // A description is cut at a sentence end where one fits, however short the
+  // sentence: these two were served cut inside their second sentence
+  // ("...; returns." and "...and a plain.").
+  const barcode = toolMetaDescription({ ...hostile, price: "$0.001", description: "Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL); returns the decoded text, the symbology and the corner points of every code found in the image, in reading order." }, { computePayable: true });
+  ok(barcode.startsWith("Decode a barcode or QR code from an image. $0.001 per call over x402, or free with proof-of-work.") && !/returns\./.test(barcode), `a short first sentence is kept whole and the second is not cut (${barcode})`);
+  const render = toolMetaDescription({ ...hostile, price: "$0.003", description: "Scrape a JavaScript page to markdown in a real browser. Use when a page builds its content with JavaScript and a plain fetch returns an empty shell. Returns the rendered text." }, {});
+  ok(render.startsWith("Scrape a JavaScript page to markdown in a real browser. $0.003 per call over x402") && !/a plain\./.test(render), `the cut falls on the sentence end (${render})`);
+  const two = toolMetaDescription({ ...hostile, price: "$0.001", description: "Scrape a URL to markdown. Use when an agent has a link and needs the article text. Returns the title, the byline, the text and every link found on the page, with the time it was read." }, {});
+  ok(two.startsWith("Scrape a URL to markdown. Use when an agent has a link and needs the article text. $0.001 per call"), `every whole sentence that fits is kept (${two})`);
+  // "e.g." and a period inside an open parenthesis end nothing.
+  const eg = toolMetaDescription({ ...hostile, price: "$0.001", description: "Convert a value between units, e.g. Miles to kilometers (see the unit list. It is long) or pounds to kilograms, with the factor used and the precision asked for in the request body." }, {});
+  ok(!/e\.g\. \$/.test(eg) && !/list\. \$/.test(eg), `an abbreviation or a period inside a parenthesis is not a sentence end (${eg})`);
+  for (const d of [barcode, render, two, eg]) ok(d.length >= 120 && d.length <= 155, `still 120 to 155 characters (${d.length})`);
+}
+{
   const tools = [hostile, { ...hostile, slug: "b", tags: ["html"], category: "web" }, { ...hostile, slug: "c", tags: [], category: "math" }];
   const rel = relatedTools(hostile, tools);
   ok(rel.length === 1 && rel[0].slug === "b", "relatedTools keeps category/tag matches and drops unrelated tools");
@@ -383,6 +398,19 @@ try {
       ok(main.includes(`>${h}</h2>`), `/tools/${slug}: has "${h}" section`);
     }
     ok(main.includes(def.price), `/tools/${slug}: summary names the price`);
+    // The example answer the catalog publishes is on the page whether or not
+    // the tool can be tried free: a wallet-only tool has no other way to show
+    // what a paid call returns (its 402 body carries the same example in the
+    // mirrored offer, extensions.bazaar.info.output.example).
+    {
+      const doc = await (await fetch(`${BASE}/openapi.json?tool=${slug}`)).json();
+      const example = Object.values(Object.values(doc.paths || {})[0] || {})[0]?.responses?.[200]?.content?.["application/json"]?.example || {};
+      const keys = Object.keys(example);
+      const from = main.indexOf(">Example response</h2>");
+      const next = main.indexOf("<h2", from);
+      const block = from < 0 ? "" : main.slice(from, next < 0 ? undefined : next);
+      ok(keys.length > 0 && keys.every((k) => block.includes(`&quot;${k}&quot;`)), `/tools/${slug} (${def.computePayable ? "free tier" : "wallet-only"}): the example response shows every top-level field of the published example (${keys.slice(0, 4).join(", ")})`);
+    }
     ok(main.includes(`&quot;slug&quot;: &quot;${slug}&quot;`), `/tools/${slug}: MCP example carries the slug`);
     const ld = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1].replace(/\\u003c/g, "<")));
     const crumbs = ld.find((b) => b["@type"] === "BreadcrumbList");

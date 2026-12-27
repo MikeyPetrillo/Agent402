@@ -6,12 +6,9 @@ export type FetchLike = (input: string | URL | Request, init?: RequestInit) => P
 /** An EIP-712 signer (a viem account works). */
 export interface TypedDataSigner {
   address: string;
-  signTypedData(args: {
-    domain: { name: string; version: string; chainId: number; verifyingContract: string };
-    types: Record<string, Array<{ name: string; type: string }>>;
-    primaryType: string;
-    message: Record<string, unknown>;
-  }): Promise<string> | string;
+  /** Called with { domain: { name, version, chainId, verifyingContract }, types, primaryType, message }.
+   *  The argument is left open so a viem account, whose own type is stricter, is assignable. */
+  signTypedData(args: any): Promise<string> | string;
 }
 
 export interface GatewayOptions {
@@ -43,7 +40,7 @@ export interface JobProgress {
 }
 
 export interface Agent402Options {
-  /** Default https://agent402.tools */
+  /** The service address. Left out: AGENT402_URL, else https://agent402.tools. */
   baseUrl?: string;
   /** An x402- or MPP-wrapped fetch that pays wallet-only tools. Under a spending cap (a $5 per-call cap by default) a paid call is never handed to it: pass `x402Client` and/or `mppClient`, or turn the caps off. */
   fetch?: FetchLike;
@@ -61,9 +58,9 @@ export interface Agent402Options {
   tlsDistrust?: boolean;
   /** Resend the SDK's own request once on a connection reset, and with x402Client a paid request with the payment already signed (default true). */
   retryResets?: boolean;
-  /** Per-call ceiling in USD (default 5; 0, "off" or null turns it off; a malformed value keeps the default and warns). */
+  /** Per-call ceiling in USD (default 5; 0, "off" or null turns it off; a malformed value keeps the default and warns). Left out: AGENT402_MAX_PER_CALL or AGENT402_MAX_PER_CALL_USD, the lower of the two. */
   maxPerCallUsd?: number | string | null;
-  /** Opt-in rolling-24h ceiling in USD (no cap unless set). */
+  /** Opt-in rolling-24h ceiling in USD (no cap unless set; null is none). Left out: AGENT402_MAX_USD_PER_DAY or AGENT402_DAILY_LIMIT_USD, the lower of the two. */
   dailyLimitUsd?: number | null;
   /** Opt-in rolling-24h ceiling per seller host in USD (no cap unless set). */
   maxPerHostUsd?: number | null;
@@ -75,8 +72,8 @@ export interface Agent402Options {
   mppClient?: { createCredential(response: Response): Promise<string> | string };
   /** Accepted for compatibility and not read: under a cap a paid call needs x402Client and/or mppClient. */
   payNetworks?: string[];
-  /** A prepaid credits key (a402_...). */
-  creditsKey?: string;
+  /** A prepaid credits key (a402_...), read with or without quotes, spaces or a leading "Bearer" around it; any other malformed value throws a TypeError here. Left out, AGENT402_CREDITS_KEY is read unless `fetch`, `x402Client`, `mppClient` or `gateway` is passed, or `baseUrl` is another host than the default that AGENT402_URL does not name (a warning says so). null or "" is no key. */
+  creditsKey?: string | null;
   /** Pay the Circle Gateway batched accept where a 402 offers one. */
   gateway?: GatewayOptions | null;
   /** Ceiling on a response body, enforced before parsing (default 96 MB; null disables). */
@@ -108,7 +105,16 @@ export interface CallOptions {
 export interface FindResult {
   slug: string;
   name?: string;
+  /** What a paid call costs (for example "$0.001"). A tool with `free: true` is listed with this price and still runs free through call(). */
   price?: string;
+  priceUsd?: number;
+  /** True when call() runs this tool with no wallet and no charge, by solving a proof-of-work. False: it needs a wallet or a credits key. */
+  free: boolean;
+  /** How the free path runs: "proof-of-work", or null when there is none. */
+  freeVia: "proof-of-work" | null;
+  /** The server's own word for the same thing: true when a proof-of-work pays for the call. */
+  computePayable?: boolean;
+  required?: string[];
   description?: string;
   example?: unknown;
   inputSchema?: unknown;
@@ -202,8 +208,12 @@ export class Agent402 {
   guardX402Client<C>(client: C): C;
   /** call(), with the running total beside the answer. */
   callWithSpend<T = any>(slug: string, params?: Record<string, unknown>, opts?: CallOptions): Promise<{ result: T; spend: RunSpend }>;
+  /** call(), with the signed receipt and settlement of the delivered answer beside it. */
+  callWithReceipt<T = any>(slug: string, params?: Record<string, unknown>, opts?: CallOptions): Promise<CallWithReceipt<T>>;
   /** Price a list of calls without paying for any. */
   estimate(calls: Array<{ slug: string; params?: Record<string, unknown> }>): Promise<CostEstimate>;
+  /** Whether this client's credits key works and what is left on it. Free. */
+  balance(): Promise<CreditsBalance>;
   runSpend(): RunSpend;
   spendingSummary(): SpendingSummary;
   clearCache(): void;
@@ -212,6 +222,38 @@ export class Agent402 {
   static registerBuilderCode(walletAddress: string, opts?: { fetchImpl?: FetchLike }): Promise<{ builderCode: string; walletAddress: string }>;
 }
 export default Agent402;
+
+/** What a credits key can do right now. */
+export interface CreditsBalance {
+  /** True for a key that pays for calls. */
+  valid: boolean;
+  /** Why it does not, or null. */
+  reason: "not-set" | "malformed" | "unknown" | "disabled" | "refunded" | null;
+  /** What is left in USD; null when the service gave no balance. */
+  balanceUsd: number | null;
+  /** The same in one sentence. */
+  message: string;
+  /** Where a person sees the balance and adds to it. */
+  balancePage: string;
+  /** The service's own answer (GET /api/credits/balance), or null. */
+  details: Record<string, unknown> | null;
+}
+/** Whether a credits key works and what is left on it: `creditsKey`, else
+ *  AGENT402_CREDITS_KEY. Free: nothing is paid. A host that does not answer
+ *  throws NetworkError. */
+export function creditsBalance(opts?: { creditsKey?: string | null; baseUrl?: string; fetchImpl?: FetchLike; userAgent?: string; timeoutMs?: number }): Promise<CreditsBalance>;
+type ReadSetting = (name: string) => string | null | undefined;
+/** The environment names each setting is read under. The address is read from the first of its names that is set. */
+export const SETTING_NAMES: Readonly<{ url: readonly string[]; creditsKey: readonly string[]; maxPerCall: readonly string[]; dailyLimit: readonly string[] }>;
+/** A pasted credits key without the quotes, spaces or leading "Bearer" around it. */
+export function creditsKeyText<T>(value: T): T;
+/** The option, else the setting it is read from (`read` replaces the process environment). */
+export function creditsKeySetting(option?: string | null, opts?: { wallet?: boolean; baseUrl?: string | null; read?: ReadSetting; warn?: (message: string) => void }): string | null;
+/** Whether a key from the environment may be used at `baseUrl`, an address passed in code: only at the hosted service or an address the environment names. */
+export function envKeyGoesTo(baseUrl?: string | null, opts?: { read?: ReadSetting }): boolean;
+export function baseUrlSetting(option?: string | null, opts?: { fallback?: string; read?: ReadSetting; warn?: (message: string) => void }): string;
+export function maxPerCallSetting(option?: number | string | null, opts?: { read?: ReadSetting; warn?: (message: string) => void }): number | string | null | undefined;
+export function dailyLimitSetting(option?: number | string | null, opts?: { read?: ReadSetting; warn?: (message: string) => void }): number | string | null;
 
 /** An answer whose body is not JSON, as call() returns it. */
 export class BinaryAnswer {
@@ -246,24 +288,75 @@ export const ERROR_CODES: Readonly<{
   GatewayPendingError: "GATEWAY_PENDING";
   RequestTimeoutError: "REQUEST_TIMEOUT";
   AsyncJobPendingError: "ASYNC_JOB_PENDING";
+  InsufficientFundsError: "INSUFFICIENT_FUNDS";
+  PaymentRefusedError: "PAYMENT_REFUSED";
+  BadInputError: "BAD_INPUT";
+  UnknownToolError: "UNKNOWN_TOOL";
+  RateLimitedError: "RATE_LIMITED";
+  ServerError: "SERVER_ERROR";
+  RequestFailedError: "REQUEST_FAILED";
+  NetworkError: "NETWORK_ERROR";
+  CallFailedError: "CALL_FAILED";
 }>;
-/** The base class of every error this SDK throws by name: catch the family
- *  with `instanceof Agent402Error` and branch on `code`. An error passed
- *  through from a server answer (a plain Error with `status`) is not one. */
-export class Agent402Error extends Error {
+/** Every `code` an error of this SDK carries. */
+export type Agent402ErrorCode = Agent402Error["code"];
+
+/** What every error of the family carries. */
+declare class Agent402ErrorBase extends Error {
   constructor(message?: string, options?: { cause?: unknown });
-  code?: string;
+  /** A stable word for the kind of failure; branch on it, not on the message. */
+  code: string;
+  /** The HTTP status of the server's answer; null when no server answered. */
+  status: number | null;
+  /** The server's own reason word (such as "insufficient-funds"), else null. */
+  reason: string | null;
+  /** The server's parsed answer, else null. */
+  body: unknown;
+  /** The tool the call named, when the error belongs to one call. */
+  slug?: string | null;
+  /** false: nothing was paid. "unknown": a payment was sent and its outcome is not known. true: the server says it was charged. */
+  paid?: boolean | "unknown";
+  /** The amount held against the spending caps for a sent payment whose outcome is unknown. */
+  heldUsd?: number;
 }
-/** A wallet-only tool was called with no way to pay (no `fetch` that pays
- *  over x402 or MPP, no `creditsKey`). Nothing was signed or charged. */
-export class WalletRequiredError extends Agent402Error {
+/**
+ * Every error this SDK throws, as a union discriminated by `code`:
+ *
+ *     try { await a.call(slug, input); }
+ *     catch (e) {
+ *       if (!(e instanceof Agent402Error)) throw e;   // a wrong argument (TypeError)
+ *       switch (e.code) {
+ *         case "INSUFFICIENT_FUNDS": e.needs; break;  // narrowed to InsufficientFundsError
+ *         case "BAD_INPUT": e.body; break;
+ *       }
+ *     }
+ *
+ * `instanceof Agent402Error` narrows to this union, and `switch (e.code)`
+ * narrows to one class. The value `Agent402Error` is the base class of all
+ * of them (it can be extended and constructed).
+ */
+export type Agent402Error =
+  | WalletRequiredError | SpendingLimitError | PaymentRedirectError | ResponseTooLargeError
+  | OutputValidationError | GatewayPendingError | RequestTimeoutError | AsyncJobPendingError
+  | InsufficientFundsError | PaymentRefusedError | BadInputError | UnknownToolError
+  | RateLimitedError | ServerError | RequestFailedError | NetworkError | CallFailedError;
+export const Agent402Error: {
+  new (message?: string, options?: { cause?: unknown }): Agent402ErrorBase;
+  readonly prototype: Agent402Error;
+};
+/** A paid tool was called with no way to pay (no `creditsKey`, no wallet), or
+ *  a tool credits cannot pay for was called with a credits key alone. Nothing
+ *  was signed or charged. */
+export class WalletRequiredError extends Agent402ErrorBase {
+  constructor(slug: string, message?: string, fields?: { body?: unknown });
   name: "WalletRequiredError";
   code: "WALLET_REQUIRED";
   slug: string;
   status: 402;
   paid: false;
 }
-export class SpendingLimitError extends Agent402Error {
+export class SpendingLimitError extends Agent402ErrorBase {
+  constructor(message: string, details?: Record<string, unknown>);
   code: "SPENDING_LIMIT";
   /** Which cap refused: "maxPerCallUsd", "dailyLimitUsd", "maxPerHostUsd", "maxTotalUsd", "knownAsset" or "signing". */
   limit: string;
@@ -276,13 +369,148 @@ export class SpendingLimitError extends Agent402Error {
   atSigning?: boolean;
   paid?: false | "unknown";
   /** Set when a cap is on and the 402 needs a signer this client was not given: x402Client for an x402 offer, mppClient for an MPP one, either for both. Refused unpaid. */
-  reason?: "x402-client-required" | "mpp-client-required" | "payment-client-required";
+  reason: "x402-client-required" | "mpp-client-required" | "payment-client-required" | null;
   [key: string]: unknown;
 }
+/** No tool has this slug in the catalog that was read. Nothing was sent. */
+export class UnknownToolError extends Agent402ErrorBase {
+  constructor(slug: string, message?: string);
+  code: "UNKNOWN_TOOL";
+  slug: string;
+  status: 404;
+  paid: false;
+}
+/** What an error made from a server's error answer carries. */
+export interface RequestFailureFields {
+  status?: number | null;
+  slug?: string | null;
+  body?: unknown;
+  reason?: string | null;
+  paid?: boolean | "unknown";
+  retryAfterSeconds?: number | null;
+  [key: string]: unknown;
+}
+/** The server answered with an error status. The classes below share these fields. */
+declare class ServerAnswerError extends Agent402ErrorBase {
+  constructor(message: string, fields?: RequestFailureFields);
+  /** The HTTP status of the answer (null only on a BadInputError made before a payment was signed). */
+  status: number | null;
+  slug: string | null;
+  paid: boolean | "unknown";
+  /** The server's retry word (such as "fund-wallet" or "same-payment"), else null. */
+  retry: string | null;
+  /** How long the server asked the caller to wait (its Retry-After), else null. */
+  retryAfterSeconds: number | null;
+  /** On a discovery read (find, route, the catalog): the path that failed and how many times it was tried. */
+  surface?: string;
+  attempts?: number;
+  /** Set when the server says the payment was taken before the call ran and the run failed: see ChargedCallFailure. */
+  charged?: true;
+  refundOwed?: boolean;
+  resent?: boolean;
+  transaction?: string;
+  refundStatusUrl?: string;
+}
+/** A payment was refused because the paying wallet (or its Circle Gateway
+ *  deposit) holds too little, or has no account for the asset: HTTP 402 with
+ *  reason "insufficient-funds" or "no-token-account". Nothing was paid on the
+ *  built-in host (`paid: false`, nothing held against the caps). */
+export class InsufficientFundsError extends ServerAnswerError {
+  code: "INSUFFICIENT_FUNDS";
+  status: 402;
+  reason: "insufficient-funds" | "no-token-account" | (string & {}) | null;
+  /** The server's statement of what the call asked for: network, asset, base-unit amount, dollars. */
+  needs: { network?: string; asset?: string; amount?: string; usd?: number; [key: string]: unknown } | null;
+}
+/** Any other HTTP 402 answered to a request that could pay. */
+export class PaymentRefusedError extends ServerAnswerError {
+  code: "PAYMENT_REFUSED";
+  status: 402;
+  /** True when the refused payment was a prepaid credits key. */
+  credits?: true;
+  /** The page a credits key's balance and limits are read on. */
+  balancePage?: string;
+}
+/** The input was refused: by the server (HTTP 400, 413, 414, 415 or 422), or
+ *  here, before a payment was signed, when a field the route's 402 lists as
+ *  required is missing (`status` null, `reason` "missing-input"). */
+export class BadInputError extends ServerAnswerError {
+  code: "BAD_INPUT";
+  status: 400 | 413 | 414 | 415 | 422 | null;
+  /** The required fields that were missing, when the check was made here. */
+  missing?: string[];
+}
+/** HTTP 429. `retryAfterSeconds` says how long to wait. */
+export class RateLimitedError extends ServerAnswerError {
+  code: "RATE_LIMITED";
+  status: 429;
+}
+/** HTTP 500 and above. */
+export class ServerError extends ServerAnswerError {
+  code: "SERVER_ERROR";
+  status: number;
+}
+/** Any other error status (401, 403, 404, 409, 410 and so on). At runtime
+ *  the five classes above extend this one. */
+export class RequestFailedError extends ServerAnswerError {
+  code: "REQUEST_FAILED";
+  status: number;
+}
+/** No server answer arrived. `cause` is the runtime's own error. */
+export class NetworkError extends Agent402ErrorBase {
+  constructor(message: string, fields?: { cause?: unknown; slug?: string | null; [key: string]: unknown });
+  code: "NETWORK_ERROR";
+  status: null;
+}
+/** A call failed in this process with an error that is none of the others (a
+ *  signer that threw, a wrapper that refused a quote). `cause` is that error. */
+export class CallFailedError extends Agent402ErrorBase {
+  constructor(message: string, fields?: { cause?: unknown; slug?: string | null; [key: string]: unknown });
+  code: "CALL_FAILED";
+  /** The cause's own `code`, when it had one. */
+  causeCode?: string;
+}
+/** The reasons a 402 gives for a wallet that cannot cover the price. */
+export const FUNDING_REASONS: readonly ["insufficient-funds", "no-token-account"];
+/** The class a server's error answer is thrown as, from its status and body. */
+export function errorClassFor(status: number, body?: unknown, said?: string | null): typeof InsufficientFundsError | typeof PaymentRefusedError | typeof BadInputError | typeof RateLimitedError | typeof ServerError | typeof RequestFailedError;
+/** The error for a server's error answer. */
+export function errorOfAnswer(message: string, fields?: RequestFailureFields): InsufficientFundsError | PaymentRefusedError | BadInputError | RateLimitedError | ServerError | RequestFailedError;
+/** Any thrown value as a member of the family; a wrong-argument TypeError or RangeError is returned as it is. */
+export function agent402ErrorOf(e: unknown, opts?: { slug?: string | null; unpaid?: boolean }): Agent402Error | TypeError | RangeError;
+/** True when a server's error body states that nothing was charged: `charged: false`, or, with no `charged` field, a plain unconditional sentence. */
+export function saysNotCharged(body: unknown): boolean;
+/** Notes on a network failure the host it was sent to, which its message then names. Returns the error. */
+export function noteHost<T>(e: T, url: unknown): T;
+/** True for an error the runtime's fetch throws when no answer arrived. */
+export function isNetworkFailure(e: unknown): boolean;
+/** A failed tool call as a plain object to hand a model as the tool's result. */
+export interface ToolErrorResult {
+  ok: false;
+  error: {
+    code: Agent402ErrorCode | string;
+    message: string;
+    /** One sentence saying what to do next. */
+    nextStep: string;
+    status?: number;
+    reason?: string;
+    retry?: string;
+    retryAfterSeconds?: number;
+    slug?: string;
+    paid?: boolean | "unknown";
+    heldUsd?: number;
+    limit?: string;
+    needs?: Record<string, unknown>;
+    /** The link of a paid run still going (ASYNC_JOB_PENDING). */
+    jobUrl?: string;
+  };
+}
+export function toolErrorResult(e: unknown, opts?: { slug?: string }): ToolErrorResult;
 /** The fields a call() error carries when the seller settled the payment
  *  before the call ran and the run failed: the amount counts as spent, the
  *  same payment was sent once more when this client could see it (`resent`),
- *  and the charge is owed back, refunded after review. */
+ *  and the charge is owed back, refunded after review. Thrown as ServerError
+ *  (or the class of its status). */
 export interface ChargedCallFailure extends Error {
   status: number;
   slug: string;
@@ -294,14 +522,14 @@ export interface ChargedCallFailure extends Error {
   transaction?: string;
   refundStatusUrl?: string;
 }
-export class PaymentRedirectError extends Agent402Error {
+export class PaymentRedirectError extends Agent402ErrorBase {
   code: "PAYMENT_REDIRECT";
   slug: string;
   status: number | null;
   location: string | null;
   paid: false;
 }
-export class ResponseTooLargeError extends Agent402Error {
+export class ResponseTooLargeError extends Agent402ErrorBase {
   code: "RESPONSE_TOO_LARGE";
   size: number;
   cap: number;
@@ -309,14 +537,14 @@ export class ResponseTooLargeError extends Agent402Error {
   paid: boolean;
   source?: string;
 }
-export class OutputValidationError extends Agent402Error {
+export class OutputValidationError extends Agent402ErrorBase {
   code: "OUTPUT_VALIDATION";
   slug?: string;
   contractId?: string;
   paid: boolean;
   cacheHit: boolean;
 }
-export class GatewayPendingError extends Agent402Error {
+export class GatewayPendingError extends Agent402ErrorBase {
   code: "GATEWAY_PENDING";
   slug: string;
   /** The signed payment: resend it as PAYMENT-SIGNATURE, never a new signature. */
@@ -325,15 +553,17 @@ export class GatewayPendingError extends Agent402Error {
   paid: "unknown";
   retryAfterSeconds: number | null;
 }
-export class RequestTimeoutError extends Agent402Error {
+export class RequestTimeoutError extends Agent402ErrorBase {
   code: "REQUEST_TIMEOUT";
   timeoutMs: number;
   slug: string | null;
   paid: false | "unknown";
 }
-export class AsyncJobPendingError extends Agent402Error {
+export class AsyncJobPendingError extends Agent402ErrorBase {
   code: "ASYNC_JOB_PENDING";
   jobUrl?: string;
+  /** True when the job link itself is no longer there. */
+  gone?: boolean;
   slug?: string;
   job: unknown;
   mayBeCharged: true;
@@ -367,11 +597,16 @@ export const MAX_VALIDITY_SECONDS: number;
 export const TEMPO_DOLLAR_TOKENS: readonly string[];
 /** The USD value of one MPP charge challenge ({ method, intent, request }), or null when it cannot be priced. */
 export function mppChallengeUsd(challenge: { method?: string; intent?: string; request?: string }): number | null;
+/** A credits key with surrounding whitespace trimmed; null for null, undefined or "". Any other
+ *  malformed value throws a TypeError naming `name` (default "creditsKey"), never the value. */
+export function normalizeCreditsKey(value: unknown, name?: string): string | null;
+/** False when a catalog row (GET /api/pricing) is a tool a credits key cannot pay for. */
+export function creditsPayFor(row: unknown): boolean;
 /** The expected form of an EVM private key, as a key error words it. */
 export const EVM_KEY_FORM: string;
 /** An EVM private key read with or without its 0x prefix, surrounding whitespace or one pair of
  *  quotes, as "0x" + 64 hex characters; throws an error naming `name` (default "AGENT_KEY") and
- *  the expected form, never the value. */
+ *  the expected form, never the value. An unset or empty value throws that `name` is not set. */
 export function normalizeEvmKey(raw: unknown, name?: string): `0x${string}`;
 /** The same reading as normalizeEvmKey, or null for a value that is not a key. */
 export function evmKeyOrNull(raw: unknown): `0x${string}` | null;
@@ -424,6 +659,22 @@ export const RECEIPT_HEADER: "Agent402-Receipt";
 export const RECEIPT_KEYS_PATH: string;
 export function receiptRequestDigest(method: string, pathWithQuery: string, body?: unknown): string;
 /** Check an Agent402-Receipt against the published keys (fetched from baseUrl when `keys` is absent). */
+/** What callWithReceipt resolves to. */
+export interface CallWithReceipt<T = any> {
+  result: T;
+  /** The Agent402-Receipt header of the delivered answer (a compact JWS); null when the server signed none. */
+  receipt: string | null;
+  /** The decoded x402 settlement (PAYMENT-RESPONSE); null on another rail or an unpaid call. */
+  paymentResponse: { success?: boolean; transaction?: string; network?: string; payer?: string; [k: string]: unknown } | null;
+  /** The MPP Payment-Receipt header as sent; null on another rail. */
+  paymentReceipt: string | null;
+  /** What was sent, as the receipt's request digest reads it; null when the answer came from this client's cache. */
+  request: { method: string; path: string; body?: unknown } | null;
+  /** True when the answer came from this client's cache: no request was made, so there is no receipt. */
+  cached: boolean;
+  /** Check the receipt against the published keys, the bytes received and the request sent. `reason` is "no_receipt" without one; `serverSigns` then says whether the server signs receipts at all (null when that could not be read) and `detail` says it in a sentence. */
+  verify(opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord; serverSigns?: boolean | null; detail?: string }>;
+}
 export function verifyReceipt(receipt: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
 /** The record a signed offer carries: the 402's quote, one digest per accept. */
 export interface OfferRecord { v: 1; id: string; iss: string | null; iat: number; exp: number; method: string; resource: string; accepts: string[]; /** Each accept's signed payment window in seconds, index-aligned with accepts (absent on older offers). */ maxTimeoutSeconds?: (number | null)[] }
@@ -442,3 +693,5 @@ export function splitStreamedReceipt(streamed: string | Uint8Array): { body: Uin
 export function verifyStreamedReceipt(streamed: string | Uint8Array, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
 /** The default ceiling on a response body, in bytes (96 MB). */
 export declare const DEFAULT_MAX_RESPONSE_BYTES: number;
+/** A find() row with `free` and `freeVia` added from its `computePayable`. */
+export function withFreeField<T>(row: T): T;

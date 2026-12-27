@@ -33,6 +33,8 @@ const { dispatchEligibility } = await import("../src/dispatch-eligibility.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log(`FAIL - ${m}`); } };
+/** This process's CPU time since a process.cpuUsage() reading, in ms. */
+const cpuMsSince = (from) => { const c = process.cpuUsage(from); return (c.user + c.system) / 1000; };
 
 // --- the scan
 const PERSON = [
@@ -392,6 +394,22 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(scanPersonData({ team: [{ name: `Jane Doe${pad}`, title: `${pad}Chief Executive Officer` }] })?.pattern === "person_role_record", "a padded name beside a padded job is still a record");
   ok(scanPersonData({ team: [{ name: `Jane Doe${".".repeat(100)}`, role: "Founder", phone: `+1 415 555 0199${" ".repeat(90)}` }] })?.pattern === "person_role_row", "a name padded with visible filler is read as a name");
   ok(scanPersonData({ product: { name: "Acme Robotics", title: "Senior Engineering Manager toolkit for teams that build robots in factories and warehouses everywhere" } }) === null, "control: a long genuine title beside a company name passes");
+  // A job with words added after it, under a job's own key, is read by its
+  // first 80 characters: withheld as a weak match, which never bars a seller.
+  const longJob = "Owner and managing broker of the firm since two thousand four responsible for everything in it and more besides";
+  for (const key of ["job_title", "role", "designation"]) {
+    const row = scanPersonData({ team: [{ name: "Jane Doe", [key]: longJob, phone: "415-555-0134" }] });
+    ok(row?.pattern === "person_role_row" && row.weak === true, `a job padded with words under ${key} beside a name and a phone is withheld, weak (${JSON.stringify(row)})`);
+    const record = scanPersonData({ name: "Jane Doe", [key]: longJob });
+    ok(record?.pattern === "person_role_record" && record.weak === true, `a job padded with words under ${key} beside a name is a weak record (${JSON.stringify(record)})`);
+  }
+  const longCsv = scanPersonData({ raw: `name,job_title,phone\nJane Doe,${longJob},+1 415 555 0199\nJohn Roe,${longJob},+1 415 555 0123\n` });
+  ok(longCsv?.pattern === "person_role_row" && longCsv.weak === true, `a CSV lead list whose job column is padded with words is withheld, weak (${JSON.stringify(longCsv)})`);
+  ok(scanPersonData({ team: [{ name: "Jane Doe", job_title: "Owner", phone: "415-555-0134" }] })?.weak !== true, "control: the same row with a short job stays a strong match");
+  ok(scanPersonData({ members: [{ name: "Blue Ridge Holdings", role: "Provides the warehouse space and the trucks that carry the goods between the two cities each week", phone: "415-555-0134" }] }) === null, "control: a long value under a job key that holds no job word passes");
+  ok(scanPersonData({ team: [{ name: "Jane Doe", job_title: `${"z".repeat(90)} owner`, phone: "415-555-0134" }] }) === null, "control: a long value under a job key with no job in its first words passes");
+  ok(scanPersonData({ places: [{ name: "Harbor View Dental", description: "Family dentist and associate hygienists serving the bay area for more than twenty years with great care", phone: "415-555-0134" }] }) === null, "control: a business beside a long description that holds a job word passes");
+  ok(scanPersonData({ jobs: [{ company: "Acme Robotics", job_title: "Senior Backend Engineer for the payments platform team working remote across the United States and Canada", apply_url: "https://acme.example/jobs/1" }] }) === null, "control: a job advert with a long title and no contact passes");
   // Company records beside a role are not people.
   const partners = { partners: [{ name: "Acme Corp", role: "Partner", phone: "+1 919 555 0100" }, { name: "Blue Ridge Holdings", role: "Principal Partner", email: "info@blueridge.example" }] };
   ok(scanPersonData(partners) === null, `control: a company partner list is delivered (${scanPersonData(partners)?.pattern ?? "delivered"})`);
@@ -410,6 +428,48 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (let i = 0; i < 25; i++) await barSellerForPeopleData({ seller: "https://weak-many.example", route: "/x", pattern: "person_role_record", payer: `w${i}`, weak: true });
   ok(!peopleDataBarred("https://weak-many.example") && people.peopleDataExcluded?.("https://weak-many.example", "w3") === true, "weak hits from 25 payers never bar the seller; each payer's pair is still excluded");
   ok(people.BAR_MIN_WEAK_HITS === undefined, "no weak-hit bar threshold is left");
+  // Weak hits hold a seller out of dispatch (never a bar) once they came
+  // from WEAK_HOLD_MIN_PAYERS distinct payers with no delivered answer since.
+  {
+    const N = people.WEAK_HOLD_MIN_PAYERS;
+    ok(N === 5, `the weak-hit hold needs five distinct payers (${N})`);
+    ok(people.weakHeld?.("https://weak-many.example") === true, "weak hits from 25 payers hold the seller out of dispatch");
+    const weakHit = (seller, payer, now) => barSellerForPeopleData({ seller, route: "/x", pattern: "person_role_record", payer, weak: true, ...(now ? { now } : {}) });
+    // One payer, however many hits, holds nothing.
+    for (let i = 0; i < 12; i++) await weakHit("https://weak-one.example", "solo", Date.now() + i);
+    ok(!people.weakHeld("https://weak-one.example") && !peopleDataBarred("https://weak-one.example"), "one payer's weak hits, however many, never hold or bar a seller");
+    // Four payers do not; the fifth does.
+    for (let i = 0; i < N - 1; i++) await weakHit("https://weak-five.example", `f${i}`);
+    ok(!people.weakHeld("https://weak-five.example"), `weak hits from ${N - 1} payers do not hold the seller`);
+    const fifth = await weakHit("https://weak-five.example", "f-last");
+    ok(people.weakHeld("https://weak-five.example") && fifth?.held === true && !peopleDataBarred("https://weak-five.example"), `weak hits from ${N} payers hold the seller, and it is not barred`);
+    ok(dispatchEligibility({ url: "https://weak-five.example", tools: [] }, "https://weak-five.example")?.reason !== "people_data_delivered", "a held seller's public verdict does not read as barred");
+    ok(peopleDeliveryReport().pending.some((x) => x.seller === "weak-five.example" && x.held === true && x.weakPayers === N), "the operator view marks the held seller");
+    // Strong hits are not weak ones: they count toward the bar alone.
+    await barSellerForPeopleData({ seller: "https://weak-mixed.example", route: "/x", pattern: "personal_email", payer: "m-strong" });
+    for (let i = 0; i < N - 1; i++) await weakHit("https://weak-mixed.example", `m${i}`);
+    ok(!people.weakHeld("https://weak-mixed.example") && !peopleDataBarred("https://weak-mixed.example"), "a strong hit does not count toward the weak-hit hold");
+    // Hits outside the window do not count.
+    const old = Date.now() - people.BAR_WINDOW_MS - 60_000;
+    for (let i = 0; i < 2; i++) await weakHit("https://weak-old.example", `o${i}`, old + i);
+    for (let i = 2; i < N; i++) await weakHit("https://weak-old.example", `o${i}`);
+    ok(!people.weakHeld("https://weak-old.example"), "weak hits older than the window do not count toward the hold");
+    // A delivered answer starts the count again.
+    for (let i = 0; i < N - 1; i++) await weakHit("https://weak-reset.example", `r${i}`, Date.now() - 5000 + i);
+    const cleared = await people.noteDeliveredAnswer({ seller: "https://weak-reset.example", now: Date.now() - 1000 });
+    ok(cleared?.cleared === true, "a delivered answer at a seller with weak hits standing is recorded");
+    await weakHit("https://weak-reset.example", "r-after");
+    ok(!people.weakHeld("https://weak-reset.example"), "a delivered answer between the weak hits resets the count: the next weak hit does not hold the seller");
+    for (let i = 0; i < N - 1; i++) await weakHit("https://weak-reset.example", `r-again${i}`);
+    ok(people.weakHeld("https://weak-reset.example"), `${N} payers' weak hits after the delivered answer hold the seller`);
+    ok((await people.noteDeliveredAnswer({ seller: "https://never-hit.example" }))?.cleared === false, "control: a delivery at a seller with no weak hit writes nothing");
+    // The operator lifts the hold the way a bar is lifted.
+    const lift = await unbarSellerForPeopleData({ seller: "https://weak-five.example", note: "ordinary team pages", by: "operator-token" });
+    ok(lift.ok && lift.lifted === true && lift.lift?.wasHeld === true && !people.weakHeld("https://weak-five.example"), `the operator lifts a weak-hit hold (${JSON.stringify(lift)})`);
+    ok(people.peopleDataExcluded("https://weak-five.example", "f0") === false, "the lift clears the seller's payer pairs with it");
+    await weakHit("https://weak-five.example", "f-new");
+    ok(!people.weakHeld("https://weak-five.example"), "after the lift one new weak hit does not hold the seller again");
+  }
 }
 
 // --- an excluded pair or a held seller is a candidate filter: the buyer is
@@ -443,6 +503,25 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const h = buildLimited([...held, T], { [T.url]: { ok: 47 } });
   const rh = await h.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.82" }).catch((e) => e);
   ok(rh?.receipt?.seller === T.seller && h.paid.length === 1, `sellers held for unscanned answers are passed over for the next eligible one (${rh?.receipt?.seller ?? rh?.statusCode})`);
+  // Held for weak hits: the same filter, and a delivered answer through the
+  // tool ends the hold's count.
+  {
+    const N = people.WEAK_HOLD_MIN_PAYERS;
+    const wk = listing(48), next = listing(49);
+    for (let i = 0; i < N; i++) await barSellerForPeopleData({ seller: wk.seller, route: "/api/zk", pattern: "person_role_record", payer: `wk${i}`, weak: true });
+    const w = buildLimited([wk, next], { [wk.url]: { team: [{ name: "Jane Doe", title: "CEO" }] }, [next.url]: { ok: 49 } });
+    const rw = await w.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.84" }).catch((e) => e);
+    ok(rw?.receipt?.seller === next.seller && w.paid.length === 1 && w.paid[0] === next.url, `a seller held for weak hits is not paid: the buyer is served by the next eligible seller (${rw?.receipt?.seller ?? rw?.statusCode})`);
+    const part = listing(50);
+    for (let i = 0; i < N - 1; i++) await barSellerForPeopleData({ seller: part.seller, route: "/api/zk", pattern: "person_role_record", payer: `pt${i}`, weak: true, now: Date.now() - 2000 + i });
+    const d = buildLimited([part], { [part.url]: { ok: 50 } });
+    const rd = await d.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.85" }).catch((e) => e);
+    ok(rd?.receipt?.seller === part.seller, `a seller with weak hits below the hold is still bought from (${rd?.receipt?.seller ?? rd?.statusCode})`);
+    const partHost = new URL(part.seller).host;
+    ok(await waitUntil(() => peopleDeliveryReport().pending.find((x) => x.seller === partHost)?.weakPayers === undefined, { deadlineMs: 5000 }), "the delivery is recorded against the seller's standing weak hits");
+    await barSellerForPeopleData({ seller: part.seller, route: "/api/zk", pattern: "person_role_record", payer: "pt-after", weak: true });
+    ok(!people.weakHeld(part.seller), "an answer delivered through the tool resets the seller's weak-hit count");
+  }
   // No other seller: the uncharged no-eligible-seller answer, with the reason
   // the seller is paused for this buyer, and no seller named.
   const n = buildLimited([ex[0]], {});
@@ -533,7 +612,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
 {
   const lead = (r) => ["person_role_row", "person_contact"].includes(r?.pattern);
   // Job words a closed executive list missed.
-  for (const job of ["Owner", "Accountant", "Broker", "Real Estate Agent", "Nurse", "Bookkeeper"]) {
+  for (const job of ["Owner", "Accountant", "Broker", "Sales Agent", "Nurse", "Bookkeeper"]) {
     ok(lead(scanPersonData({ rows: [["Jane Doe", job, "+1 919 555 0142"]] })), `a row titled ${job} is a lead record`);
   }
   // Split across sibling nodes.
@@ -601,9 +680,12 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (let i = 0; i < 6; i++) {
     let threw = null;
     try { await build([A], { [A.url]: article }).tool.handler({ task: "zk proof", include: "external" }, { ip: `198.51.100.${120 + i}` }); } catch (e) { threw = e; }
-    ok(threw?.statusCode === 502, `the article answer is withheld for payer ${i + 1}`);
+    // Five payers' answers are withheld; the seller is then held out of
+    // dispatch, so the sixth payer's call buys nothing there (uncharged).
+    if (i < people.WEAK_HOLD_MIN_PAYERS) { ok(threw?.statusCode === 502, `the article answer is withheld for payer ${i + 1}`); await waitUntil(() => people.peopleDataExcluded?.(A.seller, `ip:198.51.100.${120 + i}`) === true, { deadlineMs: 5000 }); }
+    else ok(threw?.statusCode === 409 && !threw?.committed && /No external seller is eligible/.test(threw?.message), `payer ${i + 1} is not sent to the held seller and pays nothing (${threw?.statusCode})`);
   }
-  ok(await waitUntil(() => people.peopleDataExcluded?.(A.seller, "ip:198.51.100.125") === true, { deadlineMs: 5000 }) && !peopleDataBarred(A.seller), "six payers' article hits exclude each payer and never bar the content seller");
+  ok(people.peopleDataExcluded?.(A.seller, "ip:198.51.100.124") === true && people.weakHeld(A.seller) && !peopleDataBarred(A.seller), "five payers' article hits exclude each payer and hold the content seller out, never bar it");
   const csv = "name,title,phone\nJane Doe,Owner,+1 919 555 0142\nJohn Roe,Broker,+1 919 555 0143\nAnn Lee,Accountant,+1 919 555 0144\n";
   const c = scanPersonData({ raw: csv });
   ok(c?.pattern === "person_role_row" && !c?.weak, `a three-row CSV lead list is a strong hit (${JSON.stringify(c)})`);
@@ -619,6 +701,11 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const P = "+1 919 555 0142";
   // (1) A business word only as a whole key word.
   ok(strong(scanPersonData({ rows: [{ name: "Jane Doe", title: "Owner", whatsapp: P }] })), "a whatsapp number is a person's channel, not an app's line");
+  for (const k of ["whatsApp", "WhatsApp", "WhatsAppNumber", "whats_app", "whats-app", "Whats App"]) {
+    ok(strong(scanPersonData({ rows: [{ name: "Jane Doe", title: "Owner", [k]: P }] })), `a ${k} number is a person's channel, not an app's line`);
+    ok(strong(scanPersonData(["Jane Doe", "Mark Rivera", "Ann Lee"].map((lead) => ({ lead, position: "Owner", [k]: P })))), `three lead records with a ${k} number are a lead list`);
+  }
+  ok(scanPersonData({ app: P, company: "Acme" }) === null && scanPersonData({ appPhone: P, company: "Acme" }) === null && scanPersonData({ name: "Jane Doe", title: "Owner", appPhone: P })?.weak === true, "control: an app's own line stays a business's");
   ok(strong(scanPersonData({ rows: [{ name: "Jane Doe", title: "Owner", personalPhone: P }] })), "a camelCase personal line is a person's channel");
   ok(scanPersonData({ office_mobile: P, company: "Acme" }) === null && scanPersonData({ name: "Jane Doe", title: "Owner", mainPhone: P }) !== null, "control: office and main lines stay a business's (the record is still a weak name-and-job hit)");
   // (2) One line wide is a row by its shape.
@@ -636,9 +723,64 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (const v of ['<a href="mailto:jdoe@acme.example">Jane Doe</a>', "<A HREF=mailto:jdoe%40acme.example?subject=hi>Jane Doe</A>", '<span data-mail="jdoe@acme.example">Jane Doe</span>']) ok(scanPersonData({ html: v })?.pattern === "person_contact", `a name and its address held in the tag are a lead record: ${v}`);
   for (const v of ['<b>Jane Doe</b> Owner <img src="team@2x.png">', '<b>Jane Doe</b> Owner <script src="https://cdn.example/npm/swiper@11.0.5/swiper.min.js">', '<b>Jane Doe</b> Owner <a href="https://social.example/@jane.doe">profile</a>', '<a href="mailto:info@acme.example">Contact us</a> Jane Doe', '<a href="mailto:sunny@acme.example">Sunny Side</a>']) ok(scanPersonData({ html: v }) === null, `control: a tag that holds no person's address is no hit: ${v}`);
   ok(scanPersonData({ a: "Array<string>", b: "if a <b and c> d", html: "<p class=x>Opening hours</p><!-- note --><br/>" }) === null, "markup and code that hold nobody are no hit");
+  // One mailbox in its owner's name is weak (a byline); a list of them is a strong hit that counts toward the bar.
+  {
+    const boxes = ["Jane Doe <jdoe@acme.example>", "Mark Rivera <mrivera@acme.example>", "Ann Lee <alee@beta.example>", "Bob Ray <bray@beta.example>"];
+    const one = scanPersonData({ contacts: boxes.slice(0, 1) }), two = scanPersonData({ contacts: boxes.slice(0, 2) });
+    ok(one?.pattern === "person_contact" && one.weak === true && two?.weak === true && people.MAILBOX_LIST_MIN === 3, "one or two mailboxes in their owners' names stay weak");
+    for (const [what, body] of [["a list", { contacts: boxes.slice(0, 3) }], ["records", boxes.map((from) => ({ from }))], ["an HTML list", { html: boxes.map((b) => `<li>${b.replace("<", "&lt;").replace(">", "&gt;")}</li>`).join("") }], ["lines of one text", { text: boxes.join("\n") }]]) {
+      const r = scanPersonData(body);
+      ok(r?.pattern === "person_contact" && !r.weak, `${people.MAILBOX_LIST_MIN} or more distinct mailboxes in their owners' names are a strong hit (${what}: ${JSON.stringify(r)})`);
+    }
+    const same = scanPersonData({ commits: [1, 2, 3, 4].map((n) => ({ sha: `c${n}`, author: boxes[0] })) });
+    ok(same?.weak === true, "control: one author's mailbox repeated on many commits is one mailbox, still weak");
+    ok(scanPersonData({ contacts: ["Acme Sales <sales@acme.example>", "Acme Support <support@acme.example>", "Front Desk <info@acme.example>"] }) === null, "control: a business's general inboxes in mailbox form are no hit");
+  }
+  // A tag written inside a word shows the word whole; a markdown link shows its text.
+  for (const v of ["Ja<i></i>ne Doe", "Jane D<b></b>oe", "J<span>ane</span> Doe", "Ja<wbr>ne Doe", "Ja<!-- x -->ne Doe", 'Ja<span class="x"></span>ne Doe', "Ja</i><i>ne Doe", "<i>Ja</i><i>ne D</i><b>oe</b>", "[Jane Doe](https://x.example/p)"]) {
+    ok(strong(scanPersonData({ rows: [[v, "Owner", P]] })), `a name is read through markup inside it, in a cell (${v})`);
+    ok(strong(scanPersonData({ html: `<table><tr><td>${v}</td><td>Owner</td><td>${P}</td></tr></table>` })), `a name is read through markup inside it, in an HTML table (${v})`);
+  }
+  ok(scanPersonData({ html: 'Jane<a href="mailto:jdoe@acme.example">Doe</a>' })?.pattern === "person_contact", "an address held in a tag inside a word is still read");
+  ok(scanPersonData({ html: "<b>Sales</b><b>info@acme.example</b><b>Opening</b><b>hours</b>" }) === null, "control: elements written side by side that hold nobody are no hit");
+  ok(scanPersonData({ a: "Wid<i></i>get", b: "see [the docs](https://x.example/docs) and [pricing](https://x.example/pricing)", c: "a<b and c>d" }) === null, "control: markup inside a word and markdown links that hold nobody are no hit");
+  {
+    // Linear on hostile markup: unclosed and far-closed tags inside words.
+    // (This process's own CPU time: a busy machine does not lengthen it.)
+    const c0 = process.cpuUsage();
+    for (const big of ["a<i ".repeat(60_000), "a<i ".repeat(60_000) + ">", "a<i>".repeat(60_000), "[a](".repeat(60_000)]) scanPersonData({ big });
+    const ms = cpuMsSince(c0);
+    ok(ms < 4000, `hostile in-word tags and link marks are read in bounded time (${Math.round(ms)} ms of CPU)`);
+  }
   // A later name never hides the one an address belongs to.
   for (const later of ["Mary Ann Van Dyke", "John Smith"]) ok(scanPersonData({ rows: [{ n: "Jane Doe", m: later, e: "jdoe@acme.example" }] })?.pattern === "person_contact", `an address is read against every name beside it (${later} after it)`);
   ok(scanPersonData({ rows: [{ n: "Jane Doe", m: "John Smith", e: "support@acme.example" }] }) === null, "a role address beside two names is no contact");
+  {
+    // However many names follow in the same record or list, the address still finds its owner.
+    const DECOYS = ["Mary Smith", "John Roe", "Ann Lee", "Bob Ray", "Tom Hill", "Sue Park", "Raj Patel", "Li Wei", "Omar Aziz", "Eva Stone", "Ian Cole", "Amy Wood", "Max Ford", "Zoe Hart", "Leo Nash", "Ada Burke", "Guy Mills", "Fay Lowe", "Ned Voss", "Kit Dunn"];
+    for (const n of [8, 9, 20]) {
+      const rec = { n: "Jane Doe" }; DECOYS.slice(0, n).forEach((d, i) => { rec[`m${i}`] = d; }); rec.e = "jdoe@acme.example";
+      ok(scanPersonData({ rows: [rec] })?.pattern === "person_contact", `an address is read against its owner with ${n} later names in the record`);
+      ok(scanPersonData({ row: ["Jane Doe", ...DECOYS.slice(0, n), "jdoe@acme.example"] })?.pattern === "person_contact", `an address is read against its owner with ${n} later names in the list`);
+      ok(scanPersonData({ rows: [{ n: "Jane Doe", also: DECOYS.slice(0, n), e: "jdoe@acme.example" }] })?.pattern === "person_contact", `an address is read against its owner with ${n} later names in a list inside the record`);
+      const none = { n: "Jane Doe" }; DECOYS.slice(0, n).forEach((d, i) => { none[`m${i}`] = d; }); none.e = "support@acme.example";
+      ok(scanPersonData({ rows: [none] }) === null, `control: a role address beside ${n + 1} names is no contact`);
+    }
+    ok(scanPersonData({ row: [...Array.from({ length: 2000 }, (_, i) => DECOYS[i % DECOYS.length]), ...Array.from({ length: 2000 }, (_, i) => `desk${i}@acme.example`)] }) === null, "control: a list of 2,000 names and 2,000 desk addresses is still read whole and delivered");
+    // Ten times that is read whole too, in work that grows with its length.
+    const c0 = process.cpuUsage();
+    const many = scanPersonData({ row: [...Array.from({ length: 20_000 }, (_, i) => DECOYS[i % DECOYS.length]), ...Array.from({ length: 20_000 }, (_, i) => `desk${i}@acme.example`)] });
+    const manyMs = cpuMsSince(c0);
+    ok(many === null && manyMs < 3000, `20,000 names beside 20,000 desk addresses in one list are read whole and delivered, in bounded work (${Math.round(manyMs)} ms of CPU, ${many?.pattern ?? null})`);
+    // Every name the same, every address its owner's: the newest is found at once.
+    const c1 = process.cpuUsage();
+    const same = scanPersonData({ row: [...Array.from({ length: 20_000 }, () => "Jane Doe"), ...Array.from({ length: 20_000 }, (_, i) => `jdoe${i}@acme.example`)] });
+    const sameMs = cpuMsSince(c1);
+    ok(same !== null && same.pattern !== UNSCANNED && sameMs < 3000, `20,000 of one name beside 20,000 addresses in that name is a hit, in bounded work (${Math.round(sameMs)} ms of CPU, ${same?.pattern ?? null})`);
+    // An address longer than the list of names is read against each last name kept.
+    const longLocal = { n: "Jane Doe" }; DECOYS.slice(0, 12).forEach((d, i) => { longLocal[`m${i}`] = d; }); longLocal.e = "the.office.of.jane.doe.and.partners@acme.example";
+    ok(scanPersonData({ rows: [longLocal] })?.pattern === "person_contact", "an address with a long local part still finds its owner past the window");
+  }
   ok(strong(scanPersonData({ rows: [["Jane&nbsp;Doe", "Owner", P]] })), "an entity-joined name is decoded");
   ok(strong(scanPersonData({ rows: [["Jane&#160;Doe", "Owner", P]] })), "a numeric entity is decoded");
   // (5) Case, script and length of a name.
@@ -692,6 +834,21 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
     ["Jane Doe Engineer 192.168.100.100", "Robert Ray Engineer 192.168.100.101"], ["Acme Plumbing LLC 415-555-0130", "Blue Ridge Bakery LLC 828-555-0100 info@blueridge.example"],
   ];
   for (const lines of HONEST) for (const body of [{ results: lines }, lines.join("\n")]) ok(scanPersonData(body) === null, `control: ${JSON.stringify(lines)} is delivered (${JSON.stringify(scanPersonData(body))})`);
+}
+
+// A directory of professionals who advertise to the public is delivered in
+// every layout (owner decision, 2026-12-19); a person's own address, a direct
+// line, an officer, a company rank or one lead among them still withholds it.
+{
+  const phone = (i) => `415-555-013${i}`, N = ["Jane Doe", "Robert Ray"];
+  for (const job of ["Attorney", "Realtor", "Real Estate Agent", "Dentist", "Therapist", "Plumber", "Licensed Electrician"]) {
+    for (const [as, body] of [["fields", N.map((name, i) => ({ name, title: job, phone: phone(i), email: "info@doelaw.example" }))], ["arrays", N.map((n, i) => [n, job, phone(i)])], ["comma lines", N.map((n, i) => `${n}, ${job}, ${phone(i)}`).join("\n")], ["a table", `name,title,phone\n${N.map((n, i) => `${n},${job},${phone(i)}`).join("\n")}`], ["columns", { name: N, title: N.map(() => job), phone: N.map((_, i) => phone(i)) }], ["a name and a job alone", N.map((name) => ({ name, title: job }))]])
+      ok(scanPersonData({ results: body }) === null, `a directory (${job}) as ${as} is delivered (${JSON.stringify(scanPersonData({ results: body }))})`);
+  }
+  const rec = { name: "Jane Doe", title: "Attorney", phone: phone(0) };
+  for (const [why, body] of [["the person's own address", { ...rec, email: "jdoe@doelaw.example" }], ["a mobile", { ...rec, mobile: phone(1) }], ["an officer", { ...rec, title: "Attorney and Owner" }], ["a company rank", { ...rec, title: "Corporate Attorney" }], ["a lead beside it", [rec, { name: "Robert Ray", title: "CEO", phone: phone(1) }]], ["a second job that is a lead's", { ...rec, role: "Managing Partner" }]])
+    ok(scanPersonData(body) && !scanPersonData(body).weak, `a professional's record with ${why} is withheld (${JSON.stringify(scanPersonData(body))})`);
+  for (const job of ["Nurse", "Accountant", "Bookkeeper", "Senior Attorney", "Head Dentist", "Sales Agent"]) ok(scanPersonData({ results: N.map((name, i) => ({ name, title: job, phone: phone(i) })) })?.pattern === "person_role_row", `control: ${job} beside a name and a phone is still a lead record`);
 }
 
 // A weak match first never hides strong records after it: the strong one is
@@ -972,7 +1129,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   // A product code holding a job's initials names no job.
   for (const [k, b] of Object.entries({
     "orders csv": `order_id,city,sku,qty,phone\n1001,Salt Lake City,VP-2231,2,919-555-0142\n1002,Santa Fe,CPO-118,1,919-555-0143`,
-    "order record": { orders: [{ sku: "VP-2231", name: "Blue Ceramic Mug", phone: PH }] }, "a code inside": { rows: [{ product: "Blue Mug", ref: "ABC-VP-22", phone: PH }] }, "no separator": [["Blue Mug", "CPO118", PH]],
+    "order record": { orders: [{ sku: "VP-2231", name: "Blue Ceramic Mug", phone: PH }] }, "a code inside": { rows: [{ product: "Blue Mug", ref: "ABC-VP-22", phone: PH }] }, "no separator": { rows: [["product", "ref", "phone"], ["Blue Mug", "CPO118", PH]] },
     "a code beside words": { product: "Blue Mug", line: "VP-2231 x 2 boxes", phone: PH }, "spaced under its key": { sku: "VP 2231", product: "Blue Mug", phone: PH }, "one figure under its key": { item_code: "cpo-7", product: "Blue Mug", phone: PH }, "no figure under its key": { sku: "VP-BLU-XL", product: "Blue Mug", phone: PH },
     "spaced under its heading": `date,sku,product,phone\n2026-01-02,VP 2231,Blue Mug,919-555-0142\n2026-01-03,CPO 7,Red Lamp,919-555-0143`, "name and title": { name: "Blue Mug", title: "VP-2231" }, "rows parted by spaces": "Blue Mug VP-2231 919-555-0142\nRed Lamp CPO-118 919-555-0143",
   })) ok(scanPersonData({ data: b }) === null, `a product code is no job (${k}: ${JSON.stringify(scanPersonData({ data: b }))})`);
@@ -985,7 +1142,36 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (const [k, b] of Object.entries({ "a customer's csv": { csv: `customer,job_title,phone\nJane Doe,CEO-01,${PH}\nRaj Patel,CTO-02,${PH}` }, "a company's csv": `company,role,phone\nJane Doe,CEO-01,${PH}\nRaj Patel,CTO-02,${PH}`, rows: { rows: [["customer", "job_title", "phone"], ["Jane Doe", "CEO-01", PH], ["Raj Patel", "CTO-02", PH]] }, columns: { customer: ["Jane Doe", "Raj Patel"], job_title: ["CEO-01", "CTO-02"], phone: [PH, PH] },
     list: { name: "Jane Doe", role: ["CEO-01"], phone: PH }, plural: { name: "Jane Doe", roles: ["CEO-2019"], phone: PH }, record: { name: "Jane Doe", role: { name: "CEO-01" }, phone: PH } })) ok(strongRow(scanPersonData(b)), `a job with figures under a job's key is a job (${k})`);
   for (const [k, b] of Object.entries({ "an order's positions": { product: "Blue Mug", positions: ["VP-2231"], phone: PH }, "an order's csv": `product,position,phone\nBlue Mug,VP-2231,${PH}\nRed Lamp,CPO-118,${PH}`, "an order's rows": { rows: [["product", "position", "phone"], ["Blue Mug", "VP-2231", PH]] }, "a list of codes": { product: "Blue Mug", codes: ["VP-2231"], phone: PH }, "titles": { product: "Blue Mug", titles: ["VP-2231"], phone: PH }, "a job's record": { product: "Blue Mug", job: { name: "VP-2231" }, phone: PH } })) ok(scanPersonData(b) === null, `a product's code is none (${k}: ${JSON.stringify(scanPersonData(b))})`);
-  for (const k of ["title", "product_title", "item_title"]) ok(scanPersonData({ name: "Blue Mug", [k]: "VP-2231", phone: PH }) === null, `a product's title may be its code (${k})`);
+  for (const k of ["product_title", "item_title"]) ok(scanPersonData({ name: "Blue Mug", [k]: "VP-2231", phone: PH }) === null, `a product's title may be its code (${k})`);
+  // A longer code is the same weak match as a short one unless its key says it numbers a thing: figures added to
+  // a title do not make it a code. A row with no headings and a bare "title" cannot say whose the code is.
+  for (const [k, b] of Object.entries({ title: { name: "Jane Doe", title: "CEO-001", phone: PH }, level: { name: "Jane Doe", level: "VP-2231", phone: PH }, "a row": [["Jane Doe", "VP-2231", PH]], "rows": { rows: [["Jane Doe", "VP-2231", PH], ["Raj Patel", "CTO-1001", PH]] }, "a line": `Jane Doe,VP-2231,${PH}`, "a product-shaped name under name": { name: "Blue Mug", title: "VP-2231", phone: PH }, "no headings": [["Blue Mug", "CPO118", PH]] }))
+    ok(weakRow(scanPersonData(b)), `a code of three figures or more beside a name and a phone is a weak match (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  for (const [k, b] of Object.entries({ sku: { name: "Jane Doe", sku: "VP-2231", phone: PH }, "order_no": { customer: "Jane Doe", order_no: "CPO-118", phone: PH }, ref: { name: "Jane Doe", ref: "CEO-001", phone: PH }, "invoice id": { name: "Jane Doe", invoiceId: "VP-2231", phone: PH }, "a table's heading": `customer,sku,phone\nJane Doe,VP-2231,${PH}`, "a list of codes": { name: "Jane Doe", codes: ["VP-2231"], phone: PH } }))
+    ok(scanPersonData(b) === null, `control: under a key that numbers a thing a longer code stays a code (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  ok(scanPersonData([{ name: "Jane Doe", title: "CEO-001", phone: PH }], { sent: { q: "Jane Doe", l: "CEO-001" } }) === null, "control: a name and a longer code the caller sent are an echo");
+  ok(strongRow(scanPersonData({ name: "Jane Doe", title: "CEO-001", role: "CEO", phone: PH })), "a longer code beside a real job hides none of it");
+  // An order's SKU that is a job's initials alone is a code: delivered beside a product, a place or a company, a
+  // weak match beside a person-shaped name.
+  for (const [k, b] of Object.entries({
+    "a product's csv": `order_id,product,sku,qty,phone\n1001,Blue Mug,VP,2,919-555-0142\n1002,Red Lamp,CPO,1,919-555-0143`, "a city's csv": `order_id,city,sku,qty,phone\n1001,Salt Lake City,VP,2,919-555-0142\n1002,Santa Fe,CPO,1,919-555-0143`,
+    "a company's csv": `order_id,customer,sku,qty,phone\n1001,Acme Corp,VP,2,919-555-0142\n1002,Globex Inc,CPO,1,919-555-0143`, "a record": { orders: [{ sku: "VP", product: "Blue Mug", phone: PH }, { item_code: "cpo", item: "Red Lamp", phone: PH }] },
+    "rows": { rows: [["product", "sku", "phone"], ["Blue Mug", "VP", PH], ["Red Lamp", "CPO", PH]] },
+  })) ok(scanPersonData(b) === null, `an order whose SKU is a job's initials is delivered (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  for (const [k, b] of Object.entries({ "a customer": `order_id,customer,sku,qty,phone\n1001,Jane Doe,VP,2,919-555-0142\n1002,Raj Patel,CPO,1,919-555-0143`, "a name": { name: "Jane Doe", sku: "CPO", phone: PH } }))
+    ok(weakRow(scanPersonData(b)), `...and beside a person-shaped name it is a weak match (${k}: ${JSON.stringify(scanPersonData(b))})`);
+  for (const t of ["VP Sales", "VP-SALES", "SVP/CPO", "Vice President"]) ok(strongRow(scanPersonData([{ name: "Jane Doe", sku: t, phone: PH }])), `control: a job spelled out under a code's key is a job (${t})`);
+  // An advert that names its employer: a name under a place's or a department's key that opens with a common
+  // given name is read as the employer's would be (weak beside a line or an inbox). A place stays a place.
+  for (const k of ["department", "city", "location", "category"]) {
+    const b = { [k]: "Jane Doe", company: "Acme Inc", title: "CEO", datePosted: "2026-01-05", applyUrl: "https://jobs.example/a/1", phone: PH };
+    ok(weakRow(scanPersonData(b)) && weakRow(scanPersonData({ jobs: [b, { ...b, [k]: "Raj Patel" }] })), `a person's name under ${k} of an advert with an employer is a weak match (${JSON.stringify(scanPersonData(b))})`);
+    const { phone, ...quiet } = b;
+    ok(scanPersonData(quiet) === null, `control: with no line or inbox the advert is delivered (${k})`);
+  }
+  ok(weakRow(scanPersonData({ csv: `title,company,city,date_posted,apply_url,phone\nCEO,Acme Inc,Jane Doe,2026-01-05,https://jobs.example/a/1,${PH}` })), "...and under a table's heading");
+  for (const place of ["Salt Lake City", "Santa Rosa", "Glen Allen", "Fort Worth", "San Jose", "New York", "Carol Stream", "George Town", "Alexander City", "Virginia Beach", "Customer Success", "Supply Chain"])
+    for (const k of ["city", "location", "department"]) ok(scanPersonData({ [k]: place, company: "Acme Inc", title: "CEO", datePosted: "2026-01-05", applyUrl: "https://jobs.example/a/1", phone: PH }) === null, `control: ${place} under ${k} of an advert is delivered`);
   for (const t of ["VP", "VP Sales", "VP-SALES", "CPO"]) ok(scanPersonData([{ name: "Jane Doe", sku: t, phone: PH }])?.pattern === "person_role_row", `...under a code's key too (${t})`);
   ok(scanPersonData("Jane Doe VP 919-555-0142\nRaj Patel CPO 919-555-0143")?.pattern === "person_role_row" && scanPersonData(`name,title,sku,phone\nJane Doe,VP,VP-2231,919-555-0142\nRaj Patel,CPO,CPO-118,919-555-0143`)?.pattern === "person_role_row", "a lead row with a code beside the job is still a lead row");
   ok(scanPersonData([{ sku: "VP-2231", email: "jane.doe@acme.example" }])?.pattern === "personal_email" && scanPersonData([{ sku: "VP-2231", customer: "Jane Doe", email: "jdoe@acme.example" }])?.pattern === "person_contact", "an order's own customer address is withheld whatever the code");

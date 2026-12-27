@@ -37,6 +37,16 @@ Agent402 gives Claude a set of live data and document tools, each named for its 
 - `tools.search`: Find one of these tools by keyword (free)
 - `credits.balance`: Your balance and today's spend against the cap (free)
 
+## How to get it
+
+This plugin is the package Agent402 submits to the connector directory. It is not listed in this repository's marketplace file (`.claude-plugin/marketplace.json`), because that file installs the general Agent402 plugin, which registers a server under the same name. To try it from a checkout of the repository:
+
+```
+claude --plugin-dir ./plugins/agent402-directory
+```
+
+Its server answers 401 until you sign in: in Claude Code run `/mcp`, choose `agent402` and sign in with the email that holds your Agent402 credits.
+
 ## What it connects to
 
 The plugin adds one MCP server, https://agent402.tools/mcp/claude, run by Havok Holdings LLC. It runs no local code, hooks or scripts. Each tool call sends only that tool's inputs (a place, a link, a ticker, a search text) to agent402.tools, which reads the public source the tool names and answers; for a transcript, agent402.tools sends the recording to a speech-to-text model run by an outside provider, as /privacy describes. Nothing reads your conversation, files or memory.

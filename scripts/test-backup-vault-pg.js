@@ -87,6 +87,10 @@ try {
   for (let i = 0; i < 7; i++) await sdb.logLines.append("s", { k: i });
   await sdb.stateQuery(`CREATE TABLE ${S}.drill_big (id BIGSERIAL PRIMARY KEY, v BIGINT NOT NULL, note TEXT)`);
   await sdb.stateQuery(`INSERT INTO ${S}.drill_big (v, note) SELECT 9007199254740993 + g, 'n' || g FROM generate_series(1, 40) g`);
+  // The directory search's trigram index: a restore into an empty database has
+  // to bring the extension the index needs.
+  await sdb.stateQuery("CREATE EXTENSION IF NOT EXISTS pg_trgm");
+  await sdb.stateQuery(`CREATE INDEX drill_big_note_trgm ON ${S}.drill_big USING gin (note gin_trgm_ops)`);
   const run = await bk.runBackup({ log: () => {} });
   ok(run.ok === true && store.src.has(run.manifest), `the backup of the real database wrote its night and manifest (${run.manifest})`);
   const man = bk.readManifest(store.src.get(run.manifest), encKey, { encrypted: true });
@@ -180,5 +184,16 @@ try {
   rmSync(SCRATCH, { recursive: true, force: true });
 }
 ok(!existsSync(SCRATCH), "scratch removed");
+// 5. A table longer than the longest string the runtime makes is read line by line.
+{
+  const { constants } = await import("node:buffer");
+  const { linesOf } = await import("../src/ndjson-lines.js");
+  const line = Buffer.alloc(16 * 1024 * 1024, 97); line[line.length - 1] = 10;
+  const big = Buffer.concat(Array(Math.ceil(constants.MAX_STRING_LENGTH / line.length) + 1).fill(line));
+  let n = 0, same = true;
+  for (const l of linesOf(big)) { n++; same &&= l.length === line.length - 1; }
+  ok(big.length > constants.MAX_STRING_LENGTH && n === big.length / line.length && same, `${Math.round(big.length / 1048576)} MB of rows, longer than any one string, reads as ${n} lines`);
+  ok([...linesOf("a\n\u00e9\u4e2d\r\n\nlast")].join("|") === "a|\u00e9\u4e2d\r||last" && [...linesOf("")].length === 0, "lines keep their text, and the last one needs no line feed");
+}
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

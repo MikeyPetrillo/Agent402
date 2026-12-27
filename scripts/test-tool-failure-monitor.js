@@ -261,6 +261,26 @@ await check("unanswered: the caller keys merge across replicas through the snaps
   assert.ok(!/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test([...kv.values()].join("")), "a snapshot carries no address");
 });
 
+await check("unanswered: one caller keyed per process on three replicas is one caller, not three", async () => {
+  const c = clock();
+  const kv = new Map();
+  const store = {
+    async publish(id, json) { kv.set(id, json); return { ok: true }; },
+    async readAll() { return { ok: true, snapshots: [...kv].map(([id, v]) => ({ id, ...JSON.parse(v) })) }; },
+  };
+  const mons = ["a", "b", "c"].map((replicaId) => createToolFailureMonitor({ now: c.now, env: {}, store, replicaId }));
+  // No shared secret: each process hashes the one address to a key of its own, marked with the process.
+  mons.forEach((m, i) => { for (let n = 0; n < 2; n++) m.noteUpstream("hist.databento.com", "deadline", { origin: "outside", caller: `${"abc"[i].repeat(12)}@proc000${i}` }); });
+  answers(mons[0], "api.exa.ai", 3);
+  for (const m of mons) await m.publish();
+  c.t += 61_000;
+  const s = await mons[0].status({ fresh: true });
+  assert.equal(s.upstreamHealth.status, "ok", "six deadlines, one process-keyed caller per replica: under the several-callers bar");
+  // (control) three callers seen by one process still count as three.
+  for (let n = 0; n < 3; n++) mons[0].noteUpstream("hist.databento.com", "deadline", { origin: "outside", caller: `${"def"[n].repeat(12)}@proc0000` });
+  assert.equal((await mons[0].status({ fresh: true })).upstreamHealth.status, "unanswered", "three process-keyed callers on one replica");
+});
+
 await check("tool words: 2 outside 5xx ok, 3 degraded, a >25% share over 8 calls failing; synthetic never counts", async () => {
   const c = clock();
   const m = createToolFailureMonitor({ now: c.now, env: {} });

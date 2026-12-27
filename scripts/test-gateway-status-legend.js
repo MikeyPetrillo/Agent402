@@ -82,6 +82,12 @@ if (srv) {
     ok(pubUnknown.length === 0, `every public field is in the tables${pubUnknown.length ? `: ${pubUnknown.join(", ")}` : ""}`);
     const opUnknown = Object.keys(op).filter((k) => !known(k));
     ok(opUnknown.length === 0, `every operator field is in the tables${opUnknown.length ? `: ${opUnknown.join(", ")}` : ""}`);
+    const holdsWordKey = (o) => Boolean(o) && typeof o === "object" && Object.entries(o).some(([k, x]) => (typeof x === "string" && WORD_KEYS.includes(k)) || holdsWordKey(x));
+    ok(holdsWordKey({ a: [{ status: "ok" }] }) && !holdsWordKey({ a: [{ kind: "key" }] }), "control: a string at a word position is found at any depth");
+    // The operator's list of tools this server cannot run is a count and rows,
+    // listed as carrying no status word: it holds none at a word position, and
+    // the public answer does not carry it.
+    ok(op.toolRequirements && Number.isInteger(op.toolRequirements.unavailable) && Array.isArray(op.toolRequirements.requirements) && !holdsWordKey(op.toolRequirements) && !("toolRequirements" in pub), `the operator's tool requirements hold a count and rows and no status word, and are not on the public answer (${op.toolRequirements?.unavailable} unavailable)`);
     const words = wordsIn(pub);
     ok(words.length >= 60, `the public answer holds ${words.length} words (sanity: the walk is not blind)`);
     const unexplained = unexplainedWords(pub);

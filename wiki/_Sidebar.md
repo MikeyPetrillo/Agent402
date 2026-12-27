@@ -69,6 +69,7 @@
 - [[Glossary]]
 - [[Self-Hosting]]
 - [[Self-Hosting Variables|Self-Hosting-Variables]]
+- [[Running More Than One Replica|Running-More-Than-One-Replica]]
 - [[Free Mode and Paid Mode|Paid-Mode]]
 - [[Configuration]]: every setting
 - [[Tempo (operator setup)|Tempo]]

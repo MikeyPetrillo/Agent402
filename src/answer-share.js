@@ -33,6 +33,7 @@
 // source's host. The renderer below escapes everything and turns into a link
 // only an http(s) URL on a cited host, so a hostile answer, snippet or
 // question renders as text.
+import { slowDownText } from "./wait-words.js";
 import { dataRoot } from "./data-root.js";
 import { randomBytes } from "node:crypto";
 import { readdirSync, unlinkSync } from "node:fs";
@@ -514,7 +515,7 @@ export function mountAnswerShares(app, { baseUrl: origin, notFoundPage, rasteriz
 
   const limited = (lim, req, res) => {
     if (!lim.check(req.ip).limited) return false;
-    res.set("Retry-After", "60").set("Cache-Control", "no-store").status(429).type("text/plain").send("Too many requests, please slow down.");
+    res.set("Retry-After", "60").set("Cache-Control", "no-store").status(429).type("text/plain").send(slowDownText(res));
     return true;
   };
   const lookup = async (req, res, kind, id = String(req.params.id || "")) => {

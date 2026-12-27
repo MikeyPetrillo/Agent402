@@ -13,6 +13,7 @@
 // (a markdown link is written as a hyperlink and an image as its alt text plus
 // a hyperlink, never fetched), and the worker refuses every egress API before
 // a library loads. scripts/test-office-create.js reads each file back.
+import { serviceName } from "../own-copy.js";
 import { maxOf, pushAll } from "../spread-safe.js";
 
 export function bad(message, statusCode = 400) {
@@ -474,7 +475,7 @@ export async function buildDocx(spec) {
     style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
   }));
   const doc = new D.Document({
-    creator: "Agent402.Tools",
+    creator: serviceName(),
     title: spec.title || undefined,
     description: "Created by docx-create",
     styles: { default: { document: { run: { font: "Calibri", size: 22 } } } },
@@ -592,7 +593,7 @@ export async function buildPptx(spec) {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
-  pres.author = "Agent402.Tools";
+  pres.author = serviceName();
   pres.company = "";
   if (spec.title) pres.title = spec.title;
   const ink = "1F2937", muted = "4B5563";

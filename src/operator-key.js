@@ -83,6 +83,14 @@ export const SHARED_HOSTING_SUFFIXES = [
   "github.io", "gitlab.io", "modal.run", "ondigitalocean.app",
   "azurestaticapps.net", "azurecontainerapps.io", "azure-api.net",
   "pythonanywhere.com", "lovable.app", "fly.io", "vercel.run",
+  // Quick-tunnel services: a random hostname per session, each one a different
+  // tenant's machine. Every suffix the index treats as a tunnel hostname is
+  // here (scripts/test-crawl-politeness.js holds the two lists together):
+  // grouped, all of one service's tunnels shared one per-cycle crawl cap and
+  // one day's request budget, so most were never re-read and a tunnel that
+  // had gone away kept its last good listing.
+  "lhr.life", "localhost.run", "loca.lt", "tunnelmole.net", "ngrok.io",
+  "serveo.net", "serveousercontent.com", "pinggy.link", "pinggy.io",
 ];
 /** Is a host on a suffix that hands every customer a free host name (SHARED_HOSTING_SUFFIXES)? */
 export const onSharedHosting = (host) => { const h = normalizeHost(host); return SHARED_HOSTING_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`)); };

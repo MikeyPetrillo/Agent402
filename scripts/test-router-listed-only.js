@@ -128,9 +128,10 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
   ok(only.buys.length === 0 && only.err?.statusCode === 409 && /lists that outside seller and does not buy from it/.test(only.err.message) && /Nothing was spent/.test(only.err.message), `an excluded candidate is refused at buy time and nothing is bought (${only.err?.statusCode}: ${only.err?.message})`);
   ok(!only.err.message.includes(EXCLUDED_DOMAIN), "the refusal names no host");
   PUBLIC_TEXT.push(["route-execute 409", only.err.message]);
-  // A gap task buys from neither: the gap's 404 comes first, nothing bought.
+  // A gap task buys from neither: the gap's 404 comes first, nothing bought
+  // (a stock's price is licensed market data, which the router hands off).
   const gap = await run([row(EXCLUDED), row(CONTROL)], "stock prices");
-  ok(gap.buys.length === 0 && gap.err?.statusCode === 404 && /named for a stock's current price/.test(gap.err.message), `a stock-price task with no row named for it is the gap's 404, nothing bought (${gap.err?.statusCode})`);
+  ok(gap.buys.length === 0 && gap.err?.statusCode === 404 && /outside sellers for a stock's current price and does not buy them/.test(gap.err.message), `a stock-price task is the gap's 404, nothing bought (${gap.err?.statusCode})`);
   const both = await run([row(EXCLUDED), row(CONTROL)]);
   ok(both.buys.length === 1 && new URL(both.buys[0]).origin === new URL(CONTROL).origin, `the next candidate, an unlisted control, is bought (${both.buys.join(", ")})`);
   // Every candidate dropped by the resolver as listed only: the refusal says so.
@@ -176,7 +177,13 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
   const now = Date.now();
   const PAYTO_X = "0x1111111111111111111111111111111111111111";
   const PAYTO_C = "0x2222222222222222222222222222222222222222";
-  const tool = (origin) => ({ seller: origin, route: "/v1/stock-prices", slug: "stock-prices", name: "Stock prices", description: "Daily stock prices and fundamentals for listed equities.", method: "GET", price: "$0.01", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": origin === EXCLUDED ? PAYTO_X : PAYTO_C } });
+  // A product in no hand-off family, so the seller is the only difference
+  // between the two; MARKET sells licensed market data (src/licensed-market-data.js)
+  // with the same evidence as the control and is on no list.
+  const MARKET = "https://seller-market.example";
+  const PAYTO_M = "0x3333333333333333333333333333333333333333";
+  const PAYTO_OF = { [EXCLUDED]: PAYTO_X, [CONTROL]: PAYTO_C, [MARKET]: PAYTO_M };
+  const tool = (origin) => ({ seller: origin, ...(origin === MARKET ? { route: "/v1/stock-prices", slug: "stock-prices", name: "Stock prices", description: "Daily stock prices for listed equities." } : { route: "/v1/tide-tables", slug: "tide-tables", name: "Tide tables", description: "Daily tide tables and harbor water levels for coastal stations." }), method: "GET", price: "$0.01", networks: ["eip155:8453"], networksVerifiedAt: Date.now(), payToByNetwork: { "eip155:8453": PAYTO_OF[origin] } });
   const entry = (origin, payTo) => [origin, {
     manifest: { name: origin.replace(/^https:\/\//, ""), homepage: origin }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
     payToByNetwork: { "eip155:8453": payTo },
@@ -187,10 +194,10 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
   const lbRow = (rank, origin, payTo) => ({ rank, homepage: origin, origins: [origin], wallet: payTo, wallets: [payTo], callsSettled: 500, uniqueBuyers: 40 });
   writeFileSync(lbFile, JSON.stringify({
     spec: "x402-leaderboard/1", asOf: new Date(now).toISOString(), windowLabel: "7d",
-    leaderboard: [lbRow(1, EXCLUDED, PAYTO_X), lbRow(2, CONTROL, PAYTO_C)],
-    walletEvidence: { [PAYTO_X]: { callsSettled: 500, uniqueBuyers: 40, origins: [EXCLUDED] }, [PAYTO_C]: { callsSettled: 500, uniqueBuyers: 40, origins: [CONTROL] } },
+    leaderboard: [lbRow(1, EXCLUDED, PAYTO_X), lbRow(2, CONTROL, PAYTO_C), lbRow(3, MARKET, PAYTO_M)],
+    walletEvidence: { [PAYTO_X]: { callsSettled: 500, uniqueBuyers: 40, origins: [EXCLUDED] }, [PAYTO_C]: { callsSettled: 500, uniqueBuyers: 40, origins: [CONTROL] }, [PAYTO_M]: { callsSettled: 500, uniqueBuyers: 40, origins: [MARKET] } },
   }));
-  writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 2 }), JSON.stringify(entry(EXCLUDED, PAYTO_X)), JSON.stringify(entry(CONTROL, PAYTO_C))].join("\n") + "\n");
+  writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 3 }), JSON.stringify(entry(EXCLUDED, PAYTO_X)), JSON.stringify(entry(CONTROL, PAYTO_C)), JSON.stringify(entry(MARKET, PAYTO_M))].join("\n") + "\n");
   const srv = await bootServer({
     stores: false,
     readyPath: `/api/index?seller=${encodeURIComponent(CONTROL)}`,
@@ -210,7 +217,7 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
     ok(x.legend?.routerDispatchReason?.listed_only === DISPATCH_REASONS.listed_only, "the legend served beside the rows explains listed_only");
     let routed = null;
     await waitUntil(async () => {
-      const r = await fetch(`${base}/api/route?q=${encodeURIComponent("stock prices fundamentals")}&include=external&top=10`);
+      const r = await fetch(`${base}/api/route?q=${encodeURIComponent("tide tables harbor water levels")}&include=external&top=10`);
       if (r.ok) { const j = await r.json(); if (!j.indexing && (j.results || []).some((t) => t.seller === CONTROL)) routed = j; }
       return Boolean(routed);
     }, { stepMs: 500 });
@@ -218,7 +225,21 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
     ok(xr && xr.routerDispatchEligible === false && xr.routerDispatchReason === "listed_only", `/api/route?include=external still lists the excluded seller for a direct buy, labeled listed_only, inside the 60 s deadline (${xr?.routerDispatchReason})`);
     const cr = routed.results.find((t) => t.seller === CONTROL);
     ok(cr && cr.executeViaCallableNow === true, "the control seller's row is callable now");
+    // Licensed market data: the seller is on no list and has the control's
+    // evidence. Its listing stays in the index and on /api/route for a
+    // direct buy; only the router's own purchase is off, with the detail
+    // that says why.
+    const m = await read(MARKET);
+    const mt = m?.tools?.[0];
+    ok(m && m.origin === MARKET && m.tools?.length === 1 && mt.route === "/v1/stock-prices", `the market-data seller is listed on /api/index?seller= with its route (${JSON.stringify({ origin: m?.origin, slug: mt?.slug, route: mt?.route })})`);
+    ok(mt?.routerDispatchEligible === false && mt.routerDispatchReason === "listed_only" && mt.routerDispatchByChain?.base?.detail === "licensed_market_data" && mt.executeViaCallableNow !== true, `its route row reads listed_only with the licensed_market_data detail and is not callable through the router (${JSON.stringify(mt?.routerDispatchByChain)})`);
+    const mroute = await (await fetch(`${base}/api/route?q=${encodeURIComponent("stock prices")}&include=external&top=10`)).json();
+    const mr = (mroute.results || []).find((t) => t.seller === MARKET);
+    ok(mr && mr.url === `${MARKET}/v1/stock-prices` && mr.routerDispatchEligible === false && mr.routerDispatchReason === "listed_only", `/api/route?include=external still lists the market-data seller for a direct buy (${mr?.routerDispatchReason})`);
+    const mpage = await (await fetch(`${base}/marketplace/tools?q=${encodeURIComponent("stock prices")}`)).text();
+    ok(mpage.includes("seller-market.example") && /Payment goes directly to the seller/.test(mpage), "the directory page the refusals link lists it, and says payment goes directly to the seller");
     const page = await (await fetch(`${base}/api/index?limit=50&page=0`)).json();
+    ok((page.sellers || []).some((s) => s.origin === MARKET), "the /api/index listing keeps the market-data seller");
     ok((page.sellers || []).some((s) => s.origin === EXCLUDED && s.routerDispatchReason === "listed_only"), "the /api/index listing keeps the excluded seller with its reason");
     const find = await (await fetch(`${base}/api/find?q=${encodeURIComponent("seller-excluded")}`)).json();
     ok((find.relatedSellers || []).some((r) => r.origin === EXCLUDED), `/api/find still points a buyer to the excluded seller by name (${(find.relatedSellers || []).map((r) => r.origin).join(", ") || "none"})`);

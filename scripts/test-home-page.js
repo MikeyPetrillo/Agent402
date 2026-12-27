@@ -252,12 +252,18 @@ const catalog = {
   const html = ledgerHomePage("https://agent402.tools", catalog, {}, {}, []);
   ok(/<iframe id="hm-live" src="https:\/\/live\.agent402\.tools\/embed"/.test(html), "on agent402.tools the hero frames the live payments view");
   ok(/<iframe id="hm-live" [^>]*\bloading="lazy"/.test(html), "the live frame loads lazily (a phone below it does not wait on it, and it never holds the page's load)");
-  const self = ledgerHomePage("http://127.0.0.1:3000", catalog, {}, {}, []);
-  ok(!/<iframe id="hm-live"/.test(self) && /id="hm-live-link" href="https:\/\/live\.agent402\.tools"/.test(self), "on any other origin it links instead of framing (the embed refuses other framers)");
+  // The suites' render-as-hosted seam is off for this one page: it is another operator's.
+  const seam = process.env.TEST_RENDER_AS_HOSTED; delete process.env.TEST_RENDER_AS_HOSTED;
+  const self = ledgerHomePage("https://tools.their-company.dev", catalog, {}, {}, []);
+  if (seam !== undefined) process.env.TEST_RENDER_AS_HOSTED = seam;
+  ok(!/live\.agent402\.tools/.test(self) && /id="hm-own-payments" href="\/revenue"/.test(self), "another operator's home page links its own payments, never the hosted live view");
+  const selfNoMpp = ((was) => { delete process.env.TEST_RENDER_AS_HOSTED; const h = ledgerHomePage("https://tools.their-company.dev", catalog, {}, {}, [], { mpp: false }); if (was !== undefined) process.env.TEST_RENDER_AS_HOSTED = was; return h; })(process.env.TEST_RENDER_AS_HOSTED);
+  ok(!/over <strong>MPP|or over MPP/.test(selfNoMpp) && /or over <strong>MPP/.test(self) && /or over <strong>MPP/.test(html), "a copy with MPP off does not offer it");
+  ok(!/id="hm-live-n"/.test(self) && !/live\.agent402\.tools\/api/.test(self), "on any other origin the page has no figures for its script to read from this service");
   ok(/id="hm-live-n"[\s\S]*id="hm-live-usd"[\s\S]*id="hm-live-buyers"[\s\S]*id="hm-live-pm"/.test(html), "the live panel carries its four hourly figures");
   ok(/every x402 and MPP payment(<span class="hm-live-tail">)? we see on chain/.test(html), "the panel says it shows every seller's payments, not only ours");
   const srv = (await import("node:fs")).readFileSync(new URL("../src/security-headers.js", import.meta.url), "utf8");
-  ok(/frame-src 'self' https:\/\/live\.agent402\.tools;/.test(srv), "site CSP frames only itself and the live view");
+  ok(/frame-src \$\{\["'self'", \.\.\.live\]\.join\(" "\)\};/.test(srv) && /const live = isHostedService\(\) \? \[LIVE_CONNECT_HOST\] : \[\];/.test(srv), "site CSP frames only itself and the live view (scripts/test-own-copy.js reads the header itself)");
 }
 
 // The hero script's live read, run against a live view that never answers:

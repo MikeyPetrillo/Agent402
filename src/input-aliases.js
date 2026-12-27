@@ -105,7 +105,60 @@ export const PARAM_ALIASES = {
   horizon: ["periods", "steps", "ahead", "forecast"],
   seriesId: ["series", "series_id", "id"],
   manager: ["fund", "firm", "company", "name"],
+  // An optional field, filled only where a tool names it in aliasOptional
+  // (hash, hmac): its default would otherwise answer for the name sent.
+  algo: ["algorithm", "alg"],
 };
+
+// ---------------------------------------------------------------------------
+// Sibling names (2026-12-25). Tools of one family name the same kind of
+// content differently: csv-to-json and csv-aggregate read `csv` while csv-lint
+// reads `text`, the JSON tools read `json` while json-validate reads `data`,
+// dns reads `name` while dns-lookup reads `host`, crypto-price reads `coins`
+// while crypto-history reads `coin`. A caller that has used one sends its
+// field name to the next. scripts/list-sibling-input-fields.js lists every
+// family's main field from the published schemas; the rows here are the ones
+// where the content is the same kind.
+//
+// Scoped by slug, because the canonical names (`text`, `data`, `name`) are too
+// general to take a sibling's name on every tool that requires them. Read
+// under the same three rules as the table above, and only AFTER it: a sibling
+// name is looked at only when the caller sent none of the names that table
+// accepts for the field, so every call that was filled before is filled the
+// same way now.
+export const SIBLING_ALIASES = [
+  { slugs: ["csv-lint"], fill: { text: ["csv"] } },
+  { slugs: ["csv-to-json", "csv-aggregate", "csv-to-md", "csv-schema-map"], fill: { csv: ["text", "input", "data", "content"] } },
+  { slugs: ["yaml-to-json"], fill: { yaml: ["text", "input"] } },
+  { slugs: ["xml-to-json"], fill: { xml: ["text", "input"] } },
+  { slugs: ["markdown-to-html", "docx-create"], fill: { markdown: ["text", "md", "input"] } },
+  { slugs: ["json-format", "json-lint", "json-repair", "json-to-csv", "json-to-yaml", "json-flatten", "json-query", "json-pointer"], fill: { json: ["text"] } },
+  { slugs: ["json-validate"], fill: { data: ["json"] } },
+  { slugs: ["html-entities"], fill: { text: ["html"] } },
+  { slugs: ["url-code", "qr"], fill: { text: ["url"] } },
+  { slugs: ["build-log-triage"], fill: { log: ["text"] } },
+  { slugs: ["dns"], fill: { name: ["domain", "host", "hostname"] } },
+  { slugs: ["dns-lookup", "dns-propagation"], fill: { host: ["name"] } },
+  { slugs: ["crypto-price"], fill: { coins: ["coin", "symbol"] } },
+  { slugs: ["crypto-history", "crypto-indicators", "coin-history", "coin-ohlc", "coin-profile", "coin-market-chart-range"], fill: { coin: ["coins"] } },
+  { slugs: ["drug-adverse-events"], fill: { drug: ["name"] } },
+  // One moment in time: `datetime`, `time` and (time-convert, whose absent
+  // value answers "now") `value`.
+  { slugs: ["date-format", "timezone-convert"], fill: { datetime: ["date", "time", "timestamp"] } },
+  { slugs: ["relative-time"], fill: { time: ["datetime", "date", "timestamp"] } },
+  { slugs: ["time-convert"], fill: { value: ["datetime", "date", "time", "timestamp"] } },
+];
+
+/** The sibling names a tool accepts for one of its fields; [] for nearly every tool. */
+function siblingNamesOf(def, name) {
+  const out = [];
+  if (!def?.slug) return out;
+  for (const entry of SIBLING_ALIASES) {
+    if (!entry.slugs.includes(def.slug)) continue;
+    for (const alt of entry.fill[name] || []) out.push(alt);
+  }
+  return out;
+}
 
 /** Required property names a tool declares, from its own discovery schema. */
 function requiredOf(def) {
@@ -140,15 +193,19 @@ export function applyInputAliases(input, def) {
   const filled = [];
   for (const name of required) {
     if (input[name] !== undefined && input[name] !== null && input[name] !== "") continue; // rule 1
-    const candidates = PARAM_ALIASES[name];
-    if (!candidates) continue;
-    let found;
-    for (const alt of candidates) {
-      if (declared.has(alt)) continue; // rule 2: it means something else here
-      const v = input[alt];
-      if (v === undefined || v === null || v === "") continue;
-      if (found !== undefined) { found = undefined; break; } // rule 3: ambiguous
-      found = v;
+    // The general table first; a sibling name (SIBLING_ALIASES) is read only
+    // when the caller sent none of the general ones, ambiguous or not.
+    let found, sent = false;
+    for (const candidates of [PARAM_ALIASES[name] || [], siblingNamesOf(def, name)]) {
+      if (sent) break;
+      for (const alt of candidates) {
+        if (declared.has(alt)) continue; // rule 2: it means something else here
+        const v = input[alt];
+        if (v === undefined || v === null || v === "") continue;
+        if (sent) { found = undefined; break; } // rule 3: ambiguous
+        found = v;
+        sent = true;
+      }
     }
     if (found !== undefined) { input[name] = found; filled.push(name); }
   }
@@ -333,7 +390,7 @@ export function requiredFieldAliasesOf(def) {
   const declared = declaredOf(def);
   const out = {};
   for (const name of requiredOf(def)) {
-    const alts = new Set((PARAM_ALIASES[name] || []).filter((a) => !declared.has(a)));
+    const alts = new Set([...(PARAM_ALIASES[name] || []), ...siblingNamesOf(def, name)].filter((a) => !declared.has(a)));
     for (const entry of SHAPE_ALIASES) {
       if (!entry.slugs.includes(def?.slug)) continue;
       for (const alt of entry.arrayOfOne?.[name] || []) if (!declared.has(alt)) alts.add(alt);

@@ -36,7 +36,7 @@ const { meteredUsd, meterMarkup, METER_FLOOR_USD } = await import("../src/gatewa
 }
 
 // ---- the scan ----------------------------------------------------------------
-const SURFACE = /^(README\.md|llms-install\.md|wiki\/.*\.md|docs\/.*\.md|skills\/.*\.md|(?:mcp|client|tollbooth|openclaw)\/README\.md|adapters\/[^/]+\/README\.md|openclaw\/(?:cli|index)\.js|src\/(?!changelog\.js)[\w/-]+\.js)$/;
+const SURFACE = /^(README\.md|llms-install\.md|wiki\/.*\.md|docs\/.*\.md|skills\/.*\.md|(?:mcp|client|tollbooth|openclaw)\/README\.md|tollbooth\/REFERENCE\.md|adapters\/[^/]+\/README\.md|openclaw\/(?:cli|index)\.js|src\/(?!changelog\.js)[\w/-]+\.js)$/;
 const UPTO = /\b(upto|permit2)\b/i;
 const USAGE = /\b(actual usage|actual use|what (?:the|your) (?:call|answer|request) (?:actually )?used)\b/i;
 const FIXED = /\bfixed part\b/i;

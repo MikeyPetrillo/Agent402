@@ -60,12 +60,25 @@ export function createCutRuns({ max = CUT_RUNS_MAX, windowMs = CUT_RUN_WINDOW_MS
      *  runs still going on payments about to end come to (or a promise of it,
      *  read beside the account's sums). `own`: the part of it this process
      *  knows at once, which may settle it with no read. `alone`: those runs
-     *  count with no cut run yet (a wallet that has never paid here). */
-    async due(key, price, atRisk = 0, { alone = true, own = 0 } = {}) {
-      if (alone && Math.max(own, typeof atRisk === "number" ? atRisk : 0) >= max * price) return true;
+     *  count with no cut run yet (a wallet that has never paid here).
+     *  `headroom`: for a wallet that has paid here, what its runs still going
+     *  may come to beyond that with no cut run yet, in the unit of `price` (a
+     *  number, or a function read only once they reach the first figure):
+     *  it grows with what the wallet has paid (src/paid-record.js). Not given,
+     *  or not a number: they never count alone, as before. */
+    async due(key, price, atRisk = 0, { alone = true, own = 0, headroom = null } = {}) {
+      const bar = max * price;
+      const room = () => {
+        if (alone) return 0;
+        let h = headroom;
+        if (typeof h === "function") { try { h = h(); } catch { h = null; } }
+        return typeof h === "number" && h >= 0 ? h : Infinity;
+      };
+      const over = (going) => going >= bar && going >= bar + room();
+      if (over(Math.max(own, typeof atRisk === "number" ? atRisk : 0))) return true;
       const [going, sum] = await Promise.all([atRisk, owing(key)]);
-      if (alone && going >= max * price) return true;
-      return sum > 0 && sum + going >= max * price;
+      if (over(going)) return true;
+      return sum > 0 && sum + going >= bar;
     },
   };
 }

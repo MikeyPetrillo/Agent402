@@ -85,7 +85,7 @@ const fresh = buildList();
 
 // --- the wording ---------------------------------------------------------------
 {
-  ok(OFFICIAL_SENTENCE === `These are the official Agent402.tools packages and endpoints, published by ${LEGAL_ENTITY_SENTENCE}.`, `the statement is the first-party sentence ("${OFFICIAL_SENTENCE}")`);
+  ok(OFFICIAL_SENTENCE === `These are the official Agent402.Tools packages and endpoints, published by ${LEGAL_ENTITY_SENTENCE}.`, `the statement is the first-party sentence ("${OFFICIAL_SENTENCE}")`);
   const doc = officialSurfacesDocument();
   const all = [JSON.stringify(doc), officialSurfacesMarkdown(), officialSurfacesRows().flat().join("\n"), readFileSync(new URL("../src/official-surfaces.js", import.meta.url), "utf8"), readFileSync(new URL("../src/mcp-registry-auth.js", import.meta.url), "utf8")].join("\n");
   ok(hiddenCharacters(all).length === 0, "no hidden character in the list, its renderings or the modules");

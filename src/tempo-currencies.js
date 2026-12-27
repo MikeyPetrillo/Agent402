@@ -6,7 +6,9 @@
 //
 // TEMPO_CURRENCY is read in order and one challenge is minted per entry; a
 // stock mppx client pays the first tempo challenge it can, so the currency
-// most buyers hold goes first (USDC.e), and OUSD goes after it.
+// most buyers hold goes first (USDC.e), and OUSD goes after it. Unset, the
+// list is that pair (TEMPO_DEFAULT_CURRENCY): some agent wallets hold only
+// one of the two, so a server on its defaults can be paid by either kind.
 // A leaf module: no imports, so the low-level readers (price-usd.js,
 // sanctions-screen.js) can share it without an import cycle.
 
@@ -20,6 +22,9 @@ export const TEMPO_DOLLAR_TOKENS = Object.freeze([
   Object.freeze({ alias: "pathusd", label: "pathUSD", address: TEMPO_PATH_USD_ADDRESS, decimals: 6 }),
   Object.freeze({ alias: "ousd", label: "OUSD", address: TEMPO_OUSD_ADDRESS, decimals: 6 }),
 ]);
+
+/** What TEMPO_CURRENCY reads as when it is unset or empty: USDC.e, then OUSD. */
+export const TEMPO_DEFAULT_CURRENCY = "usdc,ousd";
 
 /** One TEMPO_CURRENCY entry: an alias (any case) becomes its address; anything else is kept as written. */
 export function resolveTempoCurrency(entry) {
@@ -36,3 +41,14 @@ export function tempoTokenLabel(address) {
 
 /** The listed Tempo dollar-token addresses, lowercased. */
 export const TEMPO_DOLLAR_ADDRESSES_LC = Object.freeze(TEMPO_DOLLAR_TOKENS.map((t) => t.address.toLowerCase()));
+
+/** The Tempo tokens TEMPO_CURRENCY lists, as addresses in its order, each once;
+ *  the default pair when it is unset or empty. Every reader of the setting
+ *  asks this, so they agree on what an unset value means. */
+export function tempoCurrencyList(env = process.env) {
+  const raw = String(env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const list = raw.length ? raw : TEMPO_DEFAULT_CURRENCY.split(",");
+  const out = [];
+  for (const a of list.map(resolveTempoCurrency)) if (!out.some((x) => x.toLowerCase() === a.toLowerCase())) out.push(a);
+  return out;
+}

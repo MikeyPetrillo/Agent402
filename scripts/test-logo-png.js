@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { PNG } from "pngjs";
 import { serverSource } from "./lib/server-source.js";
+import { icoFromPngs, readIcoDirectory } from "../src/ico.js";
 
 let pass = 0, fail = 0, srv = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -63,6 +64,17 @@ ok(!!markBox && !!favVersion && Number(favVersion) >= 4, `the mark's crop and th
 const live = read("services/live/public/brand.svg", "utf8").trim();
 ok(innerOf(live) === innerOf(svg) && live.includes(`viewBox="${markBox}"`) && !OLD_TILE.test(live), "the live view's brand.svg is the same art, cropped to the mark");
 
+// --- the .ico container --------------------------------------------------------
+{
+  const blank = (side) => { const p = new PNG({ width: side, height: side }); return PNG.sync.write(p); };
+  const built = icoFromPngs([blank(32), blank(16), blank(256)]);
+  const dir = readIcoDirectory(built);
+  ok(dir?.map((e) => e.side).join() === "16,32,256" && dir.every((e) => e.png) && dir[0].offset === 6 + 16 * 3, "an .ico lists its images smallest first, each PNG whole, 256 written as the format's 0");
+  const threw = (f) => { try { f(); return false; } catch { return true; } };
+  ok(threw(() => icoFromPngs([])) && threw(() => icoFromPngs([Buffer.from("not a png at all, just some text")])) && threw(() => icoFromPngs([art])), "nothing, a file that is not a PNG, and an image over 256 pixels are refused");
+  ok(readIcoDirectory(art) === null, "a PNG is not read as an .ico");
+}
+
 try {
   srv = await bootServer({ env: { FREE_MODE: "true", NODE_ENV: "test", STATE_DATABASE_URL: "", REDIS_URL: "" }, stores: "logo-png" });
   const bare = await fetch(`${srv.url}/logo.png`, { redirect: "manual" });
@@ -74,7 +86,7 @@ try {
   ok(pinned.status === 200 && /immutable/.test(pinned.headers.get("cache-control") || "") && Buffer.from(await pinned.arrayBuffer()).equals(art), "the versioned URL the page head links is immutable and serves the same bytes");
   const page = await (await fetch(`${srv.url}/`)).text();
   ok(page.includes(`href="/logo.png?v=${version}"`), "the home page links the versioned logo as its apple-touch-icon");
-  ok(page.includes(`href="/favicon.svg?v=${favVersion}"`) && page.includes(`href="/favicon.ico?v=${favVersion}"`) && !new RegExp(`favicon\\.(svg|ico)\\?v=(?!${favVersion}")`).test(page), `the home page links the favicons at v${favVersion} only`);
+  ok(page.includes(`href="/favicon.svg?v=${favVersion}"`) && page.includes(`href="/favicon.ico?v=${favVersion}"`) && page.includes(`<link rel="icon" type="image/png" sizes="512x512" href="/favicon.png?v=${favVersion}">`) && !new RegExp(`favicon\\.(svg|ico|png)\\?v=(?!${favVersion}")`).test(page), `the home page links the favicons at v${favVersion} only`);
   const marks = page.match(new RegExp(`<svg aria-hidden="true" focusable="false" width="\\d+" height="\\d+" viewBox="${markBox}"[^>]*>[\\s\\S]*?<\\/svg>`, "g")) || [];
   ok(marks.length >= 2 && marks.every((m) => innerOf(m) === innerOf(svg)), `the nav and footer draw the mark inline (${marks.length})`);
   ok(!/<svg aria-hidden="true" focusable="false"[^>]*viewBox="0 0 512 512"[^>]*><defs><linearGradient id="bm-/.test(page), "the old light tile is gone from the page chrome");
@@ -86,8 +98,27 @@ try {
   ok(!/immutable/.test(favBare.headers.get("cache-control") || ""), `the bare favicon URL is not immutable (${favBare.headers.get("cache-control")})`);
   const favPinned = await fetch(`${srv.url}/favicon.svg?v=${favVersion}`);
   ok(/immutable/.test(favPinned.headers.get("cache-control") || ""), "the versioned favicon URL the page head links is immutable");
+  // /favicon.ico is the file a browser asks for on a first visit: a real .ico, a few kilobytes, never the 512 pixel PNG.
   const ico = await fetch(`${srv.url}/favicon.ico`, { redirect: "manual" });
-  ok(ico.status === 302 ? ico.headers.get("location") === "/favicon.svg" : ico.status === 200 && !/immutable/.test(ico.headers.get("cache-control") || ""), `GET /favicon.ico is the rasterized mark (bare: not immutable) or a redirect to the SVG where no browser runs (${ico.status})`);
+  if (ico.status === 302) {
+    ok(ico.headers.get("location") === "/favicon.svg", "GET /favicon.ico redirects to the SVG where no browser runs");
+  } else {
+    const bytes = Buffer.from(await ico.arrayBuffer());
+    const dir = readIcoDirectory(bytes);
+    ok(ico.status === 200 && ico.headers.get("content-type") === "image/x-icon", `GET /favicon.ico answers 200 image/x-icon (${ico.status} ${ico.headers.get("content-type")})`);
+    ok(!!dir && dir.map((e) => e.side).join() === "16,32,48" && dir.every((e) => e.png), `it is an .ico holding the mark at 16, 32 and 48 pixels (${dir?.map((e) => e.side).join()})`);
+    ok(bytes.length < 10_000, `it is under 10 KB (${bytes.length} bytes)`);
+    ok(/max-age=86400/.test(ico.headers.get("cache-control") || "") && !/immutable/.test(ico.headers.get("cache-control") || ""), `the bare URL keeps a day's cache (${ico.headers.get("cache-control")})`);
+    const icoPinned = await fetch(`${srv.url}/favicon.ico?v=${favVersion}`);
+    ok(icoPinned.headers.get("cache-control") === "public, max-age=31536000, immutable", `the versioned URL the page head links is cached for a year (${icoPinned.headers.get("cache-control")})`);
+    const big = dir && PNG.sync.read(bytes.subarray(dir[2].offset, dir[2].offset + dir[2].bytes));
+    let dark = 0, light = 0;
+    if (big) for (let i = 0; i < big.data.length; i += 4) { if (big.data[i + 3] !== 255) continue; if (big.data[i] < 40 && big.data[i + 1] < 40) dark++; else if (big.data[i] > 200) light++; }
+    ok(!!big && big.width === 48 && dark > 48 * 48 * 0.3 && light > 48, `the 48 pixel entry decodes to the mark: dark ground, light glyphs (${dark} dark, ${light} light of ${48 * 48})`);
+    const png = await fetch(`${srv.url}/favicon.png?v=${favVersion}`);
+    const pngBytes = Buffer.from(await png.arrayBuffer());
+    ok(png.status === 200 && png.headers.get("content-type") === "image/png" && dims(pngBytes).w === 512 && /immutable/.test(png.headers.get("cache-control") || ""), "GET /favicon.png is the 512 pixel PNG the page head states");
+  }
 } catch (e) {
   ok(false, `unexpected: ${e?.stack || e}`);
 } finally {

@@ -100,7 +100,7 @@ promoSwitch(false);
   const { excluded_payment_method_types: _y, ...onRest } = cOn;
   same(onRest, offRest, "crypto switch on: every other session parameter is the one the switch-off checkout sends");
   const pageOn = creditsPage(B, true);
-  ok(/^Buy credits once by card, crypto \(USDC\) or another method the checkout offers, for /.test(ledeOf(pageOn)), "crypto switch on: the credits lede says card or crypto (USDC)");
+  ok(/^Buy credits once by card, crypto or another method the checkout offers, for /.test(ledeOf(pageOn)) && /id="credits-methods">At checkout you can use a card, crypto \(USDC, a digital dollar; you do not need any\) or another method the checkout offers\. Pay-later plans are not offered\./.test(pageOn), "crypto switch on: the credits lede says card, then crypto, and the ways-to-pay line names USDC once, explained");
   const meta = metaOf(pageOn);
   ok(/ by card, crypto \(USDC\) or another method the checkout offers, get a key/.test(meta) && meta.length <= 155, `crypto switch on: the description says card or crypto (USDC) and fits the snippet (${meta.length} characters)`);
   ok(/balance by card, crypto \(USDC\) or another method the checkout offers\./.test(consent()) && />Buy by card or crypto</.test(consent()), "crypto switch on: the connector sign-in says card or crypto");

@@ -18,13 +18,14 @@
 import { siteOrgLd } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { standingBand } from "./standing.js";
-import { serveSellerRow } from "./listing-text.js";
+import { serveSellerRow } from "./own-copy.js";
 import { rankBy, DEFAULTS as LEADERBOARD_DEFAULTS } from "./leaderboard.js";
 import { barChart, CHART_CSS } from "./svg-charts.js";
 import { hostRowHtml, wideLabel } from "./host-entry.js";
 
 import { leaderboardCadence, cadenceBadge, LEADERBOARD_REFRESH_MS } from "./refresh-cadence.js";
 import { proseHtml } from "./prose-html.js";
+import { sellerAdMention } from "./seller-ads-copy.js";
 const HTML_ROWS = 12;
 
 const fmtUsd = (n) =>
@@ -376,7 +377,7 @@ ${rankedChainSectionHtml(celo)}
         <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
           <a class="btn btn-primary on-panel ml-cta" href="/sell">List your API free →</a>
           <a class="btn btn-secondary on-panel ml-cta" href="/what-is-x402">x402 and MPP on Agent402</a>
-        </div>
+        </div>${sellerAdMention({ style: "font-size:var(--fs-sm);line-height:1.6;color:var(--on-panel-muted);margin:var(--sp-4) 0 0;max-width:var(--measure);", linkStyle: "color:var(--on-panel);" })}
       </div>
     </div>
   </section>

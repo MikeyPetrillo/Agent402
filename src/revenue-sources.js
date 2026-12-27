@@ -17,6 +17,11 @@
 //               value at the time of each sale (price_usd as booked)
 //   mpp         payments over MPP (Tempo and the other MPP methods), by network
 //   card        card checkout reports and paid subscription invoices
+//   seller-ads  seller ads sold (slug seller-ad), paid by card or in USDC: both
+//               are booked on rail "card" (src/server.js, the ads' recordSale).
+//               Refunds, the net and free ads are put beside the line from the
+//               ads' own records (src/seller-ad-income.js). Shown only while ads
+//               are switched on, a record is held or one was sold
 //   credits     prepaid credits: SPENT is counted (rail "credits"); a pack
 //               SOLD (rail "card-prepaid") is shown beside it and never added,
 //               so a pack is counted once, when it is spent (src/paid-rails.js)
@@ -35,6 +40,7 @@ import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isCountedRail } from "./paid-rails.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { awsMarketplaceOffered } from "./aws-marketplace-gate.js";
+import { sellerAdTextsServed } from "./sponsored-switch.js";
 
 /** The rail a prepaid-credits pack purchase is booked on (never counted). */
 export const PACK_RAIL = "card-prepaid";
@@ -45,11 +51,15 @@ export const MPP_WIRES = Object.freeze(["mpp", "mpp-tempo", "mpp-stripe", "mpp-l
 /** The card wire of a paid subscription invoice (src/stripe-subscriptions.js). */
 export const CARD_SUBSCRIPTION_WIRE = "stripe-subscription";
 
+/** The ledger slug of a seller ad sold (src/seller-ads.js SELLER_AD_SLUG). */
+export const SELLER_AD_SALE_SLUG = "seller-ad";
+
 /** Source keys in display order, with the label the operator view shows for each. */
 export const SALE_SOURCES = Object.freeze([
   Object.freeze({ key: "x402", label: "x402 payments" }),
   Object.freeze({ key: "mpp", label: "MPP" }),
   Object.freeze({ key: "card", label: "Card reports and subscriptions" }),
+  Object.freeze({ key: "seller-ads", label: "Seller ads" }),
   Object.freeze({ key: "credits", label: "Prepaid credits" }),
   Object.freeze({ key: "aws", label: "AWS Marketplace" }),
   Object.freeze({ key: "marketplace", label: "Marketplace listings" }),
@@ -123,10 +133,11 @@ export function nonDollarAssetOf(asset) {
  * no figure counts (proof of work, a trial, a heartbeat, an unknown rail).
  * A pack sold reads { source: "credits", part: "packs" } and is never counted.
  */
-export function saleSourceOf({ rail, network, wire, asset } = {}) {
+export function saleSourceOf({ rail, network, wire, asset, ad } = {}) {
   const r = String(rail || "");
   if (r === PACK_RAIL || r === WALLET_PACK_RAIL) return { source: "credits", part: "packs" };
   if (!isCountedRail(r)) return null;
+  if (ad) return { source: "seller-ads" };
   if (r === "aws") return { source: "aws" };
   if (r === "referral" || r === "marketplace") return { source: "marketplace" };
   if (r === "credits") return { source: "credits", part: "spent" };
@@ -165,7 +176,7 @@ const chainAsset = (key) => RAIL_BY_KEY.get(key)?.asset || null;
 
 /**
  * One window's breakdown from grouped ledger rows.
- *   groups: [{ rail, network, wire, asset, n, nano }] (external rows only)
+ *   groups: [{ rail, network, wire, asset, ad, n, nano }] (external rows only; `ad`: a seller ad sold)
  *   tokens: [{ asset, units }] (external non-dollar rows' token_amount, base units)
  * Returns { sales, usd, sources: [...], note, creditsNote }: `sales` and `usd`
  * add every counted source, never a pack sold.
@@ -174,7 +185,7 @@ const chainAsset = (key) => RAIL_BY_KEY.get(key)?.asset || null;
  * sub-rows add up to the chain row. A chain with one asset carries `asset`
  * and no sub-rows.
  */
-export function buildSourceBreakdown(groups = [], tokens = [], { nonDollarAccept = nonDollarAcceptDefaults(), awsOffered = awsMarketplaceOffered() } = {}) {
+export function buildSourceBreakdown(groups = [], tokens = [], { nonDollarAccept = nonDollarAcceptDefaults(), awsOffered = awsMarketplaceOffered(), adsShown = sellerAdTextsServed() } = {}) {
   const blank = () => ({ sales: 0, nano: 0 });
   const acc = new Map(SALE_SOURCES.map((s) => [s.key, { sales: 0, nano: 0, chains: new Map(), parts: new Map() }]));
   let totalSales = 0, totalNano = 0;
@@ -243,7 +254,7 @@ export function buildSourceBreakdown(groups = [], tokens = [], { nonDollarAccept
       return row;
     });
   const showAws = awsSourceShown({ offered: awsOffered, sales: acc.get("aws").sales });
-  const sources = SALE_SOURCES.filter(({ key }) => key !== "aws" || showAws).map(({ key, label }) => {
+  const sources = SALE_SOURCES.filter(({ key }) => (key !== "aws" || showAws) && (key !== "seller-ads" || adsShown || acc.get(key).sales > 0)).map(({ key, label }) => {
     const a = acc.get(key);
     const line = { source: key, label, sales: a.sales, usd: nanoToUsd4(a.nano) };
     if (key === "x402") line.byChain = chains(a, { split: true });

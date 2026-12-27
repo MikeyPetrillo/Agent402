@@ -329,17 +329,20 @@ const WALLETS_MAX = 50_000;
  *  read is no older than the at-once window (keptAtOnceMs), and covers every
  *  run it has in flight plus this one less what its runs took since, is
  *  admitted on it at once: no call waits for a new read. One it does not
- *  cover, or older, is judged as before (a read is waited for). A wallet
+ *  cover, or older, is judged as before (a read is waited for), and so is a
+ *  wallet with no paid record (src/paid-record.js): it waits for one new
+ *  read, shared by its burst, and is refused nothing for the wait. A wallet
  *  whose payment settles gets a read in the background when its last good
  *  read is older than the window (or it has none), which keeps a paying
- *  wallet's read inside it. The window is also how long a wallet that moved
- *  funds out elsewhere can be admitted on a read taken before: about (kept
- *  balance / price) - 1 runs per burst, our cost, bounded by the settle
- *  breaker. KEPT_AT_ONCE_MS is the default (one minute);
- *  INFLIGHT_COVER_KEPT_AT_ONCE_MS sets it, held between the read gap and
- *  five minutes. */
+ *  wallet's read inside it. The window is also how long a wallet that has
+ *  paid before and moved funds out elsewhere can be admitted on a read taken
+ *  before: about (kept balance / price) - 1 runs per burst, our cost,
+ *  bounded by the settle breaker. KEPT_AT_ONCE_MS is the default (one
+ *  minute); INFLIGHT_COVER_KEPT_AT_ONCE_MS sets it, held between the read
+ *  gap and one minute, so a setting shortens the window and never
+ *  lengthens it. */
 export const KEPT_AT_ONCE_MS = 60_000;
-const KEPT_AT_ONCE_MAX_MS = 5 * 60_000;
+const KEPT_AT_ONCE_MAX_MS = 60_000;
 export function keptAtOnceMs() {
   const n = Number(process.env.INFLIGHT_COVER_KEPT_AT_ONCE_MS);
   return Number.isFinite(n) && n > 0 ? Math.min(Math.max(n, readGapMs()), KEPT_AT_ONCE_MAX_MS) : KEPT_AT_ONCE_MS;
@@ -1105,7 +1108,12 @@ export async function admitCoveredRun(req, { now = Date.now(), expensive = false
         if (cur.count < unreadMax()) { how = "unread"; break; }
         stats.refused++;
         stats.refusedUnread++;
-        const e = new Error(`This payment's sender could not be confirmed before the call runs (a multisig envelope names its account without proving it), so calls paid this way run ${unreadMax()} at a time from one client address, and ${cur.count} are in progress. Your input is fine: retry the same call after Retry-After, once one of them has settled. A payment signed by the account's own key, or by an access key the chain lists for it, is not held to this, and neither is a multisig account once a payment of its own has settled here. You have not been charged.`);
+        // Why the payer is on no account's ledger: a Solana transfer whose
+        // paying account cannot be read, or a Tempo multisig envelope.
+        const why = terms.unreadPayer
+          ? `This payment's paying account could not be read before the call runs (its transfer's authority is not among the transaction's own account keys, or its transfers do not name one account), so calls paid this way run ${unreadMax()} at a time from one client address, and ${cur.count} are in progress. Your input is fine: retry the same call after Retry-After, once one of them has settled. A payment whose transfer names its accounts among the transaction's own keys is not held to this.`
+          : `This payment's sender could not be confirmed before the call runs (a multisig envelope names its account without proving it), so calls paid this way run ${unreadMax()} at a time from one client address, and ${cur.count} are in progress. Your input is fine: retry the same call after Retry-After, once one of them has settled. A payment signed by the account's own key, or by an access key the chain lists for it, is not held to this, and neither is a multisig account once a payment of its own has settled here.`;
+        const e = new Error(`${why} You have not been charged.`);
         e.statusCode = 429;
         e.coverRefusal = "unread";
         e.attribution = "ours";
@@ -1137,12 +1145,13 @@ export async function admitCoveredRun(req, { now = Date.now(), expensive = false
       const foreign = foreignHeld(others, held, judges.size) || otherForeign?.count > 0;
       if (foreign) stats.foreignReads++;
       // JUDGED AT ONCE on the wallet's last good read (keptAtOnceMs): only
-      // off the report and media routes, only before this judgment has asked
+      // for a wallet with a paid record (one with none waits for a new read),
+      // only off the report and media routes, only before this judgment has asked
       // for a read of its own, only on a read that satisfies every ordering
       // rule a new one would (begun after another container's view), and only
       // when it covers every run in flight plus this one less what left
       // since. The check and the admission below run with no await between.
-      if (!asBefore && !lastRec && freshAfter === 0 && !followUpRead) {
+      if (paidAtStart && !asBefore && !lastRec && freshAfter === 0 && !followUpRead) {
         const g = w.good;
         if (g && g.seq > (foreign ? sharedSeq : 0) && Date.now() - g.at <= keptAtOnceMs()) {
           // With other containers, a kept read is trusted only once their

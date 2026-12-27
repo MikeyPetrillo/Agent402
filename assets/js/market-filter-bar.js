@@ -13,8 +13,19 @@ document.addEventListener('DOMContentLoaded',function(){
     }).forEach(function(r){parent.appendChild(r);});
   });
   var searchIn=document.querySelector('input[data-mfb-search]');
-  if(searchIn)searchIn.addEventListener('input',function(){
-    var q=searchIn.value.trim().toLowerCase();
-    rows.forEach(function(r){r.style.display=!q||(r.textContent||'').toLowerCase().indexOf(q)>-1?'':'none';});
-  });
+  var healthSel=document.querySelector('select[data-mfb-health]');
+  var empty=document.querySelector('[data-mfb-empty]');
+  var show=function(){
+    var q=searchIn?searchIn.value.trim().toLowerCase():'';
+    var h=healthSel?healthSel.value:'';
+    var shown=0;
+    rows.forEach(function(r){
+      var on=(!q||(r.textContent||'').toLowerCase().indexOf(q)>-1)&&(!h||r.getAttribute('data-health')===h);
+      r.style.display=on?'':'none';
+      if(on)shown++;
+    });
+    if(empty)empty.hidden=shown>0;
+  };
+  if(searchIn)searchIn.addEventListener('input',show);
+  if(healthSel)healthSel.addEventListener('change',show);
 });

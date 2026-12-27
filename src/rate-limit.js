@@ -211,3 +211,25 @@ export function retryAfterSecondsOf(seconds, fallbackSeconds = 60) {
   return Math.max(1, Math.ceil(Number.isFinite(n) && n > 0 ? n : Number(fallbackSeconds) || 60));
 }
 export const LIMITS_LABEL = `${MAX_CALLS_PER_BURST}/min, ${MAX_CALLS_PER_WINDOW}/hour per client`;
+
+// The free tier's limit, as every surface states it: the hosted connector and
+// proof-of-work over HTTP each hold one address to these figures (each on its
+// own count). Pages, the FAQ and a 429 read them here, so a page never says
+// "rate-limited" with no number and never types one.
+/** { perMinute, perHour, per }: the free tier's figures. */
+export const FREE_TIER_LIMITS = Object.freeze({ perMinute: MAX_CALLS_PER_BURST, perHour: MAX_CALLS_PER_WINDOW, per: "address" });
+/** "20 calls a minute and 120 an hour from one address". */
+export const FREE_TIER_LIMITS_WORDS = `${MAX_CALLS_PER_BURST.toLocaleString("en-US")} call${MAX_CALLS_PER_BURST === 1 ? "" : "s"} a minute and ${MAX_CALLS_PER_WINDOW.toLocaleString("en-US")} an hour from one address`;
+/**
+ * The fields a 429 carries beside its message: the limit that was reached,
+ * the windows it is counted over, and the wait in whole seconds (the same
+ * number as its Retry-After header).
+ *   { limit: { perMinute, perHour, per }, window, retryAfterSeconds }
+ */
+export function rateLimitFields({ perMinute, perHour, per = "address" } = {}, retryAfterSeconds, fallbackSeconds = 60) {
+  return {
+    limit: { perMinute: Number(perMinute), perHour: Number(perHour), per },
+    window: "a rolling minute and a rolling hour",
+    retryAfterSeconds: retryAfterSecondsOf(retryAfterSeconds, fallbackSeconds),
+  };
+}

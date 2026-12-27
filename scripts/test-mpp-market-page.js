@@ -51,6 +51,11 @@ ok(html.includes("Example A") && html.includes("Example B"), "both verified sell
 ok(html.includes("&lt;script&gt;"), "seller-supplied description is escaped, never raw HTML (third-party input)");
 ok(!html.includes("<script>alert(1)"), "no unescaped script tag from third-party seller data can execute");
 ok(html.includes("POST /v1/query") && html.includes("$0.02"), "endpoint method/path/price render correctly ($0.02 = 20000 / 1e6)");
+{
+  // A price under $0.00005 keeps its digits: four decimals read it as $0.
+  const small = mppMarketPage("https://agent402.tools", { ...snap, sellers: [{ ...snap.sellers[0], endpoints: [{ method: "get", path: "/v1/tiny", payment: { amount: "40", decimals: 6 } }] }] });
+  ok(small.includes('<span class="mpr-ep-price">$0.00004</span>') && html.includes('<span class="mpr-ep-price">$0.02</span>'), "a price under $0.00005 is shown at its own precision ($0.00004 = 40 / 1e6), and a larger one reads as before");
+}
 // Overlapping categories+tags must dedup - "data" appears in both arrays
 // above and must render exactly once as a tag chip.
 ok((html.match(/mpr-tag">data</g) || []).length === 1, "overlapping category/tag values are deduped, not shown twice");

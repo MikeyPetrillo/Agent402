@@ -68,6 +68,15 @@ export function readReceipts(dir, { limit = 50 } = {}) {
   return out.slice(-n).reverse();
 }
 
+export const RECEIPTS_USAGE = `Usage: npx agent402-mcp receipts [--limit N]
+
+Prints the local log of payments pay.fetch made to outside sellers, newest
+first, one JSON object per line. The log is kept on this computer only.
+
+Options:
+  --limit N      how many receipts (default 50, at most 500)
+  --help, -h     print this and read nothing`;
+
 /** `npx agent402-mcp receipts [--limit N]`: print the newest receipts as JSON lines. */
 export function runReceipts({ dir, argv = [], out = process.stdout } = {}) {
   const i = argv.indexOf("--limit");

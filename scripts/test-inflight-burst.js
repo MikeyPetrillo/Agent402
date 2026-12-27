@@ -238,7 +238,9 @@ try {
       { method: "POST", path: "/api/render", body: { url: "http://127.0.0.1:9/a" } },
       { method: "POST", path: "/api/pdf", body: { url: "http://127.0.0.1:9/a.pdf" } },
       { method: "GET", path: "/api/meta?url=http%3A%2F%2F127.0.0.1%3A9%2Fa" },
-      { method: "GET", path: "/api/dns?name=localhost" },
+      // A public name: a private zone is refused 400 before the 402 (the pre-payment input
+      // check), and the payment below is refused before the handler, so nothing is resolved.
+      { method: "GET", path: "/api/dns?name=example.com" },
       { method: "GET", path: "/api/screenshot?url=http%3A%2F%2F127.0.0.1%3A9%2Fa" },
     ];
     const w = await rig.wallet("evm");
@@ -322,9 +324,13 @@ try {
     // upstream errors
     rig.st.llmStatus = 500;
     const e2 = await rig.wallet("tempo"); rig.fund(e2, (await chatPrice(e2)) * 10n);
+    rig.st.llmStatus = 0;
+    await rig.pay(e2, CHAT); // a new Tempo wallet's first call is paid before the work (scripts/test-tempo-unpaid-runs.js)
+    rig.st.llmStatus = 500;
+    const paid0 = rig.outcomesOf(e2).attempts;
     const ups = await Promise.all([1, 2, 3].map(() => rig.pay(e2, CHAT)));
     rig.st.llmStatus = 0;
-    await ok(ups.every((r) => r.status >= 500) && rig.outcomesOf(e2).attempts === 0, `three paid calls whose upstream failed answered 5xx and were not settled (${ups.map((r) => r.status)})`);
+    await ok(ups.every((r) => r.status >= 500) && rig.outcomesOf(e2).attempts === paid0, `three paid calls whose upstream failed answered 5xx and were not settled (${ups.map((r) => r.status)})`);
     // hang-ups: the buyer leaves while the model is still answering
     rig.st.llmDelayMs = 1500;
     for (const wire of ["evm", "tempo", "svm"]) {
@@ -537,7 +543,10 @@ try {
       c0 = rig.st.completions;
       rs = await rig.burst(one, CHAT, 40);
       const refusal = rs.find((r) => r.status === 429);
-      await ok(rig.st.completions - c0 === UNREAD_PAID_MAX && tallyOf(rs)[200] === 1 && tallyOf(rs)[429] === 40 - UNREAD_PAID_MAX && /could not be read just now/.test(refusal?.json?.error || "") && /You have not been charged\./.test(refusal.json.error) && refusal.headers.get("retry-after") === "5", `${wire}: balance unreadable, a wallet whose last good read held one price: never stricter than no read, so the allowance of ${UNREAD_PAID_MAX} is admitted and the rest are 429 with Retry-After 5, uncharged (${rig.st.completions - c0}; ${JSON.stringify(tallyOf(rs))})`);
+      // On a wire whose payment may end before the run, the runs past what the wallet's one payment covers are
+      // settled before the work (src/paid-record.js paidHeadroomMicro), so fewer than the allowance reach the model.
+      const ran = rig.st.completions - c0, shortLived = wire === "svm";
+      await ok((shortLived ? ran >= 1 && ran < UNREAD_PAID_MAX : ran === UNREAD_PAID_MAX) && tallyOf(rs)[200] === 1 && tallyOf(rs)[429] === 40 - UNREAD_PAID_MAX && /could not be read just now/.test(refusal?.json?.error || "") && /You have not been charged\./.test(refusal.json.error) && refusal.headers.get("retry-after") === "5", `${wire}: balance unreadable, a wallet whose last good read held one price: never stricter than no read, so the allowance of ${UNREAD_PAID_MAX} is admitted and the rest are 429 with Retry-After 5, uncharged (${wire}: ${ran} reached the model; ${rig.st.completions - c0}; ${JSON.stringify(tallyOf(rs))})`);
     }
     rig.st.llmDelayMs = 0;
     const after = (await rig.operator("/api/gateway-status")).inflightCover;
@@ -559,7 +568,8 @@ try {
     const o = rig.outcomesOf(w);
     // Under the settle-first budget every run is served first, as before
     // (src/settle-first-meter.js): all four admitted runs reach the model.
-    await ok(rig.st.completions - c0 === UNREAD_MAX && o.settled === 1 && tallyOf(rs)[429] === 40 - UNREAD_MAX, `${wire}: a wallet that has never settled, holding one price, balance unreadable: 40 chat calls at once reached the model ${rig.st.completions - c0} times (the allowance of ${UNREAD_MAX}), one settled, the rest refused before the handler (${JSON.stringify(tallyOf(rs))})`);
+    // A new Tempo wallet is paid before the work, so only the one it could pay for does (scripts/test-tempo-unpaid-runs.js).
+    await ok(rig.st.completions - c0 === (wire === "tempo" ? 1 : UNREAD_MAX) && o.settled === 1 && tallyOf(rs)[429] === 40 - UNREAD_MAX, `${wire}: a wallet that has never settled, holding one price, balance unreadable: 40 chat calls at once reached the model ${rig.st.completions - c0} times (the allowance of ${UNREAD_MAX}), one settled, the rest refused before the handler (${JSON.stringify(tallyOf(rs))})`);
   }
   for (const wire of ["evm", "stellar"]) {
     // A paid record, ONE price left, unreadable: the paid allowance, not an open door.

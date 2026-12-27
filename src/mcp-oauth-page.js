@@ -23,6 +23,7 @@ const CONSENT_CSS = `
   .oc-wrap .err{color:var(--bad);margin-top:var(--sp-2);padding-top:0}
   .oc-wrap .acct-msg{margin:0 0 var(--sp-2)}
   .oc-wrap form + form{margin-top:var(--sp-3)}
+  .oc-wrap .pcard .note a{display:inline;margin-right:0}
 `;
 
 // The sign-in pages close with the legal links and the help address only:
@@ -123,7 +124,7 @@ export function consentPage(baseUrl, v) {
         <ul class="oc-list">
           <li>The app pays for Agent402 tool calls from this balance, at list price, only when a call succeeds.</li>
           <li>It cannot spend more than the cap in one day, or more than the balance holds.</li>
-          <li>It cannot read or move the balance, or buy from outside sellers.</li>
+          <li>It can see this balance and what it spent today. It cannot move the balance or buy from outside sellers.</li>
           <li>You can see what it spent today, change the cap or disconnect it on your <a href="${ACCOUNT_PATH}">balance page</a> at any time (up to ${esc(usd(capMaxUsd))} a day).</li>
         </ul>
         <p class="note">You must be 18 or older and agree to the <a href="/terms">Terms</a>.</p>

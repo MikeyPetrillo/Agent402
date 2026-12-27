@@ -2,7 +2,9 @@
 // server (boot with: FREE_MODE=true PORT=3000 node src/server.js).
 import { agent402Tools, agent402Execute } from "./index.js";
 
-const BASE = process.env.AGENT402_BASE_URL || "http://localhost:3000";
+// The server AGENT402_BASE_URL names, else a FREE_MODE boot of this repository on port 0.
+const { adapterTestServer } = await import("../../scripts/lib/adapter-test-server.js");
+const { base: BASE } = await adapterTestServer("agent402-messages-tools");
 
 async function main() {
   const { tools, execute } = await agent402Tools({ baseUrl: BASE, slugs: ["hash"] });

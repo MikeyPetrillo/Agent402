@@ -11,8 +11,8 @@
     "@coinbase/agentkit": "0.10.4",
     "@x402/evm": "2.34.0",
     "@x402/fetch": "2.34.0",
-    "agent402-action-provider": "^0.3.0",
-    "agent402-client": "0.10.0",
+    "agent402-action-provider": "^0.5.1",
+    "agent402-client": "0.15.2",
     "viem": "2.38.3",
     "zod": "4.6.7"
   },

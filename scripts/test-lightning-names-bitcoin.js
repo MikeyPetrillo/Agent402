@@ -84,7 +84,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const pageText = (html) => decodeEntities(stripTags(stripScripts(html)));
 
 // ---- markdown on disk.
-const mdFiles = ["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "openclaw/README.md"].filter((f) => existsSync(join(ROOT, f)));
+const mdFiles = ["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "tollbooth/REFERENCE.md", "openclaw/README.md"].filter((f) => existsSync(join(ROOT, f)));
 for (const dir of ["wiki", "docs"]) for (const f of readdirSync(join(ROOT, dir))) if (/\.md$/.test(f)) mdFiles.push(`${dir}/${f}`);
 let mdNaming = 0;
 for (const f of mdFiles) {

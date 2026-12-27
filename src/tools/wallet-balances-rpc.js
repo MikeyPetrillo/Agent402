@@ -6,7 +6,7 @@
 //     every ERC-20 the address holds, two reads side by side.
 //   Solana (solana, solana-devnet): the configured Solana RPC (SOLANA_RPC_URL;
 //     devnet SOLANA_DEVNET_RPC_URL, else the same keyed provider's devnet
-//     host): getBalance for SOL and getTokenAccountsByOwner for the SPL Token
+//     host): getBalance for SOL and the owner's token accounts for the SPL Token
 //     and Token-2022 programs, three reads side by side.
 //
 // Symbol, name and decimals come from the list below (the tokens most wallets
@@ -19,6 +19,7 @@ import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
 import { readJsonCapped, rpcAnswerCap } from "../capped-body.js";
 import { formatUnits } from "./alchemy-data-kit.js";
 import { markSourceOutage, markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
+import { tokenAccountsByOwner } from "../solana-token-accounts.js";
 
 const READ_MS = 10_000;
 export const BALANCES_MAX_ROWS = 100;
@@ -160,8 +161,10 @@ async function solanaBalances(address, network) {
   const label = "Solana RPC";
   const [lamports, spl, spl2022] = await Promise.all([
     rpcCall(url, "getBalance", [address], label),
-    rpcCall(url, "getTokenAccountsByOwner", [address, { programId: SPL_TOKEN }, { encoding: "jsonParsed" }], label),
-    rpcCall(url, "getTokenAccountsByOwner", [address, { programId: SPL_TOKEN_2022 }, { encoding: "jsonParsed" }], label),
+    // By program: the whole portfolio. No single address answers it, so a lane that stops serving the scan
+    // refuses this read as before (src/solana-token-accounts.js).
+    tokenAccountsByOwner((m, p) => rpcCall(url, m, p, label), address, { programId: SPL_TOKEN }),
+    tokenAccountsByOwner((m, p) => rpcCall(url, m, p, label), address, { programId: SPL_TOKEN_2022 }),
   ]);
   const known = KNOWN[network] || {};
   const rows = [];

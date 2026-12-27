@@ -617,6 +617,7 @@ try {
     const off = await offA.client.callTool({ name: "market.quote", arguments: { symbol: "AAPL" } });
     const offText = (off.content || []).map((c) => c.text || "").join(" ");
     ok(off.isError === true && /not currently offered on this server/.test(offText) && !/Unknown tool/.test(offText) && !off._meta?.[MCP_PAYMENT_REQUIRED_META], `market.quote with no stock provider answers not-offered, with no payment ask (${offText.slice(0, 120)})`);
+    ok(/Independent sellers/.test(offText) && /responsible for its own data and terms/.test(offText) && /\/marketplace\/tools\?q=stock\+quote/.test(offText), `...and points to the marketplace index for sellers a buyer pays directly (${offText.slice(0, 260)})`);
     const offCat = await offB.client.callTool({ name: "catalog.call", arguments: { slug: "stock-quote", params: { symbol: "AAPL" } } });
     ok(offCat.isError === true && /not currently offered on this server/.test((offCat.content || []).map((c) => c.text || "").join(" ")), "catalog.call stock-quote answers not-offered too");
   }
@@ -890,11 +891,11 @@ try {
       `a client that pays is served past the limit, with a receipt (${counts.settle - c0.settle} settle) ${paid.isError ? JSON.stringify(paid.content).slice(0, 200) : ""}`);
   }
 
-  // 9. The transport limiter. A payment-carrying call has its own, larger
-  // per-IP limit only when it reaches a paywall replay with a payment that
-  // decodes; every other call (a junk credential, a payment on a free
-  // discovery tool or an unknown tool) meets the normal one. Inside the
-  // handler that refusal is an error result, at the transport a 429.
+  // 9. The transport limiter. A call the paywall takes a payment for meets
+  // no request limit; every call that reaches no paywall (a junk credential,
+  // a payment on a free discovery tool or an unknown tool) meets the normal
+  // one, and a payment the paywall refuses is counted on the refused-payment
+  // limit (30 a minute here). The refusal is a 429 at the transport.
   {
     const post = (ip, name, meta, args = {}) => fetch(`${B}/mcp`, {
       method: "POST",
@@ -902,7 +903,7 @@ try {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...(meta ? { _meta: meta } : {}) } }),
     }).then(async (r) => {
       const t = await r.text();
-      return r.status === 429 || /Too many requests/.test(t) ? "limited" : r.status;
+      return r.status === 429 || /Too many requests/.test(t) ? "limited" : /"x402\/payment-response"/.test(t) ? "paid" : r.status;
     });
     const burst = async (ip, name, meta, n = 20, args = {}) => { const out = []; for (let i = 0; i < n; i++) out.push(await post(ip, name, meta, args)); return out; };
     const limitedAfter12 = (s) => s.slice(0, 12).every((x) => x === 200) && s.slice(12).every((x) => x === "limited");
@@ -921,22 +922,40 @@ try {
       const s = await burst(`203.0.113.${n++}`, name, meta, 20, args);
       ok(limitedAfter12(s), `${name} with ${what}: 12 served, then limited like no payment (${s.join(",")})`);
     }
-    // A real paid call is not throttled by that limit: 20 paid memory.read
-    // calls from one address, each signed afresh, all served and settled.
+    // A real paid call meets no request limit: 40 paid memory.read calls
+    // from one address, each signed afresh, all served and settled, past the
+    // 12 a minute of unpaid requests and the 30 a minute of refused payments.
+    const PAID_RUN = 40;
     const paidIp = "203.0.113.60";
-    const payIn = await connect(paidIp);
     const c9 = { ...counts };
     const served = [];
-    for (let i = 0; i < 20; i++) {
-      const r = await sendRaw(payIn.client, await payA.payments.createPaymentPayload(offer));
-      served.push(r.isError !== true && r._meta?.[X402_PAYMENT_RESPONSE_META]?.success === true);
+    for (let i = 0; i < PAID_RUN; i++) served.push(await post(paidIp, "memory.read", { [X402_PAYMENT_META]: await payA.payments.createPaymentPayload(offer) }, { key }));
+    ok(served.every((x) => x === "paid") && counts.settle - c9.settle === PAID_RUN, `${PAID_RUN} paid calls from one address are each served and settled, none limited (${served.filter((x) => x === "paid").length} served, ${counts.settle - c9.settle} settles; limits 12 and 30 a minute)`);
+    // The same run on the HTTP route the twin prices: the connector answers a
+    // payer as the route does.
+    {
+      const first = await fetch(`${B}/api/memory?key=${encodeURIComponent(key)}`, { headers: { "x-forwarded-for": "203.0.113.62" } });
+      const httpOffer = JSON.parse(Buffer.from(first.headers.get("payment-required") || "", "base64").toString("utf8") || "{}");
+      const c9h = { ...counts };
+      const http = [];
+      for (let i = 0; i < PAID_RUN; i++) {
+        const header = Buffer.from(JSON.stringify(await payA.payments.createPaymentPayload(httpOffer))).toString("base64");
+        const r = await fetch(`${B}/api/memory?key=${encodeURIComponent(key)}`, { headers: { "x-forwarded-for": "203.0.113.62", "payment-signature": header } });
+        http.push(r.status); await r.arrayBuffer();
+      }
+      ok(first.status === 402 && http.every((s) => s === 200) && counts.settle - c9h.settle === PAID_RUN, `the same ${PAID_RUN} paid calls on the HTTP route are each served too (${[...new Set(http)].join(",")}, ${counts.settle - c9h.settle} settles)`);
     }
-    ok(served.every(Boolean) && counts.settle - c9.settle === 20, `20 paid calls from one address pass the 12/min limit, each settled (${served.filter(Boolean).length} served, ${counts.settle - c9.settle} settles)`);
-    // ...and has its own ceiling (30/min here): a payment that decodes is
-    // bounded too, never unlimited.
+    // A payment the paywall refuses buys no exemption: the same payment sent
+    // again (its authorization is used) is counted, and past 30 a minute a
+    // call carrying a payment is refused before any paywall is asked.
     const replay = await payA.payments.createPaymentPayload(offer);
-    const capped = await burst("203.0.113.61", "memory.read", { [X402_PAYMENT_META]: replay }, 34, { key });
-    ok(capped.slice(0, 30).every((x) => x === 200) && capped.slice(30).every((x) => x === "limited"), `payment-carrying calls meet their own per-IP limit (${capped.filter((x) => x === "limited").length} of 34 limited)`);
+    const c9r = { ...counts };
+    const capped = await burst("203.0.113.61", "memory.read", { [X402_PAYMENT_META]: replay }, 36, { key });
+    const limitedAt = capped.indexOf("limited");
+    ok(capped[0] === "paid" && limitedAt === 31 && capped.slice(1, 31).every((x) => x === 200) && capped.slice(limitedAt).every((x) => x === "limited") && counts.settle - c9r.settle === 1, `a payment sent again and again is paid once, then counted as refused and limited (${capped.join(",")}; ${counts.settle - c9r.settle} settle)`);
+    // ...and that caller's unpaid requests are still limited as before.
+    const after = await burst("203.0.113.61", "catalog.find", null, 14, { task: "uuid" });
+    ok(after.filter((x) => x === 200).length === 12 && after.slice(12).every((x) => x === "limited"), `its unpaid requests keep their own limit (${after.join(",")})`);
   }
 
   // 10. A twin's sale books x402-mcp, its slug and the x402 wire.

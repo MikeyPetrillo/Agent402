@@ -85,14 +85,37 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   const chat = acceptsForItem(defs.find((d) => d.slug === "v1-chat"), prodRails);
   ok(chat.length === 14 && chat.some((a) => a.scheme === "upto" && a.network === BASE), `a /v1 chat route keeps upto on Base (${chat.length}: ${chat.map(label).join(" ")})`);
   ok(chat.filter((a) => a.extra?.name === "GatewayWalletBatched").length === 2, "and keeps both Gateway batched accepts (Base and Arc)");
-  // The drop order: a list over the cap gives up a named accept first, keeps
-  // a Gateway accept on the same network, then cuts the tail. Its one entry
-  // (2026-12-14) is the Base channel: a route with upto, the channel, CASHCAT
-  // and the Lightning entry announces 17, and the channel gives way while
-  // Base's exact and upto accepts stay.
+  // The drop order: a list over the cap gives up a named accept first, then
+  // cuts the tail. Its entries, in order: the Base channel (2026-12-14: a
+  // route with upto, the channel, CASHCAT and the Lightning entry announces
+  // 17, and the channel gives way while Base's exact and upto accepts stay),
+  // then the Gateway batched accept on Arc (BNB Chain as a regular accept
+  // takes that route to 18: Arc's exact accept and the Gateway batched accept
+  // on Base stay). Neither takes a network off the 402.
   {
-    const { capAccepts, CAP_DROP_FIRST } = await import("../src/accepts-cap.js");
-    ok(JSON.stringify(CAP_DROP_FIRST) === JSON.stringify([{ scheme: "batch-settlement", network: BASE }]), `CAP_DROP_FIRST names the Base channel alone (${JSON.stringify(CAP_DROP_FIRST)})`);
+    const { capAccepts, CAP_DROP_FIRST, capDropKey } = await import("../src/accepts-cap.js");
+    const ARC = "eip155:5042";
+    ok(JSON.stringify(CAP_DROP_FIRST) === JSON.stringify([{ scheme: "batch-settlement", network: BASE }, { scheme: "exact", network: ARC, kind: "gateway" }]), `CAP_DROP_FIRST names the Base channel, then the Gateway batched accept on Arc (${JSON.stringify(CAP_DROP_FIRST)})`);
+    ok(JSON.stringify(CAP_DROP_FIRST.map(capDropKey)) === JSON.stringify([`batch-settlement@${BASE}`, `gateway@${ARC}`]), "and names them as the cap report does");
+    {
+      const lnB = { scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93" };
+      const gw = (network) => ({ scheme: "exact", network, extra: { name: "GatewayWalletBatched", verifyingContract: "0xbe" } });
+      const plain = [BASE, "eip155:137", "eip155:42161", "eip155:143", "eip155:4663", "eip155:42220", "eip155:57073", ARC, "eip155:56", "solana:x", "stellar:pubnet", "algorand:x"].map((network) => ({ scheme: "exact", network }));
+      const channel = { scheme: "batch-settlement", network: BASE, extra: { receiverAuthorizer: "0x0" } };
+      const cashcat = { scheme: "exact", network: "eip155:4663", asset: "cashcat" };
+      // A fixed-price GET route with the Lightning entry: 17 announced.
+      const get17 = capAccepts([...plain, gw(BASE), gw(ARC), channel, cashcat, lnB]);
+      ok(get17.length === 16 && !get17.includes(channel) && plain.every((a) => get17.includes(a)) && get17.filter((a) => a.extra?.verifyingContract).length === 2 && get17.includes(cashcat) && get17.includes(lnB), "17 with BNB Chain: the Base channel goes; every plain accept, both Gateway accepts, CASHCAT and the Lightning entry stay");
+      // The route that also offers upto: 18 announced.
+      const upto = { scheme: "upto", network: BASE };
+      const all18 = [...plain, upto, gw(BASE), gw(ARC), channel, cashcat, lnB];
+      const get18 = capAccepts(all18);
+      ok(all18.length === 18 && get18.length === 16 && !get18.includes(channel) && !get18.some((a) => a.network === ARC && a.extra?.verifyingContract), "18 with BNB Chain: the Base channel, then the Gateway batched accept on Arc, go");
+      ok(plain.every((a) => get18.includes(a)) && get18.includes(upto) && get18.some((a) => a.network === BASE && a.extra?.verifyingContract) && get18.includes(cashcat) && get18.includes(lnB), "and every plain accept (Arc's and BNB Chain's among them), upto, the Gateway accept on Base, CASHCAT and the Lightning entry stay");
+      ok(new Set(get18.map((a) => a.network)).size === new Set(all18.map((a) => a.network)).size, "no network leaves the 402");
+      // The second entry is not reached while the first is enough.
+      ok(get17.some((a) => a.network === ARC && a.extra?.verifyingContract), "a list one over the cap keeps the Gateway accept on Arc");
+    }
     const lnA = { scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93" };
     const seventeen = [...Array.from({ length: 13 }, (_, i) => ({ scheme: "exact", network: i === 0 ? BASE : `eip155:${910000 + i}` })), { scheme: "upto", network: BASE }, { scheme: "batch-settlement", network: BASE, extra: { receiverAuthorizer: "0x0" } }, { scheme: "exact", network: "eip155:4663", asset: "cashcat" }, lnA];
     const cut = capAccepts(seventeen);

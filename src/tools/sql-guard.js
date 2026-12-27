@@ -40,7 +40,32 @@ const SPAN_COMMENTS = /\/\*[\s\S]*?(?:\*\/|$)|--(?=\s|$)[^\r\n]*|#[^\r\n]*/g;
 const STACKED_STATEMENT = /;\s*[^\s;]/;
 const stackedWriteInSpan = (body) => body.includes(";") && STACKED_STATEMENT.test(body.replace(SPAN_COMMENTS, " "));
 const FILL = " ";
-
+// A body that ends inside a comment as another database reads it (an open
+// block comment, or a line comment with no line break before the closing
+// tag) after a statement separator: that comment runs on past the tag, to
+// the next `*/` or the end of the line, and whatever follows it is a
+// statement of its own there. One linear pass over the body and one over
+// the rest of the text.
+function stackedPastSpan(body, src, end, seen) {
+  if (!body.includes(";")) return false;
+  let last = null;
+  const read = body.replace(SPAN_COMMENTS, (m, at) => { last = { m, at }; return " "; });
+  if (!last || last.at + last.m.length !== body.length || !read.includes(";")) return false;
+  const block = last.m.startsWith("/*");
+  if (block && last.m.length >= 4 && last.m.endsWith("*/")) return false;
+  // Where that comment ends in the rest of the text, found once and kept
+  // while it still lies ahead; and whether anything but comments follows it.
+  const k = block ? "block" : "line";
+  if (seen[k] !== -1 && seen[k] < end) {
+    seen[k] = block ? src.indexOf("*/", end) : end + src.slice(end).search(/[\r\n]/);
+    if (seen[k] < end) seen[k] = -1;
+  }
+  const to = seen[k];
+  if (to < 0) return false;
+  const from = to + (block ? 2 : 1);
+  if (!seen.live.has(from)) seen.live.set(from, src.slice(from).replace(SPAN_COMMENTS, " ").trim() !== "");
+  return seen.live.get(from);
+}
 /** Whether a body holds a form engines read differently: a backslash, or a
  *  run of dashes followed by a character other than whitespace, "=", "*",
  *  ">" or "-" (the /\\|--+[^\s=*>-]/ test, read in one pass). */
@@ -64,8 +89,15 @@ export function scrubSql(sql, depth = 0) {
   let hadComment = false;
   let unterminated = null;
   let dialect = false; // text another database runs as code
+  // #>, #>>, #- and #= are PostgreSQL operators, and to an engine that reads # as
+  // a comment the rest of the line is not there. hashOp: one stands in code.
+  // hashSplit: a string or comment opened after one on its line runs on to a
+  // later line, so that engine reads the later lines as code this reading never saw.
+  let hashOp = false, hashSplit = false, hashLine = false;
+  const span = (from, to) => { if (hashLine && /[\n\r]/.test(src.slice(from, to))) hashSplit = true; };
   const functionBodies = []; // stacked dollar bodies held for the judgment (functionBodyAt)
   let heldTo = -1; // where the last held body ended
+  const pastSpan = { block: 0, line: 0, live: new Map() }; // stackedPastSpan's kept reads
   while (i < src.length) {
     const c = src[i];
     const two = src.slice(i, i + 2);
@@ -92,6 +124,7 @@ export function scrubSql(sql, depth = 0) {
         j++;
       }
       if (depth > 0) unterminated = unterminated || "block comment";
+      span(i, j);
       out += FILL.repeat(j - i);
       i = j;
       continue;
@@ -125,9 +158,13 @@ export function scrubSql(sql, depth = 0) {
             // The held body is read as this function reads the whole text: a
             // dollar-quoted string inside it that hides a second statement
             // ($x$; DROP TABLE t; $x$) is another dialect's reading too.
-            if (depth >= BODY_DEPTH_MAX || scrubSql(inner, depth + 1).dialect) dialect = true;
+            const held = depth >= BODY_DEPTH_MAX ? null : scrubSql(inner, depth + 1);
+            if (!held || held.dialect || held.hashSplit) dialect = true;
+            else if (held.hashOp) hashOp = true; // the body's statements are code
           } else dialect = true;
         }
+        if (!dialect && close !== -1 && stackedPastSpan(inner, src, end, pastSpan)) dialect = true;
+        span(i, end);
         out += FILL.repeat(end - i);
         i = end;
         continue;
@@ -159,14 +196,17 @@ export function scrubSql(sql, depth = 0) {
         j++;
       }
       if (!closed) unterminated = unterminated || `${c === "'" ? "string" : "quoted identifier"} literal`;
+      span(i, j);
       out += FILL.repeat(j - i);
       i = j;
       continue;
     }
+    if (c === "#" && /[>#=-]/.test(src[i + 1] || "")) hashOp = hashLine = true;
+    else if (c === "\n" || c === "\r") hashLine = false;
     out += c;
     i++;
   }
-  return { scrubbed: out, hadComment, unterminated, dialect: dialect || /`|#(?![>#=-])/.test(out), functionBodies };
+  return { scrubbed: out, hadComment, unterminated, dialect: dialect || /`|#(?![>#=-])/.test(out), hashOp, hashSplit, functionBodies };
 }
 
 /** True when the scrubbed text so far ends a CREATE [OR REPLACE] FUNCTION or
@@ -207,9 +247,10 @@ export const RISK_CATALOGUE = {
   "disable-trigger-or-constraint": { severity: "block", why: "disabling triggers or constraints removes the integrity checks the schema relies on" },
   "system-catalog-write": { severity: "block", why: "writing to pg_catalog / information_schema corrupts the database's own metadata" },
   "unread-statement": { severity: "block", why: "the text does not parse as PostgreSQL (a ? or :name placeholder does not, $1 does) or nests too deep to read, or the statement runs code this check cannot see (DO, CALL, EXECUTE)" },
-  "other-dialect": { severity: "block", why: "this check reads PostgreSQL, and another database runs part of this text differently (/*! or nested comments, -- with no space after it, # or a backtick, a backslash in a standard string, a second statement inside a dollar-quoted string other than a LANGUAGE sql function or procedure body, whose statements are judged as top-level ones)" },
+  "other-dialect": { severity: "block", why: "this check reads PostgreSQL, and another database runs part of this text differently (/*! or nested comments, -- with no space after it, # or a backtick, a #> or #- operator in a statement that changes something or ahead of a string or comment that runs on to a later line, a backslash in a standard string, a second statement inside a dollar-quoted string other than a LANGUAGE sql function or procedure body, whose statements are judged as top-level ones)" },
   "server-access": { severity: "block", why: "the statement reaches past its tables: a server file, another session (its queries, its locks, a message to it, a connection held asleep), the server's configuration, or SQL held in a string (a named system function, COPY with a file, LOAD, ALTER SYSTEM, NOTIFY, LISTEN)" },
   "lock-or-maintenance": { severity: "block", why: "the statement locks out other sessions while it runs or until its transaction ends: LOCK, VACUUM FULL, CLUSTER, REINDEX, CHECKPOINT, PREPARE TRANSACTION" },
+  "search-path-change": { severity: "warn", why: "points search_path at a scheduler's or the server's own schema (cron, information_schema, pg_toast), or at a value that is not written out here. A table name with no schema is judged as written, so a later statement's plain name would then be a table of that schema; name the schema on the table instead" },
   "row-lock": { severity: "warn", why: "SELECT ... FOR UPDATE or FOR SHARE holds its rows against other sessions' writes until the transaction ends" },
   "extension-function": { severity: "warn", why: "calls a function of an extension that sends, queues, schedules, moves or deletes past this statement (net, aws_lambda, pgmq, partman, http_post, drop_chunks and the like), which this check does not read" },
   "unknown-pg-name": { severity: "warn", why: "names a pg_ relation or function in a schema of your own that this check does not know. PostgreSQL and its extensions use the pg_ prefix, so it may be an extension's view of other sessions or of the server; if it is your own object, send allow: [\"unknown-pg-name\"]" },

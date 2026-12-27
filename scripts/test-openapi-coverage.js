@@ -52,12 +52,13 @@ try {
 
   // The spec may carry a few paths that are not catalog tools (free surfaces
   // such as the finder, the router and their companions). They are named
-  // here and held to 2% of the catalog, so a spec that grows a second copy of
+  // here and held to 2.5% of the catalog (15 of them when the seller index
+  // record, /api/index, joined the spec), so a spec that grows a second copy of
   // the catalog, or documents routes nobody listed, fails by name. A tool the
   // spec lacks is caught below, one slug at a time.
   const catalogPathSet = new Set(catalogPaths);
   const extras = specPaths.filter((p) => !catalogPathSet.has(p));
-  ok(extras.length <= Math.ceil(catalog.length * 0.02), `spec paths that are not catalog tools stay a handful (${extras.length}: ${extras.join(", ") || "none"}; catalog=${catalog.length}, spec=${specPaths.length})`);
+  ok(extras.length <= Math.ceil(catalog.length * 0.03), `spec paths that are not catalog tools stay a handful (${extras.length}: ${extras.join(", ") || "none"}; catalog=${catalog.length}, spec=${specPaths.length})`);
 
   // Every catalog tool must appear in the spec. Walk all of them — a single
   // missing slug is a regression worth surfacing by name.
@@ -140,6 +141,59 @@ try {
     }
   })(spec, "");
   ok(danglingRefs.length === 0, `every $ref in the spec resolves from the root (dangling: ${danglingRefs.slice(0, 3).join("; ") || "none"})`);
+
+  // No document serves a component nothing in it points at, and no price
+  // sentence is built around words that are not a price. A subset document
+  // is built from part of the catalog: one tool's document once read "for
+  // see /api/pricing a call" (the first call's price was looked up in the
+  // subset), and carried the schema and the parameter that one other tool's
+  // embedded example points at. Read here with a walk of this suite's own.
+  const REF_SECTIONS = ["schemas", "parameters", "headers", "responses", "requestBodies", "examples", "links", "callbacks", "pathItems"];
+  const unreferenced = (doc) => {
+    const refs = new Set();
+    (function walk(node) {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node || typeof node !== "object") return;
+      for (const [k, v] of Object.entries(node)) { if (k === "$ref" && typeof v === "string") refs.add(v.split("/").slice(0, 4).join("/")); else walk(v); }
+    })(doc);
+    const out = [];
+    for (const section of REF_SECTIONS) for (const name of Object.keys(doc.components?.[section] || {})) if (!refs.has(`#/components/${section}/${name}`)) out.push(`${section}/${name}`);
+    return out;
+  };
+  // Words that are an instruction, standing where a sentence takes a price.
+  const NOT_A_PRICE = /\b(?:for|from|at|costs?) see \/api\/pricing\b|\bsee \/api\/pricing (?:a|per) call\b/i;
+  const refTool = catalog.find((t) => JSON.stringify(spec.paths[t.path]).includes('"#/components/schemas/User"'));
+  const plainTool = catalog.find((t) => t.slug === "csv-lint") || catalog.find((t) => t !== refTool && !JSON.stringify(spec.paths[t.path]).includes('"$ref":"#/components/schemas/'));
+  const aCategory = catalog.find((t) => t.category && t.category !== refTool?.category)?.category;
+  ok(refTool && plainTool && aCategory, `the catalog has a tool whose example points at a shared schema (${refTool?.slug}), one that does not (${plainTool?.slug}) and a category without the first (${aCategory})`);
+  const fullText = JSON.stringify(spec);
+  ok(unreferenced(spec).length === 0, `the full document serves no component nothing points at (${unreferenced(spec).join(", ") || "none"})`);
+  ok(spec.components?.schemas?.User && spec.components?.parameters?.UserId, "control: the full document keeps the two components a tool's embedded example points at");
+  ok(!NOT_A_PRICE.test(fullText), "the full document has no price sentence built around words that are not a price");
+  const firstCall = (spec.info.description.match(/First call: [^;]*;/) || [""])[0];
+  ok(/ for \$\d+(?:\.\d+)? a call,/.test(firstCall), `the full document's first-call sentence quotes a dollar price (${firstCall.slice(-60)})`);
+  for (const [label, query, keepsShared] of [["one tool", `tool=${plainTool.slug}`, false], ["the tool with the embedded example", `tool=${refTool.slug}`, true], ["one category", `category=${aCategory}`, false]]) {
+    const r = await fetch(`${BASE}/openapi.json?${query}`);
+    const text = await r.text();
+    const sub = JSON.parse(text);
+    ok(r.status === 200 && Object.keys(sub.paths).length >= 1 && text.length < fullText.length, `${label} (?${query}): a smaller document with its own paths (${text.length} bytes)`);
+    ok(unreferenced(sub).length === 0, `${label}: no component nothing points at (${unreferenced(sub).join(", ") || "none"})`);
+    ok(Boolean(sub.components?.schemas?.User) === keepsShared && Boolean(sub.components?.parameters?.UserId) === keepsShared, `${label}: the embedded example's schema and parameter are ${keepsShared ? "kept, since its example points at them" : "left out"}`);
+    ok(!NOT_A_PRICE.test(text), `${label}: no price sentence built around words that are not a price`);
+    const subFirst = (sub.info.description.match(/First call: [^;]*;/) || [""])[0];
+    ok(subFirst === firstCall, `${label}: the first-call sentence is the full document's, price included`);
+    ok(sub.components?.securitySchemes?.x402 && Boolean(sub.components?.headers?.IdempotentReplay) === JSON.stringify(sub.paths).includes("#/components/headers/IdempotentReplay"), `${label}: the payment schemes are kept, and a header exactly when an operation names it`);
+  }
+  // The sentence itself, on a catalog that does not price the first call
+  // (a self-host without that tool): it reads as a sentence.
+  {
+    const { frontDoorOneLine, frontDoorJson } = await import("../src/front-door.js");
+    const { UNLISTED_PRICE } = await import("../src/unlisted-price.js");
+    const bare = frontDoorOneLine({});
+    ok(bare.includes(` for ${UNLISTED_PRICE} a call,`) && !NOT_A_PRICE.test(bare), `with no price to quote, the first-call sentence names where the price is listed (${bare.slice(120, 200)})`);
+    ok(!NOT_A_PRICE.test(JSON.stringify(frontDoorJson({}, "https://tools.example"))), "and so does the front door block");
+    ok(NOT_A_PRICE.test("returns JSON for see /api/pricing a call") && NOT_A_PRICE.test("x, see /api/pricing per call") && !NOT_A_PRICE.test("every price is at /api/pricing; see /api/pricing for the list"), "control: the pattern reads the broken sentence and not a plain pointer");
+  }
 
   console.log(`\n${pass} passed (${catalog.length} catalog tools, ${specPaths.length} spec paths)`);
   proc.kill("SIGKILL");

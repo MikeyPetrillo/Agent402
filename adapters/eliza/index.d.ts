@@ -11,7 +11,11 @@ export declare function spendingSummaryFor(runtime: IAgentRuntime): { dailyUsd: 
 /** The default per-call ceiling in USD (AGENT402_MAX_PER_CALL_USD unset). */
 export declare const DEFAULT_MAX_PER_CALL_USD: number;
 /** The per-call ceiling for a setting value: the default when unset, null for 0 or "off", the default (with one stderr warning) when it does not parse. */
-export declare function maxPerCallFrom(raw: string | number | null | undefined, warn?: (message: string) => void): number | null;
+export declare function maxPerCallFrom(raw: string | number | null | undefined, warn?: (message: string) => void, name?: string): number | null;
 /** The plugin with an MPP signer bound to it (an mppx client, Mppx.create from mppx/client, or any signer with createCredential(response)): MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone. Register it in place of agent402Plugin. */
 export declare function agent402PluginWith(opts?: { mppClient?: { createCredential(response: Response): Promise<string> | string } | null }): Plugin;
 export default agent402Plugin;
+// The error family of agent402-client: every failure of a tool call is an
+// Agent402Error with a stable `code`, the same classes the client throws.
+export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
+export type { Agent402ErrorCode, CreditsBalance, ToolErrorResult } from "agent402-client";

@@ -9,6 +9,7 @@ import { trackStoreReady, stateDbEnabled } from "./state-db.js";
 import { upgradeOffer, priceUsd } from "./report-upgrade.js";
 import { REPORT_MODEL_NOTE, reportIsModelWritten } from "./report-disclosure.js";
 import { headerText, escapeHtml } from "./email-text.js";
+import { ownMail, ownVoice } from "./own-copy.js";
 import { MAX_FULL_PER_SUB_30D } from "./monitor-scheduler.js";
 import { CANCEL_EFFECT } from "./stripe-subscriptions.js";
 import { START_NOW_CONFIRMATION } from "./checkout-consent.js";
@@ -147,7 +148,7 @@ async function sendVia(provider, { from, to, subject, html, text, headers }) {
         method: "POST",
         headers: { Authorization: auth, "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
-          from: { address: from, name: key("EMAIL_FROM_NAME") || "Agent402" },
+          from: { address: from, name: key("EMAIL_FROM_NAME") || ownVoice("Agent402") },
           to: [{ email_address: { address: to } }],
           subject, htmlbody: html, textbody: text,
           // Custom headers (List-Unsubscribe and List-Unsubscribe-Post) ride in
@@ -180,6 +181,9 @@ async function sendVia(provider, { from, to, subject, html, text, headers }) {
  *  2xx -> true; never throws. */
 export async function sendEmail({ to, subject, html, text, headers = null }) {
   if (!emailEnabled() || !to) return false;
+  // On a self-hosted copy the mail is its operator's: their site name, address
+  // and contact (src/own-copy.js). The hosted service's mail is as written.
+  ({ subject, html, text } = ownMail({ subject, html, text }));
   ({ html, text } = withPostalFooter(html, text));
   const msg = { from: key("EMAIL_FROM"), to, subject, html, text, headers };
   const providers = [...(key("ZEPTOMAIL_TOKEN") ? ["zeptomail"] : []), ...(key("RESEND_API_KEY") ? ["resend"] : [])];

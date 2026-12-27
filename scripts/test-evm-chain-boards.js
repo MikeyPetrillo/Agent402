@@ -11,6 +11,7 @@ import "./lib/offline-stores.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { maxOf } from "./lib/spread-safe.js";
 process.env.EVM_CHAIN_BOARDS_FILE = join(mkdtempSync(join(tmpdir(), "evm-boards-")), "boards.json");
 
 const { RAILS, liveRails, isRetiredNetwork } = await import("../src/rails.js");
@@ -169,6 +170,42 @@ const gaps = Object.keys(SETTLEMENT_READER_GAPS).sort();
     seen.length = 0;
     await runLeaderboard({ chain: "polygon", bazaar: false, fundingScan: false, reportRpc: true, spanBlocks: 100, rpcs: ["https://polygon-mainnet.g.alchemy.com/v2/TESTKEY", "https://polygon.public.example"], crawledWallets: async () => new Map([[wallet, new Set(["https://s"])]]) });
     ok(seen.some(isAlchemy), "control: with the ceiling off the same scan reads Alchemy first");
+  } finally { delete process.env.HARDCAP_ALCHEMY_CALLS; globalThis.fetch = realFetch; }
+}
+
+// --- every eth_getLogs range of a board scan is inside the keyed lane's bound -------------
+// A board is runLeaderboard's scan: with the keyed lane in its RPC list its
+// block chunks are held to GETLOGS_MAX_BLOCKS (laneLogBlocks,
+// src/evm-log-ranges.js), whatever a caller or CHUNK_BLOCKS says, so a
+// rebuild's few hundred calls per chain never ask the keyed lane for more than
+// 10,000 blocks at once. A list of other lanes keeps the chunk it was given.
+{
+  const { GETLOGS_MAX_BLOCKS, logRangeCount } = await import("../src/evm-log-ranges.js");
+  const { DEFAULTS } = await import("../src/leaderboard.js");
+  ok(DEFAULTS.chunkBlocks === 9000 || process.env.CHUNK_BLOCKS !== undefined, `the scan's default chunk is the 9,000 blocks it was (${DEFAULTS.chunkBlocks})`);
+  let ranges = [];
+  const realFetch = globalThis.fetch;
+  const HEAD = 0x20000;
+  globalThis.fetch = async (_url, init) => {
+    const { method, params } = JSON.parse(init.body);
+    if (method === "eth_getLogs") ranges.push([parseInt(params[0].fromBlock, 16), parseInt(params[0].toBlock, 16)]);
+    const result = method === "eth_blockNumber" ? "0x" + HEAD.toString(16) : method === "eth_getBlockByNumber" ? { number: "0x" + HEAD.toString(16), timestamp: "0x" + Math.floor(Date.now() / 1000).toString(16) } : [];
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { headers: { "content-type": "application/json" } });
+  };
+  process.env.HARDCAP_ALCHEMY_CALLS = "off";
+  try {
+    const wallet = "0x" + "e".repeat(40);
+    // A caller's chunk five times the bound, over a 45,000-block window.
+    const r = await runLeaderboard({ chain: "polygon", bazaar: false, fundingScan: false, reportRpc: true, spanBlocks: 45_000, chunkBlocks: 50_000, rpcs: ["https://polygon-mainnet.g.alchemy.com/v2/made-up", "https://polygon.public.example"], crawledWallets: async () => new Map([[wallet, new Set(["https://s"])]]) });
+    ranges.sort((a, b) => a[0] - b[0]);
+    const lo = ranges[0]?.[0], hi = ranges.at(-1)?.[1];
+    ok(ranges.length === logRangeCount(lo, hi) && ranges.length >= 5 && ranges.every(([a, b]) => b - a + 1 <= GETLOGS_MAX_BLOCKS), `a 45,000-block board scan asked with a 50,000-block chunk is ${ranges.length} calls of at most 10,000 blocks (widest ${maxOf(ranges.map(([a, b]) => b - a + 1))})`);
+    ok(hi === HEAD && ranges.every(([a], i) => i === 0 || a === ranges[i - 1][1] + 1), "...consecutive to the head, no gap and no overlap");
+    ok(r.rpcScan?.getLogsCalls === ranges.length && r.rpcScan.failedCalls === 0, `the scan reports every call it made (${r.rpcScan?.getLogsCalls})`);
+    // The same scan over a list with no keyed lane keeps the caller's chunk.
+    ranges = [];
+    await runLeaderboard({ chain: "polygon", bazaar: false, fundingScan: false, reportRpc: true, spanBlocks: 45_000, chunkBlocks: 50_000, rpcs: ["https://polygon.public.example"], crawledWallets: async () => new Map([[wallet, new Set(["https://s"])]]) });
+    ok(ranges.length === 1 && ranges[0][1] === HEAD && ranges[0][1] - ranges[0][0] + 1 > GETLOGS_MAX_BLOCKS, `a list of other lanes keeps the chunk it was given: one call of ${ranges[0]?.[1] - ranges[0]?.[0] + 1} blocks`);
   } finally { delete process.env.HARDCAP_ALCHEMY_CALLS; globalThis.fetch = realFetch; }
 }
 

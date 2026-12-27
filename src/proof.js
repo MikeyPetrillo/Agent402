@@ -6,6 +6,7 @@
 // Privacy posture, same as /api/revenue/mpp: aggregates plus ONE latest
 // external row and ONE latest internal (daily canary) row. No payer, no
 // per-call feed. The internal row is labelled as ours in the copy.
+import { isHostedService } from "./operator-identity.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { standingBand } from "./standing.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
@@ -76,7 +77,7 @@ function rowHtml(label, side, note) {
  *  running total on each side, each bar against its own ceiling. */
 export function proofChartHtml(feed) {
   const rows = [];
-  for (const [side, name] of [[feed?.external, "external"], [feed?.internal, "our canary"]]) {
+  for (const [side, name] of [[feed?.external, "external"], [feed?.internal, isHostedService() ? "our canary" : "internal"]]) {
     const l = side?.latest;
     if (l && Number(l.quoteUsd) > 0 && Number.isFinite(Number(l.settledUsd))) rows.push({ label: `Latest, ${name}`, value: Number(l.settledUsd), of: Number(l.quoteUsd), valueText: pct(Number(l.settledUsd), Number(l.quoteUsd)) });
     if (side && Number(side.quotedUsd) > 0 && Number.isFinite(Number(side.settledUsd))) rows.push({ label: `All, ${name}`, value: Number(side.settledUsd), of: Number(side.quotedUsd), valueText: pct(Number(side.settledUsd), Number(side.quotedUsd)) });
@@ -87,7 +88,7 @@ export function proofChartHtml(feed) {
 export function proofPage(baseUrl, feed, standing = null) {
   const canonical = `${baseUrl}/proof`;
   const title = "Receipts: never above the quoted ceiling";
-  const description = "The metered model route quotes a ceiling before payment and settles what the call actually used. This page shows the latest settlement next to its quote, plus the aggregate; our own canary settlement carries its on-chain transaction.";
+  const description = `The metered model route quotes a ceiling before payment and settles what the call actually used. This page shows the latest settlement next to its quote, plus the aggregate; ${isHostedService(baseUrl) ? "our own canary settlement" : "a settlement from this server's own wallets"} carries its on-chain transaction.`;
   const ext = feed?.external || { count: 0, latest: null };
   const int = feed?.internal || { count: 0, latest: null };
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["Receipts", "/proof"]]);
@@ -98,14 +99,14 @@ export function proofPage(baseUrl, feed, standing = null) {
     <h1 class="ml-h1-display" style="max-width:var(--measure);">Never above the ceiling you saw first.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3);">Every call to the metered route (<code>POST /v1/metered/chat/completions</code>) is quoted from its own body before payment.</p>
 <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3);">A buyer whose client speaks the <code>upto</code> scheme settles what the call used plus the per-request fixed part the quote carries${creditsSalesEnabled() ? ", and a prepaid credits key is debited what the call used" : ""}, never more than the quote; an <code>exact</code> payment settles the quote itself.</p>
-<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0;">The ledger records both numbers per settlement. Our own canary row links its settle transaction on-chain; an outside buyer's transaction is not listed, because a hash names its payer. Machine-readable: <a href="/api/proof" style="color:var(--ink);">/api/proof</a>.</p>
+<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0;">The ledger records both numbers per settlement. ${isHostedService(baseUrl) ? "Our own canary row" : "The internal row"} links its settle transaction on-chain; an outside buyer's transaction is not listed, because a hash names its payer. Machine-readable: <a href="/api/proof" style="color:var(--ink);">/api/proof</a>.</p>
   </div>
 </header>
 ${standingBand({ ...(standing || {}), eyebrow: "THE MARKET WE INDEX" })}
 <section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8);display:grid;gap:var(--sp-4h);">
   ${proofChartHtml(feed)}
   ${rowHtml("LATEST EXTERNAL SETTLEMENT (a buyer that is not us)", ext, ext.latest ? "" : "The metered route is new; this row fills in with the first outside buyer's settlement.")}
-  ${rowHtml("LATEST INTERNAL SETTLEMENT (our own daily canary, paying with our own wallet)", int, "Internal by construction: our own test wallet buys this route every day to prove the settle-actual path, and the ledger files it as ours, never as revenue.")}
+  ${rowHtml(isHostedService(baseUrl) ? "LATEST INTERNAL SETTLEMENT (our own daily canary, paying with our own wallet)" : "LATEST INTERNAL SETTLEMENT (this server's own wallets)", int, !isHostedService(baseUrl) ? "Payments from the wallets the operator lists as its own are filed as internal, never as revenue." : "Internal by construction: our own test wallet buys this route every day to prove the settle-actual path, and the ledger files it as ours, never as revenue.")}
   <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-1) 0 0;">Nothing here identifies a buyer. The rest of the proof lives on <a href="/status" style="color:var(--ink);">/status</a> (uptime observed from outside production), <a href="/revenue" style="color:var(--ink);">/revenue</a> (transactions by rail and wire) and the <a href="${REPO_URL}" style="color:var(--ink);">source</a>.</p>
 </section>
 ${ledgerFooterCompact()}`;

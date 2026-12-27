@@ -37,12 +37,43 @@ export const CREDITS_GUARD_KEYS = Object.freeze([
   ...Object.entries(LISTS).flatMap(([s, ks]) => ks.map((k) => `${s}.${k}`)),
 ]);
 
+/** What the guards table of `env` still needs, in words for the boot log, or
+ *  null when it is complete. Names of settings and table keys only, never a
+ *  value (the values are private). */
+export function creditsGuardsNeed(env = process.env) {
+  const text = rawSource(env);
+  if (text === null) return "CREDITS_GUARDS_FILE (or CREDITS_GUARDS_JSON; docs/example-credits-guards.json shows the table)";
+  const from = String(env.CREDITS_GUARDS_JSON || "").trim() ? "CREDITS_GUARDS_JSON" : "CREDITS_GUARDS_FILE";
+  if (text === "") return `${from} to a file this server can read`;
+  let o;
+  try { o = JSON.parse(text); } catch { return `${from} to valid JSON`; }
+  if (parse(text).table) return null;
+  const bad = CREDITS_GUARD_KEYS.filter((k) => {
+    const [s, key] = k.split(".");
+    const v = o?.[s]?.[key];
+    if (LISTS[s]) return !Array.isArray(v) || v.some((x) => typeof x !== "string");
+    const n = Number(v);
+    return !Number.isFinite(n) || n < 0 || (key !== "warningRefundDayMaxUsd" && n <= 0);
+  });
+  return `${from} to a complete table (missing or not a usable number: ${bad.join(", ")})`;
+}
+
+/** Whether the table is the example's (docs/example-credits-guards.json), still
+ *  unedited: every count and wait is one same number, or a list holds a placeholder
+ *  word, so a check would refuse almost every buyer or match nothing. */
+export function creditsGuardsUntouched(env = process.env) {
+  const t = parse(rawSource(env) || "").table;
+  if (!t) return false;
+  const counts = Object.entries(COUNTS).flatMap(([s, ks]) => ks.filter((k) => k !== "warningRefundDayMaxUsd").map((k) => t[s][k]));
+  return counts.every((n) => n === counts[0]) || Object.entries(LISTS).some(([s, ks]) => ks.some((k) => t[s][k].some((v) => /^example-/.test(v))));
+}
+
 let cache = { src: null, state: "missing", table: null };
 
-function rawSource() {
-  const json = String(process.env.CREDITS_GUARDS_JSON || "").trim();
+function rawSource(env = process.env) {
+  const json = String(env.CREDITS_GUARDS_JSON || "").trim();
   if (json) return json.startsWith("{") ? json : Buffer.from(json, "base64").toString("utf8");
-  const file = String(process.env.CREDITS_GUARDS_FILE || "").trim();
+  const file = String(env.CREDITS_GUARDS_FILE || "").trim();
   if (file) { try { return readFileSync(file, "utf8"); } catch { return ""; } }
   return null;
 }

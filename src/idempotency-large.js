@@ -304,12 +304,13 @@ export function withLargeAnswers(store, {
      * bytes; the reference holds the rest of the value (small) and the part's
      * short fields (largeFieldsOf), which a replay reads without the bytes.
      * `opts.replaces`: an earlier copy of this answer, kept without its
-     * charge, must be gone before this one is kept. None of the three is
-     * passed to the inner store.
+     * charge, must be gone before this one is kept. Of the three only
+     * `replaces` reaches the inner store, with an answer kept inline (a shared
+     * store then answers false when its write did not land).
      */
     async set(key, value, size, opts = {}) {
       const { text: given, part, replaces = false, ...rest } = opts && typeof opts === "object" ? opts : {};
-      if (!(size > inlineMaxBytes)) return store.set(key, value, size, rest);
+      if (!(size > inlineMaxBytes)) return store.set(key, value, size, replaces ? { ...rest, replaces: true } : rest);
       if (size > maxBytes) { counts.refusedSize++; return false; }
       if (size > diskMaxBytes) { counts.refusedDisk++; return false; }
       const path = pathOf(part ?? []);
@@ -370,7 +371,7 @@ export function withLargeAnswers(store, {
       return gone.every((x) => x !== false);
     },
     /** Counts and bytes (operator view and tests). */
-    largeAnswers() { return { ...counts, files: files.size, diskBytes, heldBytes: held, replays: replays.view(), diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes }; },
+    largeAnswers() { return { ...counts, files: files.size, diskBytes, heldBytes: held, replays: replays.view(), diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes, pendingRemovals: typeof store.pendingRemovals === "function" ? store.pendingRemovals() : null }; },
     stop() { clearInterval(timer); LIVE.delete(wrapped); store.stop?.(); },
   };
   LIVE.add(wrapped);

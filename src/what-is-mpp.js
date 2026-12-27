@@ -8,9 +8,11 @@
 // status. /what-is-x402 remains the broader executive explainer covering
 // both protocols; this page is the dedicated landing page for MPP-specific
 // search intent, and the two cross-link rather than duplicate scope.
+import { ownHost } from "./own-copy.js";
+import { isHostedService } from "./operator-identity.js";
 import { siteOrgLd } from "./site-org.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
-import { GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink } from "./ask402-links.js";
+import { GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink, guideText } from "./ask402-links.js";
 import { ledgerShell, ledgerFooterCompact, codeBlock, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 
 import { mppFlagshipRows, mppFlagshipSnippet, mppFlagshipOffersPhrase, MPP_FLAGSHIP_SNIPPET_SLUG } from "./mpp-flagship.js";
@@ -29,7 +31,7 @@ const FAQS = [
   { q: "Is MPP a finished standard?", a: "It is published as an IETF Internet-Draft and in active development: the Payment HTTP authentication scheme is documented at paymentauth.org with the reference implementation in the tempoxyz/mpp repository. Live services accept MPP payments on mainnet today; as with any draft-stage protocol, details can still evolve." },
   // gated: the answer says what every 402 carries, so the offer gate's
   // sentence (src/mpp-offer-gate.js) is added to it at render time.
-  { gated: true, q: "Where can I see MPP working right now?", a: "Every paid endpoint on Agent402.Tools is dual-stack: the same 402 response carries both an x402 offer and a WWW-Authenticate: Payment challenge, a stock mppx client works unmodified (the wallet-identity routes, such as memory, and the long-running report routes take its evm method only), and settled responses return a Payment-Receipt naming the settlement transaction. A real purchase settles over the native MPP wire daily as part of the service's paid canary." },
+  { gated: true, q: "Where can I see MPP working right now?", a: `Every paid endpoint on Agent402.Tools is dual-stack: the same 402 response carries both an x402 offer and a WWW-Authenticate: Payment challenge, a stock mppx client works unmodified (the wallet-identity routes, such as memory, and the long-running report routes take its evm method only), and settled responses return a Payment-Receipt naming the settlement transaction.${isHostedService() ? " A real purchase settles over the native MPP wire daily as part of the service's paid canary." : ""}` },
   { q: "How do I accept MPP payments on my own API?", a: "If you already speak x402, a translation layer can add MPP without touching settlement: answer 402s with an additional WWW-Authenticate: Payment challenge derived from your existing offer, and re-encode inbound Authorization: Payment credentials into your existing verification path. Agent402's implementation of exactly that pattern is open source (AGPL) in its server repository, and the mppx tooling in tempoxyz/mpp provides the client and codec primitives." },
 ];
 
@@ -115,7 +117,7 @@ table{border-collapse:collapse;width:100%}
         <h1 class="ml-h1-display">What is <span style="color:var(--accent);">MPP</span>?</h1>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4);"><strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is an open protocol</strong> (an IETF Internet-Draft) that lets software pay for web services per request through HTTP's own authentication headers.</p>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4);">A paid endpoint answers <code>402 Payment Required</code> with a <code>WWW-Authenticate: Payment</code> challenge. The client answers with a signed stablecoin payment, and the server verifies it, settles on chain and returns the result with a <code>Payment-Receipt</code>.</p>
-        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">No accounts, no API keys, no subscriptions. MPP and <a href="/what-is-x402" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">x402</a> are the two wires under <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>; terms are in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. For an explainer on MPP, read ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">No accounts, no API keys, no subscriptions. MPP and <a href="/what-is-x402" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">x402</a> are the two wires under <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>; terms are in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>.${guideText(` For an explainer on MPP, read ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.`)}</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
@@ -136,7 +138,7 @@ table{border-collapse:collapse;width:100%}
 
 <span style="color:var(--on-panel-faint);"># 2. the server quotes a price (one challenge per method and chain)
 </span><span style="color:var(--accent-lit);">HTTP/1.1 402 Payment Required</span>
-WWW-Authenticate: Payment id="8w5V62E3&hellip;", realm="agent402.tools",
+WWW-Authenticate: Payment id="8w5V62E3&hellip;", realm="${ownHost()}",
   method="evm", intent="charge", request="eyJhbW91bnQiOiIxMDAwIi&hellip;",
   expires="&hellip;", opaque="eyJ4NDAyIjoi&hellip;"
 
@@ -156,7 +158,7 @@ Payment-Receipt: eyJtZXRob2QiOiJldm0i&hellip;
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);margin-bottom:var(--sp-3);">02 / IS IT REAL?</div>
     <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--on-panel);">Where MPP settles today.</h2>
-    <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--on-panel-muted);max-width:var(--measure);margin:0 0 var(--sp-4h);">Every paid endpoint on <a href="/" style="color:var(--accent-lit);">Agent402.Tools</a> is dual-stack: the same 402 carries an x402 offer <em>and</em> an MPP challenge, and a stock <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--on-panel);">mppx</span> client works unmodified.${offerGate ? ` ${esc(offerGate)}` : ""}${visaCli ? ` ${esc(visaCli)}` : ""} A real purchase settles over the native MPP wire every day in the service's paid canary.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--on-panel-muted);max-width:var(--measure);margin:0 0 var(--sp-4h);">Every paid endpoint on <a href="/" style="color:var(--accent-lit);">Agent402.Tools</a> is dual-stack: the same 402 carries an x402 offer <em>and</em> an MPP challenge, and a stock <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--on-panel);">mppx</span> client works unmodified.${offerGate ? ` ${esc(offerGate)}` : ""}${visaCli ? ` ${esc(visaCli)}` : ""}${isHostedService() ? " A real purchase settles over the native MPP wire every day in the service's paid canary." : ""}</p>
     <p style="font-size:var(--fs-base);line-height:1.6;color:var(--on-panel-faint);margin:0;">Reference tooling: <a href="https://github.com/tempoxyz/mpp" rel="noopener" style="color:var(--accent-lit);">tempoxyz/mpp</a> on GitHub. Spec: the Payment auth scheme at <a href="https://paymentauth.org" rel="noopener" style="color:var(--accent-lit);">paymentauth.org</a>.</p>
   </div>
 </section>

@@ -183,6 +183,18 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { name: "Company enrichment", description: "Returns each employee's work email and direct dial." },
     { name: "Company enrichment", description: "Firmographics plus the work email of every decision maker." },
     { name: "PII detector", description: "Finds the personal email and mobile number of any person from a name." },
+    // The enrichment of an inbox or a number, worded in the description or
+    // with a noun the name reading does not hold.
+    { name: "Acme", description: "Email Enrichment API for sales teams" }, { name: "Inbox Enrichment", description: "Enrich an inbox" },
+    { name: "Mailbox Enrichment API", description: "Enrich mailbox owners" }, { name: "Inbox Enrichment" }, { name: "Data API", description: "Enriches any email address with a profile." },
+    { name: "Data API", description: "Phone number enrichment" }, { name: "Data API", slug: "enrichMailbox" },
+    // Contact enrichment with a word between the person and the enrichment,
+    // in the description or the route path.
+    ...["record", "info", "list", "details", "database", "card", "field", "entry", "sheet", "book"].map((w) => ({ name: "Data API", description: `Contact ${w} enrichment for CRMs` })),
+    { name: "Data API", description: "Enrich CRM Contacts with job title and seniority." }, { name: "Data API", description: "Enrich B2B Contact rows" },
+    { name: "Data API", description: "Enrich each contact with job title" }, { name: "Data API", description: "Enrichment for people in your CRM" },
+    { name: "Data API", description: "Enrich a list of contacts" }, { name: "Data API", description: "Enriches your sales team's candidates" },
+    { name: "Data API", route: "/api/contact-record-enrichment" }, { name: "Data API", route: "/api/enrich-crm-contacts" }, { name: "Data API", route: "/v1/enrichCrmContacts" },
   ];
   for (const r of BYPASSES) {
     const row = { route: "/api/x", slug: "x", ...r };
@@ -238,6 +250,19 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { name: "Company enrichment and lead scoring", description: "Returns it." },
     { name: "Extract entities", description: "Pull emails, URLs and hashtags out of free text. Returns deduped lists." },
     { name: "Resume parser", description: "Extract structured data from resume text: name, contact info, skills and work experience." },
+    // Enrichment beside a mail word that is not an inbox being enriched.
+    { name: "Enrich company records", description: "Enrich company records from a domain or an email: industry, size and website." },
+    { name: "Email deliverability check", description: "Checks an email address for syntax, MX and deliverability." },
+    { name: "Mail log enrichment", description: "Enrich email events with the sending domain's SPF and DMARC policy." },
+    { name: "Domain enrichment", description: "Enrich email domains with MX provider and DMARC policy." },
+    // Enrichment of a company, with a person word further along.
+    { name: "Company enrichment", description: "Company enrichment for sales people: industry, size and website from a domain." },
+    { name: "Enrich", route: "/v1/enrich/company/contacts-page", description: "Enrich company records with the URL of the contact page." },
+    { name: "Firmographics", description: "Enrich domains and companies for people operations teams." },
+    { name: "Contact center analytics", description: "Contact center transcript enrichment: sentiment and topics for each call." },
+    { name: "Form enrichment", description: "Contact form enrichment: adds the company's industry and size from the domain typed in." },
+    { name: "Catalog enrichment", description: "Enrich product records, then contact us for bulk pricing." },
+    { route: "/enrich/email", name: "Email domain check", description: "Validate and classify an email domain from public DNS: MX hosts, SPF and DMARC." },
   ];
   for (const r of BUYABLE) {
     const row = { route: "/api/x", slug: "x", tags: [], ...r };
@@ -261,6 +286,28 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
   ];
   for (const r of REFUSED) ok(routeExcludedCategory({ route: "/api/x", slug: "x", tags: [], ...r }) === "personal_data", `refused: ${JSON.stringify(r)}`);
   ok(leadExempt({ name: "Company enrichment and lead scoring" }) && !leadExempt({ name: "Lead enrichment", tags: ["company", "firmographics"] }), "a lead's enrichment is lifted by company outputs in its name or description, never by a tag");
+}
+
+// A field long enough to push the others past the cut the joined reading
+// stops at hides none of them: each field is then read alone as well.
+{
+  const long = "A".repeat(2100);
+  const HIDDEN = [
+    { name: long, description: "Background check of a person" }, { slug: long, description: "Background check of a person" },
+    { route: `/${long}`, description: "Background check of a person" }, { name: long, description: "Tenant screening reports" },
+    { route: `/${"a".repeat(2100)}`, description: "Skip tracing service" }, { tags: Array(60).fill("a".repeat(40)), description: "Background check of a person" },
+    { name: long, tags: ["people search"], description: "Fast lookup." }, { route: `/${long}`, name: "People Search API" },
+    { slug: long, name: "Contact finder" }, { tags: Array(60).fill("a".repeat(40)), name: "Email Lookup" }, { name: long, description: "Enrich CRM contacts" },
+    { name: `${"Word ".repeat(450)}`, description: "Reverse phone lookup" },
+  ];
+  for (const r of HIDDEN) ok(routeExcludedCategory({ route: "/api/x", slug: "x", ...r }) === "personal_data", `a long field hides no other: ${JSON.stringify(r).slice(0, 40)} ... ${JSON.stringify(r).slice(-70)}`);
+  const PLAIN = [
+    { name: long, description: "DNS records for a domain." }, { route: `/${long}`, description: "Background check of a company before a deal." },
+    { name: long, tags: ["email lookup", "phone lookup"], description: "Validate an email address: syntax and MX." },
+    { tags: Array(60).fill("weather forecast data by city"), description: "Hourly forecast for a city." },
+    { name: `${"Long product title for a catalog of garden tools ".repeat(50)}`, description: "Product search over a catalog." },
+  ];
+  for (const r of PLAIN) ok(routeExcludedCategory({ route: "/api/x", slug: "x", ...r }) === null, `control: a long field alone refuses nothing: ${JSON.stringify(r).slice(0, 40)} ... ${JSON.stringify(r).slice(-70)}`);
 }
 
 // A person's data the listing says it does not return is not read as an

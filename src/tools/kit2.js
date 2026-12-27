@@ -1,6 +1,8 @@
 // Kit 2 — 39 more pure-CPU tools (free via proof-of-work). All deterministic,
 // no network, ~zero cost to serve, and each covered by an exact-output test in
 // scripts/test-kit2.js.
+import { noteAmbiguousDates } from "./ambiguous-date.js";
+import { listedOption } from "./listed-option.js";
 import { pushAll } from "../spread-safe.js";
 import { createHmac } from "node:crypto";
 import { secretEqual } from "../secret-equal.js";
@@ -12,6 +14,7 @@ import { csvCellsTooMany, CSV_CELL_MAX } from "./kit.js";
 import { redactText } from "./pii-redact.js";
 import { checkReceiptSubmission, receiptKeys, RECEIPT_REASON_TEXT, RECEIPT_MAX_BYTES, RECEIPT_KEYS_PATH } from "../receipt-signing.js";
 
+const ENCODE_MODES = ["encode", "decode"];
 function bad(message) {
   const err = new Error(message);
   err.statusCode = 400;
@@ -179,7 +182,7 @@ const encoding = [
     handler: (i) => {
       // Base58 is a big-integer conversion, quadratic in the input length.
       const text = cap(need(i, "text"), BASE58_MAX_CHARS);
-      return i.mode === "decode"
+      return listedOption(i, "mode", ENCODE_MODES) === "decode"
         ? { mode: "decode", result: base58decode(text).toString("utf8") }
         : { mode: "encode", result: base58encode(Buffer.from(text, "utf8")) };
     },
@@ -191,7 +194,7 @@ const encoding = [
     discovery: { bodyType: "json", input: { text: "hello", mode: "encode" }, inputSchema: { properties: { text: { type: "string" }, mode: { type: "string", description: "encode | decode" } }, required: ["text"] }, output: { example: { mode: "encode", result: "NBSWY3DP" } } },
     handler: (i) => {
       const text = cap(need(i, "text"));
-      return i.mode === "decode"
+      return listedOption(i, "mode", ENCODE_MODES) === "decode"
         ? { mode: "decode", result: base32decode(text).toString("utf8") }
         : { mode: "encode", result: base32encode(Buffer.from(text, "utf8")) };
     },
@@ -231,7 +234,7 @@ const encoding = [
     discovery: { bodyType: "json", input: { text: "SOS", mode: "encode" }, inputSchema: { properties: { text: { type: "string", maxLength: 5000 }, mode: { type: "string", description: "encode | decode" } }, required: ["text"] }, output: { example: { mode: "encode", result: "... --- ..." } } },
     handler: (i) => {
       const text = cap(need(i, "text"), 5000);
-      if (i.mode === "decode") {
+      if (listedOption(i, "mode", ENCODE_MODES) === "decode") {
         const result = text.trim().split(/\s*\/\s*/).map((w) => w.trim().split(/\s+/).map((c) => MORSE_REV[c] ?? "").join("")).join(" ");
         return { mode: "decode", result };
       }
@@ -246,7 +249,7 @@ const encoding = [
     discovery: { bodyType: "json", input: { text: "<a href=\"x\">", mode: "encode" }, inputSchema: { properties: { text: { type: "string" }, mode: { type: "string", description: "encode | decode" } }, required: ["text"] }, output: { example: { mode: "encode", result: "&lt;a href=&quot;x&quot;&gt;" } } },
     handler: (i) => {
       const text = cap(need(i, "text"));
-      if (i.mode === "decode") {
+      if (listedOption(i, "mode", ENCODE_MODES) === "decode") {
         const result = text.replace(/&(#x?[0-9a-f]+|[a-z0-9]+);/gi, (m, e) => {
           if (e[0] === "#") {
             const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -415,9 +418,10 @@ const text = [
         // spelling kept), otherwise ci:true + unique:true still returned both.
         const seen = new Set(); lines = lines.filter((l) => { const k = ci ? l.toLowerCase() : l; if (seen.has(k)) return false; seen.add(k); return true; });
       }
-      if (i.order === "numeric") lines.sort((a, b) => parseFloat(a) - parseFloat(b));
+      const order = listedOption(i, "order", ["asc", "desc", "numeric"]);
+      if (order === "numeric") lines.sort((a, b) => parseFloat(a) - parseFloat(b));
       else lines.sort((a, b) => (ci ? a.toLowerCase().localeCompare(b.toLowerCase()) : a.localeCompare(b)));
-      if (i.order === "desc") lines.reverse();
+      if (order === "desc") lines.reverse();
       return { result: lines.join("\n"), lines: lines.length };
     },
   },
@@ -592,7 +596,7 @@ const conversion = [
     handler: (i) => {
       const data = parseMaybeJson(need(i, "json", "any"), "json");
       if (data === null || typeof data !== "object" || Array.isArray(data)) throw bad('"json" must be an object');
-      return { result: i.mode === "unflatten" ? unflattenObj(data) : flattenObj(data) };
+      return { result: listedOption(i, "mode", ["flatten", "unflatten"]) === "unflatten" ? unflattenObj(data) : flattenObj(data) };
     },
   },
   {
@@ -1432,6 +1436,7 @@ const time = [
     },
   },
 ];
+noteAmbiguousDates(time, { "business-days": ["from", "to", "holidays"], age: ["birthdate", "asOf"], "relative-time": ["time", "from"], "add-time": ["date"] });
 
 // ===========================================================================
 // Validation

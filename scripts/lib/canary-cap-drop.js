@@ -13,7 +13,7 @@
 //   - cut past the order and not accepted: a failure;
 //   - not reported cut at all (or the reads fail): the leg's own verdict, as
 //     before (an EVM rail missing for any other reason still fails).
-import { CAP_DROP_FIRST, ACCEPTED_TAIL_CUTS, acceptKey } from "../../src/accepts-cap.js";
+import { CAP_DROP_FIRST, ACCEPTED_TAIL_CUTS, acceptKey, capDropKey } from "../../src/accepts-cap.js";
 import { RAILS, GATED_RAILS, railKey } from "../../src/rails.js";
 
 export const CASHCAT_OPTION = "cashcat@eip155:4663";
@@ -21,7 +21,7 @@ export const CASHCAT_OPTION = "cashcat@eip155:4663";
 // by scripts/test-canary-cap-drop.js, not imported, so the canary loads no
 // Lightning module).
 export const LNBTC_OPTION = "exact@lnbtc:000000000019d6689c085ae165831e93";
-const BY_ORDER = new Set(CAP_DROP_FIRST.map((d) => `${d.scheme}@${d.network}`));
+const BY_ORDER = new Set(CAP_DROP_FIRST.map(capDropKey));
 const WORDS_THAT_CUT = new Set(["by-order", "tail-cut"]);
 
 /** The two public reads, or { word: null, options: [] } when either fails. */

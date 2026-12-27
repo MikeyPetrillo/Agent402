@@ -18,6 +18,8 @@ else's data (stop and tell us if you reach it), do not move or spend anyone else
 degrade the service for others, and report to us promptly and before any disclosure. You can expect an acknowledgement within two business days; fixes for real issues ship through the normal CI pipeline
 (which re-tests every endpoint) as soon as they're ready.
 
+We do not pay rewards for security reports, and we thank the people who send them.
+
 ## Scope
 
 - The live service at `agent402.tools`, including `/mcp`, the `/v1` LLM gateway and report

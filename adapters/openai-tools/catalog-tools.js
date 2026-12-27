@@ -43,7 +43,7 @@ export const CATALOG_TOOLS = Object.freeze([
     name: "catalog_search",
     description:
       "List Agent402 catalog tools whose name, slug, category or description contain every word of a query " +
-      "(for example 'dns', 'pdf', 'crypto price'). Each row has slug, price, category and whether a wallet is needed. Free: no payment is made.",
+      "(for example 'dns', 'pdf', 'crypto price'). Each row has slug, price, category and payWith (what pays for it). Free: no payment is made.",
     schema: {
       type: "object",
       properties: {
@@ -56,7 +56,7 @@ export const CATALOG_TOOLS = Object.freeze([
   Object.freeze({
     name: "catalog_find",
     description:
-      "Resolve a task to the best-matching Agent402 tools, each with slug, price, whether a wallet is needed, its input schema " +
+      "Resolve a task to the best-matching Agent402 tools, each with slug, price, payWith (what pays for it), its input schema " +
       "and a ready example. Run one with catalog_call. Free: no payment is made.",
     schema: {
       type: "object",
@@ -71,7 +71,7 @@ export const CATALOG_TOOLS = Object.freeze([
     name: "catalog_call",
     description:
       "Run any Agent402 catalog tool by slug (from catalog_find or catalog_search) with its input, and return the tool's JSON. " +
-      "Free-tier tools are paid with proof-of-work; wallet-only tools are paid through the payment fetch this toolkit was given.",
+      "Free-tier tools are paid with proof-of-work; paid tools from the credits key (bought by card) or the wallet this toolkit was given.",
     schema: {
       type: "object",
       properties: {
@@ -132,9 +132,11 @@ function paramsOf(slug, value) {
  * @param {object} opts
  * @param {(path: string) => Promise<any>} opts.getJSON  reads a discovery path on the service (GET, parsed JSON)
  * @param {(slug: string, params: object) => Promise<any>} opts.call  runs a catalog tool, paying for it
+ * @param {(row: object) => boolean} [opts.creditsPayFor]  false for a catalog row a credits key does not pay for
  * @returns {(name: string, args: object) => Promise<any>}
  */
-export function catalogToolRunner({ getJSON, call }) {
+export function catalogToolRunner({ getJSON, call, creditsPayFor = () => true }) {
+  const payWithOf = (row, free) => (free ? "proof-of-work (free)" : creditsPayFor(row) ? "a credits key (by card) or a wallet" : "a wallet");
   let pricing = null;
   let pricingAt = 0;
   const readPricing = async () => {
@@ -162,7 +164,7 @@ export function catalogToolRunner({ getJSON, call }) {
       scored.sort((x, y) => y.score - x.score || String(x.e.slug).localeCompare(String(y.e.slug)));
       const results = scored.slice(0, limit).map(({ e }) => ({
         slug: e.slug, name: e.name, price: e.price, category: e.category,
-        walletRequired: e.computePayable === false, modelBacked: e.modelBacked === true,
+        payWith: payWithOf(e, e.computePayable !== false), walletRequired: e.computePayable === false, modelBacked: e.modelBacked === true,
         description: shortText(e.description),
       }));
       return { query: q, matched: scored.length, returned: results.length, complete: results.length === scored.length, truncated: results.length < scored.length, results };
@@ -175,6 +177,7 @@ export function catalogToolRunner({ getJSON, call }) {
       const j = await getJSON(`/api/find?q=${encodeURIComponent(task)}&k=${k}`);
       const results = (j?.results || []).map((t) => ({
         slug: t.slug, name: t.name, price: t.price, route: t.route,
+        payWith: payWithOf(t, !(t.computePayable === false || t.walletOnly === true)),
         walletRequired: t.computePayable === false || t.walletOnly === true,
         description: shortText(t.description), inputSchema: t.inputSchema ?? null, example: t.example ?? t.input ?? null,
       }));

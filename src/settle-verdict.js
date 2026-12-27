@@ -20,6 +20,13 @@
 // (src/robinhood-outage.js), with a used authorization (isUsedAuthorizationReason)
 // never a verdict there: the read finds the transfer that used it.
 
+// A code that names the settler's own balance is not a verdict either: the
+// x402 evm package answers invalid_exact_evm_facilitator_insufficient_balance
+// (2.35.0 on) when the facilitator's native balance cannot pay the gas for the
+// settlement. It begins with invalid_ and ends like a balance verdict, and the
+// buyer's payment is sound.
+const SETTLER_BALANCE_CODE = /(?:^|_)facilitator_insufficient_(?:funds|balance)$/i;
+
 // A reason is a code or a sentence; the rest of a longer text is not read.
 const REASON_READ_MAX = 4000;
 const CODE = /^[a-z0-9_.:-]+$/i;
@@ -42,6 +49,7 @@ export function isPaymentVerdictCode(reason) {
   const r = String(reason || "").slice(0, REASON_READ_MAX).trim();
   if (!r) return false;
   if (r === "invalid_exact_evm_transaction_failed") return false;
+  if (SETTLER_BALANCE_CODE.test(r)) return false;
   return /^invalid_/.test(r) || /insufficient_funds|unsupported_scheme|unsupported_network|invalid_payload/.test(r);
 }
 
@@ -94,6 +102,6 @@ export function isBuyerSettleVerdict(reason) {
   const r = String(reason || "").slice(0, REASON_READ_MAX).trim();
   if (!r || !CODE.test(r)) return false;
   if (isUsedAuthorizationReason(r)) return true;
-  if (SETTLE_NOT_BUYER.test(r)) return false;
+  if (SETTLE_NOT_BUYER.test(r) || SETTLER_BALANCE_CODE.test(r)) return false;
   return SETTLE_BUYER_EXTRA.test(r) || isPaymentVerdictCode(r);
 }

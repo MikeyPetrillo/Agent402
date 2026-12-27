@@ -4,6 +4,7 @@
 // and the colors are the light theme's --paper token, read from the
 // stylesheet so the two cannot drift.
 import { LEDGER_CSS } from "./ledger-chrome.js";
+import { ownSiteName } from "./site-brand.js";
 
 export const WEB_MANIFEST_PATH = "/manifest.webmanifest";
 
@@ -20,8 +21,8 @@ export function lightToken(name, css = LEDGER_CSS) {
 export function webManifest() {
   const paper = lightToken("--paper");
   return {
-    name: "Agent402",
-    short_name: "Agent402",
+    name: ownSiteName() || "Agent402",
+    short_name: ownSiteName() || "Agent402",
     start_url: "/",
     scope: "/",
     display: "browser",

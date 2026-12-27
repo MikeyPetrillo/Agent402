@@ -54,6 +54,22 @@ export const TEMPO_BROADCAST_ALLOWANCE_SECONDS = 5;
  *  plus a second for the call to reach it. */
 export const TEMPO_SPONSORED_BROADCAST_ALLOWANCE_SECONDS = 16;
 
+/** The run a Tempo pull is budgeted for on a route with no measured run
+ *  (EVM_RUN_SECONDS) whose handler pays for upstream work: a transaction with
+ *  only the broadcast allowance left would be cut by its own validBefore after
+ *  the upstream call was made, so it is answered a fresh challenge instead. */
+export const TEMPO_DEFAULT_RUN_SECONDS = 6;
+/** The most the default run and the broadcast allowance together may ask of a
+ *  transaction: the stock client signs 25 s ahead, so this leaves it 5 s to
+ *  arrive. A measured route's own figure is not capped by it. */
+export const TEMPO_DEFAULT_LIFE_MAX_SECONDS = 20;
+/** The default run seconds for a broadcast allowance: TEMPO_DEFAULT_RUN_SECONDS,
+ *  less whatever would take the total past TEMPO_DEFAULT_LIFE_MAX_SECONDS
+ *  (a sponsored pull's allowance is 16 s, so its default run is 4 s). */
+export function tempoDefaultRunSeconds(allowanceSeconds = TEMPO_BROADCAST_ALLOWANCE_SECONDS) {
+  return Math.max(0, Math.min(TEMPO_DEFAULT_RUN_SECONDS, TEMPO_DEFAULT_LIFE_MAX_SECONDS - Number(allowanceSeconds)));
+}
+
 /** The sentence a refusal for a pull transaction's own validity carries. */
 export function transactionLifeReason(s) {
   return `this payment's transaction is valid for about ${s.remainingSeconds} s more (its validBefore), and this route's run and the broadcast after it need about ${s.requiredSeconds} s. Nothing ran and nothing was charged; sign the transaction with a longer validity window`;

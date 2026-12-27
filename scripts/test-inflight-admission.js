@@ -835,19 +835,27 @@ for (const readMs of [600, 450]) {
   }
   // Never more than the kept read covers, less what is in flight: a kept read
   // of five prices, one run in flight, ten at once while the read hangs.
-  fresh();
-  let n = 0;
-  _setBalanceReaderForTest(async () => { if (++n === 1) return PRICE * 5n; await sleep(30_000); return PRICE * 1000n; });
-  _setPaidRecordForTest(() => false);
-  const s = await admit(W(0xf3)); s.release.settling(); s.release.settled(); // the read taken after it: five prices
-  await sleep(10);
-  _ageKeptReadsForTest(30_000);
-  const held = await admit(W(0xf3)); // one in flight
-  const t1 = Date.now();
-  const ten = await Promise.all(Array.from({ length: 10 }, () => admit(W(0xf3)).then((x) => ({ ...x, ms: Date.now() - t1 }))));
-  const ran = ten.filter((x) => x.release), out = ten.filter((x) => x.err);
-  ok(held.release && ran.length === 4 && ran.every((x) => x.ms < 150) && out.length === 6 && out.every((x) => x.err.coverRefusal === "kept" && x.ms >= 900), `a kept read of five prices with one run in flight: four of ten admitted at once, the six it does not cover wait for the read and are refused as before (${ran.length} at once, refused by ${maxOf(out.map((x) => x.ms))} ms)`);
-  for (const x of [held, ...ran]) x.release();
+  // A wallet with a paid record has the four it covers admitted at once (the
+  // rest wait for the read and take the paid allowance); a wallet with none
+  // is not judged at once at all: all ten wait for the read, then the four
+  // its kept read covers run and the six it does not are refused as before.
+  for (const paid of [true, false]) {
+    fresh();
+    let n = 0;
+    _setBalanceReaderForTest(async () => { if (++n === 1) return PRICE * 5n; await sleep(30_000); return PRICE * 1000n; });
+    _setPaidRecordForTest(() => paid);
+    const s = await admit(W(0xf3)); s.release.settling(); s.release.settled(); // the read taken after it: five prices
+    await sleep(10);
+    _ageKeptReadsForTest(30_000);
+    const held = await admit(W(0xf3)); // one in flight
+    const t1 = Date.now();
+    const ten = await Promise.all(Array.from({ length: 10 }, () => admit(W(0xf3)).then((x) => ({ ...x, ms: Date.now() - t1 }))));
+    const ran = ten.filter((x) => x.release), out = ten.filter((x) => x.err);
+    const atOnce = ran.filter((x) => x.ms < 150);
+    if (paid) ok(held.release && atOnce.length === 4 && inflightCoverStatus().admittedAtOnceOnKeptRead === 4 && ran.filter((x) => x.ms >= 900).every((x) => coveredRunStateOf(x.req) === "trusted"), `a kept read of five prices with one run in flight, a wallet with a paid record: four of ten admitted at once, never more than the read covers; the rest wait for the read (${atOnce.length} at once, ${ran.length} admitted)`);
+    else ok(held.release && ran.length === 4 && atOnce.length === 0 && inflightCoverStatus().admittedAtOnceOnKeptRead === 0 && ran.every((x) => x.ms >= 900) && out.length === 6 && out.every((x) => x.err.coverRefusal === "kept" && x.ms >= 900), `the same for a wallet with no paid record: none is admitted at once; all ten wait for the read, the four its kept read covers run and the six it does not are refused as before (${ran.length} admitted, ${atOnce.length} at once, refused by ${maxOf(out.map((x) => x.ms))} ms)`);
+    for (const x of [held, ...ran]) x.release();
+  }
   // The one-price mirror: a kept read of one price and a run in flight is not judged at once.
   fresh();
   let m = 0;
@@ -995,6 +1003,43 @@ for (const readMs of [600, 450]) {
   const burst = await Promise.all(Array.from({ length: 6 }, () => admit(W(0xd1))));
   ok(burst.filter((x) => x.release).length === 1 && burst.filter((x) => x.err?.coverRefusal === "short").length === 5 && inflightCoverStatus().admittedAtOnceOnKeptRead === 0 && reads === 2, `a wallet that withdrew after its kept read: past the window its burst is judged on a new read, one admitted and the rest refused, not five run unpaid on the old read (${burst.filter((x) => x.release).length} admitted, ${reads - 1} new read)`);
   for (const x of burst) x.release?.();
+  // INSIDE the window, a wallet with no paid record is not judged on its kept
+  // read: it waits for one new read (nobody is refused for the wait), so a
+  // wallet that has never paid cannot empty itself and have a burst admitted
+  // on the read taken before. A wallet with a paid record is judged at once.
+  for (const paid of [false, true]) {
+    fresh();
+    reads = 0; balance = PRICE * 10n;
+    _setBalanceReaderForTest(async () => { reads++; return balance; });
+    _setPaidRecordForTest(() => paid);
+    // Two calls at once are judged on a read, which is the wallet's kept read; neither run settles.
+    for (const x of await Promise.all([admit(W(0xd3)), admit(W(0xd3))])) x.release();
+    await sleep(10);
+    const r0 = reads;
+    balance = PRICE; // the wallet moves all but one price out, elsewhere
+    _ageKeptReadsForTest(30_000); // half a minute later: inside the window
+    const inside = await Promise.all(Array.from({ length: 6 }, () => admit(W(0xd3))));
+    const admitted = inside.filter((x) => x.release).length, atOnce = inflightCoverStatus().admittedAtOnceOnKeptRead;
+    if (!paid) ok(r0 === 1 && admitted === 1 && inside.filter((x) => x.err?.coverRefusal === "short").length === 5 && atOnce === 0 && reads === r0 + 1, `a wallet with no paid record that withdrew after its kept read, inside the window: its burst waits for one new read, one admitted and the rest refused as short, none run unpaid on the old read (${admitted} admitted, ${atOnce} at once, ${reads - r0} new read)`);
+    else ok(admitted === 6 && atOnce >= 5 && reads === r0, `control: a wallet with a paid record is judged at once on its kept read inside the window (${admitted} admitted, ${atOnce} at once, ${reads - r0} new reads)`);
+    for (const x of inside) x.release?.();
+  }
+  // The wait refuses nobody: a funded wallet with no paid record has every
+  // call of a burst admitted, on one new read, and on its kept read when the
+  // new one does not answer.
+  for (const [label, readMs] of [["a 40 ms read", 40], ["a read that never answers", 30_000]]) {
+    fresh();
+    reads = 0; balance = PRICE * 1000n;
+    _setBalanceReaderForTest(async () => { reads++; if (reads > 1) await sleep(readMs); return balance; });
+    _setPaidRecordForTest(() => false);
+    for (const x of await Promise.all([admit(W(0xd4)), admit(W(0xd4))])) x.release();
+    await sleep(10);
+    _ageKeptReadsForTest(30_000);
+    const r0 = reads;
+    const all = await Promise.all(Array.from({ length: 4 }, () => admit(W(0xd4))));
+    ok(all.every((x) => x.release) && inflightCoverStatus().admittedAtOnceOnKeptRead === 0 && reads === r0 + 1, `${label}: a funded wallet with no paid record has all 4 calls of a burst admitted after one new read, none refused (${all.filter((x) => x.release).length} admitted, ${reads - r0} read)`);
+    for (const x of all) x.release();
+  }
   // A settlement refreshes a read older than the window, so a paying wallet's read stays inside it.
   fresh();
   reads = 0; balance = PRICE * 10n;
@@ -1006,13 +1051,13 @@ for (const readMs of [600, 450]) {
   const b = await admit(W(0xd2)); b.release.settling(); b.release.settled();
   await sleep(10);
   ok(reads === 2 && inflightCoverStatus().backgroundReads === 2, `a settlement of a wallet whose read is older than the window takes a fresh read in the background (${reads} reads)`);
-  // INFLIGHT_COVER_KEPT_AT_ONCE_MS sets it, held between the read gap and five minutes.
+  // INFLIGHT_COVER_KEPT_AT_ONCE_MS sets it, held between the read gap and one minute.
   process.env.INFLIGHT_COVER_KEPT_AT_ONCE_MS = "1";
   const lo = inflightCoverStatus().keptAtOnceMs;
   process.env.INFLIGHT_COVER_KEPT_AT_ONCE_MS = String(60 * 60_000);
   const hi = inflightCoverStatus().keptAtOnceMs;
   delete process.env.INFLIGHT_COVER_KEPT_AT_ONCE_MS;
-  ok(lo === inflightCoverStatus().readGapMs && hi === 5 * 60_000, `the window's setting is held between the read gap and five minutes (${lo}, ${hi})`);
+  ok(lo === inflightCoverStatus().readGapMs && hi === 60_000 && hi === KEPT_AT_ONCE_MS, `the window's setting is held between the read gap and one minute: it can shorten the window, never lengthen it (${lo}, ${hi})`);
 }
 
 // ---- past the day's read budget: Retry-After says when the wallet is read again, and the reads have a global cap ----
@@ -1332,7 +1377,9 @@ for (const readMs of [600, 450]) {
   const src = await addr(), src2 = await addr(), lent = await addr(), payTo = await addr(), table = await addr();
   const blockhash = { blockhash: kit.blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 0n };
   let seq = 0;
-  const txOf = async (inTable, source = src) => {
+  // `authority`: a multisig account as the transfer's authority (the buyer
+  // then signs as its member), in place of the buyer's own key.
+  const txOf = async (inTable, source = src, authority = null) => {
     const ixs = [
       { programAddress: kit.address(CB), accounts: [], data: new Uint8Array([2, 0x20, 0x4e, 0, 0]) },
       { programAddress: kit.address(CB), accounts: [], data: new Uint8Array([3, ...u64(++seq)]) },
@@ -1340,6 +1387,7 @@ for (const readMs of [600, 450]) {
         { address: kit.address(source), role: kit.AccountRole.WRITABLE },
         { address: kit.address(USDC), role: kit.AccountRole.READONLY },
         { address: kit.address(payTo), role: kit.AccountRole.WRITABLE },
+        ...(authority ? [{ address: kit.address(authority), role: kit.AccountRole.READONLY }] : []),
         { address: buyer.address, role: kit.AccountRole.READONLY_SIGNER, signer: buyer },
       ], data: new Uint8Array([12, ...u64(PRICE), 6]) },
     ];
@@ -1421,6 +1469,31 @@ for (const readMs of [600, 450]) {
     ok(afterLeft.release, "...and when a static run leaves, a lookup-table payment of the wallet takes its place");
     for (const x of [...mixed, afterLeft]) x.release?.();
     ok(inflightCoverStatus().runsInFlight === 0, "nothing is left in flight");
+    // A transfer whose authority cannot be read (a multisig account that sits
+    // in a lookup table): no account's ledger and no balance stands behind it,
+    // so its runs are counted together on the client address they came from.
+    // Before: no terms at all, and every such run was admitted unjudged.
+    {
+      fresh();
+      const multisig = await addr();
+      const unreadReq = async (ip) => ({ ...reqFor(b64({ x402Version: 2, accepted: { scheme: "exact", network: SOLNET, asset: USDC, amount: String(PRICE), payTo, extra: { feePayer: fp.address } }, payload: { transaction: await txOf([src, USDC, payTo, multisig], src, multisig) } })), ip });
+      const admitU = async (ip) => { const req = await unreadReq(ip); try { return { req, release: await admitCoveredRun(req) }; } catch (err) { return { req, err }; } };
+      const terms = await coverTermsOfRequest(await unreadReq("198.51.100.77"));
+      ok(terms?.rail === "svm" && terms.unproven === "ip:198.51.100.77" && terms.payer === null && terms.atomic === PRICE, `a Solana payment whose transfer authority sits in a lookup table is keyed on its client address, on no account (${terms?.unproven})`);
+      const asked0 = asked.length;
+      const burst = []; for (let i = 0; i < 8; i++) burst.push(await admitU("198.51.100.77"));
+      ok(burst.filter((x) => x.release).length === 4 && burst.slice(4).every((x) => x.err?.statusCode === 429 && x.err.coverRefusal === "unread" && /not been charged/.test(x.err.message) && !/multisig envelope/.test(x.err.message)), `eight such payments at once from one address: four run, the rest are refused 429 uncharged (${burst.filter((x) => x.release).length} of 8)`);
+      ok(asked.length === asked0, "no balance is read for them");
+      const elsewhere = await admitU("198.51.100.78");
+      ok(elsewhere.release, "(control) the same shape from another address has its own four");
+      const readable = await admitS([]);
+      ok(readable.release, "(control) a payment whose accounts read is judged on its own account, beside them");
+      burst[0].release();
+      const next = await admitU("198.51.100.77");
+      ok(next.release, "when one leaves, the next is admitted");
+      for (const x of [...burst, elsewhere, readable, next]) x.release?.();
+      ok(inflightCoverStatus().runsInFlight === 0, "nothing of theirs is left in flight");
+    }
     // One price in the account: whichever shape comes first holds it.
     owned = new Map([[src, PRICE]]);
     for (const [first, second, name] of [[[], LUT, "a static run then a lookup-table payment"], [LUT, [], "a lookup-table run then a static payment"]]) {

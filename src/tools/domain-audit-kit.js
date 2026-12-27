@@ -11,15 +11,16 @@
 // Settlement-safe (throws >=400 on failure), WALLET_ONLY, not cached. Gated on
 // OPENROUTER_API_KEY for the synthesis (503 without it).
 import { capByCeiling } from "../run-ceiling.js";
-import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
+import { completeSynthesis, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { stepProgress } from "../job-progress.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { checkedReportProse } from "../report-rewrite.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { KIT } from "./kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { NETWORK_TOOLS } from "./network-kit.js";
 import { NETWORK_TOOLS2 } from "./network-kit2.js";
-import { promises as dnsPromises } from "node:dns";
+import { resolveHedged } from "./dns-resolve.js";
 import { assertQueryableName } from "./dns-name-filter.js";
 import { testSeamOn } from "../test-seams.js";
 import { CRTSH_ATTRIBUTION, withCredit } from "../data-attribution.js";
@@ -111,11 +112,14 @@ export function certCoversHost(tls, domain) {
 // TLS-RPT (mail transport TLS enforcement + reporting), BIMI, and DNSSEC
 // (validated through a DoH resolver's AD flag - node:dns cannot ask). Keyless,
 // five small reads; a failed leg is "unknown", never "not configured".
+// Each name is the caller's, so each read goes through the shared lookup
+// (dns-resolve.js): an answer of the host's resolver for a name that leads
+// into its private zone is never read back.
 const DNS_TIMEOUT_MS = 4000;
 const dnsErrOk = (e) => e?.code === "ENOTFOUND" || e?.code === "ENODATA";
 async function txtAt(name) {
   try {
-    const recs = await Promise.race([dnsPromises.resolveTxt(name), new Promise((_, r) => setTimeout(() => r(new Error("DNS timeout")), DNS_TIMEOUT_MS))]);
+    const recs = await resolveHedged(name, "TXT", { timeoutMs: DNS_TIMEOUT_MS });
     return { ok: true, records: (recs || []).map((chunks) => chunks.join("")) };
   } catch (e) { return { ok: dnsErrOk(e), records: [], error: e.code || e.message }; }
 }
@@ -174,8 +178,8 @@ export async function probeDnsPosture(domain) {
   domain = assertQueryableName(domain);
   // The NS lookup runs beside the other lookups: none of them reads it.
   const [nsR, caaR, sts, rpt, bimi, sec] = await Promise.all([
-    (async () => { try { const r = await Promise.race([dnsPromises.resolveNs(domain), new Promise((_, rj) => setTimeout(() => rj(new Error("DNS timeout")), DNS_TIMEOUT_MS))]); return { ok: true, records: r }; } catch (e) { return { ok: false, error: String(e?.code || e?.message || e) }; } })(),
-    (async () => { try { const r = await Promise.race([dnsPromises.resolveCaa(domain), new Promise((_, rj) => setTimeout(() => rj(new Error("DNS timeout")), DNS_TIMEOUT_MS))]); return { ok: true, records: r || [] }; } catch (e) { return { ok: dnsErrOk(e), records: [], error: e.code || e.message }; } })(),
+    (async () => { try { const r = await resolveHedged(domain, "NS", { timeoutMs: DNS_TIMEOUT_MS }); return { ok: true, records: r }; } catch (e) { return { ok: false, error: String(e?.code || e?.message || e) }; } })(),
+    (async () => { try { const r = await resolveHedged(domain, "CAA", { timeoutMs: DNS_TIMEOUT_MS }); return { ok: true, records: r || [] }; } catch (e) { return { ok: dnsErrOk(e), records: [], error: e.code || e.message }; } })(),
     txtAt(`_mta-sts.${domain}`), txtAt(`_smtp._tls.${domain}`), txtAt(`default._bimi.${domain}`),
     (async () => {
       try {
@@ -408,14 +412,21 @@ NOTE: a gap in this material is never a finding about the domain - a probe marke
 
     let spent = 0;
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort, tookMs } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     // The audited domain is the one source a link may name.
-    const prose = sanitizeReportProse(stripLeadingTitle(proseOf(sd, cutShort)), [{ url: `https://${domain}/` }, { url: `https://www.${domain}/` }]);
-    if (!prose) throw bad(`Domain audit synthesis produced nothing.${notChargedHere()}`, 502);
-    // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, synthPrompt);
+    // Every number the model wrote, traced to the material it was given
+    // (src/report-grounding.js); figures the check cannot find get one
+    // rewrite inside the tier's ceilings (src/report-rewrite.js).
+    const checked = await checkedReportProse({
+      sd, cutShort, tookMs, prompt: synthPrompt, spentUsd: spent, capUsd: t.maxUpstreamUsd, maxTokens: t.synthMaxTokens, timeoutMs: SYNTH_TIMEOUT_MS, slug: tierSlug,
+      call: (messages, max_tokens) => reportChat({ model: reportSynthModel(), messages, max_tokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user),
+      finish: (text) => { const prose = sanitizeReportProse(stripLeadingTitle(text), [{ url: `https://${domain}/` }, { url: `https://www.${domain}/` }]); return { prose, grounding: checkReportGrounding(prose, synthPrompt) }; },
+      empty: () => bad(`Domain audit synthesis produced nothing.${notChargedHere()}`, 502),
+    });
+    spent += checked.spentUsd;
+    const { prose, grounding } = checked;
     const header = `# Domain Security Audit: ${domain}\n\n**Overall grade: ${grade}** (${composite}/100)${gradeCaveat}\n`;
     const report = `${header}\n${prose}`;
 

@@ -62,3 +62,29 @@ export function errorCodeField(status, fields = null) {
   const code = stableErrorCode(status, fields);
   return code ? { errorCode: code } : {};
 }
+
+// The one shape of an error answer. `error` and `errorCode` are on every
+// answer the scope sentence names; `hint` and `charged` are added where they
+// are true, and no answer loses a field it already had.
+//   error      the message: a sentence on a tool's route, a short word
+//              (bad-request, not-found) on a request no tool read
+//   errorCode  the stable code from ERROR_CODES
+//   hint       what to send instead, when there is one thing to say
+//   charged    false on a refusal made before any payment was read (a body
+//              that cannot be parsed, an input refused before the 402, a
+//              wrong method, a key that is not one). Absent on an answer
+//              made after a payment was presented: there the rail decides.
+/** The shape, as the wholesale contract publishes it. */
+export const ERROR_ANSWER_SHAPE = Object.freeze({
+  error: "The message: a sentence on a tool's route, a short word (bad-request, not-found) on a request no tool read.",
+  errorCode: "The stable code from the table.",
+  hint: "What to send instead, when there is one thing to say.",
+  charged: "false on a refusal made before any payment was read: a body that cannot be parsed, an input refused before the 402, a wrong method, a key that is not one. Absent on an answer made after a payment was presented: there the payment rail decides, as the charging sentence says.",
+});
+/** `{ charged: false }` for a refusal made before any payment was read. A
+ *  payment that is final before the request (`finalBefore`: a Tempo push
+ *  transfer, a Lightning proof) leaves the field out: its own gate says what
+ *  happened to the money. */
+export function notChargedUnread(finalBefore = false) {
+  return finalBefore ? {} : { charged: false };
+}

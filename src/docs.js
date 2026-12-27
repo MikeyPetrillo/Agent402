@@ -14,7 +14,9 @@ import { fileURLToPath } from "node:url";
 import { marked } from "./tools/markdown-render.js"; // the one renderer configuration
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks, HOME_CRUMB } from "./ledger-chrome.js";
 import { sentenceFit } from "./seo-meta.js";
-import { REPO_SLUG } from "./repo-link.js";
+import { bundledDocsShown, isHostedService, operatorIdentity, SOFTWARE_NAME } from "./operator-identity.js";
+import { ownContacts } from "./own-copy.js";
+import { REPO_SLUG, REPO_URL } from "./repo-link.js";
 import { getWalletHtml } from "./get-a-wallet.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { awsPresence } from "./aws-presence.js";
@@ -66,8 +68,15 @@ export const DOCS_SITE_ROUTES = { Adapters: "/docs/adapters" };
 // sidebar, the sitemap and search, and linked from other pages only while the
 // switch reads on (read per request, as the switch is). Off, the page answers
 // the docs not-found and a link to it renders as its text.
-const SWITCHED_DOCS = { Lightning: () => lightningAnyEnabled() };
-export const docShown = (slug) => !Object.hasOwn(SWITCHED_DOCS, slug) || SWITCHED_DOCS[slug]();
+const SWITCHED_DOCS = {
+  Lightning: () => lightningAnyEnabled(),
+  // A self-hosted copy without the decide service has no /decide to document.
+  Decide: () => isHostedService() || String(process.env.DECIDE_SERVICE_URL || "").trim() !== "",
+};
+export const docShown = (slug) => bundledDocsShown() && docSwitchedOn(slug);
+const docSwitchedOn = (slug) => !Object.hasOwn(SWITCHED_DOCS, slug) || SWITCHED_DOCS[slug]();
+/** Where a page left out by OPERATOR_DOCS=off is read instead, or null. */
+export const docInRepo = (slug) => { const key = bundledDocsShown() ? null : wikiKeyOf(slug); return key && docSwitchedOn(key) ? `${REPO_URL}/blob/main/wiki/${key}.md` : null; };
 /** The wiki pages a switch shows (served only while it reads on). */
 export const SWITCHED_DOC_SLUGS = Object.freeze(Object.keys(SWITCHED_DOCS));
 const docHref = (slug) => (slug === "Home" ? "/docs" : DOCS_SITE_ROUTES[slug] || `/docs/${slug}`);
@@ -207,6 +216,7 @@ export function renderSidebar(currentSlug) {
         // The wiki sidebar names this site by its absolute URL (it is also the
         // GitHub wiki's sidebar); on this site those are ordinary local links,
         // so they render relative, without the external-link arrow.
+        if (!isHostedService() && /^https:\/\/agent402\.tools\/(?:blog|changelog)\b/.test(it.href)) continue; // the hosted company's own pages
         const local = /^https:\/\/agent402\.tools(\/|$)/.test(it.href) ? (it.href.replace(/^https:\/\/agent402\.tools/, "") || "/") : null;
         parts.push(local
           ? `<li><a class="ml-docs-side-a" href="${esc(local)}">${esc(it.display)}</a></li>`
@@ -458,12 +468,24 @@ const DOC_TITLES = { "API-Reference": "API Reference Guide", "AWS-Bedrock-AgentC
 // without its /aws/start guide never links one.
 const AWS_SECTION = /<!-- aws-presence -->[\s\S]*?<!-- \/aws-presence -->\n*/g;
 export const docMarkdown = (md, aws = awsPresence()) => (aws ? md : String(md).replace(AWS_SECTION, ""));
+// On a self-hosted copy the docs still describe the software, and some
+// sentences describe how the hosted service runs it. The page opens by saying
+// so, and what names the hosted company as this server's operator is replaced.
+const WHO_RUNS = /(\*\*Who runs this\?\*\*\n)[^\n]+/;
+const docText = (slug) => {
+  const md = docMarkdown(WIKI[slug]);
+  const who = operatorIdentity();
+  if (who.hosted) return md;
+  const note = `> This page documents the open source ${SOFTWARE_NAME} software. What it says about daily paid checks, accepted networks, published revenue, measured figures, policies or support describes the hosted service at agent402.tools; the networks this server accepts are in /.well-known/x402. ${who.sentence}`;
+  const own = ownContacts(String(md).replace(WHO_RUNS, (_m, q) => `${q}${who.sentence}${who.contactEmail ? ` Contact: [${who.contactEmail}](mailto:${who.contactEmail}).` : ""}`));
+  return /^# .*\n/.test(own) ? own.replace(/^(# .*\n)/, (_m, h) => `${h}\n${note}\n`) : `${note}\n\n${own}`;
+};
 /** A doc page's markdown copy (/docs/<slug>.md, or /docs/<slug> with an Accept
  *  that prefers text/markdown): the wiki text the page renders, its wiki links
  *  made site links and every site-relative link absolute. Null when the page is not shown. */
 export function docMarkdownCopy(baseUrl, requested) {
   const slug = wikiKeyOf(requested);
-  const md = slug && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
+  const md = slug && docShown(slug) ? docText(slug) : null;
   if (!md) return null;
   const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
   const body = absoluteSiteLinks(baseUrl, transformWikilinks(md)).trim();
@@ -474,7 +496,7 @@ export const absoluteSiteLinks = (baseUrl, md) => String(md).replace(/\]\(\/(?!\
 
 export function docsPage(baseUrl, requested) {
   const slug = wikiKeyOf(requested);
-  const md = slug && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
+  const md = slug && docShown(slug) ? docText(slug) : null;
   if (!md) return null;
   const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
   const description = docDescription(md, title, slug);

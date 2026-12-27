@@ -10,7 +10,8 @@
 // 2026-12-05 production's /api/search 402 read 17,747 header bytes with the
 // Lightning wires on, and Node buyers and the hosted connector failed on it.
 //
-// This boots THIS tree in paid mode with every rail in RAILS, both Tempo
+// This boots THIS tree in paid mode with every rail in RAILS and BNB Chain
+// (a regular accept since 2.29.15), both Tempo
 // currencies, card, upto, the Circle Gateway option, the builder code, MPP
 // sessions, signed offers with their second (ML-DSA-65) signature, the Base
 // payment channel (batch-settlement), the CASHCAT accept (a stub Robinhood
@@ -22,7 +23,9 @@
 //     nothing past its stated order, and the channel, CASHCAT and Lightning
 //     entries are on every route that carries their family (until
 //     2026-12-14 the channel and CASHCAT were withheld for a listing's room,
-//     silently, from most production 402s);
+//     silently, from most production 402s), and BNB Chain's accept is on
+//     every route that carries the multi-chain offer, with no network taken
+//     off any 402 to make room for it;
 //   - reads every catalog route's unpaid 402 over a raw socket and counts the
 //     bytes up to the end of the header block, and fails any route over
 //     MAX_LOCAL_HEADER_BYTES: Node's limit, less what production's 402 adds
@@ -83,13 +86,14 @@ const pem = (k) => Buffer.from(k.export({ type: "pkcs8", format: "pem" })).toStr
 
 // ---- one facilitator stub for every rail, and Circle's two hosts behind it --
 const SOL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
-const ARC = "eip155:5042", BASE = "eip155:8453";
+const ARC = "eip155:5042", BASE = "eip155:8453", BNB = "eip155:56";
 const CIRCLE_USDC = { [BASE]: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", [ARC]: "0x3600000000000000000000000000000000000000" };
 const FACILITATOR_ADDRESS = "0x000000000000000000000000000000000000bEEF";
 const exact = (network, extra) => ({ x402Version: 2, scheme: "exact", network, ...(extra ? { extra } : {}) });
 const SUPPORTED = {
   "/supported": [
     ...RAILS.filter((r) => r.chainId && r.caip2 !== ARC).map((r) => exact(r.caip2)),
+    exact(BNB),
     { x402Version: 2, scheme: "upto", network: BASE, extra: { facilitatorAddress: FACILITATOR_ADDRESS } },
     exact(SOL, { feePayer: "FAC42xNoVBZctsRJqwNcRZnXCwmGZvfHcZLD7hQPXuwu" }),
     // The channel kind on Base, with the receiver authorizer the facilitator holds.
@@ -115,6 +119,8 @@ await new Promise((r) => chain.server.listen(0, "127.0.0.1", r));
 
 const rig = await bootPaidWires({ label: "402-header-budget", env: {
   BASE_URL: "https://agent402.tools", // the host rides in every resource URL and realm
+  // BNB Chain as production runs it: it joins the multi-chain offer below.
+  BNB_RAIL: "on", BNB_PAYMENT_TOKENS: "usd1",
   PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,avalanche,sei,optimism,robinhood,celo,ink,arc,solana,stellar,algorand",
   PAYAI_FACILITATOR_URL: F, INK_FACILITATOR_URL: F, MONAD_FACILITATOR_URL: F, ROBINHOOD_FACILITATOR_URL: F, ALGORAND_FACILITATOR_URL: `${F}/avm`,
   CELO_FACILITATOR_URL: F, CELO_FACILITATOR_KEY: "stub-key", SOLVADOR_FACILITATOR_URL: F, SOLVADOR_KEY: "stub-key",
@@ -194,6 +200,11 @@ try {
   const pricing = await (await fetch(`${rig.url}/api/pricing`)).json();
   const endpoints = (pricing.endpoints || []).filter((e) => e.path && e.method);
   const rows = [];
+  const unanswered = [];
+  // The accept any stock x402 buyer can pay: exact, USDC on Base under the
+  // token's own signing domain, to be settled by a facilitator (not the
+  // batched Gateway accept, which shares the network and the token).
+  const isPlainBaseUsdc = (a) => a.scheme === "exact" && a.network === BASE && String(a.asset).toLowerCase() === CIRCLE_USDC[BASE].toLowerCase() && a.extra?.name === "USD Coin" && !a.extra?.verifyingContract;
   const queue = [...endpoints];
   const seen = { lnbtc: 0, l402: 0, mppLightning: 0, tempo: 0, evm: 0, session: 0, card: 0, gateway: 0, upto: 0, offer: 0, channel: 0, cashcat: 0 };
   const networks = new Set();
@@ -201,14 +212,19 @@ try {
     while (queue.length) {
       const e = queue.shift();
       const r = await rawRead(e.path, e.method).catch(() => null);
-      if (!r || r.status !== 402 || !r.headers["payment-required"]) continue;
-      const row = { slug: e.slug, path: e.path, method: e.method, bytes: r.bytes, session: false, lightning: 0, lnbtc: false, mppLightning: false, channel: false, cashcat: false, usdg4663: false, upto: false, accepts: 0, quoted: !!e.quoted, offerHeaders: Object.keys(r.headers).filter((n) => /offer/i.test(n) && n !== "x-payment-offers"), head: r.head };
+      if (!r || r.status !== 402 || !r.headers["payment-required"]) { unanswered.push(`${e.slug} (${r ? r.status : "no answer"})`); continue; }
+      const row = { slug: e.slug, path: e.path, method: e.method, bytes: r.bytes, session: false, lightning: 0, lnbtc: false, mppLightning: false, nets: new Set(), gatewayArc: false, gatewayBase: false, channel: false, cashcat: false, usdg4663: false, upto: false, accepts: 0, quoted: !!e.quoted, offerHeaders: Object.keys(r.headers).filter((n) => /offer/i.test(n) && n !== "x-payment-offers"), head: r.head };
       rows.push(row);
       let pr = null;
       try { pr = JSON.parse(Buffer.from(r.headers["payment-required"], "base64").toString("utf8")); } catch { /* counted as missing below */ }
       row.accepts = pr?.accepts?.length || 0;
       for (const a of pr?.accepts || []) {
         networks.add(a.network);
+        row.nets.add(a.network);
+        if (isPlainBaseUsdc(a)) row.basePlain = true;
+        if (a.scheme === "upto" && a.network === BASE && String(a.asset).toLowerCase() === CIRCLE_USDC[BASE].toLowerCase()) row.baseUpto = true;
+        if (a.network === ARC && a.extra?.name === "GatewayWalletBatched") row.gatewayArc = true;
+        if (a.network === BASE && a.extra?.name === "GatewayWalletBatched") row.gatewayBase = true;
         if (String(a.network).startsWith("lnbtc:")) { seen.lnbtc++; row.lightning++; row.lnbtc = true; }
         if (a.scheme === "batch-settlement") { seen.channel++; row.channel = true; }
         if (isCashcat(a)) { seen.cashcat++; row.cashcat = true; }
@@ -234,6 +250,30 @@ try {
   ok(rows.length > 400, `the booted target answered ${rows.length} paid 402s`);
   const missingRails = RAILS.filter((r) => !networks.has(r.caip2)).map((r) => r.name);
   ok(missingRails.length === 0, `they offer every rail${missingRails.length ? ` (missing ${missingRails.join(", ")})` : ""}`);
+  // Whatever else a 402 carries or the 16-accept cap takes from it, every paid
+  // route keeps the plain Base USDC exact accept, and every priced route
+  // answered a 402 to be read.
+  ok(isPlainBaseUsdc({ scheme: "exact", network: BASE, asset: CIRCLE_USDC[BASE], extra: { name: "USD Coin", version: "2" } }) && !isPlainBaseUsdc({ scheme: "exact", network: BASE, asset: CIRCLE_USDC[BASE], extra: { name: "GatewayWalletBatched", verifyingContract: "0x1" } }) && !isPlainBaseUsdc({ scheme: "upto", network: BASE, asset: CIRCLE_USDC[BASE], extra: { name: "USD Coin" } }) && !isPlainBaseUsdc({ scheme: "exact", network: "eip155:137", asset: CIRCLE_USDC[BASE], extra: { name: "USD Coin" } }), "control: the plain Base accept is told from the batched one, from upto and from another network");
+  ok(unanswered.length === 0, `every priced route answered a 402 (${endpoints.length - unanswered.length} of ${endpoints.length})${unanswered.length ? `: ${unanswered.slice(0, 8).join(", ")}` : ""}`);
+  // The two routes that take only a metered payment for the bodies they are
+  // priced on (paymentRefusal in their kits: an exact payment is refused
+  // there before every gate) offer upto on Base USDC and no exact accept at
+  // all. No other route may be without the plain accept.
+  const UPTO_ONLY = ["policy-finder", "room-types-batch"];
+  const noBasePlain = rows.filter((r) => !r.basePlain).map((r) => r.slug).sort();
+  ok(rows.length > 600 && JSON.stringify(noBasePlain) === JSON.stringify(UPTO_ONLY), `a plain Base USDC exact accept is on every paid route but the two that take only a metered payment (${rows.length - noBasePlain.length} of ${rows.length}; without it: ${noBasePlain.join(", ") || "none"})`);
+  const uptoOnly = rows.filter((r) => UPTO_ONLY.includes(r.slug));
+  ok(uptoOnly.length === UPTO_ONLY.length && uptoOnly.every((r) => r.baseUpto && r.accepts === 1), `and those two offer upto on Base USDC alone (${uptoOnly.map((r) => `${r.slug}: ${r.accepts} accept, upto ${!!r.baseUpto}`).join("; ")})`);
+  // BNB Chain is a regular accept: on every route whose 402 carries the
+  // multi-chain offer, and no such 402 is short a network for it.
+  const multi = rows.filter((r) => r.nets.has("eip155:137"));
+  const noBnb = multi.filter((r) => !r.nets.has(BNB)).map((r) => r.slug);
+  ok(multi.length > 600 && noBnb.length === 0, `BNB Chain's accept is on every route that carries the multi-chain offer (${multi.length - noBnb.length} of ${multi.length})${noBnb.length ? `: missing on ${noBnb.slice(0, 5).join(", ")}` : ""}`);
+  // (An EVM-only route names every EVM network; any other, every network.)
+  const evmNets = [...RAILS.filter((r) => r.chainId).map((r) => r.caip2), BNB], everyNet = [...RAILS.map((r) => r.caip2), BNB];
+  const owed = (r) => (r.nets.has(SOL) ? everyNet : evmNets);
+  const short = multi.filter((r) => owed(r).some((n) => !r.nets.has(n))).map((r) => `${r.slug} (${owed(r).filter((n) => !r.nets.has(n)).join(" ")})`);
+  ok(multi.some((r) => !r.nets.has(SOL)) && short.length === 0, `and each of them names every network of its family: none gave way to another accept${short.length ? `: ${short.slice(0, 5).join(", ")}` : ""}`);
   ok(seen.lnbtc > 0 && seen.l402 > 0 && seen.mppLightning > 0, `the three Lightning wires are on (lnbtc ${seen.lnbtc}, L402 ${seen.l402}, MPP lightning ${seen.mppLightning})`);
   ok(seen.tempo > 0 && seen.evm > 0 && seen.session > 0 && seen.card > 0, `MPP Tempo, evm, session and card challenges are on (${seen.tempo}, ${seen.evm}, ${seen.session}, ${seen.card})`);
   ok(seen.gateway > 0 && seen.upto > 0, `the Gateway batched and upto accepts are on (${seen.gateway}, ${seen.upto})`);
@@ -246,19 +286,35 @@ try {
   // priced per request, or a metered tier that offers upto, carries none:
   // src/cashcat-accept.js cashcatRouteEligible),
   // and every route with MPP lightning carries the x402 lnbtc entry.
-  ok(seen.channel > 400 && seen.cashcat > 400, `the Base channel and CASHCAT are on most routes (${seen.channel} and ${seen.cashcat} of ${rows.length})`);
+  // (540 and 582 of 669 on 2026-12-25: with BNB Chain a GET route that
+  // carries the Lightning entry announces 17 accepts, and the channel gives
+  // way there by the cap's order, 70 routes.)
+  ok(seen.channel >= 520 && seen.cashcat >= 560, `the Base channel and CASHCAT are on most routes (${seen.channel} and ${seen.cashcat} of ${rows.length})`);
   const noCashcat = rows.filter((r) => !r.quoted && !r.upto && r.channel && r.usdg4663 && !r.cashcat).map((r) => r.slug);
   ok(noCashcat.length === 0, `every fixed-price route with the channel and the 4663 USDG accept carries CASHCAT${noCashcat.length ? ` (missing on ${noCashcat.slice(0, 5).join(", ")})` : ""}`);
   const noChannel = rows.filter((r) => r.cashcat && !r.channel && r.accepts < 16).map((r) => r.slug);
+  // The cap's second entry is reached only after its first: a 402 without
+  // the Gateway batched accept on Arc is a full one that gave the channel up.
+  const arcGatewayCut = rows.filter((r) => r.gatewayBase && !r.gatewayArc);
+  ok(arcGatewayCut.length <= 3 && arcGatewayCut.every((r) => r.accepts === 16 && !r.channel && r.nets.has(ARC) && r.upto), `the Gateway batched accept on Arc gives way only on a full 402 that offers upto and has given the channel up, and Arc's exact accept stays (${arcGatewayCut.map((r) => r.slug).join(", ") || "none"})`);
   ok(noChannel.length === 0, `every route with CASHCAT carries the channel unless the cap's order took it at 16 accepts${noChannel.length ? ` (missing on ${noChannel.slice(0, 5).join(", ")})` : ""}`);
   const noLnbtc = rows.filter((r) => r.method === "GET" && r.mppLightning && !r.lnbtc).map((r) => r.slug);
-  ok(noLnbtc.length === 0 && rows.some((r) => r.lnbtc && r.channel && r.cashcat), `every GET route with MPP lightning carries the lnbtc entry, beside the channel and CASHCAT${noLnbtc.length ? ` (missing on ${noLnbtc.slice(0, 5).join(", ")})` : ""}`);
+  ok(noLnbtc.length === 0 && rows.some((r) => r.lnbtc && r.cashcat && r.nets.has(BNB)), `every GET route with MPP lightning carries the lnbtc entry, beside CASHCAT and BNB Chain's accept${noLnbtc.length ? ` (missing on ${noLnbtc.slice(0, 5).join(", ")})` : ""}`);
+  const lnChannel = rows.filter((r) => r.lnbtc && r.channel).map((r) => r.slug);
+  ok(lnChannel.length === 0 || rows.filter((r) => r.lnbtc && r.channel).every((r) => r.accepts <= 16), `a 402 with the lnbtc entry is at most 16 accepts: where it announces 17 the Base channel gave way (${rows.filter((r) => r.lnbtc && !r.channel).length} routes)`);
   rows.sort((a, b) => b.bytes - a.bytes);
   const largest = rows[0];
   // With no allowlist, sessions are offered on every eligible route, not a
   // named few, and the largest 402 is measured with a session challenge and
   // all three Lightning wires on it.
-  ok(rows.filter((r) => r.session).length > 100, `MPP sessions are offered with no allowlist (${rows.filter((r) => r.session).length} of ${rows.length} routes)`);
+  // 443 of 669 on 2026-12-25 (479 before BNB Chain's accept was on every
+  // route): the session challenges are the first offer left out of a 402
+  // whose headers would pass their budget (src/mpp-sessions.js
+  // SESSION_402_HEADER_BUDGET_BYTES), and with one more accept that is 40
+  // more POST routes that also carry the Lightning challenges, less 4
+  // GET routes that carry them again (the channel's bytes left those). Held near the measure, so a
+  // further offer that pushes sessions off more routes fails here.
+  ok(rows.filter((r) => r.session).length >= 435, `MPP sessions are offered with no allowlist (${rows.filter((r) => r.session).length} of ${rows.length} routes)`);
   const largestGet = rows.find((r) => r.method === "GET");
   ok(largest.session && largestGet.session && largestGet.lightning >= 3, `the largest 402 (${largest.slug}) carries a session challenge, and the largest GET 402 (${largestGet.slug}) a session challenge and every Lightning wire (session ${largestGet.session}, Lightning ${largestGet.lightning})`);
   const bodyRes = await fetch(`${rig.url}${largest.path}`, { method: largest.method, headers: { "content-type": "application/json" }, ...(largest.method === "POST" ? { body: "{}" } : {}) });

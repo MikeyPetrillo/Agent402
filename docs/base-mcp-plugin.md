@@ -1,9 +1,9 @@
 ---
 title: "Agent402 Plugin"
-description: "Discover and call 500+ pay-per-call web tools via x402 payments (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar and Algorand; USDG on Robinhood Chain, 11 chains) through Agent402.tools"
+description: "Discover and call 500+ pay-per-call web tools via x402 payments (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar and Algorand; USDG on Robinhood Chain; USD1 on BNB Chain, 12 chains) through Agent402"
 tags: [x402, tools, api, payments, agents, agentic-commerce]
 name: agent402
-version: 2.29.14
+version: 2.29.15
 integration: http-api
 chains: [base]
 requires:
@@ -23,7 +23,7 @@ risk: []
 
 Agent402 is an open-source x402 tool server hosting 500+ pay-per-call web tools for AI agents at `https://agent402.tools`. Tools span browser rendering, web search, PDFs, OCR, image processing, financial data, crypto analytics, SEC EDGAR filings, unit conversions, encoding, hashing, and wallet-keyed memory. Every tool is called over HTTP: the agent receives an HTTP 402 response with exact USDC payment terms, pays via x402, and gets the result. Most single tools cost $0.001 to $0.02 per call; the routing tiers top out at $3.30, multi-tool skill packs run $0.001 to $0.099, and the report products (deep research, company dossier, 13F fund report, SEC filing report, domain audit, token risk, FDA recall, insider flow) run $0.60 to $2.00 per report. No signup, no API key -- the payment is the only credential.
 
-Agent402 exposes free discovery endpoints (no payment required) that resolve tasks to the right tool, plus paid tool endpoints that settle via x402 in USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar, or Algorand (or USDG on Robinhood Chain: 11 chains in total). This plugin teaches agents to discover tools, understand pricing, and call any tool using Base MCP's `initiate_x402_request` / `complete_x402_request` flow. Through Base MCP the wallet pays in USDC on Base (the `chains` field); the other chains are for wallets that hold funds there.
+Agent402 exposes free discovery endpoints (no payment required) that resolve tasks to the right tool, plus paid tool endpoints that settle via x402 in USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar, or Algorand (or USDG on Robinhood Chain, or USD1 on BNB Chain: 12 chains in total). This plugin teaches agents to discover tools, understand pricing, and call any tool using Base MCP's `initiate_x402_request` / `complete_x402_request` flow. Through Base MCP the wallet pays in USDC on Base (the `chains` field); the other chains are for wallets that hold funds there.
 
 ## Surface Routing
 
@@ -181,7 +181,7 @@ GET https://agent402.tools/.well-known/x402
 
 ### Paid Tool Endpoints (x402 payment required)
 
-Every tool in the catalog is a paid endpoint. Calling it without payment returns HTTP 402 with exact USDC terms. Use the x402 payment flow below.
+Every tool in the catalog is a paid endpoint. Calling it without payment returns HTTP 402 with the exact price and payment terms. Use the x402 payment flow below.
 
 **Tool URL pattern:** `https://agent402.tools{path}` where `{path}` comes from the `route` field in `/api/find` or `/api/pricing` results.
 

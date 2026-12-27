@@ -361,6 +361,33 @@ Loaded when an index, discovery, router or buyer file is read.
   an inferred verb, or one no row holds, fills every row as before); never a price onto a row the seller
   marks `paid: false`. The paywall probe never picks a `paid: false` row
   (`isPaywallCandidate`; `scripts/test-index-method-price.js`).
+- **A row no read verified is not a listing (`isUnreadRow`, `src/x402-index.js`):** an entry that holds an
+  error and nothing else (no tool, no manifest, no good read in its history), for an origin no registry lists,
+  no seed names and no earlier registration listed, is served on no public surface (the index pages, the
+  single-seller lookup, the reputation and seller's-eye passes), and a registration whose read lists nothing
+  leaves none behind: the entry and its crawl seed go, the answer is 422 with `ok: false`, the address read
+  and each other document tried, and `GET /api/index?seller=` reads `registration-not-read` with the cause
+  (kept in memory only). Rows stored before the rule stay in the store: `GET /__operator/sellers/unread.json`
+  counts them and `POST /__operator/sellers/unread/drop` drops them only with `confirm: true` (no removal is
+  recorded). A placeholder host (`src/reserved-hosts.js`: `.example`, `.test`, `.invalid`, `.localhost`,
+  `example.com/.net/.org`) is refused 400 before any read, after the removed-origin 410
+  (`scripts/test-seller-first-use.js`).
+- **The seller's private check (`src/seller-validate.js`, `POST /api/index/validate`):** pasted documents only,
+  read with `normaliseManifestTools`, `normaliseOpenapiTools`, `acceptsFromLive402` and `quoteFromAccepts`;
+  it never fetches, lists or stores, takes up to 512 KB ahead of the global parser, and is bounded per caller.
+  Its words on what a buyer can pay (`src/seller-accept-warnings.js`) are held to the installed stock client by
+  `scripts/test-seller-check-stock-client.js` and are read by no crawler, index or router path.
+- **The seller's live check (`src/seller-live-check.js`, `POST /api/index/check`):** the same words on the
+  origin's own manifest (or OpenAPI document) and one route's 402. The caller names an origin only, never a route,
+  verb or body; reads go through `sellerCheckReads` (a registration's guarded reads and per-caller allowance);
+  it lists and stores nothing (`scripts/test-seller-live-check.js`).
+- **The owner's listing choice (`src/owner-listing-choice.js`, `src/owner-choice-apply.js`):** an origin serves
+  one word at `/.well-known/agent402-removal.txt` and `POST /api/index/owner-choice` reads it once through
+  `readOriginMarker` (served by the origin itself) and applies it: `remove` (a removal marked `byOwner`),
+  `list-only` (the exact seller key, origin plus prefix, joins the owner's list-only sellers, which
+  `sellerListedOnly` reads; a root choice covers the paths under it, a path seller's never its neighbors, and a
+  bare host name stored before 2.29.15's fix still means the whole host) or `listed` (lifts either). It never lifts an operator's removal (409). Public copy gives the
+  same words as every listed-only seller: listed, payable directly, not bought by the router.
 - **Operator removal of one route:** `POST /__operator/sellers/remove-route` (`removeSellerRoute`) sets a
   `410` gone mark on one listed route and drops its row; refused for a route the origin declares (or a row
   with no `declared` stamp), a non-GET/POST verb, and any live read made at request time that answers a 402
@@ -368,6 +395,7 @@ Loaded when an index, discovery, router or buyer file is read.
   2xx, 3xx, 401, 403, 404, 405, 410, or a host that does not resolve or refuses; `dryRun` reads and removes
   nothing (`scripts/test-operator-route-remove.js`).
 - **Sellers the router lists and never buys from (`src/router-listed-only.js`):** a seller on the list keeps its rows in discovery and reads `listed_only` on every chain (first in `REASON_PRECEDENCE`, `src/dispatch-eligibility.js`; the seller's own page says there is nothing to fix on the listing); only route-and-execute, which buys and hands the answer on, refuses it. The list names no one: each entry is a digest of a lowercased registrable domain (the one `scripts/gen-third-party-hashes.js` writes), a host matches by itself or any parent of two labels or more, and `ROUTER_EXCLUDED_SELLER_HASHES` (a comma list of digests) adds entries at runtime (`scripts/test-router-listed-only.js`). Every public surface (the legend, the refusal bodies, `/sell`, the changelog) says only that the router lists the seller and does not buy from it, and that a buyer can pay it directly: no surface gives a reason, and the same suite fails one that does. The terms carry one general sentence that names no seller (the router may decline to buy from a seller for legal reasons or the terms that govern its data; such a seller stays listed and can be paid directly); no changelog line announces a newly listed-only seller, and no "stays listed" or "decline to buy" sentence is tied to one seller (the same suite's section (g)).
+- **Licensed market data is listed, and resold only from a cleared seller (`src/licensed-market-data.js`):** a listing whose slug, name or seller-declared category names stock, equity, ETF or option prices, or a currency market's live quotes, is a hand-off family marked `licensed` (`handOffFamilyOf`, `src/capability-gaps.js`): it stays in the index, on `/api/route` and on `/marketplace/tools` for a direct purchase, reads `listed_only` with the detail `licensed_market_data` on every chain, and route-and-execute never buys it. The default is not cleared, and nothing a listing says about its source clears it: only the operator's clearance lists do, and they lift this family alone: one of sellers (digests of registrable domains, empty at ship; `ROUTER_MARKET_DATA_CLEARED_SELLER_HASHES` adds entries) and one of single routes (digests of `<METHOD> <origin><path>`, `marketDataRouteKey`; empty at ship; `ROUTER_MARKET_DATA_CLEARED_ROUTE_HASHES` adds entries), so a seller that sells a public source's figures beside a licensed feed is cleared route by route. `scripts/market-data-clearance-hash.js` prints either digest for the operator; no served route does (`scripts/test-licensed-market-data-clearance.js`). What a seller's own documents state decides nothing: the status word's entry and the seller status page say what the router needs (the route's data source and the terms that let it be passed on) and that the listing is unaffected, and the page shows a market data route's documentation link (`sellerDocsUrl`, the one such field the crawl reads) as text labeled "stated by the seller, not checked by us". Coins, tokens and tokenized stocks are a different category and are not read as it (a coin word in any field of the listing sets it aside), and neither is an exchange rate, a reference rate or a currency conversion. Set aside as well, each read on the field that names the data: "stock" and "equity" in another sense (a shop's price and stock, a cutting-stock plan, home equity, figures the caller supplies), a guide or a course for sale, and a listing whose slug or name (never its category, description or tags) names a public source kind with no live-feed word beside it: a securities regulator's filings and statistics, a deposit insurer's bank figures, a treasury's or a reserve bank's rates, an on-chain pool's or vault's price. A listing that says both stays in: a second field that names the data with no set-aside of its own, or a quote, tick, bar or chain word beside the public-source word. A listing named for an exchange in a country under comprehensive sanctions beside a market-data word stays in whatever else it says, and no clearance lifts it (`restrictedVenueNamed`). `scripts/test-licensed-market-data-rows.js` reads the rule against hand-classed rows shaped like the index's (`scripts/data/licensed-market-data-rows.json`): every exchange, vendor and unclear row stays listed only, and the rows set aside are pinned by count. Every refusal for it, and the stock tools' own 503 not-offered answer (`stockNotOffered`, `src/tools/stock-provider.js`), carries `marketDataDirectoryNote`: independent sellers, each responsible for its own data and terms, a listing is not an endorsement, and a link to the directory page a buyer pays sellers from directly, never a seller's name. A pattern change needs a positive and a control (`scripts/test-licensed-market-data.js`).
 - **A required extension the router cannot fill:** the quote probe judges each route's live 402 by the
   rule the buyer refuses on before signing (`paymentIdentifierPlan`, `src/payment-identifier-buyer.js`,
   through `unfillableExtensionOf` in `src/x402-live-quote.js`) and records `unfillableExtension`
@@ -401,7 +429,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `X402_PAYWALL_RECHECKS_PER_CYCLE` (default 25, refilled at the start of each crawl cycle; 0 stops
   re-checks). A seller that keeps failing is stamped again and waits a whole window; a passing verdict
   stays on the rotation; an explicit re-registration probes whenever probes are on (`paywallVerdictExpired` in
-  `src/x402-index.js`, `scripts/test-index-paywall-recheck.js`). A seller that holds a reading and has
+  `src/x402-index.js`, `scripts/test-index-paywall-recheck.js`). The read a seller's re-check request
+  asked for (`POST /api/reputation/recheck`, `PAYWALL_ASKED`) probes the paywall too, from the same
+  per-cycle budget and under every hold a scheduled read keeps (it is never a registration's force). A seller that holds a reading and has
   fewer than `MIN_SAMPLES.paywallUptime` paywall readings in the reputation window (`paywallBelowMinimum`,
   `src/seller-reputation.js`, false while this process records no reputation) is read again once
   `PAYWALL_SCORING_MIN_GAP_MS` (24 hours) has passed since its last reading, from
@@ -419,7 +449,17 @@ Loaded when an index, discovery, router or buyer file is read.
   `readIncomplete` beside it (`lastReadIncomplete` on `?seller=` and the index rows), while that crawl
   is under `INDEX_CRAWL_HOLD_HOURS` old (default 6), or whatever its age when at least half of the last
   cycle's crawls ended on our side (`oursShare` in the cycle summary); past that it reads unroutable
-  with `errorKind: "our-read-incomplete"` (`scripts/test-crawl-read-incomplete.js`). A paywall probe
+  with `errorKind: "our-read-incomplete"` (`scripts/test-crawl-read-incomplete.js`). A lookup our
+  resolver could not complete is ours only for a run: after `HOST_UNRESOLVED_AFTER` (5) of a host's reads
+  in a row end that way (`dnsFail` on the entry, persisted) the failure is stored as the seller's
+  ("the host name has not resolved for N reads in a row"), unless lookups are failing broadly
+  (`lookupsFailingBroadly`), which freezes every run. A failed read keeps its error through a backed-off
+  visit, a registry-only row serves the error of its own read, and every served error carries
+  `errorCause`, `errorSummary` and, when reworded, `errorDetail` (`src/crawl-error-cause.js`). An entry
+  not read for `LISTING_STALE_AFTER_MS` (72 h, measured against the newest read the index holds) is
+  served `stale`, health 0 and unroutable, and leaves the index after the release window on top
+  (`expireUnreadListings`; never a curated or registered seed). The per-operator turn goes to the
+  origin read longest ago (`scripts/test-seller-data-states.js`). A paywall probe
   that read no status, or a 400/415/422 from every route it asked, is no verdict (`ok: null`, `unknown`), never
   a failure. A chain count we could not read is unknown, never 0: Algorand keeps the last completed count
   and re-reads the catalog in minutes; Solana throws `countUnknown` when unread transactions could reach
@@ -530,11 +570,12 @@ Loaded when an index, discovery, router or buyer file is read.
   url/link field (an item with no person key) is weak and never a hit alone. The seller is barred
   (`people_data_delivered` in dispatchEligibility, stored in the `router-people-delivery` document)
   only once hits came from `BAR_MIN_PAYERS` (2) distinct payer keys (hashed, bounded) inside
-  `BAR_WINDOW_MS` (30 days), so one buyer cannot bar a seller; every hit's event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
+  `BAR_WINDOW_MS` (30 days), so one buyer cannot bar a seller; weak hits never bar, and from `WEAK_HOLD_MIN_PAYERS` (5) distinct payers with no delivered answer since they hold the seller out of dispatch (`weakHeld`, lifted like a bar); every hit's event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
   the answer). A role inbox (info@, sales@ ...) passes; so do a job advert's employer and place (an advert by its own
   evidence, `advertOf`; any other name in it counts, and one that gives a direct phone or a named inbox beside an employer whose name could be a person's is a weak match, as is one with such a name under a place's key when no employer is
-  named, or under a title's key beside another that holds the job) and a product code that holds a job's initials (`codeValue`; a short one
-  beside a name and a contact is a weak match, `codedJob`). The operator lifts a bar with
+  named, or under a title's key beside another that holds the job, or under a place's or a department's key beside a named employer when it opens with a common given name and ends in no place's word, `givenLed`) and a product code that holds a job's initials (`codeValue`; under a code's own key the initials alone, "VP" or "CPO", are a code too; a short one
+  beside a name and a contact is a weak match, `codedJob`, and so is one of three figures or more unless its key or heading numbers a thing, `thingCodeKey`: sku, ref, order_no, product_title). A directory of professionals who advertise under their own names (an attorney, a realtor, a dentist, a plumber:
+  `listedPractice`) is delivered in every layout; a rank or an officer's word beside the profession, a job held mostly as an employee, the person's own address, a direct line or a lead among them still withholds it. The operator lifts a bar with
   `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
   (`scripts/test-router-people-delivery.js`).
 - **Search has two legs (`src/find.js`, `src/find-meaning.js`):** `/api/find`, `/.well-known/search`, `/search`,
@@ -554,7 +595,10 @@ Loaded when an index, discovery, router or buyer file is read.
   multiplied by) and a number as the calculator's task on both surfaces: the expression's words are
   set aside and `calc` is scored for them; the operator outside an expression is an ordinary word.
   A new phrase or operator comes with its neighbors' controls (`scripts/test-phrase-aliases.js`,
-  the route and find tables in `scripts/test-find-ranking.js`).
+  the route and find tables in `scripts/test-find-ranking.js`). A page turned into its text
+  ("a web page to clean text", "the link as plain text") is a bounded read-a-page phrase, the joining
+  word and the kind of text inside it. `scripts/test-find-task-phrasings.js` holds plain task wordings
+  for the most bought tools (the tool in the first three rows), with neighbors and misses as controls.
 - **Route-and-execute refusals before any purchase:** a gap task with no named row answers 404
   ("No tool in this catalog does that task"), nothing run and nothing charged, with the
   `include:"external"` retry named only when external dispatch is on. The external leg holds the
@@ -595,7 +639,7 @@ Loaded when an index, discovery, router or buyer file is read.
   counts toward it (it is noted as the seller's own); the hold logs once when it starts and is listed as `chainRefusalHolds` on
   `/__operator/tool-failures.json`.
 - **EVM buyer chains:** `src/evm-buyer-chains.js` lists the EVM chains the one spending wallet
-  (`X402_UPSTREAM_BUYER_KEY`) can pay a seller on: Base, Arc, Celo, Polygon, Arbitrum and Robinhood
+  (`X402_UPSTREAM_BUYER_KEY`) can pay a seller on: Base, Arc, Celo, Monad, Polygon, Arbitrum and Robinhood
   (USDG), each with its asset, decimals and EIP-712 domain from our own tables, never the seller's.
   Base is always on; any other chain is dispatched only while `SOR_EVM_CHAINS` lists it (comma
   separated names or CAIP-2 ids; unset = Base only), and payX402 refuses an unlisted one whoever
@@ -633,7 +677,12 @@ Loaded when an index, discovery, router or buyer file is read.
   (`scripts/test-buyer-balance-trend.js`).
 - **Router evidence:** `src/evidence-binding.js` keeps settlement evidence per wallet;
   `src/seller-funding.js` nets payments made with USDC the paid wallet itself sent the payer
-  (each payer's history read once when it first pays, then incremental; state on `/data`);
+  (each payer's history read once when it first pays, then incremental; state on `/data`. On the keyed lane
+  every log read is at most 10,000 blocks, `src/evm-log-ranges.js`, and a new payer's history is read by
+  address, `src/evm-address-transfers.js`: at most `transferWalletMaxCalls` calls a wallet a scan, the last
+  `transferTailBlocks` blocks by logs; another lane keeps its ranged reads. A history not read in full, by
+  either read, leaves the wallet out of the scan's histories: `fundingRead` stays false and nothing is
+  netted or cleared for it);
   `src/shared-paytos.js` lists shared settlement contracts. `src/router-purchases.js` records
   the router's own buys per origin, payTo and chain for 30 days (`SOR_ROUTER_PURCHASES_FILE`),
   and the evidence rule deducts them from an origin's Bazaar counts: a router buy never proves a seller.

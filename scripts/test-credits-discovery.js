@@ -60,9 +60,15 @@ async function read(B) {
   const scoped = await fetch(`${B}/api/my-usage`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   const scopedBody = await scoped.json().catch(() => ({}));
   const describe = await rpc(B, "tools/call", { name: "server.describe", arguments: {} });
+  const tool = await text("/tools/uuid"), toolMd = await text("/tools/uuid.md"), boundPage = await text("/tools/my-usage");
+  const categoryMd = await text(`/tools/${(await fetch(`${B}/api/pricing`).then((x) => x.json())).endpoints.find((e) => e.slug === "uuid").category}.md`);
+  const bad = async (path, n) => { let last; for (let i = 0; i < n; i++) { last = await fetch(`${B}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); if (last.status === 429) break; } return { status: last.status, wait: Number(last.headers.get("retry-after")), error: (await last.json().catch(() => ({}))).error }; };
+  const slow = await bad("/api/credits/revoke", 60);
+  const withKey = await fetch(`${B}/api/my-usage`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer a402_ck_${"x".repeat(43)}` }, body: "{}" });
+  const boundRefusal = await withKey.json().catch(() => ({}));
   let paidAccess = "";
   try { paidAccess = JSON.parse(describe.result.content[0].text).paidAccess || ""; } catch { /* left empty: the check below fails */ }
-  return { home, pricing, docs, credits, x402test, unpaid: { status: unpaid.status, body: unpaidBody }, scoped: { status: scoped.status, body: scopedBody }, paidAccess };
+  return { home, pricing, docs, credits, x402test, unpaid: { status: unpaid.status, body: unpaidBody }, scoped: { status: scoped.status, body: scopedBody }, paidAccess, tool, toolMd, boundPage, categoryMd, slow, boundRefusal };
 }
 
 // The hero's action row: its one primary button and any link beside it.
@@ -88,14 +94,23 @@ try {
     ok(!/No signup, no API key/i.test(r.paidAccess) && /Paying from a wallet needs no signup and no API key/.test(r.paidAccess), `${tag}: server.describe scopes "no signup, no API key" to paying from a wallet`);
     // The eyebrow fits one line at phone width in either state ("issued keys", never the longer "for existing keys").
     const eyebrow = (r.credits.match(/<div class="(?:[\w-]+ )*eyebrow">([^<]*)<\/div>/) || [])[1];
-    ok(eyebrow === (sales ? "Prepaid credits · no wallet" : "Prepaid credits · issued keys"), `${tag}: the /credits eyebrow reads ${JSON.stringify(eyebrow)}`);
+    ok(eyebrow === (sales ? "Prepaid credits · no crypto needed" : "Prepaid credits · issued keys"), `${tag}: the /credits eyebrow reads ${JSON.stringify(eyebrow)}`);
     if (sales) {
       // Attributes in any order: the doors carry their own data-a402-door mark.
       const link = (hero.match(/<a\b(?=[^>]*\sclass="btn btn-primary")(?=[^>]*\sid="hm-card-path")(?=[^>]*\shref="\/credits")[^>]*>([^<]*)<\/a>/) || [])[1];
       ok(link === "Buy credits", `${tag}: the home hero's card door links /credits as its primary action (${link})`);
       ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-primary" href="\/start">Add to your agent</.test(hero) && hero.indexOf('id="hm-pay-card"') < hero.indexOf('id="hm-pay-wallet"'), `${tag}: the hero's buttons are Buy credits in the card door, then Add to your agent in the wallet door`);
-      ok(/<a id="pricing-credits" href="\/credits"[^>]*>Prepaid credits, bought by card<\/a>/.test(r.pricing), `${tag}: /pricing links /credits from its credits line`);
-      ok(/pay per call over x402, MPP or <a id="docs-credits" href="\/credits"[^>]*>prepaid credits<\/a>\./.test(r.docs), `${tag}: the /docs lead names prepaid credits, linking /credits`);
+      ok(/<a id="pricing-credits" href="\/credits"[^>]*>Prepaid credits<\/a>, bought by card(?: or crypto)?, pay for this gateway and most paid tools with no wallet\./.test(r.pricing), `${tag}: /pricing links /credits from its credits line, a whole sentence naming how credits are bought`);
+      ok(/pay per call by card with <a id="docs-credits" href="\/credits"[^>]*>prepaid credits<\/a>, or from a wallet over x402 or MPP\./.test(r.docs), `${tag}: the /docs lead names prepaid credits, linking /credits`);
+      ok(/<a class="hm-paydoor-link[^>]*href="\/start(?:#apps)?">Add to your agent<\/a>/.test(hero.slice(hero.indexOf('id="hm-pay-card"'), hero.indexOf('id="hm-pay-wallet"'))), `${tag}: the card door offers Add to your agent too`);
+      const facts = r.tool.replace(/<[^>]+>/g, "");
+      ok(/Pay \$0\.001 per call by card with a prepaid credits key \(Authorization: Bearer a402_\.\.\.\), or from a wallet over x402[^.]*, or free with proof-of-work/.test(facts), `${tag}: a free tool's page names the card first where it says how to pay`);
+      ok(/<meta name="description" content="[^"]*by card or over x402/.test(r.tool) && /paid by card with a prepaid credits key, or over x402/.test(r.tool), `${tag}: ...and so do its description and its offer`);
+      ok(r.toolMd.indexOf(`by card, with no wallet: buy prepaid credits at ${CREDITS_URL}`) > 0 && /Or pay from a wallet over x402/.test(r.toolMd) && /Pay per call by card with a prepaid credits key/.test(r.categoryMd), `${tag}: the markdown copies name the card first`);
+      ok(!/by card with a prepaid credits key/.test(r.boundPage), `${tag}: a tool a credits key does not pay never offers it`);
+      ok(r.boundRefusal.reason === "identity-bound" && r.boundRefusal.charged === false && /keeps its data under the wallet that pays for it/.test(r.boundRefusal.error) && !/identity bound/.test(r.boundRefusal.error), `${tag}: a credits key sent to it is refused in plain words, charged: false (${r.boundRefusal.error})`);
+      ok(r.slow.status === 429 && r.slow.wait > 0 && /^Too many requests\. Try again in (about )?\d+ (second|minute|hour)/.test(r.slow.error) && (r.slow.wait >= 120 || r.slow.error.includes(`${r.slow.wait} second`)), `${tag}: a rate-limited credits route says how long to wait (${r.slow.wait}: ${r.slow.error})`);
+      ok(r.unpaid.body.payment?.credits?.note?.includes(CREDITS_URL), `${tag}: the 402's credits note carries the link itself (${r.unpaid.body.payment?.credits?.note})`);
       const card = r.unpaid.body.cardCredits;
       ok(card === CREDITS_URL,`${tag}: an unpaid 402 names the card path (${JSON.stringify(card)})`);
       ok(!("cardCredits" in r.scoped.body), `${tag}: an identity-bound route's 402 does not (a credits key cannot pay it)`);

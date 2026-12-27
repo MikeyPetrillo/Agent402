@@ -20,12 +20,12 @@ export interface Agent402ActionOptions {
   /** An mppx client (Mppx.create from mppx/client) or any signer with createCredential(response): MPP charges are paid with it while a ceiling is set; with every ceiling off and a wallet set, calls are paid through the x402 wallet alone. */
   mppClient?: { createCredential(response: Response): Promise<string> | string } | null;
   /** Ceiling on rolling 24-hour paid spend in USD (opt-in). */
-  dailyLimitUsd?: number | null;
+  dailyLimitUsd?: number | null; // left out: AGENT402_MAX_USD_PER_DAY
   /** Ceiling on rolling 24-hour paid spend to one seller host in USD (opt-in). */
   maxPerHostUsd?: number | null;
   /** Only pay these payTo addresses (lowercased EVM); anything else is refused before signing. */
   payees?: string[] | null;
-  /** A prepaid credits key (a402_...). */
+  /** A prepaid credits key (a402_...), which pays every call. Unset, AGENT402_CREDITS_KEY is read when the wallet provider can sign no payment and no mppClient is passed; null reads neither. Whitespace is trimmed; any other malformed value throws a TypeError. */
   creditsKey?: string | null;
 }
 
@@ -54,3 +54,7 @@ export function payFetchFor(
   fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>,
   opts?: { payees?: string[] | null },
 ): Promise<((input: string | URL | Request, init?: RequestInit) => Promise<Response>) | undefined>;
+// The error family of agent402-client: every failure of a tool call is an
+// Agent402Error with a stable `code`, the same classes the client throws.
+export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
+export type { Agent402ErrorCode, CreditsBalance, ToolErrorResult } from "agent402-client";

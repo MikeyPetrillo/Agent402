@@ -117,6 +117,7 @@ import { contained } from "./contained-turn.js";
 import { flagEnabled } from "./feature-flags.js";
 import { assertPublicUrl, probePublicUrl } from "./tools/fetch-guard.js";
 import { retiredEntryForSlug } from "./retired-tools.js";
+import { shared, sharedLimitsEnabled, sharedWrite } from "./shared-limits.js";
 
 export const PRICE_WEBHOOKS_DOC = "price-webhooks";
 export const PRICE_WEBHOOK_SLUG = "price-webhook";
@@ -324,6 +325,10 @@ function within(promise, ms) {
  * The store and its rules, with the document, clock, sender and URL check
  * injected (the default instance below wires the real ones).
  */
+/** How long a registration under way is counted in the shared store before
+ *  it ages out (its process stopped): longer than a source read and its write. */
+export const PREPARING_WINDOW_MS = 60_000;
+
 export function createPriceWebhooks({
   doc,
   kind = PRICE_CHANGES,
@@ -337,6 +342,10 @@ export function createPriceWebhooks({
   deliveriesOn = () => flagEnabled("PRICE_WEBHOOK_DELIVERIES", { env }),
   retiredOf = retiredEntryForSlug,
   log = console.warn,
+  // The shared store's count of registrations between their first check and
+  // their write, per owner, for every server process (src/shared-limits.js).
+  limits = shared,
+  limitsOn = sharedLimitsEnabled(),
 } = {}) {
   if (!doc) throw new Error("createPriceWebhooks needs a document");
   let processKey = null; // only for a documentation host's answer when no signing key is set
@@ -449,12 +458,22 @@ export function createPriceWebhooks({
 
   // Registrations between their first check and their write, per owner: several
   // sent at once are counted together, so only as many as there is room for read.
+  // This process's own are counted here at once. With the shared store on,
+  // each is also an entry in the owner's window there, added before its source
+  // read and taken out when the registration ends, so several sent at once to
+  // different processes are counted together too. A store that does not
+  // answer leaves this process's own count; an entry whose process stopped
+  // ages out of the window.
   const preparing = new Map();
+  const preparingName = `${kind.prefix}-preparing`;
+  const preparingSelf = randomBytes(6).toString("hex");
+  let preparingSeq = 0;
   async function store(input, opts = {}) {
-    const held = { owner: null };
+    const held = { owner: null, member: null };
     try { return await storeOnce(input, opts, held); }
     finally {
       if (held.owner) { const n = preparing.get(held.owner) - 1; if (n > 0) preparing.set(held.owner, n); else preparing.delete(held.owner); }
+      if (held.member) void sharedWrite(preparingName, limits.windowRemove(preparingName, held.owner, { member: held.member, weight: 1 }));
     }
   }
   async function storeOnce(input, { known = null, registrant = null, deferred = false }, preparingAs) {
@@ -488,12 +507,20 @@ export function createPriceWebhooks({
       const held = await doc.read({ quiet: true });
       const t = now();
       const subs = held?.ok ? Object.values(bodyOf(held.body).subs).filter((x) => x && !(x.exp <= t) && !(x.pending && x.pending <= t)) : [];
-      const first = owner && subs.filter((x) => x.owner === owner).length + (preparing.get(owner) || 0) >= cap ? overOwnCap() : kind.once && subs.length >= hard ? storeFull() : null;
+      const mineHeld = owner ? subs.filter((x) => x.owner === owner).length : 0;
+      const first = owner && mineHeld + (preparing.get(owner) || 0) >= cap ? overOwnCap() : kind.once && subs.length >= hard ? storeFull() : null;
       if (first) {
         if (first.own) counts.refusedOwn++; else counts.refusedFull++;
         throw first;
       }
       if (owner) { preparing.set(owner, (preparing.get(owner) || 0) + 1); preparingAs.owner = owner; }
+      if (owner && limitsOn) {
+        // Every process's registrations under way for this owner, this one
+        // among them: the ones ahead of it are counted with what it holds.
+        preparingAs.member = `${preparingSelf}:${++preparingSeq}`;
+        const r = await sharedWrite(preparingName, limits.windowAdd(preparingName, owner, { windowMs: PREPARING_WINDOW_MS, member: preparingAs.member, weight: 1 }));
+        if (r?.ok === true && mineHeld + (Number(r.sum) || 0) - 1 >= cap) { counts.refusedOwn++; throw overOwnCap(); }
+      }
       fields = { ...fields, ...(await kind.prepare(fields)) };
     }
     let refusal = null, placed = null;
@@ -660,7 +687,7 @@ export function createPriceWebhooks({
       body.prices = kept;
       return body;
     }, { fallback: emptyBody() });
-    if (!r?.ok) { log("[price-webhooks] the price record could not be stored"); return { ...out, ok: false }; }
+    if (!r?.ok) { log(`[price-webhooks] the price record could not be stored${r?.error ? `: ${String(r.error).slice(0, 160)}` : ""}`); return { ...out, ok: false }; }
     counts.expired += tally.expired; counts.unsettled += tally.unsettled;
     if (tally.removalsHeld) { counts.removalsHeld += tally.removalsHeld; log(`[price-webhooks] ${tally.removalsHeld} kept tools are missing from this catalog, more than the guard allows at once: no removal was announced and their kept prices stay`); }
     return { ...out, ok: true };

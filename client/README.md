@@ -10,8 +10,8 @@ A tiny buyer-side client for [Agent402](https://agent402.tools) (and any Agent40
 instance) - the buy side of [Agentic Finance](https://agent402.tools/agentic-finance),
 agents paying per request over x402 or MPP. **Resolve a task to a tool, then call it - with payment handled for
 you.** Free pure-CPU tools settle with a built-in proof-of-work (no wallet, zero
-dependencies); wallet-only tools settle through the `x402Client` and/or `mppClient` you
-provide (held to your spending caps, $5 per call by default), through your payment `fetch` alone with the caps off, or through a prepaid credits key. Results are cached, and every
+dependencies); paid tools settle through a prepaid credits key bought by card (no wallet), or from a wallet through the `x402Client` and/or `mppClient` you
+provide (held to your spending caps, $5 per call by default) or your payment `fetch` alone with the caps off. Results are cached, and every
 send carries an `Idempotency-Key` that is stable per client and per operation, so
 a retried lost response replays the paid answer on the credits and proof-of-work
 paths (the wallet path is different: see "Retries and double charges").
@@ -22,7 +22,33 @@ npm install agent402-client
 
 Requires Node.js 22 or later.
 
+ES modules. From CommonJS, `require("agent402-client")` works on Node.js 22.12 and later; on 22.0 to 22.11 use `await import("agent402-client")`.
+
 Runnable copy of the free-tier quickstart below: [`examples/hello-agent402.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/examples/hello-agent402.js) - discover a tool and call it in ~15 lines, no wallet.
+
+## Which package for which framework
+
+Each package below is one framework's shape over the same catalog and the same payment code. The last column matters when you move between two of them: several export a function named `agent402Tools`, and it does not resolve to the same thing in each.
+
+| You use | Install | Earlier name | Framework versions (the peer range) | What the main export gives |
+|---|---|---|---|---|
+| Your own code, no framework | `agent402-client` | | | `new Agent402()`: `find()`, `call()` |
+| OpenAI API (Chat Completions, Responses) | `agent402-function-calling` | formerly `agent402-openai-tools` | `openai`: not a dependency, the tools are plain JSON | `agent402Toolkit()` (also exported as `agent402Tools`): an object, `{ tools, execute, client }`, one tool per catalog tool |
+| Claude Messages API | `agent402-messages-tools` | formerly `agent402-anthropic-tools` | `@anthropic-ai/sdk`: not a dependency, the tools are plain JSON | `agent402Tools()`: an object, `{ tools, execute, client }`, one tool per catalog tool |
+| LlamaIndex TS | `agent402-function-tools` | formerly `agent402-llamaindex` | `llamaindex` `>=0.12.0 <1` | `agent402Tools()`: an object, `{ tools, execute, client }`, one tool per catalog tool |
+| Strands Agents | `agent402-agent-loop-tools` | formerly `agent402-strands` | `@strands-agents/sdk` `>=1 <2` | `agent402Tools()`: an object, `{ tools, execute, client }`, one tool per catalog tool |
+| AI SDK (`ai`) | `agent402-stream-tools` | formerly `agent402-ai-sdk` | `ai` `>=3 <8` | `agent402Tools()`: the four meta tools as an object keyed by tool name, with no `execute` beside it |
+| OpenAI Agents SDK | `agent402-runner-tools` | formerly `agent402-openai-agents` | `@openai/agents` `>=0.0.1 <1` | `agent402Tools()`: the four meta tools as an array |
+| Agent Development Kit for TypeScript | `agent402-dev-kit-tools` | formerly `agent402-google-adk` | `@google/adk` `>=1 <3` | `agent402Tools()`: the four meta tools as an array |
+| LangChain.js and LangGraph | `agent402-structured-tools` | formerly `agent402-langchain` | `@langchain/core` `>=0.3 <2` | `agent402Tools()`: the four meta tools as an array |
+| AgentKit | `agent402-action-provider` | formerly `agent402-agentkit` | `@coinbase/agentkit` `>=0.10.0 <1` | `agent402ActionProvider()`: an action provider with three actions |
+| elizaOS | `agent402-actions-plugin` | formerly `elizaos-plugin-agent402` | `@elizaos/core` 1.x, and the 2.x line | `agent402Plugin`: a plugin with three actions |
+| GAME framework | `agent402-worker-functions` | | `@virtuals-protocol/game` `>=0.1.14 <0.2` | `agent402Worker()`: a worker; `agent402Functions()`: its functions |
+| OpenClaw | `agent402-model-provider` | formerly `agent402-openclaw` | | a model provider plugin and a local proxy |
+| LangChain for Python | `agent402-structured-tools` on PyPI | formerly `agent402-langchain` on PyPI | `langchain-core` `>=0.2` | `Agent402Toolkit().get_tools()`: a list of tools |
+| GAME framework for Python | `agent402-worker-functions` on PyPI | | `game-sdk` `==0.1.5` | `agent402_worker_config()`: a worker; `agent402_functions()`: its functions |
+
+The four meta tools are `agent402_find`, `agent402_route`, `agent402_call` and `agent402_about`: the model finds a tool and calls it by slug. The packages that give one tool per catalog tool list a small default set and take `slugs` for others. All of them throw the same error classes with the same `code` values (see "When a call fails").
 
 ## Free tier (proof-of-work, no wallet)
 
@@ -33,21 +59,77 @@ const a = new Agent402();                       // → https://agent402.tools
 
 // Don't know the slug? Resolve a task in one call.
 const matches = await a.find("extract the article from a url");
-// → [{ slug: "extract", route, price, inputSchema, example, ... }]
+// → [{ slug: "extract", free: false, freeVia: null, price, route, inputSchema, example, ... }]
 
 // Call it - proof-of-work is solved automatically for free tools.
 const out = await a.call("hash", { text: "hello world", algo: "sha256" });
 console.log(out.hex);
 ```
 
+**Free or paid?** Every `find()` row carries `free`: `true` means `call()` runs the tool with no wallet, paid for by proof-of-work (`freeVia: "proof-of-work"`); `false` means it is a paid tool and needs a credits key (bought by card) or a payment `fetch` (a wallet). A row with `creditsPay: false` takes a wallet only (the memory tools, and the routes that buy from an outside seller): a credits key is refused there and nothing is charged. `creditsPayFor(row)` answers the same question for a `GET /api/pricing` row. `free` is the catalog's own `computePayable` field under a plainer name; `computePayable`, `price` and the rest of the row are unchanged. A free tool still shows a `price`: that is what a wallet would pay for the same call.
+
 The proof-of-work is solved on a worker thread, so your process keeps serving
 while it searches, and a challenge asking for more than 28 bits
 (`MAX_POW_DIFFICULTY`, the most an Agent402 server asks) is refused rather than
 searched (since 0.9.0).
 
-## Paid tools: x402 or MPP, your choice of wire
+## Paid tools with no wallet: a credits key
 
-Wallet-only tools settle in USDC. The SDK never touches your key: pass a
+No wallet is needed to pay. A prepaid credits key, sold by card at
+[agent402.tools/credits](https://agent402.tools/credits) while packs are on sale (the page
+says whether they are), starts `a402_`. It pays for most paid tools, the ones on
+Agent402's own services: pass it
+as `creditsKey` and the SDK sends `Authorization: Bearer a402_...` on paid
+calls (the wallet-scoped routes, memory and usage, refuse it and need a wallet, as do
+the routes that buy from an outside seller: the route-execute tiers,
+`seller-payability`, `decide-execute` and the flight routes); the server authorizes
+against the key's balance before the handler runs and debits the list price only
+on a successful answer (the `X-Credits-Balance` header carries what is
+left; credits never expire, and a balance with no activity for several years may
+have to be paid to a state's unclaimed property program, where the owner can claim
+it). A refused call throws with the balance; nothing is
+debited.
+
+```js
+const client = new Agent402({ creditsKey: "a402_..." });
+await client.call("whois", { domain: "example.com" }); // debited per successful call
+```
+
+With `AGENT402_CREDITS_KEY` set in the environment, `new Agent402()` reads it:
+no option is needed. An option you pass wins, and so does a wallet (`fetch`,
+`x402Client`, `mppClient` or `gateway`); `creditsKey: null` reads neither. A
+browser has no environment, so pass the option there.
+
+A key is read the way people paste one: spaces, quotes and a leading `Bearer `
+around it are dropped. A key that is malformed in any other way throws a
+`TypeError` from the constructor. `normalizeCreditsKey(value, "MY_KEY")` is the
+same check.
+
+Is the key valid, and what is left? Ask for free:
+
+```js
+import { creditsBalance } from "agent402-client";
+const { valid, balanceUsd, message } = await creditsBalance(); // or client.balance()
+console.log(message); // "The key works. $4.99 is left."
+```
+
+A key that does not work resolves to `valid: false` with a `reason`
+(`"not-set"`, `"malformed"`, `"unknown"`, `"disabled"`, `"refunded"`).
+
+A balance too low for a call is `PAYMENT_REFUSED` with `e.credits` true,
+`e.reason` `"insufficient"` and `e.paid` false; read the balance, and top up where
+credits are on sale, at `e.balancePage` (https://agent402.tools/credits/account).
+A failed credits call holds nothing against the caps when its answer states
+`"charged": false`, or says so in plain words; an answer that does not state it keeps the price held.
+
+The same `maxPerCallUsd` / `dailyLimitUsd` / `maxPerHostUsd` caps apply (a
+credits call reserves its price like a wallet call). A payment `fetch` still wins
+when both are given, and free pure-CPU tools keep settling with proof-of-work.
+The same Bearer header also reads the balance directly, e.g. `curl -H "Authorization: Bearer a402_..." https://agent402.tools/api/credits/balance`.
+
+## Paid tools from a wallet: x402 or MPP, your choice of wire
+
+Paying from a wallet, a tool settles in USDC. The SDK never touches your key: pass a
 payment-aware `fetch` and it pays 402s for you. Two wires work out of the box,
 because every paid route on Agent402 carries both offers on the same 402:
 
@@ -97,28 +179,73 @@ const article = await a.call("extract", { url: "https://agent402.tools/guides/x4
 surrounding spaces, line breaks or quotes (a value copied out of a JSON or
 `.env` file), as `0x` plus 64 hex characters. Anything else throws an error that
 names the variable (`normalizeEvmKey(value, "MY_KEY")`) and the expected form,
-never the value.
+never the value; an unset variable is said to be not set.
 
 On Base, an x402 exact payment is a signature (EIP-3009): the facilitator submits it and pays the gas, so the paying wallet needs only USDC, no ETH.
 
-A wallet-only tool called with neither a paying `fetch` (x402 or MPP) nor a
-`creditsKey` throws `WalletRequiredError` (`code: "WALLET_REQUIRED"`,
+A paid tool called with neither a `creditsKey` nor a paying `fetch` (x402 or MPP)
+throws `WalletRequiredError` (`code: "WALLET_REQUIRED"`,
 `status: 402`, `paid: false`); nothing is signed or charged:
 
 ```js
 import { Agent402, WalletRequiredError } from "agent402-client";
 
 try { await new Agent402().call("extract", { url: "https://example.com" }); }
-catch (e) { if (e instanceof WalletRequiredError) console.log("pass { fetch } (x402 or MPP) or { creditsKey }"); }
+catch (e) { if (e instanceof WalletRequiredError) console.log("pass { creditsKey } (bought by card) or { fetch } (x402 or MPP)"); }
 ```
 
-Every error the SDK throws by name extends `Agent402Error` and carries a
-stable `code` (`ERROR_CODES` lists them: `WALLET_REQUIRED`, `SPENDING_LIMIT`,
-`PAYMENT_REDIRECT`, `RESPONSE_TOO_LARGE`, `OUTPUT_VALIDATION`,
-`GATEWAY_PENDING`, `REQUEST_TIMEOUT`, `ASYNC_JOB_PENDING`), so one
-`instanceof Agent402Error` catches the family and a `switch (e.code)` tells
-them apart. A failure passed through from a server answer stays a plain
-`Error` with `status`.
+## When a call fails
+
+Every failure of `call()` (and of `find()`, `route()` and the other reads) is an `Agent402Error` with a stable `code`, so one `instanceof Agent402Error` catches the family and a `switch (e.code)` tells them apart. The framework adapters throw the same classes with the same codes.
+
+| `code` | Class | What happened | Paid? |
+|---|---|---|---|
+| `INSUFFICIENT_FUNDS` | `InsufficientFundsError` | The paying wallet (or Gateway deposit) holds too little, or has no account for the asset: HTTP 402 with reason `insufficient-funds` or `no-token-account`. `e.needs` names the network, asset and amount. | No on the built-in host; see below |
+| `WALLET_REQUIRED` | `WalletRequiredError` | A paid tool was called with no way to pay: no credits key (bought by card) and no wallet `fetch`. | No |
+| `BAD_INPUT` | `BadInputError` | The server refused the input: HTTP 400, 413, 414, 415 or 422, `e.body` its answer. Or a field the route's 402 lists as required is missing, refused here before a wallet signs: `e.missing` names it and `e.status` is null. | No when the refusal came before the payment (it does on Agent402 for an input that fails the tool's own checks) |
+| `UNKNOWN_TOOL` | `UnknownToolError` | The catalog has no tool with that slug. `e.status` is 404. | No |
+| `SPENDING_LIMIT` | `SpendingLimitError` | One of your caps refused the call. `e.limit` names it. | No, unless `e.paid` says `"unknown"` |
+| `PAYMENT_REFUSED` | `PaymentRefusedError` | Another HTTP 402 answered a request that could pay. `e.reason` is the server's word. From a credits key (`e.credits` is true) the balance is too low, a limit set on it refused the call, or the tool takes a wallet only: top up or change the limit at `e.balancePage`. From a wallet, check its balance first. | See `e.paid` |
+| `RATE_LIMITED` | `RateLimitedError` | HTTP 429. `e.retryAfterSeconds` says how long to wait. | See `e.paid` |
+| `SERVER_ERROR` | `ServerError` | HTTP 500 and above. | See `e.paid` |
+| `REQUEST_FAILED` | `RequestFailedError` | Any other error status. | See `e.paid` |
+| `NETWORK_ERROR` | `NetworkError` | No answer arrived. The message names the host tried, and says nothing was paid when no payment had been sent. `e.cause` is the runtime's error. | See `e.paid` |
+| `CALL_FAILED` | `CallFailedError` | An error raised in this process (a signer that threw, say), on `e.cause`. | See `e.paid` |
+
+The codes from earlier releases are unchanged: `PAYMENT_REDIRECT`, `RESPONSE_TOO_LARGE`, `OUTPUT_VALIDATION`, `GATEWAY_PENDING`, `REQUEST_TIMEOUT`, `ASYNC_JOB_PENDING` (`ERROR_CODES` lists all of them).
+
+Every error carries `status` (the HTTP status, or null when no server answered), `reason` (the server's own word, such as `insufficient-funds`, or null) and `body` (the server's parsed answer, or null); an error of one call also carries `slug` and `paid` (`false`, `true` or `"unknown"`). A wrong argument (a slug that is not a string, a cap that is not a number) stays a `TypeError` or `RangeError`. Until this release a server's error answer was a plain `Error` with `status`; it is now one of the classes above, still an `Error` with the same `status`.
+
+```js
+import { Agent402, Agent402Error } from "agent402-client";
+
+try { await a.call("extract", { url: "https://example.com" }); }
+catch (e) {
+  if (!(e instanceof Agent402Error)) throw e;
+  switch (e.code) {
+    case "INSUFFICIENT_FUNDS": console.log("fund the wallet:", e.needs); break; // { network, asset, amount, usd }
+    case "PAYMENT_REFUSED": console.log(e.credits ? `credits did not pay, see ${e.balancePage}` : "check the wallet's balance", e.message); break;
+    case "BAD_INPUT": console.log("fix the input:", e.body); break;
+    case "WALLET_REQUIRED": console.log("pass { creditsKey } or { fetch }"); break;
+    default: console.log(e.code, e.status, e.message);
+  }
+}
+```
+
+**An empty wallet.** An unfunded call to the built-in host throws `InsufficientFundsError` with `paid: false`, and nothing stays held against your caps: the host's refusal says the payment was not taken. From any other host the same answer leaves the signed amount in `heldUsd` (`paid: "unknown"`) until its authorization expires, because another seller's word is not proof that it did not settle.
+
+`toolErrorResult(e)` turns any of these into a plain object to hand a model as a tool's result: `{ ok: false, error: { code, message, nextStep, status, reason } }`.
+
+**What a new wallet gets for free.** With no wallet: the proof-of-work tools
+(`find()` rows with `free: true`), within the host's rate limits. With a wallet: the
+host may offer a first-call allowance, and it is the host's offer, with
+conditions. It is on only while the host says so (the Access line of
+`https://agent402.tools/agents.md` names the tools and the price cap while it
+is; `extract` is not among them at the time of writing); it covers a wallet's
+first EVM x402 `exact` payment to one of those tools; the wallet must already
+hold the call's price, because the payment is checked as funded and then left
+unused; and it stops for the day once the host's daily allowance is used. An
+empty wallet gets `InsufficientFundsError`, not a free call.
 
 A paid call the built-in host (`DEFAULT_BASE_URL`) serves free under its
 first-call allowance (the answer carries `X-Agent402-Allowance: first-call` and
@@ -126,31 +253,6 @@ no settlement receipt, and the JSON body a `firstCallAllowance` field) is not
 settled spend, and `spendingSummary().freeCalls` counts it; the payment that was
 sent stays in `heldUsd`, against the caps, until its authorization expires
 unused. From any other host the header alone is a paid call.
-
-## Paying with a credits key
-
-A prepaid credits key (`a402_...`; agent402.tools/credits says whether packs are on
-sale) pays for Agent402's own services: pass it
-as `creditsKey` and the SDK sends `Authorization: Bearer a402_...` on wallet-only
-calls (the wallet-scoped routes, memory and usage, refuse it and need a wallet, as do
-the routes that buy from an outside seller: the route-execute tiers,
-`seller-payability`, `decide-execute` and the flight routes); the server authorizes
-against the key's balance before the handler runs and debits the list price only
-on a successful answer (the `X-Credits-Balance` header carries what is
-left; credits never expire, and a balance with no activity for several years may
-have to be paid to a state's unclaimed property program, where the owner can claim
-it). A refused call throws with the balance; nothing is
-debited.
-
-```js
-const client = new Agent402({ creditsKey: "a402_..." });
-await client.call("whois", { domain: "example.com" }); // debited per successful call
-```
-
-The same `maxPerCallUsd` / `dailyLimitUsd` / `maxPerHostUsd` caps apply (a
-credits call reserves its price like a wallet call). A payment `fetch` still wins
-when both are given, and free pure-CPU tools keep settling with proof-of-work.
-The same Bearer header also reads the balance directly, e.g. `curl -H "Authorization: Bearer a402_..." https://agent402.tools/api/credits/balance`.
 
 ## Paying from a Circle Gateway deposit (batched, no gas per call)
 
@@ -346,6 +448,7 @@ const a = new Agent402({
 const report = await a.call("research", { query: "x402 adoption" });
 ```
 
+The same `call()` made again while its paid run is still going collects that run and pays nothing more.
 A job still running when `asyncTimeoutMs` ends throws `AsyncJobPendingError`
 with `jobUrl`; collect it later with `await a.collectJob(err.jobUrl)`. Its price
 stays counted against your spending caps, because the answer may still be
@@ -368,21 +471,88 @@ payment. Pass `timeoutMs: null` to wait as long as the connection stays open, or
 `index.d.ts` ships with the package (`"types"` in package.json) and declares the
 whole API: `Agent402Options`, `CallOptions`, the error classes and the helpers.
 
+`Agent402Error` is typed as a union discriminated by `code`, so under `strict`
+an `instanceof Agent402Error` check gives you `e.status`, `e.reason` and
+`e.body`, and `switch (e.code)` narrows to one class (`e.needs` inside
+`case "INSUFFICIENT_FUNDS"`). `Agent402ErrorCode` is the union of the codes.
+
+## Settings read from the environment
+
+<!-- settings table: the same in every Agent402 package README -->
+Every Agent402 package reads the same names. An option passed in code wins.
+
+| Setting | What it sets | Other accepted names |
+|---|---|---|
+| `AGENT402_CREDITS_KEY` | The prepaid credits key (`a402_...`), bought by card. Quotes, spaces or a leading `Bearer ` around it are dropped | |
+| `AGENT402_URL` | The service address (default `https://agent402.tools`) | `AGENT402_BASE_URL`, `AGENT402_UPSTREAM` |
+| `AGENT402_MAX_PER_CALL` | The most one call may cost, in USD (default 5; `0` or `off` turns it off) | `AGENT402_MAX_PER_CALL_USD` |
+| `AGENT402_MAX_USD_PER_DAY` | The most paid calls may cost in a day, in USD (no cap unless set; the model provider's `start` command uses 10) | `AGENT402_DAILY_LIMIT_USD` |
+| `AGENT402_BUDGET` | The most the MCP server may spend in one session, in USD (no cap unless set). Only the MCP server reads it; in code, `maxTotalUsd` on the client is the same cap | |
+| `AGENT_KEY` | The EVM wallet key, in the packages that read one from a setting: the MCP server, the actions plugin and the model provider | `AGENT402_WALLET_KEY`, `EVM_PRIVATE_KEY` |
+
+When a cap is set under both of its names, the lower one applies. The address can be set under any of its three names. When two of them differ, the one listed first is used and a warning names it.
+
+A key from a setting is used only at the default address or one set with
+`AGENT402_URL` (or its other names). For any other address passed in code or
+with a flag, pass the key there too, or no key is used and a warning says so.
+<!-- /settings table -->
+
+## Test without spending
+
+**In unit tests and CI, mock the transport.** `fetchImpl` replaces the network,
+so your own answers come back and nothing is sent or paid. `creditsKey: null`
+keeps a key in the environment out of it:
+
+```js
+import { Agent402 } from "agent402-client";
+
+const answers = new Map([["search", { results: [{ title: "x402", url: "https://example.com" }] }]]);
+
+const a = new Agent402({
+  creditsKey: null,
+  fetchImpl: async (input) => {
+    const { pathname } = new URL(String(input));
+    if (pathname === "/api/pricing") return Response.json({ endpoints: [...answers.keys()].map((slug) => ({ slug, path: `/api/${slug}`, method: "POST", price: "$0.01", computePayable: false })) });
+    const slug = pathname.replace("/api/", "");
+    return answers.has(slug) ? Response.json(answers.get(slug)) : Response.json({ error: `no mock for ${pathname}` }, { status: 500 });
+  },
+});
+console.log(await a.call("search", { q: "x402" }));
+```
+
+To test how your code takes a failure, return its status from the mock: 400 is a
+`BadInputError`, 500 a `ServerError`, 402 with no way to pay a `WalletRequiredError`.
+
+**For real answers, run your own server in free mode.** It serves the catalog
+with no payment, and every Agent402 package reads its address from `AGENT402_URL`:
+
+```bash
+git clone https://github.com/MikeyPetrillo/Agent402 && cd Agent402 && npm ci
+FREE_MODE=true npm start          # http://localhost:3000
+AGENT402_URL=http://localhost:3000 node your-agent.js
+```
+
+`client.baseUrl` is the address in use, so a test can check it before it calls.
+A tool that reads an outside service needs that service's key on your server, the
+memory tools need a paid server, and no receipt is signed in free mode.
+
 ## API
 
 | Method | What |
 |---|---|
 | `new Agent402({ baseUrl?, fetch?, x402Client?, mppClient?, creditsKey?, gateway?, cache?, fetchImpl?, maxPerCallUsd?, dailyLimitUsd?, maxPerHostUsd?, maxTotalUsd?, payNetworks?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, userAgent?, timeoutMs?, walletSigner?, network? })` | `fetch` is your x402- or MPP-wrapped fetch for paid tools (optional); `walletSigner` is the signer of the EVM wallet that `fetch` pays from (a viem account: `address` and `signMessage`), whose address is sent as the `X-Agent402-Wallet` header on paid calls with a fresh `X-Agent402-Wallet-Proof` signed for that host and route, so a server that prices a returning wallet lower can quote it on that call (a Gateway signer that can sign a message is used when omitted; never sent on a free read); `network` (a chain name such as `"celo"` or a CAIP-2 id; defaults to the first network `withNetworkPreference` set on `x402Client`) is sent as the `X-Agent402-Network` header on paid calls, so a server that tailors its 402 leads with that network's accepts (a preference only; never sent on a free read); `x402Client` is the `@x402/core` client, and `mppClient` an mppx client (or any signer with `createCredential(response)`): under a cap the client pays x402 and MPP itself with them, so the caps are enforced on the payment that is signed (see below); `payNetworks` is accepted for compatibility and not read (under a cap, a paid call needs `x402Client` and/or `mppClient`); `creditsKey` is a prepaid credits key (`a402_...`) used for paid tools when no `fetch` is given; `gateway` (`{ signer, networks?, verifyingContracts? }`) pays the Circle Gateway batched accept where a 402 offers one, from the signer's Gateway deposit (see above); `cache` (default `true`) memoizes deterministic results; `maxPerCallUsd` defaults to $5 (`0`, `"off"` or `null` turns it off) and the other three USD caps are optional, none set by default (see below); `maxResponseBytes` (default 96 MB, above the largest answer the catalog makes; `null` to disable) refuses an oversized response body before it is parsed; `outputValidator` binds a caller-supplied delivery check; `respondAsync` (default `"auto"`), `asyncTimeoutMs` (default 15 minutes) and `onProgress` control slow routes run as jobs (see above); `userAgent` (`"name/version"`) is a calling package's own product token, sent before `agent402-client/<version>` in the User-Agent; `timeoutMs` (default 120000, `null` to wait without one) abandons a request that has not answered with `RequestTimeoutError` |
-| `await a.find(task, { k = 5 })` | Resolve a task description to the best-matching tools on this host (route, price, schema, example) |
+| `await a.find(task, { k = 5 })` | Resolve a task description to the best-matching tools on this host (route, price, schema, example), each row with `free` (true: runs with no wallet, on proof-of-work) and `freeVia` |
 | `await a.route(task, { k?, include?, network? })` | Cross-seller router: ranks eligible, routable seller rows from the host's current index; free and read-only; rows come back as the server wrote them and may carry server-reported `executeVia` |
 | `await a.findWorkflows(task, { k = 2 })` | Resolve a task to matching multi-tool workflow templates (skill packs) |
 | `await a.getWorkflowPrompt(slug, args)` | Fetch the rendered prompt messages for a skill pack with arguments substituted in |
 | `await a.topSellers({ limit?, sort?, include? })` | Live x402 leaderboard: which sellers are settling the most USDC (primarily on Base) in the last ~24h (free, no payment) |
-| `await a.call(slug, params, { idempotencyKey?, cache?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, maxUsd?, timeoutMs? })` | Call a tool; auto-pays (PoW for free tools; your payment `fetch` or the credits key for wallet-only); a slow route runs as a job and is collected for you; returns the JSON result, or a `BinaryAnswer` for an answer that is not JSON (see Binary answers). `maxUsd` allows this call to pay up to that amount when you set a per-call cap (see Spending caps); `timeoutMs` replaces the client's for this call |
+| `await a.call(slug, params, { idempotencyKey?, cache?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, maxUsd?, timeoutMs? })` | Call a tool; auto-pays (PoW for free tools; your payment `fetch` or the credits key for paid tools); a slow route runs as a job and is collected for you; returns the JSON result, or a `BinaryAnswer` for an answer that is not JSON (see Binary answers). `maxUsd` allows this call to pay up to that amount when you set a per-call cap (see Spending caps); `timeoutMs` replaces the client's for this call |
+| `await a.balance()`, `await creditsBalance({ creditsKey?, baseUrl? })` | Whether the credits key works and what is left on it (free) |
 | `await a.collectJob(jobUrl, { timeoutMs?, onProgress? })` | Collect a job link (from `AsyncJobPendingError.jobUrl`) until it has the answer |
 | `Agent402.solvePow(pow)` / `await Agent402.solvePowAsync(pow)` | Solve a proof-of-work challenge object → an `X-Pow-Solution` value, on the calling thread or on a worker thread; a difficulty above 28 bits is refused |
 | `a.guardX402Client(client)` | Enforce this client's caps on every payment the given `@x402/core` client signs (the same as passing `x402Client`); returns the client |
 | `await a.callWithSpend(slug, params, options?)` | `call()` with the client's running total beside the answer: `{ result, spend }` |
+| `await a.callWithReceipt(slug, params, options?)` | `call()` with the signed receipt and settlement of the delivered answer beside it: `{ result, receipt, paymentResponse, paymentReceipt, request, cached, verify }` |
 | `await a.estimate([{ slug, params }])` | Price a list of calls without paying: `{ totalUsd, calls, withinTotal }` |
 | `a.runSpend()` | This client's running total: `{ totalUsd, heldUsd, remainingUsd, maxTotalUsd }` |
 | `a.spendingSummary()` | Rolling-24h paid spend so far: `{ dailyUsd, calls, byHost, heldUsd, heldCalls, heldByHost, freeCalls, limits }`; `dailyUsd`, `calls` and `byHost` are settled calls, the `held*` fields are payments sent without a delivered answer, or served by the built-in host's first-call allowance |
@@ -430,7 +600,7 @@ await a.call("hash", { text: "x" }, { maxResponseBytes: null });  // or per call
 ```
 
 An oversized body throws `ResponseTooLargeError` carrying `size`, `cap`,
-`source` and `paid`. Check `paid`: on a wallet-only tool the money moved before
+`source` and `paid`. Check `paid`: on a paid tool the money moved before
 the body arrived, so a refused response is still a spend you made.
 
 ## Buyer-owned output validation
@@ -707,12 +877,47 @@ carries a receipt (a tool bought through a referral link carries none; its
 transaction on chain is its record): a compact JWS (EdDSA, Ed25519) over the route, a digest of the
 request, the sha256 of the answer bytes, the price, the rail, the network,
 the payer, the address paid (`payTo`, for a wallet payment) and the settlement. A one-piece answer carries it as the
-`Agent402-Receipt` header. The client never checks it on its own; call
-`verifyReceipt` when you want proof of what you paid for and received:
+`Agent402-Receipt` header. `call()` resolves to the answer alone, so ask for
+the receipt with `callWithReceipt`; the client does not check one on its own:
+
+**There is no free way to get a real receipt.** A receipt is signed for a
+settled paid answer, so a proof-of-work call and a call served under the
+first-call allowance carry none (`receipt` is null). The cheapest way to see
+and check one is a single call to a $0.001 tool such as `extract` (`a.find()` rows show
+each price) from a funded wallet or a credits key. To check a
+receipt without this SDK, [`agent402-receipt-verify`](https://www.npmjs.com/package/agent402-receipt-verify)
+does it offline with no dependencies, and `POST https://agent402.tools/api/receipts/verify`
+checks one for free.
+
+```js
+import { Agent402 } from "agent402-client";
+
+const a = new Agent402({ creditsKey: process.env.AGENT402_CREDITS_KEY }); // or a wallet: fetch + x402Client
+const { result, receipt, paymentResponse, verify } = await a.callWithReceipt("dns-lookup", { host: "example.com" });
+const v = await verify(); // the published keys, the bytes received and the request sent
+// receipt: the compact JWS (null when the server signed none), paymentResponse: the x402 settlement
+// v.valid, v.reason, v.record.settlement, v.record.priceUsd
+```
+
+`callWithReceipt` takes what `call()` takes and resolves to
+`{ result, receipt, paymentResponse, paymentReceipt, request, cached, verify }`:
+`result` is what `call()` returns, `paymentResponse` the decoded
+`PAYMENT-RESPONSE` of an x402 payment, `paymentReceipt` the `Payment-Receipt`
+header of an MPP payment, and `request` the method, path and body sent. An
+answer served from the client's own cache made no request and carries no
+receipt (`cached: true`); pass `{ cache: false }` to buy afresh. Without a
+receipt, `verify()` resolves to `{ valid: false, reason: "no_receipt", serverSigns, detail }`:
+`serverSigns` is false when the server's published receipt keys say it is not
+signing receipts (null when that could not be read), and `detail` says so in a
+sentence.
+
+With your own `fetch`, check the header with `verifyReceipt`:
 
 ```js
 import { verifyReceipt } from "agent402-client";
 
+const input = { text: "hello" };
+const res = await payFetch("https://agent402.tools/api/hash", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
 const receipt = res.headers.get("agent402-receipt");
 const text = await res.text();
 const v = await verifyReceipt(receipt, {
@@ -732,6 +937,7 @@ bytes as they arrive and check them with `verifyStreamedReceipt`
 ```js
 import { verifyStreamedReceipt } from "agent402-client";
 
+// res: the Response of your own paid fetch of a model route with stream: true
 const bytes = new Uint8Array(await res.arrayBuffer()); // or the chunks, joined
 const v = await verifyStreamedReceipt(bytes, {
   request: { method: "POST", path: "/v1/chat/completions", body: input },

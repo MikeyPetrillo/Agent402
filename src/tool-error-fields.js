@@ -107,8 +107,10 @@ export function toolErrorFields(err) {
     // check): at most eight field names.
     ...(missingFieldsOf(err) ? { missing: missingFieldsOf(err) } : {}),
     // The organizations a name fits when it fits several and none exactly
-    // (a 422 with hint ambiguous-recipient, src/tools/contractor-report-kit.js):
-    // at most ten names, each with at most five UEIs to ask again by.
+    // (a 422 with hint ambiguous-recipient, src/tools/contractor-report-kit.js),
+    // or the organizations matched beside an individual the report is not
+    // written on (hint individual-recipient): at most ten names, each with at
+    // most five UEIs to ask again by.
     ...(candidatesOf(err) ? { candidates: candidatesOf(err) } : {}),
     // One plain sentence or two on how to recover (bounded, printable text).
     ...(typeof err?.fix === "string" && FIX_RE.test(err.fix) ? { fix: err.fix } : {}),
@@ -122,8 +124,11 @@ function blockedReasonFieldOf(err) {
 }
 const FIELD_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const UEI_RE = /^[A-Z0-9]{12}$/;
+// The two refusals that list organizations to ask again by: a name that fits
+// several, and a search that resolved to an individual (organizations only).
+const CANDIDATE_HINTS = new Set(["ambiguous-recipient", "individual-recipient"]);
 function candidatesOf(err) {
-  if (Number(err?.statusCode) !== 422 || err?.hint !== "ambiguous-recipient" || !Array.isArray(err?.candidates)) return null;
+  if (Number(err?.statusCode) !== 422 || !CANDIDATE_HINTS.has(err?.hint) || !Array.isArray(err?.candidates)) return null;
   const out = err.candidates.slice(0, 10).filter((c) => c && typeof c.name === "string" && c.name).map((c) => ({
     name: c.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").slice(0, 200),
     ueis: (Array.isArray(c.ueis) ? c.ueis : []).filter((u) => typeof u === "string" && UEI_RE.test(u)).slice(0, 5),
@@ -259,7 +264,7 @@ export function faultAdvice(err, status) {
   const say = (whose, nextStep) => ({ whoseFault: `${whose}; ${NO_CHARGE_FREE}`, nextStep });
   if (a === "upstream") return say("not your input - a third party this tool depends on refused or failed our request", "retry the SAME call later; changing the input will not help");
   if (a === "upstream-access") return say("not your input - a third party this tool depends on refused this server's access", "this resource is not reachable by this server; a different source may be, but the same call will keep failing");
-  if (kind === "source-timeout" || kind === "source-unreachable") {
+  if ((kind === "source-timeout" || kind === "source-unreachable") && err?.ownSource !== true) {
     return say(`the URL you supplied ${kind === "source-timeout" ? "did not answer within our time limit" : "could not be connected to from this server"}; nothing shows whether the URL or the path to it is at fault`, "check that the URL is correct and publicly reachable, or retry the SAME call");
   }
   if (kind === "smaller-input") return say("our time limit for this call passed on an input this long; the input is valid, but it is long enough to outlast the limit", "send a shorter input");

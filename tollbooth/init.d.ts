@@ -3,12 +3,16 @@
 
 /** The file `init` writes when no --out is given. */
 export declare const DEFAULT_CONFIG_FILE: "tollbooth.env";
+/** The stats file `init` names when no --stats-file is given. */
+export declare const DEFAULT_STATS_FILE: "tollbooth-stats.json";
 /** Where a listed gate serves its discovery document. */
 export declare const DISCOVERY_PATH: "/.well-known/x402";
 /** The index registration endpoint the `init` output names. */
 export declare const INDEX_REGISTER_URL: string;
 /** User-agent tokens of an index's paywall probe and router, charged on a listed gate. */
 export declare const LISTING_AGENT_TOKENS: readonly string[];
+/** The preset `init` writes for a new site when --preset is not given. */
+export declare const INIT_DEFAULT_PRESET: "training+search";
 
 /** The CAIP-2 id of a network name ("base", "polygon", ...) or a raw eip155 id; null when unknown. */
 export declare function networkId(name?: string | null): string | null;
@@ -24,6 +28,25 @@ export interface InitOptions {
   mode?: "bots" | "all" | "strict" | string;
   port?: string | number;
   list?: string;
+  /** Which groups of AI agents the list charges: training, training+search or all. */
+  preset?: "training" | "training+search" | "all" | string;
+  /** Skip the read of the site's robots.txt after the file is written. */
+  "no-robots-check"?: boolean;
+  /** Comma list of user-agent tokens to charge on top of the default list. */
+  "charge-agents"?: string;
+  /** Comma list of user-agent tokens exempt from the charge (free wins over charge). */
+  "free-agents"?: string;
+  /** Comma list of paths every client reads free ("off" for none). */
+  "free-paths"?: string;
+  /** Let --charge-agents name search engines, link previews and monitors. */
+  "charge-known-free"?: boolean;
+  /** A file the counts and the record of payments are kept in, so they survive a restart
+   *  (default tollbooth-stats.json; "off" for none). */
+  "stats-file"?: string;
+  /** Write an observe-mode config: count, charge nothing. */
+  observe?: boolean;
+  /** A charged agent must pay: no proof-of-work is offered (needs payto). */
+  "payment-required"?: boolean;
   out?: string;
   force?: boolean;
 }
@@ -47,7 +70,11 @@ export declare function renderConfig(entries: ConfigEntries): string;
 export declare function parseConfig(text: string): Record<string, string>;
 
 /** Load a config file into `env`, never over a key it already holds. Returns the keys set. */
-export declare function loadConfigInto(path: string, env?: Record<string, string | undefined>): string[];
+export declare function loadConfigInto(path: string, env?: Record<string, string | undefined>, opts?: { warn?: (note: string) => void }): string[];
+
+/** What a config file's text says: its settings; a sentence, with the line number, for each line that would be missed;
+ *  and names that are left alone but look like a setting. */
+export declare function readConfig(text: string, opts?: { allowUnknown?: boolean }): { values: Record<string, string>; problems: string[]; notes: string[] };
 
 export interface DiscoveryResource {
   resource: string;
@@ -80,4 +107,13 @@ export declare function runInit(
     write?: (path: string, data: string, options: { mode: number; force: boolean; label: string }) => void;
     exists?: (path: string) => boolean;
   },
-): { path: string; lines: string[]; entries: ConfigEntries };
+): { path: string; lines: string[]; entries: ConfigEntries; robotsCheck: boolean };
+
+/** The agents a robots.txt allows by name (never "*"; a group that closes the whole site is left out). */
+export declare function robotsAllowedAgents(text: string): string[];
+/** Of those, the ones a gate with these settings charges. */
+export declare function robotsConflicts(text: string, settings?: { mode?: string; preset?: string; chargeAgents?: string | string[]; freeAgents?: string | string[] }): string[];
+/** Fetch a site's robots.txt, bounded in time and size; resolves to its text or an error word. */
+export declare function readRobots(origin: string, options?: { fetchImpl?: typeof fetch; timeoutMs?: number }): Promise<{ url: string; text?: string; error?: string }>;
+/** The lines `init` prints about agents the site's robots.txt allows by name and the config charges; empty when there are none. */
+export declare function robotsAdvice(entries: ConfigEntries, options?: { fetchImpl?: typeof fetch; timeoutMs?: number }): Promise<string[]>;

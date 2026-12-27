@@ -38,7 +38,7 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (55 scripts, one process each)
+# @step 2: Offline suites (59 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Rendered prose and the wiki: no spaced hyphen as a dash, no bare ampersand, routes and setting names set as code (boots FREE_MODE)
@@ -143,3 +143,11 @@ t node scripts/test-site-surfaces.js
 t node scripts/test-package-tags.js
 # wiki reference pages (model provider, Stellar facilitator, glossary) match the code (offline)
 t node scripts/test-wiki-reference-pages.js
+# The pages nobody plans to see: a route that fails answers the site's own error page or JSON with a request id, nothing of the fault and no cache; a search with no match says so; the 404 page (FREE_MODE boot with a test preload, offline)
+t node scripts/test-error-pages.js
+# The status Worker's optional push channel (ALERT_WEBHOOK_URL): off when unset, one JSON POST for production down and the money checks, fixed words only, a failed receiver changes nothing (loopback receiver, stubbed fetch, offline)
+t node scripts/test-push-alert.js
+# The rollback plan script prints the previous deployed commit and the exact commands for both routes, picks it from finished deploy runs only, and runs nothing (stubs, offline)
+t node scripts/test-rollback-plan.js
+# The report-quality run's spend cap (list prices; a report past it is not asked for and the run fails) and its weekly schedule, off unless REPORT_QUALITY_WEEKLY is on; the listing pass keeps its own schedule (offline, nothing spent)
+t node scripts/test-report-quality-cap.js

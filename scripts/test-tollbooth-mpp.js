@@ -41,7 +41,7 @@ let facilitator = null; let app = null;
 const fail = (m) => { console.error("FAIL:", m); try { facilitator?.close(); app?.close(); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
 
-const PAYTO = "0x000000000000000000000000000000000000dEaD";
+const PAYTO = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
 const TX = `0x${"ab".repeat(32)}`;
 const SECRET = "tollbooth-test-secret";
 

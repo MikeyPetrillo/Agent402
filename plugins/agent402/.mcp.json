@@ -3,6 +3,14 @@
     "agent402": {
       "type": "http",
       "url": "https://agent402.tools/mcp"
+    },
+    "agent402-pay": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "agent402-mcp@0.24.0"
+      ]
     }
   }
 }

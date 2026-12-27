@@ -11,6 +11,8 @@
 //   OPENAI_API_KEY           embeddings
 //   TYPESAFE_API_KEY         fit judging by the judgment model (DECIDE_TYPESAFE_API_KEY wins)
 //   DECIDE_SYNC_MS           index sync period (default 30 min)
+//   DECIDE_SYNC_RETRY_MS     first wait before a sync is run again while the index cannot serve yet
+//                            (default 30 s; it doubles to at most 5 min)
 
 import http from "node:http";
 import pg from "pg";
@@ -40,9 +42,12 @@ const TOKEN = String(process.env.DECIDE_INTERNAL_TOKEN || "");
 const SOURCE = String(process.env.DECIDE_SOURCE_URL || "").replace(/\/+$/, "");
 const DB_URL = process.env.DECIDE_DATABASE_URL || process.env.DATABASE_URL || "";
 const SYNC_MS = Number(process.env.DECIDE_SYNC_MS) || 30 * 60_000;
+const SYNC_RETRY_MS = Number(process.env.DECIDE_SYNC_RETRY_MS) || 30_000;
 const MAX_BODY = 16 * 1024;
 
 export const state = { index: new ToolIndex(), store: null, pool: null, lastSync: null, syncing: false, bootedAt: Date.now(), loadedRows: 0,
+  // While the boot load runs: { since, rows }. Null before it starts and once it has finished.
+  loading: null,
   decisions: new MemoryDecisionStore(), reliability: new Reliability(), llm: null, jev: null, gate: makeGate(Number(process.env.DECIDE_MAX_CONCURRENT) || 4, Number(process.env.DECIDE_MAX_QUEUE) || 16),
   cache: makeDecisionCache(decideConfig().cacheTtlMs),
   // The prompt templates and model ids that write plans, hashed once at boot.
@@ -52,14 +57,20 @@ const newDecisionId = () => `dec_${randomUUID().replace(/-/g, "").slice(0, 24)}`
 
 /** Build (or reuse from cache) a decision. A cache hit is a new decision with
  *  its own id: the caller paid for it, so it is recorded like any other. */
-/** Ready once the index has loaded rows or completed a sync: before that a
- *  decision would be an empty plan sold as an answer. */
-export const isReady = () => state.loadedRows > 0 || state.lastSync?.complete === true;
+/** Ready once the index has loaded rows or completed a sync, and never while
+ *  the boot load is still running: before that a decision would be an empty or
+ *  partial plan sold as an answer. */
+export const isReady = () => !state.loading && (state.loadedRows > 0 || state.lastSync?.complete === true);
+/** The refusal every route that reads the index gives until it can serve: a
+ *  503 with a Retry-After, marked `loading` so the main app can say why. The
+ *  main app answers its buyer 503, not charged. */
+export const LOADING_RETRY_AFTER_S = 30;
+const stillLoading = () => Object.assign(new Error("the decision index is still loading - retry shortly"), { statusCode: 503, retryAfter: LOADING_RETRY_AFTER_S, loading: true });
 
 /** `fresh` plans without reading the cache (a re-plan is bought to see current
  *  prices and reliability); its result still refreshes the cache. */
 export async function decide(body, { now = Date.now(), fresh = false } = {}) {
-  if (!isReady()) throw Object.assign(new Error("the decision index is still loading - retry shortly"), { statusCode: 503, retryAfter: 30 });
+  if (!isReady()) throw stillLoading();
   const input = parseDecideInput(body);
   // The caller's own deadline: past it the main app has already answered (503,
   // not charged), so any work still queued here would be spend for nothing.
@@ -173,9 +184,22 @@ async function source(cursor = null) {
   return res.body;
 }
 
+/** The wait before a sync is run again while the index cannot serve yet: `base`
+ *  after the first one that left it so, doubling to at most 5 minutes. */
+export const syncRetryMs = (tries, base = SYNC_RETRY_MS) => Math.min(300_000, base * 2 ** Math.min(Math.max(0, tries - 1), 10));
+// One pending early sync at a time: a later one replaces it.
+let againTimer = null, notReadyTries = 0;
+function syncAgainIn(ms) {
+  clearTimeout(againTimer);
+  againTimer = setTimeout(runSync, ms);
+  againTimer.unref();
+}
+
 export async function runSync() {
-  if (state.syncing || !SOURCE || TOKEN.length < 24) return null;
+  // Never beside the boot load: a sync reads and writes the index the load is still filling.
+  if (state.loading || state.syncing || !SOURCE || TOKEN.length < 24) return null;
   state.syncing = true;
+  let again = null;
   try {
     state.lastSync = await syncIndex({ index: state.index, store: state.store, source, embed: (t) => embedTexts(t), cursor: state.cursor || null });
     // Kept only from a sync that completed (store writes included); any other
@@ -191,10 +215,16 @@ export async function runSync() {
     console.warn("[decide] sync failed:", state.lastSync.error);
     // The main app answers 503 while its index is still loading: try again
     // soon rather than at the next full period (bounded, at most 5 minutes).
-    if (e?.status === 503 || e?.status === 429) setTimeout(runSync, Math.min(300, Math.max(15, e.retryAfterS || 30)) * 1000).unref();
+    if (e?.status === 503 || e?.status === 429) again = Math.min(300, Math.max(15, e.retryAfterS || 30)) * 1000;
   } finally {
     state.syncing = false;
   }
+  // A first boot on an empty store has nothing to serve until one sync
+  // completes. One that failed (the main app restarting in the same deploy)
+  // or was cut short is run again soon, not at the next full period.
+  if (isReady()) notReadyTries = 0;
+  else again ??= syncRetryMs(++notReadyTries);
+  if (again !== null) syncAgainIn(again);
   return state.lastSync;
 }
 
@@ -216,10 +246,11 @@ export const routes = {
   // Public health says only that the service is up; details need the token.
   // Liveness by default; `?ready=1` answers 503 until the index can serve.
   "GET /health": async (req) => (/[?&]ready=1\b/.test(req.url) && !isReady() ? Promise.reject(Object.assign(new Error("not ready"), { statusCode: 503 })) : tokenOk(req)
-    ? { ok: true, ready: isReady(), rows: state.index.size, vectors: state.index.vectors.count, lastSync: state.lastSync, memory: memoryMb(), embed: embedBudgetStatus(), db: !!state.pool, gate: state.gate.stats(), llm: state.llm?.stats() || null, cached: state.cache.size() }
+    ? { ok: true, ready: isReady(), loading: state.loading ? { rows: state.loading.rows, seconds: Math.round((Date.now() - state.loading.since) / 1000) } : null, rows: state.index.size, vectors: state.index.vectors.count, lastSync: state.lastSync, memory: memoryMb(), embed: embedBudgetStatus(), db: !!state.pool, gate: state.gate.stats(), llm: state.llm?.stats() || null, cached: state.cache.size() }
     : { ok: true }),
   "POST /internal/search": async (req) => {
     const b = await readJson(req);
+    if (state.loading) throw stillLoading(); // a search of a part of the index is not an answer
     const query = String(b.query || "").slice(0, 500);
     if (!query) throw Object.assign(new Error('"query" is required'), { statusCode: 400 });
     let queryVec = null;
@@ -268,35 +299,72 @@ export function handler(req, res) {
   fn(req).then((out) => send(res, 200, out)).catch((e) => {
     if (e.retryAfter) res.setHeader("Retry-After", String(e.retryAfter));
     if (!e.statusCode) console.warn("[decide] handler error:", String(e?.stack || e).slice(0, 400));
-    send(res, e.statusCode || 500, { error: e.statusCode ? e.message : "internal error" });
+    send(res, e.statusCode || 500, { error: e.statusCode ? e.message : "internal error", ...(e.statusCode && e.loading === true ? { loading: true } : {}) });
   });
 }
 
-/** The boot, load and retries included, listens or fails within this long of
- *  the process starting: inside the 90 s Railway waits for this service's
- *  /health (a setting on the service, not in .railway/railway.ts). The service listens only once the index is loaded, so
- *  a boot that cannot load fails the deploy and the previous build, which has
- *  its index, keeps serving; answering /health early would retire it. */
+/** The service listens or fails within this long of the process starting:
+ *  inside the 90 s Railway waits for this service's /health (a setting on the
+ *  service, not in .railway/railway.ts). The database setup has to finish
+ *  inside it, so a boot that cannot reach its database fails the deploy and
+ *  the previous build keeps serving. The index load does not have to: see
+ *  LISTEN_BEFORE_END_MS. */
 export const BOOT_MS = 75_000;
+/** A load that finishes in time is waited for, so the service listens with
+ *  its index and the previous build serves until then (no gap in a deploy).
+ *  A load still running this long before the boot's end stops being waited
+ *  for: the service listens, /health answers, every route that reads the
+ *  index answers 503 "still loading" with a Retry-After, and the load runs on
+ *  for as long as it takes. On 2026-12-25 a load of 242,492 rows needed more
+ *  than the 72 s it was given and failed the deploy, though the same load
+ *  finished on the next boot. */
+export const LISTEN_BEFORE_END_MS = 5_000;
+/** The least time the load is waited for, whatever the steps before it used
+ *  (and never past a second before the boot's end): a database that answered
+ *  late still gets its read, so an empty or small store is loaded before the
+ *  service listens. */
+export const BOOT_LOAD_MIN_MS = 5_000;
 /** The boot load reads the whole table, a page at a time, and can meet a cold
- *  or busy database: its pages alone get longer than the pool's statement
- *  limit, and another try, inside what is left of BOOT_MS. */
+ *  or busy database: each page gets longer than the pool's statement limit,
+ *  and another try. There is no limit on the whole load: a page that keeps
+ *  failing ends it (and the process, with why), a slow one does not. */
 export const BOOT_LOAD = Object.freeze({ statementMs: 25_000, tries: 3, pageRows: 1000 });
-// Left between the load's own end and the boot's, so a load that ran out says so.
-const LOAD_END_MARGIN_MS = 3_000;
+/** One progress line per this long while the load runs, never one per row. */
+export const LOAD_PROGRESS_MS = 10_000;
 
-/** Boot and listen by `endAt`, or reject naming the step it was on. Past `endAt`
+/** Listen by `endAt`, or reject naming the step it was on. Resolves once the
+ *  service listens, with `{ server, loaded }`: `loaded` settles when the index
+ *  load does (already settled when the load finished before `listenAt`), and
+ *  rejects with the load's own failure. Past `endAt` with nothing listening,
  *  nothing listens. */
-export async function boot({ endAt = Date.now() + BOOT_MS } = {}) {
+export async function boot({ endAt = Date.now() + BOOT_MS, listenAt = endAt - LISTEN_BEFORE_END_MS, loadLimits = BOOT_LOAD, progressMs = LOAD_PROGRESS_MS } = {}) {
   const at = { step: "starting" };
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`the service did not finish booting in time (${at.step})`)), Math.max(0, endAt - Date.now()));
   });
-  try { return await Promise.race([bootSteps(endAt, at), late]); } finally { clearTimeout(timer); }
+  try { return await Promise.race([bootSteps(endAt, at, { listenAt, loadLimits, progressMs }), late]); } finally { clearTimeout(timer); }
 }
 
-async function bootSteps(endAt, at) {
+/** The index load, started and not waited for. Its progress is on
+ *  `state.loading` while it runs and logged once per `progressMs`. */
+function startLoad(loadLimits, progressMs) {
+  const loading = state.loading = { since: Date.now(), rows: 0 };
+  const every = setInterval(() => console.log(`[decide] loading the index: ${loading.rows} rows after ${Math.round((Date.now() - loading.since) / 1000)} s`), progressMs);
+  every.unref();
+  const done = loadIndex({ index: state.index, store: state.store, limits: { ...loadLimits, totalMs: Infinity }, progress: loading }).then((n) => {
+    state.loadedRows = n;
+    state.loading = null;
+    console.log(`[decide] loaded ${n} rows, ${state.index.vectors.count} vectors in ${Math.round((Date.now() - loading.since) / 1000)} s`);
+    return n;
+  });
+  // The interval ends either way. A failed load leaves `state.loading` set, so
+  // nothing reads the part that loaded in the moment before the process ends.
+  done.then(() => clearInterval(every), () => clearInterval(every));
+  return done;
+}
+
+async function bootSteps(endAt, at, { listenAt, loadLimits, progressMs }) {
   at.step = "opening the database";
   if (DB_URL) {
     // A statement that runs long here holds a connection on a database the
@@ -326,20 +394,39 @@ async function bootSteps(endAt, at) {
     setInterval(prune, 24 * 3_600_000).unref();
   }
   at.step = "loading the index";
-  state.loadedRows = await loadIndex({ index: state.index, store: state.store, limits: { ...BOOT_LOAD, totalMs: Math.max(0, endAt - LOAD_END_MARGIN_MS - Date.now()) } });
-  console.log(`[decide] loaded ${state.loadedRows} rows, ${state.index.vectors.count} vectors`);
-  if (Date.now() >= endAt) return; // boot() has already failed
+  const loaded = startLoad(loadLimits, progressMs);
+  loaded.catch(() => {}); // handled by whoever awaits `loaded`; never an unhandled rejection
+  // The load, or the moment to stop waiting for it, whichever is first. A load
+  // that fails while it is waited for fails the boot: nothing listens.
+  let wait;
+  const waitTo = Math.max(listenAt, Math.min(Date.now() + BOOT_LOAD_MIN_MS, endAt - 1_000));
+  const inTime = await Promise.race([loaded.then(() => true), new Promise((r) => { wait = setTimeout(r, Math.max(0, waitTo - Date.now()), false); })]);
+  clearTimeout(wait);
+  if (Date.now() >= endAt) return null; // boot() has already failed
   at.step = "listening";
   const server = http.createServer(handler);
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(PORT, resolve); });
-  console.log(`[decide] listening on ${PORT}`);
-  setTimeout(runSync, 15_000).unref();
+  console.log(inTime ? `[decide] listening on ${PORT}` : `[decide] listening on ${PORT} while the index loads (${state.loading?.rows ?? 0} rows so far): requests are answered 503 with a Retry-After until it has`);
+  // An index with rows serves them while the first sync waits a moment; an
+  // empty one (a first boot) has nothing to serve, so it fills itself at once.
+  // Either way the first sync follows the load, never beside it.
+  loaded.then((n) => { setTimeout(runSync, n > 0 ? 15_000 : 0).unref(); }, () => {});
   setInterval(runSync, SYNC_MS).unref();
+  return { server, loaded };
+}
+
+/** Boot as the process does: a boot that fails, and a load that fails after
+ *  the service listens, both end the process with why. */
+export function start(opts) {
+  return boot(opts).then(
+    (b) => b.loaded.then(() => b, (e) => { console.error("[decide] the index load failed, so the service stops:", e); process.exit(1); }),
+    (e) => { console.error("[decide] boot failed:", e); process.exit(1); },
+  );
 }
 
 const isMain = (() => { try { return pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } })();
 if (isMain) {
   // The health wait runs from the container's start, so the bound counts from
   // the process's, imports included.
-  boot({ endAt: Date.now() - Math.round(process.uptime() * 1000) + BOOT_MS }).catch((e) => { console.error("[decide] boot failed:", e); process.exit(1); });
+  start({ endAt: Date.now() - Math.round(process.uptime() * 1000) + BOOT_MS });
 }

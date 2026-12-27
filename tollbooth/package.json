@@ -1,7 +1,7 @@
 {
   "name": "agent402-tollbooth",
-  "version": "0.14.7",
-  "description": "Agent402 tollbooth: open-source, self-hostable pay-per-crawl for x402 AND MPP (the sell side of Agentic Finance): charge AI bots per request (USDC via x402, or MPP - the Machine Payments Protocol - through the same settlement, or USDG on Robinhood Chain, or free proof-of-work) while humans browse free. Drop-in Express middleware or reverse proxy that settles both wires from env alone, on your own server with no account or signup.",
+  "version": "0.15.0",
+  "description": "Agent402 tollbooth, the sell side of Agentic Finance: self-hostable pay-per-crawl middleware that charges AI bots per request over x402 or MPP, or takes proof-of-work, while humans browse free.",
   "type": "module",
   "main": "index.js",
   "bin": {
@@ -42,6 +42,7 @@
   },
   "files": [
     "index.js",
+    "REFERENCE.md",
     "init.js",
     "init.d.ts",
     "edge.js",
@@ -49,16 +50,30 @@
     "edge.d.ts",
     "worker.js",
     "bots.js",
+    "agents.js",
     "pow.js",
     "mpp.js",
     "mpp-codec.js",
     "edge-mpp.js",
     "tempo.js",
     "dashboard.js",
+    "admin-auth.js",
+    "settings.js",
+    "payment-id.js",
+    "signed-bytes.js",
+    "alerts.js",
+    "payment-outcomes.js",
+    "file-stats.js",
     "sinks.js",
     "replay.js",
     "strip-headers.js",
+    "forwarding.js",
+    "keccak.js",
+    "proxy.js",
+    "payments.js",
+    "payments-cli.js",
     "example.js",
+    "example-http.cjs",
     "demo.js",
     "deploy/",
     "README.md"
@@ -67,12 +82,20 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test.js && node edge.test.js && node features.test.js && node tempo.test.js",
+    "test": "node -e \"const t=['test.js','edge.test.js','features.test.js','tempo.test.js','proxy.test.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\"",
     "demo": "node demo.js",
     "example": "node example.js"
   },
   "dependencies": {
     "express": "^5.0.0"
+  },
+  "devDependencies": {
+    "@x402/core": ">=2.0.0 <3",
+    "@x402/evm": ">=2.0.0 <3",
+    "@x402/express": ">=2.0.0 <3",
+    "@x402/fetch": ">=2.0.0 <3",
+    "mppx": ">=0.23.5 <1",
+    "viem": ">=2.0.0 <3"
   },
   "peerDependencies": {
     "@coinbase/x402": ">=2.0.0 <3",

@@ -2,10 +2,13 @@
 // storefront and the /monitors/thanks confirmation. Rendered through the
 // shared ledger shell (2026-08-22 redesign); shares REPORTS_CSS with the
 // one-shot reports pages. External JS (site CSP drops inline script).
+import { brandName } from "./own-copy.js";
+import { cardReportsOnSale } from "./human-checkout.js";
+import { sellerOrgLd } from "./site-org.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { MONITOR_PRODUCTS, RENEWAL_TERMS, CANCEL_EFFECT } from "./stripe-subscriptions.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
-import { REPORTS_CSS, cardField, cardError, NO_SCRIPT_CHECKOUT } from "./human-reports-page.js";
+import { REPORTS_CSS, cardField, cardError, NO_SCRIPT_CHECKOUT, withoutBuyForms } from "./human-reports-page.js";
 import { MAX_FULL_PER_SUB_30D, MIN_FULL_GAP_MS } from "./monitor-scheduler.js";
 import { monitorSalesEnabled, MONITORS_CLOSED } from "./wind-down.js";
 
@@ -96,11 +99,11 @@ ${ledgerFooterCompact()}
   return ledgerShell({
     title: "Agent402 Monitors: domain, 13F, recall, insider, IPO watch",
     description: `$${monthlyLo}${monthlyLo === monthlyHi ? "" : ` to $${monthlyHi}`} a month monitors: ${Object.values(MONITOR_PRODUCTS).map((p) => p.label.replace(/ (watch|monitor)$/i, "")).join(", ")}. Re-run on their own, emailed on change, card via Stripe, cancel anytime.`,
-    canonical: `${baseUrl}/monitors`, baseUrl, activePath: "/monitors", extraCss: REPORTS_CSS + MONITORS_CSS, body,
+    canonical: `${baseUrl}/monitors`, baseUrl, activePath: "/monitors", extraCss: REPORTS_CSS + MONITORS_CSS, body: cardReportsOnSale() ? body : withoutBuyForms(body),
     // A prefilled variant is the same page with a form filled in: keep one
     // canonical URL and keep the variants out of the index.
     ...(wanted ? { robots: "noindex, follow" } : {}),
-    jsonLd: { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/monitors#products`, name: "Agent402 monitors", itemListElement: Object.entries(MONITOR_PRODUCTS).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, description: p.blurb, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/monitors`, brand: { "@type": "Brand", name: "Agent402" }, offers: { "@type": "Offer", url: `${baseUrl}/monitors`, priceCurrency: "USD", price: (p.price / 100).toFixed(2), priceSpecification: { "@type": "UnitPriceSpecification", price: (p.price / 100).toFixed(2), priceCurrency: "USD", billingDuration: "P1M" }, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } } } })) },
+    jsonLd: { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/monitors#products`, name: "Agent402 monitors", itemListElement: Object.entries(MONITOR_PRODUCTS).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, description: p.blurb, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/monitors`, brand: { "@type": "Brand", name: brandName() }, offers: { "@type": "Offer", url: `${baseUrl}/monitors`, priceCurrency: "USD", price: (p.price / 100).toFixed(2), priceSpecification: { "@type": "UnitPriceSpecification", price: (p.price / 100).toFixed(2), priceCurrency: "USD", billingDuration: "P1M" }, availability: "https://schema.org/InStock", seller: sellerOrgLd(baseUrl) } } })) },
   });
 }
 

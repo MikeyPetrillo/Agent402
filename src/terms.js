@@ -32,15 +32,18 @@ import { COMPANY_PHONE } from "./company.js";
 import { onrampConfig } from "./onramp-session.js";
 import { LEGAL_ENTITY_NAME, LEGAL_ENTITY_SENTENCE, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { companyPostalLine } from "./email.js";
-import { lowBalanceWords, signInLifeWords } from "./credits-figures.js";
+import { lowBalanceRuleWords, signInLifeWords } from "./credits-figures.js";
 import { decideConfig } from "./decide/config.js";
+import { withoutTags } from "./linear-text.js";
 import { sanctionedCountries, SANCTIONED_UA_REGION_CODES, refusedCountryKind, sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 // Where a fraud-warning refund goes (src/credits.js fraudWarning and
 // approveFraudRefund): to the warned payment's own card when it can take the
-// whole balance back, automatically only while CREDITS_EFW_AUTO_REFUND is on
-// and within the automatic day total (else a person approves it); otherwise a
-// person approves the ordinary refund, to the payment methods that paid, newest first.
-const FRAUD_WARNING_REFUND = "to that payment's card when that payment can take all of it back (automatically while our automatic refunds are on and within their daily limit, otherwise after our review), or else after our review to the payment methods that paid for the key, newest payment first";
+// whole balance back, otherwise to the payment methods that paid, newest
+// first. A warning sends nothing by itself, so a person approves it; it is
+// sent with no person only for a case the card network stopped itself
+// (src/card-case.js), while CREDITS_EFW_AUTO_REFUND is on and within the
+// automatic day total. The sentence below is the text dated on the page.
+const FRAUD_WARNING_REFUND = "to that payment's card when that payment can take all of it back (after our review, or without one in the cases our automatic refunds cover, within their daily limit), or else after our review to the payment methods that paid for the key, newest payment first";
 // The regions refused before any payment work (src/sanctioned-regions.js), by
 // name: the country set the server runs with, and the occupied regions of
 // Ukraine by their ISO 3166-2 codes.
@@ -66,7 +69,8 @@ export function refusedRegionsText(env = process.env) {
 // The decide execution credit's share of the fee (src/decide/config.js).
 const decideCreditShare = () => { const p = Number(decideConfig()?.credit?.percentOfFee); return p === 100 ? "its fee" : `${Number.isFinite(p) ? p : 0}% of its fee`; };
 const FRAUD_WARNING_RULE = `A key whose payment the card network reports as possibly fraudulent is frozen, and its unspent balance is refunded ${FRAUD_WARNING_REFUND}.`;
-export function termsPage(baseUrl) {
+// The page's parts: what the shell is given, with the legal body (its dates applied) as `body`.
+function termsParts(baseUrl) {
   // Prepaid credits wording follows the sales switch and the purchase limit.
   const creditsOnSale = creditsSalesEnabled();
   // The refund terms a key already sold carries: kept while winding down,
@@ -178,7 +182,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <div class="tm-wrap ml-col">
 <section>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-25.</p>
+<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-27.</p>
 <!--lg-top-->
 </section>
 
@@ -260,9 +264,9 @@ reading the discovery documents those services publish for that purpose (<code>/
 <code>/openapi.json</code>, <code>/llms.txt</code>) and the HTTP 402 challenge a paid route returns to an
 unpaid request, which may carry example parameters those documents give. We do not authenticate, submit forms, or read anything behind a paywall. Our crawler
 identifies itself by name and honors <code>robots.txt</code>. See <a href="/crawler">/crawler</a> for the
-User-Agent, the cadence, and how to have a service removed, which takes an email from an address at the
-listed domain or, if no address there can write to us, a note we name in our reply, served on the origin; we need no
-reason, and a <code>robots.txt</code> rule limits later reads but does not remove a listing.</p>
+User-Agent, the cadence, and how to have a service removed: serve the removal file described at
+<a href="/sell#manage">/sell</a> on the listed origin, or email us from an address at the listed domain or, if no
+address there can write to us, serve a note we name in our reply; we need no reason, and a <code>robots.txt</code> rule limits later reads but does not remove a listing.</p>
 <p>What the index reports about a service is what that service advertises about itself, plus our own
 observations of it: whether our probe reached it, and what its own 402 challenges named. Settlement
 figures are counts read from public blockchains. <b>The index publishes counts of payments received per
@@ -278,6 +282,12 @@ redistributed by us.</p>
 among the sellers listed for the task. The router may also decline to buy from a
 seller for legal reasons or because of the terms that govern the seller's data; such a seller stays listed
 in the index, and you can still pay it directly.</p>
+<p><b>Listed sellers are independent.</b> Each listed seller is independent of us and is responsible for its own
+service, its data, its right to supply that data, and its terms. A listing is not an endorsement, a review or a
+statement about a seller's rights.</p>
+<p><b>Rights in a seller's data.</b> If you hold rights in data a listed seller supplies, write to
+<a href="mailto:help@agent402.tools">help@agent402.tools</a> with the listing, the data and the basis of your claim. On a
+valid complaint we remove the listing or stop the router buying from it.</p>
 <p id="withheld-results"><b>Withheld results.</b> The router may withhold a result from an outside seller when it appears
 to hold personal data about an individual, or is too large to check for it. If your call ends without a result for that
 reason, the answer says so and you are not charged on x402; where the payment was final before the call (a Tempo
@@ -381,7 +391,7 @@ still fails. Card refunds take the time your card issuer takes to post them. A d
 freezes the key it loaded until the dispute's outcome, decided by the card network and reported by Stripe; a
 fraud warning on one freezes the key, and its unspent balance is refunded ${FRAUD_WARNING_REFUND}. A refunded one takes what was refunded off the balance, and disables the key once
 every payment on it is refunded in full. We email a receipt for each purchase and top-up, and a notice once each
-time a balance drops under ${lowBalanceWords()} unless you turn that notice off.` : `Prepaid credits are consumed as you
+time a balance drops under ${lowBalanceRuleWords()} unless you turn that notice off.` : `Prepaid credits are consumed as you
 call tools and are non-refundable except where required by law, with one exception: an unspent balance
 under $10 on a key is refunded to the payment method that paid, on a request sent from the email on the purchase.
 ${PROMO_REFUND_SENTENCE} A refunded or
@@ -520,5 +530,17 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page)))))) });
+  return { title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page)))))) };
+}
+export function termsPage(baseUrl) {
+  return ledgerShell(termsParts(baseUrl));
+}
+/**
+ * The terms as text: the legal body alone (the summary, the date line and every section), its markup taken out and
+ * its spacing made even. Nothing of the page around it is read (the navigation, the footer, styles, scripts, the
+ * head), so it is the same text whatever the site's chrome is, and changes when a sentence of the terms does. A
+ * credits purchase keeps the digest of this text beside the version it accepted (src/credits-purchase.js termsHashOf).
+ */
+export function termsText(baseUrl) {
+  return withoutTags(termsParts(baseUrl).body).replace(/\s+/g, " ").trim();
 }

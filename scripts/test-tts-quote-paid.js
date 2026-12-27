@@ -171,10 +171,14 @@ try {
   const smuggled = await post("/api/tts-hd", { text: text(2000) }, { "payment-signature": credential(q1.pr, q1.byNet[BASE_NET], "0x" + "b2".repeat(32)) });
   ok(smuggled.status === 402 && verifies === v0 && speechCalls === s0, `a 1-char payment with a 2,000-char body is refused at the paywall, never verified or spoken (${smuggled.status})`);
 
-  // 4. over the cap: the 402 quotes the ceiling; paid, refused before any spend
+  // 4. over the cap: unpaid, refused 400 before any quote (the pre-payment
+  // input check); paid at the ceiling, which is the most the route ever asks,
+  // refused before any spend
   const cap = TTS_TIERS.tts.maxChars;
-  const over = await quoteOf("/api/tts", { text: text(cap + 1) });
-  ok(over.byNet[BASE_NET]?.amount === micro(ttsQuoteUsd("tts", cap)), `${cap + 1} chars quotes the ceiling, never more (${over.byNet[BASE_NET]?.amount})`);
+  const overUnpaid = await quoteOf("/api/tts", { text: text(cap + 1) });
+  ok(overUnpaid.status === 400 && !overUnpaid.pr, `${cap + 1} chars is refused before any quote (${overUnpaid.status})`);
+  const over = await quoteOf("/api/tts", { text: text(cap) });
+  ok(over.byNet[BASE_NET]?.amount === micro(ttsQuoteUsd("tts", cap)), `${cap} chars quotes the ceiling (${over.byNet[BASE_NET]?.amount})`);
   const s1 = settles, sp1 = speechCalls;
   const overPaid = await post("/api/tts", { text: text(cap + 1) }, { "payment-signature": credential(over.pr, over.byNet[BASE_NET], "0x" + "c3".repeat(32)) });
   const overBody = await overPaid.json().catch(() => ({}));

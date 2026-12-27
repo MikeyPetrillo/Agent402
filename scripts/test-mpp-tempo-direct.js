@@ -10,6 +10,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const TREASURY = "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0";
 process.env.TEMPO_RECIPIENT_ADDRESS = TREASURY;
 process.env.TEMPO_API_KEY = "test-tempo-key";
+process.env.TEMPO_CURRENCY = "pathusd"; // the token this suite's credentials pay in (unset would offer USDC.e then OUSD)
 process.env.SANCTIONS_SCREEN_FILE = (await import("node:path")).join((await import("node:os")).tmpdir(), `tempo-direct-screen-${process.pid}.json`);
 // The gate case below reads the in-process hang-up budget (a REDIS_URL in the
 // caller's environment would make reservations promises on a shared store).
@@ -66,7 +67,7 @@ globalThis.fetch = realFetch;
   const LISTED = "0xbad0000000000000000000000000000000000002"; // in the fixture
   const CLEAN = "0x1234567890123456789012345678901234567890";
   const SECRET = "k", REALM = "t.local";
-  const PATH_USD = "0x20c0000000000000000000000000000000000000"; // the default currency
+  const PATH_USD = "0x20c0000000000000000000000000000000000000"; // the currency this suite lists
   const cred = (source) => Credential.serialize({ challenge: Challenge.from({ secretKey: SECRET, realm: REALM, method: "tempo", intent: "charge", request: { amount: "1000", currency: PATH_USD, decimals: 6, recipient: TREASURY, methodDetails: { chainId: 4217 } }, expires: new Date(Date.now() + 60_000).toISOString() }), payload: { type: "transaction", signature: "0x76" + "00".repeat(60) }, source: `did:pkh:eip155:4217:${source}` });
   let broadcasts = 0, runs = 0;
   const seen = new Map(); // source -> { req, settled: [] }

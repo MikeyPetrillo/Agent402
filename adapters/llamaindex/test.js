@@ -1,7 +1,9 @@
 // Smoke test for agent402-function-tools. Expects a FREE_MODE server reachable at
-// AGENT402_BASE_URL (defaults to http://localhost:3000). Self-installs
+// AGENT402_BASE_URL (unset: the test boots its own on port 0). Self-installs
 // agent402-client and llamaindex if they're not in node_modules.
 import { execSync } from "node:child_process";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +30,9 @@ for (const dep of ["agent402-client", "llamaindex"]) {
 }
 
 const { agent402Tools, agent402Execute } = await import("./index.js");
-const BASE = process.env.AGENT402_BASE_URL || "http://localhost:3000";
+// The server AGENT402_BASE_URL names, else a FREE_MODE boot of this repository on port 0.
+const { adapterTestServer } = await import("../../scripts/lib/adapter-test-server.js");
+const { base: BASE } = await adapterTestServer("agent402-function-tools");
 
 async function main() {
   const { tools, execute } = await agent402Tools({ baseUrl: BASE, slugs: ["hash"] });
@@ -52,6 +56,29 @@ async function main() {
   const out = await callable.call(hashTool, { text: "hello world", algo: "sha256" });
   if (!out || typeof out !== "object") throw new Error("expected an object from tool.call");
   if (!out.hex && !out.digest && !out.hash) throw new Error(`expected a hash field in: ${JSON.stringify(out)}`);
+
+  // An answer with nulls, through the framework's own steps: it takes the
+  // result (assertIsJSONValue) and writes it for the model with the double
+  // quotes taken off (stringifyJSONToMessageContent). Every word arrives.
+  {
+    const { assertIsJSONValue, stringifyJSONToMessageContent } = await import(createRequire(join(HERE, "node_modules", "llamaindex", "package.json")).resolve("@llamaindex/core/utils"));
+    const answer = { verdict: "pass", note: null, rows: [{ name: "a b", link: null }] };
+    const svc = createServer((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.url === "/openapi.json" ? { paths: { "/api/nulls": { post: { operationId: "nulls", summary: "nulls", requestBody: { content: { "application/json": { schema: { type: "object", properties: {} } } } } } } } } : req.url === "/api/pricing" ? { endpoints: [{ slug: "nulls", path: "/api/nulls", method: "POST", price: "$0.001", computePayable: true }] } : answer));
+    });
+    await new Promise((r) => svc.listen(0, "127.0.0.1", r));
+    try {
+      const kit = await agent402Tools({ baseUrl: `http://127.0.0.1:${svc.address().port}`, slugs: ["nulls"], freeOnly: false });
+      const given = await kit.tools[0].call({});
+      assertIsJSONValue(given);
+      const read = stringifyJSONToMessageContent(given);
+      if (!/verdict: pass/.test(read) || !/note: null/.test(read) || !/name: a b/.test(read) || /\\/.test(read)) throw new Error(`the model reads a garbled answer: ${read}`);
+      if (JSON.stringify(await kit.execute("nulls", {})) !== JSON.stringify(answer)) throw new Error("execute() should return the answer unchanged");
+      if (!/\\verdict\\/.test(stringifyJSONToMessageContent(JSON.stringify(answer)))) throw new Error("control: JSON text is garbled by the framework");
+      console.log("ok - an answer with nulls reaches the model whole, and execute() returns it unchanged");
+    } finally { svc.closeAllConnections?.(); svc.close(); }
+  }
 
   // Standalone executor agrees.
   const exec = agent402Execute({ baseUrl: BASE });

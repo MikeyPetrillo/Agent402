@@ -887,6 +887,16 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
     const down = await throwsWith(() => makeDecideHandler({ ledger: ledger2, now })({ task: "x", depth: "plan" }, mkReq()), 503, "The decision service is unreachable. Nothing was charged. Retry shortly.", "a service refusal from callService carries the sentence on a route call");
     const downStep = await throwsWith(() => makeDecideHandler({ ledger: ledger2, now })({ task: "x", depth: "plan" }), 503, "unreachable", "...and the same refusal request-less");
     ok(down && downStep && !/charged/i.test(downStep.message), `...prints no claim there (${downStep?.message})`);
+    // The service up and still loading its index (a restart): its 503 and its wait reach the buyer as a 503 that is not charged.
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: "the decision index is still loading - retry shortly", loading: true }), { status: 503, headers: { "Retry-After": "30" } });
+    const loading = await throwsWith(() => makeDecideHandler({ ledger: ledger2, now })({ task: "x", depth: "plan" }, mkReq()), 503, "The decision service is starting and its index is still loading. Nothing was charged. Retry shortly.", "a service still loading its index is a 503 that says so, not charged");
+    ok(loading?.retryAfter === 30, `...and carries the service's wait as Retry-After (${loading?.retryAfter})`);
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: "busy" }), { status: 503, headers: { "Retry-After": "999999" } });
+    const busy = await throwsWith(() => makeDecideHandler({ ledger: ledger2, now })({ task: "x", depth: "plan" }, mkReq()), 503, "The decision service failed. Nothing was charged. Retry shortly.", "CONTROL: any other 503 from the service reads as before");
+    ok(busy?.retryAfter === 300, `...with its wait bounded at 5 minutes (${busy?.retryAfter})`);
+    globalThis.fetch = async () => new Response("{}", { status: 500, headers: { "Retry-After": "30" } });
+    const broke = await throwsWith(() => makeDecideHandler({ ledger: ledger2, now })({ task: "x", depth: "plan" }, mkReq()), 502, "The decision service failed.", "CONTROL: a 500 from the service is a 502, as before");
+    ok(broke && !("retryAfter" in broke), "...and names no wait");
   }
   // A Tempo-paid decision is bounded inside the credential's settle window.
   let sentDeadline = 0;

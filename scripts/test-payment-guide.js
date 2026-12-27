@@ -11,19 +11,25 @@
 //      or, with PAYMENT_GUIDE_BASE_TREE=<a checkout of the batch base>, that
 //      tree's own server: every pre-existing field of A's 402 must equal B's
 //   C  Polygon as the only network, so the stated price carries the premium
+//   D  credits on sale, so the block and the pages that explain payment offer
+//      the credits header (and A, with credits off, offers none)
+// The block also names the free trial a caller has left on a proof-of-work
+// tool (the X-Trial-Available header's URL; run here until it is used up).
 // Checked on a flat tool, a proof-of-work tool and the metered route: the
 // price equals /api/pricing and the accept it names, the metered block names
 // the model the caller sent, the links answer, and nothing but the caller's
 // own inputs and the total is in the block.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { paymentGuide, quoteInputs, usdText, HOW_TO_PAY_PATH, HOW_SENTENCE, PAY_HEADING } from "../src/payment-guide.js";
 import { REFUND_TERMS_PATH } from "../src/refund-terms-path.js";
+import { TRIAL_LIMITS_LABEL, TRIAL_PER_TOOL_HOUR, TRIAL_IP_HOUR, TRIAL_LIMITS_WORDS, CREDITS_HEADER, CREDITS_BUYER_SENTENCE, creditsBuyerNote, trialSentence, creditsNoSdkSentence } from "../src/no-wallet-paths.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -32,8 +38,14 @@ const ORIGIN = "https://tools.example";
 const OP = "eip155:137", BASE_NET = "eip155:8453";
 const PREMIUM_USD = 0.001;
 // The whole block, and the most it may add to a 402 body.
-const BLOCK_KEYS = ["price", "network", "how", "quote", "noWallet", "docs", "howToPay", "mcp", "refundTerms"];
-const MAX_ADDED_BYTES = 600;
+const BLOCK_KEYS = ["price", "network", "how", "quote", "noWallet", "credits", "docs", "howToPay", "mcp", "refundTerms"];
+// Body only (the PAYMENT-REQUIRED header never carries the block, checked
+// below). 600 until the block named the trial and the credits header; the
+// largest served block is a proof-of-work tool with credits on sale. The
+// example answer is not linked from the block: the mirrored offer carries it
+// (extensions.bazaar.info.output.example), and a link did not fit the bound
+// on the body's own fields (scripts/test-bazaar-contracts.js).
+const MAX_ADDED_BYTES = 850;
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -50,11 +62,21 @@ const microOf = (usd) => Math.round(Number(String(usd ?? "").replace(/[^0-9.]/g,
   ok(pow.noWallet?.method === "proof-of-work" && pow.noWallet.price === "free" && pow.noWallet.how === `${ORIGIN}/api/pow`, "a proof-of-work tool names the free path and its documented flow");
   ok(!("noWallet" in g), "control: a tool without a free tier names no wallet-free path");
   ok(paymentGuide({ price: "see /api/pricing", network: "base", baseUrl: ORIGIN }) === null && paymentGuide({ price: "$0.01", network: "", baseUrl: ORIGIN }) === null, "no readable price or no network: no block");
+  // The trial a caller has left, and the credits header.
+  const trial = { url: `${ORIGIN}/api/hash?trial=1`, limits: TRIAL_LIMITS_LABEL };
+  const full = paymentGuide({ price: "$0.001", network: "base", baseUrl: ORIGIN, powEligible: true, trial, credits: true });
+  ok(JSON.stringify(Object.keys(full)) === JSON.stringify(BLOCK_KEYS.filter((k) => k !== "quote")), `the fullest flat block, in order: ${Object.keys(full).join(",")}`);
+  ok(full.noWallet.trial.url === trial.url && full.noWallet.trial.limits === undefined && TRIAL_LIMITS_LABEL === `${TRIAL_PER_TOOL_HOUR} per tool per hour, ${TRIAL_IP_HOUR} per hour per client`, `a trial left is named with the gate's own limits (${full.noWallet.trial.limits})`);
+  ok(!("trial" in pow.noWallet) && !("trial" in (paymentGuide({ price: "$0.001", network: "base", baseUrl: ORIGIN, powEligible: false, trial }).noWallet || {})), "control: no trial left, or no proof-of-work tool: no trial named");
+  ok(full.credits.header === CREDITS_HEADER && CREDITS_HEADER === "Authorization: Bearer a402_<key>" && JSON.stringify(Object.keys(full.credits)) === '["header","note"]', `credits on sale: the one header (${full.credits.header})`);
+  ok(full.credits.note === creditsBuyerNote(ORIGIN) && full.credits.note.includes(`buys it by card at ${ORIGIN}/credits;`) && /ask your operator/.test(full.credits.note) && /person buys the key by card in a browser/.test(CREDITS_BUYER_SENTENCE) && /asks its operator/.test(CREDITS_BUYER_SENTENCE), "and that a person buys it in a browser, so an agent asks its operator (the short note here, the full sentence on the pages)");
+  ok(!("credits" in g) && !("credits" in pow), "control: credits not offered to the builder: no credits field");
+  ok(full.how === HOW_SENTENCE && full.docs === g.docs && full.howToPay === g.howToPay, "the x402 sentence and the links are unchanged beside them");
   ok(usdText(0.0105) === "$0.0105" && usdText(0.002) === "$0.002" && usdText(1) === "$1" && usdText(0.0000019) === "$0.000002", "a quote is spelled to the micro-dollar with trailing zeros cut");
   ok(JSON.stringify(quoteInputs({ model: "anthropic/claude-haiku-5.5", max_tokens: 200, messages: [] }, "187")) === JSON.stringify({ model: "anthropic/claude-haiku-5.5", requestBytes: 187, maxOutputTokens: 200 }), "a quote echoes the model sent, the request size and the output cap");
   ok(JSON.stringify(quoteInputs({ model: "x".repeat(300), max_tokens: -5 }, undefined)) === "{}" && !("model" in quoteInputs({ model: "<script>" }, 0)) && !("model" in quoteInputs({ model: { a: 1 } }, 0)), "a model id that is not shaped like one, a missing size and a bad cap are left out");
   ok(quoteInputs({ max_completion_tokens: 64 }, 10).maxOutputTokens === 64 && quoteInputs({ max_output_tokens: 32 }, 10).maxOutputTokens === 32, "the output cap is read under each wire's name");
-  ok(Buffer.byteLength(JSON.stringify({ payment: paymentGuide({ price: "$0.123456", network: "robinhood", baseUrl: "https://agent402.tools", powEligible: true, quote: quoteInputs({ model: "a".repeat(120), max_tokens: 128000 }, 4_000_000) }) })) <= MAX_ADDED_BYTES + 150, "the largest block stays small");
+  ok(Buffer.byteLength(JSON.stringify({ payment: paymentGuide({ price: "$0.123456", network: "robinhood", baseUrl: "https://agent402.tools", powEligible: true, trial: { url: "https://agent402.tools/api/unit-convert-temperature-scale?trial=1", limits: TRIAL_LIMITS_LABEL }, credits: true, quote: quoteInputs({ model: "a".repeat(120), max_tokens: 128000 }, 4_000_000) }) })) <= MAX_ADDED_BYTES + 250, "the largest block stays small (every field at once, with a long model id and route)");
 }
 
 // ---- Part 2: the served 402 ---------------------------------------------------------
@@ -154,7 +176,9 @@ const ask = async (url, { path, body }, headers = {}) => {
 const acceptOn = (body, network) => (body?.accepts || []).find((a) => a.network === network && a.scheme === "exact");
 
 try {
-  const [A, B, C] = await Promise.all([
+  const [D, A, B, C] = await Promise.all([
+    // Credits on sale (a placeholder card key: nothing here reaches the processor).
+    bootOffering(["base", "polygon"], "credits", { CREDITS_SALES: "on", STRIPE_SECRET_KEY: "sk_test_payment_guide_placeholder" }),
     bootOffering(["base", "polygon"], "a", {}),
     BASE_TREE ? bootOffering(["base", "polygon"], "base-tree", {}, BASE_TREE) : bootOffering(["base", "polygon"], "off", { PAYMENT_GUIDE_402: "off" }),
     bootOffering(["polygon"], "c", { NETWORK: "polygon", PAYMENT_NETWORKS: "polygon" }),
@@ -228,6 +252,74 @@ try {
     ok(a.header && isDeepStrictEqual(a.header, b.header) && !JSON.stringify(a.header).includes("howToPay"), `${name}: the PAYMENT-REQUIRED header is the same object and does not carry the block`);
     const added = a.bytes - b.bytes;
     ok(added > 0 && added <= MAX_ADDED_BYTES, `${name}: the body grew ${added} bytes (${b.bytes} -> ${a.bytes}), at most ${MAX_ADDED_BYTES}`);
+  }
+
+  // -- the trial: named while this caller has one, with the header's URL; it runs; then it is not named --
+  {
+    const call = (q = "") => fetch(`${A}/api/hash${q}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hello" }) });
+    const first = await call();
+    const fb = await first.json();
+    const headerUrl = first.headers.get("x-trial-available");
+    ok(headerUrl === `${ORIGIN}/api/hash?trial=1` && fb.payment?.noWallet?.trial?.url === headerUrl && fb.payment.noWallet.trial.limits === undefined, `proof-of-work tool: the block names the trial URL the X-Trial-Available header carries, with its limits (${JSON.stringify(fb.payment?.noWallet?.trial)})`);
+    ok(!("trial" in (got.flat.a.json?.payment?.noWallet || {})) && !got.flat.a.json?.payment?.noWallet, "wallet-only tool: no trial and no free path named");
+    const runs = [];
+    for (let i = 0; i < TRIAL_PER_TOOL_HOUR; i++) { const r = await call("?trial=1"); runs.push(`${r.status}/${r.headers.get("x-trial-accepted")}/${Boolean(r.headers.get("payment-response"))}`); await r.arrayBuffer(); }
+    ok(runs.every((x) => x === "200/true/false"), `the trial URL runs the tool with no payment and no puzzle, ${TRIAL_PER_TOOL_HOUR} time(s) (${runs.join(", ")})`);
+    const spent = await call("?trial=1");
+    const sb = await spent.json();
+    ok(spent.status === 402 && spent.headers.get("x-trial-exhausted") === "true" && spent.headers.get("x-trial-limits") === TRIAL_LIMITS_LABEL && !spent.headers.get("x-trial-available"), `past the per-tool figure the trial answers 402 and says so (${spent.status}, ${spent.headers.get("x-trial-limits")})`);
+    ok(sb.payment?.noWallet?.method === "proof-of-work" && !("trial" in sb.payment.noWallet), "and that 402's block names proof-of-work and no trial");
+    const wallet = await fetch(`${A}/api/extract?trial=1`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(REQUESTS.flat.body) });
+    ok(wallet.status === 402 && !wallet.headers.get("x-trial-accepted") && !wallet.headers.get("x-trial-available"), `control: a wallet-only tool takes no trial (${wallet.status})`);
+  }
+
+  // -- the API reference types the trial's default limits: the gate's, read with none of its variables set --
+  {
+    const label = execFileSync(process.execPath, ["--input-type=module", "-e", 'import("./src/no-wallet-paths.js").then((m) => console.log(m.TRIAL_LIMITS_LABEL))'],
+      { cwd: ROOT, encoding: "utf8", env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^TRIAL_/.test(k))) }).trim();
+    const row = readFileSync(join(ROOT, "wiki", "API-Reference.md"), "utf8").split("\n").find((l) => l.startsWith("| Free trial (`?trial=1`")) || "";
+    ok(row.includes(`| ${label} |`) && /Proof-of-work tools only/.test(row), `wiki/API-Reference.md lists the trial with the default limits (${label}) and its scope`);
+  }
+
+  // -- the example answer: in the mirrored offer of the same body, so the block needs no link to it --
+  {
+    for (const name of ["flat", "pow"]) {
+      const example = got[name].a.json?.extensions?.bazaar?.info?.output?.example;
+      ok(example && Object.keys(example).length > 0 && !("exampleAnswer" in (got[name].a.json?.payment || {})), `${name}: the 402 body carries the published example answer in its mirrored offer (${Object.keys(example || {}).slice(0, 4).join(", ")})`);
+    }
+  }
+
+  // -- credits: offered where a key pays and one can be bought, and nowhere else --
+  {
+    const on = await ask(D, REQUESTS.flat);
+    const c = on.json?.payment?.credits;
+    ok(on.status === 402 && c?.header === CREDITS_HEADER && c.note === creditsBuyerNote(ORIGIN) && on.json.cardCredits === `${ORIGIN}/credits`, `credits on sale: a wallet-only tool's block names the one header and who buys the key, beside the body's cardCredits link (${JSON.stringify(c)}, ${on.json.cardCredits})`);
+    ok(on.json.payment.how === HOW_SENTENCE && JSON.stringify(on.json.accepts) === JSON.stringify(got.flat.a.json.accepts), "and the x402 sentence and the offer are the ones a boot without credits serves");
+    ok(!("credits" in (got.flat.a.json?.payment || {})) && !("credits" in (got.pow.a.json?.payment || {})), "control: credits not on sale, no credits field");
+    const dPricing = await (await fetch(`${D}/api/pricing`)).json();
+    const bound = (dPricing.endpoints || []).find((e) => e.identityBound === true && e.method === "POST");
+    const br = bound ? await fetch(`${D}${bound.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }) : null;
+    const bb = br ? await br.json().catch(() => null) : null;
+    ok(bound && br.status === 402 && bb?.payment && !("credits" in bb.payment) && !("cardCredits" in bb), `credits on sale: an identity-bound tool, which a key does not pay, names no credits header and no credits link (${bound?.path}, ${br?.status})`);
+    const added = Buffer.byteLength(JSON.stringify({ payment: (await ask(D, REQUESTS.pow)).json?.payment })) - 2;
+    ok(added <= MAX_ADDED_BYTES, `the largest served block (a proof-of-work tool, credits on sale) is ${added} bytes, at most ${MAX_ADDED_BYTES}`);
+    // The pages that explain payment say the same, each from the same sentences.
+    const md = await (await fetch(`${D}/agents.md`)).text();
+    const offMd = await (await fetch(`${A}/agents.md`)).text();
+    const tick = (x) => `\`${x}\``;
+    ok(md.includes(creditsNoSdkSentence({ code: tick })) && md.includes(CREDITS_BUYER_SENTENCE) && md.includes(trialSentence({ code: tick })) && md.includes(TRIAL_LIMITS_WORDS), "/agents.md (the block's howToPay): the credits header, who buys the key, and the trial with its limits");
+    ok(!offMd.includes(CREDITS_BUYER_SENTENCE) && !offMd.includes("Credits key") && offMd.includes(trialSentence({ code: tick })), "control: credits not on sale, /agents.md names no credits key and still names the trial");
+    const full = await (await fetch(`${D}/llms-full.txt`)).text();
+    ok(full.includes(creditsNoSdkSentence()) && full.includes(CREDITS_BUYER_SENTENCE) && full.includes(trialSentence({ code: tick })), "/llms-full.txt: the same three sentences");
+    const text = (html) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+    const scripts = text(await (await fetch(`${D}/docs/scripts`)).text());
+    const offScripts = text(await (await fetch(`${A}/docs/scripts`)).text());
+    ok(scripts.includes("no x402 client and nothing to sign") && scripts.includes(CREDITS_BUYER_SENTENCE) && scripts.includes("curl cannot sign, so this small script does:") && scripts.includes("To pay from curl alone, use a credits key."), "/docs/scripts: the credits key is the way with nothing to sign, a person buys it, and the wallet section points back to it");
+    ok(!offScripts.includes(CREDITS_BUYER_SENTENCE) && !offScripts.includes("To pay from curl alone") && offScripts.includes("curl cannot sign, so this small script does:"), "control: credits not on sale, /docs/scripts offers neither and keeps the x402 steps");
+    const pay = text(await (await fetch(`${D}/how-to-pay`)).text());
+    const offPay = text(await (await fetch(`${A}/how-to-pay`)).text());
+    ok(pay.includes(creditsNoSdkSentence()) && pay.includes(CREDITS_BUYER_SENTENCE) && pay.includes(trialSentence()), "/how-to-pay: the same, with the trial under the free tier");
+    ok(!offPay.includes(CREDITS_BUYER_SENTENCE) && offPay.includes(trialSentence()), "control: credits not on sale, /how-to-pay names the trial only");
   }
 
   // -- a refused credential keeps its own explanation --

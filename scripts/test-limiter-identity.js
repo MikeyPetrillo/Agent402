@@ -83,7 +83,7 @@ const { mailboxKey } = await import("../src/mailbox-key.js");
 const LIMITERS = {
   // createLimiter / createRateLimiter (src/rate-limit.js folds every key through limiterKey)
   "answer-share": { identity: "network", driven: "here" }, "answer-share-page": { identity: "network", driven: "here" }, "answer-share-card": { identity: "network", driven: "here" },
-  "mcp": { identity: "network", driven: "here" }, "mcp-transport": { identity: "network", driven: "here" }, "mcp-transport-paid": { identity: "network", driven: "here" },
+  "mcp": { identity: "network", driven: "here" }, "mcp-transport": { identity: "network", driven: "here" }, "mcp-refused-payment": { identity: "network", driven: "test-mcp-paying-calls.js" },
   "pow-http": { identity: "network", driven: "here" }, "trial-tool": { identity: "network", driven: "test-first-call-allowance.js" }, "trial-ip": { identity: "network", driven: "here" },
   "posthog-proxy": { identity: "network", driven: "here" }, "checkout": { identity: "network", driven: "here" }, "credits-refund": { identity: "network", driven: "here" },
   "credits-revoke": { identity: "network", driven: "here" }, "session-read": { identity: "network", driven: "here" }, "fund-resolve": { identity: "service", driven: "here" },
@@ -109,7 +109,9 @@ const LIMITERS = {
   "onramp-challenge": { identity: "network", driven: "here" }, // the Onramp link route's unsigned requests (its challenges), on clientIp like onramp-session
   "reputation-owner": { identity: "network", driven: "here" },
   // the seller ads (createRateLimiter on clientIp, src/seller-ads-routes.js): an order, the checks that reach a seller, and the private page
-  "seller-ads-order": { identity: "network", driven: "here" }, "seller-ads-check": { identity: "network", driven: "here" }, "seller-ads-read": { identity: "network", driven: "here" },
+  "seller-ads-order": { identity: "network", driven: "here" }, "seller-ads-try": { identity: "network", driven: "here" }, "seller-ads-check": { identity: "network", driven: "here" }, "seller-ads-read": { identity: "network", driven: "here" },
+  // searches counted for the seller ads' audience figures, on clientIp (src/ad-audience.js): past it a search is answered as ever and not counted
+  "ad-audience-search": { identity: "network", driven: "test-seller-ads.js" },
   // a refund's code, asked by the owner's workflow: one bucket for each of its two routes
   "seller-ads-refund-check": { identity: "service", driven: "here" }, "seller-ads-refund-send": { identity: "service", driven: "here" },
   "credits-start": { identity: "network", driven: "test-credits-start.js" }, // the credits example buttons and runs (src/credits-account.js, on limiterKey(clientIp): an IPv6 /64 is one caller)
@@ -128,12 +130,14 @@ const LIMITERS = {
   // proof-of-work challenge issuance (src/pow-challenge-limit.js, wired in server.js)
   "pow-challenge": { identity: "network", driven: "here" },
   // registration limiters (src/registration-limits.js, keyed on limiterKey(req.ip) by server.js)
-  "reg:reputation-recheck": { identity: "network", driven: "test-register-recheck-cooldown.js" }, "reg:x402": { identity: "network", driven: "test-registration-limits-redis.js" }, "reg:mpp": { identity: "network", driven: "test-registration-limits-redis.js" },
+  "reg:reputation-recheck": { identity: "network", driven: "test-register-recheck-cooldown.js" }, "reg:owner-choice": { identity: "network", driven: "test-seller-first-use.js" }, "reg:index-check": { identity: "network", driven: "test-seller-live-check.js" }, "index-validate": { identity: "network", driven: "test-seller-first-use.js" }, "reg:x402": { identity: "network", driven: "test-registration-limits-redis.js" }, "reg:mpp": { identity: "network", driven: "test-registration-limits-redis.js" },
   // the connector sign-in's counters (src/mcp-oauth.js)
   "mcpo:fails": { identity: "credential", driven: "here" }, "mcpo:bearer-bad": { identity: "network", driven: "test-mcp-oauth.js" },
   "mcpo:send-ip": { identity: "network", driven: "here" }, "mcpo:send-email": { identity: "pair", driven: "here" }, "mcpo:send-email-day": { identity: "pair", driven: "here" },
-  "mcpo:send-mailbox-day": { identity: "mailbox", driven: "here" }, "mcpo:send-mailbox-cold-day": { identity: "mailbox", driven: "here" },
+  "mcpo:send-mailbox-day": { identity: "mailbox", driven: "here" }, "mcpo:send-mailbox-cold-day": { identity: "mailbox", driven: "here" }, "mcpo:send-mailbox-owner-day": { identity: "mailbox", driven: "test-mcp-oauth.js" },
   "mcpo:send-net-hour": { identity: "network", driven: "here" }, "mcpo:send-net-day": { identity: "network", driven: "here" }, "mcpo:send-wide-day": { identity: "wide", driven: "here" },
+  "mcpo:send-site-hour": { identity: "wide", driven: "test-mcp-oauth.js" },
+  "mcpo:send-email-wide-day": { identity: "pair", driven: "test-mcp-oauth.js" },
   "mcpo:send-global": { identity: "service", driven: "here" }, "mcpo:register": { identity: "network", driven: "here" }, "mcpo:authorize": { identity: "network", driven: "test-mcp-oauth.js" },
   "mcpo:buy": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token-client": { identity: "pair", driven: "test-mcp-oauth-token-lockout.js" },
   // the balance page's send budgets (src/credits-account.js)
@@ -446,7 +450,7 @@ await drive({
     });
     // The counts a refused ask charged and gives back (the requester's own
     // per-address and per-mailbox rate counters are its own, and stay).
-    const GIVEN_BACK = new Set(["send-email-day", "send-mailbox-day", "send-mailbox-cold-day", "send-net-hour", "send-net-day", "send-wide-day", "send-global"].map((n) => `mcpo-${n}`));
+    const GIVEN_BACK = new Set(["send-email-day", "send-email-wide-day", "send-mailbox-day", "send-mailbox-cold-day", "send-mailbox-owner-day", "send-net-hour", "send-site-hour", "send-net-day", "send-wide-day", "send-global"].map((n) => `mcpo-${n}`));
     // A refused code-mail ask gives back every count it charged: network A's
     // refused asks for one mailbox leave nothing another requester is judged
     // by, so network B's first send to that mailbox is served.

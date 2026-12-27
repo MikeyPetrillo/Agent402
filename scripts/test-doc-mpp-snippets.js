@@ -9,6 +9,7 @@
 // server or its stub facilitator fails the run.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { createServer } from "node:http";
 import * as mppxClient from "mppx/client";
 import * as viemAccounts from "viem/accounts";
@@ -64,7 +65,7 @@ ok(ADAPTER_DOCS.every((f) => adapterBlocks.some((b) => b.file === f)), `each ada
       if (!mods[mod]) { bad.push(`${file}: imports ${mod}`); continue; }
       for (const n of names.split(",").map((x) => x.trim()).filter(Boolean)) if (!(n in mods[mod])) bad.push(`${file}: ${mod} has no export ${n}`);
     }
-    try { new (async () => {}).constructor(code.replace(/^import\s.*$/gm, "").replace(/^export\s+/gm, "")); } catch (e) { bad.push(`${file}: does not compile (${String(e.message).slice(0, 60)})`); }
+    try { new (async () => {}).constructor(stripTypeScriptTypes(code).replace(/^import\s.*$/gm, "").replace(/^export\s+/gm, "")); } catch (e) { bad.push(`${file}: does not compile (${String(e.message).slice(0, 60)})`); }
   }
   ok(bad.length === 0, `each adapter README's mppx block compiles and imports only real exports (${bad.join("; ") || "all do"})`);
 }

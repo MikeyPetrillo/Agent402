@@ -21,6 +21,10 @@ export const KEY_SERVICE = "agent402-mcp";
 export const KEY_ACCOUNT = "AGENT_KEY";
 export const KEY_LABEL = "Agent402 wallet key";
 export const KEY_FILE_NAME = "wallet-key";
+// The prepaid credits key `npx agent402-mcp login` stores: its own item in the
+// same stores, so a wallet key and a credits key never overwrite each other.
+export const CREDITS_SLOT = Object.freeze({ account: "AGENT402_CREDITS_KEY", label: "Agent402 credits key", fileName: "credits-key", winTarget: "agent402-mcp-credits" });
+const WALLET_SLOT = Object.freeze({ account: KEY_ACCOUNT, label: KEY_LABEL, fileName: KEY_FILE_NAME, winTarget: KEY_SERVICE });
 export const KEY_STORE_ENV = "AGENT402_KEY_STORE";
 const STORES = new Set(["macos", "windows", "secret-tool", "file", "off"]);
 const RUN_TIMEOUT_MS = 15_000;
@@ -68,32 +72,35 @@ public static class A402Cred {
 }
 "@`;
 const POWERSHELL = ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]];
-export const WIN_WRITE_SCRIPT = `$ErrorActionPreference = 'Stop'${WIN_CRED_TYPE}
-[A402Cred]::Write('${KEY_SERVICE}', '${KEY_ACCOUNT}', [Console]::In.ReadLine().Trim())`;
-export const WIN_READ_SCRIPT = `$ErrorActionPreference = 'Stop'${WIN_CRED_TYPE}
-$v = [A402Cred]::Read('${KEY_SERVICE}'); if ($v) { [Console]::Out.Write($v) } else { exit 44 }`;
+const winWriteScript = (slot) => `$ErrorActionPreference = 'Stop'${WIN_CRED_TYPE}
+[A402Cred]::Write('${slot.winTarget}', '${slot.account}', [Console]::In.ReadLine().Trim())`;
+const winReadScript = (slot) => `$ErrorActionPreference = 'Stop'${WIN_CRED_TYPE}
+$v = [A402Cred]::Read('${slot.winTarget}'); if ($v) { [Console]::Out.Write($v) } else { exit 44 }`;
+export const WIN_WRITE_SCRIPT = winWriteScript(WALLET_SLOT);
+export const WIN_READ_SCRIPT = winReadScript(WALLET_SLOT);
 
-const keyFile = (dir) => join(dir, KEY_FILE_NAME);
+const keyFile = (dir, slot = WALLET_SLOT) => join(dir, slot.fileName);
 
 /** Store `key`. Returns { stored: true, kind, where, warning? } or { stored: false, kind, reason }. */
 // `stagingName` fixes the staging file name (tests only); unset, it is random.
-export function storeKey(key, { kind, dir, run = runCommand, stagingName = null } = {}) {
+// `slot` names which key (the wallet key unless CREDITS_SLOT is passed).
+export function storeKey(key, { kind, dir, run = runCommand, stagingName = null, slot = WALLET_SLOT } = {}) {
   const line = `${String(key).trim()}\n`;
   if (kind === "macos") {
     // Interactive mode reads the command on stdin, so the key is not an argument.
-    const r = run("security", ["-i"], { input: `add-generic-password -U -s ${KEY_SERVICE} -a ${KEY_ACCOUNT} -l "${KEY_LABEL}" -w ${String(key).trim()}\n` });
-    const back = r.status === 0 ? run("security", ["find-generic-password", "-s", KEY_SERVICE, "-a", KEY_ACCOUNT, "-w"]) : null;
-    if (back && back.status === 0 && back.stdout.trim() === String(key).trim()) return { stored: true, kind, where: `the macOS Keychain (item "${KEY_SERVICE}", account ${KEY_ACCOUNT})` };
+    const r = run("security", ["-i"], { input: `add-generic-password -U -s ${KEY_SERVICE} -a ${slot.account} -l "${slot.label}" -w ${String(key).trim()}\n` });
+    const back = r.status === 0 ? run("security", ["find-generic-password", "-s", KEY_SERVICE, "-a", slot.account, "-w"]) : null;
+    if (back && back.status === 0 && back.stdout.trim() === String(key).trim()) return { stored: true, kind, where: `the macOS Keychain (item "${KEY_SERVICE}", account ${slot.account})` };
     return { stored: false, kind, reason: "the macOS Keychain did not accept the key" };
   }
   if (kind === "windows") {
-    const r = run(POWERSHELL[0], [...POWERSHELL[1], WIN_WRITE_SCRIPT], { input: line });
-    if (r.status === 0) return { stored: true, kind, where: `Windows Credential Manager (generic credential "${KEY_SERVICE}")` };
+    const r = run(POWERSHELL[0], [...POWERSHELL[1], winWriteScript(slot)], { input: line });
+    if (r.status === 0) return { stored: true, kind, where: `Windows Credential Manager (generic credential "${slot.winTarget}")` };
     return { stored: false, kind, reason: "Windows Credential Manager did not accept the key" };
   }
   if (kind === "secret-tool") {
-    const r = run("secret-tool", ["store", `--label=${KEY_LABEL}`, "service", KEY_SERVICE, "account", KEY_ACCOUNT], { input: String(key).trim() });
-    if (r.status === 0) return { stored: true, kind, where: `the Secret Service keyring (service ${KEY_SERVICE}, account ${KEY_ACCOUNT})` };
+    const r = run("secret-tool", ["store", `--label=${slot.label}`, "service", KEY_SERVICE, "account", slot.account], { input: String(key).trim() });
+    if (r.status === 0) return { stored: true, kind, where: `the Secret Service keyring (service ${KEY_SERVICE}, account ${slot.account})` };
     return { stored: false, kind, reason: "the Secret Service keyring did not accept the key (is a keyring running?)" };
   }
   if (kind === "file") {
@@ -103,7 +110,7 @@ export function storeKey(key, { kind, dir, run = runCommand, stagingName = null 
     const shared = { stored: false, kind, reason: `other users can write to the config folder ${dir}, so the key is not kept there; make it yours and private (chmod 700) or set AGENT402_CONFIG_DIR to a folder only you can write` };
     try { ensureConfigDir(dir); } catch (e) { if (e?.code === CONFIG_DIR_SHARED) return shared; throw e; }
     if (configDirProblem(dir)) return shared;
-    const path = keyFile(dir);
+    const path = keyFile(dir, slot);
     // Staged under a random name in the same folder, created exclusively
     // (never an existing file, never through a symlink) as 0600, then renamed
     // over the key's own name (a rename replaces a link, never follows it):
@@ -128,9 +135,9 @@ const currentUid = () => (typeof process.getuid === "function" ? process.getuid(
  * write. A file another local user planted is never read, so its wallet is
  * never used or shown. `uid` and `platform` are for tests.
  */
-export function keyFileProblem(dir, { uid = currentUid(), platform = process.platform } = {}) {
+export function keyFileProblem(dir, { uid = currentUid(), platform = process.platform, slot = WALLET_SLOT } = {}) {
   if (!dir) return null;
-  const path = keyFile(dir);
+  const path = keyFile(dir, slot);
   let st;
   try { st = lstatSync(path); } catch (e) { return e?.code === "ENOENT" ? null : `the key file ${path} could not be checked (${e?.code || e?.message})`; }
   if (platform === "win32") return null;
@@ -147,21 +154,21 @@ export function keyFileProblem(dir, { uid = currentUid(), platform = process.pla
 
 /** The stored key text, or null when none is stored, the store cannot be
  *  read, or the key file fails keyFileProblem (never read then). */
-export function readStoredKey({ kind, dir, run = runCommand, uid = currentUid() } = {}) {
+export function readStoredKey({ kind, dir, run = runCommand, uid = currentUid(), slot = WALLET_SLOT } = {}) {
   const fromFile = () => {
-    if (keyFileProblem(dir, { uid })) return null;
-    try { return readOwnFile(keyFile(dir), { maxBytes: 4096 }).trim() || null; } catch { return null; }
+    if (keyFileProblem(dir, { uid, slot })) return null;
+    try { return readOwnFile(keyFile(dir, slot), { maxBytes: 4096 }).trim() || null; } catch { return null; }
   };
   if (kind === "off") return null;
   if (kind === "file") return fromFile();
   let r = null;
-  if (kind === "macos") r = run("security", ["find-generic-password", "-s", KEY_SERVICE, "-a", KEY_ACCOUNT, "-w"]);
-  else if (kind === "windows") r = run(POWERSHELL[0], [...POWERSHELL[1], WIN_READ_SCRIPT]);
-  else if (kind === "secret-tool") r = run("secret-tool", ["lookup", "service", KEY_SERVICE, "account", KEY_ACCOUNT]);
+  if (kind === "macos") r = run("security", ["find-generic-password", "-s", KEY_SERVICE, "-a", slot.account, "-w"]);
+  else if (kind === "windows") r = run(POWERSHELL[0], [...POWERSHELL[1], winReadScript(slot)]);
+  else if (kind === "secret-tool") r = run("secret-tool", ["lookup", "service", KEY_SERVICE, "account", slot.account]);
   const v = r && r.status === 0 ? r.stdout.trim() : "";
   // A key setup wrote to the file because the keychain refused it.
   return v || fromFile();
 }
 
 /** Remove the file copy (used after a keychain write succeeds, so one key has one home). */
-export function removeKeyFile(dir) { try { unlinkSync(keyFile(dir)); return true; } catch { return false; } }
+export function removeKeyFile(dir, slot = WALLET_SLOT) { try { unlinkSync(keyFile(dir, slot)); return true; } catch { return false; } }

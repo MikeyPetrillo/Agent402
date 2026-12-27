@@ -28,7 +28,7 @@ import { encodeFunctionResult, decodeFunctionData, getAddress } from "viem";
 import { WALLET_CHAINS, WALLET_CHAIN_NAMES, MULTICALL3 } from "../src/tools/wallet-evm-list.js";
 import { ABI, walletRpcLanes, multicall, countingRpc } from "../src/tools/wallet-evm-reads.js";
 import { walletPositions, POSITIONS_READS_PER_CHAIN } from "../src/tools/wallet-positions.js";
-import { walletPnl, ledger, groupByTx, walkLogs, PNL_READS_MAX, PNL_NATIVE_RECEIPTS_MAX, TRANSFER_TOPIC, V3_SWAP_TOPIC, WRAP_DEPOSIT_TOPIC, WRAP_WITHDRAWAL_TOPIC } from "../src/tools/wallet-pnl.js";
+import { walletPnl, ledger, groupByTx, walkLogs, pnlMaxDays, pnlDefaultDays, PNL_LOG_RANGES_MAX, PNL_LOG_READS_MAX, PNL_LOG_READS_UNKEYED, PNL_LOG_CONCURRENCY, PNL_READS_MAX_UNKEYED, PNL_READS_MAX, PNL_NATIVE_RECEIPTS_MAX, TRANSFER_TOPIC, V3_SWAP_TOPIC, WRAP_DEPOSIT_TOPIC, WRAP_WITHDRAWAL_TOPIC } from "../src/tools/wallet-pnl.js";
 import { hardCapShareStatus, _resetHardCaps } from "../src/upstream-hard-caps.js";
 import { WALLET_PORTFOLIO_TOOLS } from "../src/tools/wallet-portfolio-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
@@ -312,6 +312,20 @@ const tlog = (block, token, from, to, value, txh, i = 0) => ({ blockNumber: "0x"
   const rpc2 = countingRpc("base", { env: KEY, jsonRpc: modelChain({ state: () => ({}), logs, logError: refuse }) });
   const w2 = await walkLogs(rpc2, "base", ME, HEAD - 99_999, HEAD, { maxReads: 12 });
   ok(w2.coveredFrom > HEAD - 99_999 && w2.stopReason === "log read budget spent" && rpc2.counter.calls <= 12, `the budget ends the walk and the covered window says so (from ${w2.coveredFrom})`);
+  // THE RANGE BOUND (src/evm-log-ranges.js): no range of the walk covers more
+  // than 10,000 blocks, on a lane that would take any width.
+  {
+    const seenB = [];
+    const rpcB = countingRpc("base", { env: KEY, jsonRpc: modelChain({ state: () => ({}), logs, seen: seenB }) });
+    const wB = await walkLogs(rpcB, "base", ME, HEAD - 24_999, HEAD, { maxReads: 30 });
+    const rangesB = [...new Set(seenB.filter((c) => c.method === "eth_getLogs").map((c) => `${Number.parseInt(c.params[0].fromBlock, 16)}-${Number.parseInt(c.params[0].toBlock, 16)}`))].map((s) => s.split("-").map(Number));
+    ok(wB.ranges === 3 && rangesB.length === 3 && rangesB.every(([a, b]) => b - a + 1 <= 10_000) && rangesB[0][1] === HEAD && rangesB[2][0] === HEAD - 24_999 && rangesB.every(([, b], i) => i === 0 || b === rangesB[i - 1][0] - 1), `a 25,000-block window is three ranges of at most 10,000 blocks, newest first, no gap and no overlap (${JSON.stringify(rangesB)})`);
+    ok(wB.coveredFrom === HEAD - 24_999 && wB.stopReason === null && wB.transfers.length === 1 && rpcB.counter.calls === 9, `...read whole in nine log reads (${rpcB.counter.calls})`);
+    const seenC = [];
+    const rpcC = countingRpc("base", { env: KEY, jsonRpc: modelChain({ state: () => ({}), logs, seen: seenC }) });
+    const wC = await walkLogs(rpcC, "base", ME, HEAD - 24_999, HEAD, { maxReads: 6 });
+    ok(wC.ranges === 2 && wC.stopReason === "log read budget spent" && wC.coveredFrom === HEAD - 19_999 && rpcC.counter.calls === 6 && seenC.every((c) => c.method !== "eth_getLogs" || Number.parseInt(c.params[0].toBlock, 16) - Number.parseInt(c.params[0].fromBlock, 16) + 1 <= 10_000), `a budget of six reads covers two ranges and says where the covered window starts (block ${wC.coveredFrom}, ${wC.stopReason})`);
+  }
   // a throttled range is tried once more, then read
   let throttled = 0;
   const rpc3 = countingRpc("base", { env: KEY, jsonRpc: modelChain({ state: () => ({}), logs, logError: () => (throttled++ < 1 ? Object.assign(new Error("provider refused: over rate limit"), { statusCode: 502 }) : null) }) });
@@ -324,6 +338,55 @@ const tlog = (block, token, from, to, value, txh, i = 0) => ({ blockNumber: "0x"
   const stray = [tlog(HEAD - 1, "0x9999999999999999999999999999999999999999", ME, ME, 1n, "0xbb")];
   const rpc5 = countingRpc("base", { env: KEY, jsonRpc: async (n, m, p) => (m === "eth_getLogs" ? stray : "0x0") });
   ok((await walkLogs(rpc5, "base", ME, HEAD - 9, HEAD)).transfers.length === 0, "a log from an unlisted contract is not counted");
+}
+
+// ---- the whole requested window, on the keyed lane and on another ----------------------
+{
+  // 7 days of Base at 2 s is 302,400 blocks: 31 ranges of at most 10,000 blocks, 93 log reads.
+  const OLD = HEAD - 300_000;
+  const logs = [
+    tlog(OLD, usdc, ME, "0x3333333333333333333333333333333333333333", 3000n * 10n ** 6n, "0xoldbuy", 1),
+    tlog(OLD, WETH, "0x3333333333333333333333333333333333333333", ME, E18, "0xoldbuy", 2),
+  ];
+  const state = (block) => ({ balances: block >= OLD ? { [WETH]: 2n * E18 } : { [WETH]: E18 }, pools: basePrices(block >= HEAD ? 2500 : 2000), getPool: GETPOOL });
+  const seen = [];
+  let inFlight = 0, most = 0;
+  const inner = modelChain({ state, logs, seen });
+  const timed = async (n, m, p) => { if (m !== "eth_getLogs") return inner(n, m, p); inFlight++; most = Math.max(most, inFlight); await new Promise((r) => setTimeout(r, 2)); try { return await inner(n, m, p); } finally { inFlight--; } };
+  const r = await walletPnl(ME, "base", 7, { env: KEY, jsonRpc: timed });
+  const logCalls = seen.filter((x) => x.method === "eth_getLogs");
+  const spans = [...new Set(logCalls.map((x) => `${Number.parseInt(x.params[0].fromBlock, 16)}-${Number.parseInt(x.params[0].toBlock, 16)}`))].map((x) => x.split("-").map(Number)).sort((a, b) => b[1] - a[1]);
+  ok(r.window.coversRequested === true && r.window.fromBlock === HEAD - 302_400 + 1 && r.window.logRangesRead === 31 && r.window.stopReason === undefined, `a 7-day Base window (302,400 blocks) is covered whole: ${r.window.logRangesRead} log ranges, from block ${r.window.fromBlock}`);
+  ok(logCalls.length === 93 && spans.length === 31 && spans.every(([a, b]) => b - a + 1 <= 10_000) && spans[0][1] === HEAD && spans.at(-1)[0] === HEAD - 302_400 + 1 && spans.every(([, b], i) => i === 0 || b === spans[i - 1][0] - 1), "...in 93 log reads over 31 ranges of at most 10,000 blocks, from the head back, no gap and no overlap");
+  ok(most > 3 && most <= 3 * PNL_LOG_CONCURRENCY, `at most ${PNL_LOG_CONCURRENCY} ranges (three reads each) are in flight at once (most ${most})`);
+  ok(r.trades.length === 1 && r.tokens.find((t) => t.symbol === "WETH").acquiredAmount === 1 && r.reads.max === PNL_READS_MAX && r.reads.rpcCalls <= PNL_READS_MAX, "a trade 300,000 blocks back is in the answer (the old budget stopped 60,000 blocks back), inside the read bound");
+  ok(PNL_LOG_READS_MAX === 3 * PNL_LOG_RANGES_MAX && PNL_READS_MAX === PNL_LOG_READS_MAX + 18, `the log budget is ${PNL_LOG_RANGES_MAX} ranges (${PNL_LOG_READS_MAX} reads)`);
+  // The days a call may ask for are the days that budget covers at the chain's block time.
+  const caps = Object.fromEntries(WALLET_CHAIN_NAMES.map((n) => [n, pnlMaxDays(n, KEY)]));
+  ok(caps.base === 11 && caps.ethereum === 30 && caps.arbitrum === 1 && caps.optimism === 11 && caps.polygon === 11, `with the keyed lane: ${JSON.stringify(caps)} days`);
+  ok(pnlDefaultDays("base", KEY) === 7 && pnlDefaultDays("arbitrum", KEY) === 1 && WALLET_CHAIN_NAMES.every((n) => pnlMaxDays(n, {}) === 30 && pnlDefaultDays(n, {}) === 7), "the default is 7 days, or the chain's maximum where that is smaller; a deployment without the keyed lane keeps 1-30 days on every chain");
+  for (const n of WALLET_CHAIN_NAMES) {
+    const blocks = Math.ceil((pnlMaxDays(n, KEY) * 86_400_000) / (n === "ethereum" ? 12_000 : (await import("../src/chain-block-time.js")).blockMs(n)));
+    ok(Math.ceil(blocks / 10_000) <= PNL_LOG_RANGES_MAX || pnlMaxDays(n, KEY) === 1, `${n}: its maximum window (${pnlMaxDays(n, KEY)} days, ${blocks} blocks) fits the range budget, or is the one-day floor`);
+  }
+  const tool = WALLET_PORTFOLIO_TOOLS.find((t) => t.slug === "wallet-pnl");
+  const hadKey = process.env.ALCHEMY_API_KEY;
+  process.env.ALCHEMY_API_KEY = "k123";
+  try {
+    let err = null;
+    try { tool.validateInput({ address: ME, network: "base", days: 12 }); } catch (e) { err = e; }
+    ok(err?.statusCode === 400 && /at most 11 on base/.test(err.message) && /1 to 11 days/.test(err.message), `a window longer than the chain's maximum is a 400 at the input check, before payment (${err?.message})`);
+    ok(tool.validateInput({ address: ME, network: "base", days: 11 }).days === 11 && tool.validateInput({ address: ME, network: "arbitrum" }).days === 1 && tool.validateInput({ address: ME }).days === 7, "the maximum itself is accepted, and a call without days gets the chain's default");
+  } finally { if (hadKey === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = hadKey; }
+  const daysText = tool.discovery.inputSchema.properties.days.description;
+  ok(/fewer on a network with fast blocks/.test(daysText) && new RegExp(`${PNL_LOG_RANGES_MAX} log ranges of 10,000 blocks`).test(daysText) && /refused with a 400 before payment/.test(daysText) && /fewer on a network with fast blocks/.test(tool.description), "the input schema and the listing say the window is held to the range budget on fast chains");
+
+  // A lane that is not the keyed one keeps the walk it had: the whole window first, 18 log reads at most.
+  const seenU = [];
+  const noKey = { EVM_RPC_8453: "https://base.rpc.example" };
+  const u = await walletPnl(ME, "base", 7, { env: noKey, jsonRpc: modelChain({ state, logs, seen: seenU }) });
+  const uLogs = seenU.filter((x) => x.method === "eth_getLogs");
+  ok(uLogs.length === 3 && uLogs.every((x) => Number.parseInt(x.params[0].toBlock, 16) - Number.parseInt(x.params[0].fromBlock, 16) + 1 === 302_400) && u.window.coversRequested === true && u.reads.max === PNL_READS_MAX_UNKEYED && PNL_LOG_READS_UNKEYED === 18, "without the keyed lane the 7-day window is asked for in one range, as before, under the 18-read budget");
 }
 
 // ---- wallet-pnl end to end on the model chain ----------------------------------------

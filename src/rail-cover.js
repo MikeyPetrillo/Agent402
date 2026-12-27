@@ -45,8 +45,9 @@
 //   - Tempo: balanceOf on the TIP-20 token through TEMPO_RPC_URL.
 //   - Solana: the source token account's balance (getTokenAccountBalance,
 //     SOLANA_RPCS); for a wallet-keyed payment, the largest of the wallet's
-//     token accounts of the mint (getTokenAccountsByOwner with the mint; a
-//     wallet with none reads as unknown, never zero).
+//     token accounts of the mint (the scan read of src/solana-token-accounts.js
+//     with the mint; a wallet with none reads as unknown, never zero, and so
+//     does a lane that answers with the associated account alone).
 //   - Algorand: the account's holding of the asset from algod
 //     (ALGORAND_ALGOD_BASES).
 //   - Circle Gateway batched: the signer's available Gateway balance on the
@@ -61,6 +62,7 @@
 // admitting a run.
 import { paymentHeaderOf } from "./payer.js";
 import { readJsonCapped } from "./capped-body.js";
+import { tokenAccountsByOwner } from "./solana-token-accounts.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { nonEvmPayerFromRequest } from "./non-evm-payer.js";
 import { svmTransferAccounts, svmTransferAuthority, isSvmNetwork } from "./svm-payer.js";
@@ -182,9 +184,16 @@ export async function nonEvmCoverTermsOf(req) {
   const atomic = BigInt(amount);
   if (isSvmNetwork(network)) {
     const tx = p?.payload?.transaction ?? p?.transaction;
+    // A payment the gate verified whose paying account cannot be read here
+    // (its transfer authority sits in a lookup table, its transfers name
+    // more than one, its bytes do not parse, or its mint is not the one
+    // accepted) is on no account's ledger and judged on no balance: its terms
+    // carry `unproven`, the client address it came from, as a Tempo pull with
+    // an unproven sender does, so such runs are counted together there.
+    const unread = { rail: "svm", payer: null, network, asset, atomic, unproven: clientAddressKey(req), unreadPayer: true };
     const t = svmTransferAccounts(tx);
     if (t) {
-      if (t.mint !== asset) return null;
+      if (t.mint !== asset) return unread;
       // Keyed on the SOURCE token account, the one account the transfer
       // debits, and judged on what that account holds. `owner`: the wallet
       // (the transfer's authority), which the paid record is kept under.
@@ -195,7 +204,7 @@ export async function nonEvmCoverTermsOf(req) {
     // static keys) and judged on the largest single account of the accepted
     // mint it owns (the gate matched the mint before verify).
     const a = svmTransferAuthority(tx);
-    if (!a?.found || typeof a.authority !== "string" || !a.authority) return null;
+    if (!a?.found || typeof a.authority !== "string" || !a.authority) return unread;
     return { rail: "svm", byOwner: true, payer: a.authority, owner: a.authority, network, asset, atomic };
   }
   if (!/^(algorand|stellar):/.test(network)) return null;
@@ -212,10 +221,12 @@ const getJson = async (url, { headers, timeoutMs }) => {
   if (!res.ok) return null;
   return readJsonCapped(res);
 };
-const postRpc = async (url, method, params, { headers = {}, timeoutMs }) => {
+// `refusal`: a JSON-RPC error is thrown (marked `refused`) in place of the undefined every other caller reads.
+const postRpc = async (url, method, params, { headers = {}, timeoutMs, refusal = false }) => {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) return undefined;
   const j = await readJsonCapped(res);
+  if (refusal && j?.error) throw Object.assign(new Error(String(j.error.message || j.error.code).slice(0, 160)), { code: j.error.code, refused: true });
   return j && !j.error ? j.result : undefined;
 };
 const entryOf = (e) => (typeof e === "string" ? { url: e, headers: undefined } : { url: e?.url, headers: e?.headers });
@@ -248,8 +259,9 @@ async function svmBalance({ payer, asset, byOwner }, timeoutMs) {
   const { SOLANA_RPCS } = await import("./solana-history-rpc.js");
   if (byOwner === true) {
     return firstAnswer(SOLANA_RPCS, async (u, o) => {
-      const r = await postRpc(u, "getTokenAccountsByOwner", [payer, { mint: asset }, { encoding: "jsonParsed" }], o);
-      const list = r?.value;
+      const r = await tokenAccountsByOwner((m, p) => postRpc(u, m, p, { ...o, refusal: true }), payer, { mint: asset }).catch((e) => { if (e?.refused) return undefined; throw e; });
+      // The associated account alone (a lane that no longer serves the scan) is no upper bound: unknown.
+      const list = r?.associatedOnly ? null : r?.value;
       if (!Array.isArray(list) || !list.length || list.length > SVM_OWNER_ACCOUNTS_MAX) return null;
       // One transfer debits one of these accounts, so the most it can draw
       // is the largest of them, never their sum.

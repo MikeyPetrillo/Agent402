@@ -24,6 +24,7 @@
 //     persisted as a state document (the state database, or a local file
 //     without one), applied from the next evidence read, no redeploy. An env-listed wallet cannot be removed
 //     at runtime: the environment is the operator's standing decision.
+import { printableSetting } from "./boot-settings.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { trackStoreReady } from "./state-db.js";
 
@@ -41,7 +42,7 @@ export function parseSharedPayTosEnv(value, { log = null, label = "shared-paytos
     if (!t) continue;
     const w = evmKey(t);
     if (w) wallets.add(w);
-    else rejected.push(JSON.stringify(t.slice(0, 80)));
+    else rejected.push(printableSetting(t));
   }
   if (rejected.length && typeof log === "function") log(`[${label}] ignored ${rejected.length} malformed ${envName} entr${rejected.length === 1 ? "y" : "ies"} (not a 0x address): ${rejected.join(", ")}`);
   return { wallets, rejected };

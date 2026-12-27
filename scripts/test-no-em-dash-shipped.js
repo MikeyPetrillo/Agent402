@@ -97,5 +97,19 @@ ok(hits.length === 0, `no shipped file carries an em dash${hits.length ? `:\n   
   ok(bad.length === 0, `no changelog entry carries an em dash${bad.length ? `:\n    ${bad.join("\n    ")}` : ""}`);
 }
 
+// --- example READMEs: no em dash, no double hyphen standing in for one, and the PASS line their script prints -----
+{
+  const exDir = join(ROOT, "examples");
+  const text = (...p) => { try { return readFileSync(join(exDir, ...p), "utf8"); } catch { return null; } };
+  const dirs = readdirSync(exDir, { withFileTypes: true }).filter((d) => d.isDirectory() && text(d.name, "README.md") !== null).map((d) => d.name);
+  const dashed = dirs.filter((d) => text(d, "README.md").includes(EM_DASH) || text(d, "README.md").includes(" -- "));
+  ok(dirs.length >= 10 && dashed.length === 0, `no example README (${dirs.length}) carries an em dash or " -- "${dashed.length ? `: ${dashed.join(", ")}` : ""}`);
+  const drift = dirs.filter((d) => {
+    const printed = ((text(d, "run.js") || "").match(/console\.log\("(PASS[^"]*)"\)/) || [])[1];
+    return Boolean(printed) && !text(d, "README.md").includes(printed);
+  });
+  ok(drift.length === 0, `each example README shows the PASS line its run.js prints${drift.length ? `: ${drift.join(", ")} differ` : ""}`);
+}
+
 console.log(`\ntest-no-em-dash-shipped: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

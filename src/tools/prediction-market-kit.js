@@ -18,7 +18,7 @@
 
 import { maxOf, minOf } from "../spread-safe.js";
 import { noteSourceRead } from "../read-time.js";
-import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
+import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget, isUpstreamFailure } from "../upstream-deadline.js";
 import { upstreamErrorText } from "./redact.js";
 import { kalshiToolsEnabled, kalshiNotOffered } from "../kalshi-switch.js";
 
@@ -29,8 +29,18 @@ import { kalshiToolsEnabled, kalshiNotOffered } from "../kalshi-switch.js";
 // when measured (2026-10-14).
 const KALSHI_READ_MS = 12_000;
 
-// Kalshi's trade API on its dedicated external host, keyless (docs.kalshi.com).
-const KALSHI = "https://external-api.kalshi.com/trade-api/v2";
+// Kalshi's trade API, keyless (docs.kalshi.com). Its changelog of 2026-12-24
+// moves every REST GET to a dedicated read host, with the same paths and
+// query parameters; the trading host "still accept[s] GET requests during
+// the transition" and stops "in the coming weeks", no day named. Every read
+// here is a GET, so every read goes to the read host (answered 200 on
+// 2026-12-25). The trading host is the one fallback while it still answers:
+// see readHostFailed below. KEEP KALSHI_TRADING until the changelog names the
+// day its GETs end, then drop it and the fallback with it.
+const KALSHI = "https://external-api-read.kalshi.com/trade-api/v2";
+const KALSHI_TRADING = "https://external-api.kalshi.com/trade-api/v2";
+/** The same read on the trading host, or null for a URL that is not a read-host one. */
+const tradingUrlOf = (url) => (String(url).startsWith(`${KALSHI}/`) ? `${KALSHI_TRADING}${String(url).slice(KALSHI.length)}` : null);
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -68,20 +78,41 @@ function staleFields(meta) {
   return meta?.stale ? { stale: true, asOf: meta.asOf } : {};
 }
 
+const READ_HEADERS = Object.freeze({ accept: "application/json", "user-agent": "agent402/prediction-market-kit" });
+
 async function fetchJson(url, label, meta = null, step = "data") {
   // KALSHI_TOOLS off (src/kalshi-switch.js): no read leaves this server, on
   // any path that reaches a handler, and no cached copy is served.
   if (!kalshiToolsEnabled()) throw kalshiNotOffered();
   const ctx = { label, step, timeoutMs: KALSHI_READ_MS, tag: "[prediction]" };
-  const attempt = () => upstreamFetch(url, {
-    headers: { accept: "application/json", "user-agent": "agent402/prediction-market-kit" },
-  }, ctx);
+  const read = (u, c) => upstreamFetch(u, { headers: READ_HEADERS }, c);
+  const attempt = () => read(url, ctx);
+  // The read host failing as a host (no answer, or a 5xx) is tried once on
+  // the trading host, at once, when the handler budget can hold another read.
+  // Its answer is taken only when it is a 2xx: once that host stops serving
+  // GETs its refusal is dropped and the read host's own outcome stands, so
+  // the fallback can only ever help. A 4xx from the read host is a real
+  // answer and a 429 is our own rate, so neither is sent to a second host.
+  const viaTradingHost = async (why) => {
+    const alt = tradingUrlOf(url);
+    if (!alt || budgetSpent(currentBudget(), 7_500)) return null;
+    console.warn(`[prediction] ${label} read host ${why} - trying the trading host once`);
+    try {
+      // tag null: a failure here is not logged as a second outage of its own.
+      const r = await read(alt, { ...ctx, tag: null });
+      if (r.ok) return r;
+      r.body?.cancel?.().catch(() => {});
+      return null;
+    } catch { return null; }
+  };
   let res;
   try {
     res = await attempt();
   } catch (err) {
-    return serveStale(url, label, meta, err);
+    res = isUpstreamFailure(err) && !err.budgetSpent ? await viaTradingHost(err.upstreamFailure === "deadline" ? "did not answer in time" : "unreachable") : null;
+    if (!res) return serveStale(url, label, meta, err);
   }
+  if (res.status >= 500) res = (await viaTradingHost(`HTTP ${res.status}`)) || res;
   // Retry once on 429/5xx — Kalshi burst-limits per IP (shared egress IPs
   // intermittently 429 a first call) and both venues can 5xx under load.
   // Honor the venue's Retry-After when sent (capped so the route budget
@@ -211,6 +242,10 @@ function shapeKalshiMarket(m) {
  *  ticker eventually points at something resolved, and a silent empty read is
  *  exactly how the Kalshi field rename hid for weeks. */
 const NO_MARKETS_NOTE = "This event carries no markets. Kalshi removes the markets of settled events, so a saved event ticker can resolve to an event with none left.";
+/** Said on every status=settled list. Kalshi's changelog of 2026-12-17 shortens the time a settled market stays on
+ *  the live list "gradually ... from 60 to 35 days" and moves older ones to its historical endpoints, which this
+ *  kit does not read. No day count is typed here: the source's own cutoff moves, so the note names where it is read. */
+const SETTLED_WINDOW_NOTE = "Kalshi keeps a settled market on this list for a limited recent period (about five weeks as of its 2026-12-17 notice, and it can change), then moves it to its historical data, which this tool does not read. A settled market older than that is absent here; Kalshi publishes the current cutoff at GET /trade-api/v2/historical/cutoff.";
 /** The input checks of kalshi-markets, run before payment and before any source is read. */
 function readKalshiMarketsInput({ status, eventTicker, limit } = {}) {
   const lim = Math.max(1, Math.min(100, Number.parseInt(limit, 10) || 20));
@@ -242,6 +277,7 @@ async function kalshiMarkets({ status, eventTicker, limit } = {}) {
     count: markets.length,
     cursor: raw.cursor ?? null,
     markets,
+    ...(params.get("status") === "settled" ? { note: SETTLED_WINDOW_NOTE } : {}),
     source: "kalshi",
     ...staleFields(meta),
   };
@@ -532,7 +568,7 @@ export const PREDICTION_MARKET_TOOLS = [
       inputSchema: {
         type: "object",
         properties: {
-          status: { type: "string", description: "Filter by status: open, closed, settled, unopened." },
+          status: { type: "string", description: "Filter by status: open, closed, settled, unopened. settled lists only the recent period Kalshi keeps on its live list; the answer's note says so." },
           eventTicker: { type: "string", description: "Filter to a specific event ticker." },
           limit: { type: "number", description: "Max markets (1-100, default 20)." },
         },
@@ -724,6 +760,7 @@ export const __test = {
   shapeWeatherCalibration,
   WEATHER_CITIES,
   KALSHI,
+  KALSHI_TRADING,
 };
 
 // Every handler runs under one budget (src/upstream-deadline.js).

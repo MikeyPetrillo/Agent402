@@ -1,9 +1,18 @@
 import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
-import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
-import { AGENT402_MCP_VERSION, PLAIN_TOOL_NAMES_VALUE, plainToolName } from "./mcp-flagship.js";
+import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { AGENT402_MCP_VERSION, PLAIN_TOOL_NAMES_VALUE, plainToolName, afterVersionChangeText } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
+import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { CREDITS_HEADER } from "./no-wallet-paths.js";
 
+// The card path comes first on every tab while credits are on sale
+// (creditsSalesEnabled): a person buys prepaid credits by card at /credits and
+// the key pays in one header, or, while the connector sign-in is on, signs in
+// from the app with an emailed code and holds no key. With credits not on sale
+// the page names the wallet alone (scripts/test-quickstart-card-path.js).
 export function quickstartPage(baseUrl) {
+  const cardOn = creditsSalesEnabled();
+  const signInOn = creditsConnectorOn();
   const canonical = `${baseUrl}/quickstart`;
   const title = "Quickstart - your first Agent402 call in 60 seconds";
   const description =
@@ -48,7 +57,7 @@ export function quickstartPage(baseUrl) {
 <section>
 <div class="qs-eyebrow">$ GET /quickstart</div>
 <h1 class="ml-h1 qs-title">Your first Agent402 call in 60 seconds</h1>
-<p class="qs-subtitle">Pick your stack and copy the snippet. The free proof-of-work tools answer right away with no wallet; paid tools need a wallet key holding USDC.</p>
+<p class="qs-subtitle">Pick your stack and copy the snippet. ${cardOn ? "The free tools answer right away with nothing to set up. Paid tools are paid by card (prepaid credits, no crypto needed) or from a wallet holding USDC." : "The free proof-of-work tools answer right away with no wallet; paid tools need a wallet key holding USDC."}</p>
 </section>
 
 <section>
@@ -73,8 +82,16 @@ export function quickstartPage(baseUrl) {
 
 <span class="qs-label">2. Free npm install</span>
 <div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code></pre></div>
+<p class="qs-oneliner" data-qs-version-step>${esc(afterVersionChangeText())}</p>
 
-<span class="qs-label">3. Wallet (optional)</span>
+${cardOn ? `<span class="qs-label">3. Paid tools by card (no crypto needed)</span>
+<p class="qs-oneliner"><a href="/credits">Buy prepaid credits by card</a>: sign in with your email, pay at the checkout, and the key (it starts with <code>a402_</code>) is shown once and emailed to you. Put it in the install line in place of <code>a402_YOUR_KEY</code>:</p>
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code></pre></div>
+${signInOn ? `<p class="qs-oneliner">Or hold no key at all: add the credits connector and sign in with your email when the app asks. Paid calls spend your credits under a daily cap you set.</p>
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>claude mcp add --transport http -s user agent402 https://agent402.tools${CREDITS_CONNECTOR_PATH}</code></pre></div>` : ""}
+<p class="qs-oneliner">Credits pay Agent402's own tools, charged only on a successful call. A few tools (memory, usage, receipts and the routes that buy from an outside seller) are paid from a wallet only.</p>
+
+<span class="qs-label">4. Or paid tools from a wallet</span>` : `<span class="qs-label">3. Wallet (optional)</span>`}
 <p class="qs-oneliner"><strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong></p>
 <div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
 ${CLAUDE_CODE_ADD_COMMAND}</code></pre></div>
@@ -104,7 +121,12 @@ ${CLAUDE_CODE_ADD_COMMAND}</code></pre></div>
 <span class="qs-label">Web search, then a cited answer: see each 402 quote (free)</span>
 <div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>curl -i "https://agent402.tools/api/search?q=x402+payment+protocol+adoption&amp;count=5"
 curl -i "https://agent402.tools/api/answer?q=what+is+the+x402+payment+protocol"</code></pre></div>
-<p class="qs-alt">Each 402 carries the price and every way to pay it. A wallet client signs the payment and retries the same request: the Pay with USDC tab shows the same two calls paid from a wallet.</p>
+<p class="qs-alt">Each 402 carries the price and every way to pay it.</p>
+${cardOn ? `<span class="qs-label">Pay by card: one header, nothing to sign</span>
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>curl "https://agent402.tools/api/search?q=x402+payment+protocol+adoption&amp;count=5" \\
+  -H "Authorization: Bearer $AGENT402_CREDITS_KEY"</code></pre></div>
+<p class="qs-alt"><a href="/credits">Buy prepaid credits by card</a> and send the key as <code>${esc(CREDITS_HEADER)}</code>. A call is charged only when it succeeds.</p>` : ""}
+<p class="qs-alt">${cardOn ? "From a wallet: a" : "A"} wallet client signs the payment and retries the same request: the Pay with USDC tab shows the same two calls paid from a wallet.</p>
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
 <span class="qs-label">Pay with proof-of-work (free, no wallet)</span>
@@ -138,7 +160,17 @@ const lz = (b) =&gt; { let t = 0; for (const x of b) { if (!x) { t += 8; continu
 <!-- Panel: JavaScript -->
 <div class="qs-panel" id="panel-js" role="tabpanel">
 <h2>Use the JavaScript SDK</h2>
-<p class="qs-oneliner">Install agent402-client: it pays each call from your wallet, and pays the pure-CPU tools with proof-of-work.</p>
+<p class="qs-oneliner">Install agent402-client: it pays each call ${cardOn ? "from a credits key bought by card or from your wallet" : "from your wallet"}, and pays the pure-CPU tools with proof-of-work.</p>
+${cardOn ? `
+<span class="qs-label">Pay by card: a credits key, no wallet packages</span>
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>// npm install agent402-client
+import { Agent402 } from "agent402-client";
+
+const a = new Agent402({ creditsKey: process.env.AGENT402_CREDITS_KEY });  // a402_... from /credits
+
+const found = await a.call("search", { q: "x402 payment protocol adoption", count: 5 });
+console.log(found.results);</code></pre></div>
+<p class="qs-oneliner"><a href="/credits">Buy prepaid credits by card</a>; the key is charged only on a successful call. The wallet version follows.</p>` : ""}
 
 <span class="qs-label">Install</span>
 <div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>npm install agent402-client @x402/fetch @x402/core @x402/evm viem</code></pre></div>
@@ -184,7 +216,7 @@ console.log(result);</code></pre></div>
 <p class="qs-oneliner">Chat, the Anthropic Messages wire and embeddings, paid per request. The metered tier quotes each call from its own body.</p>
 
 <span class="qs-label">Run the local wallet proxy (pays each call from your wallet over x402)</span>
-<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>npm i agent402-model-provider @x402/fetch @x402/evm viem   # in one folder
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>npm i agent402-model-provider
 npx agent402-model-provider setup     # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 export AGENT402_MAX_PER_CALL_USD=5    # per-call ceiling checked before signing (the default; 0 or off turns it off)
 npx agent402-model-provider proxy           # run from that folder; serves http://127.0.0.1:8412/v1</code></pre></div>
@@ -210,16 +242,17 @@ r = client.chat.completions.create(model="auto", messages=[{"role": "user", "con
 // payFetch: the wallet-paying fetch from the Pay with USDC tab
 
 // web search, then a cited answer: both paid per call from the wallet
-const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, toolMessages } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
 
 // pass tools to your LLM call, e.g. "search the web for x402 adoption, then answer: what is x402?"
-// for each tool_call it returns, run:
-const result = await execute(call.function.name, JSON.parse(call.function.arguments));
+// then run the tool calls of the assistant message it returns; a failed call
+// (an empty wallet, a refused input) comes back as that call's tool message:
+messages.push(...(await toolMessages(message)));
 
 // agent402-stream-tools returns four meta tools instead, keyed by name. Passing the
 // x402Client payFetch wraps (client, in the Pay with USDC tab) is recommended: the
 // spending caps then hold to the amount signed; without it, to the amount each 402 quotes.
-// const tools = await agent402Tools({ fetch: payFetch, x402Client: client }); await generateText({ model, tools, prompt });</code></pre></div>
+// const tools = await agent402Tools({ fetch: payFetch, x402Client: client }); await generateText({ model, tools, prompt, stopWhen: stepCountIs(6) }); // stepCountIs from "ai"</code></pre></div>
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
 <div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>// free tier: every compute-payable tool, paid with proof-of-work
@@ -228,7 +261,7 @@ const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "markdown-to-
 <div class="qs-next">
 <div class="qs-next-title">What to try next</div>
 <ul>
-  <li>More wallet-only tools (extract, render, screenshot): add their slugs beside <code>freeOnly: false</code></li>
+  <li>More paid tools (extract, render, screenshot): add their slugs beside <code>freeOnly: false</code></li>
   <li>Combine with the <a href="/docs/MCP-Connector">MCP connector</a> for Claude-native integration</li>
   <li>See the <a href="/playground">playground</a> for live examples</li>
 </ul>

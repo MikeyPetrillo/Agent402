@@ -236,8 +236,13 @@ Loaded when a media, document or worker-pool tool file is read.
   (`currentCallerLeftSignal`) leaves the line and its running decode ends (499). It answers PNG
   (JPEG for images-to-pdf), which the tool reads under its own caps; `decodableImage`
   (`src/inline-image.js`) is the one call a tool makes. image-exif reads the EXIF item from the
-  boxes (`heifExifBuffer`) and decodes nothing. The decoder is not ffmpeg (whose whitelist stays
-  audio-only). Suites: `scripts/test-image-heic.js` (switch on), `scripts/test-heic-switch.js` (off).
+  boxes (`heifExifBuffer`) and decodes nothing. The decode runs on a paid call only:
+  `decodableImage` reads `currentCallUnpaid()` itself, so a proof-of-work, trial or free
+  connector call and a first-call allowance grant answer 415 (`heic-needs-paid-call`) on every
+  tool, and a route in `HEIC_DECODING_SLUGS` (`src/heic-switch.js`) takes no allowance grant while
+  the switch is on; a tool that gains a HEIC decode is added to that list. The decoder is not
+  ffmpeg (whose whitelist stays audio-only). Suites: `scripts/test-image-heic.js` (switch on),
+  `scripts/test-heic-switch.js` (off), `scripts/test-heic-free-paths.js` (no free path decodes).
 - **TIFF:** the tools use the first image, so `tiffLayout` reads that one directory the way the
   decoder does and bounds it (pixels, sample bytes, tile, tag value counts against the file's
   length), and the decoder is given `tiffDecoderView`: a copy of the file in which that

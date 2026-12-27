@@ -1,7 +1,7 @@
 {
   "name": "agent402-action-provider",
-  "version": "0.5.1",
-  "description": "Agent402 action provider for use with AgentKit: find, call and about actions over Agent402's 500+ pay-per-call web tools and skill packs (x402 or MPP; Agentic Finance) for agents with CDP, Privy, ZeroDev or viem wallets. Pays over x402 in USDC on Base from the agent's wallet, or with a prepaid credits key for Agent402's own services; the pure-CPU tools are free via proof-of-work. Formerly agent402-agentkit.",
+  "version": "0.5.2",
+  "description": "Agent402 action provider for use with AgentKit (Agentic Finance over x402 or MPP): find and call Agent402's 500+ pay-per-call web tools, paid in USDC on Base from the agent's wallet or with a prepaid credits key. Formerly agent402-agentkit.",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
@@ -20,7 +20,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test.js"
+    "test": "node -e \"const t=['test.js'];if(!require('node:fs').existsSync(t[0])){console.log('skipped: these tests run from the Agent402 source repository and are not in the installed package');process.exit(0)}for(const f of t){const r=require('node:child_process').spawnSync(process.execPath,[f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1)}\""
   },
   "keywords": [
     "agentkit",
@@ -49,7 +49,7 @@
   },
   "homepage": "https://agent402.tools",
   "dependencies": {
-    "agent402-client": ">=0.15.0 <1.0.0"
+    "agent402-client": ">=0.15.3 <1.0.0"
   },
   "peerDependencies": {
     "@coinbase/agentkit": ">=0.10.0 <1",

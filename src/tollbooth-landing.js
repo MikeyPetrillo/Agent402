@@ -82,7 +82,7 @@ export function tollboothLandingPage(baseUrl) {
     <select id="mode">
       <option value="observe" selected>observe: true (count, never charge)</option>
       <option value="bots">bots: charge known AI crawlers</option>
-      <option value="strict">strict: charge known AI crawlers and anything not a browser</option>
+      <option value="strict">strict: charge AI crawlers and anything not a browser, search engine, link preview or monitor</option>
       <option value="all">all: charge every client</option>
     </select>
   </label>
@@ -95,19 +95,19 @@ export function tollboothLandingPage(baseUrl) {
 <div class="ml-code install" data-name="the snippet"><pre id="snip"></pre></div>
 
 <p class="note">Set <code>X402_FACILITATOR_URL</code> to an x402 facilitator that settles USDC on Base, then start your server normally. The <code>x402</code> middleware is what collects USDC, and with it the same 402 also carries MPP challenges; without it the gate still answers crawlers with a 402 and lets through any that solve the proof-of-work, but no payment can be accepted. <code>gate.stats()</code> returns the counts: requests, charged, and paid by x402, MPP or proof-of-work.</p>
-<p class="note">The reverse proxy (<code>npx agent402-tollbooth</code>) and the Cloudflare Worker also serve a dashboard at <code>/__tollbooth</code> with JSON at <code>/__tollbooth/stats</code>. On the proxy, <code>TOLLBOOTH_ADMIN_TOKEN</code> gates both and is read from an <code>Authorization: Bearer</code> header; on the Worker, <code>TOLLBOOTH_STATS_TOKEN</code> gates the JSON the same way.</p>
+<p class="note">The reverse proxy (<code>npx agent402-tollbooth</code>) and the Cloudflare Worker also serve a dashboard at <code>/__tollbooth</code> with JSON at <code>/__tollbooth/stats</code>. On both, <code>TOLLBOOTH_ADMIN_TOKEN</code> makes the page and the JSON private: open <code>/__tollbooth</code> in a browser and sign in with the token, or send it in an <code>Authorization: Bearer</code> header. Without a token the page shows counts by group only.</p>
 
 <h2>3 · Roll out safely</h2>
 <div class="phase ml-grid">
   <div class="step ml-card"><h3>Phase 1 · 24h</h3><div class="mode">observe: true</div><p>Nothing is blocked. <code>gate.stats()</code> counts what you <i>would</i> charge.</p></div>
-  <div class="step ml-card"><h3>Phase 2 · ongoing</h3><div class="mode">mode: "bots"</div><p>Known AI crawler user-agents (the default list in <a href="${repoUrl("blob/main/tollbooth/bots.js")}" rel="noopener">bots.js</a>) get a 402. People pass.</p></div>
-  <div class="step ml-card"><h3>Phase 3 · optional</h3><div class="mode">mode: "strict" / "all"</div><p><code>strict</code> charges anything that is not a real browser; <code>all</code> charges every client, people included, except what your <code>free()</code> predicate allows. Proof-of-work keeps the page reachable without a wallet; <code>adaptive: true</code> raises its difficulty under load.</p></div>
+  <div class="step ml-card"><h3>Phase 2 · ongoing</h3><div class="mode">mode: "bots"</div><p>Known AI crawler user-agents (the default list in <a href="${repoUrl("blob/main/tollbooth/bots.js")}" rel="noopener">bots.js</a>) get a 402. People pass, and so do assistants opening a page because a person asked, unless you set <code>preset: "all"</code>.</p></div>
+  <div class="step ml-card"><h3>Phase 3 · optional</h3><div class="mode">mode: "strict" / "all"</div><p><code>strict</code> also charges anything that is not a browser, a search engine, a link preview or a monitor; <code>all</code> charges every client, people included, except what your <code>free()</code> predicate allows. Proof-of-work keeps the page reachable without a wallet; <code>adaptive: true</code> raises its difficulty under load.</p></div>
 </div>
 
 <h2>Not running Express?</h2>
 <div class="deploy">
-  <a href="${repoUrl("tree/main/tollbooth/deploy/cloudflare")}" rel="noopener"><span class="t">Cloudflare Worker</span><span class="s">One <code>wrangler deploy</code>. KV-backed.</span></a>
-  <a href="${repoUrl("tree/main/tollbooth/deploy/nextjs")}" rel="noopener"><span class="t">Next.js middleware</span><span class="s">One file: <code>middleware.js</code>.</span></a>
+  <a href="${repoUrl("tree/main/tollbooth/deploy/cloudflare")}" rel="noopener"><span class="t">Cloudflare Worker</span><span class="s">One <code>wrangler deploy</code>. Proof-of-work only.</span></a>
+  <a href="${repoUrl("tree/main/tollbooth/deploy/nextjs")}" rel="noopener"><span class="t">Next.js middleware</span><span class="s">One file: <code>proxy.js</code> on Next.js 16, <code>middleware.js</code> before. Proof-of-work as shipped.</span></a>
   <a href="${repoUrl("tree/main/tollbooth/deploy/docker")}" rel="noopener"><span class="t">Docker reverse proxy</span><span class="s">Any backend, any language.</span></a>
   <a href="${repoUrl("tree/main/tollbooth/deploy/wordpress")}" rel="noopener"><span class="t">WordPress plugin <small style="color:var(--accent);">beta</small></span><span class="s">Drop-in PHP. Settings → Agent402 Tollbooth.</span></a>
 </div>

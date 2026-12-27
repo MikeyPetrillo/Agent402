@@ -125,12 +125,13 @@ for (const pin of ["own-stats.js", "offline-stores.js", "file-mode.js"]) {
 // follows the state database, its own *_FILE variable (which ownStoreEnv points
 // into the suite's own directory) or the data root (src/data-root.js:
 // AGENT402_DATA_DIR, which ownStoreEnv and every suite's own-stats set to a
-// directory of their own, else /data, else /tmp). Only these modules may name
+// directory of their own, else /data, else /tmp under NODE_ENV=production, else the
+// checkout's own data directory). Only these modules may name
 // the temp directory, each for the reason written beside it.
 {
   const TMP_DEFAULT = /"\/tmp"|"\/tmp\/|tmpdir\(\)/;
   const ALLOWED = new Map([
-    ["src/data-root.js", "the one fallback every store reads; AGENT402_DATA_DIR overrides it and every suite sets that"],
+    ["src/data-root.js", "the one fallback every store reads: a production container's own temp directory, never a checkout's default; AGENT402_DATA_DIR overrides it and every suite sets that"],
     ["src/backup.js", "a fresh mkdtemp directory per backup run, removed after it: scratch, never state"],
     ["src/gateway-nanopayments.js", "a fresh mkdtemp directory per process for lost-transfer scratch files: never shared"],
     ["src/router-pool.js", "a fresh mkdtemp scratch directory per worker pool: never shared"],
@@ -158,7 +159,7 @@ for (const pin of ["own-stats.js", "offline-stores.js", "file-mode.js"]) {
   ok(e1.AGENT402_DATA_DIR && e2.AGENT402_DATA_DIR && e1.AGENT402_DATA_DIR !== e2.AGENT402_DATA_DIR && e1.AGENT402_DATA_DIR !== TMP && e1.AGENT402_DATA_DIR !== "/tmp", "two booted servers get two data roots");
   for (const e of [e1, e2]) rmSync(e.AGENT402_DATA_DIR, { recursive: true, force: true });
   const { dataRoot } = await import("../src/data-root.js");
-  ok(dataRoot({ AGENT402_DATA_DIR: "/x/y" }) === "/x/y" && ["/data", "/tmp"].includes(dataRoot({})), "the data root reads AGENT402_DATA_DIR first, then the volume, then /tmp");
+  ok(dataRoot({ AGENT402_DATA_DIR: "/x/y" }) === "/x/y" && ["/data", "/tmp"].includes(dataRoot({ NODE_ENV: "production" })), "the data root reads AGENT402_DATA_DIR first, then the volume, then /tmp under NODE_ENV=production (the checkout's own directory otherwise: scripts/test-data-root.js)");
   ok(typeof process.env.AGENT402_DATA_DIR === "string" && process.env.AGENT402_DATA_DIR === process.env.STATS_DB_DIR && process.env.AGENT402_DATA_DIR !== "/tmp", "this suite (own-stats) has a data root of its own");
   // The local CI job runner names one data root for its whole job (marked
   // AGENT402_JOB_DATA_DIR): a suite under it still gets a root of its own, and

@@ -127,6 +127,8 @@ t node scripts/test-short-life-runs-redis.js
 t node scripts/test-alarm-flag-shared-redis.js
 # Two servers on one live Redis run one payment sent to both at once exactly once (the outage cases also run offline).
 t node scripts/test-replay-store-outage.js
+# The counters' skip of a silent store never turns a required replay claim into a per-process one: the store silent, answering again mid-skip, stopped and started (REAL redis behind the suite's own relay).
+t node scripts/test-replay-claim-counter-skip.js
 # The consumed mark's hold read back from Redis
 t node scripts/test-replay-consumed-hold.js
 
@@ -377,7 +379,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (58 scripts, one process each)
+# @step 6: Offline suites (61 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-seller-loss-guard.js
@@ -421,6 +423,9 @@ t node scripts/test-seller-verify.js
 t node scripts/test-seller-succession.js
 # Operator removal of one seller origin: exact match, persisted, every discovery write refuses it, register answers 410
 t node scripts/test-seller-remove.js
+t node scripts/test-seller-first-use.js
+t node scripts/test-seller-check-stock-client.js
+t node scripts/test-seller-live-check.js
 # Operator removal of one seller route: refused when declared or answering a live 402, removed when undeclared and dead
 t node scripts/test-operator-route-remove.js
 t node scripts/test-third-party-routes.js

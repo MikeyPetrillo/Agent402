@@ -1,4 +1,4 @@
-# OpenAI function-calling + Agent402 -- runnable demo
+# OpenAI function-calling + Agent402: runnable demo
 
 Proves that the [`agent402-function-calling`](https://www.npmjs.com/package/agent402-function-calling) adapter works: `agent402-client` calls an Agent402 tool with built-in proof-of-work payment. The adapter wraps the same client to produce OpenAI function-calling definitions. The first snippet below runs a web search and then a cited answer, each paid per call from a wallet.
 
@@ -8,7 +8,7 @@ Proves that the [`agent402-function-calling`](https://www.npmjs.com/package/agen
 npm install openai agent402-function-calling @x402/fetch @x402/core @x402/evm viem
 ```
 
-```js
+```ts
 import OpenAI from "openai";
 import { agent402Toolkit } from "agent402-function-calling";
 import { wrapFetchWithPayment } from "@x402/fetch";
@@ -17,23 +17,21 @@ import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
 const payClient = new x402Client();
-registerExactEvmScheme(payClient, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
+registerExactEvmScheme(payClient, { signer: privateKeyToAccount(process.env.AGENT_KEY as `0x${string}`) });
 const payFetch = wrapFetchWithPayment(fetch, payClient);
 
 const openai = new OpenAI();
-// web search, then a cited answer: both wallet-only, paid per call through payFetch
-const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: payClient });
+// web search, then a cited answer: both paid tools, here paid per call from a wallet through payFetch (a credits key bought by card pays them too)
+const { tools, toolMessages } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch, x402Client: payClient });
 
-const messages = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
+const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
 for (let turn = 0; turn < 4; turn++) {
   const res = await openai.chat.completions.create({ model: "gpt-4o-mini", messages, tools });
   const msg = res.choices[0].message;
   messages.push(msg);
   if (!msg.tool_calls?.length) { console.log(msg.content); break; }
-  for (const call of msg.tool_calls) {
-    const result = await execute(call.function.name, JSON.parse(call.function.arguments));
-    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
-  }
+  // runs every function call; a failed one (an empty wallet, a refused input) is that call's tool message
+  messages.push(...(await toolMessages(msg)));
 }
 ```
 
@@ -54,13 +52,13 @@ Expected output:
 [demo] calling hash tool via agent402-client...
 [demo] result: { algo: 'sha256', text: 'hello world',
                  hex: 'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9' }
-PASS -- OpenAI function-calling adapter round trip works end-to-end.
+PASS: OpenAI function-calling adapter round trip works end-to-end.
 ```
 
 ## Troubleshooting
 
-- **`ECONNREFUSED agent402.tools`** -- point at a local instance: `AGENT402_BASE_URL=http://localhost:3000 node run.js` after `FREE_MODE=true npm start` in the repo root.
-- **`agent402-client` not found** -- run `npm install` in this folder first.
+- **`ECONNREFUSED agent402.tools`**: point at a local instance: `AGENT402_BASE_URL=http://localhost:3000 node run.js` after `FREE_MODE=true npm start` in the repo root.
+- **`agent402-client` not found**: run `npm install` in this folder first.
 
 ## See also
 

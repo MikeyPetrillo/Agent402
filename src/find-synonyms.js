@@ -71,6 +71,17 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["mcp", "risk"], add: ["mcp-package-check"] },
   { when: ["mcp", "assessment"], add: ["mcp-package-check"] },
   { when: ["mcp", "evaluation"], add: ["mcp-package-check"] },
+  // An hour named beside a place is a conversion ("3pm New York in Tokyo"),
+  // not a reading of the clock.
+  ...["am", "pm"].flatMap((h) => Array.from({ length: 12 }, (_, i) => ({ when: [`${i + 1}${h}`], add: ["timezone", "convert"], unless: ["cron", "schedule", "remind"] }))),
+  // Asking whether a statement carries an injection is the guard's job too.
+  { when: ["sql", "injection"], add: ["sql-guard"] },
+  // Translating written text is a model's job; the dub tool speaks it.
+  { when: ["translate", "text"], add: ["llm"], unless: ["voice", "audio", "speech", "video", "speak"] },
+  // A SQL statement checked before it runs is sql-guard, unless the query is
+  // over chain data or names the signed approval.
+  { when: ["sql", "safe"], add: ["sql-guard"], unless: ["onchain", "chain", "blockchain", "certificate"] },
+  { when: ["check", "sql"], add: ["sql-guard"], unless: ["onchain", "chain", "blockchain", "certificate"] },
   // A statement checked before it writes is sql-guard.
   { when: ["postgres", "write"], add: ["sql-guard"] },
   // Reading a 402 before paying it is the x402 audit.
@@ -155,6 +166,23 @@ export const FIND_SYNONYMS = Object.freeze([
   // Researching a topic is a cited web answer about it; "research" alone
   // keeps the research reports first.
   { when: ["research", "topic"], add: ["answer"] },
+  // Plain task wordings (scripts/test-find-task-phrasings.js). Shortening a
+  // report, an article or a text is a summary of it ("shorten" beside a link
+  // is the short-link tools' word).
+  { when: ["shorten", "report"], add: ["summarize"] },
+  { when: ["shorten", "article"], add: ["summarize"] },
+  { when: ["shorten", "text"], add: ["summarize"] },
+  { when: ["shorten", "document"], add: ["summarize"] },
+  // A recording put into words, or what is said in one, is a transcription.
+  { when: ["recording", "words"], add: ["transcribe"] },
+  { when: ["recording", "written"], add: ["transcribe"] },
+  { when: ["said", "recording"], add: ["transcribe"] },
+  { when: ["said", "audio"], add: ["transcribe"] },
+  { when: ["said", "mp3"], add: ["transcribe"] },
+  // A summary of a CSV is its columns' statistics, and validating one is the
+  // structure check, unless the query names the schema it is mapped onto.
+  { when: ["summarize", "csv"], add: ["csv-aggregate"] },
+  { when: ["validate", "csv"], add: ["csv-lint"], unless: ["schema", "import", "map", "mapping"] },
 ].map((r) => Object.freeze({ when: Object.freeze(r.when), add: Object.freeze(r.add), ...(r.unless ? { unless: Object.freeze(r.unless) } : {}) })));
 
 /**

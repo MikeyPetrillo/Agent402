@@ -87,7 +87,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   // covering its own assertions the moment anything above grows, and then the
   // guard reports green for code it can no longer see.
   const hStart = src.indexOf('app.get("/api/index"');
-  const h = src.slice(hStart, src.indexOf("app.get(", src.indexOf("});", src.indexOf("legend: dispatchLegend", hStart))));
+  const h = src.slice(hStart, src.indexOf("app.get(", src.indexOf("});", src.indexOf("legend: withPaywallReason(dispatchLegend", hStart))));
   ok(/pagingEnvelope\(\{ total: sellers\.length/.test(h), "the handler builds its envelope from it");
   ok(/res\.set\("Link", link\)/.test(h), "...sets the Link header from it");
   ok(/X-Total-Count/.test(h), "...and publishes the total as a header");

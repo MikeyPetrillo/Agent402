@@ -178,7 +178,7 @@ export const PACK_PAGE_COPY = {
     ],
   },
   "loan-comparison": {
-    lead: "Compare two fixed-rate loan offers, each worked out in full: monthly payment, total interest, balance after the first year, present value at 5% a year and effective yearly rate, with the cheaper one named on each.",
+    lead: "Compare two fixed-rate loan offers, each worked out in full: monthly payment, total interest, balance after the first year, present value at 5% a year and yearly rate, with the cheaper one named on each.",
     use: "Choosing between two fixed-rate loan offers or terms (15 vs. 30 years). Compare on present value and opportunity cost, not raw totals. Every step is free over PoW.",
     steps: [
       "Get each offer's payment, total paid and total interest from loan-payment.",
@@ -755,7 +755,7 @@ export const PACK_PAGE_COPY_WITHOUT_STOCK = {
     ],
   },
   "forecasting-bake-off": {
-    use: "Let the data pick the forecast method: every method runs the same holdout backtest and the lowest RMSE wins. Free over PoW; only the data fetch is paid.",
+    use: "Let the data pick the forecast method: every method runs the same holdout backtest and the lowest RMSE wins. The forecasting steps are free over PoW when called on their own; the data fetch is paid.",
     steps: [
       "Fetch the series with us-macro-series by series id.",
       "Backtest drift, ses, holt and holt-winters with forecast-eval; lowest RMSE wins.",

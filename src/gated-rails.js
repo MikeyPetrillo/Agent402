@@ -2,7 +2,8 @@
 //
 // A gated rail (BNB Chain today; Arc and Ink were until each settled in production) is
 // known to the payment stack but is not part of the static rails list
-// (src/rails.js RAILS) that public copy is derived from.
+// (src/rails.js RAILS). Served copy is derived from the live offer, so it
+// names a gated rail only while this module marks it offered.
 // It is named on a runtime surface (the /.well-known/x402 chain list, the
 // how-to-pay page, the /<chain> page, the nav, the sitemap, the live revenue
 // read) only after src/payments.js has finished the boot offer and the rail

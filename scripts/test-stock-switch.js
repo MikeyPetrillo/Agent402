@@ -99,9 +99,19 @@ try {
     for (const path of [...[...STOCK_SLUGS].map((s) => `/api/${s}?symbol=AAPL`), ...[...STOCK_PACK_SLUGS].map((s) => `/api/skill/${s}`)]) {
       const r = await fetch(`${base}${path}`, path.includes("/skill/") ? { method: "POST", headers: { "content-type": "application/json" }, body: '{"ticker":"AAPL"}' } : {});
       const b = await r.json().catch(() => ({}));
-      if (!(r.status === 503 && b.error === "not-offered" && /not currently offered/.test(b.message || ""))) routes.push(`${path} ${r.status}`);
+      // The refusal also points to the marketplace index, where independent
+      // sellers list tools a buyer pays for directly (src/licensed-market-data.js).
+      const linked = typeof b.directory === "string" && /^https?:\/\/[^/]+\/marketplace\/tools\?q=stock\+/.test(b.directory) && (b.message || "").includes(b.directory) && /Independent sellers/.test(b.message || "") && /responsible for its own data and terms/.test(b.message || "");
+      if (!(r.status === 503 && b.error === "not-offered" && /not currently offered/.test(b.message || "") && linked)) routes.push(`${path} ${r.status}${linked ? "" : " (no directory link)"}`);
     }
     ok(routes.length === 0, `no provider: every stock route and pack answers 503 not-offered (${routes.join(", ") || "all"})`);
+    // The MCP tool result says the same, for the flagship name and for catalog.call.
+    const mcpCall = async (params) => (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }) })).text();
+    for (const [label, params, q] of [["catalog.call stock-quote", { name: "catalog.call", arguments: { slug: "stock-quote", input: { symbol: "AAPL" } } }, "stock+quote"], ["catalog.call stock-history", { name: "catalog.call", arguments: { slug: "stock-history", input: { symbol: "AAPL" } } }, "stock+price+history"]]) {
+      const text = await mcpCall(params);
+      ok(/not currently offered on this server\./.test(text) && /Independent sellers/.test(text) && /responsible for its own data and terms/.test(text) && text.includes(`${base}/marketplace/tools?q=${q}`) && /isError\\?"?:\s*true/.test(text),
+        `no provider: ${label} over MCP answers not-offered and points to the directory (${text.slice(0, 200)})`);
+    }
     // The static docs read true against this state (two-state pack prices
     // read at their no-provider figure), and the independent MCP client
     // expects no market.quote.

@@ -45,6 +45,11 @@ process.env.LEADERBOARD_FUNDING_SWITCH_FILE = join(dir, "leaderboard-funding-swi
 for (const k of ["LEADERBOARD_FUNDING_SCAN", "LEADERBOARD_FUNDING_MAX_CALLS", "LEADERBOARD_FUNDING_WALLET_MAX_CALLS", "LEADERBOARD_FUNDING_DAY_MAX_CALLS", "FUNDING_HISTORY_CHUNK_BLOCKS", "FUNDING_HISTORY_FROM_BLOCK"]) delete process.env[k];
 const LB = await import("../src/leaderboard.js");
 const SF = await import("../src/seller-funding.js");
+// This suite measures the read budget's accounting over a stub chain that has
+// no range bound, at the widths it was written for, so it lifts the funding
+// readers' range bound. Production never does: scripts/test-seller-funding.js
+// section 0 holds the bound at its default (10,000 blocks, src/evm-log-ranges.js).
+SF.FUNDING_DEFAULTS.maxLogBlocks = Infinity;
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };

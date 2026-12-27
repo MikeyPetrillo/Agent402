@@ -1,65 +1,97 @@
-// Drop-in Next.js middleware: open pay-per-crawl at the edge (works on Vercel).
-// Copy this file to your Next.js project root as `middleware.js` (or
-// `middleware.ts`), then: npm i agent402-tollbooth
+// Drop-in for Next.js: open pay-per-crawl in front of every page (works on Vercel).
+// Copy this file to your Next.js project root, then: npm i agent402-tollbooth
 //
-// Humans pass through; AI crawlers get a 402 and must pay (USDC via x402) or
-// solve a free proof-of-work. The gate is built on Web Crypto + Fetch, so it
-// runs in Vercel's Edge runtime with no Node dependencies.
+//   Next.js 16 and later:    name it `proxy.js`       (or `proxy.ts`)
+//   Next.js 15 and earlier:  name it `middleware.js`  (or `middleware.ts`)
+//
+// The file is the same under either name; keep one of them, not both.
+//
+// Humans pass through; AI crawlers get a 402 and solve a free proof-of-work.
+// The gate is built on Web Crypto + Fetch, so it runs in the Edge runtime and in
+// Node's, with no Node dependencies.
+//
+// PROOF-OF-WORK ONLY AS SHIPPED: this file passes no payment verifier, so the
+// gate cannot take USDC and its 402 quotes no price. To be paid, add `payTo`
+// and a `verifyX402` of your own (one that verifies AND settles the payment)
+// to the createEdgeTollbooth call below, or run the Node proxy
+// (npx agent402-tollbooth) in front of the site.
 //
 // OBSERVE-ONLY: set TOLLBOOTH_OBSERVE="true" to *measure* bot traffic for a
 // week without ever returning 402, every request still gets classified and
-// counted, but they all pass through. Flip the env var back to undefined to
-// start enforcing. The dashboard counters (wouldCharge) show what would have
-// been charged.
+// counted, but they all pass through, and a request that would be charged
+// carries the response header X-Tollbooth-Observed: would-charge. Remove the
+// variable (or set it to "false") to start charging. The dashboard counters
+// (wouldCharge) show what would have been charged.
 //
 // DURABLE STATS on Vercel: edge middleware runs across cold-starting isolates
 // so in-memory counters are useless across instances. To survive that, point
 // `statsSink` at a shared store, e.g. httpStatsSink(VERCEL_KV_REST_URL, ...)
 // or a tiny route handler that proxies to Vercel KV / Upstash. See
-// app/__tollbooth/stats/route.js below.
+// app/%5F_tollbooth/stats/route.js below.
 import { NextResponse } from "next/server";
-import { createEdgeTollbooth, httpStatsSink } from "agent402-tollbooth/edge";
+import { edgeGateFromEnv, httpStatsSink } from "agent402-tollbooth/edge";
 
-// A stable secret is REQUIRED at the edge (PoW tokens are HMAC-signed and must
-// verify across stateless invocations). Set TOLLBOOTH_SECRET in your Vercel
-// project env (Settings → Environment Variables): any long random string.
-// If it's missing we fail OPEN (let everyone through) rather than 500 the whole
-// site, including your human visitors. The warning makes the misconfig loud.
+// A stable secret is REQUIRED to charge at the edge (PoW tokens are
+// HMAC-signed and must verify across stateless invocations). Set
+// TOLLBOOTH_SECRET in your Vercel project env (Settings → Environment
+// Variables): any long random string.
+//
+// A CONFIGURATION PROBLEM NEVER FAILS A REQUEST. A middleware that answers an
+// error answers it to every visitor, people included. So with no secret, the
+// template's placeholder secret, or a setting it cannot read, the gate still
+// classifies and counts, serves every request and charges nothing (observe
+// behavior), and logs the problem on each cold start. People, search engines
+// and free agents are served the same either way. The log line starts
+// "agent402-tollbooth: NOT CHARGING": watch for it after a deploy.
+//
+// STATS NEVER FAIL OR SLOW A PAGE EITHER. A stats address the gate cannot use
+// (a token over plain http, a misspelt address) is one line in the log, and
+// the counts are sent after the answer, not before it.
 const statsSink = process.env.TOLLBOOTH_STATS_URL
   ? httpStatsSink(process.env.TOLLBOOTH_STATS_URL, { token: process.env.TOLLBOOTH_STATS_TOKEN })
   : undefined; // falls back to per-isolate in-memory (fine for dev)
 
-const gate = process.env.TOLLBOOTH_SECRET
-  ? createEdgeTollbooth({
-      secret: process.env.TOLLBOOTH_SECRET,
-      payTo: process.env.TOLLBOOTH_PAYTO || null, // optional: advertise a USDC x402 quote
-      price: process.env.TOLLBOOTH_PRICE || "$0.001",
-      network: process.env.TOLLBOOTH_NETWORK || "base",
-      observe: process.env.TOLLBOOTH_OBSERVE === "true",
-      statsSink,
-      // Note: serverless edge invocations don't share memory, so proof-of-work
-      // replay protection is best-effort here. For strict single-use, pass a
-      // `store` backed by a durable KV (e.g. Vercel KV / Upstash).
-    })
-  : null;
+// The settings. `...process.env` is what lets the gate see a misspelt name
+// (TOLLBOOTH_OBSERV) and say so in place of charging: a name close to a real
+// one charges nobody and is named in the log. Each setting is also named here,
+// because Next.js writes a variable read by name into the build, which is all
+// a host that does not list its variables to the edge runtime would see.
+const gate = edgeGateFromEnv({
+  ...process.env,
+  TOLLBOOTH_SECRET: process.env.TOLLBOOTH_SECRET,
+  TOLLBOOTH_OBSERVE: process.env.TOLLBOOTH_OBSERVE,
+  // Who pays (all optional): the groups of AI agents the list charges
+  // (training | training+search | all; default training+search), tokens to charge as well, and
+  // tokens to leave free. A free entry wins over a charge entry.
+  TOLLBOOTH_PRESET: process.env.TOLLBOOTH_PRESET,
+  TOLLBOOTH_CHARGE_AGENTS: process.env.TOLLBOOTH_CHARGE_AGENTS,
+  TOLLBOOTH_FREE_AGENTS: process.env.TOLLBOOTH_FREE_AGENTS,
+  // Paths every client reads free (default: robots.txt, sitemaps,
+  // /.well-known/, favicon.ico, ads.txt, security.txt, llms.txt).
+  TOLLBOOTH_FREE_PATHS: process.env.TOLLBOOTH_FREE_PATHS,
+  TOLLBOOTH_AGENT_TOP_N: process.env.TOLLBOOTH_AGENT_TOP_N,
+  TOLLBOOTH_POW_BITS: process.env.TOLLBOOTH_POW_BITS,
+  TOLLBOOTH_ALLOW_UNKNOWN: process.env.TOLLBOOTH_ALLOW_UNKNOWN,
+}, {
+  statsSink,
+  // Note: serverless edge invocations don't share memory, so proof-of-work
+  // replay protection is best-effort here. For strict single-use, pass a
+  // `store` backed by a durable KV (e.g. Vercel KV / Upstash).
+});
 
-export async function middleware(request) {
-  if (!gate) {
-    // FAIL CLOSED on a missing secret. This used to serve every request for
-    // free with one warning in an edge log - so a preview-to-production
-    // promotion that dropped the env var silently disabled the paywall while
-    // the operator believed it was charging. The Cloudflare worker template
-    // already refuses in this situation; both now behave the same way. Set
-    // TOLLBOOTH_OBSERVE=true if you deliberately want traffic to pass while
-    // you measure.
-    console.error("agent402-tollbooth: TOLLBOOTH_SECRET is not set. Refusing requests rather than serving protected content for free. Set TOLLBOOTH_SECRET (openssl rand -hex 32), or set TOLLBOOTH_OBSERVE=true to pass traffic through deliberately.");
-    return new NextResponse("Payment gate misconfigured", { status: 503 });
-  }
+// The default export is what both names (proxy.js, middleware.js) are run by.
+export default async function tollbooth(request, event) {
+  // In observe mode a request the gate would charge is marked on its way
+  // out, so the classification can be checked from outside.
+  const observed = gate.observe && gate.shouldCharge(request);
   const blocked = await gate(request);
-  // Best-effort: flush buffered stats while the isolate is still alive. On
-  // Vercel Edge there's no waitUntil hook here, so this awaits inline.
-  try { await gate.flush(); } catch {}
-  return blocked ?? NextResponse.next();
+  // Send the counts after the answer has gone out: a collector that hangs
+  // holds up nobody.
+  try { event.waitUntil(gate.flush()); } catch { /* counts are not worth a page */ }
+  if (blocked) return blocked;
+  const pass = NextResponse.next();
+  if (observed) pass.headers.set("X-Tollbooth-Observed", "would-charge");
+  return pass;
 }
 
 // Charge crawlers everywhere except Next internals, static assets, AND the
@@ -69,9 +101,13 @@ export const config = {
   matcher: ["/((?!_next/static|_next/image|favicon.ico|__tollbooth).*)"],
 };
 
-// ---- companion route handler (drop into app/__tollbooth/stats/route.js) ----
+// ---- companion route handler (drop into app/%5F_tollbooth/stats/route.js) ----
 //
-//   // app/__tollbooth/stats/route.js: JSON stats for the dashboard.
+// THE FOLDER NAME IS %5F_tollbooth. Next.js keeps a folder that starts with "_"
+// private and serves nothing from it, so app/__tollbooth answers 404. "%5F" is
+// how Next.js spells a leading underscore: app/%5F_tollbooth is /__tollbooth.
+//
+//   // app/%5F_tollbooth/stats/route.js: JSON stats for the dashboard.
 //   // Uses Vercel KV (or Upstash) as the shared counter; see sinks.js for the
 //   // delta-log format. This route is the *snapshot* side; the middleware is
 //   // the *writer* side via httpStatsSink → TOLLBOOTH_STATS_URL pointing here.
@@ -86,7 +122,8 @@ export const config = {
 //   // the namespace with arbitrary keys (e.g. "../" or "rm -rf"). Also clamp
 //   // deltas to non-negative integers so they can't be used to zero out
 //   // a real counter or write floats.
-//   const FIELDS = ["requests", "freeAllowed", "wouldCharge", "charged", "powSolved", "x402Paid"];
+//   const FIELDS = ["requests", "freeAllowed", "wouldCharge", "charged", "powSolved", "x402Paid", "mppPaid", "paymentUnavailable", "outcomeUnknown", "outcomeResolved",
+//     "asked", "paidServed", "paymentRefused", "paymentReused", "paymentPending"];
 //
 //   function ctEq(a, b) {           // constant-time compare on the bearer token
 //     a = String(a || ""); b = String(b || "");
@@ -97,7 +134,7 @@ export const config = {
 //
 //   export async function POST(req) {
 //     const auth = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-//     if (!ctEq(auth, process.env.TOLLBOOTH_STATS_TOKEN)) {
+//     if (!process.env.TOLLBOOTH_STATS_TOKEN || !ctEq(auth, process.env.TOLLBOOTH_STATS_TOKEN)) {
 //       return new NextResponse("unauthorized", { status: 401 });
 //     }
 //     const { incr = {} } = await req.json();
@@ -112,7 +149,12 @@ export const config = {
 //     return NextResponse.json(Object.fromEntries(FIELDS.map((f, i) => [f, Number(values[i] || 0)])));
 //   }
 //
-// And drop in app/__tollbooth/page.jsx (or pages/__tollbooth.jsx):
+// And drop in app/%5F_tollbooth/route.js, the dashboard page itself:
 //   import { dashboardHtml } from "agent402-tollbooth/dashboard.js";
 //   export const dynamic = "force-static";
-//   export default function Page() { return <div dangerouslySetInnerHTML={{__html: dashboardHtml()}} />; }
+//   export function GET() {
+//     return new Response(dashboardHtml(), { headers: { "content-type": "text/html; charset=utf-8" } });
+//   }
+//
+// Both answer anyone who asks: counts only, no visitor's text. Put your own
+// sign-in in front of them to keep them private.

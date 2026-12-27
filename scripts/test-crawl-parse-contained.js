@@ -32,6 +32,7 @@
 // `ask`, the height check and the exact copy each fail it. Offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
+import { imageNodeOptions } from "./lib/dockerfile-env.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -380,7 +381,7 @@ let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
 // The flags the image runs the server with, read from the Dockerfile.
 const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
-const imageOptions = /^ENV NODE_OPTIONS="([^"]*)"/m.exec(dockerfile)?.[1];
+const imageOptions = imageNodeOptions(dockerfile);
 ok(typeof imageOptions === "string" && /--max-semi-space-size=\d+/.test(imageOptions), `control: the image sets NODE_OPTIONS (${imageOptions})`);
 const dir = mkdtempSync(join(tmpdir(), "crawl-contained-suite-"));
 const preload = join(dir, "preload.cjs");

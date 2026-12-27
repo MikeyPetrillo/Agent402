@@ -39,6 +39,7 @@
 //
 // No key is needed to manage a balance and no key is ever put in a URL: the
 // page acts on the key id, and a new key is answered once in a POST response.
+import { slowDownText } from "./wait-words.js";
 import { mailboxKey, stripInvisible } from "./mailbox-key.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
@@ -58,9 +59,15 @@ import { noteSignInEvent } from "./sign-in-record.js";
 import { noteCreditsOps, pressedEvent } from "./credits-ops-counts.js";
 import { noteDelivered } from "./mcp-loopback.js";
 import { responseOnce } from "./response-events.js";
+import { isHostedService, operatorIdentity } from "./operator-identity.js";
+import { CHARGED_OWED_WORDS } from "./settle-first-copy.js";
 
 export const ACCOUNT_PATH = "/credits/account";
 export const ACCOUNT_COOKIE = "a402_acct";
+// While the connector sign-in is on, the session cookie is also set for this
+// path, so that sign-in (src/mcp-oauth.js) can see the browser is signed in
+// to the mailbox it is asked to send a code to.
+export const ACCOUNT_COOKIE_CONNECTOR_PATH = "/oauth";
 /** The browser's pending code sign-in (an opaque random id; its digest names the stored code). */
 export const CODE_COOKIE = "a402_acct_code";
 /**
@@ -73,7 +80,7 @@ export const CODE_COOKIE = "a402_acct_code";
 export const REVEAL_COOKIE = "a402_reveal";
 export const REVEAL_COOKIE_PATH = "/credits";
 export const REVEAL_NONCE_RE = /^[A-Za-z0-9_-]{43}$/;
-import { SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, REVEAL_COOKIE_MS, signInLifeWords, lowBalanceWords, lowBalanceUsd } from "./credits-figures.js";
+import { SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, REVEAL_COOKIE_MS, signInLifeWords, lowBalanceRuleWords, lowBalanceUsd, balanceText } from "./credits-figures.js";
 const REVEAL_COOKIE_MAX_AGE_S = Math.floor(REVEAL_COOKIE_MS / 1000);
 export { SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS };
 const TOUCH_MS = 60_000;
@@ -83,6 +90,10 @@ export const NEW_KEY_FRESH_SIGN_IN_MS = 10 * 60_000;
 /** How often ended sessions and expired link records are deleted from the store. */
 export const ACCOUNT_SWEEP_MS = 10 * 60_000;
 export const SIGN_IN_ANSWER = `A six-digit sign-in code is on its way to that address. Type it here; it works once, for ${signInLifeWords()}.`;
+/** The answer to a sign-in on a server that cannot send mail: no code was made. */
+export function mailOffText(who = operatorIdentity()) {
+  return `This server cannot send email, so no sign-in code was sent. Ask the operator of this server${who.contactEmail ? ` at ${who.contactEmail}` : ""}.`;
+}
 const LINK_LIFE_NOTE = () => `Sign-in codes and links work once, for ${signInLifeWords()}.`;
 const PACK_RE = /^[a-z0-9-]{1,40}$/;
 const packOf = (v) => (typeof v === "string" && PACK_RE.test(v) ? v : null);
@@ -131,8 +142,8 @@ export function buildReceiptEmail({ kind, amountUsd, balanceUsd, keyId, at, paym
   const ref = paymentIntent ? String(paymentIntent).slice(-10) : null;
   const rows = [
     ["Item", `Agent402 prepaid credits (${what.toLowerCase()})`],
-    ["Amount paid", `${usd(amountUsd)}, North Carolina sales tax included where it applies`],
-    ["Balance now", usd(balanceUsd)],
+    ["Amount paid", isHostedService() ? `${usd(amountUsd)}, North Carolina sales tax included where it applies` : usd(amountUsd)],
+    ["Balance now", balanceText(balanceUsd)],
     ["Key id", keyId],
     ["Date", String(at).slice(0, 10)],
     ...(ref ? [["Payment reference", `...${ref}`]] : []),
@@ -147,10 +158,10 @@ export function buildReceiptEmail({ kind, amountUsd, balanceUsd, keyId, at, paym
   return { subject, html, text };
 }
 
-export function buildLowBalanceEmail({ balanceUsd, keyId, accountUrl, unsubscribeUrl }) {
-  const subject = `Your Agent402 credits balance is low: ${usd(balanceUsd)} left`;
-  const lead = `The prepaid credits balance on key ${keyId} is down to ${usd(balanceUsd)}. Calls it cannot cover answer 402 with the balance and nothing is charged. Add to it from your balance page.`;
-  const why = `We send this once each time the balance drops under ${lowBalanceWords()}. You can turn this notice off for this balance with the link below; receipts and sign-in links still arrive.`;
+export function buildLowBalanceEmail({ balanceUsd, lineUsd = null, keyId, accountUrl, unsubscribeUrl }) {
+  const subject = `Your Agent402 credits balance is low: ${balanceText(balanceUsd)} left`;
+  const lead = `The prepaid credits balance on key ${keyId} is down to ${balanceText(balanceUsd)}. Calls it cannot cover are refused, and nothing is charged for a refused call. Add to it from your balance page: the same key keeps working.`;
+  const why = `We send this once each time the balance drops under ${lowBalanceRuleWords()}${lineUsd > 0 ? `; for this balance that is ${usd(lineUsd)}` : ""}. You can turn this notice off for this balance with the link below; receipts and sign-in links still arrive.`;
   const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${mailP(mailLink(accountUrl, "Add to your balance"))}${mailFine(`${escapeHtml(why)} ${mailLink(unsubscribeUrl, "Stop low-balance emails")}`)}`);
   const text = `${subject}\n\n${lead}\n\nAdd to your balance: ${accountUrl}\n\n${why}\nStop low-balance emails: ${unsubscribeUrl}\n\nAgent402`;
   return { subject, html, text };
@@ -165,9 +176,29 @@ export function buildSpendLimitEmail({ keyId, limitUsd, accountUrl, unsubscribeU
   return { subject, html, text };
 }
 
+/** When the money shows, in the sentence /terms publishes. */
+export const CARD_REFUND_TIMING = "Card refunds take the time your card issuer takes to post them.";
+/** The one email about a refund the holder asked for (src/credits.js
+ *  refundMailed). `state`: done, sent (the card processor holds it), waiting
+ *  (a person approves it) or retry (it has not gone out yet). */
+export function buildRefundEmail({ state, refundedUsd, refundUsd, finalUsd = 0, awaitingUsd, retryUsd, keyId, accountUrl, termsUrl }) {
+  const amount = usd(state === "done" ? refundedUsd : refundUsd);
+  const rest = finalUsd > 0 ? walletFinalStays(finalUsd) : "The balance is closed.";
+  const [subject, lead] = {
+    done: [`Your Agent402 credits refund: ${amount} sent`, `Your refund of ${amount} was sent to the payment method that paid. ${CARD_REFUND_TIMING} ${rest}`],
+    sent: [`Your Agent402 credits refund: ${amount} on its way`, `Your refund of ${amount} is on its way to the payment method that paid, and there is nothing more for you to do. ${CARD_REFUND_TIMING} ${rest}`],
+    waiting: [`Your Agent402 credits refund: ${amount} waiting for our approval`, refundAwaitingApprovalSentence({ refundUsd, awaitingUsd, retryUsd, finalUsd })],
+    retry: [`Your Agent402 credits refund: ${amount} not sent yet`, `Your refund of ${amount} is recorded and stays owed to you, but it has not gone through yet. Ask again on your balance page to retry; if it still cannot be sent, we send it by hand. ${rest}`],
+  }[state];
+  const why = `You are getting this once because a refund was asked for on the balance with key id ${keyId}. If that was not you, reply to this email.`;
+  const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${mailP(`${mailLink(accountUrl, "Your balance page")} · ${mailLink(termsUrl, "Refund terms")}`)}${mailFine(escapeHtml(why))}`);
+  const text = `${subject}\n\n${lead}\n\nYour balance page: ${accountUrl}\nRefund terms: ${termsUrl}\n\n${why}\n\nAgent402`;
+  return { subject, html, text };
+}
+
 export function buildNewKeyEmail({ keyId, accountUrl }) {
   const subject = "A new key was issued for your Agent402 credits balance";
-  const lead = `A new key was issued from your balance page for the balance with key id ${keyId}. The previous key no longer works; the balance and its history moved to the new key, which was shown once on the page.`;
+  const lead = `A new key was issued for the balance with key id ${keyId}, after a sign-in with a code or link sent to this address (on the balance page, or with the login command in a terminal). The previous key no longer works; the balance and its history moved to the new key, which was given once, where it was asked for.`;
   const why = "If that was not you, sign in to your balance page and issue another key, then reply to this email.";
   const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${mailP(mailLink(accountUrl, "Your balance page"))}${mailFine(escapeHtml(why))}`);
   const text = `${subject}\n\n${lead}\n\nYour balance page: ${accountUrl}\n\n${why}\n\nAgent402`;
@@ -187,7 +218,7 @@ export function buildNewKeyEmail({ keyId, accountUrl }) {
  * @param {{check:(k:string)=>{limited:boolean}}} [d.coldLimiter]   per mailbox: first asks admitted past that ceiling
  * @param {object} [d.limits]     the shared counters the send budgets are kept in (src/shared-limits.js)
  */
-export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, store, ipLimiter, emailLimiter, mailboxLimiter = null, coldLimiter = null, limits = shared, termsVersion = () => null, now = () => Date.now(), log = console.log, sweepEveryMs = ACCOUNT_SWEEP_MS }) {
+export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mailOn = () => true, store, ipLimiter, emailLimiter, mailboxLimiter = null, coldLimiter = null, limits = shared, termsVersion = () => null, now = () => Date.now(), log = console.log, sweepEveryMs = ACCOUNT_SWEEP_MS }) {
   const mac = (purpose, body) => createHmac("sha256", secret).update(`${purpose}|${body}`).digest("base64url");
   const accountUrl = `${baseUrl}${ACCOUNT_PATH}`;
   // The (mailbox, network) pairs that asked within the hour: a pair that has
@@ -308,12 +339,15 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
    * at once (`pending`: the browser's code id, for CODE_COOKIE); the store
    * write and the send run after, in `work`. `pack`: the pack the buyer
    * chose, carried into the session; `source`: the listed name the visit
-   * arrived under, carried the same way.
+   * arrived under, carried the same way. `ownerEmail`: the email of a live
+   * session this browser holds (the caller read it from the session cookie),
+   * or null.
    */
-  function requestSignIn(rawEmail, ip, { pack = null, source = null } = {}) {
+  function requestSignIn(rawEmail, ip, { pack = null, source = null, ownerEmail = null } = {}) {
     if (!secret) return { status: 503, message: "Signing in is not available on this server." };
+    if (!mailOn()) { log("[credits-account] a sign-in was refused: no mail provider is set (EMAIL_FROM with RESEND_API_KEY or ZEPTOMAIL_TOKEN)"); return { status: 503, message: mailOffText() }; }
     const ipRl = ipLimiter?.check(String(ip || "?"));
-    if (ipRl?.limited) return { status: 429, retryAfter: retryAfterSecondsOf(ipRl.retryAfterSeconds), message: "Too many requests. Please try again in a few minutes." };
+    if (ipRl?.limited) return { status: 429, retryAfter: retryAfterSecondsOf(ipRl.retryAfterSeconds), message: slowDownText(retryAfterSecondsOf(ipRl.retryAfterSeconds)) };
     const email = normEmail(rawEmail);
     if (!validEmail(email)) return { status: 400, message: "Enter your email address." };
     // Counted per mailbox (src/mailbox-key.js, so "+tag" and dotted spellings
@@ -333,12 +367,18 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     const widePair = `${mb}|w:${wideNetworkKey(String(ip || "?"))}`;
     const t = Date.now();
     const emailRl = emailLimiter?.check(`e:${pair}`);
-    if (emailRl?.limited) return { status: 429, retryAfter: retryAfterSecondsOf(emailRl.retryAfterSeconds), message: "Too many requests. Please try again in a few minutes." };
+    if (emailRl?.limited) return { status: 429, retryAfter: retryAfterSecondsOf(emailRl.retryAfterSeconds), message: slowDownText(retryAfterSecondsOf(emailRl.retryAfterSeconds)) };
     if (mailboxLimiter) {
       // The mailbox's own window decides when it has room again.
       const fullRl = mailboxLimiter.peek ? mailboxLimiter.peek(`m:${mb}`) : null;
+      // A browser already signed in to this mailbox has shown it is the
+      // owner's: strangers' asks cannot fill the ceiling against it. It is
+      // held to its own share above, and to one more share for the mailbox
+      // across every network a signed-in browser asks from.
+      const owner = typeof ownerEmail === "string" && validEmail(normEmail(ownerEmail)) && mailboxKey(normEmail(ownerEmail)) === mailboxKey(email);
       if (fullRl?.limited) {
-        if (askedBefore(pair, t) || askedBefore(widePair, t) || !coldLimiter || coldLimiter.check(`c:${mb}`).limited) { noteAsked(pair, t); return { status: 429, retryAfter: retryAfterSecondsOf(fullRl?.retryAfterSeconds), message: "Too many requests. Please try again in a few minutes." }; }
+        const ownerPass = owner && !emailLimiter?.check(`o:${mb}`).limited;
+        if (!ownerPass && (askedBefore(pair, t) || askedBefore(widePair, t) || !coldLimiter || coldLimiter.check(`c:${mb}`).limited)) { noteAsked(pair, t); return { status: 429, retryAfter: retryAfterSecondsOf(fullRl?.retryAfterSeconds), message: "Too many requests. Please try again in a few minutes." }; }
       } else mailboxLimiter.check(`m:${mb}`);
     }
     noteAsked(pair, t);
@@ -531,10 +571,10 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
   }
 
   // ---- the notices credits.js raises (wired in server.js) -----------------
-  function sendLowBalance({ keyId, email, balanceUsd }) {
+  function sendLowBalance({ keyId, email, balanceUsd, lineUsd = null }) {
     if (!email || !secret) return Promise.resolve(false);
     const unsub = noticeOffLink(keyId);
-    const m = buildLowBalanceEmail({ balanceUsd, keyId, accountUrl, unsubscribeUrl: unsub });
+    const m = buildLowBalanceEmail({ balanceUsd, lineUsd, keyId, accountUrl, unsubscribeUrl: unsub });
     return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text, headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }).catch(() => false);
   }
   function sendSpendLimit({ keyId, email, limitUsd }) {
@@ -548,13 +588,20 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     const m = buildReceiptEmail({ ...r, accountUrl, termsUrl: `${baseUrl}/terms`, termsVersion: termsVersion() });
     return sendEmail({ to: r.email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
   }
+  async function sendRefundNotice(n) {
+    if (!n?.email) return false;
+    try {
+      const m = buildRefundEmail({ ...n, accountUrl, termsUrl: `${baseUrl}/terms#refunds` });
+      return await sendEmail({ to: n.email, subject: headerText(m.subject), html: m.html, text: m.text });
+    } catch (e) { log(`[credits-account] a refund email was not sent: ${String(e?.message || e).slice(0, 120)}`); return false; }
+  }
   function sendNewKeyNotice({ keyId, email }) {
     if (!email) return Promise.resolve(false);
     const m = buildNewKeyEmail({ keyId, accountUrl });
     return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
   }
 
-  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, sessionSource, clearPack, signedInWithin, signOut, endSessionsFor, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendNewKeyNotice, enabled: () => Boolean(secret) };
+  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, sessionSource, clearPack, signedInWithin, signOut, endSessionsFor, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendRefundNotice, sendNewKeyNotice, enabled: () => Boolean(secret) };
 }
 
 // ---- HTTP ---------------------------------------------------------------------
@@ -588,10 +635,15 @@ export function historyCsv(h) {
  * A purchase (buy, top-up) also needs `buyOn()`: while the service winds
  * down the page keeps serving the balances it holds and sells nothing.
  */
-export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, start = null, startLimiter = null, log = console.log }) {
+export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, start = null, startLimiter = null, connectorOn = () => false, log = console.log }) {
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
-  const cookie = (v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
+  const cookieAt = (path, v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${path}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
+  const cookie = (v, maxAgeS) => cookieAt(ACCOUNT_PATH, v, maxAgeS);
+  // The session cookie as set at a sign-in: for the balance page, and for the
+  // connector sign-in's path while that sign-in is on. A sign-out clears both
+  // whatever the switch says now.
+  const sessionCookies = (v, maxAgeS) => [cookie(v, maxAgeS), ...(maxAgeS === 0 || connectorOn() ? [cookieAt(ACCOUNT_COOKIE_CONNECTOR_PATH, v, maxAgeS)] : [])];
   const codeCookie = (v, maxAgeS) => `${CODE_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
   // Lax: the thanks page is reached by Stripe's redirect, a cross-site navigation.
   const revealCookie = (v) => `${REVEAL_COOKIE}=${v}; Path=${REVEAL_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${REVEAL_COOKIE_MAX_AGE_S}${secure ? "; Secure" : ""}`;
@@ -615,7 +667,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const rl = writeLimiter?.check(clientIp(req));
     if (!rl?.limited) return false;
     res.set("Retry-After", String(Math.max(1, Math.ceil(Number(rl.retryAfterSeconds) || 60))));
-    res.status(429).json({ error: "Too many requests, please slow down. Nothing moved." });
+    res.status(429).json({ error: `${slowDownText(res)} Nothing moved.` });
     return true;
   };
 
@@ -647,7 +699,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       if (!res.writableEnded && !res.destroyed) res.status(r.status).json(r.body);
     } catch (e) {
       log(`[credits-account] start run failed: ${String(e?.message || e).slice(0, 160)}`);
-      if (!res.headersSent) res.status(500).json({ error: "It could not be run right now. If it was charged, the amount is owed back to you and reviewed within 7 days." });
+      if (!res.headersSent) res.status(500).json({ error: `It could not be run right now. If it was charged, ${CHARGED_OWED_WORDS}` });
     }
   });
 
@@ -665,7 +717,10 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (!salesOn()) return next();
     noStore(res);
     if (refuseCross(req, res)) return;
-    const r = account.requestSignIn(req.body?.email, clientIp(req), { pack: req.body?.pack, source: req.body?.source });
+    // A browser that holds a live session is the owner of that session's mailbox.
+    const sid = readCookie(req, ACCOUNT_COOKIE);
+    const ownerEmail = sid ? await account.sessionEmail(sid).catch(() => null) : null;
+    const r = account.requestSignIn(req.body?.email, clientIp(req), { pack: req.body?.pack, source: req.body?.source, ownerEmail });
     if (r.status === 200 || r.status === 429) noteSignInEvent("balance-code", { outcome: r.status === 200 ? "ok" : "limited", ip: clientIp(req), subject: typeof req.body?.email === "string" ? `email:${req.body.email.trim().slice(0, 320)}` : null });
     if (r.status === 429) res.set("Retry-After", String(retryAfterSecondsOf(r.retryAfter)));
     if (r.status === 200 && r.pending) res.setHeader("Set-Cookie", codeCookie(r.pending, Math.floor(SIGN_IN_TTL_MS / 1000)));
@@ -686,7 +741,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const v = await account.verifyCode(readCookie(req, CODE_COOKIE), req.body?.code, clientIp(req)).catch(() => ({ status: "unavailable" }));
     if (v.status !== "unavailable") noteSignInEvent("balance-sign-in", { outcome: v.status === "ok" ? "ok" : v.status === "locked" ? "limited" : "fail", ip: clientIp(req), subject: v.email ? `email:${v.email}` : null, reason: v.status === "ok" ? "code" : v.status });
     if (v.status === "ok") {
-      res.setHeader("Set-Cookie", [cookie(v.sid, Math.floor(SESSION_MAX_MS / 1000)), codeCookie("", 0)]);
+      res.setHeader("Set-Cookie", [...sessionCookies(v.sid, Math.floor(SESSION_MAX_MS / 1000)), codeCookie("", 0)]);
       return res.json({ ok: true });
     }
     const [status, error, restart] = CODE_SAID[v.status] || CODE_SAID.unavailable;
@@ -708,7 +763,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const s = await account.redeem(String(req.body?.t || "")).catch(() => null);
     noteSignInEvent("balance-sign-in", { outcome: s ? "ok" : "fail", ip: clientIp(req), subject: s?.email ? `email:${s.email}` : null, reason: "link" });
     if (!s) return res.status(400).type("html").send(page.notice("This sign-in link has expired", `<p>${LINK_LIFE_NOTE()} <a href="${ACCOUNT_PATH}">Ask for a new one</a>.</p>`));
-    res.setHeader("Set-Cookie", cookie(s.sid, Math.floor(SESSION_MAX_MS / 1000)));
+    res.setHeader("Set-Cookie", sessionCookies(s.sid, Math.floor(SESSION_MAX_MS / 1000)));
     res.redirect(303, ACCOUNT_PATH);
   });
   app.post(`${ACCOUNT_PATH}/sign-out`, async (req, res, next) => {
@@ -717,7 +772,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (refuseCross(req, res)) return;
     await account.signOut(readCookie(req, ACCOUNT_COOKIE)).catch(() => {});
     if (readCookie(req, ACCOUNT_COOKIE)) noteSignInEvent("balance-sign-out", { ip: clientIp(req) });
-    res.setHeader("Set-Cookie", cookie("", 0));
+    res.setHeader("Set-Cookie", sessionCookies("", 0));
     res.json({ ok: true });
   });
   app.get(`${ACCOUNT_PATH}/session.json`, async (req, res, next) => {
@@ -755,6 +810,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (refuseCross(req, res)) return;
     const email = await who(req, res);
     if (!email) return;
+    // A pack chosen before signing in is asked for once, here as on /buy.
+    await account.clearPack(readCookie(req, ACCOUNT_COOKIE)).catch(() => {});
     if (limited(req, res)) return;
     try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req), country: saleLocationOf(req).buyerCountry, noCrypto: cryptoWithheldForRequest(req) })).url }); }
     catch (e) {

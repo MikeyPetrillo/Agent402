@@ -1,7 +1,9 @@
 // BNB Chain (eip155:56) as an x402 `exact` rail, off unless BNB_RAIL=on.
 //
-// A gated rail (src/rails.js GATED_RAILS): no static copy names it, and a
-// runtime surface names it only while the 402 offers it. On, it joins any
+// A gated rail (src/rails.js GATED_RAILS): a runtime surface names and counts
+// it only while the 402 offers it. It is counted in the hosted service's
+// static text (hostedRails(), owner decision 2026-12-25), and stays outside
+// RAILS until a payment has settled on it. On, it joins any
 // multi-chain offer (no PAYMENT_NETWORKS edit), is settled by one facilitator
 // (PayAI) and by no other, and FAILS CLOSED: it is offered only when that
 // facilitator's own /supported answer lists exact on eip155:56 at boot.
@@ -13,8 +15,9 @@
 //            approval. Their EIP-712 domains are pinned to the tokens' own
 //            DOMAIN_SEPARATOR in src/evm-usdc-domain.js.
 //
-// BNB_PAYMENT_TOKENS names the ONE token offered (no default). It is added to
-// a route's 402 only while it fits beside the listing. READ THE ISSUER'S TERMS
+// BNB_PAYMENT_TOKENS names the ONE token offered (no default). Its accept is a
+// regular one: on every route whose 402 carries the multi-chain offer, like
+// every other chain's plain accept. READ THE ISSUER'S TERMS
 // before turning a token on: those of `u` exclude U.S. persons from holding
 // the token (read 2026-12-04).
 //
@@ -51,8 +54,9 @@ export function bnbRailRefusal(env = process.env) {
 export const bnbRailEnabled = (env = process.env) => bnbRailRefusal(env) === null;
 
 /** The JSON one accept in `token` adds to a 402, its comma and a 21-digit
- *  amount included. Charged to a route's budget: an accept the route's listing
- *  leaves no room for is not offered there. */
+ *  amount included. Counted before the Gateway batched accepts past the
+ *  default networks are judged for a route's room (src/payments.js); the
+ *  accept itself is never left off for that room. */
 export function bnbAcceptJsonBytes(token) {
   const address = `0x${"0".repeat(40)}`;
   return 1 + JSON.stringify({ scheme: "exact", network: BNB_CAIP2, amount: "9".repeat(21), asset: address, payTo: address, maxTimeoutSeconds: 300, extra: { name: token.name, version: token.version } }).length;

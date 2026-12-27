@@ -3,6 +3,8 @@
 //   date-format       parse and reformat dates (ISO, Unix, RFC 2822, relative)
 // All pure CPU, no dependencies, no network → proof-of-work eligible (free tier).
 
+import { noteAmbiguousDates } from "./ambiguous-date.js";
+
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
@@ -91,7 +93,7 @@ export const DATE_TIME_TOOLS = [
       input: { datetime: "2026-06-23T14:00:00", from: "America/New_York", to: "Asia/Tokyo" },
       inputSchema: {
         properties: {
-          datetime: { type: "string", description: "Datetime to convert (ISO 8601, Unix timestamp, or natural date string)" },
+          datetime: { type: "string", description: "Datetime to convert (ISO 8601, Unix timestamp, or natural date string). Send YYYY-MM-DD to be exact: 03/04/2026 is read as March 4" },
           from: { type: "string", description: "Source IANA timezone (e.g. America/New_York)" },
           to: { type: "string", description: "Target IANA timezone (e.g. Asia/Tokyo)" },
         },
@@ -125,7 +127,10 @@ export const DATE_TIME_TOOLS = [
         // what wall-clock that instant shows in fromTz, and correct by the resulting
         // offset. (Previously it discarded this and used the server-local parse, so
         // the input was read in whatever zone the host ran in — wrong on prod/UTC.)
-        const asUtc = new Date(`${inputStr.replace(" ", "T")}Z`);
+        let asUtc = new Date(`${inputStr.replace(" ", "T")}Z`);
+        // "03/04/2026 10:00" and "March 4 2026" are not ISO: read as written, in UTC.
+        if (isNaN(asUtc.getTime())) asUtc = new Date(`${inputStr} UTC`);
+        if (isNaN(asUtc.getTime())) throw bad(`Cannot parse datetime: "${i.datetime}"`);
         const parts = new Intl.DateTimeFormat("en-CA", {
           timeZone: fromTz, year: "numeric", month: "2-digit", day: "2-digit",
           hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
@@ -152,13 +157,13 @@ export const DATE_TIME_TOOLS = [
     category: "data",
     price: "$0.001",
     description:
-      "Parse a datetime from any format (ISO 8601, Unix timestamp in seconds or milliseconds, RFC 2822, or natural date string) and return it in every common format: ISO 8601, Unix (seconds), Unix (ms), RFC 2822, date-only, time-only, day of week, and human-relative (e.g. '3 days ago'). ?datetime=1719100800.",
+      "Parse a datetime from any format (ISO 8601, Unix timestamp in seconds or milliseconds, RFC 2822, or natural date string) and return it in every common format: ISO 8601, Unix (seconds), Unix (ms), RFC 2822, date-only, time-only, day of week, and human-relative (e.g. '3 days ago'). A date in numbers with two readings (03/04/2026) is read month first, and ambiguousDates says so. ?datetime=1719100800.",
     tags: ["date", "format", "parse", "iso", "unix", "rfc2822", "relative"],
     discovery: {
       input: { datetime: "1719100800" },
       inputSchema: {
         properties: {
-          datetime: { type: "string", description: "Datetime to parse (ISO 8601, Unix timestamp, RFC 2822, or natural string)" },
+          datetime: { type: "string", description: "Datetime to parse (ISO 8601, Unix timestamp, RFC 2822, or natural string). Send YYYY-MM-DD to be exact: 03/04/2026 is read as March 4" },
         },
         required: ["datetime"],
       },
@@ -183,3 +188,4 @@ export const DATE_TIME_TOOLS = [
   },
   
 ];
+noteAmbiguousDates(DATE_TIME_TOOLS, { "timezone-convert": ["datetime"], "date-format": ["datetime"] });

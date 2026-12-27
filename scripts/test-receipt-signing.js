@@ -231,7 +231,7 @@ try {
     const lede = ledeOf(home);
     const summary = (llms.match(/^> (.*)$/m) || [])[1] || "";
     await ok(summary.includes(LEAD_SENTENCE), `with a key: the llms summary carries the full lead sentence, signed receipt clause included`);
-    await ok(lede === OWNER_LEDE && receiptStepOf(home).includes(RECEIPT_HEADER), `with a key: the home lede is the owner's lead and the home paid-call figure shows the signed receipt step ("${lede}")`);
+    await ok(lede === OWNER_LEDE && home.includes('data-pa-step="receipt"') && receiptStepOf(await (await fetch(`${rig.url}/101`)).text()).includes(RECEIPT_HEADER), `with a key: the home lede is the owner's lead, and the home steps and the /101 figure show the signed receipt step ("${lede}")`);
   }
   const WIRE_ROW = { evm: "x402:exact:eip155:8453", svm: "x402:exact:solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", avm: doc.rails.find((r) => /^x402:exact:algorand/.test(r.id)).id, stellar: "x402:exact:stellar:pubnet", "mpp-evm": "mpp:evm:eip155:8453", tempo: "mpp:tempo:pull" };
   for (const id of [...Object.values(WIRE_ROW), "mpp:tempo:push", "mpp:stripe"]) await ok(row(id).features.signedReceipt.supported === true && /Agent402-Receipt/.test(row(id).features.signedReceipt.detail), `${id}: with a key the cell reads signed`);
@@ -356,7 +356,7 @@ try {
     const lede = ledeOf(home);
     const summary = (llms.match(/^> (.*)$/m) || [])[1] || "";
     await ok(summary.includes(leadSentence({ mpp: true, receipts: false })) && !/signed receipt/i.test(summary), "no key: the llms summary carries the lead sentence without the signed receipt clause");
-    await ok(lede === OWNER_LEDE && !/receipt/i.test(lede) && !/data-pc-step="receipt"/.test(home) && home.includes('data-pc-step="answer"'), `no key: the home lede is the owner's lead and the paid-call figure shows no receipt step ("${lede}")`);
+    await ok(lede === OWNER_LEDE && !/receipt/i.test(lede) && !/data-pa-step="receipt"/.test(home) && home.includes('data-pa-step="answer"'), `no key: the home lede is the owner's lead and the home steps show no receipt step ("${lede}")`);
   }
   const w = await rig.wallet("evm");
   rig.fund(w, 10n ** 12n);

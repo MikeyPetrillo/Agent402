@@ -144,6 +144,8 @@ const child = spawn(process.execPath, ["src/server.js"], {
     // attribute crawl traffic, set X402_INDEX_CRAWL and MPP_INDEX_CRAWL to "on"
     // in the environment; they reach every indexed seller's host.
     DATA_DIR,
+    // Every file store that falls back to the data root (src/data-root.js).
+    AGENT402_DATA_DIR: DATA_DIR,
     INDEX_CACHE_FILE: join(DATA_DIR, "x402-index-cache.json"),
     NODE_OPTIONS: `--require ${PRELOAD}`,
   },

@@ -31,6 +31,9 @@ export const EVM_BUYER_CHAINS = Object.freeze({
   base: usdcRow("base", "eip155:8453", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
   arc: usdcRow("arc", "eip155:5042", "0x3600000000000000000000000000000000000000"),
   celo: usdcRow("celo", "eip155:42220", "0xceba9300f2b948710d2653dd7b07f33a8b32118c"),
+  // Monad has no public RPC default: its chain-truth read uses EVM_RPC_143, else the keyed lane, else the
+  // permitted backup (src/evm-rpcs.js). Like every row but Base it is paid on only while SOR_EVM_CHAINS lists it.
+  monad: usdcRow("monad", "eip155:143", "0x754704bc059f8c67012fed69bc8a327a5aafb603"),
   polygon: usdcRow("polygon", "eip155:137", "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359"),
   arbitrum: usdcRow("arbitrum", "eip155:42161", "0xaf88d065e77c8cc2239327c5edb3a432268e5831"),
   robinhood: Object.freeze({ name: "robinhood", caip2: "eip155:4663", asset: "0x5fc5360d0400a0fd4f2af552add042d716f1d168", decimals: 6, symbol: "USDG", domain: Object.freeze({ name: "Global Dollar", version: "1" }) }),

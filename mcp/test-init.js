@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { privateKeyToAccount } from "viem/accounts";
-import { runInit, runUpgrade, repinClaudeEntry, claudeJsonEntry, parseInitArgs, VERSION, codexBlock, cursorEntry, opencodeEntry, claudeCodeArgs } from "./init.js";
+import { ownServerUrl, claudeDesktopEntry as desktopEntry, runInit, runUpgrade, repinClaudeEntry, claudeJsonEntry, parseInitArgs, VERSION, codexBlock, cursorEntry, opencodeEntry, claudeCodeArgs } from "./init.js";
+import { pasteCommand } from "./settings.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 let pass = 0;
@@ -68,6 +69,23 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   ok(cli.status === 0 && cli.stdout.includes("init [options]") && !existsSync(join(h, ".codex")), "the CLI dispatches `init` (--help) before the server starts");
   const bad = spawnSync(process.execPath, [join(HERE, "index.js"), "init", "--nope"], { env: envFor(h), encoding: "utf8", timeout: 30_000 });
   ok(bad.status === 1 && bad.stdout.includes("unknown option"), "the CLI refuses an unknown init option with exit 1");
+}
+
+// 1b) init run against a self-hosted server writes that server's address.
+{
+  const own = "https://tools.example.org";
+  ok(ownServerUrl({ AGENT402_URL: `${own}/` }) === own && [undefined, "", "https://agent402.tools/", "javascript:1", "https://u:p@tools.example.org"].every((v) => ownServerUrl({ AGENT402_URL: v }) === ""), "only an address of one's own, with no sign-in in it, is written");
+  const h = home(), s = stubRun();
+  const args = ["--yes", "--clients=claude-code,claude-desktop,codex,grok-build,opencode"];
+  const r = await init(h, args, { run: s.run, proof: okProof(), env: { ...envFor(h), AGENT402_URL: own } });
+  ok(r.code === 0 && s.addCalls()[0].join(" ").includes(`-e AGENT402_URL=${own} -- npx`), `Claude Code's command names it (${JSON.stringify(s.addCalls()[0])})`);
+  ok(readFileSync(join(h, ".codex", "config.toml"), "utf8").includes(`env = { AGENT402_URL = "${own}" }`), "Codex's table names it");
+  ok(readJson(join(h, ".cursor", "mcp.json")).mcpServers.agent402.env.AGENT402_URL === own && readJson(join(h, ".config", "opencode", "opencode.json")).mcp.agent402.environment.AGENT402_URL === own, "Grok Build's and OpenCode's files name it, each under the key it reads");
+  ok(r.out.includes(`${own}/credits`) && r.out.includes(`AGENT402_URL=${own} npx -y agent402-mcp@`) && !/agent402\.tools/.test(r.out), "the closing lines name that server, in a command that reaches it when pasted");
+  const V = "1.2.3";
+  ok(pasteCommand("login", { env: {}, version: V }) === `npx -y agent402-mcp@${V} login` && pasteCommand("login", { env: { AGENT402_URL: `${own}/a$(x)'` }, version: V, platform: "linux" }) === `AGENT402_URL='${own}/a$(x)%27' npx -y agent402-mcp@${V} login`, "with the default server the command is plain, and an odd address is quoted");
+  ok(pasteCommand("login", { env: { AGENT402_URL: own }, version: V, platform: "win32" }) === `cmd /c "set AGENT402_URL=${own}&& npx -y agent402-mcp@${V} login"`, "Windows gets a form its shells take");
+  ok(!JSON.stringify([cursorEntry(), opencodeEntry(), claudeCodeArgs(), codexBlock()]).includes("AGENT402_URL"), "control: without one, no entry carries an address");
 }
 
 // 2) A fresh machine, every client, a new wallet, --yes.

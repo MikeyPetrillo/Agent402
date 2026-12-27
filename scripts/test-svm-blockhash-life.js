@@ -5,15 +5,16 @@
 //     45 s gave a run longer than the payment lived once slots got faster;
 //   - the outside-seller leg of the router ends inside it too;
 //   - a quick call on a nearly spent payment still runs;
-//   - nothing waits for a read, reads are paced, and a list that does not
-//     answer, a newer blockhash and a durable nonce fall back as before.
+//   - reads are paced and only a fixed-run route waits a bounded moment for
+//     one; a list that does not answer, a newer blockhash and a durable nonce
+//     fall back to a figure no longer than the chain allows.
 // Offline: the chain is a stand-in with the figures measured on 2026-12-17.
 import "./lib/offline-stores.js";
 import { serverSource } from "./lib/server-source.js";
 import { randomBytes } from "node:crypto";
 import { base58Encode } from "../src/svm-payer.js";
-import { createSvmBlockhashLife, parseRecentBlockhashes, noteSvmPayment, svmPaymentExpiresAt, svmBlockhashLifeStatus, BLOCKHASH_LIFE_BLOCKS } from "../src/svm-blockhash-life.js";
-import { createRailValidityGuard, railPaymentLife, SVM_BLOCKHASH_LIFE_SECONDS, RAIL_SETTLE_ALLOWANCE_SECONDS } from "../src/rail-validity.js";
+import { createSvmBlockhashLife, parseRecentBlockhashes, noteSvmPayment, svmPaymentExpiresAt, svmBlockhashLifeStatus, svmFallbackLifeSeconds, svmPaymentExpiresSoon, BLOCKHASH_LIFE_BLOCKS, SIGNED_LIFE_SHARE } from "../src/svm-blockhash-life.js";
+import { createRailValidityGuard, railPaymentLife, SVM_BLOCKHASH_LIFE_SECONDS, SVM_BLOCKHASH_LIFE_MAX_SECONDS, SVM_READ_WAIT_MS, RAIL_SETTLE_ALLOWANCE_SECONDS } from "../src/rail-validity.js";
 import { runWindowEndsAt } from "../src/evm-validity.js";
 import { runWindowCeilingMs } from "../src/run-window-ceiling.js";
 import { svmLegBudgetMs, SVM_BUDGET_MS_DEFAULT } from "../src/tools/route-execute.js";
@@ -96,8 +97,49 @@ ok(asked.length === n0, "an EVM payment, an unreadable one and a durable nonce a
   odd.note(fresh); await odd._settled();
   ok(odd.expiresAt(fresh) === null, "a slot time that does not read is never acted on");
 }
+// ---- with no reading of the payment's own blockhash ---------------------------------
+{
+  // The figure counted from arrival is never longer than the chain allows: 150
+  // blocks at the slot time read, less the age a client signs at.
+  const full = BLOCKHASH_LIFE_BLOCKS * SLOT_S;
+  ok(SVM_BLOCKHASH_LIFE_SECONDS < full && SVM_BLOCKHASH_LIFE_SECONDS <= 30, `the fixed figure (${SVM_BLOCKHASH_LIFE_SECONDS} s) is under 150 blocks at the measured slot time (${full.toFixed(1)} s)`);
+  const none = createSvmBlockhashLife({ rpc, now: () => clock, gapMs: 0 });
+  ok(none.fallbackSeconds() === null, "before any slot time is read there is no figure from the chain");
+  ok(Math.abs(life.fallbackSeconds() - full * SIGNED_LIFE_SHARE) < 0.5 && life.fallbackSeconds() < full, `with the slot time read, a blockhash not in the list is given ${life.fallbackSeconds().toFixed(1)} s from arrival, inside the chain's ${full.toFixed(1)} s`);
+  const newer = pay(chain[slotAt(clock)]);
+  const at = (opts) => railPaymentLife(header(newer), "crypto-price", { nowMs: clock, svmExpiresAt: life.expiresAt, ...opts });
+  const withSlot = await at({ svmFallbackSeconds: life.fallbackSeconds }), without = await at({ svmFallbackSeconds: () => null });
+  ok(withSlot.read === false && Math.abs(withSlot.remainingSeconds - full * SIGNED_LIFE_SHARE) < 0.5 && without.remainingSeconds === SVM_BLOCKHASH_LIFE_SECONDS, `a payment whose blockhash was not read lives ${withSlot.remainingSeconds.toFixed(1)} s by the slot time, ${without.remainingSeconds} s with none`);
+  const slow = await at({ svmFallbackSeconds: () => 400 }), odd = await at({ svmFallbackSeconds: () => -3 }), thrown = await at({ svmFallbackSeconds: () => { throw new Error("x"); } });
+  ok(slow.remainingSeconds === SVM_BLOCKHASH_LIFE_MAX_SECONDS && odd.remainingSeconds === SVM_BLOCKHASH_LIFE_SECONDS && thrown.remainingSeconds === SVM_BLOCKHASH_LIFE_SECONDS, "a slot-time figure is never past the ceiling, and one that does not read leaves the fixed figure");
+  // A stale slot time is not acted on.
+  const t = clock; clock += 2 * 3600_000;
+  ok(life.fallbackSeconds() === null, "a slot time two hours old gives no figure");
+  clock = t;
+}
+{
+  // A route with a fixed run waits a bounded moment for the read in flight;
+  // any other route never waits.
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const slowRpc = async (m) => { await held; return rpc(m); };
+  const cold = createSvmBlockhashLife({ rpc: slowRpc, now: () => clock, gapMs: 0 });
+  cold.note(fresh);
+  const t0 = Date.now();
+  ok((await cold.expiresAtSoon(fresh, 60)) === null && Date.now() - t0 < 2000, "a read that does not answer inside the wait leaves no figure, and the wait is bounded");
+  setTimeout(release, 30);
+  const soon = await cold.expiresAtSoon(fresh, 5000);
+  ok(Number.isFinite(soon) && soon === cold.expiresAt(fresh), "a read that lands inside the wait gives the chain's own figure");
+  ok((await cold.expiresAtSoon(pay(chain[199], { nonce: true }), 5000)) === null && (await createSvmBlockhashLife({ rpc, now: () => clock }).expiresAtSoon(fresh, 5000)) === null, "a durable nonce, or no read in flight, is answered at once with none");
+  let waits = 0;
+  const waiter = async (_p, ms) => { waits++; return ms === SVM_READ_WAIT_MS ? T0 + 20_000 : null; };
+  const quick = await railPaymentLife(header(fresh), "crypto-price", { nowMs: clock, svmExpiresAt: () => null, svmExpiresSoon: waiter });
+  const fixed = await railPaymentLife(header(fresh), "research", { nowMs: clock, svmExpiresAt: () => null, svmExpiresSoon: waiter });
+  const known = await railPaymentLife(header(fresh), "research", { nowMs: clock, svmExpiresAt: () => T0 + 25_000, svmExpiresSoon: waiter });
+  ok(quick.read === false && fixed.read === true && fixed.expiresAtMs === T0 + 20_000 && known.expiresAtMs === T0 + 25_000 && waits === 1 && SVM_READ_WAIT_MS > 0 && SVM_READ_WAIT_MS <= 500, `only a fixed-run route with no reading in hand waits for one, at most ${SVM_READ_WAIT_MS} ms`);
+}
 process.env.X402_SYNC_ON_START = "false";
-ok((noteSvmPayment(header(fresh)), svmPaymentExpiresAt(fresh)) === null && svmBlockhashLifeStatus().reads === 0, "a boot told to make no reads makes none");
+ok((noteSvmPayment(header(fresh)), svmPaymentExpiresAt(fresh)) === null && svmBlockhashLifeStatus().reads === 0 && svmFallbackLifeSeconds() === null && (await svmPaymentExpiresSoon(fresh, 50)) === null, "a boot told to make no reads makes none");
 
 // The server starts the read where it stamps a request's arrival, once.
 {
@@ -113,7 +155,7 @@ const windowed = async (p, reader) => { const req = header(p); await guardWith(r
 const asRead = await windowed(fresh, life.expiresAt), asFixed = await windowed(fresh, () => null);
 const leftMs = real - T0;
 ok(asRead.runMs < leftMs && asRead.runMs > leftMs - 8_000, `a run ends ${((leftMs - asRead.runMs) / 1000).toFixed(1)} s before the payment dies (${(asRead.runMs / 1000).toFixed(1)} s of run)`);
-ok(asFixed.runMs > leftMs && runWindowEndsAt(asFixed.req) === T0 + (SVM_BLOCKHASH_LIFE_SECONDS - RAIL_SETTLE_ALLOWANCE_SECONDS) * 1000, `control: the fixed figure let it run ${(asFixed.runMs / 1000).toFixed(1)} s, past the payment's end; it stands only when nothing was read`);
+ok(asFixed.runMs < leftMs && runWindowEndsAt(asFixed.req) === T0 + (SVM_BLOCKHASH_LIFE_SECONDS - RAIL_SETTLE_ALLOWANCE_SECONDS) * 1000, `with nothing read, the fixed figure ends the run after ${(asFixed.runMs / 1000).toFixed(1)} s, inside the payment's life too`);
 ok(svmLegBudgetMs(asRead.req, { nowMs: clock, env: {} }) < leftMs && svmLegBudgetMs({}, { env: {} }) === SVM_BUDGET_MS_DEFAULT && SVM_BUDGET_MS_DEFAULT > leftMs, "the router's outside purchase ends inside the payment too, where its own default did not");
 const nearlySpent = await windowed(pay(chain[200 - 145]), life.expiresAt);
 ok(nearlySpent.runMs === 5_000, "a payment with a second left still gets a quick call's run: it may land, and is refused no more than before");

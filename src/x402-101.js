@@ -15,16 +15,22 @@
 // puzzle, the result and the receipts are fetched from this server at click
 // or load time. Counts in copy stay evergreen ("500+"). No em dashes.
 // Behaviour lives in assets/js/x402-101.js (CSP: no inline scripts).
+import { ownHost } from "./own-copy.js";
 import { siteOrgLd } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { routingProofSentence } from "./routing-proof.js";
 import { powCostPhrase } from "./pow.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 import { resolveRailCountTokens } from "./rails.js";
 import { paidCallFigure, paidCallScript, PAID_CALL_CSS } from "./paid-call-figure.js";
 import { priceWords } from "./pages.js";
 
 // [id, kicker, headline, bodyHtml (trusted, authored here), notesText, opts]
 // notesText is the presenter's talk track - shown only with the N key / print.
+// The closing slide's card for a reader with no wallet, shown while credits are on sale.
+const NEXT_SELL_CARD = `<div class="ml-card"><strong>Sell into it</strong>`;
+const NEXT_CARD_CARD = `<div class="ml-card"><strong>Pay by card</strong><p>No wallet: prepaid credits bought by card pay for most paid tools.</p><a href="/credits">/credits &rarr;</a></div>`;
+
 export const SLIDES = [
   {
     id: "cover", kicker: "x402 and MPP 101",
@@ -55,7 +61,7 @@ export const SLIDES = [
     body: `<div class="s101-demo" id="s101-demo">
   <div class="s101-step" data-step="1">
     <div class="s101-step-h"><span class="s101-num">1</span><strong>Ask without paying.</strong> <span class="s101-muted">The agent calls a tool on this server with no payment attached.</span></div>
-    <button class="btn btn-secondary s101-btn" id="s101-ask" type="button">GET agent402.tools/api/uuid &rarr;</button>
+    <button class="btn btn-secondary s101-btn" id="s101-ask" type="button">GET ${ownHost()}/api/uuid &rarr;</button>
     <div class="s101-out" id="s101-ask-out" aria-live="polite"></div>
   </div>
   <div class="s101-step" data-step="2">
@@ -133,7 +139,7 @@ export const SLIDES = [
 <div class="ml-card"><strong>Sell into it</strong><p>Put a price on your API or site with the tollbooth, and register on the index.</p><a href="/sell">/sell &rarr;</a></div>
 </div>
 <p class="s101-hint">Questions to leave them with: which of your endpoints would an agent pay for today? And what would your agent buy if it could?</p>`,
-    notes: "Close with a next step for their role, and offer to run the live demo against THEIR endpoint next time. Send this deck's URL after the call: agent402.tools/101; P prints it as one page.",
+    notes: `Close with a next step for their role, and offer to run the live demo against THEIR endpoint next time. Send this deck's URL after the call: ${ownHost()}/101; P prints it as one page.`,
   },
 ];
 
@@ -206,7 +212,7 @@ export function x402101Page(baseUrl, { demoTool = null } = {}) {
   <div class="s101-in ml-col">
     <div class="s101-kicker">${esc(s.kicker)}</div>
     ${i === 0 ? `<h1 class="ml-h1 s101-h">${s.headline}</h1>` : `<h2 class="s101-h s101-h2">${s.headline}</h2>`}
-    ${resolveRailCountTokens(s.body)}${s.id === "recap" ? recapFigure : ""}
+    ${resolveRailCountTokens(s.id === "next" && creditsSalesEnabled() ? s.body.replace(NEXT_SELL_CARD, `${NEXT_CARD_CARD}\n${NEXT_SELL_CARD}`) : s.body)}${s.id === "recap" ? recapFigure : ""}
     <aside class="s101-notes"><span>Speaker notes</span>${esc(s.notes)}</aside>
   </div>
 </section>`).join("");
@@ -229,7 +235,7 @@ ${slides}
 <div class="s101-bar">
   <span class="on-panel"><button type="button" class="btn btn-secondary btn-sm" id="s101-prev">&larr; prev</button> <button type="button" class="btn btn-secondary btn-sm" id="s101-next">next &rarr;</button> <button type="button" class="btn btn-secondary btn-sm" id="s101-notes-toggle">notes (N)</button> <button type="button" class="btn btn-secondary btn-sm" id="s101-print">print (P)</button></span>
   <span class="s101-progress" id="s101-progress">1 / ${SLIDES.length}</span>
-  <span>x402 and MPP 101 &middot; agent402.tools/101</span>
+  <span>x402 and MPP 101 &middot; ${ownHost()}/101</span>
 </div>
 <script src="/js/x402-101.js" defer></script>
 ${recapFigure ? paidCallScript() : ""}

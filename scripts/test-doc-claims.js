@@ -115,7 +115,7 @@ const PACKAGE_NODE_FLOOR = ">=22";
     ok(nodeOf(h.after) !== null && nodeOf(h.after) === nodeOf(h.first), `the step after it restores the lane's own Node (${nodeOf(h.after)} vs ${nodeOf(h.first)})`);
     const run = String(h.st.run || "");
     ok(run.includes(`grep -q '^v${floorMajor}\\.'`), "the step fails unless the running Node is on the floor line");
-    for (const t of ["tollbooth/test.js", "tollbooth/edge.test.js", "tollbooth/features.test.js", "tollbooth/tempo.test.js", "mcp/test-init.js", "mcp/test-first-run.js", "openclaw/test.js", "receipt-verify/test.js", "scripts/test-tls-distrust.js"]) {
+    for (const t of ["tollbooth/test.js", "tollbooth/edge.test.js", "tollbooth/features.test.js", "tollbooth/tempo.test.js", "tollbooth/proxy.test.js", "mcp/test-init.js", "mcp/test-first-run.js", "openclaw/test.js", "receipt-verify/test.js", "scripts/test-tls-distrust.js"]) {
       ok(run.includes(`node ${t}`), `the floor step runs ${t}`);
     }
     ok(!/npm (ci|i|install)\b|npx /.test(run) && !h.st.env, "the floor step installs nothing and takes no credential");

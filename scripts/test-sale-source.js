@@ -224,9 +224,12 @@ const js = (f) => readFileSync(new URL(`../assets/js/${f}`, import.meta.url), "u
     ok(fd.card === "No wallet? Pay by card: buy prepaid credits at https://h.test/credits?utm_source=http-402 and send the key as Authorization: Bearer a402_<key>." && typeof fd.access === "string" && fd.guide, `the 402's front door names the card path, tagged as the 402's (${fd.card})`);
     set("MCP_OAUTH", "on");
     ok(frontDoor402Json({}, "https://h.test").card === fd.card, "the 402 names the /credits checkout also while the connector sign-in is on (a 402 reader is on HTTP)");
-    ok(/sign in at https:\/\/h\.test\/mcp\/credits/.test(cardPaySentence("https://h.test", { short: true, source: "llms-txt" })), "control: /llms.txt keeps the connector sign-in while it is on");
+    {
+      const short = cardPaySentence("https://h.test", { short: true, source: "llms-txt" });
+      ok(short === "By card: sign in at https://h.test/credits, send Authorization: Bearer a402_<key>.", `/llms.txt names the /credits page, which a person can open, not the connector address, while the connector is on (${short})`);
+    }
     set("MCP_OAUTH", undefined);
-    ok(cardPaySentence("https://h.test", { short: true, source: "llms-txt" }) === "By card: prepaid credits at https://h.test/credits?utm_source=llms-txt.", "/llms.txt's card path is tagged as llms.txt's");
+    ok(cardPaySentence("https://h.test", { short: true, source: "llms-txt" }) === "By card: prepaid credits at https://h.test/credits?utm_source=llms-txt, send Authorization: Bearer a402_<key>.", "/llms.txt's card path is tagged as llms.txt's");
     const priced = ledgerPricingPage("https://h.test", {}, { credits: true });
     ok(/^Pricing - pay per call by card or x402, /.test(titleOf(priced)) && priced.includes('id="pricing-card-path" href="/credits?utm_source=pricing"'), `/pricing names the card path in its title and tags its card link (${titleOf(priced)})`);
     set("CREDITS_CRYPTO", "on");

@@ -18,9 +18,10 @@ import { reliabilityReport } from "../discovery.js";
 import { gatewayOfferNetworkNames, gatewayOfferPublic } from "../gateway-nanopayments.js";
 import { lightningListing } from "../lightning-pay-copy.js";
 import { meteredSkip } from "../metered-slugs.js";
-import { CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, mppSessionOfferPublic, mppSessionStatement } from "../mpp-sessions.js";
-import { tempoDiscoveryInfo } from "../mpp-tempo.js";
+import { CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, TEMPO_CHAIN_ID, mppSessionOfferPublic, mppSessionStatement } from "../mpp-sessions.js";
+import { tempoDiscoveryInfo, tempoCurrencyLabels } from "../mpp-tempo.js";
 import { gatewayBatchedRailStatus, railStatus } from "../payments.js";
+import { railsNotOffered } from "../rail-summary.js";
 import { POW_DIFFICULTY } from "../pow.js";
 import { publicNetworks, publicPrimaryNetwork, capDroppedFields } from "../public-networks.js";
 import { createSelfCheckRoute, runSelfCheck } from "../selfcheck.js";
@@ -57,11 +58,14 @@ function gatewayBatchedRailField() {
     },
   };
 }
-app.get("/api/rails", (_req, res) => {
+app.get("/api/rails", (req, res) => {
   const rails = railStatus();
   const lightning = lightningListing(BASE_URL);
   const offered = rails.filter((r) => r.offered);
+  // The public answer is never stored; the operator's is marked private as
+  // well, by operatorView, which is read after so its header is the one sent.
   res.set("Cache-Control", "no-store");
+  const operator = operatorView(req, res);
   res.json({
     asOf: new Date().toISOString(),
     // The primary network buyers are pointed at: the configured one while it
@@ -89,14 +93,26 @@ app.get("/api/rails", (_req, res) => {
     // network with our reason word, and the claim loop's word and times.
     // Absent while off.
     ...(batchSettlementStatus() ? { batchSettlement: batchSettlementStatus() } : {}),
+    // A single MPP charge on Tempo while this server offers it: the tokens a
+    // tempo charge challenge names, in order. Listed beside the session block
+    // because the two lists differ on purpose (a session's deposit takes fewer
+    // tokens than a single charge), and each block names its intent.
+    ...(tempoDiscoveryInfo() ? { mppCharge: { method: "tempo", intent: "charge", network: `eip155:${TEMPO_CHAIN_ID}`, currencies: tempoCurrencyLabels() } } : {}),
     // MPP sessions (src/mpp-sessions.js) while offered: the method, the
     // currencies and the statement address. Absent while off or withheld.
-    ...(mppSessionOfferPublic() ? { mppSessions: mppSessionOfferPublic() } : {}),
+    ...(mppSessionOfferPublic() ? { mppSessions: { ...mppSessionOfferPublic(), ...(tempoDiscoveryInfo() ? { currenciesNote: "The tokens a session deposit takes; mppCharge.currencies lists the tokens a single tempo charge takes." } : {}) } } : {}),
     // Lightning (src/lightning-pay-copy.js) while any of its wires is on: the
     // wires (mpp, lnbtc, l402), the floor, the route kinds it is never offered
     // on, the paid-before-the-run note and the wiki page. Not a chain, so it
     // stays out of `rails` and the counts. Absent while every wire is off.
     ...(lightning ? { lightning: lightning.api } : {}),
+    // Every rail that is switched off (src/rail-summary.js), so a server that
+    // offers fewer rails says so instead of leaving a block out: the rail and
+    // the words "not offered on this server". The operator's view adds the
+    // names of the settings that turn each on; no other caller is told what
+    // this server lacks. Configuration only: a rail that is on and degraded
+    // is in the fields above.
+    notOffered: railsNotOffered(process.env, { operator }),
   });
 });
 // A session channel's totals as this server holds them (src/mpp-sessions.js):

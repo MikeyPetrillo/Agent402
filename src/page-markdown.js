@@ -1,6 +1,7 @@
-// The markdown copy of a docs page this server renders from code rather than
+// The markdown copy of a page this server renders from code rather than
 // from the docs wiki (/docs, /docs/api, /docs/api/explorer, /docs/adapters,
-// /docs/scripts, /docs/webhooks): the text of the page's <main>, converted from
+// /docs/scripts, /docs/webhooks, and the two pages a seller or a buyer's agent
+// reads first, /sell and /how-to-pay): the text of the page's <main>, converted from
 // the very HTML the page answers, so the copy never says something the page
 // does not. Served the same two ways as every other copy
 // (src/markdown-negotiation.js): its own `.md` path, and the page URL to an
@@ -21,6 +22,8 @@ import { lowerSameLength } from "./text-fold.js";
 
 /** The rendered pages that have a converted copy, by page path. */
 export const CONVERTED_DOC_PAGES = Object.freeze(["/docs", "/docs/api", "/docs/api/explorer", "/docs/adapters", "/docs/scripts", "/docs/webhooks"]);
+/** The pages outside /docs with a converted copy: the two a seller or a buyer's agent reads first. */
+export const CONVERTED_SITE_PAGES = Object.freeze(["/sell", "/how-to-pay"]);
 
 
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
@@ -235,7 +238,7 @@ export function pageMarkdownCopy(baseUrl, pagePath, html, title = "") {
  * HTML; `htmlCache(res, maxAge, swr)` sets the page's cache headers.
  */
 export function registerConvertedPage(app, { path, baseUrl, render, htmlCache, title = "" }) {
-  if (!CONVERTED_DOC_PAGES.includes(path)) throw new Error(`page-markdown: ${path} is not in CONVERTED_DOC_PAGES`);
+  if (!CONVERTED_DOC_PAGES.includes(path) && !CONVERTED_SITE_PAGES.includes(path)) throw new Error(`page-markdown: ${path} is not in CONVERTED_DOC_PAGES or CONVERTED_SITE_PAGES`);
   const mdPath = markdownPathOf(path);
   const copy = (req) => pageRenderCache.rendered(req, "markdown", path, () => pageMarkdownCopy(baseUrl, path, render(), title));
   app.get(mdPath, (req, res) => sendMarkdown(req, res, copy(req), { pagePath: path, canonical: `${baseUrl}${path}` }));

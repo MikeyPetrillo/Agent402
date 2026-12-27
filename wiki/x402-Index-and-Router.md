@@ -230,6 +230,17 @@ list an existing x402-speaking API on the index for free with
 take, self-serve, no signup), or install [`agent402-tollbooth`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth) to
 put a pay-per-crawl gate in front of a site that isn't x402-native yet.
 
+```bash
+# check your live origin first: nothing is paid or listed
+curl -X POST https://agent402.tools/api/index/check -H 'content-type: application/json' -d '{"origin":"https://YOUR-API-HOST"}'
+# list it (add "replaces":"https://YOUR-OLD-HOST" to move a listing)
+curl -X POST https://agent402.tools/api/index/register -H 'content-type: application/json' -d '{"origin":"https://YOUR-API-HOST"}'
+# remove it: serve the word remove at /.well-known/agent402-removal.txt, then
+curl -X POST https://agent402.tools/api/index/owner-choice -H 'content-type: application/json' -d '{"origin":"https://YOUR-API-HOST"}'
+```
+
+A build that is not public yet: paste its manifest, OpenAPI document or 402 at [`/sell#validate`](https://agent402.tools/sell#validate) (`POST /api/index/validate`).
+
 **From code**, the [`agent402-client`](https://github.com/MikeyPetrillo/Agent402/tree/main/client) npm package wraps all of this:
 `find()` a tool, then `call()` it, paying automatically (a built-in proof-of-work
 for free tools, your x402 wallet for paid ones), with caching and idempotent
@@ -244,7 +255,7 @@ import { privateKeyToAccount } from "viem/accounts";
 const a = new Agent402();                       // free tier (proof-of-work)
 const out = await a.call("hash", { text: "hello world", algo: "sha256" });
 
-// a prepaid credits key pays wallet-only tools on Agent402's own services
+// a prepaid credits key pays paid tools on Agent402's own services
 const b = new Agent402({ creditsKey: "a402_..." });
 
 // a signer that deposited USDC into Circle Gateway pays the batched accept

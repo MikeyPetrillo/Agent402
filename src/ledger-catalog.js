@@ -121,6 +121,7 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
 .cat-stats>div:last-child{border-right:0;padding-right:0}
 @media (max-width:719px){.cat-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.cat-stats>div:first-child{grid-column:1/-1}.cat-stats>div{border-right:0;padding-right:0}.cat-stats>div:nth-child(2n){border-right:1px dashed var(--dash);padding-right:var(--sp-4h)}}
 .cat-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:var(--sp-3h) 0 0;max-width:var(--measure)}
+@media (max-width:359px){.cat-stats>div>div:last-child{white-space:normal!important;letter-spacing:.06em!important}}
 .cat-scroll{overflow-x:auto}
 .cat-scroll table{min-width:780px}
 /* A category name is a row head and keeps one line beside its blurb (the phone card below gives it the full row). */

@@ -17,6 +17,7 @@
 //     on every lookup would burn an EDGAR roundtrip for a one-line answer.
 //   • safeFetch hardcodes our own User-Agent (right behavior for HTML scrapers),
 //     so we use assertPublicUrl + native fetch for the EDGAR-specific UA.
+import { operatorIdentity } from "../operator-identity.js";
 import { assertPublicUrl } from "./fetch-guard.js";
 import { sourceField } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, currentBudget, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
@@ -39,6 +40,14 @@ function bad(message, statusCode = 400) {
 // the hard 403 from SEC but operators should set their own for friendlier rate
 // treatment.
 export function edgarUserAgent() {
+  // The built-in contact below is the hosted service's own. A server run by
+  // someone else names its operator's contact, and says none is set when
+  // there is none: SEC asks each caller for its own address, so such a server
+  // sets EDGAR_USER_AGENT (or OPERATOR_CONTACT_EMAIL).
+  const who = operatorIdentity();
+  if (!who.hosted && !(process.env.EDGAR_USER_AGENT || "").trim()) {
+    return who.contactEmail ? `${who.siteName || "Agent402-self-host"} ${who.contactEmail}` : "Agent402-self-host (operator contact not set)";
+  }
   return (process.env.EDGAR_USER_AGENT || "").trim() || "Agent402 mike@agent402.tools";
 }
 

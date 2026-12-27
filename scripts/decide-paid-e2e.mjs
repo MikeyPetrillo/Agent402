@@ -110,7 +110,7 @@ if (!process.argv.includes("--skip-tempo")) {
   const { Mppx, tempo } = await import("mppx/client");
   const mppx = Mppx.create({ methods: [tempo.charge({ account, autoSwap: true })] });
   let failed = null;
-  mppx.onPaymentFailed((e) => { failed = e; });
+  mppx.on("payment.failed", (e) => { failed = e; });
   const rt = await mppx.fetch(`${TARGET}/api/decide`, { method: "POST", headers: { "content-type": "application/json", ...(secret ? { "X-Heartbeat-Token": heartbeat() } : {}) }, body: JSON.stringify({ task: TASK, depth: "quick" }) });
   const dt = await rt.json().catch(() => ({}));
   const receipt = rt.headers.get("payment-receipt");

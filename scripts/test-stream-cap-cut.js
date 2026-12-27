@@ -405,7 +405,7 @@ const upstreamOf = ({ head = [], endless = true, tail = [], gapMs = 20 } = {}) =
   const { markStreamCapCut, cardCaptureCents } = await import("../src/stream-cap-cut.js");
   const SECRET = createHmac("sha256", process.env.STRIPE_SECRET_KEY).update("mpp-challenge-signing").digest("base64");
   const REALM = "agent402.tools";
-  const testMethod = stripeMethods.charge({ client: new Stripe("sk_test_fakekey"), networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"], livemode: false });
+  const testMethod = stripeMethods.spt({ client: new Stripe("sk_test_fakekey"), networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"], livemode: false });
   let seq = 0;
   const cred = (spt) => Credential.serialize({ challenge: Challenge.fromMethod(testMethod, { realm: REALM, expires: new Date(Date.now() + 60_000 + seq++), request: { amount: "5.00", currency: "usd", decimals: 2, networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"] }, secretKey: SECRET }), payload: { type: "spt", spt } });
   // A stub Stripe client: what each capture asked for.

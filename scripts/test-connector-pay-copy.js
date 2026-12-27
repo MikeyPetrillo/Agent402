@@ -54,7 +54,7 @@ const ORIGIN = "https://agent402.tools";
   ok(m.includes(MPP_MCP_CREDENTIAL_KEY) && !/x402/.test(m.replace(/x402 client/g, "")) && !/rate limit/.test(m), "MPP alone never names x402 in the call, nor the paid way past the rate limit");
   ok(/free mode/.test(none) && !/payable|_meta|x402\/payment|paymentauth/.test(none), `no wire: the text offers no payment on the connector (${none.slice(0, 80)})`);
   ok(connectorWires({ x402: true, mpp: true }).phrase === "x402 or MPP" && connectorWires({ x402: false, mpp: false }).phrase === "" && connectorWires({ x402: false, mpp: true }).names.join() === "MPP", "the phrase lists the wires on");
-  ok(connectorPayShort({ x402: true, mpp: true }) === "Wallet-only tools are payable in the call over x402 or MPP (how: /agents.md)" && connectorPayShort({ x402: true, mpp: false }).includes("over x402 (") && /free mode/.test(connectorPayShort({ x402: false, mpp: false })) && Buffer.byteLength(connectorPayShort({ x402: true, mpp: true })) <= 80,
+  ok(connectorPayShort({ x402: true, mpp: true }) === "Paid tools are payable in the call over x402 or MPP (how: /agents.md)" && connectorPayShort({ x402: true, mpp: false }).includes("over x402 (") && /free mode/.test(connectorPayShort({ x402: false, mpp: false })) && Buffer.byteLength(connectorPayShort({ x402: true, mpp: true })) <= 80,
     "the short line names the wires in 80 bytes or fewer and points at /agents.md");
   ok(connectorMppEnabled({ MPP_SECRET_KEY: "k" }) === true && connectorMppEnabled({}) === false && connectorMppEnabled({ FREE_MODE: "true", MPP_SECRET_KEY: "k" }) === false, "MPP in the call while the gates are on, and never in FREE_MODE");
   ok(!/structuredContent/.test(both + x) && /first text block is the x402 PaymentRequired as JSON/.test(x), "the x402 ask is described where it rides: the first text block");
@@ -129,7 +129,7 @@ for (const boot of BOOTS) {
       const r = await get(p);
       const block = (r.text.split("## Connect via MCP")[1] || "").split("\n## ")[0];
       const line = block.split("\n").find((l) => /payable in the call|free mode/.test(l)) || "";
-      ok(r.status === 200 && (wires0(boot) ? line === `  - Wallet-only tools are payable in the call over ${wires0(boot)} (how: /agents.md)` : line === "  - This instance runs in free mode: its connector takes no payment"), `${boot.label}: ${p}'s MCP block names ${want} (${line.trim()})`);
+      ok(r.status === 200 && (wires0(boot) ? line === `  - Paid tools are payable in the call over ${wires0(boot)} (how: /agents.md)` : line === "  - This instance runs in free mode: its connector takes no payment"), `${boot.label}: ${p}'s MCP block names ${want} (${line.trim()})`);
       const all = connectorLines(r.text);
       ok((boot.mpp || !claimsMpp(all)) && (boot.x402 || !claimsX402(all)), `${boot.label}: no connector line on ${p} offers a wire that is off`);
     }
@@ -162,7 +162,7 @@ for (const boot of BOOTS) {
 
     // The agent-hosts guide.
     const guide = plain((await get("/guides/agent-hosts")).text).replace(/\s+/g, " ");
-    const sentence = (guide.match(/Wallet-only tools, the flagship web and market tools among them, ([^.]*?), and a call that carries no payment/) || [])[1] || "";
+    const sentence = (guide.match(/Paid tools, the flagship web and market tools among them, ([^.]*?), and a call that carries no payment/) || [])[1] || "";
     ok(sentence && claimsX402(sentence) === boot.x402 && claimsMpp(sentence) === boot.mpp && (boot.x402 || boot.mpp || /answer with payment setup instead of a result/.test(sentence)), `${boot.label}: the agent-hosts guide names ${want} (${sentence.slice(0, 90)})`);
 
     // The connector's own answers say the same.
@@ -181,7 +181,7 @@ for (const boot of BOOTS) {
     ok((boot.mpp || !/here[^.]{0,40}over (?:x402 or )?MPP/.test(allDescriptions)) && (boot.x402 || !/here[^.]{0,40}over x402/.test(allDescriptions)), `${boot.label}: no listed description offers a wire in the call that is off`);
     // Every listed description that offers payment here names this boot's wires, all of them.
     const hereClaims = tools.flatMap((t) => (String(t.description || "").match(/(?:payable here|pay it here)[^.]*?over (?:x402 or MPP|x402|MPP)/g) || []).map((c) => `${t.name}: ${c}`));
-    const paidFlagships = tools.filter((t) => /^Paid \(/.test(t.description || ""));
+    const paidFlagships = tools.filter((t) => /\bPaid \(/.test(t.description || ""));
     ok(wires.length ? hereClaims.length >= 3 && hereClaims.every((c) => c.endsWith(`over ${wires.join(" or ")}`)) : hereClaims.length === 0,
       `${boot.label}: each listed description that offers payment here names ${want} (${hereClaims.filter((c) => !c.endsWith(`over ${wires.join(" or ")}`)).join(" | ") || `${hereClaims.length} read`})`);
     // A flagship's wallet note rides after its description and is usually cut
@@ -194,6 +194,23 @@ for (const boot of BOOTS) {
     const found = await client.callTool({ name: "catalog.find", arguments: { task: "hash some text" } });
     const usage = String((found.structuredContent || JSON.parse(found.content?.[0]?.text || "{}")).usage || "");
     ok(usage && (wires.length ? usage.includes(`payable here, in the call, over ${wires.join(" or ")},`) : !/payable here|over MPP|over x402/.test(usage)), `${boot.label}: catalog.find's usage line names ${want} (${usage.slice(0, 110)})`);
+    // A paid tool, asked with no sign-in: catalog.find says how it is paid,
+    // credits named where they pay for it, and the call's refusal opens with a
+    // sentence a person can read, inside the x402 PaymentRequired the first
+    // text block must be (its `error`), ahead of the accepts.
+    if (boot.x402) {
+      const paidFound = await client.callTool({ name: "catalog.find", arguments: { task: "current weather in Paris" } });
+      const rows = (paidFound.structuredContent || JSON.parse(paidFound.content?.[0]?.text || "{}")).results || [];
+      const paidRow = rows.find((r) => r.slug === "weather-current") || rows.find((r) => /^(paid|wallet required)/.test(r.access || ""));
+      ok(paidRow && /^paid: a prepaid credits key already issued as AGENT402_CREDITS_KEY on the agent402-mcp npm server, or a wallet \(USDC via x402\) on that server$/.test(paidRow.access), `${boot.label}: catalog.find's access for a paid tool names a wallet and a credits key (credits are not on sale in this boot: "already issued") (${paidRow?.access})`);
+      const call = await client.callTool({ name: "catalog.call", arguments: { slug: "weather-current", params: { lat: 48.85, lon: 2.35 } } });
+      const firstText = String(call.content?.[0]?.text || "");
+      let first = null; try { first = JSON.parse(firstText); } catch { /* read below */ }
+      ok(call.isError === true && first?.x402Version === 2 && Array.isArray(first.accepts) && first.accepts.length > 0, `${boot.label}: a paid call's first text block is still the x402 PaymentRequired (${firstText.slice(0, 40)})`);
+      ok(/^This tool requires payment; see payment\.info\. "weather-current" \(\$[\d.]+\/call\) is not part of this hosted free tier\./.test(first?.error || "") && firstText.indexOf("This tool requires payment") < 40 && firstText.indexOf("This tool requires payment") < firstText.indexOf('"accepts"'),
+        `${boot.label}: and it opens with the plain next-step sentence, before the accepts (${firstText.slice(0, 90)})`);
+      ok(String(call.content?.[1]?.text || "").startsWith(first?.error || "\u0000"), `${boot.label}: the readable block after it starts with the same sentence`);
+    }
     const pi = await client.callTool({ name: "payment.info", arguments: {} });
     const how = String((pi.structuredContent || JSON.parse(pi.content?.[0]?.text || "{}")).freeTier?.how || "");
     ok(how && how.includes('_meta["x402/payment"]') === boot.x402 && /over MPP \(the first ask/.test(how) === boot.mpp && !/structuredContent/.test(how), `${boot.label}: payment.info names ${want} (${how.slice(0, 100)})`);
@@ -287,7 +304,7 @@ await new Promise((r) => facilitator.close(r));
   const server = serverSource();
   const mounted = connectorWires({ x402: /\bx402Loopback: FREE_MODE \? null : create\w+\(/.test(server), mpp: /\bmppLoopback: connectorWires\(\)\.mpp \? create\w+\(/.test(server) });
   ok(mounted.names.length === 2, `src/server.js mounts both connector wires (${mounted.phrase})`);
-  const readmeLine = flatOf("README.md").match(/The pure-CPU tools run free there\. A wallet-only tool is payable in the same call over ([^,]+), from an MCP client that holds a wallet/);
+  const readmeLine = flatOf("README.md").match(/On the plain `\/mcp` address the pure-CPU tools run free, and a paid tool is payable in the same call over ([^,]+), from an MCP client that holds a wallet/);
   ok(readmeLine && readmeLine[1] === mounted.phrase, `README.md's connector paragraph names the wires the server mounts (${readmeLine ? readmeLine[1] : "sentence missing"})`);
   // The project map says the codec and the twins are wired to /mcp, off in FREE_MODE.
   const map = flatOf("CLAUDE.md");

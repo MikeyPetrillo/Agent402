@@ -66,7 +66,7 @@ const md = (dir) => walk(join(ROOT, dir)).filter((f) => f.endsWith(".md"));
 // Markdown trees: every line is prose.
 const markdown = [
   join(ROOT, "README.md"), ...md("wiki"), ...md("docs"), ...md("plugins"),
-  ...["mcp", "client", "tollbooth", "openclaw"].map((d) => join(ROOT, d, "README.md")),
+  ...["mcp", "client", "tollbooth", "openclaw"].map((d) => join(ROOT, d, "README.md")), join(ROOT, "tollbooth/REFERENCE.md"),
   ...walk(join(ROOT, "adapters")).filter((f) => f.endsWith("README.md")),
 ];
 // Plugin manifests: the descriptions a coding-agent host shows. Read whole;

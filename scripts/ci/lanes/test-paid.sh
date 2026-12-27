@@ -4,7 +4,11 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (6 scripts, one process each)
+# @step 1: Offline suites (8 scripts, one process each)
+# Every skill-pack prompt names a tool its own server lists (catalog.call) with params that fit the pack, on the hosted connector and the npm server, each told how a call is paid there; pack prose names only served slugs (paid boot, offline)
+t node scripts/test-pack-prompt-calls.js
+# Every code block in every SKILL.md and plugin README runs as printed against a paid boot: an empty wallet stops at the funding 402, never at a refused setup; the plugin's pay path through the npm server (offline)
+t node scripts/test-skill-snippets.js
 # MCP Skills on /mcp (io.modelcontextprotocol/skills behind MCP_SKILLS - advertised to every client while on, manifests verify, prompts unchanged - offline)
 t node scripts/test-mcp-skills.js
 # MCP Tasks on /mcp (io.modelcontextprotocol/tasks - handle then poll to completed, failures never a silent empty success, cancel aborts the paid run, restart resolves orphans,

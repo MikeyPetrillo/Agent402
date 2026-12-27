@@ -147,8 +147,10 @@ function leaderboardHtml(lb, host = null) {
  *  than the row ends in an ellipsis with the full label in its title. */
 function endpointLabelHtml(endpoint) {
   const path = `${String(endpoint.method || "GET").toUpperCase()} ${endpoint.path || ""}`;
+  // The price at the precision its token has: four decimals read a price under $0.00005 as $0.
+  const decimals = Math.min(12, Math.max(4, Number(endpoint.payment?.decimals ?? 6) || 6));
   const price = endpoint.payment?.amount
-    ? `$${(Number(endpoint.payment.amount) / Math.pow(10, Number(endpoint.payment.decimals ?? 6))).toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`
+    ? `$${(Number(endpoint.payment.amount) / Math.pow(10, Number(endpoint.payment.decimals ?? 6))).toFixed(decimals).replace(/0+$/, "").replace(/\.$/, "")}`
     : "";
   return `<span class="mpr-endpoint" title="${esc(price ? `${path} ${price}` : path)}"><span class="mpr-ep-path">${esc(path)}</span>${price ? `<span class="mpr-ep-price">${esc(price)}</span>` : ""}</span>`;
 }

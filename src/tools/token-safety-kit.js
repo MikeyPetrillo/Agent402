@@ -97,7 +97,7 @@ export const TOKEN_SAFETY_TOOLS = [
     aliases: ["honeypot-check", "honeypot", "token-tax-check", "token-contract-facts", "evm-token-facts",
       "token-owner-powers", "evm-token-risk-facts", "token-security"],
     description:
-      "Risk facts for an EVM token contract, read on chain. One deterministic call lists each named fact it found (flags: an id, a description and the measured value), what it could not check and why (unknown), its sources, its limits and a fixed notice that these are facts read from the chain and named public sources and not investment advice. Each fact is computed here: whether a simulated buy and sell against the token's deepest pool went through and what tax each kept (nothing is sent), owner and renounced state, upgradeable proxy from its storage slots, mint, pause, blacklist and fee-setting functions from the verified ABI, whether the source is publicly verified, owner share and the share of LP tokens held by burn addresses. Covers Base, Ethereum, Polygon, Arbitrum One, OP Mainnet, BSC, Gnosis and Celo. There is no verdict, level or score, and no flags is not a statement about the token. A fact it could not compute is null and listed in unknown with its reason. For the cited, model-written report see token-risk" + (rugcheckEnabled() ? "; for Solana mints see sol-token-safety." : "."),
+      "Risk facts for an EVM token contract, read on chain. One deterministic call lists each named fact it found (flags: an id, a description and the measured value), what it could not check and why (unknown), its sources, its limits and a fixed notice that these are facts read from the chain and named public sources and not investment advice. Each fact is computed here: whether a simulated buy and sell against the token's deepest pool went through and what tax each kept (nothing is sent), owner and renounced state, upgradeable proxy from its storage slots, mint, pause, blacklist and fee-setting functions from the verified ABI, whether the source is publicly verified, owner share and the share of LP tokens held by burn addresses. The holder count is computed from the token's Transfer logs since its creation block, under a budget of log ranges: holderScan gives the blocks scanned, and when the history is longer than the budget holderScan.partial is true and the count is the holders as of the last block scanned, not today's. Covers Base, Ethereum, Polygon, Arbitrum One, OP Mainnet, BSC, Gnosis and Celo. There is no verdict, level or score, and no flags is not a statement about the token. A fact it could not compute is null and listed in unknown with its reason. For the cited, model-written report see token-risk" + (rugcheckEnabled() ? "; for Solana mints see sol-token-safety." : "."),
     pageSummary:
       "Risk facts for an EVM token contract, read on chain by deterministic code. Lists each named fact found (flags), what it could not compute (null, listed in unknown with its reason) and a fixed notice: facts read from the chain and named public sources, not investment advice. Facts: a simulated buy and sell with the tax each kept (nothing is sent), owner and renounced state, upgradeable proxy, mint, pause, blacklist and fee-setting functions, source verification, owner share and burned LP share. Covers Base, Ethereum, Polygon, Arbitrum One, OP Mainnet, BSC, Gnosis and Celo. There is no verdict, level or score, and no flags is not a statement about the token. See token-risk for the model-written report" + (rugcheckEnabled() ? "; for Solana see sol-token-safety." : "."),
     tags: ["token", "honeypot", "tax", "contract", "ownership", "evm", "onchain"],
@@ -157,6 +157,7 @@ export const TOKEN_SAFETY_TOOLS = [
             "ownerPct": null,
             "fakeToken": null
           },
+          "holderScan": null,
           "source": "computed here: chain reads (ERC-20 calls, owner and proxy slots, a simulated buy and sell), Sourcify's verified ABI and source, DexScreener pairs",
           "sources": [
             "chain RPC: ERC-20 calls, owner and proxy slots (eth_call, eth_getStorageAt)",
@@ -217,6 +218,10 @@ export const TOKEN_SAFETY_TOOLS = [
       const facts = Object.fromEntries(FACT_FIELDS.map((k) => [k, g[k] ?? null]));
       const answer = {
         chain, address, flags, unknown, facts,
+        // The blocks the holder count was computed from (null: no count).
+        // partial: true means the history is longer than the scan budget and
+        // facts.holderCount is the count at holderScan.toBlock, not the head.
+        holderScan: g.holderScan ?? null,
         source: TOKEN_SAFETY_SOURCE,
         sources: g.sources,
         limits,

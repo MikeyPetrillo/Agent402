@@ -56,7 +56,10 @@ export function exactBeforeUpto(_version, accepts) {
   return accepts.some((a) => a?.scheme === "exact") ? accepts.filter((a) => a?.scheme !== "upto") : accepts;
 }
 
-const NETWORK_LABELS = Object.freeze({ eip155: "EVM", solana: "Solana" });
+const NETWORK_LABELS = Object.freeze({ eip155: "EVM", solana: "Solana", stellar: "Stellar", algorand: "Algorand", lnbtc: "Lightning (lnbtc)" });
+/** Everything this package signs over x402, said once: the tail of a refusal
+ *  for a 402 it cannot sign, so the reader knows what to ask the seller for. */
+export const CAN_PAY_X402 = "What this package can pay over x402: exact on an EVM chain (AGENT_KEY) or on Solana (SOLANA_AGENT_KEY), and upto on an EVM chain (AGENT_KEY).";
 const familyLabel = (f) => NETWORK_LABELS[f] || f;
 const KEY_FOR = Object.freeze({ eip155: "AGENT_KEY", solana: "SOLANA_AGENT_KEY" });
 
@@ -78,10 +81,14 @@ export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
   const parts = [
     `This route's 402 offers ${offered.join(", ") || "no payment option"}; this agent402-mcp${v} signs ${signsText}, so none of its options can be signed here and nothing was signed.`,
   ];
+  // A network family no key of this package signs (Stellar, Algorand, any other), whatever the scheme.
+  const unsignedFamilies = [...new Set(list.map((a) => familyOf(a.network)).filter((f) => f && !Object.keys(KEY_FOR).includes(f)))].slice(0, 6);
+  if (unsignedFamilies.length) parts.push(`agent402-mcp${v} does not sign payments on ${unsignedFamilies.map(familyLabel).join(" or ")}.`);
   if (unknown.length) parts.push(`agent402-mcp${v} does not sign the ${unknown.join(", ")} scheme${unknown.length > 1 ? "s" : ""}: update agent402-mcp (npx -y agent402-mcp@latest) in case a newer release signs ${unknown.length > 1 ? "them" : "it"}.`);
   if (keys.length) parts.push(`Setting ${keys.join(" or ")} on this MCP server would let it sign an option this 402 offers.`);
+  parts.push(CAN_PAY_X402);
   parts.push("This is not about the wallet's balance.");
-  return { offered, offeredSchemes, signs, unknownSchemes: unknown, keys, text: parts.join(" ") };
+  return { offered, offeredSchemes, signs, unknownSchemes: unknown, unsignedFamilies, keys, text: parts.join(" ") };
 }
 
 /** The one gas sponsoring key this package answers: an EIP-2612 permit that

@@ -46,6 +46,15 @@ for (const h of ["HTTP-Referer", "X-Title", "X-OpenRouter-Title"]) {
   ok(new RegExp(`"${h}":`).test(attribution), `the constant sets ${h}`);
 }
 
+{
+  const { attributionFor } = await import("../src/openrouter-attribution.js");
+  const hosted = { url: "https://agent402.tools", title: "Agent402.Tools x402 gateway" };
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  ok(eq(attributionFor({}), hosted) && eq(attributionFor({ BASE_URL: "https://agent402.tools" }), hosted), "the hosted service, and a service with no BASE_URL, send the hosted app name");
+  const own = attributionFor({ BASE_URL: "https://tools.example.org/x" });
+  ok(own.url === "https://tools.example.org" && !/agent402/i.test(own.title) && /^[\x20-\x7e]+$/.test(own.title), `a self-hosted server sends its own (${own.title})`);
+}
+
 // --- 2. no call site hardcodes the headers instead of using the constant ------
 const hardcoded = files.filter((f) => /"X-Title"\s*:/.test(readFileSync(f, "utf8")) && !/OPENROUTER_ATTRIBUTION = Object\.freeze/.test(readFileSync(f, "utf8")));
 ok(hardcoded.length === 0, `no file hardcodes X-Title outside the shared constant${hardcoded.length ? ` - ${hardcoded.map(rel).join(", ")}` : ""}`);
