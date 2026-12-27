@@ -8,6 +8,7 @@
 // every payment as its client made it is accepted.
 //
 //   node scripts/test-tollbooth-identity-fuzz.js [seed] [copies of each payment]
+import { oursMs } from "./lib/ours-clock.js";
 import { createServer, Agent, request } from "node:http";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -408,8 +409,8 @@ ok(Object.keys(CHANGES).every((c) => seen[c] > 100 && sharing.has(c)) && served2
 // A header escaped over and over is refused after a few layers, not read once per layer.
 {
   const { paymentIdentity } = await import("../tollbooth/payment-id.js");
-  const nested = "%" + "25".repeat(31_000), t = performance.now();
-  const r = paymentIdentity(nested), ms = performance.now() - t;
+  const nested = "%" + "25".repeat(31_000), t = oursMs();
+  const r = paymentIdentity(nested), ms = oursMs() - t;
   ok(r?.unreadable === true && ms < 100, `62 KB of nested escapes is unreadable, in ${ms.toFixed(1)} ms`);
   ok(paymentIdentity("100%25") === null && paymentIdentity("a%2520b") === null, "a header with an escape or two that is no payment is still none");
 }

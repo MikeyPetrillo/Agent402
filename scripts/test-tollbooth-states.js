@@ -269,6 +269,8 @@ class Case {
     this.b = { step: stepsOf(this.way)[this.first], repeat: this.repeat };
     book.set(this.pay.nonce, this.b);
     await Promise.all(Array.from({ length: this.between === "copies" ? 3 : 1 }, () => this.send("/a")));
+    // What a kill just after the answer leaves: not what a later timer writes.
+    if (this.between === "kill") { await pause(400); if (existsSync(this.file)) copyFileSync(this.file, `${this.file}.killed`); }
   }
   async two() {
     if (this.between === "forgot") { // a restart that finds no file: nothing is known of it
@@ -280,7 +282,8 @@ class Case {
       if (this.between === "restart") await this.gate.flush();
       this.owes(); // before its memory goes
       const next = join(dir, `${this.id}-2.json`);
-      if (existsSync(this.file)) copyFileSync(this.file, next); // what a kill at this moment leaves
+      const left = this.between === "kill" ? `${this.file}.killed` : this.file;
+      if (existsSync(left)) copyFileSync(left, next);
       this.start(next);
       this.restarted = true;
     }

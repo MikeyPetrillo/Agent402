@@ -1029,6 +1029,7 @@ export function createTollbooth(given = {}) {
       entry.payment = payment;
       payment.unproven();
       entry.end("unknown");
+      writeDown(); // its row and its count, for a gate killed after this answer
     };
     // Take a payment up before anything is asked about it, so a copy that
     // arrives in the same moment waits for this one.

@@ -184,7 +184,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const kv = new Map(); let up = true;
   const fake = {
     get: async (k) => { if (!up) throw new Error("down"); return kv.has(k) ? kv.get(k) : null; },
-    set: async (k, v, o) => { if (!up) throw new Error("down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
+    del: async (k) => { if (!up) throw new Error("down"); return kv.delete(k) ? 1 : 0; }, set: async (k, v, o) => { if (!up) throw new Error("down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
   };
   const A = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20 });
   ok(await A.set("gone", { v: 1 }, 10) === true && (await A.get("gone"))?.v === 1, "control: an answer is kept and read");
@@ -203,7 +203,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // Two removals wait; while the first is sent, the second key is answered again.
   {
     const kv3 = new Map(); let there = true, hold = null;
-    const redis3 = { get: async (k) => { if (!there) throw new Error("down"); return kv3.get(k) ?? null; }, set: async (k, v, o) => { if (!there) throw new Error("down"); if (o?.PX === 1 && k.endsWith("one") && hold) await hold; if (o?.PX === 1) kv3.delete(k); else kv3.set(k, v); return "OK"; } };
+    const redis3 = { get: async (k) => { if (!there) throw new Error("down"); return kv3.get(k) ?? null; }, del: async (k) => { if (!there) throw new Error("down"); if (k.endsWith("one") && hold) await hold; return kv3.delete(k) ? 1 : 0; }, set: async (k, v, o) => { if (!there) throw new Error("down"); if (o?.PX === 1 && k.endsWith("one") && hold) await hold; if (o?.PX === 1) kv3.delete(k); else kv3.set(k, v); return "OK"; } };
     const T = createIdempotencyStore({ redis: async () => redis3, releaseRetryMs: 20, pendingDoc: null });
     await T.set("one", { v: 1 }, 10); await T.set("two", { v: 1 }, 10);
     there = false; await T.set("one", null, 4, { ttlMs: 1 }); await T.set("two", null, 4, { ttlMs: 1 }); there = true;
@@ -215,13 +215,71 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // The list is read again while a removal is sent: an old answer kept here goes with it.
   {
     let body = { keys: {} }, hold = null; const doc = { read: async () => ({ ok: true, body: structuredClone(body) }), update: async (f) => { body = f(structuredClone(body)); return { ok: true, body: structuredClone(body) }; } };
-    const kv4 = new Map(), redis4 = { get: async (k) => kv4.get(k) ?? null, set: async (k, v, o) => { if (o?.PX === 1 && hold) await hold; if (o?.PX === 1) kv4.delete(k); else kv4.set(k, v); return "OK"; } };
+    const kv4 = new Map(), redis4 = { get: async (k) => kv4.get(k) ?? null, del: async (k) => { if (hold) await hold; return kv4.delete(k) ? 1 : 0; }, set: async (k, v, o) => { if (o?.PX === 1 && hold) await hold; if (o?.PX === 1) kv4.delete(k); else kv4.set(k, v); return "OK"; } };
     const O = createIdempotencyStore({ redis: async () => redis4, releaseRetryMs: 10, pendingDoc: doc });
     await O.set("old", { v: 1 }, 10); await sleep(20);
     let go; hold = new Promise((r) => { go = r; });
     body = { keys: { old: Date.now() + IDEM_TTL_MS } }; await sleep(40); body = { keys: {} }; await sleep(40); go(); await sleep(60);
     ok(await O.get("old") === null && !kv4.has("idem:b:old"), "a removal another process asked for takes this process's own older copy, however often the list is read");
     O.stop?.();
+  }
+  // The time an answer was kept is seen by no reader, and a late removal reads it.
+  {
+    const kv6 = new Map(), redis6 = { get: async (k) => kv6.get(k) ?? null, del: async (k) => (kv6.delete(k) ? 1 : 0), set: async (k, v, o) => { if (o?.PX === 1) kv6.delete(k); else kv6.set(k, v); return "OK"; } };
+    let body = { keys: {} }, wait = null; const doc = { read: async () => { const seen = structuredClone(body); if (wait) await wait; return { ok: true, body: seen }; }, update: async (f) => { body = f(structuredClone(body)); return { ok: true, body: structuredClone(body) }; } };
+    const [A6, B6] = [0, 1].map(() => createIdempotencyStore({ redis: async () => redis6, releaseRetryMs: 10, pendingDoc: doc }));
+    let same = 0; const bodies = [{ result: 42, run: 1 }, [1, 2], "text  \t", 7, { "~at": 5 }, { a: "x".repeat(48) }];
+    for (const [i, b] of bodies.entries()) { await A6.set(`s${i}`, b, 10); const w = JSON.stringify(b); if (JSON.stringify(JSON.parse(kv6.get(`idem:b:s${i}`))) === w && JSON.stringify(await B6.get(`s${i}`)) === w) same++; }
+    ok(same === bodies.length, `a plain JSON.parse, as the version before does, reads each answer as it was given (${same} of ${bodies.length})`);
+    // B reads the list; A's newer answer lands before B acts on it.
+    await A6.set("p", { v: 1 }, 10); await sleep(5);
+    let go; wait = new Promise((r) => { go = r; }); body = { keys: { p: Date.now() + IDEM_TTL_MS } }; await sleep(30); await A6.set("p", { v: 2 }, 10); go(); wait = null; await sleep(60);
+    ok((await B6.get("p"))?.v === 2 && (await A6.get("p"))?.v === 2 && !Object.keys(body.keys).length, "another process's late removal leaves an answer kept since, and the line comes off the list");
+    await A6.set("q", { v: 1 }, 10); await sleep(5); body = { keys: { q: Date.now() + IDEM_TTL_MS } }; await sleep(60);
+    ok(!kv6.has("idem:b:q") && await A6.get("q") === null && await B6.get("q") === null, "control: an answer older than the removal goes, on both");
+    A6.stop?.(); B6.stop?.();
+  }
+  // Two processes, one Redis and one list, both of which come and go and answer
+  // slowly. Each key is written by one of them, as a request writes its own. In
+  // the end each key reads, on both, as its writer last left it, and on the way
+  // its writer never reads anything else.
+  {
+    const seed = Number(process.env.IDEM_SEED) || (Date.now() % 1e9); let x = seed >>> 0 || 1;
+    const rnd = () => ((x = (x + 0x6d2b79f5) >>> 0, x = Math.imul(x ^ (x >>> 15), x | 1) >>> 0) / 2 ** 32), pause = (n) => sleep(rnd() * n);
+    const kv5 = new Map(); let up5 = true, doc5up = true, body = { keys: {} }, turn = Promise.resolve();
+    const need = (c) => { if (!c) throw new Error("down"); };
+    const redis5 = { get: async (k) => { need(up5); return kv5.get(k) ?? null; }, del: async (k) => { need(up5); return kv5.delete(k) ? 1 : 0; }, set: async (k, v, o) => { need(up5); if (o?.PX === 1) kv5.delete(k); else kv5.set(k, v); return "OK"; } };
+    const doc = {
+      read: async () => { if (!doc5up) return { ok: false }; const seen = structuredClone(body); await pause(6); return { ok: true, body: seen }; },
+      update: (f) => (turn = turn.then(async () => { if (!doc5up) return { ok: false }; await pause(3); body = f(structuredClone(body)); return { ok: true, body: structuredClone(body) }; })),
+    };
+    const P = [0, 1].map(() => createIdempotencyStore({ redis: async () => redis5, releaseRetryMs: 4, pendingPollMs: 3, pendingDoc: doc }));
+    let on = true; const weather = (async () => { while (on) { await pause(12); up5 = rnd() < 0.6; doc5up = rnd() < 0.9; } up5 = doc5up = true; })();
+    const last = new Map(); let wrongOnTheWay = 0;
+    await Promise.all(Array.from({ length: 60 }, async (_, i) => {
+      const key = `k${i}`, mine = P[i % 2];
+      for (let n = 1; n <= 25; n++) {
+        const v = rnd() < 0.5 ? { v: n } : null, over = Boolean(last.get(key));
+        const r = await mine.set(key, v, v ? 10 : 4, v ? { replaces: over } : { ttlMs: 1 });
+        // An answer the store did not keep (it says so) leaves the key empty; one
+        // that stood in for an earlier copy is dropped by its caller, as the middleware does.
+        if (v && r === false && over) await mine.set(key, null, 4, { ttlMs: 1 });
+        last.set(key, v && r === false ? null : v);
+        const got = await mine.get(key); if (JSON.stringify(got ?? null) !== JSON.stringify(last.get(key))) wrongOnTheWay++;
+        await pause(8);
+      }
+    }));
+    on = false; await weather;
+    const settled = () => P.every((p) => p.pendingRemovals().held === 0) && !Object.keys(body.keys).length;
+    for (let i = 0; i < 100 && !settled(); i++) await sleep(20);
+    let removedReplays = 0, keptLost = 0;
+    for (const [key, v] of last) {
+      const i = Number(key.slice(1)), [own, other] = [await P[i % 2].get(key), await P[(i + 1) % 2].get(key)];
+      if (v === null && (own !== null || other !== null)) removedReplays++;
+      if (v && (own?.v !== v.v || (other !== null && other.v !== v.v))) keptLost++;
+    }
+    ok(settled() && !wrongOnTheWay && !removedReplays && !keptLost, `1,500 writes over two processes while Redis and the list come and go: ${wrongOnTheWay} wrong reads by the writer, ${removedReplays} removed answers replayed, ${keptLost} kept answers lost, ${settled() ? "nothing" : "something"} left pending (seed ${seed})`);
+    P.forEach((p) => p.stop?.());
   }
   // The shared list read a moment late still names a removal that is over: the
   // answer kept since stays, in Redis and here, and the line comes off the list.
@@ -232,7 +290,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       update: async (f) => { await wait(); body = f(structuredClone(body)); return { ok: true, body: structuredClone(body) }; },
     };
     const kv2 = new Map(); let there = true;
-    const redis2 = { get: async (k) => { if (!there) throw new Error("down"); return kv2.get(k) ?? null; }, set: async (k, v, o) => { if (!there) throw new Error("down"); if (o?.PX === 1) kv2.delete(k); else kv2.set(k, v); return "OK"; } };
+    const redis2 = { get: async (k) => { if (!there) throw new Error("down"); return kv2.get(k) ?? null; }, del: async (k) => { if (!there) throw new Error("down"); return kv2.delete(k) ? 1 : 0; }, set: async (k, v, o) => { if (!there) throw new Error("down"); if (o?.PX === 1) kv2.delete(k); else kv2.set(k, v); return "OK"; } };
     const L = createIdempotencyStore({ redis: async () => redis2, releaseRetryMs: 5, pendingPollMs: 1, pendingDoc: doc });
     let lost = 0;
     for (let i = 0; i < 40; i++) {
@@ -261,7 +319,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const kv = new Map(); let up = true;
   const fake = {
     get: async (k) => { if (!up) throw new Error("down"); return kv.has(k) ? kv.get(k) : null; },
-    set: async (k, v, o) => { if (!up) throw new Error("down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
+    del: async (k) => { if (!up) throw new Error("down"); return kv.delete(k) ? 1 : 0; }, set: async (k, v, o) => { if (!up) throw new Error("down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
   };
   const A = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20 });
   const B = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20 });
@@ -291,7 +349,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const kv = new Map(); let writes = true;
   const fake = {
     get: async (k) => (kv.has(k) ? kv.get(k) : null),
-    set: async (k, v, o) => { if (!writes) throw new Error("writes down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
+    del: async (k) => { if (!writes) throw new Error("writes down"); return kv.delete(k) ? 1 : 0; }, set: async (k, v, o) => { if (!writes) throw new Error("writes down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
   };
   const doc = createJsonDocument({ name: "idem-pending-test", log: () => {}, failLog: () => {} });
   const make = (o = {}) => createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20, pendingDoc: doc, pendingPollMs: 0, ...o });

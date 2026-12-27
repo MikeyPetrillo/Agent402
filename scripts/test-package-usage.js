@@ -151,7 +151,7 @@ export async function turn(msg: Message, res: { output: OutputItem[] }): Promise
   for (const [f, [text, expect, label]] of Object.entries(refused)) {
     writeFileSync(join(tmp, f), text);
     const r = compile(f.replace(/\W/g, "_"), [f]);
-    ok(r.status !== 0 && r.errors.length >= 1 && r.errors.every((l) => l.includes(`/${f}(`)) && r.errors.some((l) => expect.test(l)), `strict control: ${label} (${r.errors[0]?.slice(0, 110) ?? `exit ${r.status}`})`);
+    ok(r.status !== 0 && r.errors.length >= 1 && r.errors.every((l) => l.split("(")[0].split("/").pop() === f) && r.errors.some((l) => expect.test(l)), `strict control: ${label} (${r.errors[0]?.slice(0, 110) ?? `exit ${r.status}`})`);
   }
 
   // ------------------------------------------------ 2. the README tool loops

@@ -232,7 +232,7 @@ export function optionsVerdict(accepts, { live = false, version = null } = {}) {
     return {
       key: `${a.scheme}|${a.network}`, warnings, stopped: stops.length > 0, confirm: warnings.some((w) => w.confirm),
       shuts: stops.length > 0 && known && !dear && !stops.some((w) => PASSED_OVER.has(w.field)),
-      ends: live && known && !stops.some((w) => PASSED_OVER.has(w.field)) && !/^-?\d+\.?\d*$/.test(String(amount)),
+      ends: live && known && !stops.some((w) => PASSED_OVER.has(w.field)) && !/^-?\d+(?:\.\d*)?$/.test(String(amount)),
     };
   });
   const ended = new Set(read.filter((r) => r.ends).map((r) => r.key)), shut = new Set();

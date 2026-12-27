@@ -32,7 +32,7 @@ const HOSTED_NAME = /(?<![\w@./-])agent402\.tools(?![\w/-]|\.\w)/g;
 function example(text, base, { host, keepPath = false }) {
   const open = publicBase(base);
   return text.replace(HOSTED_URL, (_m, rest = "") => {
-    const stop = /[.,;:]+$/.exec(rest)?.[0] || "";
+    const stop = /(?<![.,;:])[.,;:]+$/.exec(rest)?.[0] || "";
     const path = stop ? rest.slice(0, -stop.length) : rest;
     if (path === "/changelog.xml") return FEED + stop;
     if (path.startsWith("/fixtures/")) return fixtureBase(base) + path.slice("/fixtures".length) + stop;

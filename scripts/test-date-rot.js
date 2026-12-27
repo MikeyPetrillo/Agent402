@@ -241,6 +241,11 @@ const CONCURRENCY = Math.max(1, Number(process.env.DATE_ROT_CONCURRENCY) || 3);
 const BUDGET_MS = Math.max(1, Number(process.env.DATE_ROT_BUDGET_MINUTES) || 25) * 60_000;
 const baseEnv = { ...process.env };
 for (const k of STORE_ENV) delete baseEnv[k];
+// Nor a directory of the caller's: the runs go side by side, so each gets one of its own.
+for (const k of ["STATS_DB_DIR", "SANCTIONS_EVENTS_FILE"]) delete baseEnv[k];
+const dataDirs = mkdtempSync(join(tmpdir(), "a402-date-rot-data-"));
+process.on("exit", () => { try { rmSync(dataDirs, { recursive: true, force: true }); } catch { /* best effort */ } });
+const ownDir = () => ({ AGENT402_DATA_DIR: mkdtempSync(join(dataDirs, "run-")) });
 const plainOf = new Map(); // one unshifted run per suite, only when a shifted one fails
 const t0 = performance.now();
 const { results, notRun } = await runBounded([...targets].flatMap(([file, t]) => AHEAD.map((days) => ({ file, why: t.why, env: { ...baseEnv, ...t.env }, days }))), {
@@ -248,9 +253,9 @@ const { results, notRun } = await runBounded([...targets].flatMap(([file, t]) =>
   budgetMs: BUDGET_MS,
   run: async ({ file, why, env, days }) => {
     const cmd = ["node", file];
-    const shifted = await runSuite(cmd, { shift: days, cwd: ROOT, env });
+    const shifted = await runSuite(cmd, { shift: days, cwd: ROOT, env: { ...env, ...ownDir() } });
     if (shifted.code === 0) return { file, days, ok: true, ms: shifted.ms };
-    if (!plainOf.has(file)) plainOf.set(file, runSuite(cmd, { shift: 0, cwd: ROOT, env }));
+    if (!plainOf.has(file)) plainOf.set(file, runSuite(cmd, { shift: 0, cwd: ROOT, env: { ...env, ...ownDir() } }));
     const plain = await plainOf.get(file);
     return { file, days, ok: false, why, rot: plain.code === 0, shifted, plain };
   },

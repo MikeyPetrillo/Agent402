@@ -4,10 +4,9 @@
 // each page's source with the date line removed: edit the text, and this test
 // fails until the date is bumped AND the pin below is updated with it.
 import "./lib/offline-stores.js";
+import "./lib/own-data-dir.js"; // before any src/ import: runs at once (scripts/test-date-rot.js) must not share one (see the file)
 import { serverSource } from "./lib/server-source.js"; // per-process and file backends whatever the caller exports (see the file)
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { stripScripts, stripTags } from "./lib/html-text.js";
 import { createHash } from "node:crypto";
 
@@ -308,8 +307,6 @@ const DPA_PIN = { date: "2026-12-17", sha: "6e561285598ba951", subs: "6577577177
 // Turning on a switch that adds text moves the date of every page it adds to,
 // to the day it was turned on, with no constant to edit (src/legal-switch-days.js).
 {
-  // Its own data directory: two runs at once (scripts/test-date-rot.js) shared one file.
-  process.env.AGENT402_DATA_DIR = mkdtempSync(join(tmpdir(), "a402-legal-dates-"));
   const D = await import("../src/legal-switch-days.js");
   const { withXReplyWatchDate } = await import("../src/x-reply-watch.js");
   const { withFormInboxDate } = await import("../src/form-inbox-copy.js");
