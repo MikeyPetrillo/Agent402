@@ -293,12 +293,22 @@ string with nested or overlapping repeats at 30, 60 and 120 repeats (exponential
 once) as well as at 50k and 100k characters. A worker pool is no excuse: a pattern that kills or
 holds a shared worker refuses everyone queued on it. Every upstream body is read through the capped
 reader; list each `.text()`, `.json()` and `.arrayBuffer()` on a response that is not.
+Loops that never end: a step, a bound or a `while` condition computed from a caller's value stops
+moving at zero, a negative, a fraction, NaN or a number past 2^53, and one free call then holds the
+process for everyone. Read the number where it is parsed out of text too (the step in a schedule, an
+interval in a recurrence, a page size, a chunk overlap equal to its size), and read what the code
+rewrites before parsing (a 7 made 0 turned an ordinary step into a zero one). List every loop whose
+step or bound is not a constant; walks over dates and recurrences count as loops. A handler the diff
+only wraps, renames or re-lists is reached by it: run that handler too. Run each touched handler in
+a process of its own with a deadline, and `node scripts/test-free-tier-endless.js` for the free
+tools; for a tool outside the free tier send the same numbers by hand.
 The slowest query is a shape, not a length: also send one where nothing matches and every word has a
 different length, and for a pattern some 30 repeats of its smallest token with a tail that fails. A
 field stored beside a capped one (meta, tags, headers) needs its own cap: fill it, then run each
 reader that parses every record. Send every body route a small compressed body
 (`Content-Encoding: gzip`) that inflates past its limit, with no payment.
-Read closely: `src/job-read-budget.js`, `src/idempotency-large.js`,
+Read closely: `src/tools/kit.js`, `src/tools/kit2.js`, `src/tools/date-time-kit.js`,
+`src/job-read-budget.js`, `src/idempotency-large.js`,
 `src/job-result-ceiling.js`, `src/tools/memory.js`, audio conversion and every handler that base64-encodes an answer,
 `src/tools/compression-kit.js`, `src/tools/pdf-text-worker.js`, `src/tools/pdf-offthread.js`,
 `src/tools/image-headers.js`, `llm-images-fast-kit.js`, `image-describe-kit.js`,
