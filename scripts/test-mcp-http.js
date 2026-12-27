@@ -140,7 +140,11 @@ for (const t of (list.result?.tools ?? [])) {
   assert(t.annotations.readOnlyHint === wantReadOnly, `${t.name} readOnlyHint is ${wantReadOnly} (${charges ? "can charge" : FREE_WRITERS.has(t.name) ? "free, writes" : "free, writes nothing"}; got ${t.annotations.readOnlyHint})`);
   if (wantReadOnly) assert(t.annotations.destructiveHint === false, `${t.name} is read-only and not destructive`);
   // A flagship that can charge carries the network hints, memory.write aside (checked below).
-  if (charges && t.name in slugOfName && t.name !== "memory.write") {
+  // decide.execute runs other tools, paid and writing ones too, so it carries catalog.call's.
+  // A CI server serves no decide tool; production does, and the deploy job reads it there.
+  if (t.name === "decide.execute") {
+    for (const [k, v] of Object.entries({ ...NET_HINTS, destructiveHint: true })) assert(t.annotations[k] === v, `${t.name} ${k} is ${v} (got ${t.annotations[k]})`);
+  } else if (charges && t.name in slugOfName && t.name !== "memory.write") {
     for (const [k, v] of Object.entries(NET_HINTS)) assert(t.annotations[k] === v, `${t.name} ${k} is ${v} (got ${t.annotations[k]})`);
   }
 }
