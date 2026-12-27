@@ -1416,21 +1416,25 @@ function parseWhen(value) {
   return d;
 }
 
-function parseCronField(field, min, max) {
+const CRON_MAX_CHARS = 1000; // every value of every field, listed one by one, is under 400
+/** The values a cron field names. `last` is the highest number it may name when
+ *  that is more than `max`: weekday 7 is Sunday, the same day as 0. */
+function parseCronField(field, min, max, last = max) {
   const set = new Set();
   for (const part of field.split(",")) {
     const m = part.match(/^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/);
     if (!m) throw bad(`Invalid cron field: ${part}`);
     const step = m[2] ? parseInt(m[2], 10) : 1;
+    if (step < 1) throw bad(`Cron step must be 1 or more: ${part}`); // the loop below moves by it
     let lo = min;
     let hi = max;
     if (m[1] !== "*") {
       const range = m[1].split("-").map(Number);
       lo = range[0];
-      hi = range.length > 1 ? range[1] : step > 1 ? max : range[0];
+      hi = range.length > 1 ? range[1] : step > 1 ? Math.max(max, lo) : range[0];
     }
-    if (lo < min || hi > max || lo > hi) throw bad(`Cron value out of range: ${part}`);
-    for (let v = lo; v <= hi; v += step) set.add(v);
+    if (lo < min || hi > last || lo > hi) throw bad(`Cron value out of range: ${part}`);
+    for (let v = lo; v <= hi; v += step) set.add(v > max ? min : v);
   }
   return set;
 }
@@ -1527,6 +1531,7 @@ const timeTools = [
     },
     handler: (input) => {
       const expr = need(input, "expr").trim();
+      if (expr.length > CRON_MAX_CHARS) throw bad(`Cron expression is over ${CRON_MAX_CHARS} characters`);
       const fields = expr.split(/\s+/);
       if (fields.length !== 5) throw bad("Cron expression must have 5 fields");
       const [minS, hourS, domS, monS, dowS] = fields;
@@ -1534,7 +1539,7 @@ const timeTools = [
       const hours = parseCronField(hourS, 0, 23);
       const doms = parseCronField(domS, 1, 31);
       const months = parseCronField(monS, 1, 12);
-      const dows = parseCronField(dowS.replace(/7/g, "0"), 0, 6);
+      const dows = parseCronField(dowS, 0, 6, 7);
       const count = Math.min(Math.max(parseInt(input.count, 10) || 5, 1), 20);
       const domRestricted = domS !== "*";
       const dowRestricted = dowS !== "*";
@@ -1542,18 +1547,16 @@ const timeTools = [
       const cursor = parseWhen(input.from);
       cursor.setUTCSeconds(0, 0);
       cursor.setUTCMinutes(cursor.getUTCMinutes() + 1);
-      for (let i = 0; i < 366 * 24 * 60 && next.length < count; i++) {
+      const end = cursor.getTime() + 366 * 86_400_000;
+      while (cursor.getTime() < end && next.length < count) {
         const okDay =
           domRestricted && dowRestricted
             ? doms.has(cursor.getUTCDate()) || dows.has(cursor.getUTCDay())
             : doms.has(cursor.getUTCDate()) && dows.has(cursor.getUTCDay());
-        if (
-          minutes.has(cursor.getUTCMinutes()) &&
-          hours.has(cursor.getUTCHours()) &&
-          months.has(cursor.getUTCMonth() + 1) &&
-          okDay
-        )
-          next.push(cursor.toISOString());
+        // A day or an hour with no run in it is passed in one step.
+        if (!okDay || !months.has(cursor.getUTCMonth() + 1)) { cursor.setUTCHours(24, 0); continue; }
+        if (!hours.has(cursor.getUTCHours())) { cursor.setUTCHours(cursor.getUTCHours() + 1, 0); continue; }
+        if (minutes.has(cursor.getUTCMinutes())) next.push(cursor.toISOString());
         cursor.setUTCMinutes(cursor.getUTCMinutes() + 1);
       }
       return { expr, next };

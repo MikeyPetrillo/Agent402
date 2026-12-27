@@ -1,6 +1,7 @@
 // Date-time-kit tests — all deterministic (no network). Validates input
 // rejection + correct computation for every tool.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { spawnSync } from "node:child_process";
 import { DATE_TIME_TOOLS } from "../src/tools/date-time-kit.js";
 
 const h = (slug) => DATE_TIME_TOOLS.find((t) => t.slug === slug).handler;
@@ -56,6 +57,24 @@ catch (e) { ok(e.statusCode === 400, "date-format rejects bad input"); }
     const plain = await t.handler(JSON.parse(JSON.stringify(input).replaceAll(D, "2026-03-04")));
     ok(r.ambiguousDates?.length === 1 && r.ambiguousDates[0].readAs === "2026-03-04" && !("ambiguousDates" in plain) && t.discovery.output.optional?.ambiguousDates, `${slug} says so too, declares the field, and adds nothing for an ISO date`);
   }
+}
+
+// --- cron-next: no expression holds the process ---
+{
+  // In a process of its own with a deadline: a loop that never ends would hang this one.
+  const ask = (list) => {
+    const code = `import * as K from ${JSON.stringify(new URL("../src/tools/kit.js", import.meta.url).href)};
+      const t = Object.values(K).flatMap((v) => (Array.isArray(v) ? v : [])).find((x) => x?.slug === "cron-next");
+      const out = []; for (const expr of JSON.parse(process.argv[1])) { try { out.push((await t.handler({ expr, count: 3, from: "2026-01-01T00:00:00Z" })).next); } catch (e) { out.push(e.statusCode || String(e)); } }
+      console.log("ANSWER" + JSON.stringify(out)); process.exit(0);`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code, JSON.stringify(list)], { encoding: "utf8", timeout: 60_000 });
+    return JSON.parse(/ANSWER(.*)/.exec(r.stdout || "")?.[1] || "null");
+  };
+  const zero = ["*/0 * * * *", "5-10/0 * * * *", "* */0 * * *", "* * */00 * *", "* * * 3/0 *", "* * * * */0", "1,*/0 * * * *"];
+  ok(JSON.stringify(ask(zero)) === JSON.stringify(zero.map(() => 400)), "a cron step of zero is refused in every field");
+  const D = (d) => `2026-01-${d}T09:00:00.000Z`;
+  const week = ask(["0 9 * * */7", "0 9 * * 7", "0 9 * * 0", "0 9 * * 5-7", "0 9 * * 1-7", "0 9 * * 8", "0 9 30 2 *", `${"1,".repeat(600)}1 * * * *`]);
+  ok(JSON.stringify(week) === JSON.stringify([[D("04"), D("11"), D("18")], [D("04"), D("11"), D("18")], [D("04"), D("11"), D("18")], [D("02"), D("03"), D("04")], [D("01"), D("02"), D("03")], 400, [], 400]), `weekday 7 is Sunday, alone, in a range and as a step (${JSON.stringify(week)?.slice(0, 200)})`);
 }
 
 // --- summary ---
