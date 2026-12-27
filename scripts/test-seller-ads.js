@@ -1978,7 +1978,7 @@ const gatedDoc = () => {
 
   // On a marketplace page: matched to what the page is about, in turns on a page about nothing in particular.
   {
-    const { withPageAd, marketTopic, runningCards } = await import("../src/market-ad.js");
+    const { withPageAd, withHouseCard, marketTopic, runningCards } = await import("../src/market-ad.js");
     const mk = sharedStore(), v = rig({ counts: mk.counts() }), rare = (word) => ({ rarest: () => word });
     ok(v.ads.pageAd() === null && v.ads.pageAd({ topic: "parcel" }) === null, "no ad running: a marketplace page has none");
     const a1 = await v.run(1), a2 = await v.run(2), a3 = await v.run(3), idOf = (e) => e?.sponsored[0].campaign;
@@ -2013,6 +2013,10 @@ const gatedDoc = () => {
     const out = withPageAd(tools, "tools", pick);
     ok(picks === 1 && out.split('class="sp-group sp-ad"').length === 2 && out.indexOf("sp-ad\"") < out.indexOf("<table") && out.indexOf("sp-ad\"") > out.indexOf("</h1>") && out.includes(">Sponsored. Ad: paid for by") && !out.includes("data-seller-ad-mention") && out.includes("rows"), "the card goes above the listings and in none of them, and our own line about ads gives way to it");
     ok(withPageAd(page("other"), "tools", pick) === null && withPageAd(tools, "chain", pick) === null && picks === 1 && withPageAd(tools, "tools", () => null) === null, "a page with no place for it asks for no ad, so none is counted");
+    // No ad on the page and a place for sale: our own notice in the same place, never labeled as an ad.
+    const space = { price: "$10", days: 7, href: "/sell/ads" }, house = withHouseCard(tools, "tools", space);
+    ok(house.split('aria-label="Advertise here"').length === 2 && house.indexOf("sp-house\"") > house.indexOf("</h1>") && house.indexOf("sp-house\"") < house.indexOf("<table") && house.includes('href="/sell/ads">See how ads work</a>') && !/Sponsored|aria-label="Ad"|rel="sponsored/.test(house) && !house.includes("data-seller-ad-mention") && house.includes("rows"), "an empty place says it is for sale, in our own name, above the listings and in none of them");
+    ok(withHouseCard(tools, "tools", null) === null && withHouseCard(page("other"), "tools", space) === null && !out.includes("Advertise here"), "control: no notice while none is sold, on a page with no place for it, or beside a paid ad");
     ok(marketTopic({ search: " pdf ", category: "Data", chain: "Base" }) === "pdf" && marketTopic({ category: "Data", chain: "Base" }) === "Data" && marketTopic({ chain: "Base" }) === null && marketTopic() === null, "a page's topic is its search, else its category, and never its chain");
   }
 

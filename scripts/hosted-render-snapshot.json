@@ -92,7 +92,7 @@
   "/.well-known/agent-card.json": {
     "status": 200,
     "bytes": 1978,
-    "sha256": "0e8ec33f5b87bb57bac8da955a009ceccebabc2ee05703dbc8d4797221736e03"
+    "sha256": "d352fa79bdaf6a34eadbe456c825f665c0bfa495ec05852641960b2aba488be3"
   },
   "/.well-known/x402-services.json": {
     "status": 200,
@@ -102,7 +102,7 @@
   "/openapi.json#info": {
     "status": 200,
     "bytes": 4126,
-    "sha256": "1c723b214a03b87c4a41f30463cc484d18d719a2b14ff0e5428d11fba916f535"
+    "sha256": "e46f67c081638e6e2f2c648f5ecb46da04b7a595bd65f500ee16c1b9e5fbb987"
   },
   "/api/pricing#meta": {
     "status": 200,
