@@ -12,6 +12,7 @@ import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME
 import { failedCallFootnote } from "./settlement-footnote.js";
 import { toolList, toolLine, priceWords, displayPrice } from "./pages.js";
 import { siteOrgRef } from "./site-org.js";
+import { CARD_CONNECT_HEADING } from "./card-connect-steps.js";
 
 /** The three product pages, in the order each links the others. */
 export const FOCUS_LINKS = Object.freeze([
@@ -74,7 +75,7 @@ export function focusSpec(spec, { baseUrl, path, title, description, routes }) {
   const { "x-skill-packs": _packs, "x-mpp-flagship": _flagship, ...rest } = spec;
   return {
     ...rest,
-    info: { ...spec.info, title, description, "x-subset": { product: path.slice(1), page: `${baseUrl}${path}`, operations: routes.length, full: `${baseUrl}/openapi.json` } },
+    info: { ...spec.info, title, description, "x-subset": { product: path.slice(1), page: `${baseUrl}${path}`, operations: routes.length, full: `${baseUrl}/openapi-full.json` } },
     "x-service-info": { ...spec["x-service-info"], docs: { ...spec["x-service-info"]?.docs, homepage: `${baseUrl}${path}`, apiReference: `${baseUrl}${focusDocPath(path)}` } },
     tags: (spec.tags || []).filter((t) => used.has(t.name)),
     paths,
@@ -93,6 +94,8 @@ const CSS = `
 .mk-card p{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin:0}
 .mk-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sp-6);align-items:start}
 .mk-lede{font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 var(--sp-3h)}
+.mk-acts{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin:0 0 var(--sp-4)}
+.mk-h{font-weight:700;font-size:var(--fs-xl);line-height:1.2;letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink)}
 .mk-text{font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);max-width:var(--measure)}
 .mk-text a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
 .mk-sec{max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0}
@@ -114,8 +117,12 @@ const CSS = `
  *   failure        more sentences for "If a call fails" (plain text)
  *   foot           a line under the first call (HTML)
  *   more           [href, label] the panel's second link
+ *   card           the card path (src/card-connect-steps.js cardConnect) while
+ *                  it is offered: its button and steps lead the page, and the
+ *                  calls from code, paid from a wallet, follow the tools
+ *   callNotes      more paragraphs beside the calls from code, as HTML (`card` only)
  */
-export function focusPage(baseUrl, catalog, { path, crumb, title, description, h1, lede, notes = [], groups, first, input, failure = "", foot = "", more }) {
+export function focusPage(baseUrl, catalog, { path, crumb, title, description, h1, lede, notes = [], groups, first, input, failure = "", foot = "", more, card: connect = null, callNotes = [] }) {
   const canonical = `${baseUrl}${path}`;
   const tools = focusTools(catalog, groups);
   const bySlug = new Map(tools.map((t) => [t.slug, t]));
@@ -143,6 +150,8 @@ export function focusPage(baseUrl, catalog, { path, crumb, title, description, h
   }).join("");
   const others = FOCUS_LINKS.filter((l) => l.path !== path).map((l) => `<a href="${l.path}">${l.label}</a>`).join(" and ");
 
+  const firstCall = hero ? codeBlock(quoteCurl(baseUrl, hero, input), { name: "the first call", wrap: true, style: "margin:0" }) : "";
+  const docsButton = hero ? `<a class="btn btn-secondary" href="/tools/${esc(hero.slug)}">Docs + sample output</a>` : "";
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
@@ -151,19 +160,27 @@ export function focusPage(baseUrl, catalog, { path, crumb, title, description, h
       <div>
         <h1 class="ml-h1-display">${esc(h1)}</h1>
         <p class="mk-lede">${esc(lede)}</p>
+        ${connect ? `<p class="mk-acts">${connect.button}${docsButton}</p>` : ""}
         ${notes.map((n) => `<p class="mk-text">${n}</p>`).join("\n        ")}
-        ${hero ? `<a class="btn btn-secondary" href="/tools/${esc(hero.slug)}">Docs + sample output</a>` : ""}
+        ${connect ? "" : docsButton}
       </div>
-      <div>
-        ${hero ? codeBlock(quoteCurl(baseUrl, hero, input), { name: "the first call", wrap: true, style: "margin:0" }) : ""}
+      ${connect ? `<div id="card">
+        <h2 class="mk-h">${esc(CARD_CONNECT_HEADING)}</h2>
+        ${connect.steps}
+        ${connect.address}
+      </div>` : `<div>
+        ${firstCall}
         <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-2) 0 0;line-height:1.6;">Sent with no payment, it answers HTTP 402 with the price.${foot ? ` ${foot}` : ""}</p>
-      </div>
+      </div>`}
     </div>
   </div>
 </header>
 ${groupsHtml}
 ${hero ? `<section id="pay" class="mk-sec">
-  <h2>Pay for the same call</h2>
+  ${connect ? `<h2>From your own code, paid from a wallet</h2>
+  <p class="mk-text">Sent with no payment, this call answers HTTP 402 with the price.${foot ? ` ${foot}` : ""}</p>
+  ${firstCall}
+  ${callNotes.map((n) => `<p class="mk-text" style="margin-top:var(--sp-4);">${n}</p>`).join("\n  ")}` : "<h2>Pay for the same call</h2>"}
   <p class="mk-text">Set <code>AGENT_KEY</code> to the key of a new wallet holding a few dollars of USDC on Base, never your main wallet.</p>
   ${codeBlock(paidCallSnippet(baseUrl, hero, input), { name: "the paid call", style: "margin:0" })}
 </section>` : ""}
@@ -172,7 +189,8 @@ ${hero ? `<section id="pay" class="mk-sec">
   <p class="mk-text" style="margin:0;">${esc(failedCallFootnote())}${failure ? ` ${esc(failure)}` : ""}</p>
 </section>
 <section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8);">
-  <p class="mk-text">For an agent or a directory: <a href="${focusDocPath(path)}">these tools as OpenAPI</a>, with each input, output and price. Also here: ${others}, and <a href="/tools">every other tool</a>.</p>
+  <p class="mk-text">For an agent or a directory: <a href="${focusDocPath(path)}">these tools as OpenAPI</a>, with each input, output and price. Also here: ${others}, and <a href="/tools">every other tool</a>.</p>${connect ? `
+  ${connect.notice}` : ""}
   <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);border-radius:var(--radius);">
     <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 var(--sp-4);color:var(--on-panel);">Wire it into an agent.</h2>
     <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">

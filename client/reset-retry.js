@@ -32,6 +32,12 @@ function replayableBody(body) {
   return false;
 }
 
+// The answers that came to a resend, so a caller that books payments knows the
+// payment of this request may have been taken by its first copy.
+const RESENT = new WeakSet();
+/** Did this answer come to a request resetRetryFetch had to send again? */
+export const wasResent = (r) => r != null && typeof r === "object" && RESENT.has(r);
+
 export function resetRetryFetch(baseFetch = globalThis.fetch, { pauseMs = 300 } = {}) {
   if (typeof baseFetch !== "function") throw new Error("resetRetryFetch needs a fetch function");
   return async function fetchWithResetRetry(input, init) {
@@ -41,7 +47,9 @@ export function resetRetryFetch(baseFetch = globalThis.fetch, { pauseMs = 300 } 
       const isRequest = typeof Request !== "undefined" && input instanceof Request;
       if (!isConnectionReset(e) || init?.signal?.aborted || isRequest || !replayableBody(init?.body)) throw e;
       await new Promise((r) => setTimeout(r, pauseMs));
-      return baseFetch(input, init);
+      const r = await baseFetch(input, init);
+      if (r && typeof r === "object") RESENT.add(r);
+      return r;
     }
   };
 }

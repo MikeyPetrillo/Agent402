@@ -123,7 +123,7 @@ try {
   ok(st === 400, `barcode-decode refuses a missing image before the decoders have loaded (${st})`);
 
   // 3. Every lazy tool answers its published example on the first call.
-  const spec = await (await fetch(`${srv.base}/openapi.json`)).json();
+  const spec = await (await fetch(`${srv.base}/openapi-full.json`)).json();
   for (const slug of LAZY_SLUGS) {
     const op = spec.paths[`/api/${slug}`]?.post;
     const example = op?.requestBody?.content?.["application/json"]?.example;

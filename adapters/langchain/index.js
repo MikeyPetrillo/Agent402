@@ -34,8 +34,9 @@ import { payMppChallenge, mppChallengesOf, isMppClient, TEMPO_DOLLAR_TOKENS, mpp
 export { TEMPO_DOLLAR_TOKENS, mppChallengeUsd };
 // The error family (./errors.js, the file agent402-client ships): every
 // failure of a tool call is an Agent402Error with a stable `code`.
-import { Agent402Error, ERROR_CODES, SpendingLimitError, WalletRequiredError, UnknownToolError, FUNDING_REASONS, errorOfAnswer, agent402ErrorOf, saysNotCharged, noteHost, toolErrorResult, creditsRefusal } from "./errors.js";
+import { Agent402Error, ERROR_CODES, SpendingLimitError, WalletRequiredError, UnknownToolError, FUNDING_REASONS, errorOfAnswer, answerGoneWords, agent402ErrorOf, saysNotCharged, noteHost, toolErrorResult, creditsRefusal } from "./errors.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError } from "./async-job.js";
+import { wholeAnswer, OwedAnswers } from "./whole-answer.js";
 export { AsyncJobPendingError } from "./async-job.js";
 // The settings read from the environment (./settings.js, the same file too).
 import { baseUrlSetting, creditsKeySetting, maxPerCallSetting, dailyLimitSetting, readCreditsBalance } from "./settings.js";
@@ -44,7 +45,7 @@ export { Agent402Error, ERROR_CODES, SpendingLimitError, WalletRequiredError, Un
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-structured-tools/0.5.3";
+const USER_AGENT = "agent402-structured-tools/0.5.4";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -204,7 +205,7 @@ async function responseError(message, r) {
   // The server's own sentence: `error`, else what a refused payment carries
   // (`message`, `detail` or `hint`).
   const words = body && typeof body === "object" ? [body.error, body.message, body.detail, body.hint].find((v) => typeof v === "string" && v !== "") : null;
-  let said = words ? words.slice(0, 500) : (!body ? text.trim().slice(0, 300) : "");
+  let said = answerGoneWords(body) || (words ? words.slice(0, 500) : (!body ? text.trim().slice(0, 300) : ""));
   // A stock x402 seller leaves a 402's body empty and names the refusal in
   // its PAYMENT-REQUIRED header.
   const named = !said && r?.status === 402 ? decodedHeader(r, "PAYMENT-REQUIRED")?.error : null;
@@ -322,6 +323,23 @@ Object.setPrototypeOf(AsyncJobPendingError, Agent402Error);
 Object.setPrototypeOf(AsyncJobPendingError.prototype, Agent402Error.prototype);
 Object.defineProperty(AsyncJobPendingError.prototype, "code", { value: ERROR_CODES.AsyncJobPendingError, writable: true, configurable: true, enumerable: false });
 
+// Calls paid for whose answer never arrived whole, by the call: what was sent
+// to pay, so the same call made again sends that and is answered from the run
+// it paid for. The server keeps an answer for ten minutes.
+const UNREAD_MS = 10 * 60 * 1000;
+const UNREAD_MAX = 200;
+// The connection broke before or while the answer came: worth one more send.
+const BROKEN = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED", "UND_ERR_SOCKET", "UND_ERR_CLOSED", "UND_ERR_RES_CONTENT_LENGTH_MISMATCH"]);
+const connectionBroke = (e) => { for (let i = 0, x = e; i < 5 && x; i++, x = x.cause) if (BROKEN.has(x.code)) return true; return false; };
+/** Whether a failed paid answer leaves open whether the call was charged. */
+async function outcomeOpen(r) {
+  if (!r || r.ok || (r.status < 500 && r.status !== 409 && r.status !== 402)) return false;
+  let b = null;
+  try { if (typeof r.clone === "function") b = await jsonOf(r.clone()); } catch { b = null; }
+  if (saysNotCharged(b)) return false;
+  if (r.status === 402) return b?.retry === "same-payment" || /^settlement-(?:unconfirmed|pending)$/.test(String(b?.reason || ""));
+  return r.status !== 409 || b?.reason !== "consumed";
+}
 /** A 202's job, collected: the route's own final answer. While the run is
  *  still going when the wait ends, its link is kept, so the same call made
  *  again collects it in place of paying for a second run. */
@@ -368,7 +386,7 @@ export function agent402ToolSpecs({ baseUrl, fetch: payFetch, fetchImpl = global
   // One ledger per set of tools: what its paid calls have committed in the
   // last 24 hours. signCtx tells the signing guard which call is signing.
   if (mppClient != null && !isMppClient(mppClient)) throw new TypeError("mppClient must be an mppx client (Mppx.create from mppx/client) or a signer with createCredential(response)");
-  const spend = { maxPerCall: perCallCeilingOf(maxPerCallSetting(maxPerCallUsd)), daily: dailyLimitOf(dailyLimitSetting(dailyLimitUsd)), paid: [], signCtx: new AsyncLocalStorage(), client: null, mppClient: mppClient || null, jobs: new Map(), jobTimeoutMs: Number(asyncTimeoutMs) > 0 ? Number(asyncTimeoutMs) : undefined };
+  const spend = { maxPerCall: perCallCeilingOf(maxPerCallSetting(maxPerCallUsd)), daily: dailyLimitOf(dailyLimitSetting(dailyLimitUsd)), paid: [], signCtx: new AsyncLocalStorage(), client: null, mppClient: mppClient || null, jobs: new Map(), unread: new OwedAnswers(UNREAD_MAX), jobTimeoutMs: Number(asyncTimeoutMs) > 0 ? Number(asyncTimeoutMs) : undefined };
   // Under a cap no fetch that pays by itself carries a request: an mppx
   // client replaces the global fetch with one that pays any MPP 402 unless it
   // was created with { polyfill: false }, and that payment would be neither
@@ -721,7 +739,8 @@ async function payWithCredits({ base, slug, entry, send, spend, kept = null }) {
   const r = await send(auth, undefined, { direct: true, pays: "credits" });
   if (r.ok) return answerOf(r, kept);
   const err = await responseError(r.status === 402 ? `call "${slug}" refused by credits` : `call "${slug}" failed: HTTP ${r.status}`, r);
-  if ((r.status >= 400 && r.status < 500) || saysNotCharged(err.body)) release();
+  // A 409 is this same call, still running or charged before: what it holds stays counted.
+  if ((r.status >= 400 && r.status < 500 && r.status !== 409) || saysNotCharged(err.body)) release();
   if (r.status === 402) {
     // toolErrorResult names what to do next, and this page, for a credits refusal.
     err.credits = true;
@@ -768,7 +787,7 @@ function withPaid(e, trail, base) {
   if (!trail.pays) paid = false;
   else if (body?.charged === true) paid = true;
   else if (trail.delivered) paid = trail.pays === "fetch" ? "unknown" : true;
-  else if (trail.pays === "credits") { if ((status >= 400 && status < 500) || saysNotCharged(body)) paid = false; }
+  else if (trail.pays === "credits") { if ((status >= 400 && status < 500 && status !== 409) || saysNotCharged(body)) paid = false; }
   else if (status === 402 && FUNDING_REASONS.includes(body?.reason) && isDefaultHost(base)) paid = false;
   try { e.paid = paid; } catch { /* the error keeps what it says */ }
   return e;
@@ -784,7 +803,7 @@ async function runCall({ base, slug, params, payFetch, fetchImpl, spend, trail, 
   const entry = (pricing.endpoints || []).find((e) => e.slug === slug);
   if (!entry) throw new UnknownToolError(slug, `unknown tool "${slug}": use agent402_find or agent402_route to discover one`);
 
-  const idem = `a402lc-${createHash("sha256").update(`${slug}:${JSON.stringify(params)}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 24)}`;
+  let idem = `a402lc2-${createHash("sha256").update(`${slug}:${JSON.stringify(params)}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 24)}`;
   // The same call made while its paid run is still going: that run is
   // collected, free. Its price is already counted against the caps.
   const jobKey = `${slug}:${JSON.stringify(params)}`;
@@ -824,9 +843,29 @@ async function runCall({ base, slug, params, payFetch, fetchImpl, spend, trail, 
     }
     if (pays) trail.pays = pays;
     else if (payFetch && useFetch === payFetch) trail.pays = "fetch";
+    // A paid answer has arrived once its last byte is here: what paid for it is
+    // kept until then. A request whose payment is in its own headers is sent
+    // once more, as it was, when the connection breaks; a payment fetch would
+    // sign another payment, so that is left to the caller.
+    const sentAt = Date.now(); // the ten minutes are counted from the first send, never from the failure
+    const keep = () => spend.unread.keep(jobKey, { headers: extraHeaders, pays: trail.pays, idem, until: sentAt + UNREAD_MS });
     let r;
-    try { r = await useFetch(url, init); } catch (e) { throw noteHost(e, url); }
-    if (paying && r?.status === 202) r = await collectJob({ r, base, slug, spend, key: jobKey, fetchImpl });
+    for (let again = false; ; again = true) {
+      try {
+        r = await useFetch(url, init);
+        if (paying && r?.status === 202) r = await collectJob({ r, base, slug, spend, key: jobKey, fetchImpl });
+        if (paying) r = await wholeAnswer(r);
+        break;
+      } catch (e) {
+        if (paying && !(e instanceof Agent402Error)) {
+          if (pays && !again && connectionBroke(e)) continue;
+          const row = keep();
+          try { e.repeatUntil = new Date(row.until).toISOString(); if (pays === "credits") e.repeatCredits = true; if (!pays) e.repeatOpaque = true; } catch { /* the error keeps what it says */ }
+        }
+        throw noteHost(e, url);
+      }
+    }
+    if (paying) { if (await outcomeOpen(r)) keep(); else spend.unread.end(jobKey, idem); }
     if (r?.ok) trail.delivered = true;
     if (paid && (r?.type === "opaqueredirect" || (r?.status >= 300 && r?.status < 400))) {
       const loc = r.headers?.get?.("location");
@@ -838,6 +877,19 @@ async function runCall({ base, slug, params, payFetch, fetchImpl, spend, trail, 
 
   // Wallet-only tool: route through the user's x402 fetch, inside the caps.
   if (!entry.computePayable) {
+    // The same call, paid for before and never answered: what paid for it is
+    // sent again. Its price is already counted against the caps. A 402 says it
+    // no longer pays and was not taken, so the call is made anew below.
+    const owed = spend.unread.take(jobKey);
+    if (owed) {
+      const fresh = idem;
+      idem = owed.idem;
+      let r;
+      try { r = owed.pays === "fetch" ? await send({}, payFetch) : await send(owed.headers, undefined, { direct: true, pays: owed.pays }); } finally { spend.unread.release(owed); }
+      if (r.ok) return answerOf(r, kept);
+      if (r.status !== 402 || owed.pays === "fetch" || spend.unread.has(jobKey, owed.idem)) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
+      idem = fresh;
+    }
     if (spend.creditsKey) return payWithCredits({ base, slug, entry, send, spend, kept });
     if (!payFetch && !spend.client && !spend.mppClient) {
       const r = await send();

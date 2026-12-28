@@ -583,7 +583,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/listing-pass-memory.js --out bought --days 14
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 @x402/svm@2.34.0 @solana/kit@8.6.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 @x402/svm@2.34.0 @solana/kit@8.7.0 viem@2.52.2
       - name: Buy each route a registry lacks once, per registry and chain
         # Wallet, gate and pow secrets are scoped to this step, never the
         # install above.

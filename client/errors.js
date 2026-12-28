@@ -247,6 +247,13 @@ export function saysNotCharged(body) {
   return words.some((v) => NOT_CHARGED.test(v)) && !words.some((v) => HEDGED.test(v));
 }
 
+/** The words of an answer that says the call was charged once and its answer
+ *  is not held any more: its error with what to do about it. Null otherwise. */
+export function answerGoneWords(body) {
+  if (!body || typeof body !== "object" || body.charged !== true || body.reason !== "consumed" || typeof body.hint !== "string") return null;
+  return `${typeof body.error === "string" ? `${body.error}: ` : ""}${body.hint}`.slice(0, 900);
+}
+
 const HOST = Symbol.for("agent402.error.host");
 /** Note on a network failure which host the request was sent to, so the error
  *  it becomes can name it. Returns the error. */
@@ -263,12 +270,23 @@ const hostOfFailure = (e) => {
   }
   return null;
 };
+/** What to do about a paid call whose answer did not arrive: until when the
+ *  same call made again collects it without a second charge. `until` is an ISO
+ *  time; `credits` when a credits key was sent, not a signed payment; `opaque`
+ *  when a payment fetch paid, whose payment cannot be sent again as it was. */
+export function repeatNote(until, { credits = false, opaque = false } = {}) {
+  if (opaque) return `The call went out through your payment fetch and the answer did not arrive, so whether it paid is not known. Repeat the same call before ${until}: it carries the same Idempotency-Key, so an answer already paid for with a plain wallet's USDC signature on an EVM network is returned and not charged again. On another network your payment fetch may pay a second time: check the wallet first.`;
+  return credits
+    ? `The credits key was sent and the answer did not arrive, so whether it was charged is not known. Repeating the same call is safe until ${until}: it is charged once at most, and an answer already paid for is returned if it was kept.`
+    : `A payment was sent and the answer did not arrive, so whether it was taken is not known. Repeating the same call is safe until ${until}: it sends the same payment, never a second one, and an answer already paid for is returned if it was kept.`;
+}
 /** The message of a network failure: the runtime's words, the host tried, its
  *  code, and that nothing was paid when no payment left (`unpaid`). */
 function networkMessage(message, e, unpaid) {
   const host = hostOfFailure(e), code = fetchFailureCodeOf(e);
   const parts = [host && !message.includes(host) ? `no answer from ${host}` : "", code && !message.includes(code) ? `(${code})` : ""].filter(Boolean).join(" ");
   const said = parts ? `${message.replace(/[.:]\s*$/, "")}${host && !message.includes(host) ? ": " : " "}${parts}` : message;
+  if (e?.paid === "unknown" && typeof e.repeatUntil === "string") return `${said.replace(/\.\s*$/, "")}. ${repeatNote(e.repeatUntil, { credits: e.repeatCredits === true, opaque: e.repeatOpaque === true })}`;
   return unpaid ? `${said.replace(/\.\s*$/, "")}. No payment was sent, so nothing was paid.` : said;
 }
 
@@ -285,7 +303,7 @@ export function agent402ErrorOf(e, { slug = null, unpaid = false } = {}) {
   const isError = e instanceof Error;
   const message = isError ? e.message : `call failed: ${typeof e === "string" ? e : "a value that is not an Error was thrown"}`;
   const own = {};
-  if (isError) for (const k of Object.keys(e)) if (!["name", "message", "stack", "code", "cause"].includes(k)) own[k] = e[k];
+  if (isError) for (const k of Object.keys(e)) if (!["name", "message", "stack", "code", "cause", "repeatCredits", "repeatOpaque"].includes(k)) own[k] = e[k];
   // A reader shared with packages that carry no copy of this file names an
   // answer it would not read by its code alone: the same code, in the family.
   if (isError && e.code === ERROR_CODES.ResponseTooLargeError) {
@@ -378,7 +396,7 @@ export function toolErrorResult(e, { slug } = {}) {
   const err = agent402ErrorOf(e, { slug: slug ?? null });
   const code = typeof err?.code === "string" ? err.code : "CALL_FAILED";
   const error = { code, message: String(err?.message ?? err).slice(0, 2000) };
-  for (const k of ["status", "reason", "retry", "retryAfterSeconds", "paid", "heldUsd", "limit", "jobUrl"]) if (err?.[k] != null) error[k] = err[k];
+  for (const k of ["status", "reason", "retry", "retryAfterSeconds", "paid", "heldUsd", "repeatUntil", "limit", "jobUrl"]) if (err?.[k] != null) error[k] = err[k];
   const named = err?.slug ?? slug;
   if (named != null) error.slug = named;
   if (err?.needs) error.needs = err.needs;

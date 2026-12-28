@@ -206,6 +206,8 @@ if (runsSoloChecks(SHARD)) {
     readsAsRoutingDirective: (s) => screen.readsAsRoutingDirective(s),
     // A description served as its descriptive sentences only.
     descriptiveSentences: (s) => screen.descriptiveSentences(s),
+    // The same sentences less those in a language the screen can't read.
+    readableSentences: (s) => screen.readableSentences(s),
     // Every reading of a text, as the seller-name rule reads a name in each.
     distinctForms: (s) => screen.distinctForms(s),
     // A seller's words with the payment addresses in them masked.
@@ -384,7 +386,7 @@ try {
 
   const [pricing, openapi] = await Promise.all([
     fetch(`${B}/api/pricing`).then((r) => r.json()),
-    fetch(`${B}/openapi.json`).then((r) => r.json()),
+    fetch(`${B}/openapi-full.json`).then((r) => r.json()),
   ]);
   const targets = pricing.endpoints.filter((e) =>
     (ONLY ? ONLY.has(e.slug) : true) &&

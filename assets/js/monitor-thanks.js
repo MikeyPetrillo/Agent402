@@ -31,8 +31,19 @@
     app.innerHTML = '<div class="status"><h2>Subscription not found</h2><p><a href="/monitors">Back to monitors</a></p></div>';
   }
   if (!id) { render({ status: "not_found" }); return; }
-  fetch("/api/monitors/confirm?session=" + encodeURIComponent(id))
-    .then(function (r) { return r.json(); })
-    .then(render)
-    .catch(function () { render({ status: "not_found" }); });
+  // A read that did not reach us (the host's edge answers 502 in a shape of its
+  // own while the server restarts) or that we could not answer says nothing of
+  // the subscription: it is read again, and never said to be missing.
+  var misses = 0;
+  function missed() {
+    if (++misses > 8) { app.innerHTML = '<div class="status"><h2>We could not read your subscription just now</h2><p>If you paid, it is safe. Reload this page in a few minutes to look again; do not pay twice.</p></div>'; return; }
+    app.innerHTML = '<div class="status"><h2><span class="spin"></span>Still looking up your subscription</h2><p>This is taking longer than usual. This page looks again on its own; do not pay twice.</p></div>';
+    setTimeout(look, Math.min(30000, 2500 * misses));
+  }
+  function look() {
+    fetch("/api/monitors/confirm?session=" + encodeURIComponent(id))
+      .then(function (r) { return r.json().catch(function () { return null; }); }, function () { return null; })
+      .then(function (s) { if (!s || !s.status || s.status === "error") missed(); else render(s); });
+  }
+  look();
 })();

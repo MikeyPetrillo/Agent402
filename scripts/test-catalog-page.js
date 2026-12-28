@@ -23,9 +23,9 @@ const [FREE_SLUG_A, FREE_SLUG_B, FREE_SLUG_C] = [...FREE_TIER_SLUGS];
 const PAID_SLUG = [...WALLET_ONLY_SLUGS][0];
 ok(typeof PAID_SLUG === "string" && PAID_SLUG.length > 0, "source: WALLET_ONLY_SLUGS has at least one real member to test against");
 
-// "web" gets one free + one paid -> must render as the mixed "cpu + usdc"
-// state, never a misleading pure "cpu" or "usdc". "text" gets two free ->
-// pure "cpu". "memory" gets one paid -> pure "usdc". Reusing PAID_SLUG
+// "web" gets one free + one paid -> must render as the mixed "usdc + free"
+// state, never a misleading pure "free" or "usdc". "text" gets two free ->
+// pure "free". "memory" gets one paid -> pure "usdc". Reusing PAID_SLUG
 // across two catalog entries is harmless here — isComputePayable() only
 // ever reads the slug, never anything route-specific.
 const catalog = {
@@ -51,25 +51,33 @@ const html = ledgerCatalogPage("https://agent402.tools", catalog, skillPacks);
   ok(!hrefs.some((h) => ["/pricing", "/integrations", "/marketplace/tools"].includes(h)) && (html.match(/class="ml-tabs"/g) || []).length === 1, "the tabs never leave the section, and the page has one tab strip");
 }
 
-// --- category derivation: cpu / usdc / mixed, from real per-tool data -----
+// --- category derivation: free / usdc / mixed, from real per-tool data -----
 {
   const webStart = html.indexOf('data-cat="web"');
   const webEnd = html.indexOf("</tr>", webStart);
   const webRow = html.slice(webStart, webEnd);
-  ok(webRow.includes("cpu + usdc"), "a category with one free + one paid tool renders the mixed 'cpu + usdc' state, not a misleading binary badge");
+  ok(webRow.includes("usdc + free"), "a category with one free + one paid tool renders the mixed 'usdc + free' state, not a misleading binary badge");
 
   const textStart = html.indexOf('data-cat="text"');
   const textEnd = html.indexOf("</tr>", textStart);
   const textRow = html.slice(textStart, textEnd);
-  ok(/>cpu</.test(textRow) && !textRow.includes("usdc"), "a category with only free tools renders pure 'cpu'");
+  ok(/>free</.test(textRow) && !textRow.includes("usdc"), "a category with only free tools renders pure 'free'");
 
   const memStart = html.indexOf('data-cat="memory"');
   const memEnd = html.indexOf("</tr>", memStart);
   const memRow = html.slice(memStart, memEnd);
-  ok(/>usdc</.test(memRow) && !memRow.includes("cpu"), "a category with only paid tools renders pure 'usdc'");
+  ok(/>usdc</.test(memRow) && !memRow.includes("free<"), "a category with only paid tools renders pure 'usdc'");
 }
 ok(html.includes("does not sum to"), "the legend discloses that a tool can appear in more than one category");
-ok(html.includes("mixes both"), "the legend explains the mixed cpu + usdc state, not just the two pure states");
+ok(html.includes("mixes both"), "the legend explains the mixed state, not just the two pure states");
+{
+  // While credits are on sale, card comes first on the page and in the column.
+  const sold = ledgerCatalogPage("https://agent402.tools", catalog, skillPacks, {}, { cards: true, cardCredits: true });
+  const text = sold.slice(sold.indexOf("<h1")).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  ok(/>card \+ free</.test(sold) && />card</.test(sold) && !/usdc \+ free|>usdc</.test(sold), "with credits on sale the pays-with column says card, never usdc");
+  ok(/href="\/credits"/.test(sold.slice(sold.indexOf("<h1"), sold.indexOf('id="cat-search"'))) && text.indexOf("by card") > 0 && text.indexOf("by card") < text.search(/wallet|x402|USDC/i), "and the first words on paying are by card, linked to the packs");
+  ok(!/by card/.test(html.slice(html.indexOf("<h1"), html.indexOf('id="cat-search"'))) && !/>card/.test(html.slice(html.indexOf('id="cat-body"'))), "while they are not, the page does not offer card");
+}
 
 // --- category blurbs are the real CATEGORIES text, not a paraphrase -------
 ok(html.includes(CATEGORIES.web.blurb.replace(/&/g, "&amp;")), "category blurb is the real, authoritative src/pages.js CATEGORIES text, not a shortened paraphrase");

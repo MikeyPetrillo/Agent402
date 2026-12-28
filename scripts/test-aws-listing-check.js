@@ -36,8 +36,13 @@ async function stubRun(fault) {
     const u = new URL(req.url, "http://x");
     seen.push({ method: req.method, path: u.pathname, payment: Boolean(req.headers["payment-signature"] || req.headers["x-payment"] || req.headers.authorization) });
     const ISS = `http://${req.headers.host}/aws`;
+    const asked = seen.filter((s) => s.path === u.pathname).length;
     const json = (s, body, extra = {}) => { res.writeHead(s, { "content-type": "application/json", ...extra }); res.end(JSON.stringify(body)); };
     const served = LISTING_SLUGS.filter((s) => !(fault === "missing" && s === "dns"));
+    if (fault === "blip" && asked === 1 && ["/aws/.well-known/jwks.json", "/aws/openapi.json", "/aws/dns"].includes(u.pathname)) return json(503, { error: "restarting" });
+    if (fault === "nokeys" && u.pathname === "/aws/.well-known/jwks.json") return json(503, { error: "restarting" });
+    if (fault === "nodoc" && u.pathname === "/aws/openapi.json") return json(503, { error: "restarting" });
+    if (fault === "tool500" && u.pathname === "/aws/dns") return json(500, { error: "broken" });
     if (u.pathname === "/aws/.well-known/jwks.json") return json(200, { keys: [jwkA] });
     if (u.pathname === "/aws/openapi.json") return json(200, { openapi: "3.1.0", servers: [{ url: ISS }], paths: Object.fromEntries(served.map((s) => [`/${s}`, { post: {} }])) });
     if (u.pathname === "/aws/start") { res.writeHead(200, { "content-type": "text/html" }); return res.end("<h1>start</h1>"); }
@@ -56,7 +61,7 @@ async function stubRun(fault) {
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   try {
-    const res = await checkAwsListing({ base: `http://127.0.0.1:${srv.address().port}`, paceMs: 0 });
+    const res = await checkAwsListing({ base: `http://127.0.0.1:${srv.address().port}`, paceMs: 0, retryMs: 0 });
     return { res, seen };
   } finally { srv.close(); }
 }
@@ -72,12 +77,17 @@ async function stubRun(fault) {
     ["network", "ip-info", /on eip155:8453/],
     ["issuer", "fx-rate", /issuer is https:\/\/elsewhere\.example\/aws/],
     ["door", "/aws", /browser opening the endpoint gets 405/],
+    ["nokeys", "/aws/.well-known/jwks.json", /no key set \(503: .*restarting/],
+    ["nodoc", "/aws/openapi.json", /no OpenAPI document \(503: .*restarting/],
+    ["tool500", "dns", /answered 500, not 402/],
   ];
   for (const [fault, what, re] of cases) {
     const { res } = await stubRun(fault);
     const hit = res.failures.filter((f) => f.what === what && re.test(f.reason));
     ok(hit.length >= 1 && res.failures.every((f) => f.what === what), `${fault}: fails, naming ${what} only (${res.failures.map((f) => `${f.what}: ${f.reason}`).join("; ") || "no failure"})`);
   }
+  const blip = await stubRun("blip");
+  ok(blip.res.failures.length === 0 && blip.res.counts.verified === LISTING_SLUGS.length && blip.res.retried.length === 3, `a 503 answered once, to the key set, the document or a tool, is asked again and passes (${blip.res.retried.map((r) => `${r.path} ${r.status}`).join(", ")})`);
   ok(verifyQuote("a.b", { keys: [jwkA] }).ok === false && verifyQuote(signJwt({ alg: "ES256", kid: "zz" }, { a: 1 }, keyA.privateKey), { keys: [jwkA] }).reason.includes("not in the published JWKS"), "a malformed quote or an unknown key id never verifies");
 }
 

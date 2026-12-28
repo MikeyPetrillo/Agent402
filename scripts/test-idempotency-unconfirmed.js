@@ -289,6 +289,17 @@ const realNow = Date.now;
     ok(await send(header, { q: "a" }) === 200 && counts.resends === 1, "the same payment and body is run again on its credit (another body's failure did not replace it)");
     await settle();
     ok(await send(header, { q: "a" }) === 200 && counts.resends === 1, "a spent credit is not run on again");
+    // A settled payment can be rebuilt from the chain: a run bought with a key is run again only with that key.
+    const hk = enc(payloadOf({ nonce: newNonce(), validBefore: 9_999_999_999 })), MINE = { "idempotency-key": "buyers-own-key-1" };
+    await send(hk, { q: "k" }, { ...MINE, "x-test-settled": "1", "x-test-fail": "1" }); await settle();
+    const re0 = counts.resends;
+    await send(hk, { q: "k" }, { "x-test-fail": "1" }); await settle();
+    await send(hk, { q: "k" }, { "idempotency-key": "a-guess", "x-test-fail": "1" }); await settle();
+    ok(counts.resends === re0, `without the buyer's key, or with another, a keyed payment's credit is not used (${counts.resends - re0} reruns)`);
+    ok(await send(hk, { q: "k" }, { ...MINE, "x-test-fail": "1" }) === 502 && counts.resends === re0 + 1, "with the key it runs again"); await settle();
+    await send(hk, { q: "k" }, { "x-test-fail": "1" }); await settle();
+    ok(counts.resends === re0 + 1, "...and a counted credit still asks for the key");
+    ok(await send(hk, { q: "k" }, MINE) === 200 && counts.resends === re0 + 2, "...and serves its buyer");
     // A rerun a limit of ours refused before it ran anything is not one of the payment's reruns.
     const h2 = enc(payloadOf({ nonce: newNonce(), validBefore: 9_999_999_999 }));
     await send(h2, { q: "c" }, { "x-test-settled": "1", "x-test-fail": "1" }); await settle();
@@ -298,6 +309,23 @@ const realNow = Date.now;
     for (let i = 0; i < SETTLE_FIRST_MAX_RESENDS + 1; i++) { failed.push(await send(h2, { q: "c" }, { "x-test-fail": "1" })); await settle(); }
     ok(busy.every((x) => x === 503) && failed.slice(0, -1).every((x) => x === 502) && failed.at(-1) === 402, `reruns refused busy are given back, and the bound still holds for those that ran (${busy.join(",")}; ${failed.join(",")})`);
   } finally { await new Promise((r) => srv.close(r)); local.stop?.(); }
+}
+
+// ---- an answer kept when its settlement was cut short: with the key it was bought with ---
+{
+  const store = createLocalIdempotencyStore({ maxEntries: 100 }), app = express();
+  app.use(express.json());
+  app.use((req, res, next) => { const json = res.json.bind(res); res.json = (b) => { if (!req.cut) return json(b); res.status(402); req.__a402UnconfirmedAnswer = { body: { error: "unconfirmed" }, receipt: null }; return json({ error: "unconfirmed" }); }; next(); });
+  app.use(createIdempotency({ isCatalogRoute: () => true, store, implicitReplay: () => true, onCappedResend: async () => ({ serve: true }) }));
+  app.post("/api/x", (req, res) => { req.cut = true; req[Symbol.for("agent402.settleCapped")] = { network: NET }; res.json({ text: "kept" }); });
+  const srv = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+  const send = async (pay, key) => { const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/x`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": pay, ...(key ? { "idempotency-key": key } : {}) }, body: "{}" }); return `${r.status} ${(await r.json()).text ?? "-"}`; };
+  try {
+    const keyed = enc(payloadOf({ nonce: newNonce(), validBefore: 9_999_999_999 })), plain = enc(payloadOf({ nonce: newNonce(), validBefore: 9_999_999_999 }));
+    await send(keyed, "buyers-own-key-2"); await send(plain); await settle();
+    const got = [await send(keyed), await send(keyed, "a-guess"), await send(keyed, "buyers-own-key-2"), await send(plain), await send(plain, "added-later")];
+    ok(got.join() === "402 -,402 -,200 kept,200 kept,200 kept", `a cut settlement's keyed answer is read with its key only; one bought without a key, by its payment (${got.join(", ")})`);
+  } finally { await new Promise((r) => srv.close(r)); store.stop?.(); }
 }
 
 // ---- shared, real Redis ------------------------------------------------------

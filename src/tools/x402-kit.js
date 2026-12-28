@@ -52,6 +52,7 @@ import { createPublicClient, custom } from "viem";
 import { mainnet } from "viem/chains";
 import { normalize as normalizeEns } from "viem/ens";
 import { notChargedHere } from "../not-charged.js";
+import { validateRadarInput } from "../demand-radar-input.js";
 import { markSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
 import { sellerRowMarker, cleanListingText, identifierInstructs, identifierPathDirects, identifierWords, SERVED_LEAVES_MAX, SERVED_CHARS_MAX } from "../listing-text.js";
@@ -925,46 +926,52 @@ export const X402_TOOLS = [
   {
     route: "GET /api/demand-radar", name: "agent demand radar", slug: "demand-radar", category: "research", price: "$0.05",
     description:
-      "What agents want that no one is serving yet: the paid intelligence layer over Agent402's agent-demand board, for x402 sellers deciding what to build next. Ranks the aggregated wish clusters (searches that found nothing + explicit tool requests) and adds the analysis the free aggregate beacon (/api/wishes, counts only) doesn't have: signalType classifies each cluster as 'explicit-request' (agents proactively asked, build it), 'discoverability' (dominated by find-misses, the capability may exist but ranking failed, so improve discovery before building), or 'mixed'; nearThreshold marks clusters within 2 signals of the build threshold (the strongest build signals, unless notDemand is set), with gapToThreshold as the exact distance; obvious operator/CI test traffic is flagged noise:true, never silently dropped. Every row also carries the board's own qualification read: callers (distinct day-scoped callers), spanHours (first to last signal) and qualified:true when the cluster clears the bar the free /api/wishes counts (qualifyMinCallers distinct callers AND either two signal sources or qualifyMinSpanHours of span), a repeated submission from one caller never qualifies, however many times it asks, and neither does a row with notDemand set: 'placeholder' (test text) or 'one_word_search' (one word callers only searched for, often a product or seller name). sort: 'count' (default) or 'recent' (by lastSeen); minCount filters low-signal noise; qualifiedOnly:true keeps only qualified clusters (qualifiedClusters in the envelope is the same count the free beacon reports). ?sort=count&limit=10",
+      "What AI agents asked this server for and did not find, over the last 180 days, for sellers deciding what to build or how to word a listing. Requests are grouped under topics in our own words. First comes what to build: up to ten needs no tool here meets, in our own words, each with how many callers had it, the last date, what outside sellers in our index list for it and their prices, and our own sales nearby. Then a summary: totals, whether requests are rising or falling and why, and which of our tools agents already pay for. Each topic shows how many different requests and callers it had, first and last date, the trend (new, growing, steady, fading, quiet), how many of its requests no tool here serves, how many one serves in part and how many one serves today, our closest tools, and outside supply. Our board keeps a search only when it finds no tool, so this is not all demand. searchesByTopic counts searches apart from that, by topic and whether a tool matched, in whole weeks from the day counting began; one sent with record=false is not counted. The askers' wording is shown for only some requests: the radar list holds them and can be empty. Adverts, probes, sample text and one-word lookups are left out and counted by reason. Callers are counted per day, so one caller over two days counts twice, and a request often comes from a single caller: read it as an early signal, not proof of demand. summary.outsideChecked says when outside sellers were last read; with no reading to sell, the call is refused before payment with a time to retry. ?sort=callers&list=gaps",
     pageSummary:
-      "Ranked clusters of what agents asked for and no tool served yet, for sellers deciding what to build. Clusters aggregate searches that found nothing and explicit tool requests. Each carries signalType ('explicit-request', 'discoverability' when find-misses dominate, or 'mixed'), nearThreshold and gapToThreshold (distance to the build threshold), noise:true on operator or CI test traffic, and the board's qualification read: callers (distinct, day-scoped), spanHours and qualified. A repeated submission from one caller never qualifies, nor does test text or a one-word search (notDemand). sort: 'count' (default) or 'recent'; minCount filters low counts; qualifiedOnly:true keeps qualified clusters. The free /api/wishes gives counts only. ?sort=count&limit=10",
+      "What AI agents asked this server for and did not find, over the last 180 days, for sellers deciding what to build. First, needs no tool here meets, each with its callers, last date and what outside sellers list. Then every topic, with our closest tools and their prices. Few requests are shown in the askers' wording, sometimes none. This is not all demand: the board keeps a search only when it finds no tool. Callers are counted per day, and a request often has just one: an early signal, not proof of demand. Options: sort, list, limit, minCount, qualifiedOnly, includeLeftOut. Any other name is skipped and named in the answer.",
     tags: ["demand", "market-intelligence", "x402", "agents", "wishes", "research"],
     discovery: {
-      input: { sort: "count", limit: 10, minCount: 1 },
+      // The 402's copy of the sample leaves these out for its byte budget; /openapi.json carries them.
+      listingOmitsOutputFields: ["summary.callers", "summary.requestsWithWording", "topics.differentRequests", "topics.firstSeen", "topics.lastSeen", "topics.callersNotServed", "topics.gaps", "topics.trend", "topics.closestTools.buyers", "whatToBuild", "searchesByTopic", "summary.realRequests", "radar.rank", "radar.text", "radar.list", "radar.count", "radar.firstSeen", "radar.lastSeen", "radar.trend", "radar.signalType", "radar.qualified", "radar.gapToThreshold", "radar.nearThreshold"],
+      input: { sort: "callers", limit: 50, minCount: 1 },
       inputSchema: {
         properties: {
-          sort: { type: "string", enum: ["count", "recent"], description: "Ranking lens: count=most-demanded first (default), recent=most recently seen first" },
-          limit: { type: "integer", description: "How many clusters to return (1-50, default 10)" },
-          minCount: { type: "integer", description: "Only clusters with at least this many signals (default 1)" },
-          qualifiedOnly: { type: "boolean", description: "Only clusters that clear the board's qualification bar (distinct callers + span or sources); default false" },
+          sort: { type: "string", enum: ["callers", "count", "recent"], description: "callers=most callers first (default), count=most signals, recent=last seen" },
+          list: { type: "string", enum: ["all", "gaps", "close", "served", "outside"], description: "gaps=no tool has it, close=a tool does part, served=a tool has it, outside=another seller has it" },
+          limit: { type: "integer", description: "Requests to list in radar (1-200, default 50)" },
+          minCount: { type: "integer", description: "Least signals per request (default 1)" },
+          qualifiedOnly: { type: "boolean", description: "Only requests past the bar in legend" },
+          includeLeftOut: { type: "boolean", description: "Also list adverts, probes and one-word lookups" },
         },
       },
       output: {
+        // A shortened answer: it rides in the 402, which has a byte budget.
         example: {
-          totalWishes: 42, distinctClusters: 17, buildThreshold: 5,
-          sort: "count", minCount: 1, limit: 10, qualifiedOnly: false, matchedClusters: 17,
-          qualifiedClusters: 3, qualifyMinCallers: 3, qualifyMinSpanHours: 24,
-          radar: [{
-            text: "reverse geocode coordinates to street address",
-            count: 4, sources: { api: 3, mcp: 1, "find-miss": 0 }, callers: 3,
-            firstSeen: "2026-07-01T09:00:00.000Z", lastSeen: "2026-07-13T18:30:00.000Z", spanHours: 297.5,
-            qualified: true, notDemand: null, signalType: "explicit-request", nearThreshold: true, gapToThreshold: 1, noise: false,
+          whatToBuild: [{
+            rank: 1, topic: "Audio and video", build: "A tool that works out how to keep a live broadcast in step for viewers in several regions.", callers: 4, callersLast30Days: 1, lastAsked: "2026-07-13",
+            outsideSellers: { state: "none found" }, why: "4 callers, counted per day, needed it in 180 days, last on 2026-07-13, 1 of them in the last 30 days. Our searches of outside listings found none for it.",
           }],
-          generatedAt: "2026-07-14T00:00:05.000Z",
+          summary: { realRequests: 17, callers: 31, notServedHere: 5, requestsWithWording: 1 },
+          searchesByTopic: {
+            countingSince: "2026-06-01", from: "2026-06-02", to: "2026-07-13", weeks: 6, searches: 96,
+            topics: [{ topic: "Images, QR codes and barcodes", searches: 61, noToolMatched: "fewer than 5" }, { topic: "Audio and video", searches: 35, noToolMatched: 12 }], fewerThan5: ["Travel and bookings"],
+          },
+          topics: [{
+            topic: "Audio and video", differentRequests: 4, callers: 9, firstSeen: "2026-05-30", lastSeen: "2026-07-13",
+            trend: "growing", notServedHere: 3, callersNotServed: 5, gaps: [{ callers: 3, count: 4 }], closestTools: [{ slug: "media-info", price: "$0.005", sales: 14, buyers: 3 }],
+          }],
+          sort: "callers", minCount: 1, limit: 50, qualifiedOnly: false, matchedClusters: 1,
+          radar: [{
+            rank: 1, text: "timetable photo to calendar", list: "gaps", count: 4, callers: 3,
+            firstSeen: "2026-07-08", lastSeen: "2026-07-13", trend: "new", signalType: "discoverability", qualified: false, gapToThreshold: 1, nearThreshold: true,
+          }], generatedAt: "2026-07-13T12:00:00.000Z",
         },
       },
     },
-    handler: async (i) => {
-      const { getWishesAggregate } = await import("../wish.js");
-      // detailed:true is what carries the cluster rows. When the public feed
-      // became beacon-only (bf13630d, 2026-07-21) this call kept the old
-      // signature and the paid radar answered an empty array to every buyer
-      // for six weeks; the example sweep excused it as "cold boot". An
-      // outside buyer found it on 2026-09-06 by reading /api/wishes beside it.
-      // The whole board, so qualifiedClusters here is the beacon's own count
-      // (a 500-row slice diverged once the board passed 500 clusters).
-      return computeDemandRadar(getWishesAggregate({ limit: 100_000, detailed: true }), i);
-    },
+    // A value it cannot read is refused before payment, never replaced by a default.
+    validateInput: validateRadarInput,
+    // Grouped, compared and kept for ten minutes in src/demand-radar.js.
+    handler: async (i) => (await import("../demand-radar.js")).readDemandRadar(i),
   },
   {
     route: "GET /api/bestsellers", name: "Agent402 bestsellers", slug: "bestsellers", category: "research", price: "$0.05",
@@ -1162,140 +1169,6 @@ export function computeTrending(snap, input = {}, { selfWallet = "", history = [
             ? "the last refresh of the on-chain board failed, so these rows are the previous successful scan - treat asOf as their age"
             : "measured by the scan named in asOf",
     },
-  };
-}
-
-// Obvious operator/CI test traffic in the wish stream. Flagged, never dropped —
-// a buyer of this report may still want to see it, but it must not read as
-// organic demand. Deliberately NOT a content blocklist: only unambiguous
-// test-harness markers belong here.
-const NOISE_EXACT = new Set(["test"]);
-const NOISE_MARKERS = ["probe-test", "launch check"];
-
-// A cluster is "dominated" by one side when >= 2/3 of its signals come from it.
-const DOMINANCE = 2 / 3;
-// Clusters within this many signals of the build threshold are the strongest
-// build signals — one or two more asks and the board flags them for build.
-const NEAR_BAND = 2;
-
-/**
- * Compute the demand-radar response from a wishes aggregate (getWishesAggregate
- * shape: { totalWishes, distinctClusters, threshold, clusters:[{ text, count,
- * sources:{api,mcp,"find-miss"}, firstSeen, lastSeen }] }). Pure and
- * deterministic given its inputs — no I/O, no env reads — so it is
- * unit-testable in isolation (scripts/test-demand-radar.js).
- *
- * Analysis the raw /api/wishes feed doesn't carry:
- *   - signalType: "discoverability" when find-miss dominates (>= 2/3 of the
- *     cluster's signals — agents searched and our ranking failed; the fix may
- *     be discovery, not a new tool), "explicit-request" when api/mcp dominates
- *     (agents proactively asked — a real build signal), else "mixed".
- *   - nearThreshold + gapToThreshold: proximity to the build threshold from
- *     the aggregate (count >= threshold - 2 → nearThreshold true).
- *   - noise: unambiguous test-harness clusters are flagged, never dropped.
- *
- * Never throws on an empty or missing aggregate — a fresh boot returns a
- * clean { totalWishes:0, distinctClusters:0, radar:[] } envelope.
- */
-export function computeDemandRadar(agg, input = {}) {
-  const SORTS = new Set(["count", "recent"]);
-  const sort = SORTS.has(String(input?.sort || "").toLowerCase()) ? String(input.sort).toLowerCase() : "count";
-  const limit = Math.min(Math.max(parseInt(input?.limit, 10) || 10, 1), 50);
-  const minCount = Math.max(parseInt(input?.minCount, 10) || 1, 1);
-  const qualifiedOnly = input?.qualifiedOnly === true || String(input?.qualifiedOnly || "").toLowerCase() === "true";
-  const threshold = Number(agg?.threshold) || 0;
-  const qualifyMinCallers = Number(agg?.qualifyMinCallers) || 0;
-  const qualifyMinSpanHours = Number(agg?.qualifyMinSpanHours) || 0;
-  // An outside buyer (2026-09-06) bought the radar beside the free beacon and
-  // could not tell WHICH of the ten rows was the one qualified cluster the
-  // beacon counted: the rows carried counts and timestamps, never the caller
-  // count or the verdict. Pass the board's own read through, never re-derive
-  // it here (the rule lives in wish.js clusterQualifies).
-  let qualifiedClusters = 0;
-
-  const rows = (Array.isArray(agg?.clusters) ? agg.clusters : [])
-    .map((c) => {
-      const sources = {
-        api: Number(c?.sources?.api) || 0,
-        mcp: Number(c?.sources?.mcp) || 0,
-        "find-miss": Number(c?.sources?.["find-miss"]) || 0,
-      };
-      const count = Number(c?.count) || 0;
-      const total = sources.api + sources.mcp + sources["find-miss"];
-      const findMissShare = total > 0 ? sources["find-miss"] / total : 0;
-      const signalType =
-        total === 0 ? "mixed"
-          : findMissShare >= DOMINANCE ? "discoverability"
-            : (1 - findMissShare) >= DOMINANCE ? "explicit-request"
-              : "mixed";
-      const text = String(c?.text || "");
-      // The board's own reason a row is not read as a request (src/wish.js notDemandReason).
-      const notDemand = typeof c?.notDemand === "string" ? c.notDemand : null;
-      const noise = notDemand === "placeholder" || NOISE_EXACT.has(text) || NOISE_MARKERS.some((m) => text.includes(m));
-      const callers = Number(c?.callers) || 0;
-      const qualified = c?.qualified === true;
-      if (qualified) qualifiedClusters++;
-      const first = Date.parse(c?.firstSeen || ""), last = Date.parse(c?.lastSeen || "");
-      const spanHours = Number.isFinite(first) && Number.isFinite(last) && last >= first ? Math.round(((last - first) / 3_600_000) * 10) / 10 : null;
-      return {
-        text,
-        count,
-        sources,
-        callers,
-        firstSeen: c?.firstSeen || null,
-        lastSeen: c?.lastSeen || null,
-        spanHours,
-        qualified,
-        notDemand,
-        signalType,
-        nearThreshold: threshold > 0 && count >= threshold - NEAR_BAND,
-        gapToThreshold: threshold > 0 ? Math.max(threshold - count, 0) : null,
-        noise,
-      };
-    })
-    .filter((r) => r.count >= minCount && (!qualifiedOnly || r.qualified));
-
-  // THE HOLLOW ANSWER REFUSES NOW, instead of being sold. From 2026-07-21 to
-  // 2026-09-06 this tool answered HTTP 200 with real totals and `radar: []` to
-  // 193 settlements from 17 wallets, because the handler asked the wish board
-  // for the beacon envelope (no cluster rows) while the envelope's counts came
-  // from the board itself. Every guard passed: the keys were all present, and
-  // an empty radar is excused as "cold boot" on a CI boot that really is cold.
-  //
-  // The shape is decidable here, with no knowledge of why: a cluster's count is
-  // always at least 1, so at DEFAULT filters the row count equals the cluster
-  // count. Reporting N clusters and returning none is therefore never an answer
-  // about demand - it is this function being handed a board it cannot see. A
-  // >= 400 cancels settlement, so refusing costs the buyer nothing and surfaces
-  // the defect in hours rather than six weeks.
-  if (!rows.length && Number(agg?.distinctClusters) > 0 && minCount <= 1 && !qualifiedOnly) {
-    throw Object.assign(
-      new Error(`the demand board reports ${Number(agg.distinctClusters)} clusters but returned no rows to rank, so this answer would be empty for a reason that is ours, not a reading about demand.${notChargedHere()} Please retry.`),
-      { statusCode: 502 }
-    );
-  }
-
-  const lastMs = (r) => Date.parse(r.lastSeen || "") || 0;
-  rows.sort(
-    sort === "recent"
-      ? (a, b) => lastMs(b) - lastMs(a) || b.count - a.count || a.text.localeCompare(b.text)
-      : (a, b) => b.count - a.count || lastMs(b) - lastMs(a) || a.text.localeCompare(b.text)
-  );
-
-  return {
-    totalWishes: Number(agg?.totalWishes) || 0,
-    distinctClusters: Number(agg?.distinctClusters) || 0,
-    buildThreshold: threshold,
-    sort,
-    minCount,
-    limit,
-    qualifiedOnly,
-    matchedClusters: rows.length,
-    qualifiedClusters,
-    qualifyMinCallers,
-    qualifyMinSpanHours,
-    radar: rows.slice(0, limit),
-    generatedAt: new Date().toISOString(),
   };
 }
 

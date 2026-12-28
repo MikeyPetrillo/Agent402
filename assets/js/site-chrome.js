@@ -504,6 +504,11 @@ window.a402CodeBlocks=function(root){try{
   var say=function(t){var l=live();l.textContent='';setTimeout(function(){l.textContent=t;},40);};
   var copy=function(text){if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(text);return new Promise(function(ok,no){try{var ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.top='0';ta.style.opacity='0';document.body.appendChild(ta);ta.select();var done=document.execCommand('copy');document.body.removeChild(ta);if(done)ok();else no(new Error('copy refused'));}catch(e){no(e);}});};
   var blocks=(root||document).querySelectorAll('.ml-code');
+  /* A long token (an address, a one-line command) may break after its own marks, never inside a word; what is copied is the text, which has no break. */
+  for(var s=0;s<blocks.length;s++){var pre=blocks[s].querySelector('pre');if(!pre||pre.a402Seams)continue;pre.a402Seams=true;
+    var tw=document.createTreeWalker(pre,NodeFilter.SHOW_TEXT),nodes=[];while(tw.nextNode())if(/\S{32,}/.test(tw.currentNode.data)&&!tw.currentNode.parentElement.closest('[data-fill]'))nodes.push(tw.currentNode);
+    nodes.forEach(function(n){var f=document.createDocumentFragment();n.data.split(/(\S{32,})/).forEach(function(run,i){
+      (i%2?run.replace(/([\w"'}\])$][\/.?&=,:_-]{1,3})(?=[\w$"'{[])/g,'$1\u0001').split('\u0001'):[run]).forEach(function(x,j){if(j)f.appendChild(document.createElement('wbr'));f.appendChild(document.createTextNode(x));});});n.parentNode.replaceChild(f,n);});}
   for(var i=0;i<blocks.length;i++){(function(b){
     if(b.getAttribute('data-copy'))return;var pre=b.querySelector('pre');if(!pre)return;b.setAttribute('data-copy','1');
     var btn=document.createElement('button');btn.type='button';btn.className='ml-code-copy';btn.textContent='Copy';
@@ -528,7 +533,8 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 /* Tap targets on a touch screen (DESIGN.md "Controls and focus"): a link that stands on its own (its parent holds no
    text of its own: a nav link, a link in a row of links, a link alone in a cell or an item) takes the 44px floor through
    a class (.ml-tap44, .ml-tap44b for a block link); a link inside a sentence is pressed as part of its line and keeps
-   its box. Read once at load, on a coarse pointer only; scripts/test-tap-targets.js measures the result. */
+   its box. A link underlined by a bottom border takes .ml-tap44u, a text underline in the border's color: the border of a
+   44px box sits well below the words. Read once at load, on a coarse pointer only; scripts/test-tap-targets.js measures the result. */
 (function(){function own(el){if(!el)return false;for(var n=el.firstChild;n;n=n.nextSibling)if(n.nodeType===3&&/[A-Za-z0-9]/.test(n.nodeValue))return true;return false;}
-function run(){try{if(!window.matchMedia||!window.matchMedia('(pointer: coarse)').matches)return;var links=document.querySelectorAll('a[href]');for(var i=0;i<links.length;i++){var a=links[i],p=a.parentElement;if(!p||a.classList.contains('btn')||a.closest('pre,code'))continue;if(own(p))continue;if(p.parentElement&&getComputedStyle(p).display==='inline'&&own(p.parentElement))continue;var d=getComputedStyle(a).display;a.classList.add(d==='block'||d==='flex'||d==='list-item'?'ml-tap44b':'ml-tap44');}}catch(e){}}
+function run(){try{if(!window.matchMedia||!window.matchMedia('(pointer: coarse)').matches)return;var links=document.querySelectorAll('a[href]');for(var i=0;i<links.length;i++){var a=links[i],p=a.parentElement;if(!p||a.classList.contains('btn')||a.closest('pre,code'))continue;if(own(p))continue;if(p.parentElement&&getComputedStyle(p).display==='inline'&&own(p.parentElement))continue;var cs=getComputedStyle(a),d=cs.display,ruled=parseFloat(cs.borderBottomWidth)>0&&!(parseFloat(cs.borderTopWidth)>0)&&d==='inline';if(ruled)a.style.setProperty('--ml-rule',cs.borderBottomColor);a.classList.add(d==='block'||d==='flex'||d==='list-item'?'ml-tap44b':'ml-tap44');if(ruled)a.classList.add('ml-tap44u');}}catch(e){}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();})();

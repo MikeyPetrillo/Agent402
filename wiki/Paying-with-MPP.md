@@ -2,7 +2,7 @@
 
 **MPP** (Machine Payments Protocol) is an open, IETF-track HTTP payment scheme: the server answers `402` with `WWW-Authenticate: Payment`, the client replies with `Authorization: Payment`, and a settled response carries a signed `Payment-Receipt`. Spec and tooling: [tempoxyz/mpp](https://github.com/tempoxyz/mpp) · [mpp.dev](https://mpp.dev) · client/server library [`mppx`](https://www.npmjs.com/package/mppx).
 
-Every paid endpoint on Agent402.Tools is **dual-stack**: the same 402 carries an x402 offer *and* an MPP challenge (a `python-httpx` client gets the x402 offer alone unless it asks for MPP; see [which routes offer which method](#which-routes-offer-which-method-and-in-what-order)). Same URL, same price: the buyer's client picks the wire. MPP is one of the two wires underneath [[Agentic Finance]], agents that pay and get paid on their own; Agent402 is its applied layer.
+Every wallet-paid endpoint on Agent402.Tools is **dual-stack**: the same 402 carries an x402 offer *and* an MPP challenge (a `python-httpx` client gets the x402 offer alone unless it asks for MPP; see [which routes offer which method](#which-routes-offer-which-method-and-in-what-order)). Same URL, same price: the buyer's client picks the wire. MPP is one of the two wires underneath [[Agentic Finance]], agents that pay and get paid on their own; Agent402 is its applied layer.
 
 ## What settles, where
 
@@ -26,7 +26,7 @@ A client whose Tempo credential the server has just refused (an empty Tempo bala
 
 A client whose User-Agent starts with `python-httpx/` gets the x402 offer alone: its `402` carries the `PAYMENT-REQUIRED` header and the same body, with no `WWW-Authenticate: Payment` challenge, so it pays over x402. To be offered MPP from such a client, send `X-Payment-Offers: mpp` (or `all`) with the request, or an `Accept-Payment` header naming the MPP methods it pays with (for example `Accept-Payment: tempo/charge`); the `402` then carries the challenges above in the same order. The Python MPP SDK sends `Accept-Payment` on its own from version 0.11.0; earlier versions do not, so a `python-httpx` client on an older SDK sends `X-Payment-Offers: mpp`. A request that carries an MPP credential is always verified as usual.
 
-Each paid operation in [`/openapi.json`](https://agent402.tools/openapi.json) lists the same offers in the same order under `x-payment-info.offers` (method, currency, chain, amount in the currency's smallest unit), and [`/.well-known/x402`](https://agent402.tools/.well-known/x402) summarizes them under `mpp`.
+Each paid operation in [`/openapi-full.json`](https://agent402.tools/openapi-full.json) lists the same offers in the same order under `x-payment-info.offers` (method, currency, chain, amount in the currency's smallest unit), [`/openapi.json`](https://agent402.tools/openapi.json) states the first offer and names the full set in `x-payment-rails`, and [`/.well-known/x402`](https://agent402.tools/.well-known/x402) summarizes them under `mpp`.
 
 ### Signing an `evm` challenge: use the token's own EIP-712 domain
 

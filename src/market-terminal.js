@@ -139,8 +139,8 @@ function rowMarks(r) {
   const d = r.dispatch;
   if (d && typeof d === "object") {
     out.push(d.eligible
-      ? `<span class="t-mark is-on" title="dispatch: the router will buy from this seller (${esc(d.reason || "")})">dispatch${d.via ? ` via ${esc(d.via)}` : ""}</span>`
-      : `<span class="t-mark" title="not dispatch-eligible: ${esc(d.reason || "")}">no dispatch</span>`);
+      ? `<span class="t-mark is-on" title="the router will buy from this seller (${esc(d.reason || "")})">router buys${d.via ? ` via ${esc(d.via)}` : ""}</span>`
+      : `<span class="t-mark" title="the router does not buy from this seller now: ${esc(d.reason || "")}">router skips</span>`);
   }
   return out.length ? " " + out.join(" ") : "";
 }
@@ -195,7 +195,7 @@ export function terminalRoster(rows = [], selectedHost = null, { measured = true
        data-buyers="${Number(r.buyers) || 0}" data-tools="${Number(r.tools) || 0}" data-idx="${i}"
        ${sel ? 'aria-current="true"' : ""}>
       <span class="t-c t-c-n" role="cell">${n}</span>
-      <span class="t-c t-c-host" role="cell"><span class="t-dot${r.routable ? " is-on" : ""}" aria-hidden="true"></span>${esc(r.host)}${r.local ? ` <span class="t-own" title="on-chain figures for our own wallet, our own canary and volume runs included">ours, own runs incl.</span>` : ""}${nameMark(r)}${rowMarks(r)}</span>
+      <span class="t-c t-c-host" role="cell"><span class="t-dot${r.routable ? " is-on" : ""}" aria-hidden="true"></span><span class="t-host" title="${esc(r.host)}">${esc(r.host)}</span>${r.local ? ` <span class="t-own" title="on-chain figures for our own wallet, our own canary and volume runs included">ours, own runs incl.</span>` : ""}${nameMark(r)}${rowMarks(r)}</span>
       <span class="t-c t-c-num" role="cell">${measured ? num(r.calls) : "-"}</span>
       <span class="t-c t-c-num" role="cell">${measured ? esc(compactUsd(r.usd)) : "-"}</span>
       <span class="t-c t-c-num" role="cell">${measured ? num(r.buyers) : "-"}</span>
@@ -232,7 +232,7 @@ export function terminalStatusBar({ chainName, asset, sellerCount, totalSellers 
     : activity.truncated ? { k: "warn", t: "SCAN CAPPED / FLOOR" }
     : { k: "ok", t: "SCAN COMPLETE" };
   const cells = [
-    `<span class="t-st-cell"><span class="t-label">RAIL</span>${esc(chainName || "")}</span>`,
+    `<span class="t-st-cell"><span class="t-label">NETWORK</span>${esc(chainName || "")}</span>`,
     `<span class="t-st-cell"><span class="t-label">ASSET</span>${esc(asset || "USDC")}</span>`,
     `<span class="t-st-cell"><span class="t-label">SELLERS</span>${shownOfTotal(sellerCount, totalSellers)}${esc(hostTag)}</span>`,
     `<span class="t-st-cell"><span class="t-label">SCOPE</span>${esc(scopeLabel || "")}</span>`,
@@ -291,7 +291,7 @@ export function terminalMetrics(activity, scopeLabel, noteText) {
 // policy names by hash (src/style-hash.js); script-src does not allow inline
 // script, which is why the behaviour lives in a real file under assets/js.
 export const TERMINAL_CSS = `
-.t-wrap{--t-row-h:26px;background:var(--t-bg);color:var(--t-ink);border:1px solid var(--t-rule);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.35;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1,"zero" 1;}
+.t-wrap{--t-row-h:44px;background:var(--t-bg);color:var(--t-ink);border:1px solid var(--t-rule);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.35;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1,"zero" 1;}
 .t-label{font-size:var(--fs-2xs);letter-spacing:.10em;color:var(--t-ink-faint);text-transform:uppercase;}
 .t-dim{color:var(--t-ink-dim);}
 .t-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
@@ -319,7 +319,7 @@ export const TERMINAL_CSS = `
 .t-search::placeholder{color:var(--t-ink-faint);}
 .t-count{color:var(--t-ink-faint);font-size:var(--fs-2xs);white-space:nowrap;}
 .t-table{display:flex;flex-direction:column;min-height:0;flex:1;}
-.t-head,.t-row{display:grid;grid-template-columns:34px minmax(0,1fr) 68px 72px 58px 46px 52px;align-items:center;gap:var(--sp-2);padding:0 var(--sp-2);}
+.t-head,.t-row{display:grid;grid-template-columns:34px minmax(0,1fr) 68px 72px 58px 92px 52px;align-items:center;gap:var(--sp-2);padding:0 var(--sp-2);}
 .t-head{height:24px;border-bottom:1px solid var(--t-rule-2);background:var(--t-panel-2);position:sticky;top:0;z-index:1;}
 .t-head .t-c{font-size:var(--fs-2xs);letter-spacing:.09em;color:var(--t-ink-faint);text-transform:uppercase;}
 .t-head [data-t-sort]{cursor:pointer;user-select:none;}
@@ -340,11 +340,24 @@ export const TERMINAL_CSS = `
 .t-c{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .t-c-n{color:var(--t-ink-faint);font-size:var(--fs-2xs);}
 .t-c-host{display:flex;align-items:center;gap:var(--sp-1);min-width:0;}
-.t-own{color:var(--t-ink-faint);font-size:var(--fs-2xs);white-space:nowrap;}
+/* A row is two lines: the seller's name and labels across the whole row, then
+   its figures under their headings. A name too long for the row ends in an
+   ellipsis; the labels beside it never shrink. */
+.t-row{grid-template-rows:20px 18px;align-content:center;row-gap:0;}
+.t-row .t-c-n{grid-row:1;}
+.t-row .t-c-host{grid-column:2/-1;grid-row:1;}
+.t-row .t-c:nth-child(3){grid-column:3;}
+.t-row .t-c:nth-child(4){grid-column:4;}
+.t-row .t-c:nth-child(5){grid-column:5;}
+.t-row .t-c:nth-child(6){grid-column:6;}
+.t-row .t-c:nth-child(7){grid-column:7;}
+.t-row .t-c-num,.t-row .t-c-bar{grid-row:2;}
+.t-host{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.t-own{flex:none;color:var(--t-ink-faint);font-size:var(--fs-2xs);white-space:nowrap;}
 .t-mark{flex:none;color:var(--t-ink-faint);font-size:var(--fs-2xs);letter-spacing:.06em;border:1px solid var(--t-rule-2);padding:0 var(--sp-1);white-space:nowrap;}
 .t-mark.is-on{color:var(--t-up);border-color:var(--t-up);}
 .t-more{color:var(--t-ink-faint);font-size:var(--fs-2xs);}
-.t-name{color:var(--t-ink-faint);font-size:var(--fs-2xs);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:14ch;}
+.t-name{flex:0 100 auto;color:var(--t-ink-faint);font-size:var(--fs-2xs);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:14ch;}
 .t-paid{color:var(--t-ink-faint);font-size:var(--fs-2xs);white-space:nowrap;}
 .t-c-num{text-align:right;}
 .t-dot{width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:var(--t-rule-2);}
@@ -370,7 +383,7 @@ export const TERMINAL_CSS = `
 .t-st-cell{display:flex;align-items:center;gap:var(--sp-1);padding:var(--sp-1) var(--sp-3);border-right:1px solid var(--t-rule);font-size:var(--fs-2xs);white-space:nowrap;}
 .t-st-cell .t-label{margin:0;}
 .t-st-hint{margin-left:auto;border-right:0;color:var(--t-ink-faint);}
-@media (max-width:900px){.t-st-hint{display:none;}}
+@media (max-width:900px){.t-st-hint{display:none;}.t-status{display:grid;grid-template-columns:repeat(3,auto);}}
 @media (max-width:600px){.t-status{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}.t-status-odd>.t-st-cell:nth-last-child(2){grid-column:1/-1;}}
 .t-st-led{width:6px;height:6px;border-radius:50%;background:currentColor;}
 .t-status kbd,.t-help kbd{font:inherit;font-size:var(--fs-2xs);border:1px solid var(--t-rule-2);padding:0 var(--sp-1);color:var(--t-ink-dim);}
@@ -391,7 +404,8 @@ export const TERMINAL_CSS = `
   .t-head .t-c:nth-child(6),.t-row .t-c:nth-child(6),.t-head .t-c:nth-child(7),.t-row .t-c:nth-child(7){display:none;}
   .t-metrics{grid-template-columns:minmax(0,1fr);}
   .t-body{max-height:44vh;}
-}`;
+}
+@media (max-width:600px){.t-name{display:none;}}`;
 
 /** Assemble the terminal for one chain page. */
 // `totalSellers`: the roster's full length when `rows` is a capped page of it.

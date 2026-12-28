@@ -540,7 +540,10 @@ export function createPayAny(d) {
     let sentRow = null;
     try { sentRow = d.onSent?.(chosen.usd, sentExp, { seller: own ? null : seller }) || null; } catch { sentRow = null; }
     let res, answer = null;
-    try { res = await send(url, req, signed.headers); answer = await readBody(res); } catch { res = null; }
+    // An answer whose body was cut off still brought its headers: a settlement
+    // they confirm is a payment made, not one in doubt.
+    try { res = await send(url, req, signed.headers); } catch { res = null; }
+    if (res) { try { answer = await readBody(res); } catch { answer = null; } }
     let settled = false, transaction = null, settledUsd = null;
     if (chosen.kind === "tempo") {
       const r = res ? await mppReceiptOf(res) : null;
@@ -578,8 +581,8 @@ export function createPayAny(d) {
       ...(chosen.accept?.scheme === "upto" ? { scheme: "upto", ...(settled ? { settledUsd: paidUsd } : {}) } : {}),
       transaction: receipt.transaction,
       message: verdict === "paid" ? `Paid ${money(paidUsd)} to ${host} directly from this computer's wallet${chosen.accept?.scheme === "upto" ? ` (an upto payment signed for at most ${money(chosen.usd)})` : ""}.`
-        : verdict === "paid-no-answer" ? `The payment of ${money(chosen.usd)} settled, but the seller returned no usable answer. A settled payment is final on-chain; this is recorded in the local receipts log (pay.receipts).`
-        : `A payment of ${money(chosen.usd)} was sent and its settlement could not be confirmed (no ${chosen.kind === "tempo" ? "payment receipt" : "settlement header"} saying success). It may still settle, so it counts against the caps; it is recorded in the local receipts log.`,
+        : verdict === "paid-no-answer" ? `The payment of ${money(chosen.usd)} settled, but the seller returned no usable answer. A settled payment is final on-chain; this is recorded in the local receipts log (pay.receipts). Calling pay.fetch again signs and sends a new payment: ask the seller for this answer first.`
+        : `A payment of ${money(chosen.usd)} was sent and its settlement could not be confirmed (no ${chosen.kind === "tempo" ? "payment receipt" : "settlement header"} saying success). It may still settle, so it counts against the caps; it is recorded in the local receipts log. Calling pay.fetch again signs and sends a new payment, which can pay twice: check the seller or the wallet first.`,
     };
     if (res && answer) out.untrustedContent = contentOf(res, answer);
     if (check) out.check = checkView(check);
@@ -1017,7 +1020,8 @@ export function createPayAny(d) {
     ch.url = url; ch.req = req;
     await persist(ch);
     let res = null, answer = null;
-    try { res = await send(url, req, { authorization: credential }); answer = await readBody(res); } catch { res = null; }
+    try { res = await send(url, req, { authorization: credential }); } catch { res = null; }
+    if (res) { try { answer = await readBody(res); } catch { answer = null; } }
     const rc = res ? await mppReceiptOf(res) : null;
     const ok2xx = res && res.status >= 200 && res.status < 300;
     const served = Boolean(ok2xx && rc && rc.success);

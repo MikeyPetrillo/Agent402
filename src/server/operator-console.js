@@ -9,7 +9,9 @@
 // The moved lines keep their indentation, so every handler keeps its source
 // text; scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
-import { WISH_SERVED_MIN_SCORE, annotateServedAsync, getWishesAggregate } from "../wish.js";
+import express from "express";
+import { WISH_SERVED_MIN_SCORE, getWishesAggregate } from "../wish.js";
+import { createServedMatches } from "../wish-served-scores.js";
 import { allPayToOriginsAsync, routableSellerSummaries } from "../x402-index.js";
 import { answerUsageReport, answerFloorReport, braveCallMeter } from "../tools/search.js";
 import { classifyWishes, wishClassifyEnabled } from "../wish-classify.js";
@@ -19,7 +21,8 @@ import { findTools } from "../find.js";
 import { getDailyUpstreamCalls, getOperatorBreakdown } from "../stats.js";
 import { mcpClientsSeenSinceBoot } from "../mcp-http.js";
 import { operatorLoginPage, operatorPage } from "../operator.js";
-import { operatorWishesPage } from "../operator-wishes.js";
+import { operatorWishesPage, operatorWordingPage } from "../operator-wishes.js";
+import { decideWording, wordingList } from "../demand-radar.js";
 import { redactSecrets } from "../tools/redact.js";
 import { noteOperatorAccess } from "../operator-access-record.js";
 import { noteOperatorCredentialUse } from "../operator-sign-in-watch.js";
@@ -156,10 +159,12 @@ async function withIntent(req, agg) {
   try { await classifyWishes(agg.clusters); } catch { agg.intentNote = "intent pass unavailable"; }
   return agg;
 }
+// The closest match of each row, kept between reads and bounded per read (src/wish-served-scores.js).
+const servedMatches = createServedMatches({ scoreFn: (text) => wishServedScore(text), minScore: WISH_SERVED_MIN_SCORE });
 app.get("/__operator/wishes", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   const agg = getWishesAggregate({ limit: 500, detailed: true });
-  await annotateServedAsync(agg.clusters, wishServedScore, WISH_SERVED_MIN_SCORE);
+  await servedMatches.annotate(agg);
   res.type("html").send(operatorWishesPage(BASE_URL, await withRerank(req, await withIntent(req, agg))));
 });
 // Token-gated DETAILED wish feed (per-cluster text/counts/verdicts) — the raw
@@ -204,8 +209,29 @@ app.get("/__operator/wishes.json", async (req, res) => {
   // ?staleDays=N widens the window (1 to the retention days) and ?offset=N
   // pages through it, so clusters older than the default window can be read.
   const agg = getWishesAggregate({ limit: req.query?.limit, detailed: true, staleDays: req.query?.staleDays, offset: req.query?.offset });
-  await annotateServedAsync(agg.clusters, wishServedScore, WISH_SERVED_MIN_SCORE);
+  await servedMatches.annotate(agg);
   res.json(await withRerank(req, await withIntent(req, agg)));
+});
+// Which request wordings the paid demand report may show (src/demand-text.js):
+// the list, and approve, hold, undo or remove for one wording, named by its
+// text in the body (never a URL). Approve is refused for a wording the
+// personal-details check holds back; remove is final and needs confirm.
+app.get("/__operator/wishes/wording.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store").json(wordingList());
+});
+app.get("/__operator/wishes/wording", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store").type("html").send(operatorWordingPage(BASE_URL, wordingList()));
+});
+app.post("/__operator/wishes/wording", express.json({ limit: "8kb" }), express.urlencoded({ extended: false, limit: "8kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  if (operatorHeavyLimited(req, res)) return;
+  res.set("Cache-Control", "no-store");
+  const page = req.is("application/x-www-form-urlencoded");
+  const { status, body } = await decideWording(req.body || {});
+  if (page) return res.status(status).type("html").send(operatorWordingPage(BASE_URL, wordingList(), body));
+  res.status(status).json(body);
 });
 // Per-chain revenue-ledger sync state. A chain that is merely BEHIND produces
 // no rows and no error, which is indistinguishable from a chain with no

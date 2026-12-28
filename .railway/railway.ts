@@ -34,7 +34,9 @@ export const webConfig = {
   },
   deploy: {
     healthcheckPath: "/health/ready",
-    healthcheckTimeout: 60,
+    // Three times the longest hold a started process may keep
+    // (READY_HOLD_MAX_MS, src/health-ready.js), so a slow boot has room too.
+    healthcheckTimeout: 180,
     restartPolicyType: "ON_FAILURE",
     restartPolicyMaxRetries: 5,
     multiRegionConfig: { [REGION]: { numReplicas: 1 } },

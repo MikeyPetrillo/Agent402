@@ -61,6 +61,9 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["clean", "junk"], add: ["skill-text-hygiene", "hygiene"] },
   // Find-misses for tools the catalog sells under another word (demand
   // board, 2026-11-22 stale review). Each rule names the tool by its slug.
+  // Text read out loud is speech made from text, not text statistics.
+  { when: ["read", "loud"], add: ["tts"] },
+  { when: ["read", "aloud"], add: ["tts"] },
   // A voiceover is speech made from text.
   { when: ["voiceover"], add: ["tts"] },
   // Watching a website for changes is the page-change tool ("monitor" alone
@@ -78,6 +81,8 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["sql", "injection"], add: ["sql-guard"] },
   // Translating written text is a model's job; the dub tool speaks it.
   { when: ["translate", "text"], add: ["llm"], unless: ["voice", "audio", "speech", "video", "speak"] },
+  // So is translating anything into a named language ("translate a sign into Spanish").
+  ...["spanish", "french", "german", "italian", "portuguese", "dutch", "polish", "turkish", "russian", "ukrainian", "arabic", "hebrew", "hindi", "chinese", "mandarin", "japanese", "korean", "vietnamese", "english"].map((lang) => ({ when: ["translate", lang], add: ["llm", "inference", "chat"], unless: ["voice", "audio", "speech", "video", "speak", "aloud", "loud"] })),
   // A SQL statement checked before it runs is sql-guard, unless the query is
   // over chain data or names the signed approval.
   { when: ["sql", "safe"], add: ["sql-guard"], unless: ["onchain", "chain", "blockchain", "certificate"] },
@@ -141,6 +146,9 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["day", "forecast"], add: ["weather"] },
   { when: ["week", "forecast"], add: ["weather"] },
   { when: ["weekend", "forecast"], add: ["weather"] },
+  // A PDF of a web page is made from its picture: the page is captured, then the
+  // images are put in a PDF. Reading a PDF that a page links to is another job.
+  ...["web", "website"].map((w) => ({ when: [w, "page", "pdf"], add: ["images-to-pdf", "screenshot", "visual", "png"], unless: ["read", "text", "extract", "markdown", "summarize", "summary", "find", "link", "links", "linked", "from"] })),
   // "webpage" is the catalog's "web page".
   { when: ["webpage"], add: ["web", "page"] },
   { when: ["webpages"], add: ["web", "pages"] },

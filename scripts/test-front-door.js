@@ -72,8 +72,8 @@ function assertRecoveryScope(label, rec, { tempo = false } = {}) {
   ok(/Tempo push payment/.test(rec[0]) === tempo, `${label}: the Tempo push exception appears only while Tempo is offered (${tempo ? "on" : "off"})`);
   ok(/EVM x402/.test(rec[1]) && /same signed payment/.test(rec[1]) && /replay window/.test(rec[1]) && /X-Replayed-Answer: 1/.test(rec[1]) && /identity-bound/.test(rec[1]) && /lasting effect/.test(rec[1]) && /streamed/.test(rec[1]),
     `${label}: the implicit replay is scoped to an EVM x402 payment, with its three exclusions`);
-  ok(/Idempotency-Key/.test(rec[2]) && /same credential/.test(rec[2]) && /route and body/.test(rec[2]) && /first 200 answer/.test(rec[2]) && /\d+ MB/.test(rec[2]),
-    `${label}: the explicit key is bound to the same credential, route and body, first 200 only, with its size cap`);
+  ok(/Idempotency-Key/.test(rec[2]) && /same credits key, the same signed payment/.test(rec[2]) && /same wallet over x402 exact on Base or another EVM chain/.test(rec[2]) && /a new payment is a new charge/.test(rec[2]) && /route and body/.test(rec[2]) && /first 200 answer/.test(rec[2]) && /\d+ MB/.test(rec[2]),
+    `${label}: the explicit key is bound to the same buyer, route and body, says where a new payment is charged, first 200 only, with its size cap`);
   ok(/slow route/.test(rec[3]) && /Prefer: respond-async/.test(rec[3]) && /\/api\/jobs\/\{id\}/.test(rec[3]) && /delivered answer/.test(rec[3]),
     `${label}: the async sentence is scoped to a slow route`);
   ok(rec[4] === PAYMENT_RETRY_VERBS_NOTE && /watch-transaction/.test(rec[4]) && /check-wallet/.test(rec[4]) && /same-payment/.test(rec[4]),
@@ -285,7 +285,7 @@ const BASE_URL = "http://agent402.test";
 // file also keeps LLMS_HEADROOM under the bound, so a release that adds a
 // few lines does not have to trim the index first.
 const LLMS_BOUND = 15_000;
-const LLMS_HEADROOM = 1_000;
+const LLMS_HEADROOM = 800; // 1,000 until the /api/find notice (what is kept of a search) took 170 bytes
 let proc = null;
 const stopProc = () => { try { proc?.kill("SIGKILL"); } catch {} proc = null; };
 process.on("exit", () => { stopProc(); try { fac.close(); } catch {} });

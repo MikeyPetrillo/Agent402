@@ -33,7 +33,7 @@ try {
   ok(srv.port > 0, "server booted");
   const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
   const rows = pricing.endpoints || [];
-  const fullText = await (await fetch(`${BASE}/openapi.json`)).text();
+  const fullText = await (await fetch(`${BASE}/openapi-full.json`)).text();
   const full = JSON.parse(fullText);
   const fullOpsList = Object.values(full.paths).flatMap((p) => Object.values(p));
   const fullOps = fullOpsList.length;
@@ -89,7 +89,7 @@ try {
       if (!bytes && !Object.keys(json?.schema?.properties || {}).length) untyped.push(r.slug);
       if (!bytes && !Object.keys(json?.example || {}).length) sampleless.push(r.slug);
     }
-    ok(rows.length > 400 && untyped.length === 0, `/openapi.json declares an output schema for every one of ${rows.length} tools${untyped.length ? ` (not ${untyped.slice(0, 8).join(", ")})` : ""}`);
+    ok(rows.length > 400 && untyped.length === 0, `/openapi-full.json declares an output schema for every one of ${rows.length} tools${untyped.length ? ` (not ${untyped.slice(0, 8).join(", ")})` : ""}`);
     ok(sampleless.length === 0, `and a sample answer${sampleless.length ? ` (not ${sampleless.slice(0, 8).join(", ")})` : ""}`);
   }
 
@@ -115,7 +115,7 @@ try {
       }
     }
     ok(seen > 100 && bare.length === 0 && linked === seen, `every /api/find row says what the tool answers and links its full operation (${seen} rows; without: ${bare.slice(0, 5).join(", ") || "none"})`);
-    ok(wide.length === 0 && unknown.length === 0, `its schema and sample stay in their budgets and name only fields /openapi.json names (${[...wide, ...unknown].slice(0, 5).join(", ") || "all"})`);
+    ok(wide.length === 0 && unknown.length === 0, `its schema and sample stay in their budgets and name only fields /openapi-full.json names (${[...wide, ...unknown].slice(0, 5).join(", ") || "all"})`);
     // A tool's optional output fields are a map of name to typed schema
     // (discovery.output.optional); a list of names was read as fields "0", "1"
     // on /api/find and as nothing on /openapi.json.

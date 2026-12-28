@@ -158,9 +158,30 @@ export const SANCTIONED_UA_REGION_CODES = Object.freeze(["43", "40", "14", "09"]
 // The same regions by name, for a geolocation source that files them under
 // another country code or spells the code differently.
 const SANCTIONED_REGION_NAME_RE = /\b(crimea|krym|sevastopol|donetsk|luhansk|lugansk)\b/i;
+/** The same names in Ukrainian and Russian, as an address may carry them. */
+const SANCTIONED_REGION_CYRILLIC_RE = [[/кр[иы]м/i, "UA-43"], [/севастопол/i, "UA-40"], [/донец/i, "UA-14"], [/луган/i, "UA-09"]];
 // The ISO 3166-2 code each region name stands for, so a refusal records a code
 // and never the header's own text.
 const REGION_CODE_BY_NAME = Object.freeze({ crimea: "UA-43", krym: "UA-43", sevastopol: "UA-40", donetsk: "UA-14", luhansk: "UA-09", lugansk: "UA-09" });
+
+/**
+ * The occupied region ("UA-43") a billing address in Ukraine shows, else null: by its region or city name, or by its
+ * five-digit postal code (83 to 87 Donetsk, 91 to 94 Luhansk, 95 to 98 Crimea, 99 Sevastopol). The whole of the four
+ * regions, as the connection's region code is read. An address that shows neither says nothing of a region.
+ */
+export function sanctionedRegionOfAddress(address) {
+  if (String(address?.country ?? "").toUpperCase() !== "UA") return null;
+  for (const v of [address.state, address.city]) {
+    const said = String(v ?? ""), named = SANCTIONED_REGION_NAME_RE.exec(said);
+    if (named) return REGION_CODE_BY_NAME[named[1].toLowerCase()];
+    const local = SANCTIONED_REGION_CYRILLIC_RE.find(([re]) => re.test(said));
+    if (local) return local[1];
+  }
+  const m = /^\s*(\d{2})\d{3}\s*$/.exec(String(address.postal_code ?? "")), n = m ? Number(m[1]) : 0;
+  return n >= 83 && n <= 87 ? "UA-14" : n >= 91 && n <= 94 ? "UA-09" : n >= 95 && n <= 98 ? "UA-43" : n === 99 ? "UA-40" : null;
+}
+/** Does a word given as a country or place name one of them. */
+export const namesSanctionedRegion = (v) => SANCTIONED_REGION_NAME_RE.test(String(v ?? "")) || SANCTIONED_REGION_CYRILLIC_RE.some(([re]) => re.test(String(v ?? "")));
 
 /** Paths that answer from anywhere: the health probe, the legal pages and
  *  the assets those pages load (the self-hosted fonts, the logo, the icon).
@@ -502,9 +523,17 @@ export function __resetSanctionedRegionsForTests() {
  * payment is verified, and records a push through `pushSender`); `record(event)` keeps a refused paid request
  * as the gate resolved it: an event with its proven payer, or an aggregate
  * (`aggregate: true`, kind, reason; best effort, never awaited).
+ *
+ * The middleware's `.afterBody` is mounted after the JSON parser: a request
+ * served although its location could not be read, because its headers carried no
+ * payment, is refused the same way when its body carries one (/mcp, /a2a).
+ * `bodyPayment(body, authorization)` reads that payment (src/body-payment.js).
+ * The server passes it in, because reading one takes the payment client, which
+ * whatever else reads this file's country lists must not load. Without it there
+ * is no `.afterBody`, so a server that mounts it unread stops at start.
  */
-export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (req) => req.viaCdn === true, verify = null, pushSender = null, record = null, log = console.warn, gate = null, pushGate = null, lightningHold = null, lightningHoldWaitMs = LIGHTNING_HOLD_WAIT_MS } = {}) {
-  if (!sanctionsGeoBlockEnabled(env)) return function sanctionedRegionsOff(_req, _res, next) { next(); };
+export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (req) => req.viaCdn === true, verify = null, pushSender = null, record = null, log = console.warn, gate = null, pushGate = null, bodyPayment = null, lightningHold = null, lightningHoldWaitMs = LIGHTNING_HOLD_WAIT_MS } = {}) {
+  if (!sanctionsGeoBlockEnabled(env)) return Object.assign(function sanctionedRegionsOff(_req, _res, next) { next(); }, { afterBody: (_req, _res, next) => next() });
   const countries = sanctionedCountries(env);
   const choice = choiceCountries(env);
   const passes = gate || createGeoPaymentGate({ verify, choice });
@@ -546,7 +575,25 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
       return res.json({ error: `${unreadable ? "This service could not read your region for this paid request." : "This service is not available in your region."} ${REGION_LIGHTNING_NOT_SPENT_TEXT}`, reason, invoiceSpent: false });
     });
   }
-  return function sanctionedRegions(req, res, next) {
+  const servedUnread = new WeakSet(); // requests served with a location that could not be read
+  // A paid request on a location that cannot be read.
+  function refuseUnreadable(req, res, lnProof) {
+    counts.unreadableRefused++;
+    if (lnProof) return void answerLightning(res, lnProof, { country: null, unreadable: true });
+    res.status(451);
+    res.setHeader("Cache-Control", "no-store");
+    if (pushCredentialHashOf(req)) return res.json({ error: UNREADABLE_REGION_PUSH_TEXT, reason: "location_unreadable", transferClaimed: false });
+    return res.json({ error: UNREADABLE_REGION_TEXT, reason: "location_unreadable", charged: false });
+  }
+  function afterBody(req, res, next) {
+    if (!servedUnread.has(req)) return next();
+    const headers = bodyPayment(req.body, req.headers?.authorization);
+    if (!headers) return next();
+    counts.unreadableServed--; // it is refused after all
+    return refuseUnreadable({ headers }, res, lightningProofOf({ headers }));
+  }
+  return Object.assign(sanctionedRegions, typeof bodyPayment === "function" ? { afterBody } : {});
+  function sanctionedRegions(req, res, next) {
     let trusted = false;
     try { trusted = trustedOf(req) === true; } catch { trusted = false; }
     if (trusted) {
@@ -563,13 +610,8 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
       // An unpaid request (a page, a free tool) is served. A prepaid credits
       // key spends money too, so it counts as paid here.
       const creditsKey = /^Bearer a402_/.test(String(req.headers?.authorization || ""));
-      if (!withPayment && !creditsKey) { counts.unreadableServed++; return next(); }
-      counts.unreadableRefused++;
-      if (lnProof) return void answerLightning(res, lnProof, { country: null, unreadable: true });
-      res.status(451);
-      res.setHeader("Cache-Control", "no-store");
-      if (pushCredentialHashOf(req)) return res.json({ error: UNREADABLE_REGION_PUSH_TEXT, reason: "location_unreadable", transferClaimed: false });
-      return res.json({ error: UNREADABLE_REGION_TEXT, reason: "location_unreadable", charged: false });
+      if (!withPayment && !creditsKey) { counts.unreadableServed++; servedUnread.add(req); return next(); }
+      return refuseUnreadable(req, res, lnProof);
     }
     counts.refused++;
     const key = hit.country || "region";

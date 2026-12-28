@@ -95,7 +95,11 @@ export function isMcpLoopback(req) {
   // The call id is read only beside a genuine marker, and removed either way.
   const call = headers ? headers[MCP_CALL_HEADER] : undefined;
   if (call !== undefined) {
-    if (genuine && typeof call === "string" && CALL_RE.test(call.trim())) callIdOf.set(req, call.trim());
+    if (genuine && typeof call === "string" && CALL_RE.test(call.trim())) {
+      callIdOf.set(req, call.trim());
+      // Read now: the entry may be gone by the time the sale is booked.
+      callViaOf.set(req, loopCalls.get(call.trim())?.via || null);
+    }
     delete headers[MCP_CALL_HEADER];
   }
   // So is a task run's key: caller text anywhere else.
@@ -169,9 +173,9 @@ export function loopbackGrantOf(req) {
   return grantOfReq.get(req) || null;
 }
 
-/** The sale path the replay's handle names, or null (the connector's own). */
+/** The sale path the replay's handle or its call names, or null (the connector's own). */
 export function grantCallVia(req) {
-  return isMcpLoopback(req) ? grantCallOf.get(req)?.via || null : null;
+  return isMcpLoopback(req) ? grantCallOf.get(req)?.via || callViaOf.get(req) || null : null;
 }
 /** The credits gate took `charge` ({ chargedMicro }) for this replay (0: the
  *  hold went back). Told to the connector that opened the handle, once. */
@@ -230,6 +234,7 @@ export const LOOPBACK_CALL_TTL_MS = 15 * 60_000;
 export const LOOPBACK_CALLS_MAX = 5_000;
 const loopCalls = new Map(); // call id -> { at, cut, routeEnded, counted, onSettledCut }
 const callIdOf = new WeakMap(); // request -> call id (a genuine replay's only)
+const callViaOf = new WeakMap(); // request -> the sale path its call was opened with
 
 function pruneCalls(now = Date.now()) {
   for (const [id, e] of loopCalls) {
@@ -239,10 +244,11 @@ function pruneCalls(now = Date.now()) {
 }
 /** A new paid replay's call id (the connector, before the loopback).
  *  `onAccepted` is called once, when the route's gates take the replay's
- *  payment (noteLoopbackAccepted). */
-export function openLoopbackCall(onAccepted = null) {
+ *  payment (noteLoopbackAccepted). `via`: the sale path its sale is booked on
+ *  when it is not the MCP connector's own (src/a2a-http.js). */
+export function openLoopbackCall(onAccepted = null, { via = null } = {}) {
   const id = randomBytes(16).toString("hex");
-  loopCalls.set(id, { at: Date.now(), cut: false, routeEnded: false, counted: false, accepted: false, onAccepted: typeof onAccepted === "function" ? onAccepted : null, onSettledCut: null });
+  loopCalls.set(id, { at: Date.now(), cut: false, routeEnded: false, counted: false, accepted: false, onAccepted: typeof onAccepted === "function" ? onAccepted : null, onSettledCut: null, via });
   pruneCalls();
   return id;
 }
@@ -250,16 +256,18 @@ export function openLoopbackCall(onAccepted = null) {
 export function closeLoopbackCall(id) { loopCalls.delete(String(id)); }
 /** The connector stopped waiting. Runs the route's booking when the route
  *  already wrote a settled answer; answers whether the route counted the
- *  call's outcome (the connector then does not count it again). */
-export function cutLoopbackCall(id) {
+ *  call's outcome (the connector then does not count it again). `onBooked`
+ *  gets what the route's booking answered, now or when the route ends. */
+export function cutLoopbackCall(id, { onBooked = null } = {}) {
   const e = loopCalls.get(String(id));
   if (!e) return { routeCounted: false };
   e.cut = true;
+  e.onBooked = onBooked;
   const counted = e.counted;
   if (e.routeEnded) {
     loopCalls.delete(String(id));
     const fn = e.onSettledCut;
-    if (fn) { try { fn(); } catch { /* booking never breaks the connector */ } }
+    if (fn) { try { const booked = fn(); onBooked?.(booked); } catch { /* booking never breaks the connector */ } }
   }
   return { routeCounted: counted };
 }
@@ -331,7 +339,7 @@ export function watchLoopbackOutcome(req, res, { settled, onSettledCut }) {
     if (!e) return; // the connector received the answer
     if (e.cut) {
       loopCalls.delete(id);
-      if (book) { try { onSettledCut(); } catch { /* booking never breaks serving */ } }
+      if (book) { try { const booked = onSettledCut(); e.onBooked?.(booked); } catch { /* booking never breaks serving */ } }
       return;
     }
     e.routeEnded = true;

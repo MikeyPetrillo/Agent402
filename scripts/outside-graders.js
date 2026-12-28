@@ -17,15 +17,16 @@
 // Which graders: the Actions secret OUTSIDE_GRADERS_JSON, a JSON array of
 // { "label": "<short id>", "url": "https://...", "select": "<dot path>" }
 // (select optional: the part of a JSON answer that holds the verdicts). The
-// hosts are kept out of tracked files. Unset: nothing is read and nothing
-// pages. Unparseable: the run pages, so a broken list is never silent.
+// hosts are kept out of tracked files. Unset: nothing is read, nothing
+// pages, and the run reports itself as not checked. Unparseable: the run pages, so a broken list is never silent.
 //
 // Budget: at most PER_HOST_READS reads of one host and TOTAL_READS in a run,
 // one at a time, each bounded in time and bytes; redirects are not followed.
 // No key, no payment, no write to any grader.
 //
 // The decision goes to out/decision.txt: "page", "close" (every grader
-// measured and no item at warn or fail) or "none". Labels, items and levels
+// measured and no item at warn or fail), "unchecked" (no grader is named, so
+// nothing was read: the workflow ends that run as failed) or "none". Labels, items and levels
 // go to this job's log only; the issue carries the fixed text and run link.
 //
 //   OUTSIDE_GRADERS_JSON=... node scripts/outside-graders.js --state .outside-graders/state.json --out out
@@ -199,8 +200,8 @@ export async function run({ raw, previous, fetchImpl = fetch, now = Date.now(), 
     return { decision: "page", state: previous, lines: [parsed.error] };
   }
   if (!parsed.graders.length) {
-    log("outside-graders: no grader list is set (OUTSIDE_GRADERS_JSON); nothing read");
-    return { decision: "none", state: previous, lines: [] };
+    log("::warning title=Not checked::outside-graders: NOT CHECKED. No grader list is set (OUTSIDE_GRADERS_JSON), so nothing was read");
+    return { decision: "unchecked", state: previous, lines: [] };
   }
   const budget = createBudget({ perHost: PER_HOST_READS, total: TOTAL_READS });
   const reads = {};

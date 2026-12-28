@@ -594,7 +594,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 @x402/svm@2.34.0 @solana/kit@8.6.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 @x402/svm@2.34.0 @solana/kit@8.7.0 viem@2.52.2
       - name: Sweep the catalog via Solana settlement
         env:
           SOLANA_BURNER_KEY: ${{ secrets.SOLANA_BURNER_KEY }}
@@ -1088,7 +1088,7 @@ jobs:
           node adapters/eliza/test-runtime.js
           ELIZA_CORE_VERSION=beta node adapters/eliza/test-runtime.js
 
-      - name: Offline suites (16 scripts, one process each)
+      - name: Offline suites (18 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a 1
 
       - name: Tollbooth tests (pay-per-crawl gate — node + edge/Web-Crypto)
@@ -1282,10 +1282,10 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (47 scripts, one process each)
+      - name: Offline suites (55 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (63 scripts, one process each)
+      - name: Offline suites (64 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1922,7 +1922,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (17 scripts, one process each)
+      - name: Offline suites (18 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 1
 
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
@@ -2028,7 +2028,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (45 scripts, one process each)
+      - name: Offline suites (51 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b2 1
 
   test-unit-b4:
@@ -2159,7 +2159,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (214 scripts, one process each)
+      - name: Offline suites (216 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2253,7 +2253,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (65 scripts, one process each)
+      - name: Offline suites (70 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -3441,6 +3441,9 @@ jobs:
       - name: What do you want to get done? (after a credits purchase and on the balance page; the press pays the price shown, by keyboard, 360 to 1440 px, both themes; real browser, stub tools)
         run: node scripts/test-credits-start.js
 
+      - name: Run with my credits (on a tool's page and in the balance page's search; one charge per press, uncharged errors, the balance on top, a refund's answer that stays, the card line on refunds, support, pricing and home; real browser, stub tools)
+        run: node scripts/test-credits-run.js
+
       - name: Copied text carries no word joiner or no-break space the widow pass put in (real browser copy event)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-copy-joiners.js
 
@@ -3455,6 +3458,12 @@ jobs:
 
       - name: Tool page run control (free call solved in the page, a paid page shows its 402 quote; real browser, own paid-mode boot)
         run: node scripts/test-tool-run-button.js
+
+      - name: Pay with your wallet on a tool page (a fake browser wallet; exact price, every refusal, one payment a press, a closed page, what a failed call did with the money; real browser, own paid-mode boots, stub settlement)
+        run: node scripts/test-wallet-pay.js
+
+      - name: One payment sentence on every page that lists tools (card first while credits are on sale; the phone underline sits under its words; real browser, own port-0 boots)
+        run: node scripts/test-collection-pay-line.js
 
       - name: Google Analytics never loads on private-link pages (/r/, /m/; loads where consent allows; real browser, own port-0 boot)
         run: node scripts/test-ga-bearer-browser.js
@@ -3599,7 +3608,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (124 scripts, one process each)
+      - name: Offline suites (127 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3849,7 +3858,7 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1 && break; sleep 1; done
           curl -sf http://127.0.0.1:3000/health >/dev/null || { echo "server never became healthy"; tail -40 /tmp/unit-c-srv.log; exit 1; }
 
-      - name: Offline suites (45 scripts, one process each)
+      - name: Offline suites (46 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
       # The publish gate's package audit, as a dry run on every dev-branch push

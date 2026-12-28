@@ -1,6 +1,6 @@
 // The seller's own published example request, used for the unpaid probes of
-// that seller's own route (the quote probe and the paywall probe) and for
-// nothing else: as the JSON body of a POST, or as the query of a GET.
+// that seller's own route (the quote probe, the paywall probe, the live check
+// and the router's second opening request, src/router-probe.js) and for nothing else: as the JSON body of a POST, or as the query of a GET.
 //
 // A route that validates its input before its paywall answers a bare probe
 // (no parameters, `{}`, or the name-shaped placeholders of probeBodyFor) with
@@ -12,17 +12,21 @@
 // PRIVATE BY CONSTRUCTION. request-contract.js projects the shape and never the
 // sample, for every projection. This module is the one private use of a
 // sample: the example is read from the seller's document during a crawl into a
-// Map handed to the probe. It is never put on a tool row, the crawl cache, the
-// persisted index, a log line, an API, page or MCP answer, or an agent's
+// Map handed to the probe. It is never put on a tool row, the crawl cache, an
+// index row, a log line, an API, page or MCP answer, or an agent's
 // context.
 //
 // One copy outlives the crawl, in process memory only: ProbeExampleMemo below
 // keeps the last crawl's examples per seller origin (not the documents), so a
 // later crawl answered 304 for the OpenAPI, and a re-registration re-price,
 // probe with the same body the first crawl did. It is a module-private
-// instance in x402-index.js: no exported binding, no persist, snapshot, state
-// DB or replica path reads it, and it is bounded in bytes and emptied for an
-// origin that is removed. A process restart drops it.
+// instance in x402-index.js: no exported binding, snapshot or replica path
+// reads it, and it is bounded in bytes and emptied for an origin that is
+// removed. A process restart drops it.
+//
+// A second copy, of paid POST routes' bodies alone, is a private record in the
+// state database (src/seller-example-store.js: size, row and age bounds), read
+// only for the router's second unpaid request to a seller that refused `{}`.
 //
 // Bounded: a JSON object only (never an array or a scalar), at most
 // MAX_EXAMPLE_BYTES serialized and MAX_EXAMPLE_DEPTH deep, no
@@ -393,6 +397,12 @@ export function mergeProbeExamples(into, from) {
   return into;
 }
 
+/** The example body or query a live 402 publishes for its own route in the
+ *  discovery extension (extensions.bazaar.info.input), or null. */
+export function challengeExample(challenge, method) {
+  return isRecord(challenge) && isRecord(challenge.extensions) ? manifestEntryExample({ extensions: challenge.extensions }, method) : null;
+}
+
 const mapBytes = (m) => {
   let n = 0;
   if (m instanceof Map) for (const [k, v] of m) n += Buffer.byteLength(k, "utf8") + Buffer.byteLength(v, "utf8");
@@ -401,11 +411,14 @@ const mapBytes = (m) => {
 
 export const MEMO_MAX_BYTES = 8 * 1024 * 1024;
 export const MEMO_MAX_ORIGIN_BYTES = 256 * 1024;
+const MEMO_PARTS = Object.freeze(["manifest", "openapi", "live402"]);
+const partsBytes = (e) => MEMO_PARTS.reduce((n, part) => n + mapBytes(e[part]), 0);
 
 /**
  * The last crawl's examples per seller origin, in process memory only, split by
- * source: `manifest` (read from /.well-known/x402) and `openapi` (from
- * /openapi.json). Least recently written origin evicted first past
+ * source: `manifest` (read from /.well-known/x402), `openapi` (from
+ * /openapi.json) and `live402` (from a route's own 402, read by lookup() alone,
+ * so a crawl probes with what the documents publish as before). Least recently written origin evicted first past
  * MEMO_MAX_BYTES; an origin whose examples exceed MEMO_MAX_ORIGIN_BYTES is not
  * kept. `onDrop(origin, part)` runs for each part that leaves (evicted or
  * refused), so the caller can make the next read of that document
@@ -426,26 +439,26 @@ export class ProbeExampleMemo {
   #drop(origin, e) {
     this.#byOrigin.delete(origin);
     this.#bytes -= e.bytes;
-    if (this.#onDrop) for (const part of ["manifest", "openapi"]) if (e[part]) { try { this.#onDrop(origin, part); } catch { /* best-effort */ } }
+    if (this.#onDrop) for (const part of MEMO_PARTS) if (e[part]) { try { this.#onDrop(origin, part); } catch { /* best-effort */ } }
   }
   /** Replace one source's examples for an origin (an empty or null Map
    *  clears it). Returns false when they were not kept (over the per-origin
    *  bound); onDrop has then run for that part. */
   set(origin, part, examples) {
-    if (typeof origin !== "string" || (part !== "manifest" && part !== "openapi")) return false;
+    if (typeof origin !== "string" || !MEMO_PARTS.includes(part)) return false;
     const cur = this.#byOrigin.get(origin);
-    const next = { manifest: cur?.manifest ?? null, openapi: cur?.openapi ?? null, bytes: 0 };
+    const next = { manifest: cur?.manifest ?? null, openapi: cur?.openapi ?? null, live402: cur?.live402 ?? null, bytes: 0 };
     next[part] = examples instanceof Map && examples.size ? new Map(examples) : null;
-    next.bytes = mapBytes(next.manifest) + mapBytes(next.openapi);
+    next.bytes = partsBytes(next);
     let kept = true;
     if (next.bytes > this.#maxOrigin) {
       next[part] = null;
-      next.bytes = mapBytes(next.manifest) + mapBytes(next.openapi);
+      next.bytes = partsBytes(next);
       kept = false;
       if (this.#onDrop) { try { this.#onDrop(origin, part); } catch { /* best-effort */ } }
     }
     if (cur) { this.#byOrigin.delete(origin); this.#bytes -= cur.bytes; }
-    if (next.manifest || next.openapi) {
+    if (next.manifest || next.openapi || next.live402) {
       this.#byOrigin.set(origin, next);
       this.#bytes += next.bytes;
     }
@@ -463,6 +476,13 @@ export class ProbeExampleMemo {
     const out = new Map();
     if (e) { mergeProbeExamples(out, e.manifest); mergeProbeExamples(out, e.openapi); }
     return out;
+  }
+  /** The example for one route: the manifest's, the OpenAPI's, then its last 402's. */
+  lookup(origin, method, route) {
+    const e = this.#byOrigin.get(origin);
+    if (!e) return null;
+    for (const part of MEMO_PARTS) { const text = probeExampleFor(e[part], method, route); if (text != null) return text; }
+    return null;
   }
   /** Forget every origin `match` accepts, with no onDrop (the origin is gone). */
   purge(match) {

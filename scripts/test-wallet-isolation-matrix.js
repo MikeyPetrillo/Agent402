@@ -111,6 +111,8 @@ export const STORES = [
 // Routes with an id or a slug in their path that hold no one's record: pages,
 // static files, catalog entries and operator routes (token-authed elsewhere).
 export const PUBLIC_PARAM_ROUTES = new Set([
+  // A listing's badge picture, by an id from src/listed-places.json and no other (src/listed-badges.js).
+  "/listed/badge/:id.svg",
   "/answers/:id/card.svg", "/answers/:id/card.png", "/api/market/:chain/panel", "/fonts/:file", "/fixtures/:file", "/js/:file", "/media/:file",
   "/ref/:slug", "/reports/sample/:product", "/api/reports/sample/:product", "/integrations/:slug", "/learn/:slug", "/api/wholesale/v1/:family",
   "/og/:id.svg", "/og/:id.png", "/reports/insider/:ticker", "/reports/fund/:manager", "/reports/dossier/:ticker", "/__operator/tweet-images/:id",

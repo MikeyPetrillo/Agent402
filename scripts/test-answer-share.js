@@ -361,7 +361,7 @@ try {
   const waitUp = async () => { if (!(await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 }))) fail("server did not boot inside the 120 s deadline"); };
   await waitUp();
   // The tool as /openapi.json publishes it (description and parameters).
-  const answerDesc = async () => { const o = await (await fetch(`${B}/openapi.json`)).json(); const op = o.paths?.["/api/answer"]; if (!op) fail("/openapi.json lists /api/answer"); return JSON.stringify(op); };
+  const answerDesc = async () => { const o = await (await fetch(`${B}/openapi-full.json`)).json(); const op = o.paths?.["/api/answer"]; if (!op) fail("/openapi-full.json lists /api/answer"); return JSON.stringify(op); };
   { const d = await answerDesc(); ok(/share=true/.test(d) && /"share"/.test(d), "switch on: the catalog (openapi) offers share=true and its parameter"); }
   ok(/share=true/.test(await (await fetch(`${B}/privacy`)).text()) && /caller-supplied/.test(await (await fetch(`${B}/terms`)).text()), "switch on: /privacy and /terms describe shared answers");
   const SHARE = "/api/answer?q=what+is+x402&share=true";

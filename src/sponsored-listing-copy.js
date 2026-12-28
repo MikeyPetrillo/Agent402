@@ -11,7 +11,7 @@ import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
 import { sponsoredListingsEnabled, anyAdsShown, sellerAdsShown, sellerAdTextsServed, sellerAdsReadFirst, sellerAdUsdcTextsServed, sellerAdFreeTextsServed, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS } from "./sponsored-switch.js";
 import { legalSwitchDate } from "./legal-switch-days.js";
 import { CARD_REFUND_DAYS } from "./sponsored-budget.js";
-import { SELLER_ADS_TERMS_DATE, SELLER_AD_READ_FIRST_DATE, SELLER_AD_USDC_DATE, SELLER_AD_FREE_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsRunningSection, sellerAdsPrivacyItem, adsSaleLine } from "./seller-ads-copy.js";
+import { SELLER_ADS_TERMS_DATE, SELLER_AD_ABROAD_DATE, SELLER_AD_READ_FIRST_DATE, SELLER_AD_USDC_DATE, SELLER_AD_FREE_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsRunningSection, sellerAdsPrivacyItem, vatRegisterAsked, adsSaleLine } from "./seller-ads-copy.js";
 
 const YEARS_WORD = { 7: "seven" };
 
@@ -25,8 +25,10 @@ function withAdDates(own, env, today, records = true) {
 }
 /** Do the pages about ads say that a place can be given free (src/seller-ad-free.js)? */
 const freeSaid = (env) => sellerAdsShown(env) && sellerAdFreeTextsServed(env);
-/** The same for a page that says how USDC is handled (the advertising terms, the /privacy item): the day that text was written and the day SELLER_ADS_USDC last moved. */
-const withUsdcDate = (own, env, today) => legalSwitchDate(own, "SELLER_ADS_USDC", { on: sellerAdUsdcTextsServed(env), textDate: SELLER_AD_USDC_DATE, today });
+/** The same for a page that speaks of buyers abroad and of USDC (the advertising terms, the /privacy item): the day each text was written and the day SELLER_ADS_USDC last moved. */
+const withUsdcDate = (own, env, today) => legalSwitchDate(legalSwitchDate(own, "SELLER_ADS", { on: sellerAdTextsServed(env), textDate: SELLER_AD_ABROAD_DATE, today }), "SELLER_ADS_USDC", { on: sellerAdUsdcTextsServed(env), textDate: SELLER_AD_USDC_DATE, today });
+/** The same for /privacy, which names the EU's VAT register while it is asked (SELLER_AD_VAT_REGISTER). */
+const withRegisterDate = (own, env, today) => legalSwitchDate(own, "SELLER_AD_VAT_REGISTER", { on: sellerAdTextsServed(env) && vatRegisterAsked(env), textDate: SELLER_AD_ABROAD_DATE, today });
 /** The date of the ad pages served now. */
 export const adTextsDate = (env = process.env, today = new Date().toISOString().slice(0, 10)) => withAdDates(SPONSORED_TERMS_DATE, env, today);
 /**
@@ -72,7 +74,7 @@ const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
 export function withSponsoredDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
   // Switched off, only the page that still carries the item about held records (/privacy) keeps its date.
   const records = /Sellers who advertise their own service/.test(String(html));
-  return String(html).replace(DATE_LINE, (m, own) => { const d = withAdDates(own, env, today, records); return `last updated ${records ? withUsdcDate(d, env, today) : d}.`; });
+  return String(html).replace(DATE_LINE, (m, own) => { const d = withAdDates(own, env, today, records); return `last updated ${records ? withRegisterDate(withUsdcDate(d, env, today), env, today) : d}.`; });
 }
 
 const CSS = `

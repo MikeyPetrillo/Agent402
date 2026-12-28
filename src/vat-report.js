@@ -13,7 +13,8 @@
 //   - credits: a credits debit (rail "credits", the call the credits were
 //     spent on) by the key's billing country, unless the key's VAT number is
 //     verified (tax_status reverse-charge: a business, reverse charged).
-// Not counted: the credits pack itself (VAT falls on the calls it is spent
+// Not counted: a seller ad (src/seller-ads.js), sold to businesses only, whose
+// buyer accounts for the tax; the credits pack itself (VAT falls on the calls it is spent
 // on), marketplace sales and our own traffic.
 //
 // Gross is tax-included (prices are the same everywhere); the tax inside it
@@ -50,10 +51,12 @@ export function quarterBounds(q) {
   return [Date.UTC(y, first, 1), Date.UTC(y, first + 3, 1)];
 }
 
+/** Sold to businesses only, reverse charged (SELLER_AD_SLUG, src/seller-ads.js; held equal by scripts/test-vat-report.js). */
+const BUSINESS_ONLY = new Set(["seller-ad"]);
 const round = (x) => Number(x.toFixed(6));
 
 /**
- * Build the report from ledger rows ({ ts, priceUsd, rail, buyerCountry, taxStatus }).
+ * Build the report from ledger rows ({ ts, slug, priceUsd, rail, buyerCountry, taxStatus }).
  * Answers { quarters: { "YYYY-Qn": { eu: { CC: line }, uk: line|null } } },
  * a line being { grossUsd, taxUsd, calls, rate, card: { grossUsd, calls }, wallet: { grossUsd, calls } }.
  */
@@ -64,7 +67,7 @@ export function vatReport(rows) {
     const rate = Object.hasOwn(VAT_STANDARD_RATES, cc) ? VAT_STANDARD_RATES[cc] : null;
     const gross = Number(r?.priceUsd);
     const kind = r?.rail === "card" ? "card" : r?.rail === "usdc" ? "wallet" : r?.rail === "credits" && r?.taxStatus !== "reverse-charge" && r?.taxStatus !== "collected" ? "credits" : null;
-    if (rate === null || !kind || !(gross > 0)) continue;
+    if (BUSINESS_ONLY.has(r?.slug) || rate === null || !kind || !(gross > 0)) continue;
     const q = (quarters[quarterOf(r.ts)] ||= { eu: {}, uk: null });
     const blank = () => ({ grossUsd: 0, taxUsd: 0, calls: 0, rate, card: { grossUsd: 0, calls: 0 }, wallet: { grossUsd: 0, calls: 0 }, credits: { grossUsd: 0, calls: 0 } });
     const line = cc === "GB" ? (q.uk ||= blank()) : (q.eu[cc] ||= blank());

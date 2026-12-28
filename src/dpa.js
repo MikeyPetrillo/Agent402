@@ -19,10 +19,11 @@ import { COMPANY_MAILBOXES } from "./company.js";
 import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { companyPostalLine } from "./email.js";
 import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
+import { textDateRecorded, withDemandTextDate } from "./demand-notices.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { formInboxDpaSubject, formInboxDpaSubjects, formInboxDpaDuration, formInboxDpaRecipient, withFormInboxDate } from "./form-inbox-copy.js";
 
-export const DPA_DATE = "2026-12-17";
+export const DPA_DATE = "2026-12-28";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
 export const DPA_MAILBOX_ROW = Object.freeze({ category: "Mailbox", name: "Zoho Mail", gets: "Messages you send us, including data and rights requests" });
 
@@ -83,7 +84,7 @@ Agent402 (see <a href="/company">/company</a>). "You" are the business customer.
 send to a tool or model through the service (tool inputs, prompts, uploaded audio and files, memory
 documents, job and task results), you are the controller (or a processor for your own customer) and we are
 your processor (or sub-processor). For the data we collect to run, bill and protect the service (payment
-records, logs, rate limits, analytics), we are an independent controller, as the
+records, logs, rate limits, analytics, and the searches and tool requests kept on our demand board), we are an independent controller, as the
 <a href="/privacy">privacy policy</a> describes.</p>
 
 <h2>2. The processing</h2>
@@ -95,8 +96,10 @@ records, logs, rate limits, analytics), we are an independent controller, as the
   <li><b>Duration:</b> in memory for the call, then deleted, except: short caches of identical calls (up to
   one day), memory data until you delete it or its time to live ends, and job and task results
   for the periods the privacy policy states.${formInboxDpaDuration()} Nightly backups are deleted by the storage's retention rule after ${backupKeepDays()} days.</li>
-  <li><b>Instructions:</b> your calls and this addendum are your complete instructions. We process your data
-  for no other purpose, never sell it, and never use it to train a model.</li>
+  <li><b>Instructions:</b> your calls and this addendum are your complete instructions. We process the data
+  we handle for you as your processor for no other purpose, never sell it, and never use it to train a model.
+  Searches and tool requests kept on our demand board are not part of that data: the privacy policy says how long we
+  keep them${textDateRecorded() === null ? "" : " and when their wording can appear in a paid report"}.</li>
 </ul>
 
 <h2>3. Our commitments</h2>
@@ -176,5 +179,5 @@ the competent authority.</p>
 </section>
 </div>
 ${ledgerFooterCompact()}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withFormInboxDate(withRepresentativesDate(body)), robots: "noindex" });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withDemandTextDate(withFormInboxDate(withRepresentativesDate(body))), robots: "noindex" });
 }

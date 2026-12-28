@@ -114,6 +114,8 @@ const full = homeProofFigures({
   ok(some.map((f) => f.key).join(",") === "chains", "a missing or zero source is left out");
   const h = hero(ledgerHomePage("https://agent402.tools", catalog, {}, {}, [], { proof: some }));
   ok(!/id="hm-own-(uptime|paid|latency)"/.test(h) && placeholders(h).length === 0 && !/>0</.test((h.match(/<div class="hm-own"[\s\S]*?<\/div>/) || [""])[0]), "the left-out figures render nothing in their place");
+  { const { homeProofFigures } = await import("../src/home-proof.js"); const label = (n) => homeProofFigures({ chains: { value: { count: n }, at: 1 } })[0].label;
+    ok(label(1) === "chain live" && label(11) === "chains live", "one chain is a chain, not chains"); }
   // Zero is "nothing yet", never a figure: no "0 chains live", no uptime
   // from a window with no observations.
   const zeroChains = homeProofFigures({ chains: { value: { count: 0 }, at: AT.c }, latency: { value: { p50Ms: 90 }, at: AT.l } });

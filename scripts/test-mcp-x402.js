@@ -274,7 +274,7 @@ const SETTLED = { success: true, transaction: "0x" + "12".repeat(32), network: "
   ok(r.content.length === 1 && r.content[0].text === JSON.stringify(paymentRequiredOfResult(r)), "invalid payment: content[0].text is JSON.stringify of the object");
   ok(r._meta[MCP_PAYMENT_REQUIRED_META] === MPP_META[MCP_PAYMENT_REQUIRED_META] && !(X402_PAYMENT_RESPONSE_META in r._meta), "invalid payment: the MPP challenge rides along, a forged receipt does not");
   ok(paymentRequiredOfResult(buildInvalidPaymentResult(REQUIRED)).error === "Payment verification failed", "invalid payment: no reason -> a generic error");
-  ok(paymentRequiredOfResult(buildInvalidPaymentResult(REQUIRED, { reason: "x".repeat(500) })).error.length === 200, "invalid payment: the reason is bounded");
+  ok(paymentRequiredOfResult(buildInvalidPaymentResult(REQUIRED, { reason: "x".repeat(900) })).error.length === 500, "invalid payment: the reason is bounded");
   ok(buildInvalidPaymentResult({ x402Version: 2 }) === null && buildInvalidPaymentResult(null) === null, "invalid payment: an invalid PaymentRequired -> null");
 }
 

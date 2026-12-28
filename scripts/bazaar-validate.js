@@ -38,6 +38,7 @@
 // with no x402 on the connector included), 2 = the connector or the catalog
 // could not be read. A listed tool the catalog does not carry is skipped with
 // a note.
+import { readFullOpenapi } from "./lib/full-openapi.js";
 import { pathToFileURL } from "node:url";
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
 import { isCreditsOnlyRow } from "./lib/keepalive-plan.js";
@@ -203,7 +204,7 @@ export async function runMcpValidation({ target = TARGET, env = process.env, log
   const origin = String(env.LISTING_ORIGIN || target).replace(/\/+$/, "");
   const getJson = fetchJson || (async (url) => { const r = await fetch(url, { signal: AbortSignal.timeout(30_000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
   let pricing, spec;
-  try { [pricing, spec] = await Promise.all([getJson(`${target}/api/pricing`), getJson(`${target}/openapi.json`)]); } catch (e) {
+  try { [pricing, spec] = await Promise.all([getJson(`${target}/api/pricing`), readFullOpenapi((p) => getJson(`${target}${p}`))]); } catch (e) {
     log(`VALIDATOR UNREADABLE - the catalog could not be read (${String(e?.message || e).slice(0, 120)})`);
     return 2;
   }

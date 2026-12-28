@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (16 scripts, one process each)
+# @step 1: Offline suites (18 scripts, one process each)
 # Wildcard route bypass closed (@x402/core 2.21.0 dotAll fix — percent-encoded line terminators can't skip payment on /api/convert/* — offline)
 t node scripts/test-wildcard-route-bypass.js
 # Wildcard route tags and challenge contract (clean-room behavior test, offline)
@@ -22,6 +22,9 @@ t node scripts/test-direct-upstream-cost-guard.js
 # Direct upstream daily spend and balance words: alarms only, a 402 balance refusal served by OpenRouter, pagers (offline stubs)
 t node scripts/test-direct-upstream-spend.js
 t node scripts/test-gateway-resilience.js
+t node scripts/test-gateway-price-sort.js
+# A ":tee" model is never answered by another one, and its errors and routes say so (offline stubs, one paid boot)
+t node scripts/test-gateway-tee-models.js
 t node scripts/test-upstream-refusal.js
 t node scripts/test-llm-kit-spend.js
 t node scripts/test-upstream-costs.js

@@ -155,6 +155,31 @@ await check("unit-convert", { value: 1, from: "btu-per-hour", to: "watts" }, (o)
 await check("unit-convert", { value: 1, from: "statute miles", to: "kilometers" }, (o) => Math.abs(o.result - 1.609344) < 1e-6, "space + qualifier: statute miles → kilometers");
 await check("unit-convert", { value: 1, from: "metre", to: "centimeters" }, (o) => o.result === 100, "British singular: metre → centimeters");
 
+// Ordinary words and short forms, each named in the answer. "gallons" is one of
+// the tool's own search tags and was refused.
+for (const [from, to, want, fromUnit, toUnit] of [
+  ["gallon", "liters", 3.785411784, "us-gallons", "liters"], ["gallons", "l", 3.785411784, "us-gallons", "liters"], ["gal", "ml", 3785.411784, "us-gallons", "milliliters"],
+  ["imperial gallon", "liters", 4.54609, "uk-gallons", "liters"], ["quart", "pt", 2, "quarts", "pints"], ["US pint", "cups", 2, "pints", "cups"], ["uk pint", "ml", 568.26125, "uk-pints", "milliliters"],
+  ["cup", "tbsp", 16, "cups", "tablespoons"], ["fl oz", "ml", 29.5735295625, "fluid-ounces", "milliliters"], ["fluid ounce", "tsp", 6, "fluid-ounces", "teaspoons"], ["fl. oz.", "ml", 29.5735295625, "fluid-ounces", "milliliters"],
+  ["ton", "lbs", 2000, "us-tons", "pounds"], ["tonne", "kg", 1000, "tonnes", "kilograms"], ["long ton", "lb", 2240, "uk-tons", "pounds"], ["mile", "km", 1.609344, "miles", "kilometers"],
+  ["sq ft", "square inch", 144, "square-feet", "square-inches"], ["hr", "min", 60, "hours", "minutes"], ["kwh", "kj", 3600, "kilowatt-hours", "kilojoules"], ["\u00b0C", "\u00b0F", 33.8, "celsius", "fahrenheit"], ["Mb", "MB", 0.125, "megabits", "megabytes"],
+]) await check("unit-convert", { value: 1, from, to }, (o) => Math.abs(o.result / want - 1) < 1e-6 && o.fromUnit === fromUnit && o.toUnit === toUnit && o.from === from && o.to === to, `${from} → ${to}, named as ${fromUnit} and ${toUnit}`);
+for (const [from, re] of [["gallon", /US gallon.*"uk-gallons"/], ["pint", /US pint.*"uk-pints"/], ["ton", /US short ton.*"tonnes".*"uk-tons"/], ["cups", /US cup/], ["cal", /small calorie.*"kilocalories"/]])
+  await check("unit-convert", { value: 1, from, to: from }, (o) => re.test(o.note), `"${from}" says how it was read`);
+await check("unit-convert", { value: 1, from: "us-gallons", to: "liters" }, (o) => !("note" in o), "control: a unit named in full carries no note");
+for (const [from, to, re, label] of [
+  ["galon", "liters", /Closest accepted: us-gallons\..*Units of volume: .*fluid-ounces/, "a misspelling names the closest unit and the category's"],
+  ["cubic feet", "liters", /Closest accepted: .*cubic-meters/, "a unit we lack names its neighbors"],
+  ["nm", "km", /Closest accepted: nanometers, nautical-miles\./, "\"nm\" is two units, so neither is assumed"],
+  ["liters", "galon", /Unknown unit "galon".*Units of volume/, "the target too"],
+  ["oz", "cups", /mass.*"fluid-ounces"/, "ounces against a volume says which word to send"],
+  ["constructor", "km", /Unknown unit "constructor"/, "a word every object carries is not a unit"],
+  ["x".repeat(5000), "km", /^.{0,700}$/, "a long value is not echoed whole"],
+]) {
+  try { await bySlug["unit-convert"].handler({ value: 1, from, to }); fails.push(`unit-convert: "${from.slice(0, 20)}" to "${to}" should be a 400`); }
+  catch (e) { if (e.statusCode === 400 && re.test(e.message)) { pass++; console.log(`✓ unit-convert        ${label}`); } else fails.push(`unit-convert ${label}: ${e.statusCode} ${e.message}`); }
+}
+
 // ...AND A NAME THAT RESOLVES NOWHERE STILL GETS THE HONEST 400. The widening
 // must never turn an unknown unit into a guess. "poundal", "cubit" and "shaku"
 // are units the table does not carry ("pood" and "verst" were on this list

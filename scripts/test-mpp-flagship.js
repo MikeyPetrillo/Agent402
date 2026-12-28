@@ -83,13 +83,13 @@ try {
   const catalogPrice = (slug) => bySlug.get(slug)?.price;
 
   // /openapi.json
-  const spec = await (await get("/openapi.json")).json();
+  const spec = await (await get("/openapi-full.json")).json();
   const ops = [];
   for (const [p, item] of Object.entries(spec.paths || {})) for (const [m, op] of Object.entries(item)) ops.push({ method: m.toUpperCase(), path: p, op });
   const opOf = (slug) => { const e = bySlug.get(slug); return e && ops.find((o) => o.method === e.method && o.path === e.path); };
   for (const [i, f] of MPP_FLAGSHIP.entries()) {
     const o = opOf(f.slug);
-    ok(!!o, `${f.slug}: operation in /openapi.json`);
+    ok(!!o, `${f.slug}: operation in /openapi-full.json`);
     if (!o) continue;
     const offers = o.op["x-payment-info"]?.offers || [];
     ok(offers.some((x) => x.method === "tempo"), `${f.slug}: the 402 offers tempo (x-payment-info.offers)`);
@@ -99,7 +99,7 @@ try {
     ok(o.op["x-price"] === catalogPrice(f.slug), `${f.slug}: x-price equals the catalog price`);
   }
   const marked = ops.filter((o) => o.op["x-mpp-flagship"]).length;
-  ok(marked === MPP_FLAGSHIP.length, `exactly the list is marked in /openapi.json (${marked})`);
+  ok(marked === MPP_FLAGSHIP.length, `exactly the list is marked in /openapi-full.json (${marked})`);
   const top = spec["x-mpp-flagship"] || [];
   ok(JSON.stringify(top.map((r) => r.slug)) === JSON.stringify(MPP_FLAGSHIP_SLUGS), "top-level x-mpp-flagship lists the set in order");
   ok(top.every((r) => r.price === catalogPrice(r.slug) && r.method === bySlug.get(r.slug)?.method && r.path === bySlug.get(r.slug)?.path), "top-level x-mpp-flagship method, path and price match the catalog");

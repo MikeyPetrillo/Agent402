@@ -16,7 +16,6 @@ import { runInAbortableScope, drainSignal, clientGoneSignal } from "../drain-abo
 import { setActualCharge, chargesActualSpend, noteKeptCharge } from "../actual-charge.js";
 import { payerFromPaymentResponse, paymentHeaderOf } from "../payer.js";
 import { decideConfig, priceForDepth, DEPTHS } from "../decide/config.js";
-import { recordWish } from "../wish.js";
 import { payerFromRequest } from "../payer.js";
 import { openDecideLedger, hashToken, newCreditToken } from "../decide/ledger.js";
 import { validateParams, fitParamsToSchema } from "../decide/params.js";
@@ -94,12 +93,6 @@ export async function callService(path, body, { timeoutMs = 30_000, fetchImpl = 
 export function decideQuoteUsd(body) {
   const d = String(body?.depth ?? "plan").toLowerCase();
   return priceForDepth(DEPTHS.includes(d) ? d : "plan");
-}
-
-function fileGaps(gaps, req) {
-  for (const g of (gaps || []).slice(0, 4)) {
-    try { recordWish({ need: String(g).slice(0, 200), context: "decide gap", source: "decide", ip: req?.ip }); } catch { /* the board is best effort */ }
-  }
 }
 
 // Keyed like the router's spend guard: signed payer, else the verified Tempo
@@ -199,11 +192,10 @@ export function makeDecideHandler({ ledger, now = () => Date.now(), isOwnTraffic
     // The planner version and plan shape are kept with the decision for the
     // operator stats; neither is part of the answer.
     const { plannerVersion = null, shape = null, ...out } = answer || {};
-    fileGaps(out.gaps, req);
     // A 4xx/5xx is never charged. An empty plan is "nothing covers this", and
     // a plan whose fit judging failed is retrieval order, which /api/find gives
     // free: neither is sold as a decision.
-    if (!Array.isArray(out.plan) || !out.plan.length) throw Object.assign(bad(`No indexed tool covers this task yet.${notChargedOn(req)} The need was recorded.`, 422), { gaps: out.gaps || [] });
+    if (!Array.isArray(out.plan) || !out.plan.length) throw Object.assign(bad(`No indexed tool covers this task yet.${notChargedOn(req)}`, 422), { gaps: out.gaps || [] });
     if (out.judged === false) throw bad(`The decision could not be judged right now.${notChargedOn(req)} Retry shortly.`, 503);
     // The decision is kept here (money side) so execute can price from it;
     // its credit counts only once THIS payment settles.

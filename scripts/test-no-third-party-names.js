@@ -40,6 +40,7 @@ const HOST_RE = /[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
 const WORD_RE = /[a-z0-9][a-z0-9-]{2,}/gi;
 
 const README_BADGE_LINE = /^\[!\[[^\]\n]*\]\(https:\/\/[^\s()]+\)\]\(https:\/\/[^\s()]+\)$/;
+const BASE_REPORT_LINE_HASH = "fe5aa1f4e83bac2ed3d3";
 const LISTED_PLACES_FILE = "src/listed-places.json";
 const LISTED_PLACE_LINE = /^ {4}\{ "name": "[A-Za-z0-9][A-Za-z0-9 .]{1,23}", "url": "https:\/\/[^\s"]+", "kind": "[a-z-]+"(?:, "badge": "https:\/\/[^\s"]+")? \},?$/;
 const allowedLine = (file, line) =>
@@ -49,6 +50,10 @@ const allowedLine = (file, line) =>
   // README "Independent records" (owner decision 2026-11-12): a line that is one badge image
   // linking to the outside service that keeps the record, and nothing else.
   (file === "README.md" && README_BADGE_LINE.test(line)) ||
+  // The report line on the Base page (owner decision 2026-12-27): the approved sentence, word for
+  // word, in the page module and nowhere else. Kept as the line's hash, so this file names no one
+  // and any edit to the line is caught again.
+  (file === "src/market-page.js" && h(line) === BASE_REPORT_LINE_HASH) ||
   // /listed (owner decision 2026-12-25): the data file of the outside services that list us. A line
   // that is one entry and nothing else: a short name, the https address of our entry there, a kind,
   // and at most the address of that service's own badge.
@@ -78,6 +83,11 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
   ok(findHits("x.js", 'origin: "https://seller.example"', H, N).length === 0, "control: a placeholder host passes");
   ok(findHits("README.md", "[![zz](https://zzseller.invalid/b.svg)](https://zzseller.invalid/s)", H, N).length === 0, "a README line that is one badge linking to its record service passes");
   ok(findHits("README.md", "Bought from Zzcounterparty: [![zz](https://zzseller.invalid/b.svg)](https://zzseller.invalid/s)", H, N).length === 1 && findHits("docs/x.md", "[![zz](https://zzseller.invalid/b.svg)](https://zzseller.invalid/s)", H, N).length === 1, "a badge line with prose, or outside README.md, is still caught");
+  {
+    const report = readFileSync(new URL("../src/market-page.js", import.meta.url), "utf8").split("\n").filter((l) => h(l) === BASE_REPORT_LINE_HASH);
+    ok(report.length === 1 && findHits("src/market-page.js", report[0]).length === 0, "the approved report line on the Base page passes, once");
+    ok(findHits("src/blog.js", report[0]).length === 1 && findHits("CHANGELOG.md", report[0]).length === 1 && findHits("src/market-page.js", `${report[0]} `).length === 1, "the same line in another file, or changed by one character, is still caught");
+  }
   const place = '    { "name": "Zz Seller", "url": "https://zzseller.invalid/s/us", "kind": "mcp-directory", "badge": "https://zzseller.invalid/b.svg" },';
   ok(findHits(LISTED_PLACES_FILE, place, H, N).length === 0 && findHits(LISTED_PLACES_FILE, place.replace(/, "badge": "[^"]+"/, "").replace(/,$/, ""), H, N).length === 0, "a listed-places line that is one entry passes, with a badge or without");
   ok(findHits("src/listed-page.js", place, H, N).length === 1 && findHits("src/other.json", place, H, N).length === 1, "the same entry in any other file is still caught");

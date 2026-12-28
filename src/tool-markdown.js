@@ -89,6 +89,7 @@ function payLines(tool, { computePayable, mpp, baseUrl }) {
   const how = x402EvmOnly(tool)
     ? `Pay ${payWhat} over x402 with ${hasOnly ? railsOrFor(tool) : "USDC on an EVM chain"}${tool.longRunning ? orMpp : ""}.`
     : `Pay ${payWhat} over x402${orMpp}.`;
+  if (tool.creditsOnly === true) return [`Pay ${payWhat} from a prepaid credits key only; it takes no wallet payment. ${creditsSalesEnabled() ? `Buy prepaid credits by card at ${baseUrl}/credits and send` : "Send"} the key as \`Authorization: Bearer a402_<key>\`. The price comes off the balance only when the call succeeds.`];
   // The card way first, while credits are on sale and pay this route.
   const byCard = creditsSalesEnabled() && !(tool.identityBound || paysThirdParty(tool));
   const lines = [
@@ -149,7 +150,7 @@ export function toolMarkdown(baseUrl, tool, { computePayable = false, mpp = true
     "",
     fence(curlExample(baseUrl, tool), "bash"),
     "",
-    `Unpaid, it answers 402 with the quote. Request URL: ${url}`,
+    `Unpaid, it answers 402${tool.creditsOnly === true ? "" : " with the quote"}. Request URL: ${url}`,
     "",
     "## Example answer",
     "",

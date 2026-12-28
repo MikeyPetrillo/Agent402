@@ -122,6 +122,8 @@ export const EMPTY_RESULT_OK = new Map([
   ["nft-metadata", ["attributes"]],
   ["coin-profile", ["platforms"]],
   ["wikidata-entity", ["aliases"]],
+  // Only wordings read and approved for showing are listed; its topics and what to build stay checked.
+  ["demand-radar", ["radar"]],
 ]);
 
 // The answer says in fields that it holds nothing, or only part.

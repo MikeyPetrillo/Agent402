@@ -93,7 +93,7 @@
       if(ctl)ctl.abort();
       if(q.length<2){list.textContent='';status.textContent='';return}
       ctl=typeof AbortController==='function'?new AbortController():null;
-      fetch('/api/find?q='+encodeURIComponent(q),ctl?{signal:ctl.signal}:{}).then(function(r){return r.ok?r.json():null}).then(function(data){if(data)render(data,q)}).catch(function(){});
+      fetch('/api/find?record=false&q='+encodeURIComponent(q),ctl?{signal:ctl.signal}:{}).then(function(r){return r.ok?r.json():null}).then(function(data){if(data)render(data,q)}).catch(function(){});
     }
     input.addEventListener('input',function(){if(timer)clearTimeout(timer);timer=setTimeout(find,250)});
     /* ArrowDown from the field moves into the results; arrows walk them; ArrowUp from the first returns to the field */

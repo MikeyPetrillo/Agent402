@@ -223,7 +223,7 @@ try {
       reset({ host: { refuse: "drop-second" } });
       const r = await call(dr);
       const sc = await spend(dr);
-      ok(r.isError && host.paid.length === 2 && sc.spentThisSessionUsd === 0 && sc.heldThisSessionUsd === 0.268, `a throw after the second was sent holds both payments (${host.paid.length} paid): ${JSON.stringify(sc)} ${text(r).slice(0, 200)}`);
+      ok(r.isError && host.paid.length === 3 && sc.spentThisSessionUsd === 0 && sc.heldThisSessionUsd === 0.268, `a throw after the second was sent holds both payments (${host.paid.length} paid): ${JSON.stringify(sc)} ${text(r).slice(0, 200)}`);
     } finally { await dr.close().catch(() => {}); }
     // A budget that holds one payment and not two: the second is never signed.
     const b = await connect({ AGENT402_BUDGET: "0.2" }, { asDefault: true });

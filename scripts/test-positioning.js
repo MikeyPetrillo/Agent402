@@ -186,7 +186,7 @@ for (const file of ["CHANGELOG.md", "src/changelog.js"]) {
   // The wires follow the MPP switch, as the home h1 does.
   const keep = process.env.MPP_SECRET_KEY;
   const descOf = () => (companyPage("https://agent402.tools").match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
-  const sellOf = () => (companyPage("https://agent402.tools").match(/paid in USDC over ([^.]*)\./) || [])[1] || "";
+  const sellOf = () => (companyPage("https://agent402.tools").match(/paid with [^.]*USDC over ([^.]*)\./) || [])[1] || "";
   process.env.MPP_SECRET_KEY = "test-mpp-secret";
   const on = descOf(), sellOn = sellOf();
   delete process.env.MPP_SECRET_KEY;

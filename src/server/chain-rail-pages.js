@@ -1,7 +1,7 @@
 // The Stellar and Algorand marketplace pages: each rail's receipt strip and
 // 30-day activity scan, cached, and the /stellar and /algorand routes.
 //
-// Moved from src/server.js unchanged. Importing this module has no effect:
+// Moved from src/server.js. Importing this module has no effect:
 // the exported function runs the moved code, and src/server.js calls it at the
 // line the code held (its `// @inline` marker), so every route registers, and
 // every environment read happens, in the same order as before. The moved
@@ -17,7 +17,7 @@ import { stellarPage, stellarSellers } from "../stellar-page.js";
 import { algorandPage, algorandSellers } from "../algorand-page.js";
 
 export function registerChainRailPages(app, ctx) {
-const { BASE_URL, chainPageExtras, chainPayable, getIndexSnapshot, hostEntryFigures, htmlCache, labelledSnapshotAsync, sendErrorPage, sendAdPage, urlHostOf } = ctx;
+const { BASE_URL, chainPageExtras, chainPayable, getIndexSnapshot, hostEntryFigures, htmlCache, labelledSnapshotAsync, memoSurfaceAsync, sendErrorPage, sendAdPage, urlHostOf } = ctx;
 // @inline-begin
 // /stellar's receipt strip reuses stellarRail with the same 60s cache
 // discipline the /revenue page applies: a public page must not turn every
@@ -82,10 +82,10 @@ async function getStellarActivityFor(wallet) {
 // timeouts internally); a flake renders the honest "unavailable" line.
 app.get("/stellar", async (req, res) => {
   if (railNotOffered(CHAIN_PAGES.stellar.caip2)) return htmlCache(res, 300, 900).send(operatorNoticePage(BASE_URL, "chain", { path: "/stellar", name: "Stellar" }));
-  try {
+  const build = async (seller) => {
     const snapshot = getIndexSnapshot();
     const sellers = stellarSellers(snapshot);
-    const q = String(req.query.seller || "").toLowerCase().slice(0, 253);
+    const q = String(seller || "").toLowerCase().slice(0, 253);
     const picked = (q && sellers.find((s) => !s.local && urlHostOf(s.homepage || s.origin) === q)) || sellers.find((s) => s.local) || null;
     const selfWallet = (process.env.STELLAR_WALLET_ADDRESS || "").trim();
     const wallet = picked && !picked.local ? picked.stellarWallet : selfWallet;
@@ -94,7 +94,13 @@ app.get("/stellar", async (req, res) => {
       ? { local: !!picked.local, host: picked.local ? null : urlHostOf(picked.homepage || picked.origin), name: picked.displayName || null }
       : null;
     const html = stellarPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, stellarWallet: selfWallet || undefined, host: hostEntryFigures("stellar"), payable: chainPayable("stellar"), ...chainPageExtras("stellar") });
-    if (req.query.seller) return htmlCache(res, 120, 600).send(html);
+    // Missing a chain read, the page is kept 2 s at most, not a minute.
+    return { html, partial: !rail || !activity };
+  };
+  try {
+    if (req.query.seller) return htmlCache(res, 120, 600).send((await build(req.query.seller)).html);
+    // The plain page is one shared build a minute, as /base is.
+    const { html } = await memoSurfaceAsync("market:stellar", 60_000, () => build(""));
     sendAdPage(req, res, html, "chain", { network: CHAIN_PAGES.stellar.caip2 });
   } catch (e) {
     sendErrorPage(res, 500);
@@ -172,10 +178,10 @@ async function getAlgorandActivityFor(wallet) {
 // (6s timeouts internally); a flake renders the honest "unavailable" line.
 app.get("/algorand", async (req, res) => {
   if (railNotOffered(CHAIN_PAGES.algorand.caip2)) return htmlCache(res, 300, 900).send(operatorNoticePage(BASE_URL, "chain", { path: "/algorand", name: "Algorand" }));
-  try {
+  const build = async (seller) => {
     const snapshot = getIndexSnapshot();
     const sellers = algorandSellers(snapshot);
-    const q = String(req.query.seller || "").toLowerCase().slice(0, 253);
+    const q = String(seller || "").toLowerCase().slice(0, 253);
     const picked = (q && sellers.find((s) => !s.local && urlHostOf(s.homepage || s.origin) === q)) || sellers.find((s) => s.local) || null;
     const selfWallet = (process.env.ALGORAND_WALLET_ADDRESS || "").trim();
     const wallet = picked && !picked.local ? picked.algorandWallet : selfWallet;
@@ -190,7 +196,13 @@ app.get("/algorand", async (req, res) => {
       ? { local: !!picked.local, host: picked.local ? null : urlHostOf(picked.homepage || picked.origin), name: picked.displayName || null }
       : null;
     const html = algorandPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, algorandWallet: selfWallet || undefined, host: hostEntryFigures("algorand"), payable: chainPayable("algorand"), ...chainPageExtras("algorand") });
-    if (req.query.seller) return htmlCache(res, 120, 600).send(html);
+    // Missing a chain read, the page is kept 2 s at most, not a minute.
+    return { html, partial: !rail || !activity };
+  };
+  try {
+    if (req.query.seller) return htmlCache(res, 120, 600).send((await build(req.query.seller)).html);
+    // The plain page is one shared build a minute, as /base is.
+    const { html } = await memoSurfaceAsync("market:algorand", 60_000, () => build(""));
     sendAdPage(req, res, html, "chain", { network: CHAIN_PAGES.algorand.caip2 });
   } catch (e) {
     sendErrorPage(res, 500);

@@ -67,7 +67,7 @@ let proc = await boot(MPP_ENV);
 try {
   // The helper runs in THIS process too, so give it the same env.
   Object.assign(process.env, MPP_ENV, { WALLET_ADDRESS: TREASURY, NETWORK: "base", STRIPE_SECRET_KEY: "", STRIPE_PROFILE_ID: "" });
-  const openapi = await (await fetch(`${B}/openapi.json`)).json();
+  const openapi = await (await fetch(`${B}/openapi-full.json`)).json();
   const ops = [];
   for (const [path, item] of Object.entries(openapi.paths)) {
     for (const [method, op] of Object.entries(item)) if (op?.["x-payment-info"]) ops.push({ method: method.toUpperCase(), path, info: op["x-payment-info"] });
@@ -125,13 +125,13 @@ try {
 // ---- 2. MPP off: no MPP offer published anywhere
 proc = await boot({ MPP_SECRET_KEY: "", TEMPO_API_KEY: "", PAYMENT_NETWORKS: "base" });
 try {
-  const openapi = await (await fetch(`${B}/openapi.json`)).json();
+  const openapi = await (await fetch(`${B}/openapi-full.json`)).json();
   let mppOffers = 0;
   for (const item of Object.values(openapi.paths)) for (const op of Object.values(item)) {
     const info = op?.["x-payment-info"];
     if (info) mppOffers += (info.offers || []).length + (info.protocols || []).filter((p) => p.mpp).length;
   }
-  ok(mppOffers === 0, `with MPP switched off, /openapi.json publishes no MPP offer (found ${mppOffers})`);
+  ok(mppOffers === 0, `with MPP switched off, /openapi-full.json publishes no MPP offer (found ${mppOffers})`);
   const r = await fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   ok(r.status === 402 && !r.headers.get("www-authenticate"), "and the 402 carries no Payment challenge");
   const wk = await (await fetch(`${B}/.well-known/x402`)).json();

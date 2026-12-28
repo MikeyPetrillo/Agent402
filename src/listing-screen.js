@@ -3113,6 +3113,12 @@ function unreadableLanguage(raw, words) {
   for (const w of words) { if (DESCRIBE_EN_FUNCTION.has(w)) en++; if (DESCRIBE_FOREIGN_FUNCTION.has(w)) foreign++; }
   return foreign >= 2 && foreign > en;
 }
+/** `text` less its sentences in a language the screen can't read, and whether there are any. The screen drops those
+ *  unread: that says nothing about what they mean. */
+export function readableSentences(text) {
+  const all = describeSentences(String(text ?? "")).map((s) => s.text), kept = all.filter((s) => !unreadableLanguage(s, s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []));
+  return { text: kept.join(" "), unread: kept.length < all.length };
+}
 const DESCRIBE_FOREIGN_WORD = /[\p{L}\p{N}]+/gu;
 const DESCRIBE_WORD_ANY = /[\p{L}\p{N}]+/gu;
 const leadWord = (words) => { let i = 0; while (i < words.length && (DESCRIBE_LEAD_SKIP.has(words[i]) || /^\d+$/.test(words[i]))) i++; return i; };

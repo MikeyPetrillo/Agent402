@@ -3,7 +3,7 @@ title: "Agent402 Plugin"
 description: "Discover and call 500+ pay-per-call web tools via x402 payments (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar and Algorand; USDG on Robinhood Chain; USD1 on BNB Chain, 12 chains) through Agent402"
 tags: [x402, tools, api, payments, agents, agentic-commerce]
 name: agent402
-version: 2.29.16
+version: 2.29.17
 integration: http-api
 chains: [base]
 requires:
@@ -181,7 +181,7 @@ GET https://agent402.tools/.well-known/x402
 
 ### Paid Tool Endpoints (x402 payment required)
 
-Every tool in the catalog is a paid endpoint. Calling it without payment returns HTTP 402 with the exact price and payment terms. Use the x402 payment flow below.
+Every wallet-paid tool in the catalog is a priced endpoint. Calling it without payment returns HTTP 402 with the exact price and payment terms. Use the x402 payment flow below.
 
 **Tool URL pattern:** `https://agent402.tools{path}` where `{path}` comes from the `route` field in `/api/find` or `/api/pricing` results.
 
@@ -322,10 +322,10 @@ Then call `complete_x402_request` with the returned `requestId` to get the resul
 
 - **No signup or API key required.** The USDC payment via x402 is the only credential. The wallet address is the identity.
 - **Deterministic utilities.** No LLM in the serving path of the utility tools: a pure-computation tool returns the same output for the same input, and a live-data tool returns its source's current reading. The `/v1` model gateway and the report products are model-backed and say so.
-- **Idempotency.** For safe retries, pass an `Idempotency-Key` header. If the same key + endpoint is replayed, the cached result is returned without re-charging.
+- **Idempotency.** For safe retries, pass an `Idempotency-Key` header. The same key, endpoint and body from the same wallet within 10 minutes returns the first result without charging again, even under a new signature. A contract wallet (a smart account) must resend the exact same signed payment: a new signature there is a new charge.
 - **Price range.** Most single tools cost $0.001 to $0.02; the routing tiers top out at $3.30 (`route-execute-pro`), multi-tool skill packs run $0.001 to $0.099, and the report products run $0.60 to $2.00 (`POST /v1/domain-audit` $0.60 through `POST /v1/ticker-pack` $2.00: same endpoints a human buys by card at https://agent402.tools/reports for $2 to $5, a price that includes payment processing). **Don't hardcode a `maxPayment` cap**; read the exact price from `/api/pricing` (or the `402` quote) before paying, so you never under-cap and fail a legitimate call.
 - **Free discovery.** The endpoints `/api/find`, `/api/pricing`, `/api/route`, `/api/leaderboard`, `/.well-known/x402`, and `/api/reliability` are all free and require no payment.
 - **MCP connector.** For direct MCP access (outside Base MCP), paste `https://agent402.tools/mcp` into any MCP client. Pure-CPU tools run free there (rate-limited); wallet-only tools are payable on the connector in the call, over x402 or MPP (the connector answers with an `isError` tool result whose first text block is the x402 PaymentRequired as JSON, whose following text names every way to pay and whose `_meta["org.paymentauth/payment-required"]` carries the MPP challenges; an x402 MCP client sends the signed payment back in `_meta["x402/payment"]`, an mppx client the credential in `_meta["org.paymentauth/credential"]`; a presented MPP credential that is refused answers JSON-RPC `-32043`, and a call on the tasks path answers `-32042`), or run the `agent402-mcp` npm package with a funded wallet or a prepaid credits key, where sold or already issued.
-- **Other ways to pay.** Every paid route also accepts MPP (Machine Payments Protocol) on the same 402 (USDC on Base/Celo, or natively on Tempo). A prepaid credits key, where sold or already issued (https://agent402.tools/credits says whether credits are on sale), pays Agent402's own services with `Authorization: Bearer a402_...`, debited only on a successful call; the routes that buy from an outside seller (the route-execute tiers, `seller-payability`, `decide-execute`, the flight routes) need a wallet payment.
+- **Other ways to pay.** Every wallet-paid route also accepts MPP (Machine Payments Protocol) on the same 402 (USDC on Base/Celo, or natively on Tempo). A prepaid credits key, where sold or already issued (https://agent402.tools/credits says whether credits are on sale), pays Agent402's own services with `Authorization: Bearer a402_...`, debited only on a successful call; the routes that buy from an outside seller (the route-execute tiers, `seller-payability`, `decide-execute`, the flight routes) need a wallet payment.
 - **Open source.** The full server is AGPL-3.0-licensed at https://github.com/MikeyPetrillo/Agent402 -- read every line, self-host, or fork.
 - **Settlement.** Payments made through this plugin settle on-chain to `agent402.base.eth` on Base mainnet, verifiable on Basescan.

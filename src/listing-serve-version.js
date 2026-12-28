@@ -10,7 +10,9 @@
 // beside the version, so a change to them fails there until this is raised.
 // 41: each row keeps a price column (src/tool-directory-price.js), read by the directory price filter and sort.
 // 42: the offer tokens of a seller envelope are read together (src/listing-text.js); one that reads as an instruction carries no offers.
-export const LISTING_SERVE_VERSION = 42;
+// 43: no rule changed (a source's comment did); the rows it rewrites come out the same.
+// 44: no rule changed (src/listing-screen.js gained readableSentences, which no row reads); the rows it rewrites come out the same.
+export const LISTING_SERVE_VERSION = 44;
 // The sources the version stands for (scripts/test-listing-serve-version.js).
 export const LISTING_SERVE_SOURCES = Object.freeze([
   "src/listing-text.js",

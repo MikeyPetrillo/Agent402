@@ -26,7 +26,8 @@
 //             A served /tools/<slug> page as { lead, body, about }: prose
 //             above the first h2, the template's prose below it, and the
 //             tool's own Details paragraph. Not counted: pre, code, tables,
-//             figures, nav and the h1. Entities read as the characters they
+//             figures, nav, the h1 and anything hidden until a control is
+//             used. Entities read as the characters they
 //             show. A word holds a letter or a digit.
 //   fragment  (test-pack-page-words, test-changelog-archive)
 //             fragmentProseWords, packPageProse
@@ -206,9 +207,34 @@ export const aboutMaxFor = (slug) => (SUMMARIZED.has(slug) ? TOOL_ABOUT_MAX_SUMM
 
 const dropAll = (s, re) => { let prev; do { prev = s; s = s.replace(re, " "); } while (s !== prev); return s; };
 
+// The elements a page keeps hidden until a control is used, dropped whole:
+// their words are not on the screen a reader arrives at, so they take none of
+// its budget (a wallet's payment steps appear after a press). A <section> is
+// read: a control's own section is hidden only until its script has loaded.
+function dropHidden(html) {
+  const out = [], open = []; // open: tags inside the hidden element being dropped
+  let at = 0, m;
+  const re = /<(\/?)([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  while ((m = re.exec(html))) {
+    const tag = m[2].toLowerCase();
+    if (open.length) {
+      if (tag !== open[0]) continue;
+      if (!m[1]) { open.push(tag); continue; }
+      open.pop();
+      if (!open.length) at = re.lastIndex;
+    } else if (!m[1] && tag !== "section" && !VOID.has(tag) && / hidden(?=[\s=]|$)/i.test(m[3].replace(/"[^"]*"|'[^']*'/g, ""))) {
+      out.push(html.slice(at, m.index), " ");
+      open.push(tag);
+      at = html.length;
+    }
+  }
+  out.push(html.slice(at));
+  return out.join("");
+}
+
 /** The words (a list) of a tool page fragment's prose. */
 export function toolProseWordList(html) {
-  let s = stripScripts(String(html ?? ""));
+  let s = dropHidden(stripScripts(String(html ?? "")));
   for (const re of [/<pre\b[^>]*>[\s\S]*?<\/pre\s*>/gi, /<code\b[^>]*>[\s\S]*?<\/code\s*>/gi, /<table\b[^>]*>[\s\S]*?<\/table\s*>/gi,
     /<figure\b[^>]*>[\s\S]*?<\/figure\s*>/gi, /<nav\b[^>]*>[\s\S]*?<\/nav\s*>/gi, /<h1\b[^>]*>[\s\S]*?<\/h1\s*>/gi,
     // A control's label (the run button) is not a sentence of the page.

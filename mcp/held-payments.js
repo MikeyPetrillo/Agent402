@@ -120,12 +120,14 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
       update((rows) => [...rows, { id, micro, until, pid, ...(keys.length ? { outside: keys } : {}) }]);
       return id;
     },
+    /** Whether the row `id` is still held, as far as can be told. */
+    has(id) { const { doc, ok } = read(); return !ok || rowsOf(doc).some((r) => r.id === id); },
     /** Remove a row (its outcome is booked elsewhere). */
     remove(id) { if (typeof id === "string" && id) { update((rows) => rows.filter((r) => r.id !== id)); own.delete(id); } },
     /** At start: the unexpired rows a stopped server left, taken over by this
      *  process in the same step; a row marked with an outside seller is booked
      *  to today's outside totals in that write and its mark cleared.
-     *  [{ usd, until, outsideBooked }] */
+     *  [{ id, usd, until, outsideBooked }] */
     adopt() {
       let taken = [];
       const t = now();
@@ -149,7 +151,7 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
       }, { keep: false, waitMs: LOCK_ADOPT_WAIT_MS });
       if (!ok) return [];
       for (const h of taken) own.set(h.id, h.until);
-      return taken.map(({ usd, until, outsideBooked }) => ({ usd, until, outsideBooked }));
+      return taken;
     },
     /** True when the file holds ROWS_MAX unexpired rows or more (or cannot be
      *  read): no new payment may be sent until rows expire, since a row past

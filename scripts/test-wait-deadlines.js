@@ -70,6 +70,7 @@ const ALLOW = [
   // Drivers and retries whose count is the point.
   ["scripts/test-challenge-size.js", "attempt <= 2", RETRY],
   ["scripts/test-free-tool-bounds.js", "attempt < 3", "the best of three timing attempts; the count is the measurement, not a wait"],
+  ["scripts/test-mcp-tasks-pg.js", "for (let i = 0; i < 3; i++) {", "up to three measured writes of a 60 MB result, each beside its own baseline, stopping at the first under its bound; the count is the measurement, not a wait"],
   ["scripts/test-ledger-journal-redis-pg.js", "i < 2000", "drives the drain with jittered work each turn; the count is the workload, not a wait"],
   ["scripts/test-leaderboard-log-cache-scan.js", "i < 40", "measures memory settling under a growing pause; the count is the measurement, not an outcome wait"],
   ["scripts/test-mcp-self-consistency.js", "attempt <= 2", RETRY],

@@ -76,7 +76,7 @@ const inputFieldsOf = (pr) => {
 };
 // The bounds an input field carries that a buyer's value is held to.
 const INPUT_CONSTRAINTS = ["enum", "const", "maxLength", "minLength", "maximum", "minimum", "maxItems", "minItems", "format"];
-const isPointer = (ex) => !!ex && typeof ex === "object" && ex.truncated === true && /openapi\.json/.test(String(ex.note || ""));
+const isPointer = (ex) => !!ex && typeof ex === "object" && ex.truncated === true && /openapi/.test(String(ex.note || ""));
 const exampleOf = (pr) => pr?.extensions?.bazaar?.info?.output?.example;
 
 // Sample fields an owner decision removed on purpose, by slug: the field is
@@ -98,6 +98,9 @@ export const REMOVED_SAMPLE_FIELDS = Object.freeze({
   "coin-profile": Object.freeze(["description", "sentimentUpPct", "watchlistUsers"]),
   "rwa-asset": Object.freeze(["image", "webSlug", "lastUpdated"]),
   "coin-categories": Object.freeze([]),
+  // 2026-12-27: the report was rebuilt around topics (778e9d16d, d3b135590).
+  // These board counters are no longer in its answer; the free /api/wishes has them.
+  "demand-radar": Object.freeze(["totalWishes", "distinctClusters", "buildThreshold", "qualifiedClusters", "qualifyMinCallers", "qualifyMinSpanHours"]),
 });
 
 /** A base listing's text with each reworded source credit in its current
@@ -120,7 +123,8 @@ export function withCurrentCredits(text) {
 // e97496710: column types read with a zero-row type query). weather-current,
 // weather-daily and weather-hourly (2026-12-16, c8f34964f): the field and unit list
 // moved from the description into the listing's output schema, inside the
-// listing byte budget.
+// listing byte budget. llm and llm-pro (2026-12-27, 675b05d96): the ids that
+// shut down on 2027-01-14 left the list of models to ask for.
 export const RESOURCED_DESCRIPTIONS = Object.freeze({
   "github-repo": "2026-12-05",
   "favicon-grab": "2026-12-14 29e97443c",
@@ -129,6 +133,8 @@ export const RESOURCED_DESCRIPTIONS = Object.freeze({
   "weather-current": "2026-12-16 c8f34964f",
   "weather-daily": "2026-12-16 c8f34964f",
   "weather-hourly": "2026-12-16 c8f34964f",
+  "llm": "2026-12-27 675b05d96",
+  "llm-pro": "2026-12-27 675b05d96",
 });
 
 /** A base listing's text with each spaced dash closed up: the no-dash copy
@@ -189,7 +195,7 @@ export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS, re
   ok(listingLosses(pr("abcdef", { a: 1 }), pr("abc", { a: 1 }))[0]?.startsWith("description"), "control: a shorter description is a loss");
   ok(listingLosses(pr("Hash text - fast. Max 2^53 - 1.", { a: 1 }), pr("Hash text: fast. Max 2^53-1.", { a: 1 })).length === 0 && listingLosses(pr("Hash text - fast.", { a: 1 }), pr("Hash text; fast.", { a: 1 })).length === 0, "control: a spaced dash the no-dash rule rewrote (to \": \", \"; \" or closed up) is not a loss");
   ok(/description/.test(listingLosses(pr("Hash any text - fast.", { a: 1 }), pr("Hash text: fast.", { a: 1 }))[0] || ""), "control: a shorter lead beside a rewritten dash is still a loss");
-  ok(/pointer/.test(listingLosses(pr("a", { a: 1 }), pr("a", { truncated: true, note: "full example in /openapi.json" }))[0] || ""), "control: a sample that became the pointer is a loss");
+  ok(/pointer/.test(listingLosses(pr("a", { a: 1 }), pr("a", { truncated: true, note: "full example: /openapi.json?tool=a" }))[0] || ""), "control: a sample that became the pointer is a loss");
   ok(/lost a/.test(listingLosses(pr("a", { a: 1, b: 2 }), pr("a", { b: 2 }))[0] || ""), "control: a sample missing a field is a loss");
   ok(listingLosses({ slug: "token-safety", ...pr("a", { verdict: "x", flags: [] }) }, pr("a", { flags: [] })).length === 0 && /lost verdict/.test(listingLosses({ slug: "other", ...pr("a", { verdict: "x" }) }, pr("a", {}))[0] || ""), "control: a field an owner decision removed is excused for its slug only");
   const slugged = (d, ex) => ({ slug: "z-tool", ...pr(d, ex) });

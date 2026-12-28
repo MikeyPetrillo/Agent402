@@ -123,9 +123,9 @@ try {
   ok(!clipRow || clipRow.quoted === undefined, "the fixed-price clip route is not marked quoted");
   ok(!quotedPaths.includes(VIDEOS_PATH) || /\/v1\/videos\/generations/.test(pricing?.llmGateway?.pricing || ""), "the llmGateway pricing sentence names every quoted shape it marks");
   ok(flatJson.includes("/v1/chat/completions"), "/api/pricing still lists the base route");
-  const openapi = await (await fetch(`${B}/openapi.json`)).json();
+  const openapi = await (await fetch(`${B}/openapi-full.json`)).json();
   const op = openapi?.paths?.["/v1/chat/completions"]?.post;
-  ok(op?.["x-price"] === "$0.02", `/openapi.json keeps the base route's list price (x-price ${op?.["x-price"]})`);
+  ok(op?.["x-price"] === "$0.02", `/openapi-full.json keeps the base route's list price (x-price ${op?.["x-price"]})`);
 
   // 2b. ...and every surface that publishes that fixed number SAYS the price
   // depends on the model, or is a surface the change cannot make stale. A
@@ -146,7 +146,7 @@ try {
   const byModelEps = eps.filter((e) => e.pricedByModel).map((e) => e.path);
   ok(byModelEps.length > 0 && byModelEps.every((p) => p.startsWith("/v1/") && !p.startsWith("/v1/metered/")),
     `only flat /v1 routes are flagged (${byModelEps.length}: ${byModelEps.slice(0, 4).join(", ")})`);
-  ok(op?.description?.includes(PRICED_BY_MODEL_NOTE), "/openapi.json says it in the operation description, beside the price");
+  ok(op?.description?.includes(PRICED_BY_MODEL_NOTE), "/openapi-full.json says it in the operation description, beside the price");
   const hashOp = openapi?.paths?.["/api/hash"]?.get || openapi?.paths?.["/api/hash"]?.post;
   ok(hashOp && !hashOp.description?.includes(PRICED_BY_MODEL_NOTE), "an unaffected operation does not carry the note");
 

@@ -19,6 +19,7 @@ import { NAMED_CLIENT_BUDGET_MULTIPLIER, unpaidQuoteBudgetPerHour } from "./unpa
 import { CRAWLER_UA, PROBE_UA, ROUTER_UA, FETCH_UA, FETCH_TOKEN, BROWSER_FETCH_UA, SITE_CRAWL_UA, SITE_CRAWL_TOKEN, CRAWLER_TOKEN, RETIRED_BARE_UA, SUGGEST_UA } from "./user-agents.js";
 import { ROBOTS_CACHE_MS, ROBOTS_UNREADABLE_CACHE_MS, ROBOTS_BRAND_TOKEN, ROBOTS_UNGATED_READS } from "./tools/robots-gate.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
+import { EXPIRY_DAYS } from "./seller-example-store.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
 import { LARGE as LARGE_CRAWL } from "./tools/crawl-large-kit.js";
 import { crawlIntervalLabel, slowOriginIntervalLabel, spanLabel, LIVE_QUOTE_MAX_AGE_MS, QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS, ROUTE_PROBE_MIN_INTERVAL_MS, PAYWALL_PROBE_MORE_ROUTES, PAYWALL_SCORING_PER_CYCLE, PAYWALL_SCORING_MIN_GAP_MS } from "./crawl-cadence.js";
@@ -51,7 +52,7 @@ const SECTIONS = [
       `Agent402 publishes an index of services that advertise machine payments over x402 or MPP. For each x402 origin in it, the crawler reads <code>/robots.txt</code>, the x402 manifest at <code>/.well-known/x402</code>, and <code>/openapi.json</code> to name and describe the routes. When an origin publishes no manifest, it also tries <code>/agents.json</code>, then <code>/llms.txt</code>.`,
       `It sends an unpaid request to paid routes the index lists, to read the price and payment networks in their 402 challenge. A route already read is asked again after ${esc(span(LIVE_QUOTE_MAX_AGE_MS))}, sooner only when the price your own documents state for it moves far from the one it quoted, or when you register again at <a href="/sell">/sell</a>.${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? ` The scheduled crawl sends a route this price request at most once in ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}. One more is sent inside that time when the first got a server error, a redirect or no answer, when a route your documents do not list answered not found, or when the price your documents state has changed since.` : ""} This request skips a route your own documents mark free. A <code>POST</code> goes only to a route your documents mark paid (a price, payment terms, or a listing in <code>/.well-known/x402</code>), and carries one body at most: after an answer other than a 402, no second body is sent. A route that answers the request itself without a 402 (a success, a 400 or a 429) is not asked again for ${esc(span(QUOTE_REFUSED_BACKOFF_MS))}, and each further such answer doubles the wait, up to ${esc(span(QUOTE_REFUSED_BACKOFF_MAX_MS))}; registering again lifts the wait. The check that a site's paid routes still ask for payment is one request to a paid route, on a rotation across the index, with the example input your own documents give (a <code>GET</code>'s parameters, a <code>POST</code>'s body, else an empty JSON body)${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? `; a body answered without a 402 is not sent again for ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}` : ""}. When that route refuses the shape of our request, another may be asked, at most ${1 + PAYWALL_PROBE_MORE_ROUTES} in one check${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? `; when the last refuses it too, the check is not repeated for ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}. It` : ", and it"} runs at most once in ${esc(span(LIVE_QUOTE_MAX_AGE_MS))}, whatever it found, for a site whose paid routes are all priced above what our router buys, or sooner when you register again.${PAYWALL_SCORING_PER_CYCLE > 0 ? ` A site with fewer than ${esc(String(MIN_SAMPLES.paywallUptime))} such checks in its ${esc(String(REPUTATION_WINDOW_DAYS))}-day reputation window, too few to score, gets one more each crawl cycle from a small allowance, at least ${esc(span(PAYWALL_SCORING_MIN_GAP_MS))} after its last, until it has them.` : ""}`,
       `When an origin claims to have moved from another, it reads <code>/.well-known/agent402-succession</code> on both to confirm it. When anyone asks for a seller's owner detail, it reads <code>/.well-known/agent402-owner</code> on its origin to confirm it. For the MPP index, it confirms a server's <code>WWW-Authenticate: Payment</code> challenge with a single unpaid request that carries no example input, and may read its <code>/llms.txt</code>.`,
-      `We do not log in, submit forms, or pay to see more. A 402 challenge publicly advertises price and payment rails.`,
+      `We do not log in, submit forms, or pay to see more.`,
     ],
   },
   {
@@ -59,14 +60,14 @@ const SECTIONS = [
     p: [
       `Each part sends its own User-Agent, so you can rate-limit or block one alone:`,
       `<code>${esc(CRAWLER_UA)}</code>: the index crawler, reading the discovery documents listed above.`,
-      `<code>${esc(PROBE_UA)}</code>: the unpaid request that reads a paid route's price and payment networks from its 402 challenge, and checks that the route still asks for payment.`,
-      `<code>${esc(ROUTER_UA)}</code>: our router buying from you for a paying caller, including the one unpaid request that opens each purchase. It also carries <code>X-Agent402-Via: router</code>.`,
+      `<code>${esc(PROBE_UA)}</code>: the unpaid request that reads a paid route's price and payment networks from its 402, and checks that it still asks for payment.`,
+      `<code>${esc(ROUTER_UA)}</code>: our router buying from you for a paying caller, including the unpaid request that opens each purchase. To a route that takes a body, it carries <code>{}</code>. If your route refuses that with a 400, 415 or 422, the router asks once more with the example input you publish for it. We store a copy of that example for these requests only, and stop using it ${esc(EXPIRY_DAYS)} days after we last read it from you. We don't publish the stored copy. Our index may still show the inputs you document publicly. It also carries <code>X-Agent402-Via: router</code>.`,
       `<code>${esc(FETCH_UA)}</code>: a tool in our catalog fetching a URL its caller named, one request for one caller.`,
       `<code>${esc(BROWSER_FETCH_UA)}</code>: the same, for a tool that loads the page in a headless browser (render, screenshot, page speed): a browser's own string with the ${esc(FETCH_TOKEN)} token added (the page-speed tool's mobile measurement sends the mobile browser string with it).`,
       `<code>${esc(SITE_CRAWL_UA)}</code>: the site-crawl tools, run for one caller: up to 20 pages a call, or ${esc(String(LARGE_CRAWL.MAX_PAGES))} of one origin at ${esc(String(LARGE_CRAWL.CONCURRENCY))} requests at a time at most (site-crawl-large).`,
       `<code>${esc(SUGGEST_UA)}</code>: the search-suggest tool reading Wikipedia's title suggestions for one caller, one request at a time; it reads no other host.`,
       `No request to a site in our index, or to a URL a caller names, carries the older <code>${esc(RETIRED_BARE_UA)}</code> token; only some catalog tools' requests to the fixed data APIs they are built on carry it.`,
-      `A User-Agent is text anyone can copy, so a request carrying one of these strings at a volume or cadence this page does not describe may not be ours. We keep a count of the requests each of these components sends each host, per minute, for ${esc(span(REQUEST_LOG_KEEP_MS))}: email us the host and the timestamps from that window and we will check them against it.`,
+      `Anyone can copy a User-Agent, so a request with one of these strings at a pace this page does not describe may not be ours. We count the requests each part sends each host, per minute, for ${esc(span(REQUEST_LOG_KEEP_MS))}: email us the host and timestamps from that window and we will check.`,
     ],
   },
   {
@@ -99,18 +100,18 @@ const SECTIONS = [
   {
     h: "Tool fetches for callers",
     p: [
-      `Some tools in our catalog fetch a URL that a caller names, under the fetch User-Agents above.`,
-      `Apart from the reads named next, a tool that returns a page's content, or something read from it (its text, markup, a screenshot, a PDF, image, audio file or feed, a page-speed measurement), first reads that site's <code>/robots.txt</code> and follows the rules for the token <code>${esc(FETCH_TOKEN)}</code>. A group written for <code>${esc(ROBOTS_BRAND_TOKEN)}</code> applies too; with no group for either, the rules for every crawler (<code>User-agent: *</code>) apply. A group is matched on its exact name, so a group for a product whose name is only part of ours does not apply. A path those rules disallow is not fetched: the call answers <code>403</code> with the rule that decided it. The rules read from a site are kept for ${esc(span(ROBOTS_CACHE_MS))}, and a robots.txt we cannot fetch or parse does not block the read (that outcome is kept for ${esc(span(ROBOTS_UNREADABLE_CACHE_MS))}).`,
+      `Some catalog tools fetch a URL a caller names, under the fetch User-Agents above.`,
+      `Apart from the reads named next, a tool that returns a page's content, or something read from it (its text, markup, a screenshot, a PDF, image, audio file or feed, a page-speed measurement), first reads that site's <code>/robots.txt</code> and follows the rules for the token <code>${esc(FETCH_TOKEN)}</code>. A group written for <code>${esc(ROBOTS_BRAND_TOKEN)}</code> applies too; with no group for either, the rules for every crawler (<code>User-agent: *</code>) apply. A group is matched on its exact name. A path those rules disallow is not fetched: the call answers <code>403</code> with the rule that decided it. The rules read from a site are kept for ${esc(span(ROBOTS_CACHE_MS))}, and a robots.txt we cannot fetch or parse does not block the read (that outcome is kept for ${esc(span(ROBOTS_UNREADABLE_CACHE_MS))}).`,
       `The tools that read only a status or metadata are not robots-gated: ${esc(ROBOTS_UNGATED_READS)}.`,
       `The site-crawl, site-crawl-large and site-map tools send <code>${esc(SITE_CRAWL_UA)}</code> and follow the rules for the token <code>${esc(SITE_CRAWL_TOKEN)}</code>, which a rule naming ${esc(ROBOTS_LEGACY_TOKEN)} also matches: site-crawl on every page and sitemap it reads, site-crawl-large on those and on each redirect (and on no page when robots.txt answers a server error or cannot be reached), site-map on the start page it reads before the site's sitemaps.`,
-      `A fetched page is returned to the caller and not stored. A paid answer is kept for ${esc(span(IDEM_TTL_MS))} so that the same payment sent again gets the same answer, and the result of a call run as an async job or an MCP task is kept for ${esc(taskRetentionPublic().keptFor)} so the caller can fetch it.`,
+      `A fetched page is returned to the caller and not stored. A paid answer is kept for ${esc(span(IDEM_TTL_MS))} so that the same payment sent again gets the same answer (a file: only under an <code>Idempotency-Key</code>), and the result of an async job or MCP task is kept for ${esc(taskRetentionPublic().keptFor)} so the caller can fetch it.`,
     ],
   },
   {
     h: "Router purchases",
     p: [
       `When our router buys from a service for a paying caller, it pays the 402: a customer, not a crawl.`,
-      `<code>robots.txt</code> does not govern these: a purchase is a request for a service you priced, and declining one is up to your endpoint.`,
+      `<code>robots.txt</code> does not govern these: declining a purchase is up to your endpoint.`,
     ],
   },
   {
@@ -125,7 +126,7 @@ const SECTIONS = [
     p: [
       `The public index carries what a service advertises about itself: its endpoints, the prices and payment networks it declares, whether our own probe could reach it, and the payout addresses it names in its own challenges. Payout addresses are public: every buyer sees them in each challenge.`,
       `We publish counts of settled payments per payee, read from public chains; buyer figures in the index are counts. Some pages, such as the live view on our home page, show individual payments as the chain records them, with shortened payer addresses linked to the public transactions. We do not sell payer data.`,
-      `Measurements made by third parties are not redistributed: we label someone else's figures on our pages as theirs and leave them out of any dataset we distribute.`,
+      `We label third parties' measurements on our pages as theirs and leave them out of any dataset we distribute.`,
     ],
     links: [["/api/index", "The index, free and unauthenticated"], ["/marketplace", "How it is rendered"]],
   },
@@ -148,10 +149,10 @@ export function catalogCrawlSection(budget) {
     h: "Crawling this catalog",
     id: CATALOG_CRAWL_ANCHOR,
     p: [
-      `If you index this catalog, three documents carry every route and its price: <code>/.well-known/x402</code>, <code>/openapi.json</code> and <code>/api/pricing</code>. Read those rather than requesting each priced route to learn what it costs. <code>/openapi.json</code> is served with an ETag, so a repeat read that sends <code>If-None-Match</code> is a 304 with no body.`,
-      `Listed prices change when we ship a release, not from one request to the next, so a full walk of every priced route more than a few times an hour is not needed.`,
+      `If you index this catalog, three documents carry every route and its price: <code>/.well-known/x402</code>, <code>/openapi.json</code> and <code>/api/pricing</code>. Read those rather than requesting each priced route to learn what it costs. <code>/openapi.json</code> is served with an ETag, so a repeat read with <code>If-None-Match</code> is a 304.`,
+      `Listed prices do not change from one request to the next, so a full walk of every priced route more than a few times an hour is not needed.`,
       n > 0
-        ? `Unpaid requests to priced routes are budgeted per client address, whatever the User-Agent (an IPv6 /64 counts as one address; on the one address Cloudflare Workers share, each User-Agent gets its own budget under a ceiling for the address). Past ${esc(n.toLocaleString("en-US"))} in an hour, the answer is a 429 with a <code>Retry-After</code> header that counts down to the top of the hour. A request that carries a payment, a credits key or a proof-of-work solution is never counted, and neither are the three documents above, <code>/mcp</code> or any page. Every purchase opens with one bare request, so buying is exempt from the first settlement onward: once a client settles a payment, nothing it sends is counted for the rest of that hour.`
+        ? `Unpaid requests to priced routes are budgeted per client address, whatever the User-Agent (an IPv6 /64 counts as one address; on the one address Cloudflare Workers share, each User-Agent gets its own budget under a ceiling for the address). Past ${esc(n.toLocaleString("en-US"))} in an hour, the answer is a 429 with a <code>Retry-After</code> header that counts down to the top of the hour. A request that carries a payment, a credits key or a proof-of-work solution is never counted, and neither are the three documents above, <code>/mcp</code> or any page. Once a client settles a payment, nothing it sends is counted for the rest of that hour.`
         : `This server sets no hourly budget on unpaid requests to priced routes.`,
       n > 0
         ? `Named indexers, search engines and AI crawlers read against ${esc((n * NAMED_CLIENT_BUDGET_MULTIPLIER).toLocaleString("en-US"))} unpaid requests per address in an hour, on the same count as everything else from that address. If your index needs more than this, or we do not recognize it by name, email <a href="mailto:help@agent402.tools">help@agent402.tools</a> with the User-Agent it sends and the addresses it reads from.`
@@ -172,7 +173,7 @@ export function crawlerPage(baseUrl, { unpaidQuoteBudget = unpaidQuoteBudgetPerH
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:var(--measure);">Our crawler.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Who we are, what we read, and how to be removed. If you came from a User-Agent in your logs, that was us.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Who we are, what we read, and how to be removed. A User-Agent in your logs may be ours, or a copy.</p>
   </div>
 </header>
 ${sections.map((s) => `

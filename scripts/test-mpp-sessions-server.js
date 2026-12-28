@@ -111,10 +111,10 @@ try {
   // The per-route /openapi.json offers and the tool page, only while the
   // switch is on, on exactly the routes whose 402 carries the offer.
   const sessionOffersIn = (op) => (op?.["x-payment-info"]?.offers || []).filter((o) => o.intent === "session");
-  await test("/openapi.json and the tool pages: no session offer with the switch off; with it on, exactly where the 402 carries one", async () => {
-    assert.equal(JSON.stringify(await (await fetch(`${off.url}/openapi.json`)).json()).includes('"intent":"session"'), false);
+  await test("/openapi-full.json and the tool pages: no session offer with the switch off; with it on, exactly where the 402 carries one", async () => {
+    assert.equal(JSON.stringify(await (await fetch(`${off.url}/openapi-full.json`)).json()).includes('"intent":"session"'), false);
     assert.equal((await (await fetch(`${off.url}/tools/hash`)).text()).includes("MPP session:"), false);
-    const doc = await (await fetch(`${on.url}/openapi.json`)).json();
+    const doc = await (await fetch(`${on.url}/openapi-full.json`)).json();
     const hash = doc.paths["/api/hash"].post;
     const offers = sessionOffersIn(hash);
     assert.equal(offers.length, 1);

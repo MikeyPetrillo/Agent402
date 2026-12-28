@@ -8,7 +8,8 @@
 // routes (src/seller-ads-routes.js) from /js/operator-seller-ads.js, after a
 // second button that opens on the page. No button sends a refund.
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
-import { SELLER_AD_DECLINE_REASONS, SELLER_AD_REVIEW_LIST, SELLER_AD_US_CHECK, adCheckLines, adCountLines, adNoteLines, nextWordsOf } from "./seller-ads-copy.js";
+import { SELLER_AD_DECLINE_REASONS, SELLER_AD_REVIEW_LIST, SELLER_AD_PLACE_CHECK, SELLER_AD_NUMBER_TICK, numberTick, adCheckLines, adCountLines, adNoteLines, nextWordsOf } from "./seller-ads-copy.js";
+import { adCountryName } from "./ad-countries.js";
 import { adWordsNote } from "./seller-ads-rules.js";
 import { sellerAdLine } from "./seller-ad-income.js";
 import { refundClickUrl } from "./seller-ad-refund-click.js";
@@ -42,7 +43,7 @@ function actions(a) {
   const reasons = Object.entries(SELLER_AD_DECLINE_REASONS).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
   return `${stop ? `<p class="oa-warn">${esc(stop)}</p>` : `<details class="oa-act"><summary>Approve</summary>
   <p>It starts now and runs 7 days. The seller is told by email.</p>
-  <button type="button" data-act="approve" data-id="${esc(a.id)}">Yes, start this ad</button></details>`}
+${tickOf(a)}  <button type="button" data-act="approve" data-id="${esc(a.id)}">Yes, start this ad</button></details>`}
 <details class="oa-act"><summary>Decline</summary>
   <p>${a.free ? "It was free, so nothing is owed. Its code stays used. The free week is given back, so you can invite this seller again." : `${esc(money((a.paidCents || 0) / 100))} is then owed back. Nothing is sent now: you approve the refund separately.`} The seller is told the reason.</p>
   <label>Reason<select data-reason><option value="">Choose a reason</option>${reasons}</select></label>
@@ -51,6 +52,13 @@ function actions(a) {
   <button type="button" data-act="decline" data-id="${esc(a.id)}">Yes, decline this ad</button></details>`;
 }
 
+/** The tick for the business's number, where one waits to be looked up. */
+function tickOf(a) {
+  const t = numberTick(a);
+  return !t ? "" : `  <label class="oa-tick"><input type="checkbox" data-number${t.needed ? " data-needed" : ""}><span>${esc(SELLER_AD_NUMBER_TICK)}</span></label>
+  <p>${t.needed ? "This country's ads cannot start without it." : "Without it the ad starts, and its number stays unverified."}</p>
+`;
+}
 /** The notes on an ad's words, or nothing. */
 const weigh = (a) => { const l = adNoteLines(a); return l.length ? `<h4>Words to weigh</h4><p>They refuse nothing: you decide.</p><ul class="oa-list oa-warn">${l.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""; };
 /** New words a seller sent for an ad that runs: read here, and shown only once approved. */
@@ -69,8 +77,8 @@ function card(a) {
   return `<article class="oa-ad" data-ad="${esc(a.id)}">
 <h3>${esc(a.name || "Unnamed")} <span class="oa-status">${esc(STATUS[a.status] || a.status)}${a.free ? ", free" : a.paidCents ? `, paid ${esc(money(a.paidCents / 100))} ${a.paidWith === "usdc" ? "in USDC" : "by card"}` : ""}</span></h3>${a.nextWords ? newWords(a) : ""}${a.status === "waiting" ? weigh(a) : ""}
 <p class="oa-words">${esc(a.text || "")}</p>${note ? `<p class="oa-warn">${esc(note)}</p>` : ""}
-<dl>${field("Address", `${a.method || ""} ${a.url || ""}`.trim())}${field("Page for people", a.page)}${a.check?.priceUsd != null ? field("Price found", `$${a.check.priceUsd} a call`) : ""}${field(a.free ? "Seller" : "Who paid", [a.legalName, a.email, a.billing?.country ? `billed in ${a.billing.country}` : ""].filter(Boolean).join(", "))}${field("Country given", a.country)}${field("Checks", checkText(a.check))}${field(a.free ? "Placed" : "Paid", when(a.paidAt || a.free?.at))}${a.status === "waiting" ? field("Decide by", `${when(a.reviewBy)}${leftSaid(a.reviewBy)}`) : ""}${field("Started", when(a.startsAt))}${field("Ends", a.status === "active" ? when(a.endsAt) : "")}${field("Ended", when(a.endedAt))}${field("Reason", [a.reason, a.declined?.why, a.declined?.words ? `"${a.declined.words}"` : "", a.declined?.note].filter(Boolean).join(": "))}${n ? field("Shown", n.shown) + field("Link opened", n.opened) : ""}${field("Money in", moneyIn(a))}${field("Refund owed", owed ? money(owed / 100) : "")}${a.free && a.publishAgreed ? field("Results", a.publishStoppedAt ? `Do not publish: the seller asked us to stop, recorded ${when(a.publishStoppedAt)}` : `May be published, agreed ${when(a.publishAgreed.at)}. Say that the ad was free`) : ""}${field("Order", a.id)}</dl>
-${n?.shownOn ? `<details class="oa-act"><summary>Counts by place</summary><ul>${adCountLines(n).map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>` : ""}${a.status === "waiting" ? `<h4>What our checks found</h4><ul class="oa-list">${adCheckLines(a).map((l) => `<li>${esc(l)}</li>`).join("")}</ul><h4>What to look for</h4><ul class="oa-list">${(a.free ? [`This ad is free, so no card says where the business is. ${SELLER_AD_US_CHECK}`, ...SELLER_AD_REVIEW_LIST] : SELLER_AD_REVIEW_LIST).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}${actions(a)}${a.free && a.publishAgreed && !a.publishStoppedAt ? `<details class="oa-act"><summary>Stop publishing its results</summary>
+<dl>${field("Address", `${a.method || ""} ${a.url || ""}`.trim())}${field("Page for people", a.page)}${a.check?.priceUsd != null ? field("Price found", `$${a.check.priceUsd} a call`) : ""}${field(a.free ? "Seller" : "Who paid", [a.legalName, a.email, a.billing?.country ? `billed in ${a.billing.country}` : ""].filter(Boolean).join(", "))}${field("Country given", a.country ? `${adCountryName(a.country)} (${a.country})` : "")}${field("Number", a.vatId || a.regNumber ? `${a.vatId || a.regNumber}, ${a.vatVerifiedBy === "person" ? "looked up by a person" : a.vatVerifiedAt ? "confirmed by the EU register" : "not verified"}${a.numberRefusedByProcessor ? ", not taken by the card processor" : ""}` : "")}${field("Checks", checkText(a.check))}${field(a.free ? "Placed" : "Paid", when(a.paidAt || a.free?.at))}${a.status === "waiting" ? field("Decide by", `${when(a.reviewBy)}${leftSaid(a.reviewBy)}`) : ""}${field("Started", when(a.startsAt))}${field("Ends", a.status === "active" ? when(a.endsAt) : "")}${field("Ended", when(a.endedAt))}${field("Reason", [a.reason, a.declined?.why, a.declined?.words ? `"${a.declined.words}"` : "", a.declined?.note].filter(Boolean).join(": "))}${n ? field("Shown", n.shown) + field("Link opened", n.opened) : ""}${field("Money in", moneyIn(a))}${field("Refund owed", owed ? money(owed / 100) : "")}${a.free && a.publishAgreed ? field("Results", a.publishStoppedAt ? `Do not publish: the seller asked us to stop, recorded ${when(a.publishStoppedAt)}` : `May be published, agreed ${when(a.publishAgreed.at)}. Say that the ad was free`) : ""}${field("Order", a.id)}</dl>
+${n?.shownOn ? `<details class="oa-act"><summary>Counts by place</summary><ul>${adCountLines(n).map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>` : ""}${a.status === "waiting" ? `<h4>What our checks found</h4><ul class="oa-list">${adCheckLines(a).map((l) => `<li>${esc(l)}</li>`).join("")}</ul><h4>What to look for</h4><ul class="oa-list">${(a.free ? [`This ad is free, so no card says where the business is. ${SELLER_AD_PLACE_CHECK}`, ...SELLER_AD_REVIEW_LIST] : SELLER_AD_REVIEW_LIST).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}${actions(a)}${a.free && a.publishAgreed && !a.publishStoppedAt ? `<details class="oa-act"><summary>Stop publishing its results</summary>
   <p>For a seller who asked us by email. Take down what we have published of this ad, and publish nothing more. This can't be undone here.</p>
   <button type="button" data-act="publish-stop" data-id="${esc(a.id)}">Yes, record that they asked</button></details>` : ""}<p class="oa-said" role="status"></p>
 </article>`;
@@ -120,6 +128,8 @@ export function operatorSellerAdsPage(baseUrl, report, bySource = null) {
 .oa-act ul{margin:0;padding-left:var(--sp-4);font-size:var(--fs-md);line-height:1.55}
 .oa-act label{display:block;font-size:var(--fs-sm);margin:0 0 var(--sp-3)}
 .oa-act select,.oa-act input{display:block;width:100%;box-sizing:border-box;min-height:44px;margin-top:var(--sp-1);padding:var(--sp-2);font:inherit;font-size:var(--fs-lg);border:1px solid var(--control);background:var(--card);color:var(--ink)}
+.oa-act .oa-tick{display:flex;gap:var(--sp-2);align-items:center;min-height:44px;font-size:var(--fs-md)}
+.oa-act .oa-tick input{width:22px;height:22px;min-height:0;margin:0;flex:none}
 .oa-act button{min-height:44px;padding:var(--sp-2) var(--sp-4);font:inherit;font-weight:700;border:1px solid var(--control);background:var(--card);color:var(--ink);cursor:pointer}
 .oa-act button:disabled{opacity:.5;cursor:default}
 .oa-warn,.oa-said{color:var(--warn)}

@@ -28,25 +28,60 @@ const TERMINAL = /[.!?]["'\u201d)]?$/;
 // Words a clause cut must not end on ("..., and." reads as a cut).
 const DANGLING = /(\s+(and|or|the|of|to|for|a|an|on|with|from|by|at|in|via|plus|its|their|each|every|that|which|as))+$/i;
 
+// A full stop that ends an abbreviation, not a sentence: "Apple Inc. (AAPL)",
+// "U.S. Treasury", "J. P. Morgan", "No. 5". One of these never ends a cut, so
+// a sentence that does end on one gives way to the sentence before it.
+const ABBREVIATION = new RegExp(`(?:^|[\\s("'\u201c\u2018/&-])(?:${[
+  "Inc", "Corp", "Cos?", "Ltd", "Plc", "Bros", "Mfg", "Intl", "Int'l", "Assn", "Dept", "Univ", "Ste?", "Mt", "Ft", "Ave", "Blvd",
+  "Mr", "Mrs", "Ms", "Dr", "Prof", "Jr", "Sr", "Gov", "Sen", "Rep", "Gen",
+  "vs", "approx", "est", "incl", "excl", "al", "cf", "Ph\\.D",
+  "[A-Z]", "(?:[A-Za-z]{1,2}\\.)+[A-Za-z]{1,2}", // an initial; U.S, e.g, a.m, S.p.A, N.V
+].join("|")})\\.$`, "i");
+// Abbreviations that are also words: only before a figure ("No. 5", "Dec. 31").
+const BEFORE_FIGURE = /(?:^|[\s("'])(?:Nos?|Fig|Figs|Vol|Sec|Art|Ch|pp?|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.$/i;
+// A list's "etc." ends a sentence only where the next one starts with a capital.
+const ETC = /(?:^|[\s(,])etc\.$/i;
+
+/** Where the last whole sentence inside `head` ends (the index after its
+ *  mark), or -1. */
+function lastSentenceEnd(head) {
+  let cut = -1;
+  for (const m of head.matchAll(/[.!?](?=\s)/g)) {
+    const end = m.index + 1;
+    if (m[0] === ".") {
+      const upTo = head.slice(Math.max(0, end - 24), end), next = head.slice(end).trimStart();
+      if (ABBREVIATION.test(upTo) || (BEFORE_FIGURE.test(upTo) && /^\d/.test(next)) || (ETC.test(upTo) && !/^[A-Z]/.test(next))) continue;
+    }
+    cut = end;
+  }
+  return cut;
+}
+
+/** The fewest characters a search description says anything in: a shorter
+ *  candidate (a company's name, a two-word opener) gives way to the next. */
+export const META_DESCRIPTION_MIN = 50;
+
 /** The longest run of whole sentences from the start of `text` that fits
  *  `max`, or "" when the first sentence alone is longer. */
 export function sentenceFit(text, max = META_DESCRIPTION_MAX) {
   const s = clean(text);
   if (s.length <= max && TERMINAL.test(s)) return s;
   const head = s.slice(0, max + 1);
-  let cut = -1;
-  for (const m of head.matchAll(/[.!?](?=\s)/g)) cut = m.index + 1;
+  const cut = lastSentenceEnd(head);
   return cut > 0 ? head.slice(0, cut).trim() : "";
 }
 
 /** The first candidate that reads as whole sentences within `max` (each is
- *  passed through sentenceFit), else "". */
+ *  passed through sentenceFit) and is at least META_DESCRIPTION_MIN long, else
+ *  the longest one that fits, else "". */
 export function firstFit(candidates, max = META_DESCRIPTION_MAX) {
+  let longest = "";
   for (const c of (Array.isArray(candidates) ? candidates : [candidates])) {
     const f = c ? sentenceFit(c, max) : "";
-    if (f) return f;
+    if (f.length >= META_DESCRIPTION_MIN) return f;
+    if (f.length > longest.length) longest = f;
   }
-  return "";
+  return longest;
 }
 
 export function metaDescription(text, max = META_DESCRIPTION_MAX) {
@@ -54,8 +89,7 @@ export function metaDescription(text, max = META_DESCRIPTION_MAX) {
   if (s.length <= max) return s;
   const head = s.slice(0, max + 1);
   // Last sentence end that fits (". " / "! " / "? " or a terminal ". ").
-  let cut = -1;
-  for (const m of head.matchAll(/[.!?](?=\s)/g)) cut = m.index + 1;
+  const cut = lastSentenceEnd(head);
   // A whole first sentence, however short, beats a cut one.
   if (cut >= Math.min(40, Math.floor(max * 0.4))) return head.slice(0, cut).trim();
   // No sentence end fits: the safety net. Cut at the last clause boundary

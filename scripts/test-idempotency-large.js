@@ -18,7 +18,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { waitUntil } from "./lib/wait-until.js";
 import express from "express";
-import { mkdtempSync, readdirSync, statSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readdirSync, statSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -134,6 +134,33 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   clock += 61_000;
   ok(await R(s, "k-d2") === null, "past its life the answer reads nothing");
   s.stop();
+
+  // A restart inside a file's life: the next process never read it, counts it
+  // toward the disk bound, and removes it when its time is over, by its sweep.
+  {
+    const at = join(tmp("left"), "l");
+    let t = 5_000_000;
+    const o = { dir: at, now: () => t, ttlMs: 60_000, sweepEveryMs: 20, diskMaxBytes: 7 * MiB };
+    const before = withLargeAnswers(createLocalIdempotencyStore(), o);
+    await before.set("k-before", answerOf(3), sizeOf(answerOf(3)));
+    before.stop();
+    const [left] = readdirSync(at), half = `${"c".repeat(64)}-${t + 60_000}.json.1.1.abcd.tmp`;
+    writeFileSync(join(at, half), "x".repeat(1000)); writeFileSync(join(at, "not-ours.txt"), "x");
+    const after = withLargeAnswers(createLocalIdempotencyStore(), o);
+    const until = async (f) => { for (const end = Date.now() + 5000; !f() && Date.now() < end;) await new Promise((r) => setTimeout(r, 10)); return f(); };
+    ok(await until(() => after.largeAnswers().othersFiles === 2) && after.largeAnswers().othersBytes > 3 * MiB && readdirSync(at).includes(left), "after a restart a file still in its life stays, and is counted");
+    t += 30_000;
+    await after.set("k-1", answerOf(3), sizeOf(answerOf(3)));
+    ok(readdirSync(at).includes(left), "...while it fits the disk bound");
+    await after.set("k-2", answerOf(3), sizeOf(answerOf(3)));
+    ok(!readdirSync(at).includes(left) && readdirSync(at).filter((n) => n.endsWith(".json")).length === 2 && await R(after, "k-1") && await R(after, "k-2"), "...and makes room first, being the soonest to end");
+    after.stop();
+    const again = withLargeAnswers(createLocalIdempotencyStore(), o);
+    await until(() => again.largeAnswers().othersFiles >= 2);
+    t += 61_000;
+    ok(await until(() => readdirSync(at).join() === "not-ours.txt") && again.largeAnswers().othersBytes === 0, `a restarted process that keeps nothing itself still removes what is past its time, and nothing else (${readdirSync(at)})`);
+    again.stop();
+  }
 
   // The ceiling: past maxBytes it is not kept (the call is answered as before).
   const capped = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("cap"), "c"), maxBytes: 2 * MiB });

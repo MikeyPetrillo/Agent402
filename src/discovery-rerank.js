@@ -33,6 +33,7 @@
 //
 // It proposes. It writes no alias, changes no count, and cannot alter what
 // /api/find returns to anyone.
+import { isWording, onWordingRemoved } from "./wish.js";
 import { logSafe } from "./log-safe.js";
 import { screenTexts } from "./listing-screen-offload.js";
 import { stripFormattingCarriers } from "./hidden-chars.js";
@@ -64,6 +65,7 @@ export const CONSIDER = Number(process.env.RERANK_CONSIDER_CONFIDENCE || 0.6);
 export const NO_MATCH = "none_of_these";
 
 const cache = new Map(); // query -> { at, result }
+onWordingRemoved((key) => { for (const k of cache.keys()) if (isWording(k, key)) cache.delete(k); });
 
 /** The candidate set IS find's own top-N, so this re-ranks what discovery
  *  already surfaces and never invents a tool it did not. A tool find never

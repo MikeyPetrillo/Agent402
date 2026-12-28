@@ -84,6 +84,8 @@ import { usdFigure } from "./price-usd.js";
 import { createWithConsent } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields } from "./checkout-tax.js";
 import { euVatRegisterOn } from "./eu-vat-register.js";
+import { sanctionedRegionOfAddress, SANCTIONED_UA_REGION_CODES } from "./sanctioned-regions.js";
+import { adTaxNumber, adTaxLines, adCountryName, adAbroad, adSameCountry, AD_TAX_JAPAN } from "./ad-countries.js";
 import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_ADS_PATH, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdsShown, sellerAdsForSale, sellerAdsMax, sellerAdsFreeWeeks, SELLER_AD_FREE_MAX, noteSellerAdRecords } from "./sponsored-switch.js";
 import { addInvite, freeUsed, giveBack, inviteOf, listInvites, mayBeFree, withdrawInvite } from "./seller-ad-free.js";
 import { cardCasePath } from "./card-case.js";
@@ -358,6 +360,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   async function create(body, { spend = () => {} } = {}) {
     if (!sellerAdsForSale(env)) throw err(404, "ads are not sold on this server");
     const t = now(), order = parseAdOrder(body, { selfCheck, countries, readFirst: sellerAdsReadFirst(env) });
+    if (regionTreatment(order.country)) throw err(400, `country: we can't sell an ad to a business in ${adCountryName(order.country)}`); // a payment billed there would not be kept
     void Promise.resolve().then(() => sanctionNames()).catch(() => {}); // loaded by the time its seller asks for the checks
     // An order with an invitation code is a free week or nothing: never a paid order in its place.
     const code = Object.hasOwn(body, "code") && body.code !== "" && body.code !== null ? body.code : null;
@@ -386,9 +389,17 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   // this store sells to and the register is switched on. An order kept from an
   // earlier build (an unpaid draft lives SELLER_AD_DRAFT_KEEP_DAYS days) for a
   // country no longer sold is sent nowhere: it waits for a person, as it did.
-  const asksRegister = (a) => countries.includes(a.country) && euVatRegisterOn(env);
+  const asksRegister = (a) => Boolean(a.vatId) && countries.includes(a.country) && adTaxNumber(a.country)?.kind === "eu" && euVatRegisterOn(env);
+  // The tax number, or what a business gave for want of one, not looked up yet. Where a person reads every ad before it
+  // starts, that person looks it up then, and no payment waits for it: only a number the register calls invalid is put
+  // right first. Where an ad starts at its payment (SELLER_ADS_REVIEW=off), or its country is not sold to any more, it is looked up before the
+  // seller can pay.
+  const numberUnread = (a) => Boolean(a.vatId || a.regNumber) && !a.vatVerifiedAt;
+  /** A number the law of the business's country leaves no way around (no `or`): an ad there starts only once a person has looked it up. */
+  const numberNeeded = (a) => { const r = adTaxNumber(a.country); return Boolean(r && !r.or); };
+  const numberFirst = (a) => a.status === "draft" && numberUnread(a) && !a.invite && (!sellerAdsReadFirst(env) || !countries.includes(a.country));
   const VAT_SAYS = {
-    person: "a person checks your VAT number before you can pay; come back to this page later",
+    person: "a person checks your business's number before you can pay; come back to this page later",
     later: "we check your VAT number once the record on your site can be read",
     outside: "a person checks this VAT number before you can pay; come back to this page later",
     name: "the EU's VAT register did not confirm that this number belongs to the legal name you gave, so a person checks it before you can pay; come back to this page later",
@@ -420,12 +431,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (!Array.isArray(names) || !names.length) { retry = true; fail("screening", "our sanctions list is not loaded right now; try again in a few minutes"); }
     else if (nameListed(ad.legalName, names) || nameListed(ad.name, names)) { listed = true; fail("screening", "this ad can't be sold online; write to us and a person will look at it"); }
     let vat = null;
-    if (ad.vatId && !ad.vatVerifiedAt && !asksRegister(ad)) fail("vat", VAT_SAYS.person);
-    else if (ad.vatId && !ad.vatVerifiedAt) {
+    if (numberFirst(ad) && !asksRegister(ad)) fail("vat", VAT_SAYS.person);
+    else if (ad.status === "draft" && numberUnread(ad) && asksRegister(ad)) {
       // Asked only once the site is proven, so nobody can use an order to look numbers up.
       vat = !owns ? null : ad.vatCheck?.outcome === "name" ? ad.vatCheck : await readVat(ad).catch(() => ({ outcome: "unread", at: iso(now()) }));
-      if (vat?.outcome === "unread") retry = true;
-      if (vat?.outcome !== "match") fail("vat", VAT_SAYS[vat?.outcome || "later"]);
+      if (numberFirst(ad)) {
+        if (vat?.outcome === "unread") retry = true;
+        if (vat?.outcome !== "match") fail("vat", VAT_SAYS[vat?.outcome || "later"]);
+      } else if (vat?.outcome === "invalid") fail("vat", VAT_SAYS.invalid);
     }
     return { ok: failures.length === 0, failures, retry, listed, endpoint, vat, ...(page ? { page: page.ok } : {}) };
   }
@@ -457,6 +470,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     let ad = await opened(id, token);
     if (ad.free) return { free: true, status: ad.status }; // its code was redeemed already: the same answer
     if (ad.status !== "draft") throw err(409, "this ad has already been paid for");
+    // A connection the CDN places in an occupied region of Ukraine: nothing is opened, whatever the site-wide refusal (src/sanctioned-regions.js) is set to.
+    if (SANCTIONED_UA_REGION_CODES.some((c) => location?.buyerRegion === `UA-${c}`)) throw err(403, `we can't sell an ad to a business in the Crimea, Sevastopol, Donetsk or Luhansk region of Ukraine. ${NOT_CHARGED}`);
     const free = Boolean(ad.invite);
     if (free) { if (!sellerAdsFreeWeeks(env)) throw err(409, `free weeks are not given now. ${NOT_CHARGED} Place a new order without a code to buy an ad`); mayBeFree(cache.ads, cache, ad, now()); }
     const open = (a) => ms(a.checkoutUntil) > now() + MIN_MS && a.checkoutUrl;
@@ -513,12 +528,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (hold) { a.heldUntil = a.checkoutUntil; if (client) a.client = client; }
       return a;
     });
-    let session;
+    let session, numberRefused = false;
     try {
-      const customer = await vatCustomer(ad), open_ = (a) => createWithConsent(stripe(), checkoutParams(a, expires, customer), baseUrl);
+      const abroad = await abroadCustomer(ad), customer = abroad?.id ?? null, open_ = (a) => createWithConsent(stripe(), checkoutParams(a, expires, customer), baseUrl);
       // The processor may refuse one with USDC, or open it without: the list we send is only a filter on the methods it
       // finds eligible, and `payment_method_types` of its answer is what the page takes. The card is always sold, on a
       // page that says nothing of USDC; the one that lacked it was shown to nobody, and is closed.
+      numberRefused = abroad?.numberRefused === true;
       let why = null;
       try { session = await open_(ad); if (ad.usdcFrom && !session.payment_method_types?.includes("crypto")) why = "opened without USDC"; } catch (e) {
         if (!ad.usdcFrom || e?.type !== "StripeInvalidRequestError") throw e;
@@ -533,9 +549,11 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     } catch (e) {
       await update((ads) => { const a = at(ads, id); if (!a || a.status !== "draft" || a.checkoutUntil !== ad.checkoutUntil) return SKIP_UPDATE; if (a.heldUntil) a.holds.pop(); endCheckout(a); return a; }).catch(() => {});
       log(`[seller-ads] ${id}: the checkout could not be opened (${String(e?.message || e).slice(0, 120)})`);
+      // Another try can't help here: the address is the order's, and an order's email is not changed later.
+      if (e?.code === "email_invalid") throw err(409, `our card processor does not accept the email address of this order. ${NOT_CHARGED} Place the order again with another address`);
       throw err(503, `the card checkout could not be opened. ${NOT_CHARGED} Try again shortly.`);
     }
-    await update((ads) => { const a = need(ads, id); a.sessionId = session.id; a.checkoutUrl = session.url; return a; });
+    await update((ads) => { const a = need(ads, id); a.sessionId = session.id; a.checkoutUrl = session.url; if (numberRefused) a.numberRefusedByProcessor = iso(now()); else delete a.numberRefusedByProcessor; return a; });
     return { url: session.url, usdc: Boolean(ad.usdcFrom) };
   }
   /**
@@ -655,7 +673,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   }
   const withdraw = async (id) => { const { hash: _h, ...v } = await update((_ads, b) => withdrawInvite(b, id, now())); return v; };
   // A VAT number that waits for a person: the register is not asked about this order, or did not confirm it.
-  const vatWaits = (a) => a.status === "draft" && Boolean(a.vatId) && !a.vatVerifiedAt && (!asksRegister(a) || ["name", "outside"].includes(a.vatCheck?.outcome));
+  const vatWaits = (a) => a.status === "draft" && numberFirst(a) && (!asksRegister(a) || ["name", "outside"].includes(a.vatCheck?.outcome));
   // We are told of one only for a country sold now, once its site is proven (the register is asked no earlier).
   const vatTellDue = (a) => vatWaits(a) && countries.includes(a.country) && (asksRegister(a) || proven(a) === 1);
   // With the register off, an order of a country sold now reaches a person only
@@ -676,12 +694,21 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   }
   function endCheckout(a) { for (const k of ["heldUntil", "checkoutUntil", "checkoutUrl", "client", "payingUntil"]) delete a[k]; }
   const boardFull = (b) => err(409, b.opensAt ? `every ad place is taken; the next one opens at ${b.opensAt}. ${NOT_CHARGED}` : `every ad place is taken, and we can't say yet when one opens. ${NOT_CHARGED}`, { code: "board_full", opensAt: b.opensAt });
-  // A checked VAT number goes to Stripe on a customer marked reverse charge, so
-  // a tax Stripe computes there is none, as the receipt says.
-  async function vatCustomer(ad) {
-    if (!ad.vatId) return null;
-    const c = await stripe().customers.create({ name: ad.legalName, email: ad.email, address: { country: ad.country }, tax_exempt: "reverse", tax_id_data: [{ type: ad.vatId.startsWith("GB") ? "gb_vat" : "eu_vat", value: ad.vatId }], metadata: { seller_ad: ad.id } }, { idempotencyKey: `seller-ad-customer-${ad.id}` });
-    return c.id;
+  // A business abroad is a Stripe customer marked reverse charge, so a tax Stripe
+  // computes there is none, as the receipt says, with its tax number where Stripe
+  // knows the kind. It carries no address: the page then asks for one, and the
+  // country the payment names is the payer's own word for that card, not ours
+  // handed back (claim compares it with the order's).
+  async function abroadCustomer(ad) {
+    if (!adAbroad(ad.country)) return null;
+    const type = !ad.vatId ? null : ad.vatId.startsWith("GB") && ["eu", "uk"].includes(adTaxNumber(ad.country)?.kind) ? "gb_vat" : adTaxNumber(ad.country)?.processor === "gb_vat" ? "eu_vat" : adTaxNumber(ad.country)?.processor;
+    const make = (id, tag) => stripe().customers.create({ name: ad.legalName, email: ad.email, tax_exempt: "reverse", ...(id ? { tax_id_data: [{ type: id, value: id === "eu_vat" ? ad.vatId.replace(/^GR/, "EL") : ad.vatId }] } : {}), metadata: { seller_ad: ad.id } }, { idempotencyKey: `seller-ad-customer-${ad.id}${tag}` });
+    // A shape Stripe does not take is no reason to turn a buyer away: the number is on the order, and the person who
+    // looks it up is told that the processor did not take it (`numberRefusedByProcessor`, adBusinessLine).
+    try { return { id: (await make(type, "")).id }; } catch (e) { if (!type || e?.type !== "StripeInvalidRequestError") throw e; }
+    const { id } = await make(null, "-plain");
+    log(`[seller-ads] ${ad.id}: the card processor did not take the business's tax number; the checkout opens without it`);
+    return { id, numberRefused: true };
   }
   function checkoutParams(ad, expires, customer) {
     const { customer_creation: creates, ...tax } = checkoutTaxFields({ mode: "payment", env });
@@ -694,7 +721,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     tax_id_collection: { enabled: false },
     ...(customer ? { customer, customer_update: { address: "auto" } } : { customer_email: ad.email, customer_creation: creates }),
     line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: SELLER_AD_CENTS, ...lineTaxFields(), product_data: { name: ownVoice(`Agent402 ad, ${SELLER_AD_DAYS} days`), description: `For ${ad.host}`, tax_code: SELLER_AD_TAX_CODE } } }],
-    custom_text: { submit: { message: `${ad.readFirst ? `Your ad starts once we have read it, normally within one business day of your payment, and runs for ${SELLER_AD_DAYS} days from then, under the advertising terms (${baseUrl}/advertising-terms). If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded. ${SELLER_AD_SCREEN_WAIT}` : `Your ad runs for ${SELLER_AD_DAYS} days from payment, under the advertising terms (${baseUrl}/advertising-terms).`} We promise no number of showings, clicks or sales. If we end it for a reason that is not your breach, the unused days are refunded. A card billed outside the country you gave is refunded and the ad does not run. ${SELLER_AD_REFUND_LINE}${ad.usdcFrom ? ` ${SELLER_AD_USDC_REFUND_LINE}` : ""}` } },
+    custom_text: { submit: { message: `${ad.readFirst ? `Your ad starts once we have read it, normally within one business day of your payment, and runs for ${SELLER_AD_DAYS} days from then, under the advertising terms (${baseUrl}/advertising-terms). If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days, your whole payment is refunded. ${SELLER_AD_SCREEN_WAIT}` : `Your ad runs for ${SELLER_AD_DAYS} days from payment, under the advertising terms (${baseUrl}/advertising-terms).`} We promise no number of showings, clicks or sales. If we end it for a reason that is not your breach, the unused days are refunded. A card billed outside the country you gave is refunded and the ad does not run. ${ad.country === "JP" ? `${AD_TAX_JAPAN} ` : ""}${SELLER_AD_REFUND_LINE}${ad.usdcFrom ? ` ${SELLER_AD_USDC_REFUND_LINE}` : ""}` } },
     metadata: { seller_ad: ad.id, ...(ad.usdcFrom ? { pay_with: "card_usdc" } : {}) },
     payment_intent_data: { description: ownVoice(`Agent402 ad, ${SELLER_AD_DAYS} days`), metadata: { seller_ad: ad.id } },
     success_url: `${baseUrl}${SELLER_AD_MANAGE_PATH}?paid=1`,
@@ -711,6 +738,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (s.payment_status !== "paid") { if (s.status === "complete") await confirming(id, sessionId); return { status: "unpaid" }; }
     const pi = idOf(s.payment_intent), cents = Math.max(0, Number(s.amount_total) || 0), t = now();
     const billed = String(s.customer_details?.address?.country || "").toUpperCase();
+    const occupied = sanctionedRegionOfAddress(s.customer_details?.address); // an occupied region of Ukraine, as the billing address shows it
     let first = false, matchedNow = false, ad;
     // Which method paid, read before anything is decided and only where the checkout offered two. While it cannot
     // be read nothing is decided, and the processor sends the event again.
@@ -728,14 +756,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
         const a = at(ads, id) || (ads[id] = { id, status: "refused", createdAt: iso(t), endedAt: iso(t), sessions: {}, refunds: [] });
         if (Object.hasOwn(a.sessions, sessionId)) return SKIP_UPDATE;
         first = true;
-        const region = regionTreatment(billed);
+        const region = regionTreatment(billed) || (occupied ? "rejected" : null);
         const others = Object.fromEntries(Object.entries(ads).filter(([k]) => k !== id));
         const why = region === "blocked" || coin?.screen === "listed" ? "blocked" : region ? "region" : coin?.blockedHere ? "wallet"
           : a.status !== "draft" ? (a.paidAt ? "second_payment" : "no_order")
           : sellerAdsMode(env) === "off" ? "not_sold"
           : cents !== SELLER_AD_CENTS || s.currency !== "usd" || short ? "amount"
           // A USDC payment may name no billing country: the person who reads the ad is told, and decides.
-          : billed !== a.country && !(coin && !billed && a.country === "US") ? "country"
+          : !adSameCountry(billed, a.country) && !(coin && !billed) ? "country"
           : Object.values(others).some((x) => x.seller === a.seller && sellerBusy(x, t)) ? "seller_running"
           : !heldNow(a, t) && boardOf(others, t, sellerAdsMax(env)).full ? "no_place" : null;
         // Read first or started at once: what its checkout said. One that kept no word was opened by an
@@ -782,7 +810,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       log(`[seller-ads] ${id}: ${coin?.screen === "listed" ? "paid from a wallet on the sanctions list" : "billed in a country under a blocking program"}; held, not refunded${row ? "" : "; its sanctions event was NOT recorded, record it by hand"}`);
       return { status: "refused", id };
     }
-    if (outcome === "region" && regionTreatment(billed) === "rejected") await Promise.resolve().then(() => recordSanctions({ kind: "region-checkout", rail: "stripe", country: billed, amount: (cents / 100).toFixed(2), amountUsd: cents / 100, route: "seller ad", via: "seller-ad-claim", paymentRef: pi || sessionId, detail: `seller ad ${id}: refused, to be returned once the operator approves the refund` })).catch(() => null);
+    if (outcome === "region" && (occupied || regionTreatment(billed) === "rejected")) await Promise.resolve().then(() => recordSanctions({ kind: "region-checkout", rail: "stripe", country: billed, ...(occupied ? { region: occupied } : {}), amount: (cents / 100).toFixed(2), amountUsd: cents / 100, route: "seller ad", via: "seller-ad-claim", paymentRef: pi || sessionId, detail: `seller ad ${id}: refused, to be returned once the operator approves the refund` })).catch(() => null);
     await mail("refused", ad, { why: outcome, ...(sessionOffersUsdc(s) ? { paidWith: method ?? null } : {}) }).catch(() => false);
     return { status: "refused", id };
   }
@@ -1185,7 +1213,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     await update((ads) => { mine = false; const a = need(ads, ad.id); if (a.status !== "waiting" || matched(a)) return SKIP_UPDATE; mine = true; return markMatched(a); });
     if (mine) await recordMatch(ad, "seller-ad-approve", `${ad.free ? "free, nothing paid," : "paid and"} not started`);
   }
-  async function approve(id) {
+  const needsNumber = (a, checked) => { if (numberNeeded(a) && !a.vatVerifiedAt && !(checked && numberUnread(a))) throw err(409, `the tax law of ${adCountryName(a.country)} needs this business's number: look it up, then approve with "numberChecked": true, or decline the ad with the reason "business"`); };
+  /** `numberChecked`: the person says they looked the business's number up and it belongs to it. Only that marks it as checked. */
+  async function approve(id, { numberChecked = false } = {}) {
     await screenPayer(id);
     await screenAgain(id);
     const ad = await update((ads) => {
@@ -1198,6 +1228,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (a.free && !(t < waitEnds(a))) throw err(409, "that ad's wait has ended, so it cannot start; it was free, and nothing is owed");
       if (!(t < waitEnds(a))) throw err(409, `that ad's wait has ended; its whole price is owed back${a.paidWith === "usdc" ? " in USDC" : ""}, and is sent when you approve the refund`);
       if (sellerAdsMode(env) === "off") throw err(409, "ads are switched off on this server, so this ad cannot start; decline it" + (a.free ? "" : ", or its whole price is owed back when its wait ends"));
+      needsNumber(a, numberChecked);
+      if (numberUnread(a) && numberChecked) { a.vatVerifiedAt = iso(t); a.vatVerifiedBy = "person"; }
       a.status = "active"; a.readAt = iso(t); a.readOf = adWordsDigest(a); a.startsAt = iso(t); a.endsAt = iso(t + SELLER_AD_DAYS * DAY_MS);
       return owe(a, t, "running");
     });
@@ -1270,7 +1302,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     return { ad: at(cache.ads, id) || ad, refund };
   }
   /** A person's check of a VAT number against its authority, where the register gave no match. */
-  const verifyVat = (id) => update((ads) => { const a = need(ads, id); if (!a.vatId || a.status !== "draft") throw err(409, "that order waits for no VAT check"); a.vatVerifiedAt = iso(now()); a.vatVerifiedBy = "person"; return a; });
+  const verifyVat = (id) => update((ads) => { const a = need(ads, id); if (!(a.vatId || a.regNumber) || a.status !== "draft") throw err(409, "that order waits for no VAT check"); a.vatVerifiedAt = iso(now()); a.vatVerifiedBy = "person"; return a; });
   const byPayment = async (pi) => { if (typeof pi !== "string" || !pi) return null; await refresh(); return Object.values(cache.ads).find((a) => a.pi === pi) || null; };
   /** A dispute on a payment we still owe a refund on: that refund waits for the bank, and nothing is sent beside the dispute. True when there is one. */
   const rowsDisputed = async (pi, disputeId = null) => {
@@ -1511,6 +1543,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   }
   /** Is any ad running: the cheap question asked before a query is read. */
   const any = () => sellerAdsShown(env) && running(now()).length > 0;
+  /** Is any ad paid for and not shown yet, or able to come back: waiting to be read, paused, or stopped by its daily check. The pages it may
+   *  take a place on are kept by no shared cache from then on, so no copy without it is left when it starts (sendAdPage, src/server.js). */
+  const soon = () => sellerAdsShown(env) && Object.values(cache.ads).some((a) => a.status !== "draft" && onBoard(a, now()));
   /** The `{ sponsored, sponsoredPolicy }` fields of one answer, or null. `ranking(q)`: the organic reading, `{ rows, rarestTerm }`, no rows on a weak one. */
   function envelope({ query, organicSlugs = [], weak = false, ranking, surface = "http", count = true }) {
     const q = String(query ?? "").trim();
@@ -1613,7 +1648,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       ...(ad.status === "draft" ? notesOf(ad) : {}),
       ...(ad.nextWords ? { nextWords: { name: ad.nextWords.name, text: ad.nextWords.text, ...(ad.nextWords.page ? { page: ad.nextWords.page } : {}), since: ad.nextWords.at, ...notesOf(withWords(ad, ad.nextWords)) } } : {}), ...(ad.wordsDeclinedAt ? { nextWordsDeclinedAt: ad.wordsDeclinedAt } : {}),
       ...(ad.paidCents ? { paidUsd: ad.paidCents / 100, paidAt: ad.paidAt } : {}),
-      ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record }, ...(ad.page && new URL(ad.page).hostname !== new URL(ad.origin).hostname ? { alsoOn: new URL(ad.page).hostname } : {}) }, ...(ms(ad.checkoutUntil) > t && ad.checkoutUrl ? { cardPageOpen: true } : {}), board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(ad.vatId ? { vatChecked: Boolean(ad.vatVerifiedAt), vatWaits: vatWaits(ad) && !vatAfterSite(ad), ...(vatAfterSite(ad) ? { vatAfterSite: true } : {}) } : {}) } : {}),
+      ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record }, ...(ad.page && new URL(ad.page).hostname !== new URL(ad.origin).hostname ? { alsoOn: new URL(ad.page).hostname } : {}) }, ...(ms(ad.checkoutUntil) > t && ad.checkoutUrl ? { cardPageOpen: true } : {}), board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(adAbroad(ad.country) ? { tax: adTaxLines(ad.country) } : {}), ...(numberUnread(ad) && !numberFirst(ad) ? { numberReadWithAd: true } : {}), ...((ad.vatId || ad.regNumber) && (ad.vatVerifiedAt || numberFirst(ad)) ? { vatChecked: Boolean(ad.vatVerifiedAt), vatWaits: vatWaits(ad) && !vatAfterSite(ad), ...(vatAfterSite(ad) ? { vatAfterSite: true } : {}) } : {}) } : {}),
       ...(ad.startsAt ? { startsAt: ad.startsAt, endsAt: ad.status === "paused" ? null : ad.status === "ended" ? ad.endedAt : ad.endsAt, shown: n.shown, opened: n.opened, countsComplete: n.shared, days: n.days, shownOn: n.shownOn, openedFrom: n.openedFrom, openedBy: n.openedBy, openRatePercent: openRateOf(n), openRateNeedsShown: OPEN_RATE_MIN_SHOWN, bestDay: bestDayOf(n.days), countLines: adCountLines(n) } : {}),
       ...(ad.status === "ended" && ad.reason === "finished" ? { payments: paymentsOf(ad), paymentLines: adPaymentLines(paymentsOf(ad)) } : {}),
       ...(ad.status === "active" ? { showing: ad.check?.ok === true, ...(ad.check?.listed === true ? { inReview: true } : {}) } : {}),
@@ -1663,9 +1698,11 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     return ours.length || Object.values(cache.ads).some((a) => a.nextWords) ? "pending" : Object.values(cache.ads).some((a) => a.refunds?.some((r) => r.state === "pending")) ? "refund-pending" : "clear";
   }
   const board = () => boardOf(cache.ads, now(), sellerAdsMax(env));
+  /** The countries an ad is sold to on this server: the list, without any it refuses payments from. */
+  const soldTo = () => countries.filter((c) => !regionTreatment(c));
   /** What went back, the free weeks and what stands now, for the operator's income line (src/seller-ad-income.js). */
   const returns = async ({ days = 30, own } = {}) => { await refresh(); return sellerAdReturns(cache.ads, { since: now() - days * DAY_MS, own }); };
-  return { create, checkout, cancel, edit, approveWords, declineWords, invite, withdraw, stopPublishing, claim, paymentFailed, status, approve, decline, approveRefund, refundReturned, checkCode, sendByCode, setPaused, over, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, envelope, pageAd, listed, follow, report, returns, board, reviewWord };
+  return { create, checkout, cancel, edit, approveWords, declineWords, invite, withdraw, stopPublishing, claim, paymentFailed, status, approve, decline, approveRefund, refundReturned, checkCode, sendByCode, setPaused, over, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, soon, envelope, pageAd, listed, follow, report, returns, board, soldTo, reviewWord };
 }
 
 /** The disclosure sentence of a seller ad; the connector's adds one for the agent, and a page's that no search ranked says what it is there. */

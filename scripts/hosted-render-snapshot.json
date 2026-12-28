@@ -1,78 +1,78 @@
 {
   "/": {
     "status": 200,
-    "bytes": 138907,
-    "sha256": "8ba9840ea85f7cc32474e75dd46523dc3d7d3cb69affff116999356b95d3e281"
+    "bytes": 139608,
+    "sha256": "c23c1e6f0f0f1f00cfc64c408e0930cef4ad03fa27acb35cf798d999cf2a7536"
   },
   "/company": {
     "status": 200,
-    "bytes": 112074,
-    "sha256": "7382286036002c83d1596f6e1218d689dd5c9b88f85ed7b79be13c4c1e071d5b"
+    "bytes": 111936,
+    "sha256": "a9adcc7793f3b8e2de29f0dde4857db42a1e7e1e40fdb82d45a94bd94502f4b8"
   },
   "/terms": {
     "status": 200,
-    "bytes": 125938,
-    "sha256": "5d1766c084113762c30c479144509050ea0e3cb3fcb8fb9e567569ac95238076"
+    "bytes": 126234,
+    "sha256": "1d280d681fcf0a23fe239d832ae902ff0a4130348bad0aee3446e479920a2b7c"
   },
   "/privacy": {
     "status": 200,
-    "bytes": 141981,
-    "sha256": "2793955a36db68d702636c84a1d46eb4bf5a89e0c4493571322efc1577abc1bb"
+    "bytes": 143506,
+    "sha256": "a1019e14c24373e840aadd6376ec65d127ab210c680628407f9b85133b3ac496"
   },
   "/security": {
     "status": 200,
-    "bytes": 99151,
-    "sha256": "de3e7f45329c53af0bce25385aecb70828fc940070d39946266960a524a2c693"
+    "bytes": 99447,
+    "sha256": "d3d8197d8d62f07614e619f803033614a505ceacad7a4ffb9e8cdf8d6a9e3d05"
   },
   "/trust": {
     "status": 200,
-    "bytes": 112349,
-    "sha256": "3743f57e3e49fca49bd919fab40e6130ce33e2faacb03a0c066d131dab208709"
+    "bytes": 113162,
+    "sha256": "cea28c00abf9ff098d546cf2368f778dba758d607bb06c28f368ddf44870c0f0"
   },
   "/press": {
     "status": 200,
-    "bytes": 89918,
-    "sha256": "fa14ac018fffb239935bd02da72f056fc6b058762b6e7f02790b10ca96be66bd"
+    "bytes": 90214,
+    "sha256": "f3cee4c30c1f4bb180996833525da7bd467865a038e4a6cf41b8b777ccbef412"
   },
   "/changelog": {
     "status": 200,
-    "bytes": 141147,
-    "sha256": "9cfa55f886188367f25ef45db8bb571735b86d361aae8a49f1fab7287082d082"
+    "bytes": 162982,
+    "sha256": "234a378c45c0330fb541b5d7c3fc16c9f24831da6d32d113419584493d4724f5"
   },
   "/blog": {
     "status": 200,
-    "bytes": 88791,
-    "sha256": "77f05484c8da1401c23a5093f2d0378fe33af6c62de56dc17b17970dea3c00d7"
+    "bytes": 89087,
+    "sha256": "d26a2ec118bc88c0718cc4c847cc9355e9bc657d19c26887fbd29d842f323255"
   },
   "/pricing": {
     "status": 200,
-    "bytes": 113202,
-    "sha256": "d3ed966c3aae440a2876eb10e69466b0d5f7845f95b6c74e61a6fe9c5c659b2f"
+    "bytes": 113688,
+    "sha256": "db726282ea40970652073516a7b091b7f25904a893d37214546b09f86bcf7fa3"
   },
   "/status": {
     "status": 200,
-    "bytes": 100863,
-    "sha256": "c326cf3320cb05bf5cfcaebdccb9a6bfb874148c81ee4620e307340020181947"
+    "bytes": 101163,
+    "sha256": "41889922d8d229786ec3821bcd01ec16f39f42175c193aadb6541e655b8b359c"
   },
   "/tools/hash": {
     "status": 200,
-    "bytes": 103278,
-    "sha256": "291f7e1437e3c05a88c07169b6e753e15ebda03d7276e389f8023bea04e65caf"
+    "bytes": 103681,
+    "sha256": "2825b47c0bc7e47cf23f6fa57fde0c97087665fc75a770759aa6a65542ec31df"
   },
   "/llms.txt": {
     "status": 200,
-    "bytes": 10286,
-    "sha256": "cfffe8c6cb7e8e83dcb0bf16ac0bc8aff4d3a24b6e40512ee82ff45b2075c46a"
+    "bytes": 10361,
+    "sha256": "297bdde27442e72a24b92ce3e21e3604a0edeca51b056c3c82a1e86e73c3e7ad"
   },
   "/agents.md": {
     "status": 200,
-    "bytes": 7698,
-    "sha256": "8cf773115a8fa221308b9ed74b22a244efc5b1696ffa030cc080e9992de15393"
+    "bytes": 8692,
+    "sha256": "9fbdfee3774fe39ffcedbe605e012f5fbfefaaae7a7ce7fd76482af3bb4548c5"
   },
   "/robots.txt": {
     "status": 200,
-    "bytes": 23470,
-    "sha256": "4fbdd05afb56d8814eb015447f5fb70aa345e1b0e4ccd6b24d36eb26796818a3"
+    "bytes": 24842,
+    "sha256": "223db94341fdfe30bae4ac1a2d78a217c38fc4b0cd094e91e8a3931199d00da8"
   },
   "/.well-known/x402": {
     "status": 200,
@@ -86,13 +86,13 @@
   },
   "/.well-known/agent-registration.json": {
     "status": 200,
-    "bytes": 885,
-    "sha256": "78c34a4d66f9055e9aab2a80b61ecbe9eba3c0f0dcd83c9cd78f340ae6b6cd33"
+    "bytes": 789,
+    "sha256": "9100802f11e3d879efae18d19572e319c66b870008aab318729d7073facc6229"
   },
   "/.well-known/agent-card.json": {
-    "status": 200,
-    "bytes": 1978,
-    "sha256": "d352fa79bdaf6a34eadbe456c825f665c0bfa495ec05852641960b2aba488be3"
+    "status": 404,
+    "bytes": 80312,
+    "sha256": "61d268946099edb825b4685b7b9acba6708c9e2ca8b95a83d77e57e0e89452d5"
   },
   "/.well-known/x402-services.json": {
     "status": 200,
@@ -101,8 +101,8 @@
   },
   "/openapi.json#info": {
     "status": 200,
-    "bytes": 4126,
-    "sha256": "e46f67c081638e6e2f2c648f5ecb46da04b7a595bd65f500ee16c1b9e5fbb987"
+    "bytes": 4603,
+    "sha256": "a6cdb6b5b4521a733f68841e8153a6b6acc13250c0e2465cb2b7fbf8ae10aa41"
   },
   "/api/pricing#meta": {
     "status": 200,
@@ -111,38 +111,38 @@
   },
   "/faq": {
     "status": 200,
-    "bytes": 106498,
-    "sha256": "04a56d5306cfa4a8007224ba9d9147a43dd2c94ad923b9f407cd90407afd12ca"
+    "bytes": 107136,
+    "sha256": "dd87923f9c496834c1a4796b59a0f9cbf519bfad23a8d6f8cfb2acf473342697"
   },
   "/support": {
     "status": 200,
-    "bytes": 92362,
-    "sha256": "21d0880615ac983548849653cc4c632411b349eaa991806b873a10ef3add1b1a"
+    "bytes": 92658,
+    "sha256": "2c3a11a93eb7ac79f880cba16d586bce28fada5bb71914e54c7b16b84ead60fd"
   },
   "/refunds": {
     "status": 200,
-    "bytes": 97293,
-    "sha256": "fd3f566eab15be52a488608a20ea2bb80fe1f2c6f2b7fe443a5a561956a7ad1f"
+    "bytes": 97576,
+    "sha256": "6e69001406d3898cc3ba9914b73d404944a54d48ca181891f868174b89ac4338"
   },
   "/reports": {
     "status": 200,
-    "bytes": 122049,
-    "sha256": "0989c96cc76ac8deda2a838db582555cdb6dc55f372eb0dddeafc3ad3ea57308"
+    "bytes": 122723,
+    "sha256": "0e093757ed439a8a2410b2783553e853068110709d817bb4d87847bef84e1559"
   },
   "/crawler": {
     "status": 200,
-    "bytes": 109480,
-    "sha256": "0c61fd9cfcd2c8660e00dee71cb8738c89e5ca5489db70ca412a22587976fa38"
+    "bytes": 109716,
+    "sha256": "a16d854821de571494f4e96e9b7af8882a184aa08fd8692d2379bfb4fa4ab788"
   },
   "/llms-full.txt": {
     "status": 200,
-    "bytes": 378264,
-    "sha256": "374a6640b3b419eba5522da20818c62b629fc4fc35764de293e2cd6cbaa92163"
+    "bytes": 379643,
+    "sha256": "f433248941e0d95c0daac4a62a067632f9567c013a4d571f6f700b7c69b149b6"
   },
   "/SKILL.md": {
     "status": 200,
-    "bytes": 18322,
-    "sha256": "1ea0aac3081626846d1578fc7603299ff35287115b599f09d188bd11329c48c5"
+    "bytes": 19134,
+    "sha256": "ce2f02f8f6275d8fa78d62a0fcd7cfb9eb5ec98c119e0364d5d435300b78e6e6"
   },
   "/.well-known/glama.json": {
     "status": 200,
@@ -167,6 +167,6 @@
   "POST /mcp": {
     "status": 200,
     "bytes": 3186,
-    "sha256": "6900963ed9b60384d10f89517adefb53c5297a5bac65fd88ce4155c25fcb5458"
+    "sha256": "f3e875d078db39b0a5522e8d77adce5eeb900e223b3419728a094635b232e5ad"
   }
 }

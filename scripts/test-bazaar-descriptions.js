@@ -10,6 +10,7 @@ import { JUDGE_TOOLS, judgeEnabled } from "../src/tools/judge-kit.js";
 import { STOCK_SLUGS, stockToolServed } from "../src/tools/stock-provider.js";
 import { KALSHI_SLUGS, kalshiToolsEnabled } from "../src/kalshi-switch.js";
 import { oursMs } from "./lib/ours-clock.js";
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -307,7 +308,7 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
     ok(near.description.length > CHALLENGE_SHORT_DESCRIPTION_MAX && near.description.length >= sentences.length - 60 && near.bytes <= JSON.stringify(declare(bare)).length + sentences.length - 5 && !isExamplePointer(near.slim.output.example),
       `budget: a listing a few bytes over keeps nearly all its description (${near.description.length} of ${sentences.length} chars)`);
     const heavy = { input: { q: "x" }, output: { type: "json", example: { rows: Array.from({ length: 80 }, (_, i) => ({ i })) } } };
-    const budget = JSON.stringify(declare({ ...heavy, output: { type: "json", example: { truncated: true, note: "full example in /openapi.json" } } })).length + sentences.length + 10;
+    const budget = JSON.stringify(declare({ ...heavy, output: { type: "json", example: { truncated: true, note: "full example: /openapi-full.json" } } })).length + sentences.length + 10;
     const regrown = fitChallenge(heavy, sentences, declare, budget);
     ok(isExamplePointer(regrown.slim.output.example) && regrown.description === sentences && regrown.bytes <= budget,
       `budget: after the sample output gives way the description regrows into the room it left (${regrown.description.length} of ${sentences.length} chars)`);
@@ -355,7 +356,7 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
   // the description; a block that fits once the output is a pointer keeps both.
   {
     const enumBlock = { ...block, inputSchema: { properties: { model: { type: "string", enum: ["a", "b"], description: "z".repeat(300) } } } };
-    const noOut = JSON.stringify(declare({ ...enumBlock, inputSchema: { properties: { model: { type: "string", enum: ["a", "b"] } } }, output: { type: "json", example: { truncated: true, note: "full example in /openapi.json" } } })).length;
+    const noOut = JSON.stringify(declare({ ...enumBlock, inputSchema: { properties: { model: { type: "string", enum: ["a", "b"] } } }, output: { type: "json", example: { truncated: true, note: "full example: /openapi-full.json" } } })).length;
     const df = fitChallenge(enumBlock, long, declare, noOut + long.length, { descriptionFirst: true });
     ok(df.trimmed.join() === "input-descriptions-short,input-descriptions,output-example" && df.description === long && JSON.stringify(df.slim.inputSchema.properties.model.enum) === '["a","b"]' && isExamplePointer(df.slim.output.example),
       `budget: descriptionFirst gives the sample output up before the input enum and the description (got ${df.trimmed.join()})`);
@@ -372,7 +373,7 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
     const refit = fitChallenge(enumBlock, long, declare, noOut + long.length);
     ok(isExamplePointer(refit.slim.output.example) && refit.trimmed.join() === "input-descriptions-short,input-descriptions,output-example" && JSON.stringify(refit.slim.inputSchema.properties.model.enum) === '["a","b"]' && refit.description === long && refit.bytes <= noOut + long.length,
       `budget: a sample that became the pointer gives the input back the room it held (got ${refit.trimmed.join()})`);
-    const short1 = JSON.stringify(declare({ ...enumBlock, inputSchema: { properties: { model: { type: "string", enum: ["a", "b"], description: "z".repeat(INPUT_DESCRIPTION_SHORT) } } }, output: { type: "json", example: { truncated: true, note: "full example in /openapi.json" } } })).length + long.length;
+    const short1 = JSON.stringify(declare({ ...enumBlock, inputSchema: { properties: { model: { type: "string", enum: ["a", "b"], description: "z".repeat(INPUT_DESCRIPTION_SHORT) } } }, output: { type: "json", example: { truncated: true, note: "full example: /openapi-full.json" } } })).length + long.length;
     const refitShort = fitChallenge(enumBlock, long, declare, short1);
     ok(isExamplePointer(refitShort.slim.output.example) && refitShort.trimmed.join() === "input-descriptions-short,output-example" && refitShort.slim.inputSchema.properties.model.description.length > 0, `budget: and keeps the input descriptions cut short when those fit (got ${refitShort.trimmed.join()})`);
     const roomyDf = fitChallenge(enumBlock, long, declare, 1_000_000, { descriptionFirst: true });
@@ -550,7 +551,7 @@ ok(live.length > 0, "catalog descriptions readable");
   // the whole example and holds the required list to the 402 sample).
   {
     const { BAZAAR_OUTPUT_SCHEMAS, BAZAAR_SCHEMA_MAX_BYTES } = await import("../src/payments.js");
-    const openapi = await fetch(`${process.env.TARGET_URL || "http://127.0.0.1:3000"}/openapi.json`).then((r) => r.json()).catch(() => null);
+    const openapi = await fetchFullOpenapi(process.env.TARGET_URL || "http://127.0.0.1:3000").catch(() => null);
     const keys = Object.keys(BAZAAR_OUTPUT_SCHEMAS);
     ok(keys.join() === "weather-current,weather-daily,weather-hourly,extract", `the written output schemas are the four named slugs (${keys.join()})`);
     for (const [slug, schema] of Object.entries(BAZAAR_OUTPUT_SCHEMAS)) {

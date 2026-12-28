@@ -7,6 +7,197 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+## v2.29.17 - 2026-12-28
+
+### 2026-12-28 (Run a tool from its page with card credits)
+Site:
+- The page of a tool paid at one fixed price has a form, "Run it here", that pays from credits you bought by card: its example is filled in, the price is on the button, one press is one charge, and the answer can be read, copied or saved. A run that fails costs nothing. No app and no code needed.
+- The tools a search on the balance page finds run there too. Free ones open in the playground, and one that cannot run from a page says so.
+- The balance page shows what is left right under its title, keeps the answer to a refund on the screen, shows every amount of the activity on a phone, and keeps the examples and the search however many calls a balance has paid for.
+- An app connected to a balance that was refunded or closed reads "Not paying", with what to do, instead of "Connected".
+- A checkout you leave says your card was not charged.
+- /pricing starts with paying by card, /refunds and /support open with where a card buyer presses Refund, and the homepage says in one plain sentence what this is. The homepage also links the demand report where it speaks to builders.
+- On a phone, long lines of code break inside their box instead of running past its edge. On a desktop, the phone video on /start sits beside the app cards with no gap.
+- A website that does not exist is said as "We could not find that website." on the balance page, tool pages and the seller check. API answers are unchanged.
+- The page of a chat model asks for one question in plain words, with the messages as code a press away. An answer shows what you asked for first, and that is what copies; the rest is folded.
+- A search on the balance page lists the tools that run there first, each with one line on what it does, and one chat model for all of them. The ready examples have the same copy and download buttons as the other tools.
+- Buying credits from a tool's page brings you back to that tool: through the sign-in, the checkout, a checkout you leave and the thank-you page. Opening the thank-you page again keeps the first steps.
+- /tools and the front page name paying by card first, and /tools marks each category card, wallet or free.
+- The balance page has one form to buy credits, names tools instead of their short ids, and updates every amount after a run. An app you connect is offered a daily cap no larger than the balance.
+- More tool pages link their guide and related tools, with the wallet button on or off, and the wallet button shows its price.
+- On a server that sets `CREDITS_LAST_ANSWER=on`, a run whose page was reloaded or closed can show its answer again for a few minutes. Looking again is never charged.
+- With `CREDITS_LAST_ANSWER=on`, every run whose answer you have not seen is kept, whatever you run after it, and each tab shows its own. The balance page names the ones you have not seen.
+- A run from a tool's page takes text as long as its form says, in any script. One that is too long is said to be so, and nothing is taken. `/api/summarize` and `/api/page-change` take their stated lengths too.
+- A run whose answer is lost because the server restarted keeps its press: pressing again shows that run's answer, and it is charged once. Before, the page said it could not be run, and pressing again was a second charge.
+- After a payment, a restart of the server no longer makes the page say that your purchase, subscription or report was not found or failed: the page looks again on its own. A refund, a limit or a key change whose answer was lost says so.
+- With `CREDITS_LAST_ANSWER=on`, what you typed is still there after you add credits or sign in, on the balance page and back on the tool's page.
+- A Word, Excel or other file made from a tool's page is kept for three minutes, as /privacy says. Some were kept for ten.
+- A new answer scrolls into view on a phone, and errors on these pages are in plain words.
+- The free tools that read long text say that a whole request is at most 100 KB beside the length they take. `/api/text-chunk` and `/api/extract-entities` no longer name a length no request can hold.
+
+API:
+- `/api/find` reads "read this out loud", "translate this into Spanish" and "turn a web page into a PDF" as those jobs, not as text counts or PDF readers.
+- `/api/find` reads "currency rates", "exchange rates" and the like as currency conversion, ahead of crypto rates.
+
+### 2026-12-28 (A demand report worth building from)
+Tools:
+- `demand-radar` (`GET /api/demand-radar`) is rebuilt around topics in our own words and covers 180 days instead of 30. Each topic shows its requests, callers, dates and trend, how many requests no tool here serves, and our closest tools with price and recent sales, with a summary first. Wordings that ask for the same thing count as one request; adverts, probes, test text and one-word lookups are left out and counted. Dates are given to the day, and the counters of the free `/api/wishes` are no longer repeated in the answer.
+- In `demand-radar`, `whatToBuild` comes first: up to ten needs no tool here meets, in our own words, each with its callers, the last date, what outside sellers in our index list for it and at what price, and our own sales in that topic. A request a tool here does only in part now counts towards a need. One plain line says whether anything stands out.
+- The `demand-radar` summary says whether requests are rising or falling, how much of that comes from our own search finding more, and that a search our tools answer is not on the board. `alreadyPaidFor` lists our most bought tools with their topic.
+- In `demand-radar`, a tool about something else is never counted as doing part of a request, nor named as the closest. Each topic shows what its partly serving tools do, `outsideSellers`, and `gaps` for unserved requests two callers or more made. Empty and zero fields are left out. A request only an outside seller serves has its own label, `outside`, and `legend` explains every label.
+- `demand-radar` refuses an option it cannot read with a 400 that names the accepted values, before any payment.
+- `/api/find` finds `image-ocr` for the text in a screenshot or photo, and `csv-to-json` for semicolon-separated text.
+- `demand-radar` gains `searchesByTopic`: searches by topic and whether a tool matched, counted apart from the demand board. It gives totals over whole weeks and says "fewer than 5" for a small number. It is empty for the first week. From four weeks on, `whatToBuild` shows a topic's searches once it has 20.
+- `demand-radar` always says when outside sellers were last read. It keeps the last complete reading over a restart, and with none it refuses the call uncharged and says when to retry.
+- `demand-radar` still answers when sent an option it does not have, such as `days`: the summary says so first and `ignoredParams` names what was skipped. `list=outside` now gives the topics an outside listing is named for.
+- In `demand-radar`, known buyers stand beside every sales figure (`null` when no sale names one), `callersAre` says what is counted as a caller, a topic whose requests a tool serves in part names that tool, and `writtenByHand` says when we last wrote the lines on what to build.
+
+API:
+- `/api/find` and `/.well-known/search` take `record=false`, and the connector's `catalog.find` takes `record: false`: a search that finds nothing is then not kept. When a search or a request is kept, the answer says `recorded: true` with a link to /privacy.
+- `/api/find`, `/.well-known/search`, `/api/wish`, `catalog.find`, `demand.request` and /llms.txt say how long an unmatched search or a request is kept. Searches from this site's own pages are sent with `record=false`.
+- Searches on `/api/find`, `/.well-known/search` and the connector's `catalog.find` are counted by topic, as numbers only. A search sent with `record=false` is not counted.
+
+Packages:
+- agent402-mcp 0.25.0 takes `record: false` on `catalog.find`, and says when a search or a request is kept.
+
+Privacy:
+- Callers on the demand board are counted by a code made with a random key that is new each day and is deleted within 10 minutes of the day's end. Codes made before this release are replaced by random ones, and the counts stay the same.
+- /privacy, dated 2026-12-28, says how callers on the demand board are counted, that a step of a longer search no tool here matches well is kept too, and on what legal basis. A paid `/api/decide` job no longer adds its gaps to the board.
+- /privacy says that each search is counted by topic, that the numbers can appear in a paid report, and that they are kept without your words.
+
+Site:
+- A `demand-radar` run from its page opens with the summary and a short table, with the rest folded and the whole answer to copy or save as data. /reports links to it.
+
+### 2026-12-28 (Units in ordinary words)
+Tools:
+- `unit-convert` reads ordinary unit words and short forms: "gallon", "gal", "quart", "pt", "cup", "fl oz", "ton", "sq ft", "hr", "kwh" and more. Gallons, quarts, pints, cups, fluid ounces, spoons and tons are the US ones, and imperial quarts, pints and fluid ounces are new ("uk-pints").
+- Every `unit-convert` answer names the units it used in `fromUnit` and `toUnit`, and a `note` says how a word with two sizes was read. An unknown unit gets the closest accepted spellings, or the category's list.
+
+### 2026-12-28 (News by email, if you ask for it)
+Site:
+- On a server that sets `NEWSLETTER=on`, a form in the site footer, on the changelog and on the blog takes an email address for Agent402 news, about once a week. No news is sent until you press the button behind the link we email you, and every issue has an unsubscribe link.
+- On a server that sets `NEWSLETTER=on`, the page after a credits purchase and the balance page offer the same news with a box you tick yourself. Buying something never signs you up.
+- On a server that sets `NEWSLETTER=on`, a newsletter link that was used or canceled says so before the button, the page after "Don't email me again" says who to write to if you change your mind, and an office that shares one network address can sign up more people in a day.
+- On a server that sets `NEWSLETTER=on`, the unsubscribe link of any issue, however old, ends the signup its address has now, one you made again later included.
+- On a server that sets `NEWSLETTER=on`, a mail address with a slip in a large provider's name, such as gmial.com, is asked about before anything is sent, and the people of one office are told of a wait only when there is one.
+
+### 2026-12-28 (One call, paid once)
+Payments:
+- A call repeated with the same `Idempotency-Key`, route and body within ten minutes, from the same wallet over x402 `exact` on Base or another EVM chain, returns the first answer even when the wallet signed a new payment, and the new payment is not taken. Before, it was a second paid call. A contract wallet, a Permit2 payment and the other rails still need the exact same signed payment, and every page that names the header now says so.
+- To buy a fresh answer to the same input, send a new key. Keys made by versions of our packages published before this release are left out of that rule, so an installed copy with its cache off still buys a fresh answer on every call.
+- A replayed answer carries the signed receipt of the call that bought it.
+- When a call fails and we know its payment was not taken, the error body says `charged: false`.
+- A call whose fields come in another order is the same call: with the same `Idempotency-Key`, or the same signed payment, it returns the first answer at no new charge.
+- An answer already paid for comes back on a repeat with the same key when the credits balance is too low for a new call. Before, the repeat was refused for the balance.
+- The refusal of a signed payment that was already used says first how to get the answer it bought, and only then that a fresh signature is a new charge.
+- A file (a picture, a PDF, a sound) bought with an `Idempotency-Key` is kept for ten minutes like any answer, up to 96 MB, so a repeat of the call gets the same file and is not charged again. Before, a file whose connection was cut was bought a second time on a credits key.
+- When a keyed call was charged and its answer cannot be sent again (a stream, or a file that could not be kept), the repeat is refused with `409` and `answer_not_kept`: it does not run again and is not charged again. A file that was cut off on its way and is not kept is owed back to the buyer and repaid by hand.
+- One signed payment on an EVM chain buys one call. First sent with no `Idempotency-Key`, it returns its answer when sent again for the same route and input, also with a key added. First sent with a key, it needs that same key: a settled payment is public on chain, and the key is not. The refusal of a used payment says this first. Routes that answer with one payer's own data, or whose effect lasts, keep an answer only under a key sent with the first request, and their refusal says so.
+- A file is kept for a repeat only when its call carried an `Idempotency-Key`. The quote of a tool that answers with a file, its page and `/openapi.json` ask for one, and the refusal of a used payment says that a file bought without a key was not kept.
+- A repeat sent while the first copy still runs is told to wait (`409`), also when the credits balance covers only one call. Before, it was refused as unpaid.
+- A large answer kept for a repeat is deleted when its time is over, also after a restart of our server. Before, a file kept from before a restart could stay longer.
+
+MCP:
+- On the MCP connector (`/mcp`), the `Idempotency-Key` header is not read, and the retry guide now says so: put a key in the call's `_meta["org.agent402/idempotency-key"]`. One header would be sent with every call of a connection, so one call could receive another's answer.
+- On `/mcp`, a credits key sent as a header is answered with what does read one, a payment of the wrong amount is told both amounts, a mistyped tool name gets the nearest names, and `catalog.find` says a wallet pays in the call.
+- `/openapi.json` gives a flat model route the least price its 402 can ask, which is lower than its own price when the request names a cheaper model. `/api/pricing` states the same amount as `leastUsd`.
+- A paid call that fails on `/mcp` says it was not charged when the route says so, in place of asking you to check the wallet.
+- An A2A charge recorded as owed because the caller had left is closed when the same message, or `GetTask`, then brings the finished answer.
+- A few addresses can no longer fill the room for paid A2A tasks. When it is nearly full, some answers are sent in the reply and not kept, and the answer says so.
+
+Site:
+- On a server that sets `WALLET_PAY_BUTTON=on`, the wallet button shows the input a payment is for while that payment is out or can be tried again, offers "Start over" when nothing was charged, shows the signed receipt with how to check it, and reminds you to copy the answer before you leave.
+- A run paid from credits on the balance page or a tool page is charged once at most for a day, also after a restart. When its answer is no longer held, pressing again says what the run was charged, runs nothing and takes nothing, and a charge whose answer never went out is recorded for a refund.
+- On a server that sets `WALLET_PAY_BUTTON=on`, a server failure is said as one, with its status, and never as a lost connection, and no error page's markup is shown as the answer.
+
+Packages:
+- agent402-mcp finds a paid call whose answer was lost whichever server on your computer sent it, so a repeat is not paid again when a new server starts before the old one has stopped, or when two run side by side. Rows past their ten minutes leave `unread.json`.
+- Once a repeat has read its answer, agent402-mcp treats the same call as a new purchase, in every server that knew of the payment, and never gives the old answer again. Its wallet payments carry an `Idempotency-Key`, so a paid file is kept for a repeat too, and only this server can read the answer again.
+- agent402-mcp counts a paid answer as read only once its reply was handed to your app. When the app cancels the call, closes or breaks off before that, the payment is kept, and the same call gets the answer it paid for.
+- When several identical calls at once all lose their answers, every package that pays remembers each one, and each repeat brings one of them back before a new call is bought. On agent402-client, `clearCache()` keeps an answer still owed.
+- agent402-model-provider sends the same payment again when the server says its settlement is not confirmed yet.
+- When an answer is lost, every package that pays counts the ten minutes for a safe repeat from when the request was sent, and when the server says the call was charged and its answer is not kept, it says so and counts the amount as spent.
+- agent402-client 0.15.4 sends the same signed payment again when the same call is repeated after its answer was lost, says when nothing was charged and frees that amount under your caps. Its README names the packages a wallet needs.
+- agent402-mcp 0.25.0 returns the signed receipt of a paid `catalog.call`, says when nothing was charged and frees that amount, and sends the same signed payment again when a repeated call's answer was lost.
+- On agent402-client 0.15.4, `cache: false` on the client and `clearCache()` buy a fresh answer to the same input, once an answer already paid for and lost has been read.
+- agent402-function-calling, agent402-messages-tools, agent402-function-tools and agent402-agent-loop-tools 0.6.4 need agent402-client 0.15.4 or later, for its fix to answers cut off on the way.
+- agent402-structured-tools 0.3.3 and agent402-worker-functions 0.2.3 send a new key with every call, so the same call again buys a fresh answer.
+- agent402-model-provider 0.9.8 and agent402-actions-plugin 0.6.3: their READMEs say when a repeated wallet call is not paid for again.
+- agent402-client 0.15.4, agent402-mcp 0.25.0, agent402-model-provider 0.9.8, agent402-structured-tools 0.5.4 (npm) and 0.3.3 (PyPI), agent402-stream-tools 0.5.4, agent402-runner-tools 0.4.4, agent402-dev-kit-tools 0.4.4 and agent402-worker-functions 0.2.3: an answer cut off while it is read is a lost answer. The same payment is sent once more, and if that fails the error says a payment was sent and until when the same call is safe to repeat. None says nothing was paid once a payment has left.
+- agent402-mcp 0.25.0 keeps a payment whose answer was not read in `unread.json` in its config folder (mode 0600), so the same call after a restart is not paid for twice. With a credits key, a repeated call is charged once too.
+- On agent402-client 0.15.4, a new `idempotencyKey` buys a fresh answer with the cache on, identical calls made at the same time share one answer, and an answer recovered by a resend counts as spent once and is no longer held.
+- agent402-model-provider 0.9.8 breaks the connection when a streamed answer is cut on the way, so it never reads as finished.
+
+### 2026-12-28 (Card first on every tool list, and one call paid on the page)
+Site:
+- Weather, AI chat, images and video, blockchain data, speech, the tool categories and the search pages, and the search descriptions of the homepage and /tools, say how a call is paid in one shared sentence, with card first while credits are on sale.
+- On a phone, the line under a link that stands on its own sits under its words.
+- `/paid-mcp-tools` and `/images-and-video` start with the setup for Claude paid by card while credits are on sale, and the wallet setup follows.
+- The search description of a company profile no longer stops at the full stop in a name such as "Example Inc.", which left some with the name alone.
+- The Base page links a report on where agent payments settle.
+- `robots.txt` now says, for every crawler, that search, AI answers and AI training may use the pages we publish. Material from other sources keeps its owners' terms.
+
+Payments:
+- On a server that sets `WALLET_PAY_BUTTON=on`, a tool page can take one payment from a browser wallet and show the answer there: USDC on Base, the exact price, shown before you sign. Card stays the first button, and nobody needs a wallet. It is not on tools that can run longer than the site's connection waits, or that take a password.
+
+### 2026-12-28 (Seller ads open to almost every country)
+Search:
+- On a server that sets `SELLER_ADS=on`, a business in almost every country can place an ad. Before, only one in the United States could. `/sell/ads` and `/api/seller-ads` name the countries that are not open and say why.
+- On a server that sets `SELLER_ADS=on`, the order asks for a business tax number only where that country's tax law needs one. A business in the EU or the UK without a VAT number can give its registration number instead. `country` also takes a country's English name.
+- On a server that sets `SELLER_ADS=on`, the box on an empty ad place now reads "Advertise to AI agents" and shows how much this site is used: page views, paid calls and paying wallets from outside, and tool searches once a full week is counted. Paid calls and searches leave out the tests we can recognize as ours. Page views may include some of our own visits.
+- On a server that sets `SELLER_ADS=on` and `SELLER_ADS_USDC=on`, the checkout for a seller ad can take USDC beside the card when it is opened from the country the business is in. It takes a card only in New York, in the countries the order page names, and where we cannot tell the place.
+
+### 2026-12-28 (Smaller fixes)
+Site:
+- `/listed` shows each service's badge as a picture beside its name, where before it linked to it. The pictures are read by our server about once a day and served from this site, so your browser contacts none of those services until you follow a link.
+- On `/base` and the other chain pages a long seller name ends in an ellipsis, and the label beside it is always readable.
+- `/changelog` and its feed say "On this site" for a feature that is on here, where before they named a server setting.
+- `/paid-mcp-tools` says at the top which paid calls need a crypto wallet.
+- The payment lookup on `/refunds` answers in words on the page, and an empty one says what to enter.
+- `/base` and the other chain pages, `/faq` and `/company` name paying by card beside paying from a wallet while credits are sold, and `/faq` answers "Do I need crypto?" with no.
+- The chain pages count only the tools a wallet can pay for as taking that chain's stablecoin, without the one sold from prepaid credits only.
+- The chain pages, `/pricing`, `/faq` and `/status` say in ordinary words what they said in ours: "canary", "dispatch" and "rail manifest" are gone from them.
+
+Router:
+- A seller's 200 that says only that the result is pending, with no job id, link or other content, is not taken as delivered: the buyer gets an error and is not charged by us, and no second seller is paid.
+- When an outside seller's route refuses the empty request that opens a purchase, the router asks once more, unpaid, with the example input the seller publishes for that route. Before, a route that checks its input before asking for payment was passed over. The example is never the buyer's input. The price, wallet and network are checked on that seller's answer to the real request, as before.
+
+Index:
+- A seller whose old address moved answers with the new address's record. A seller last read on a testnet only is remembered and read again, not forgotten at a restart. The guide to selling an API says that addresses ending in workers.dev may not open from mainland China.
+- The free check of a live origin, `POST /api/index/check`, also reads the OpenAPI document when the manifest only lists addresses. It takes the method, the price and the example input from there and asks one route for its 402 with that example, as a registration does. Before, it said that the documents named no route it could ask.
+- The answer on `/sell` about the settlement floor is clearer, and says that buyers can pay any listed seller directly.
+
+API:
+- `/openapi.json` is now under 1 MB, so directories and agents with a size limit can read it. It holds every route with its price, networks and inputs, and links the docs. Answer schemas, request and answer examples and every MPP offer are at the new `/openapi-full.json`, and `/openapi.json?tool=<slug>` still gives one tool whole.
+- `/openapi.json`, the tool page and the MCP connector no longer offer a wallet payment for a tool that is paid from prepaid credits only.
+
+AWS:
+- The key set and the OpenAPI document under `/aws` are served while the server is busy.
+
+Payments:
+- A paid call on the MCP connector whose payment is in the message body, sent with a location header that cannot be read, is refused with 451 `location_unreadable` before the payment is checked, as on the tool's own address.
+- A 409 for a payment that an earlier call already carried no longer says that the call was not charged: the MCP connector says the outcome is not known there and to check the wallet or balance, and the HTTP answer to a copy sent while the first call runs says that the first call decides.
+- On a server with a state database and no receipt signing key, a charge to prepaid credits whose answer was lost before the charge was written is recorded as owed. Before, it was taken and not recorded.
+
+Gateway:
+- On `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, cheaper hosts are preferred for `deepseek/deepseek-v3.2` and `deepseek/deepseek-v4.1-flash-1214`, which some hosts list far above the others. The price, the limits and the models served do not change, and `:nitro` keeps its own order.
+- A model named with `:tee`, which runs on secure hardware, is never answered by another model. If its host is unavailable the call fails with an error that says so, and a prompt too long for the flat price is refused before payment with the metered route to use.
+
+Agents:
+- The APIs here are listed at `/.well-known/api-catalog` (RFC 9727), and the skill file `/SKILL.md` at `/.well-known/agent-skills/index.json` with the digest of its bytes.
+- `/.well-known/search` says in an `Accept-Query` header that it takes the QUERY method and with which body types.
+- `a2a-card-validate` and `a2a-card-fetch` check an A2A Agent Card against spec 1.0 or 0.3, whichever it is written for. Before, a valid 1.0 card was called invalid. The answer names the version in `specVersion`, or null when the card does not tell.
+- On a server that sets `HOME_MARKDOWN=on`, the homepage answers in markdown to a client whose `Accept` header prefers it. It is sent only while the CDN is seen to pass such a request uncached. Browsers get the same page as before.
+- On a server that sets `A2A_ENDPOINT=on`, an A2A 1.0 client can search the tools and run one at `/a2a`, free where the tool is free and otherwise paid from a credits key or a wallet, with the price first. The agent card at `/.well-known/agent-card.json` is in the 1.0 shape and names that endpoint; without the switch there is no card.
+- On a server that sets `A2A_ENDPOINT=on`, the message that paid for a task answers with the finished task when it is sent again, and is not charged again. Any other message on a finished task says to read it with `GetTask` and not to pay for it again.
+- On a server that sets `A2A_ENDPOINT=on`, a message paid from a credits key and sent again with the same `messageId`, tool and input reads its first task and is not charged again for as long as that task can be read (30 minutes), in whatever order the input's fields come, whatever `Idempotency-Key` header comes with it, and with nothing left on the balance. The second of two copies sent at once says to send the message again to read the answer.
+- On a server that sets `A2A_ENDPOINT=on`, a task that was paid for is kept for its full 30 minutes however many others its address pays for. When an address has as many paid results as are kept for it, a new call is refused before any payment, with the time to wait.
+- On a server that sets `A2A_ENDPOINT=on`, a wallet call to a tool that keeps no answer for a resend, such as the memory tools, says where its answer is read. A wallet call whose tool fails with nothing charged says so, and a paid answer read again no longer names an old balance.
+- On a server that sets `A2A_ENDPOINT=on`, a priced call that leaves out a required field gets the input schema and an example, not a price. A refused payment names the amount expected, a failed wallet call says it was not charged, and an unknown tool name is answered with the close ones.
+- On a server that sets `A2A_ENDPOINT=on`, a failed call paid from a credits key says whether it was charged. A charged answer the endpoint cannot read is recorded as owed, and a finished task the database refused is written again until it is kept. Until then the charge is on the refund ledger, so a server that stops first still owes it.
+
 ## v2.29.16 - 2026-12-27
 
 ### 2026-12-27 (An empty ad spot says it is for sale)
@@ -38,7 +229,7 @@ API:
 - A tool error other than a 402 carries `error` and `errorCode`, with `hint` and `charged` where they apply. No existing field was renamed or removed.
 - hash and hmac also read `algorithm` and `alg`. Nine tools that take a mode or an order refuse an unknown value with the list of valid ones, where they used a default without saying so.
 - Tools of one family take each other's main field name: csv-lint takes `csv`, the other CSV tools take `text`, and dns takes `domain`.
-- A GET of an address that takes only POST answers 405 with the method to use.
+- A GET of a free address that takes only POST answers 405 with the method to use. A paid address answers 402 with its price.
 
 Tools:
 - wallet-pnl reads the whole window it accepts. A window longer than the chain's maximum is refused before payment and the answer names that maximum.

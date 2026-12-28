@@ -41,7 +41,7 @@ const { createCredits, CREDIT_PACKS } = await import("../src/credits.js");
 const { createCreditsAccount, mountCreditsAccount, accountSecretFrom, ACCOUNT_COOKIE } = await import("../src/credits-account.js");
 const { creditsAccountPage } = await import("../src/credits-account-page.js");
 const { creditsThanksPage } = await import("../src/credits-page.js");
-const { createCreditsStart, startTemplate, startChoices, startLinks, START_IDS, START_FEW_CALLS } = await import("../src/credits-start.js");
+const { createCreditsStart, startTemplate, startChoices, startLinks, START_IDS } = await import("../src/credits-start.js");
 const { setCoverageReadiness } = await import("../src/credits-coverage.js");
 const { creditsOpsSummary, flushCreditsOps, CREDITS_OPS_EVENTS, pressedEvent } = await import("../src/credits-ops-counts.js");
 const { createMcpMppLoopback } = await import("../src/mcp-mpp.js");
@@ -326,6 +326,25 @@ try {
     await ctx.close();
   }
   {
+    // The news box under the balance (src/newsletter-form.js): the script types
+    // the signed-in address for the person; joining stays their own tick and press.
+    Object.assign(process.env, { NEWSLETTER: "on", EMAIL_FROM: "news@example.test", RESEND_API_KEY: "unused", COMPANY_POSTAL_ADDRESS: "1 Test Road", NEWSLETTER_SECRET: "credits-start-newsletter-secret-0123" });
+    const posts = () => seen.filter((r) => /newsletter/.test(r.url) && r.m === "POST").length;
+    const { ctx, page, errors } = await openPage("/credits/account", 390, "light");
+    ok(await page.inputValue("#nl-balance") === "d@x.com" && !(await page.isChecked('form.nl [name="agree"]')), "signed in, the news box holds the account's address and its tick is off");
+    await page.click("form.nl button");
+    ok(posts() === 0 && await page.evaluate(() => !document.querySelector("form.nl").checkValidity()), "pressed without the tick, nothing is sent");
+    await page.fill("#nl-balance", "other@x.com");
+    await page.click('[data-choice="weather"]'); await page.click('[data-run="weather"]'); await page.waitForSelector("#st-weather .st-out:not([hidden])");
+    ok(await page.inputValue("#nl-balance") === "other@x.com" && !(await page.isChecked('form.nl [name="agree"]')) && posts() === 0 && errors.length === 0, "an address the person typed stays when the balance is drawn again");
+    await ctx.close();
+    const out = await (await browser.newContext()).newPage();
+    await out.goto(`${U}/credits/account`); await out.waitForSelector("form.nl"); await out.waitForTimeout(300);
+    ok(await out.inputValue("#nl-balance") === "", "signed out, the box is empty");
+    await out.context().close();
+    for (const k of ["NEWSLETTER", "EMAIL_FROM", "RESEND_API_KEY", "COMPANY_POSTAL_ADDRESS", "NEWSLETTER_SECRET"]) delete process.env[k];
+  }
+  {
     const { ctx, page } = await openPage("/credits/thanks", 390, "light");
     await page.click('[data-choice="weather"]'); await page.click('[data-run="weather"]');
     await page.waitForSelector("#st-weather .st-out:not([hidden])");
@@ -355,13 +374,14 @@ try {
       if (code !== 0) console.error(out.split("\n").filter((l) => !/^ok/.test(l)).slice(-60).join("\n"));
       ok(code === 0, `the wrap rules hold on ${pages.length} layouts of both pages at six widths, ${scheme}`);
     }
-    // Past a few calls the section goes; a link still opens it.
-    for (let i = credits.balance(A.key).calls; i < START_FEW_CALLS; i++) await run({ choice: "pages", priceUsd: 0.001 });
+    // The section stays however many calls the balance has paid for; a link still opens its example.
+    for (let i = credits.balance(A.key).calls; i < 6; i++) await run({ choice: "pages", priceUsd: 0.001 });
     const ctx = await browser.newContext(); await ctx.addCookies([{ name: ACCOUNT_COOKIE, value: sidA, domain: "127.0.0.1", path: "/credits/account" }]);
     const page = await ctx.newPage(); await page.goto(`${U}/credits/account`); await page.waitForSelector(".acct-card[data-key]");
-    const gone = await page.locator(".st").count() === 0;
+    await page.waitForSelector(".st");
+    const stays = await page.isVisible("#st-q");
     await page.goto(`${U}/credits/account?do=pdfs`); await page.waitForSelector(".st");
-    ok(gone && await page.isVisible("#st-pdfs"), "a balance in regular use is not asked; a link to an example still opens it");
+    ok(stays && await page.isVisible("#st-pdfs"), "a balance in regular use keeps the examples and the search; a link to an example still opens it");
     await ctx.close();
   }
 } finally { await browser.close(); server.closeAllConnections?.(); server.close(); }

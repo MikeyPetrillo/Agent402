@@ -66,9 +66,14 @@ export const FOR_YOU_LINE = "Add Agent402 to your AI app, and it can research a 
 /** Where a newcomer starts: the /start section that walks the first call. */
 export const NEW_HERE_HREF = "/start#new-here";
 export const NEW_HERE_LABEL = "New here?";
-/** The home hero's form of it, inside the hero's word budget
- *  (scripts/test-hub-page-words.js): /start carries the full line. */
+/** The short form of it: /start carries the full line. */
 export const FOR_YOU_SHORT = "Tools your AI app uses for you.";
+
+/** The home hero's line under the h1, for a reader who knows no payment word:
+ *  what it is and how it is paid, before any wire, coin or chain. */
+export function plainLine({ cards = creditsSalesEnabled() } = {}) {
+  return cards ? "Tools your AI assistant can use, paid by card." : "Tools your AI assistant can use, paid one use at a time.";
+}
 
 /** The lead's first sentence: what Agent402 lets an AI do. */
 export const LEAD_WHAT = "Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time.";
@@ -80,6 +85,16 @@ export const LEAD_FRESH = "Live data comes straight from its source, with the ti
 export function payLine({ cards = creditsSalesEnabled(), mpp = true } = {}) {
   const wires = mpp ? "x402 and MPP" : "x402";
   return cards ? `Pay per call by card, or from a wallet over ${wires}.` : `Pay per call from a wallet over ${wires}.`;
+}
+/** The same sentence as HTML, for a category or collection page: each way to
+ *  pay links to its own page. Every page that lists tools says how they are
+ *  paid with this sentence (scripts/test-collection-pay-line.js), so card
+ *  comes first on all of them while credits are on sale and on none while they
+ *  are not. */
+export function payLineHtml({ cards = creditsSalesEnabled(), mpp = true, attrs = "" } = {}) {
+  const a = (href, t) => `<a href="${href}"${attrs ? ` ${attrs}` : ""}>${t}</a>`;
+  const wires = `${a("/what-is-x402", "x402")}${mpp ? ` and ${a("/what-is-mpp", "MPP")}` : ""}`;
+  return cards ? `Pay per call ${a("/credits", "by card")}, or from a wallet over ${wires}.` : `Pay per call from a wallet over ${wires}.`;
 }
 /** The published third sentence (card on sale, both wires). */
 export const LEAD_PAY = payLine({ cards: true, mpp: true });

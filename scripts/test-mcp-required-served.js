@@ -14,6 +14,7 @@
 // it; and against a document without the x-agent402-input-aliases-version
 // mark the package checks nothing at all.
 import "./lib/offline-stores.js";
+import { fitsBody, statedIn, statedMaxOf } from "../src/stated-length.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "../mcp/required-fields.js";
@@ -27,6 +28,8 @@ const srv = await bootServer({ env: { FREE_MODE: "true" }, stores: "mcp-required
 try {
   const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
   const openapi = await (await fetch(`${srv.url}/openapi.json`)).json();
+  // The published examples are in the whole document; the schemas checked are the ones the package reads.
+  const whole = await (await fetch(`${srv.url}/openapi-full.json`)).json();
   ok(requiredCheckOf(openapi) === true, `/openapi.json carries the x-agent402-input-aliases-version mark (${openapi["x-agent402-input-aliases-version"]})`);
   const checkRequired = requiredCheckOf(openapi);
   const tools = new Map();
@@ -38,7 +41,7 @@ try {
     const tool = { slug, method: e.method, inputSchema: inputSchemaOf(e.method, op), inputAliases: inputAliasesOf(op), checkRequired };
     let example = null;
     if (e.method === "GET") example = Object.fromEntries((op?.parameters || []).filter((p) => p.in === "query" && p.example !== undefined).map((p) => [p.name, p.example]));
-    else example = op?.requestBody?.content?.["application/json"]?.example ?? null;
+    else example = whole.paths?.[e.path]?.[String(e.method).toLowerCase()]?.requestBody?.content?.["application/json"]?.example ?? null;
     tools.set(slug, { tool, example });
   }
   ok(tools.size >= 400, `the catalog read from the boot (${tools.size} tools)`);
@@ -138,11 +141,22 @@ try {
   const withImages = [...tools.values()].filter(({ tool }) => imageFieldsOf(tool).size > 0);
   const misread = withImages.filter(({ tool, example }) => example && typeof example === "object" && resolveLocalFiles(tool, example, { roots: [] }).refusal).map(({ tool }) => tool.slug);
   ok(withImages.length >= 10 && misread.length === 0, `no published example of the ${withImages.length} tools with an image field is read as a local file (${misread.join(", ") || "none"})`);
-  const jsonOps = (pricing.endpoints || []).filter((e) => e.method !== "GET").map((e) => [e.method, openapi.paths?.[e.path]?.[e.method.toLowerCase()]]).filter(([, op]) => op?.requestBody?.content?.["application/json"]);
+  const jsonOps = (pricing.endpoints || []).filter((e) => e.method !== "GET").map((e) => [e.method, whole.paths?.[e.path]?.[e.method.toLowerCase()]]).filter(([, op]) => op?.requestBody?.content?.["application/json"]);
   const unlabeled = jsonOps.filter(([, op]) => !Number.isInteger(op["x-agent402-max-body-bytes"]));
-  ok(jsonOps.length >= 100 && unlabeled.length === 0, `every catalog operation with a JSON body publishes x-agent402-max-body-bytes (${jsonOps.length} operations, without: ${unlabeled.map(([m, op]) => `${m} ${op.operationId}`).join(", ") || "none"})`);
+  ok(jsonOps.length >= 100 && unlabeled.length === 0, `every catalog operation with a JSON body publishes x-agent402-max-body-bytes on /openapi-full.json (${jsonOps.length} operations, without: ${unlabeled.map(([m, op]) => `${m} ${op.operationId}`).join(", ") || "none"})`);
   const limitOf = (path) => openapi.paths?.[path]?.post?.["x-agent402-max-body-bytes"];
   ok(limitOf("/v1/images/edits") === 34 * 1024 * 1024 && limitOf("/api/image-animate") === 9 * 1024 * 1024 && limitOf("/api/image-ocr") === 13 * 1024 * 1024 && limitOf("/api/barcode-decode") === 100 * 1024, `the published limits are the parsers' (${limitOf("/v1/images/edits")}, ${limitOf("/api/image-animate")}, ${limitOf("/api/image-ocr")}, ${limitOf("/api/barcode-decode")})`);
+  // A length a tool states is one its parser takes, in any script; where an
+  // unpaid body is never read that far, the request's limit stands beside it.
+  const posts = (pricing.endpoints || []).filter((e) => e.method === "POST").map((e) => ({ path: e.path, free: e.computePayable, op: whole.paths?.[e.path]?.post })).filter((x) => x.op?.requestBody).map((x) => ({ ...x, max: x.op["x-agent402-max-body-bytes"], schema: x.op.requestBody.content?.["application/json"]?.schema }));
+  const long = posts.filter((x) => !x.free && Math.max(statedMaxOf(x.schema), statedIn(x.op.description)) >= 30_000);
+  const short = long.filter((x) => !fitsBody(Math.max(statedMaxOf(x.schema), statedIn(x.op.description)), x.max));
+  ok(long.length >= 8 && long.some((x) => x.path === "/api/docx-create") && short.length === 0, `every paid tool takes the text length it states, in any script (${long.length} tools; too small: ${short.map((x) => x.path).join(", ") || "none"})`);
+  const bare = (schema, max) => !schema || typeof schema !== "object" ? [] : [...(!fitsBody(Math.max(statedIn(schema.description), Number(schema.maxLength) || 0), max) && !String(schema.description).includes(`${max / 1024} KB`) ? [schema.description || "?"] : []), ...Object.values(schema.properties || {}).flatMap((v) => bare(v, max)), ...bare(schema.items, max)];
+  const held = posts.filter((x) => x.free && !fitsBody(Math.max(statedMaxOf(x.schema), statedIn(x.op.description)), x.max));
+  const unsaid = held.filter((x) => bare(x.schema, x.max).length || (!fitsBody(statedIn(x.op.description), x.max) && !x.op.description.includes(`${x.max / 1024} KB`)));
+  const never = held.filter((x) => Math.max(statedMaxOf(x.schema), statedIn(x.op.description)) > x.max);
+  ok(held.length >= 8 && unsaid.length === 0 && never.length === 0, `every free tool states the request limit beside a length it may not hold, and none it can never hold (${held.length} tools; unsaid: ${unsaid.map((x) => x.path).join(", ") || "none"}; never: ${never.map((x) => x.path).join(", ") || "none"})`);
   const sized = async (n) => { const pad = "A".repeat(Math.max(0, n - 30)); const r = await fetch(`${srv.url}/api/barcode-decode`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ image: pad }) }); await r.arrayBuffer(); return r.status; };
   const under = await sized(limitOf("/api/barcode-decode") - 200), over = await sized(limitOf("/api/barcode-decode") + 200);
   ok(under !== 413 && over === 413, `barcode-decode's parser answers 413 just over its published limit and reads a body just under it (${under}, ${over})`);

@@ -166,6 +166,21 @@ direct.plan = (req, res, body) => json(res, 200, answer(body.model, { x_vendor: 
   ok(out.__meterUpstreamUsd === DIRECT_MICRO / 1e6, "metered: the meter reads the upstream's own reported cost");
   ok(gatewaySpend().length === 1 && gatewaySpend()[0].usd === DIRECT_MICRO / 1e6, "the spend meter recorded exactly one call, at the direct cost");
 }
+// A ":tee" id asks for secure hardware, which the direct upstream is not: even
+// mapped and priced there, buffered or streamed, it is served by OpenRouter.
+{
+  const id = `${MODEL}:tee`;
+  setEnv({ ...ON, DIRECT_UPSTREAM_MODELS: `${ON.DIRECT_UPSTREAM_MODELS},${id}=${MAPPED}` });
+  for (const stream of [false, true]) {
+    reset();
+    PB._seedDirectPriceBookForTest({ [MODEL]: { direct: cheapDirect, endpoints: [endpoint] }, [id]: { direct: cheapDirect, endpoints: [endpoint] } });
+    if (stream) or.plan = (req, res, body) => sse(res, [{ id: "c", model: body.model, choices: [{ index: 0, delta: { content: "hello" }, finish_reason: "stop" }] }, "[DONE]"]);
+    const out = await metered.handler({ model: id, messages: msgs, max_tokens: 64, ...(stream ? { stream: true } : {}) });
+    if (stream) await out.__sse(fakeRes());
+    ok(direct.hits.length === 0 && or.hits.length === 1 && or.hits[0].body?.model === id, `a mapped ":tee" id never goes direct, ${stream ? "streamed" : "buffered"} (direct ${direct.hits.length}, OpenRouter saw ${or.hits[0]?.body?.model})`);
+  }
+  setEnv(ON);
+}
 // The header alone also carries the cost.
 reset();
 direct.plan = (req, res, body) => json(res, 200, answer(body.model), { "x-vendor-charged-micro": "77" });

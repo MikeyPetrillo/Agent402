@@ -74,6 +74,7 @@ import hashlib
 import inspect
 import json as _json
 import re
+import secrets
 import threading
 import time
 import warnings
@@ -86,14 +87,14 @@ from ._shared import (
     UNSET as _UNSET, Agent402Error, AsyncJobPendingError, BadInputError, CallFailedError, InsufficientFundsError,
     NetworkError, OpenJobs, PaymentRedirectError, PaymentRefusedError, RateLimitedError, RequestFailedError, ResponseTooLargeError,
     ServerError, SpendingLimitError, UnknownToolError, WalletRequiredError, base_url_setting, credits_key_setting as _credits_key,
-    credits_refusal, daily_limit_setting, error_of_answer, max_per_call_setting, network_error, next_step, read_credits_balance,
+    LOST, UnreadCalls, credits_refusal, daily_limit_setting, error_of_answer, max_per_call_setting, network_error, next_step, read_credits_balance,
     said_of, tool_error_result, wants_job,
 )
 
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-worker-functions-py/{__version__}"
@@ -715,6 +716,7 @@ class _Client:
         self.credits_key = _credits_key(credits_key, x402_fetch is not None or x402_client is not None or mpp_client is not None, passed_url)
         self.base = base_url.rstrip("/")
         self._jobs = OpenJobs(self.base, _USER_AGENT, _json_of, async_timeout_seconds)
+        self._unread = UnreadCalls(_says_not_charged, _failure_body)
         self.x402_fetch = x402_fetch
         self.max_per_call = _per_call_ceiling(max_per_call_setting(max_per_call_usd))
         self.daily = _optional_ceiling("daily_limit_usd", daily_limit_setting(daily_limit_usd))
@@ -761,7 +763,7 @@ class _Client:
                     usd = max(usd, min(usds))
             held = self._check_spend(slug, usd)
         r = direct({"Authorization": f"Bearer {self.credits_key}"})
-        if held is not None and (400 <= r.status_code < 500 or (r.status_code >= 500 and _says_not_charged(r))):
+        if held is not None and ((400 <= r.status_code < 500 and r.status_code != 409) or _says_not_charged(r)):
             with self._spend_lock:
                 self._paid = [p for p in self._paid if p is not held]
         return r
@@ -1193,7 +1195,11 @@ class _Client:
         if not entry:
             raise UnknownToolError(f'unknown tool "{slug}": use agent402_find or agent402_search to discover one', slug=slug, status=404)
         method, path = entry["method"], entry["path"]
-        idem = "a402gamepy-" + hashlib.sha256(f"{slug}:{_json.dumps(params, sort_keys=True)}".encode()).hexdigest()[:24]
+        # One purchase per call(): a key of its own, sent with every request of
+        # this call, so a later call with the same input buys a fresh answer.
+        idem = "a402gamepy2-" + secrets.token_hex(12)
+        # What a paid run still going is found again under; never sent.
+        job_key = hashlib.sha256(f"{slug}:{_json.dumps(params, sort_keys=True)}".encode()).hexdigest()
         url = f"{self.base}{path}"
 
         def refuse_redirect(r: Any) -> None:
@@ -1209,13 +1215,20 @@ class _Client:
             returns the job's own answer; one that reached no answer names the
             host, and whether a payment left with it."""
             paying = bool(extra) or fetch is not None
-            try:
+
+            def once() -> Any:
                 r = send_once(extra, fetch, paying and wants_job(entry))
-            except (requests.ConnectionError, requests.Timeout) as e:
+                return _whole(self._jobs.finish(job_key, slug, r) if paying else r, paying)
+
+            if paying and "X-Pow-Solution" not in (extra or {}):
+                how = "fetch" if fetch is not None else "credits" if self.credits_key is not None else "wallet"
+                return self._unread.send(once, key=job_key, url=url, method=method, slug=slug, headers=extra, idem=idem, how=how)
+            try:
+                return once()
+            except LOST as e:
                 if isinstance(e, Agent402Error):
                     raise
-                raise network_error(e, url, method, slug=slug, paid="unknown" if paying and "X-Pow-Solution" not in (extra or {}) else False) from e
-            return self._jobs.finish(idem, slug, r) if paying else r
+                raise network_error(e, url, method, slug=slug) from e
 
         def send_once(extra: Optional[dict], fetch: Optional[Callable], job: bool):
             headers = {"Idempotency-Key": idem, "Accept": "application/json", "User-Agent": _USER_AGENT, **({"Prefer": "respond-async"} if job else {}), **(extra or {})}
@@ -1235,7 +1248,7 @@ class _Client:
         def answer(r):
             if not r.ok:
                 sent = not entry.get("computePayable") and (self.credits_key is not None or self.x402_fetch is not None or self.x402_client is not None or self._mpp_sign is not None)
-                raise _failure(f'"{slug}" answered HTTP {r.status_code}', r, slug, paid="unknown" if sent and (r.status_code == 402 or r.status_code >= 500) and not _says_not_charged(r) else False)
+                raise _failure(f'"{slug}" answered HTTP {r.status_code}', r, slug, paid="unknown" if sent and (r.status_code in (402, 409) or r.status_code >= 500) and not _says_not_charged(r) else False)
             try:
                 out = _answer_of(r)
             except ValueError:
@@ -1245,9 +1258,24 @@ class _Client:
             return {"result": out, **_receipt_fields(r, method, path, params)} if self.with_receipt else out
 
         # A paid run of this very call that is still going: collected, free.
-        started = self._jobs.resume(idem, slug)
+        started = self._jobs.resume(job_key, slug)
         if started is not None:
             return answer(started)
+
+        # The same call, paid for before and never answered: what paid for it is
+        # sent again. Its price is already counted against the ceilings. A 402
+        # says it no longer pays and was not taken, so the call is made anew.
+        owed = None if entry.get("computePayable") else self._unread.take(job_key)
+        if owed is not None:
+            fresh, idem = idem, owed["idem"]
+            try:
+                r = send(fetch=self.x402_fetch) if owed["how"] == "fetch" else send(owed["headers"])
+            finally:
+                self._unread.release(owed)
+            refuse_redirect(r)
+            if r.status_code != 402 or owed["how"] == "fetch" or self._unread.has(job_key, owed["idem"]):
+                return answer(r)
+            idem = fresh
 
         if not entry.get("computePayable"):
             if self.credits_key is not None:
@@ -1360,6 +1388,17 @@ def _answer_bytes(r: Any) -> Optional[bytes]:
     return bytes(raw)
 
 
+def _whole(r: Any, paying: bool) -> Any:
+    """`r` with its body read to the end, so a paid answer cut off on the way
+    fails here, while the payment that bought it is at hand to be sent again."""
+    try:
+        _answer_bytes(r)
+    except ResponseTooLargeError as e:
+        e.paid = (True if r.ok else "unknown") if paying else False
+        raise
+    return r
+
+
 def _json_of(r: Any) -> Any:
     """A JSON answer parsed after a read under _MAX_ANSWER_BYTES (a stub
     that holds no bytes is read with its own json())."""
@@ -1413,6 +1452,8 @@ def _failure(message: str, r: Any, slug: Optional[str] = None, **fields: Any) ->
     class, code and reason its status and body name."""
     body = _failure_body(r)
     said = said_of(body)
+    if isinstance(body, dict) and body.get("charged") is True:
+        fields["paid"] = True
     return error_of_answer(f"{message}{': ' + said if said else ''}", r.status_code, body, headers=getattr(r, "headers", None), slug=slug, **fields)
 
 

@@ -20,6 +20,8 @@ import { lightningListing } from "./lightning-pay-copy.js";
 import { reportLadderProse } from "./report-tiers.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
 import { creditsKeyQualifier, creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
+import { unspentRefundTrust } from "./credits-page.js";
+import { sellablePacks } from "./credits.js";
 import { OWN_SURFACE_SOURCES, creditsUrlFrom } from "./sale-source.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { leadForSurface, FOLD_MARKER } from "./positioning.js";
@@ -115,7 +117,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   // its floor (the real price is quoted per request), hence "from".
   const gatewayPrice = (path, prefix = "") => { const p = priceLabel(tools, (t) => t.path === path); return p ? `${prefix}${p}` : null; };
   const gatewayRows = [
-    ["/v1/metered/chat/completions: quoted per request; upto settles actual usage plus the quote's fixed part", gatewayPrice("/v1/metered/chat/completions", "from ")],
+    ["/v1/metered/chat/completions: quoted per request; paid with the x402 upto scheme (you sign a maximum), you pay for actual usage plus the quote's fixed part", gatewayPrice("/v1/metered/chat/completions", "from ")],
     ["/v1/metered/messages: Anthropic Messages wire, quoted per request", gatewayPrice("/v1/metered/messages", "from ")],
     ["/v1/embeddings: default-on cache, same payer's repeat free", gatewayPrice("/v1/embeddings")],
     ["/v1/nano/chat/completions: high-frequency agent loops", gatewayPrice("/v1/nano/chat/completions")],
@@ -133,7 +135,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
 @media (max-width:600px){.pr-note{display:block;color:var(--muted);font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.45}.pr-sep{display:none}}
 @media (max-width: 900px) {
   .ml-pricing-plans { grid-template-columns: minmax(0,1fr) !important; }
-  .ml-pricing-plans > div:first-child { border-right: none !important; border-bottom: 1px solid var(--hairline) !important; }
+  .ml-pricing-plans > div:not(:last-child) { border-right: none !important; border-bottom: 1px solid var(--hairline) !important; }
 }
 `;
 
@@ -146,6 +148,26 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
     isPartOf: { "@id": `${baseUrl}/#website` },
   };
 
+  // The card plan: what a person with no wallet pays with, before the puzzle and the coins.
+  const smallest = credits ? minOf(Object.values(sellablePacks()).map((p) => p.cents / 100)) : 0;
+  const cardPlan = credits && smallest > 0 ? `      <!-- CARD -->
+      <div id="pricing-card" style="padding:var(--sp-6);border-right:1px solid var(--hairline);background:var(--card);">
+        <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);letter-spacing:.08em;margin-bottom:var(--sp-3);">CARD \u00b7 PREPAID CREDITS</div>
+        <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--sp-2);margin-bottom:var(--sp-1);">
+          <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;">$${esc(String(smallest))}</span>
+          <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">to start</span>
+        </div>
+        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4h);">Buy credits by card and sign in with your email. Run tools on this site or from your AI app. No crypto and no code.</p>
+        <p style="margin:0 0 var(--sp-4h);"><a class="btn btn-primary" id="pricing-buy" href="${creditsUrlFrom("", OWN_SURFACE_SOURCES.pricing)}">Buy credits</a></p>
+        <div style="display:flex;flex-direction:column;gap:var(--sp-2);font-size:var(--fs-md);border-top:1px solid var(--hairline);padding-top:var(--sp-4h);">
+          ${check(`Each call at its list price, from ${floor}`)}
+          ${check("Only a successful call comes off your balance")}
+          ${check("No fees and no expiry date")}
+          ${check(unspentRefundTrust())}
+        </div>
+      </div>
+` : "";
+
   const body = `
   <!-- HEAD -->
   <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-6);">
@@ -156,10 +178,10 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   </section>
   ${FOLD_MARKER}
 
-  <!-- TWO PLANS -->
+  <!-- PLANS: card first while credits are on sale -->
   <section data-reveal-eager style="max-width:1180px;margin:0 auto;padding:0 var(--sp-6);">
-    <div class="ml-pricing-plans receipt" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);">
-      <!-- FREE -->
+    <div class="ml-pricing-plans receipt" style="display:grid;grid-template-columns:repeat(${credits ? 3 : 2},minmax(0,1fr));gap:0;border:1px solid var(--hairline);">
+${cardPlan}      <!-- FREE -->
       <div style="padding:var(--sp-6);border-right:1px solid var(--hairline);background:var(--card);">
         <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);letter-spacing:.08em;margin-bottom:var(--sp-3);">FREE \u00b7 PROOF-OF-WORK</div>
         <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--sp-2);margin-bottom:var(--sp-1);">
@@ -190,9 +212,9 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
         <div style="display:flex;flex-direction:column;gap:var(--sp-2);font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:var(--sp-4h);">
           ${check(`Every ${creditsOnlyCount ? "wallet-paid tool" : "tool"} on an EVM chain, including browser and memory`, true)}
           ${creditsOnlyCount ? check(`${fmtNum(creditsOnlyCount)} ${creditsOnlyCount === 1 ? "tool is" : "tools are"} paid from a prepaid credits key only`, true) : ""}
-          ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`, true) : ""}
-          ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries", true)}
-          ${check("Non-custodial on this rail: you sign, we hold no balance", true)}
+          ${identityCount ? check(`${fmtNum(identityCount)} ${identityCount === 1 ? "tool that knows you by the wallet that pays takes" : "tools that know you by the wallet that pays (memory among them) take"} an EVM payment only`, true) : ""}
+          ${check("A fixed price per tool call; for a metered model call you can sign a maximum and pay for actual usage plus the fixed part the quote names (the x402 upto scheme)", true)}
+          ${check("Non-custodial: you sign each payment, we hold no balance", true)}
           ${check("Spend caps refuse a runaway model before paying", true)}
         </div>
       </div>
@@ -233,7 +255,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
       </ul>` : ""}
       <div>
           <div style="font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:700;margin-bottom:var(--sp-1);">Keep the wallet &middot; approve once</div>
-          <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2);">A one-time Permit2 approval for USDC on Base (one on-chain transaction, which needs a little ETH on Base for gas) lets the gateway settle actual usage plus the per-request fixed part the quote carries, under each quote, with no fixed tier to overpay into. Non-custodial on this rail, and the approval is yours to revoke.</p>
+          <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2);">A one-time Permit2 approval for USDC on Base (one on-chain transaction, which needs a little ETH on Base for gas) lets the gateway settle actual usage plus the per-request fixed part the quote carries, under each quote, with no fixed tier to overpay into. This way of paying is non-custodial, and the approval is yours to revoke.</p>
           <div style="overflow-x:auto;"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);white-space:nowrap;background:transparent;">npx agent402-model-provider permit2-approve</code></div>
           <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-2) 0 0;">The approval belongs to the wallet, so it applies to any client that pays from it, not only OpenClaw.</p>
         </div>

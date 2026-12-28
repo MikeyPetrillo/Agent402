@@ -300,8 +300,8 @@ try {
     await ok(good.status === 200 && v.valid && v.checks.request && v.record.method === route.method, `${route.method} ${route.path.split("?")[0]} (served by the other method): the receipt verifies as sent (${good.status}, ${v.reason}, method ${v.record?.method})`);
   }
   // A keyed resend replays the served answer without a second charge and
-  // without settlement evidence of its own: no new receipt (the first one
-  // covers those bytes, and still verifies against them).
+  // without settlement evidence of its own: no new receipt, and the first one,
+  // which covers those bytes, comes with them.
   {
     const w = await rig.wallet("evm");
     rig.fund(w, 10n ** 12n);
@@ -310,7 +310,7 @@ try {
     await new Promise((r) => setTimeout(r, 300));
     const second = await rig.send(HASH, headers);
     const a = verifyReceipt(first.headers.get(RECEIPT_HEADER) || "", { keys: keyDoc.keys, responseBody: second.text });
-    await ok(second.headers.get("x-idempotent-replay") === "true" && rig.outcomesOf(w).settled === 1 && !second.headers.get(RECEIPT_HEADER) && a.valid && a.record.replay === false, `a keyed replay carries no new receipt, and the first one verifies against the replayed bytes (settled ${rig.outcomesOf(w).settled}, ${a.reason})`);
+    await ok(second.headers.get("x-idempotent-replay") === "true" && rig.outcomesOf(w).settled === 1 && second.headers.get(RECEIPT_HEADER) === first.headers.get(RECEIPT_HEADER) && a.valid && a.record.replay === false, `a keyed replay carries the first call's receipt, no new one, and it verifies against the replayed bytes (settled ${rig.outcomesOf(w).settled}, ${a.reason})`);
   }
   // A refused settle: the payer cannot cover the price.
   {

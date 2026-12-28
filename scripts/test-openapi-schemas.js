@@ -54,7 +54,7 @@ async function inputPropsOf(slug) {
   return hit ? Object.keys(hit.inputSchema?.properties || {}) : null;
 }
 try {
-  const spec = await (await fetch(`${srv.url}/openapi.json`)).json();
+  const spec = await (await fetch(`${srv.url}/openapi-full.json`)).json();
   const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
   ok(String(spec.openapi).startsWith("3.1"), `OpenAPI 3.1 (${spec.openapi})`);
   const toolByPath = new Map((pricing.endpoints || []).filter((e) => e.method === "GET").map((e) => [e.path, e]));
@@ -133,7 +133,7 @@ try {
     const header = (n) => params.find((p) => p.in === "header" && p.name === n);
     const w = header(STATEMENT_WALLET_HEADER), pr = header(STATEMENT_PROOF_HEADER);
     ok(w && pr && new RegExp(w.schema.pattern).test("0x" + "ab".repeat(20)) && new RegExp(pr.schema.pattern).test("1765000000.0x" + "cd".repeat(65)) && !new RegExp(pr.schema.pattern).test("0x" + "cd".repeat(65)),
-      "/openapi.json declares the spend statement's wallet and proof headers as header parameters with their shapes");
+      "/openapi-full.json declares the spend statement's wallet and proof headers as header parameters with their shapes");
   }
 } finally { await srv.stop(); }
 

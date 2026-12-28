@@ -49,7 +49,7 @@
 // deploy's overlap, a second replica) finds the reference and no file, and
 // takes the normal path, exactly as an answer that was never kept.
 import { createHash } from "node:crypto";
-import { readdir, rm } from "node:fs/promises";
+import { lstat, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { dataRoot } from "./data-root.js";
 import { readSync } from "node:fs";
@@ -74,6 +74,8 @@ export const isLargeBusy = (v) => Boolean(v && typeof v === "object" && v[LARGE_
 const MB = 1024 * 1024;
 const mbOf = (value, dflt) => { const n = Number(value); return (Number.isFinite(n) && n > 0 ? n : dflt) * MB; };
 const NAME = /^([0-9a-f]{64})-(\d{1,16})\.json$/;
+/** The same while it is being written (src/private-file.js): left by a process that stopped in the middle. */
+const HALF_WRITTEN = /^([0-9a-f]{64})-(\d{1,16})\.json\.(\d{1,10})\.\d+\.[0-9a-f]+\.tmp$/;
 const idOf = (key) => createHash("sha256").update(`idem-large\n${String(key)}`).digest("hex");
 /** A slice of bytes hashed per event-loop turn (an 80 MB answer in one
  *  update held the loop for tens of milliseconds). */
@@ -209,28 +211,52 @@ export function withLargeAnswers(store, {
   // name -> { id, exp, bytes }: what this process wrote and has not removed.
   const files = new Map();
   let diskBytes = 0;
+  // name -> { exp, bytes }: files in the folder this process did not write, as
+  // last listed. Never read, but they fill the disk and end like any other.
+  const others = new Map();
+  let othersBytes = 0;
   let held = 0; // bytes being written or read now
   let ready = null;
   const counts = { kept: 0, read: 0, refusedSize: 0, refusedDisk: 0, refusedMemory: 0, busy: 0, missing: 0, swept: 0 };
 
   const forget = (name) => { const f = files.get(name); if (f) { diskBytes -= f.bytes; files.delete(name); } };
-  const remove = async (name) => { forget(name); try { await rm(join(dir, name), { force: true }); } catch { /* the next sweep */ } };
+  const forgetOther = (name) => { const f = others.get(name); if (f) { othersBytes -= f.bytes; others.delete(name); } };
+  let removed = new Set(); // names removed while the folder is being listed
+  const remove = async (name) => {
+    removed.add(name); forget(name); forgetOther(name);
+    try { await rm(join(dir, name), { force: true }); } catch { /* the next sweep */ }
+    removed.add(name); forgetOther(name); // a listing begun meanwhile may have seen it
+  };
   // A file this process did not write is never read (a reference only leads
-  // to a file in `files`). What an earlier process left past its life is
-  // removed; one still in its life may be another live process's, and stays.
-  const prepare = () => (ready ||= (async () => {
-    await ensurePrivateDirAsync(dir);
+  // to a file in `files`). What another process left is removed once its life
+  // is over, at every sweep: a restart must not outlive the time promised. One
+  // still in its life may be another live process's, and stays.
+  let listing = null;
+  const list = () => (listing ||= listOnce().finally(() => { listing = null; }));
+  const listOnce = async () => {
+    removed = new Set();
     let names = [];
     try { names = await readdir(dir); } catch { names = []; }
-    const t = now();
+    const here = new Set(names);
+    for (const n of [...others.keys()]) if (!here.has(n)) forgetOther(n);
     for (const n of names) {
-      const m = NAME.exec(n);
-      if (m && Number(m[2]) <= t) { try { await rm(join(dir, n), { force: true }); } catch { /* left */ } }
+      const m = NAME.exec(n), half = m ? null : HALF_WRITTEN.exec(n);
+      if ((!m && !half) || files.has(n) || removed.has(n)) continue;
+      const exp = Number((m || half)[2]);
+      if (exp <= now()) { await remove(n); counts.swept++; continue; }
+      if (others.has(n) || (half && Number(half[3]) === process.pid)) continue;
+      let bytes = 0;
+      try { bytes = (await lstat(join(dir, n))).size; } catch { continue; }
+      if (files.has(n) || others.has(n) || removed.has(n)) continue;
+      others.set(n, { exp, bytes });
+      othersBytes += bytes;
     }
-  })().catch((e) => { ready = null; throw e; }));
+  };
+  const prepare = () => (ready ||= (async () => { await ensurePrivateDirAsync(dir); await list(); })().catch((e) => { ready = null; throw e; }));
   const sweep = async () => {
     const t = now();
     for (const [name, f] of [...files]) if (f.exp <= t) { await remove(name); counts.swept++; }
+    await list();
   };
   const timer = setInterval(() => { sweep().catch(() => {}); }, sweepEveryMs);
   timer.unref?.();
@@ -303,14 +329,17 @@ export function withLargeAnswers(store, {
      * (JSON.stringify), so it is serialized once. The file holds the part's
      * bytes; the reference holds the rest of the value (small) and the part's
      * short fields (largeFieldsOf), which a replay reads without the bytes.
+     * `opts.text` may also be the raw bytes of a file answer, its place in
+     * `value` null, and `opts.byReference` keeps one here whatever its size
+     * (src/idempotency-files.js).
      * `opts.replaces`: an earlier copy of this answer, kept without its
      * charge, must be gone before this one is kept. Of the three only
      * `replaces` reaches the inner store, with an answer kept inline (a shared
      * store then answers false when its write did not land).
      */
     async set(key, value, size, opts = {}) {
-      const { text: given, part, replaces = false, ...rest } = opts && typeof opts === "object" ? opts : {};
-      if (!(size > inlineMaxBytes)) return store.set(key, value, size, replaces ? { ...rest, replaces: true } : rest);
+      const { text: given, part, replaces = false, byReference = false, ...rest } = opts && typeof opts === "object" ? opts : {};
+      if (!byReference && !(size > inlineMaxBytes)) return store.set(key, value, size, replaces ? { ...rest, replaces: true } : rest);
       if (size > maxBytes) { counts.refusedSize++; return false; }
       if (size > diskMaxBytes) { counts.refusedDisk++; return false; }
       const path = pathOf(part ?? []);
@@ -324,17 +353,18 @@ export function withLargeAnswers(store, {
         const exp = now() + life;
         const id = idOf(key);
         const name = `${id}-${exp}.json`;
-        const data = Buffer.from(typeof given === "string" ? given : JSON.stringify(partValue), "utf8");
+        const data = Buffer.isBuffer(given) ? given : Buffer.from(typeof given === "string" ? given : JSON.stringify(partValue), "utf8");
         const bytes = data.length;
         // One file per key: an earlier copy (the same answer, kept again as
         // charged) gives way, then the soonest to expire until it fits.
         for (const [n, f] of [...files]) if (f.id === id) await remove(n);
-        if (diskBytes + bytes > diskMaxBytes) {
-          const order = [...files].sort((a, b) => a[1].exp - b[1].exp);
-          for (const [n] of order) { if (diskBytes + bytes <= diskMaxBytes) break; await remove(n); }
+        if (diskBytes + othersBytes + bytes > diskMaxBytes) {
+          const order = [...files, ...others].sort((a, b) => a[1].exp - b[1].exp);
+          for (const [n] of order) { if (diskBytes + othersBytes + bytes <= diskMaxBytes) break; await remove(n); }
         }
         const sha256 = await digestInTurns(data);
         await privateWriteAtomicAsync(join(dir, name), data);
+        forgetOther(name);
         files.set(name, { id, exp, bytes });
         diskBytes += bytes;
         // What the key held inline before (the first write, uncharged, of an
@@ -371,7 +401,7 @@ export function withLargeAnswers(store, {
       return gone.every((x) => x !== false);
     },
     /** Counts and bytes (operator view and tests). */
-    largeAnswers() { return { ...counts, files: files.size, diskBytes, heldBytes: held, replays: replays.view(), diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes, pendingRemovals: typeof store.pendingRemovals === "function" ? store.pendingRemovals() : null }; },
+    largeAnswers() { return { ...counts, files: files.size, diskBytes, othersFiles: others.size, othersBytes, heldBytes: held, replays: replays.view(), diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes, pendingRemovals: typeof store.pendingRemovals === "function" ? store.pendingRemovals() : null }; },
     stop() { clearInterval(timer); LIVE.delete(wrapped); store.stop?.(); },
   };
   LIVE.add(wrapped);

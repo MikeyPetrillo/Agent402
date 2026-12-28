@@ -63,7 +63,7 @@ const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++;
   const snap = statusSnapshot({ baseUrl: "https://example.test", nowMs: T, store, live });
   const html = statusPage("https://example.test", { recentCalls: [{ at: new Date(T - 3 * MIN).toISOString(), slug: "hash", paidWith: "usdc" }], onchainRevenueProof: "https://basescan.org/address/0xabc" }, snap);
   ok(snap.incidents.length > 0 && snap.railComponents.every((c) => c.observed > 0), "the fixture renders incidents and every rail observed");
-  ok(/Not in the latest paid canary run/.test(html) && /Scheduled heartbeat: not current/.test(html), "the fixture renders a rail behind its peers and a quiet observer");
+  ok(/Not in the latest paid check/.test(html) && /Scheduled heartbeat: not current/.test(html), "the fixture renders a rail behind its peers and a quiet observer");
   const above = wordsBeforeFirstH2(html), total = mainProseWords(html);
   ok(above <= ABOVE_H2_MAX, `/status: ${above} prose words above the first h2 (at most ${ABOVE_H2_MAX})`);
   ok(total <= BODY_MAX, `/status: ${total} prose words in the body with detail closed (at most ${BODY_MAX})`);

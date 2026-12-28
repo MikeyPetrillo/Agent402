@@ -3,6 +3,7 @@
 // open-source, pay-per-call tool service.
 import { AGE_SENTENCE } from "./eligibility-copy.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
+import { a2aTermsClause, withA2aDate } from "./a2a-legal.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { legalSummaryBox, legalJumpList, LEGAL_SUMMARY_CSS } from "./legal-summary.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
@@ -159,7 +160,7 @@ sessions and the skill packs built on them. When you use them:</p>
   The tools that read only a status or metadata do not read robots.txt first: ${ROBOTS_UNGATED_READS}.</li>
   <li><b>What we keep:</b> fetched content is returned to you and not stored, except that a paid answer is
   kept for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes so that the same payment sent again gets the same answer, and the
-  result of a call you run as an async job or an MCP task is kept for ${taskRetentionPublic().keptFor} so you can fetch it.</li>
+  result of a call you run as an async job or an MCP task is kept for ${taskRetentionPublic().keptFor}${a2aTermsClause()} so you can fetch it.</li>
 </ul>
 `;
 
@@ -226,7 +227,7 @@ ${upstreamKeyTermsItem()}${sponsoredTermsItem()}${formInboxTermsItem()}  <li>You
 them, do not claim ownership of them, and do not publish or host them: they are returned to you and
 not retained, with ${referralOn ? "three" : "two"} exceptions: short-lived caches that make repeated identical calls cheaper, ${referralOn ? "" : "and "}the
 result of a call you run as an async job or an MCP task, which is kept for ${taskRetentionPublic().keptFor} after the job was
-created so you can fetch it (a result given to you as a link opens for anyone who has that link in that time)${referralOn ? `, and the answer to a call bought through a referral link, which is kept with its payment for up to
+created${a2aTermsClause()} so you can fetch it (a result given to you as a link opens for anyone who has that link in that time)${referralOn ? `, and the answer to a call bought through a referral link, which is kept with its payment for up to
 ${Math.round(IDEM_TTL_MS / 60000)} minutes so that the same payment sent again gets the same answer` : ""}. Generated
 content may be inaccurate, incomplete, or unsuitable for your purpose; it is not professional, legal,
 financial, or medical advice. Your use of generated content, including any obligation to verify it or
@@ -530,7 +531,7 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return { title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page)))))) };
+  return { title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withA2aDate(withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page))))))) };
 }
 export function termsPage(baseUrl) {
   return ledgerShell(termsParts(baseUrl));

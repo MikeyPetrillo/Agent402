@@ -33,7 +33,7 @@ import { powCostPhrase, POW_DIFFICULTY, isComputePayable } from "./pow.js";
 import { FREE_TIER_LIMITS_WORDS } from "./rate-limit.js";
 import { trialSentence, creditsNoSdkSentence, CREDITS_BUYER_SENTENCE } from "./no-wallet-paths.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
-import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
+import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { smallHeaderLimitText } from "./payment-required-compact.js";
 import { listAnd, mono, eyebrow, h2, h3, p, link, code, pre, section, th, thead, td, row, table as sharedTable } from "./page-html.js";
@@ -256,7 +256,7 @@ ${section("rule", `
 ${creditsOn ? `${creditsSection()}\n\n` : ""}${section("x402", `
   ${eyebrow(`${num()} / X402`)}
   ${h2("x402: stablecoin from your wallet.")}
-  ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.${capDropped ? ` ${esc(capDropped)}` : ""}`)}
+  ${p(`x402 is served on every wallet-paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.${capDropped ? ` ${esc(capDropped)}` : ""}`)}
   ${h3("What you need")}
   ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound and long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks, and its 402 offers only those.` : ""}`)}
   ${p(getWalletHtml({ link, code }))}
@@ -406,7 +406,7 @@ ${section("failed", `
   ].join(""))}
   ${FAILED_CALL_SENTENCE ? p(FAILED_CALL_SENTENCE) : ""}
   <details class="hp-more"><summary>A hang-up before the first byte</summary>${p(`<strong style="color:var(--ink);font-weight:700;">The hang-up budget is bounded on purpose.</strong> A buyer whose connection closes before the first response byte is not settled while the service holds a forgiveness ticket for that request, priced at the charge, against a per-wallet, per-IP and service-wide budget that a paid success never refills. It never refuses service: once it is spent, the call settles as usual and the charge is booked as owed, repaid after on-chain proof. Routes whose effect outlives the answer (memory writes, attestations, purchases from outside sellers) never take a ticket.`, "margin:0;")}</details>
-  <details class="hp-more"><summary>Retries with an Idempotency-Key</summary>${p(`<strong style="color:var(--ink);font-weight:700;">Retries.</strong> Send an ${code("Idempotency-Key")} header (or the x402 ${code("payment-identifier")} extension) and a repeat of the same credential, route and body within ${idemMinutes} minutes replays the settled 200 (answers up to ${esc(IDEM_MAX_BODY_LABEL)}) without a second settlement. On the x402 wallet path the key is bound to the exact signed authorization: a fresh signature is a fresh payment, so keep the signed request and resend it yourself, or use a credits key for the calls you retry. A request re-sent with the same signed EVM payment and no key is replayed the same way inside that window (${code("X-Replayed-Answer: 1")}); routes with a lasting effect and streamed calls are the exception.`, "margin:0;")}</details>
+  <details class="hp-more"><summary>Retries with an Idempotency-Key</summary>${p(`<strong style="color:var(--ink);font-weight:700;">Retries.</strong> Send an ${code("Idempotency-Key")} header (or the x402 ${code("payment-identifier")} extension) and a repeat of the same call within ${idemMinutes} minutes replays the settled 200 (answers up to ${esc(IDEM_MAX_BODY_LABEL)}) without a second settlement ${KEYED_REPLAY_WHO}. ${KEYED_REPLAY_ELSE} A request first sent with no key, re-sent with the same signed EVM payment, is replayed the same way inside that window (${code("X-Replayed-Answer: 1")}); files, routes with a lasting effect and streamed calls are the exception.`, "margin:0;")}</details>
   ${p(`<strong style="color:var(--ink);font-weight:700;">Refunds.</strong> A charged-but-undelivered call is recorded as a debt with its settlement transaction as evidence and repaid by a capped job after review; the server never holds a spending key.`)}
 `)}
 

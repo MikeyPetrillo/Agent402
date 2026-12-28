@@ -3,7 +3,8 @@
 // same code the server runs (scripts/test-idempotency-inflight.js).
 import { markPaymentRefusal } from "./refusal-mark.js";
 import { createHash } from "node:crypto";
-import { bodyDigestOf } from "./body-digest.js";
+import { bodyDigestOf, bodyDigestAsSentOf } from "./body-digest.js";
+import { creditsRefusalOf } from "./credits-refusal.js";
 import { paymentHeaderOf, tempoPullCredentialOf, paymentIdentifierOf, paymentNonceIdentityOf } from "./payer.js";
 import { IDEM_MAX_BODY_BYTES, IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
 import { createIdempotencyStore, IDEM_TTL_MS, INFLIGHT_RENEW_MS, INFLIGHT_MAX_MS } from "./idempotency-store.js";
@@ -18,6 +19,7 @@ import { base64BytesOf } from "./base64-bytes.js";
 import { SETTLE_FIRST_MAX_RESENDS, resendRanNothing } from "./settle-first.js";
 import { responseOn, responseOnce } from "./response-events.js";
 import { provenCallerKeysOf } from "./dispatch-caller.js";
+import { FILE_SUFFIX, NOTE_SUFFIX, fileOf, noteOf, keepFile, sendKeptFile, fileFieldsOf, noteFor, putNote, notKeptAnswer } from "./idempotency-files.js";
 
 // A stored answer is the body as served, or, when it was charged but never
 // delivered (the buyer left while the payment settled), the body under this
@@ -35,11 +37,14 @@ const keptMaxOf = (req) => (loopbackGrantOf(req) ? IDEM_INLINE_MAX_BYTES : IDEM_
 const wrapStored = (body, charged, headers = null) => ({ [STORED]: 1, body, charged, ...(headers ? { headers } : {}) });
 const unwrapStored = (hit) => (hit && typeof hit === "object" && !Array.isArray(hit) && hit[STORED] === 1 ? { body: hit.body, charged: hit.charged || null, headers: hit.headers && typeof hit.headers === "object" ? hit.headers : null } : { body: hit, charged: null, headers: null });
 // Headers that describe the answer itself (the model that spoke it,
-// src/speech-served.js), kept with it so a replay says the same.
-const KEPT_HEADERS = Object.freeze(["X-Agent402-Model", "X-Agent402-Model-Fallback"]);
+// src/speech-served.js; the signed receipt over it, src/receipt-signing.js),
+// kept with it so a replay says the same.
+const RECEIPT = "Agent402-Receipt";
+const KEPT_HEADERS = Object.freeze(["X-Agent402-Model", "X-Agent402-Model-Fallback", RECEIPT]);
+const KEPT_HEADER_MAX = 200, KEPT_RECEIPT_MAX = 8_000;
 const keptHeadersFrom = (get) => {
   const out = {};
-  for (const h of KEPT_HEADERS) { const v = get(h); if (typeof v === "string" && v && v.length <= 200) out[h] = v; }
+  for (const h of KEPT_HEADERS) { const v = get(h); if (typeof v === "string" && v && v.length <= (h === RECEIPT ? KEPT_RECEIPT_MAX : KEPT_HEADER_MAX)) out[h] = v; }
   return Object.keys(out).length ? out : null;
 };
 const keptHeadersOf = (res) => keptHeadersFrom((h) => res.getHeader(h));
@@ -160,12 +165,52 @@ export function unconfirmedKeyOf(req, cred, { asSent = false } = {}) {
 // a buyer is served once and never both served and refunded. A copy sent
 // while one runs is told to wait (409). A served credit is spent here.
 const CREDIT = "__a402SettledFirstCredit";
+// THE SAME CALL UNDER A FRESH PAYMENT. A stock x402 client signs a new
+// authorization every time it is called, so a buyer that lost an answer and
+// called again with the same Idempotency-Key used to miss the binding above
+// (another credential, another key) and pay twice. So a keyed call whose
+// payment proves its payer before anything is charged (`ownerOf`, from the
+// server: a signature over an exact payment to this server that recovers to
+// its own payer, still valid, and held by the replay guard neither in flight
+// nor consumed, since a settled one is public on chain) also has an OWNER
+// key: that payer, the buyer's key, the route and the body. Its claim is held
+// beside the call's own, so a retry sent while the first copy runs is told to
+// wait; and a small POINTER is kept there to the stored answer, or to the
+// unconfirmed 402 of a payment that may still land. A retry that proves the
+// same payer gets what the pointer names: no run, and its new payment is
+// never settled. Nothing is ever read on a name alone: a header that proves
+// no payer (another rail, a contract wallet, a Permit2 payment, a used
+// authorization) has no owner key and keeps the exact-credential rule only.
+const POINTER = "__a402OwnerPointer";
+// While a deploy hands over, a container of the version before may get the
+// repeat of a call this one answered. It names a body by its fields as sent,
+// so for this long after a start an inline answer, its claim and its pointer
+// are also kept under that name.
+export const HANDOVER_MS = 20 * 60_000;
+const handingOver = () => process.uptime() * 1000 < HANDOVER_MS;
+// Keys our own packages made before the rule above existed: "a402-" (the
+// JavaScript client before 0.15.4), "a402lcpy-" and "a402gamepy-" (the Python
+// packages) and "a402lc-", "a402aisdk-", "a402oa-", "a402adk-" (the framework
+// adapters), each with 24 hex digits. The first three name the client (or
+// nothing but the call) and the input, never the purchase: a caller who turned
+// that package's cache off to buy a fresh answer sends the same key again. So
+// such a key has no owner key: installed copies buy as they always did, and
+// keep the exact-credential rule. A package whose keys mean one purchase
+// opts in with another form ("a402v2-", "a402lcpy2-", "a402gamepy2-").
+const OLD_PACKAGE_KEY = /^a402[a-z]*-[0-9a-f]{24}$/;
 export const CREDIT_TTL_MS = 24 * 3600_000;
 /** The body a settle-first credit is bound to: kept in the credit's record
  *  and compared with a resend's ("-" for none, "?" for one that cannot be read). */
 export function settledFirstCreditBodyOf(req) {
   try { return req.body && typeof req.body === "object" && Object.keys(req.body).length ? bodyDigestOf(req) : "-"; } catch { return "?"; }
 }
+/** Whether a credit's record names this request's body (one written before
+ *  fields were read in sorted order names it as it was sent). */
+const creditBodyMatches = (body, req) => {
+  if (typeof body !== "string") return false;
+  if (body === settledFirstCreditBodyOf(req)) return true;
+  try { return Boolean(req.body && typeof req.body === "object" && Object.keys(req.body).length) && body === bodyDigestAsSentOf(req); } catch { return false; }
+};
 /** The key a settle-first credit is kept under for this request's payment and
  *  route (its body is bound inside the record: settledFirstCreditBodyOf). */
 export function settledFirstCreditKeyOf(req, cred, { asSent = false } = {}) {
@@ -300,6 +345,10 @@ export async function chargedReplayVerdict(tx, { voidOnClaim, rowOf }) {
  *  Resolving { serve: false, status, body, retryAfter? } answers that instead
  *  of the stored body (the charge was refunded, or its debt's void has not
  *  landed yet); any other result serves it. */
+/** ownerOf(req): awaited for a call that names its own Idempotency-Key and
+ *  carries an x402 payment; the payer that payment proves (a string), or null
+ *  (THE SAME CALL UNDER A FRESH PAYMENT, above). Absent, only the exact
+ *  credential replays. */
 /** settledFirstCredit(req, status): what a credit for this request's payment
  *  holds ({ tx, network, wire, note, receipt }) when its payment was settled
  *  before its run and the run ended with `status` (>= 400, or 499 for an
@@ -311,7 +360,14 @@ export async function chargedReplayVerdict(tx, { voidOnClaim, rowOf }) {
  *  settledFirstResendSpent(req, credit): the answer ({ status, body }) to a
  *  resend past SETTLE_FIRST_MAX_RESENDS (src/settle-first.js THE RESEND
  *  BOUND): nothing runs and nothing is charged. */
-export function createIdempotency({ isCatalogRoute, freeMode = false, store = withLargeAnswers(createIdempotencyStore()), implicitReplay = null, withhold = null, onReplay = null, onCappedResend = null, settledFirstCredit = null, onCreditReader = null, onSettledFirstResend = null, settledFirstResendSpent = null }) {
+// keptMsOf(req, body): how long this answer is kept, in ms (null: the store's
+// own time).
+/** keepsFile(req): false for a call whose file is held elsewhere, on terms of
+ *  its own (a run started from a page, a job): neither the file nor a note is
+ *  written here. lostAnswer: { rowOf(req, res), book(row) }: the debt a charged
+ *  answer that was cut short and is not kept makes (null: none), and its booking
+ *  on the refund ledger, once per `row.tx`. contact: where a buyer writes. */
+export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = false, store = withLargeAnswers(createIdempotencyStore()), implicitReplay = null, withhold = null, onReplay = null, onCappedResend = null, settledFirstCredit = null, onCreditReader = null, onSettledFirstResend = null, settledFirstResendSpent = null, ownerOf = null, keepsFile = null, lostAnswer = null, contact = null }) {
   // Opt-in idempotency (safe retry for paid/proven calls). If a client sends an
   // `Idempotency-Key`, a successful gated call is cached keyed by that key + the
   // gate credential it presented (the x402 payment authorization or the
@@ -329,16 +385,18 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
   // IDEM_MAX_BODY_BYTES lives in src/idempotency-limits.js (the tool pages
   // quote it); IDEM_TTL_MS in the store.
   void IDEM_TTL_MS;
-  const idemHashKey = (req, { asSent = false } = {}) => {
+  const idemHashKey = (req, { asSent = false, byPayment = false } = {}) => {
     // The x402 `payment-identifier` extension (declared on every route's 402) is
     // honoured as an ALIAS of the Idempotency-Key header under the SAME binding
     // rules below (exact credential + route + body) - so a stock x402 client that
     // attaches a payment id gets the paid-retry replay without knowing our
     // header. It is NOT a cross-authorization dedupe: the id is client-chosen
     // text on a payload nothing has verified yet at this point in the chain, so
-    // only the exact original credential can replay (a fresh authorization with
-    // the same id is a new payment). Header wins when both are present.
-    let idem = req.header("idempotency-key") || paymentIdentifierOf(req);
+    // only the exact original credential replays on this key; a fresh
+    // authorization replays only when it proves the same payer (ownerKeyOf
+    // below). Header wins when both are present.
+    // `byPayment`: the key this payment alone names, whatever key rides along.
+    let idem = byPayment ? null : req.header("idempotency-key") || paymentIdentifierOf(req);
     if (idem && idem.length > 256) return null;
     // IMPLICIT KEY (2026-10-23). A client that re-sends a request with the SAME
     // signed x402 payment (one EIP-3009 authorization, one nonce) after a
@@ -396,7 +454,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     // Bind to the exact route AND the request body, so the same key+credential
     // can't be used to retrieve a cached response from a different payload or
     // different endpoint. Body is hashed (not stored) so the key stays compact.
-    const bodyHash = req.body && Object.keys(req.body).length ? bodyDigestOf(req) : "-";
+    const bodyHash = req.body && Object.keys(req.body).length ? (asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req)) : "-";
     // A GET tool takes its input on the query string: bound too (as sent), so
     // a repeat with another input is a different call. Added only when there
     // is one, so a query-less key hashes exactly as before.
@@ -406,17 +464,108 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     // path but quotes another resource: bound apart, so one payment's answer
     // on one is never served as the other's.
     const wire = isX402McpRequest(req) ? "x402-mcp " : "";
-    return { key: createHash("sha256").update(`${wire}${req.method} ${req.path}${qs}\n${idem}\n${cred}\n${bodyHash}`).digest("hex"), kind, implicit };
+    return { key: createHash("sha256").update(`${wire}${req.method} ${req.path}${qs}\n${idem}\n${cred}\n${bodyHash}`).digest("hex"), kind, implicit, idem };
   };
   // The call a request makes (its wire, route, query and body), so a kept
   // route answer is served only to the same call: the unconfirmed 402 is the
   // payment's whatever the call, the route's answer is that call's alone.
-  const callDigestOf = (req) => {
-    const bodyHash = req.body && typeof req.body === "object" && Object.keys(req.body).length ? bodyDigestOf(req) : "-";
+  const callDigestOf = (req, { asSent = false } = {}) => {
+    const bodyHash = req.body && typeof req.body === "object" && Object.keys(req.body).length ? (asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req)) : "-";
     const url = String(req.originalUrl || req.url || "");
     const qs = url.includes("?") ? `\n?${url.slice(url.indexOf("?") + 1)}` : "";
     const wire = isX402McpRequest(req) ? "x402-mcp " : "";
     return createHash("sha256").update(`${wire}${req.method} ${req.path}${qs}\n${bodyHash}`).digest("hex");
+  };
+  // A record written before a body's fields were read in sorted order names
+  // the call as it was sent: `call` is this request's under either reading.
+  const isThisCall = (req, call) => typeof call === "string" && (call === callDigestOf(req) || call === callDigestOf(req, { asSent: true }));
+  // The key a proven payer's own keyed call is found under (POINTER, above),
+  // and the one it had before that change, or null when this request proves none.
+  const ownerKeyOf = async (req, bound) => {
+    if (typeof ownerOf !== "function" || freeMode || !bound || bound.implicit || bound.kind !== "x402" || OLD_PACKAGE_KEY.test(bound.idem)) return null;
+    try {
+      const owner = await ownerOf(req);
+      if (typeof owner !== "string" || !owner) return null;
+      const keyOf = (call) => createHash("sha256").update(`keyed-owner\n${owner}\n${bound.idem}\n${call}`).digest("hex");
+      return { ownerKey: keyOf(callDigestOf(req)), ownerWas: keyOf(callDigestOf(req, { asSent: true })) };
+    } catch { return null; }
+  };
+  // What is known of a charged call beside its JSON: { note, file? }, null
+  // when nothing is, { busy } while its file cannot be read.
+  const readNoted = async (key, opts) => {
+    let note = null, file = null;
+    try { note = noteOf(await store.get(key + NOTE_SUFFIX)); } catch { note = null; }
+    if (!note) return null;
+    if (note.file) {
+      try { file = await store.get(key + FILE_SUFFIX, opts); } catch { file = null; }
+      if (isLargeBusy(file)) return { busy: true };
+    }
+    return { note, file: fileOf(file) };
+  };
+  // The answer to a repeat of a charged call whose answer is not held here. An
+  // answer that was cut short on its way out is owed, once.
+  const sayNotKept = async (res, key, note, { fresh = false } = {}) => {
+    if (!note.charged && note.cut && note.row && lostAnswer) {
+      try { await lostAnswer.book(note.row); note.charged = { tx: note.row.tx, network: note.row.network ?? null, wire: note.row.wire ?? null }; await putNote(store, key, note); } catch { /* said as not booked */ }
+    }
+    res.status(409).json(notKeptAnswer(note, { contact, fresh }));
+  };
+  // What a pointer names, read now: { key, hit } for a stored answer,
+  // { unconfirmed } for a payment that may still land, { busy } when a kept
+  // answer cannot be read just now, or null.
+  const readPointer = async (ownerKey, ownerWas, opts) => {
+    let p = null;
+    try { p = (await readUnder(ownerKey, ownerWas)).hit; } catch { p = null; }
+    if (!p || typeof p !== "object" || p[POINTER] !== 1) return null;
+    if (typeof p.unconfirmed === "string") {
+      let rec = null;
+      try { rec = await store.get(p.unconfirmed, opts); } catch { rec = null; }
+      if (isLargeBusy(rec)) return { busy: true };
+      return rec && typeof rec === "object" && rec[UNCONFIRMED] === 1 && rec.sig === p.sig && rec.body && typeof rec.body === "object" ? { unconfirmed: rec } : null;
+    }
+    if (typeof p.paid === "string") {
+      const at = await readNoted(p.paid, opts);
+      return at?.busy ? { busy: true } : at?.file ? { key: p.paid, hit: at.file, note: at.note } : at?.note?.paid ? { taken: at.note, key: p.paid } : null;
+    }
+    if (typeof p.key !== "string") return null;
+    let hit = null;
+    try { hit = await store.get(p.key, opts); } catch { hit = null; }
+    if (isLargeBusy(hit)) return { busy: true };
+    if (hit !== null && hit !== undefined) return { key: p.key, hit };
+    const at = await readNoted(p.key);
+    return at?.note?.paid ? { taken: at.note, key: p.key } : null;
+  };
+  // THE SAME PAYMENT WITH A KEY ADDED. A first call sent with no key keeps its
+  // answer under the name its payment has alone (`payKey`), so the same payment,
+  // route and input reads it whatever Idempotency-Key a repeat adds. Never the
+  // other way: an answer bought under a key is read only with that key. A settled
+  // payment is public (its header can be rebuilt from the transfer's call data);
+  // the key is not. { key, hit }, { busy } or null.
+  const readByPayment = async (payKey, payWas, opts) => {
+    try {
+      const plain = await readUnder(payKey, payWas, opts);
+      if (isLargeBusy(plain.hit)) return { busy: true };
+      return plain.hit !== null && plain.hit !== undefined ? plain : null;
+    } catch { return null; }
+  };
+  // A charged answer no repeat can be given (no key and no payment that names
+  // it, or a file with no key), cut short on its way out: owed. `filesOnly`: its
+  // JSON is kept.
+  const watchUnkept = (req, res, { filesOnly = false } = {}) => {
+    if (freeMode || !lostAnswer || (typeof keepsFile === "function" && keepsFile(req) === false)) return;
+    let json = false, whole = false;
+    const priorJson = res.json, priorSend = res.send;
+    if (typeof priorJson !== "function" || typeof priorSend !== "function") return;
+    res.json = function unkeptJson(body) { json = whole = true; return priorJson.call(this, body); };
+    res.send = function unkeptSend(body) { whole = true; return priorSend.call(this, body); };
+    responseOnce(res, "close", () => {
+      if (!whole || (filesOnly && json) || res.writableFinished || !res.headersSent || res.statusCode !== 200 || req.gatewayCacheHit === true) return;
+      try { const row = lostAnswer.rowOf(req, res); if (row) Promise.resolve(lostAnswer.book(row)).catch(() => {}); } catch { /* bookkeeping only */ }
+    });
+  };
+  const pointTo = (ownerKey, to, ttlMs = null) => {
+    const rec = { [POINTER]: 1, ...to };
+    return Promise.resolve(store.set(ownerKey, rec, Buffer.byteLength(JSON.stringify(rec), "utf8"), ttlMs ? { ttlMs } : {})).catch(() => {});
   };
   // The unconfirmed answer of a payment, back for the same payment (above).
   const replayUnconfirmed = (req, res, rec) => {
@@ -451,6 +600,11 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     }
     return replayUnconfirmed(req, res, rec);
   };
+  // The key a call carried, as a digest kept beside its payment: a payment that
+  // has settled can be rebuilt from the chain, so what a keyed call bought is
+  // read again only with that key too (a record without one: by the payment).
+  const sentKeyOf = (req) => { const k = req.header("idempotency-key") || paymentIdentifierOf(req); return k ? createHash("sha256").update(`sent-key\n${k}`).digest("hex") : null; };
+  const keySent = (rec, req) => !rec?.key || rec.key === sentKeyOf(req);
   // Keep this request's unconfirmed answer (set on the request by the
   // paywall when it sent one) for the same payment sent again.
   const keepUnconfirmed = (req, res, uKey, sig) => {
@@ -468,11 +622,12 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       };
     }
     let done = false;
+    // Resolves what was kept ({ written, ttlMs }), or null when nothing was.
     const keep = () => {
-      if (done) return;
+      if (done) return null;
       done = true;
       // A listener: a throw here would be uncaught.
-      try { keepNow(); } catch { /* nothing kept: the next send takes the normal path */ }
+      try { return keepNow() || null; } catch { return null; /* nothing kept: the next send takes the normal path */ }
     };
     const keepNow = () => {
       const a = req.__a402UnconfirmedAnswer;
@@ -487,20 +642,23 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
         let call = null;
         try { call = callDigestOf(req); } catch { call = null; }
         if (call) {
-          const withAnswer = { ...rec, capped: { answer, payment: capped, call } };
+          const key = sentKeyOf(req), kept = { payment: capped, call, ...(key ? { key } : {}) };
+          const withAnswer = { ...rec, capped: { answer, ...kept } };
           try {
             const t = JSON.stringify(answer);
-            const n = Buffer.byteLength(t, "utf8") + Buffer.byteLength(JSON.stringify({ ...rec, capped: { answer: null, payment: capped, call } }), "utf8");
+            const n = Buffer.byteLength(t, "utf8") + Buffer.byteLength(JSON.stringify({ ...rec, capped: { answer: null, ...kept } }), "utf8");
             if (n <= keptMaxOf(req)) { rec = withAnswer; text = t; bytes = n; part = ["capped", "answer"]; }
           } catch { /* kept without the answer */ }
         }
       }
       if (rec.capped === undefined) { try { text = JSON.stringify(rec); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; } }
       if (!bytes || bytes > keptMaxOf(req)) return;
-      store.set(uKey, rec, bytes, { ttlMs: unconfirmedReplayMs(a.validBefore), text, part }).catch(() => {});
+      const ttlMs = unconfirmedReplayMs(a.validBefore);
+      return { ttlMs, written: store.set(uKey, rec, bytes, { ttlMs, text, part }).catch(() => {}) };
     };
     responseOnce(res, "finish", keep);
     responseOnce(res, "close", keep);
+    return keep;
   };
   // Keep a credit for this request's payment when its run settled first and
   // then failed or was not delivered (settledFirstCredit says so).
@@ -517,7 +675,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
         if (!(status >= 400)) return;
         const c = settledFirstCredit(req, status);
         if (!c || typeof c.tx !== "string" || !c.tx) return;
-        const rec = { [CREDIT]: 1, sig, body: settledFirstCreditBodyOf(req), tx: c.tx, network: c.network ?? null, wire: c.wire ?? null, note: typeof c.note === "string" ? c.note : null, receipt: typeof c.receipt === "string" ? c.receipt : null, payer: typeof c.payer === "string" ? c.payer : null, at: Date.now() };
+        const rec = { [CREDIT]: 1, sig, key: sentKeyOf(req), body: settledFirstCreditBodyOf(req), tx: c.tx, network: c.network ?? null, wire: c.wire ?? null, note: typeof c.note === "string" ? c.note : null, receipt: typeof c.receipt === "string" ? c.receipt : null, payer: typeof c.payer === "string" ? c.payer : null, at: Date.now() };
         const bytes = Buffer.byteLength(JSON.stringify(rec), "utf8");
         if (bytes > keptMaxOf(req)) return;
         store.set(cKey, rec, bytes, { ttlMs: CREDIT_TTL_MS }).catch(() => {});
@@ -561,7 +719,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     }
     // The record keeps every field the lookup reads (the body it is bound to
     // included), so a counted credit is still found on the next resend.
-    const recOf = (n) => ({ [CREDIT]: 1, sig: credit.sig, body: credit.body, tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, note: typeof credit.note === "string" ? credit.note : null, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: typeof credit.payer === "string" ? credit.payer : null, at: Number(credit.at) || Date.now(), resends: n });
+    const recOf = (n) => ({ [CREDIT]: 1, sig: credit.sig, key: credit.key ?? null, body: credit.body, tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, note: typeof credit.note === "string" ? credit.note : null, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: typeof credit.payer === "string" ? credit.payer : null, at: Number(credit.at) || Date.now(), resends: n });
     const keepCount = async (n) => { const rec = recOf(n); await store.set(cKey, rec, Buffer.byteLength(JSON.stringify(rec), "utf8"), { ttlMs: CREDIT_TTL_MS }); };
     try { await keepCount(resends + 1); } catch {
       store.release(cKey).catch(() => {});
@@ -606,9 +764,13 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     const cred = paymentHeaderOf(req) || tempoPullCredentialOf(req);
     if (!cred || typeof settledFirstCredit !== "function") return false;
     const { hit } = await readUnder(settledFirstCreditKeyOf(req, cred), settledFirstCreditKeyOf(req, cred, { asSent: true }));
-    return Boolean(hit && typeof hit === "object" && hit[CREDIT] === 1 && hit.sig === unconfirmedSignatureOf(req, cred) && (!live || (!hit.spent && hit.body === settledFirstCreditBodyOf(req))));
+    return Boolean(hit && typeof hit === "object" && hit[CREDIT] === 1 && hit.sig === unconfirmedSignatureOf(req, cred) && (!live || (!hit.spent && creditBodyMatches(hit.body, req) && keySent(hit, req))));
   });
-  return async (req, res, next) => {
+  return async (req, res, go) => {
+    // A credits key that cannot pay for this call (src/credits.js) is here for
+    // one thing: an answer it already paid for. With none kept, its refusal.
+    const refused = creditsRefusalOf(req);
+    const next = refused || go;
     if (!isCatalogRoute(req)) return next();
     const cred = freeMode ? null : paymentHeaderOf(req);
     let uKey = cred ? unconfirmedKeyOf(req, cred) : null;
@@ -617,7 +779,12 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     const paidWith = cred || (freeMode ? null : tempoPullCredentialOf(req));
     let cKey = paidWith && typeof settledFirstCredit === "function" ? settledFirstCreditKeyOf(req, paidWith) : null;
     const bound = idemHashKey(req);
+    if (!bound) watchUnkept(req, res);
     if (!bound && !uKey && !cKey) return next();
+    // The key this request had under an earlier reading of its nonce or body.
+    const was = bound ? idemHashKey(req, { asSent: true }).key : null;
+    const payKey = bound?.kind === "x402" && !bound.implicit && !freeMode ? idemHashKey(req, { byPayment: true })?.key || null : null;
+    const payWas = payKey ? idemHashKey(req, { asSent: true, byPayment: true })?.key || payKey : null;
     // A large answer is sent from its file: what its replay holds is given
     // back when this response ends, however it ends.
     const reading = { who: provenCallerKeysOf(req), onOpen: (close) => {
@@ -625,10 +792,12 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       responseOnce(res, "finish", close);
       responseOnce(res, "close", close);
     } };
-    const [uRead, read0, cRead] = await Promise.all([
+    const [uRead, read0, cRead, noted, byPay] = await Promise.all([
       uKey ? readUnder(uKey, unconfirmedKeyOf(req, cred, { asSent: true }), reading).catch(() => null) : null,
-      bound ? readUnder(bound.key, bound.implicit ? idemHashKey(req, { asSent: true }).key : bound.key, reading).catch(() => null) : null,
+      bound ? readUnder(bound.key, was, reading).catch(() => null) : null,
       cKey ? readUnder(cKey, settledFirstCreditKeyOf(req, paidWith, { asSent: true })).catch(() => null) : null,
+      bound && !bound.implicit ? readNoted(bound.key, reading) : null,
+      payKey ? readByPayment(payKey, payWas, reading) : null,
     ]);
     const uHit = uRead?.hit, hit0 = read0?.hit, cHit = cRead?.hit;
     // An older record keeps its own key, so what is written back lands on it.
@@ -638,7 +807,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     // A large answer kept for this request that cannot be read back right
     // now (the memory bound for large reads is spent): retry shortly. Never
     // the normal path, which would run, and charge, the call again.
-    if (isLargeBusy(uHit) || isLargeBusy(hit0)) {
+    if (isLargeBusy(uHit) || isLargeBusy(hit0) || noted?.busy || (byPay?.busy && (hit0 === null || hit0 === undefined) && !noted?.file)) {
       res.setHeader("Retry-After", "5");
       return res.status(503).json({ error: "idempotent_replay_busy", retryAfterSeconds: 5, hint: "This call's answer is kept and is being read for other requests right now. Retry shortly with the same request to receive it; this request ran nothing." });
     }
@@ -650,48 +819,114 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     if (uStored && typeof uSig === "string" && uSig && uHit.sig === uSig) {
       const capped = uHit.capped;
       let sameCall = false;
-      try { sameCall = !!capped && typeof capped === "object" && typeof capped.call === "string" && capped.call === callDigestOf(req); } catch { sameCall = false; }
+      try { sameCall = !!capped && typeof capped === "object" && typeof capped.call === "string" && isThisCall(req, capped.call) && keySent(capped, req); } catch { sameCall = false; }
       if (typeof onCappedResend === "function" && sameCall && capped.answer !== undefined && capped.payment && typeof capped.payment === "object") return replayCapped(req, res, uHit);
       return replayUnconfirmed(req, res, uHit);
     }
-    if (uKey && !uStored) keepUnconfirmed(req, res, uKey, uSig);
+    const keepUnconfirmedNow = uKey && !uStored ? keepUnconfirmed(req, res, uKey, uSig) : null;
     // A credit for this payment, route and body (above), when no answer is
     // stored for it: the payment's failed settle-first run is run again.
     // The body is read only now, when a credit is stored for this payment.
     const live = cHit && typeof cHit === "object" && cHit[CREDIT] === 1 && !cHit.spent && typeof cHit.tx === "string" && cHit.tx ? cHit : null;
-    const credit = live && typeof live.body === "string" && live.body === settledFirstCreditBodyOf(req) ? live : null;
-    if (credit && (hit0 === null || hit0 === undefined) && typeof uSig === "string" && uSig && credit.sig === uSig && typeof onSettledFirstResend === "function") {
+    const credit = live && creditBodyMatches(live.body, req) && keySent(live, req) ? live : null;
+    let rerun = false; // a failed settle-first run, run again under its credit
+    if (credit && (hit0 === null || hit0 === undefined) && !noted?.file && !byPay?.hit && typeof uSig === "string" && uSig && credit.sig === uSig && typeof onSettledFirstResend === "function") {
       // Answered here (a wait, a refund, a pending ledger), or marked and run
       // on: its answer is kept below like any paid call's.
       if (await startSettledFirstCredit(req, res, cKey, credit)) return;
+      rerun = true;
     } else if (cKey) keepSettledFirstCredit(req, res, cKey, uSig, Boolean(live && !credit));
     if (!bound) return next();
     const { key, kind, implicit } = bound;
-    let hit = hit0;
-    if (hit !== null && hit !== undefined) {
-      // Answered here, before the paywall and the dispatcher: no handler, no
-      // settlement, and none of the finish-time bookkeeping behind the gates
-      // (the sale, the served-call tally, the tool-answer classes) sees it.
-      const { body, charged, headers: keptHeaders } = unwrapStored(hit);
-      if (withheld(req, res, answerFieldsOf(body))) return undefined;
+    // Answered here, before the paywall and the dispatcher: no handler, no
+    // settlement, and none of the finish-time bookkeeping behind the gates
+    // (the sale, the served-call tally, the tool-answer classes) sees it.
+    // `fresh`: the answer was found by its proven payer under a new payment
+    // (POINTER, above). Resolves false when that call must run instead: the
+    // charge behind the stored answer was given back, so nothing pays for it
+    // and the new payment buys a new run.
+    const replayStored = async (hit, atKey, { fresh = false, note = null } = {}) => {
+      const file = fileOf(hit);
+      // What a file's charge is owed under stands on its note alone.
+      const { body, charged, headers: keptHeaders } = file ? { body: null, charged: note?.charged || null, headers: null } : unwrapStored(hit);
+      if (withheld(req, res, file ? fileFieldsOf(file) : answerFieldsOf(body))) return true;
       if (typeof onReplay === "function") {
         // The hook runs before the body goes out and may refuse the replay
         // ({ serve: false, status, body }: the charge behind the stored
         // answer was refunded); anything else serves it.
         let verdict;
-        try { verdict = await onReplay(req, { implicit, key, charged }); } catch { verdict = undefined; }
+        try { verdict = await onReplay(req, { implicit, key: atKey, charged }); } catch { verdict = undefined; }
         if (verdict && typeof verdict === "object" && verdict.serve === false) {
+          if (fresh && (Number(verdict.status) || 402) === 402) return false;
           if (Number(verdict.retryAfter) > 0) res.setHeader("Retry-After", String(Math.ceil(Number(verdict.retryAfter))));
-          return res.status(Number(verdict.status) || 402).json(verdict.body && typeof verdict.body === "object" ? verdict.body : { error: "replay_refused" });
+          res.status(Number(verdict.status) || 402).json(verdict.body && typeof verdict.body === "object" ? verdict.body : { error: "replay_refused" });
+          return true;
         }
       }
       res.setHeader("X-Idempotent-Replay", "true");
       if (implicit) res.setHeader("X-Replayed-Answer", "1");
       if (keptHeaders) for (const h of KEPT_HEADERS) { if (typeof keptHeaders[h] === "string") res.setHeader(h, keptHeaders[h]); }
+      if (file) { sendKeptFile(res.status(200), file); return true; }
       // A large answer goes out as the bytes it was kept as (no parse, no
       // serialization on the loop); any other through res.json.
-      return sendAnswer(res.status(200), body);
+      sendAnswer(res.status(200), body);
+      return true;
+    };
+    if (hit0 !== null && hit0 !== undefined) { await replayStored(hit0, key); return undefined; }
+    if (noted?.file) { await replayStored(noted.file, key, { note: noted.note }); return undefined; }
+    if (byPay?.hit) { await replayStored(byPay.hit, byPay.key); return undefined; }
+    // Keys an installed package makes from the input name no purchase: such a
+    // caller may be buying again, so only an answer is ever read under one.
+    if (noted?.note.paid && !rerun && !OLD_PACKAGE_KEY.test(bound.idem)) { await sayNotKept(res, key, noted.note); return undefined; }
+    if (implicit) watchUnkept(req, res, { filesOnly: true });
+    const inFlight = () => {
+      res.setHeader("Retry-After", "2");
+      return res.status(409).json({
+        error: "idempotent_request_in_flight",
+        hint: implicit
+          ? "A call carrying this same signed payment is still running. Retry shortly with the same payment to receive its answer. This copy did not run, and the call still running decides whether the payment is taken."
+          : "A call with this Idempotency-Key, credential and body is still running. Retry shortly with the same Idempotency-Key to receive its answer. This copy did not run, and the call still running decides whether anything is charged.",
+      });
+    };
+    // An answer that landed between the read above and a claim made since.
+    // True when it answered here.
+    const answeredMeanwhile = async () => {
+      let hit = null;
+      try { hit = await store.get(key, reading); } catch { hit = null; }
+      if (hit !== null && hit !== undefined && !isLargeBusy(hit)) return replayStored(hit, key);
+      const at = implicit ? null : await readNoted(key, reading);
+      if (at?.file) return replayStored(at.file, key, { note: at.note });
+      if (at?.note?.paid && !rerun && !OLD_PACKAGE_KEY.test(bound.idem)) { await sayNotKept(res, key, at.note); return true; }
+      return false;
+    };
+    if (refused) {
+      // The balance may be short because the first copy of this very call
+      // holds it: that copy is waited for, never refused as unpaid.
+      const free = async (k) => { try { if (!(await store.claim(k))) return false; await store.release(k); return true; } catch { return true; } };
+      if (!(await free(key)) || (was && was !== key && !(await free(was)))) return inFlight();
+      if (await answeredMeanwhile()) return undefined;
+      return refused();
     }
+    // THE SAME CALL UNDER A FRESH PAYMENT (above). True when answered here.
+    const { ownerKey = null, ownerWas = null } = (await ownerKeyOf(req, bound)) || {};
+    const answerFromPointer = async () => {
+      const at = await readPointer(ownerKey, ownerWas, reading);
+      if (!at) return false;
+      if (at.busy) {
+        res.setHeader("Retry-After", "5");
+        res.status(503).json({ error: "idempotent_replay_busy", retryAfterSeconds: 5, hint: "This call's answer is kept and is being read for other requests right now. Retry shortly with the same Idempotency-Key to receive it; this request ran nothing and the payment it carries was not taken." });
+        return true;
+      }
+      if (at.unconfirmed) {
+        const { capped } = at.unconfirmed;
+        if (typeof onCappedResend === "function" && capped && typeof capped === "object" && isThisCall(req, capped.call) && capped.answer !== undefined && capped.payment && typeof capped.payment === "object") await replayCapped(req, res, at.unconfirmed);
+        else replayUnconfirmed(req, res, at.unconfirmed);
+        return true;
+      }
+      if (at.taken) { await sayNotKept(res, at.key, at.taken, { fresh: true }); return true; }
+      return replayStored(at.hit, at.key, { fresh: true, note: at.note });
+    };
+    if (ownerKey && await answerFromPointer()) return undefined;
     // The same keyed call is still running (a client that timed out and retried
     // before the first answer finished). A single-use credential (an x402
     // authorization, a PoW token) already refuses this duplicate at its own replay
@@ -701,14 +936,42 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     // the first finishes replays the stored answer.
     let claimed = false;
     try { claimed = await store.claim(key); } catch { claimed = true; }
+    // A copy still running under the key it had before (a container of the
+    // earlier version, while a deploy hands over) holds that claim.
+    const alsoWas = Boolean(was && was !== key && handingOver());
+    let wasHeld = false;
+    if (claimed && was && was !== key) {
+      let free = true;
+      try { free = await store.claim(was); } catch { free = true; }
+      if (free && alsoWas) wasHeld = true;
+      else if (free) store.release(was).catch(() => {});
+      else { claimed = false; store.release(key).catch(() => {}); }
+    }
+    // The payer's own copy under another payment holds the owner claim: the
+    // one claimed here is let go and this copy waits like any other.
+    let ownerHeld = false;
+    if (claimed && ownerKey) {
+      try { ownerHeld = await store.claim(ownerKey); } catch { ownerHeld = true; }
+      if (!ownerHeld) { claimed = false; store.release(key).catch(() => {}); }
+      else {
+        // Read again under the claim: a copy that finished between the read
+        // above and the claim left its answer.
+        let done = false;
+        try { done = await answerFromPointer(); } catch (e) { store.release(ownerKey).catch(() => {}); store.release(key).catch(() => {}); throw e; }
+        if (done) { store.release(ownerKey).catch(() => {}); store.release(key).catch(() => {}); if (wasHeld) store.release(was).catch(() => {}); return undefined; }
+      }
+    }
     if (!claimed) {
-      res.setHeader("Retry-After", "2");
-      return res.status(409).json({
-        error: "idempotent_request_in_flight",
-        hint: implicit
-          ? "A call carrying this same signed payment is still running. Retry shortly with the same payment to receive its answer; this request was not charged."
-          : "A call with this Idempotency-Key, credential and body is still running. Retry shortly with the same Idempotency-Key to receive its answer; this request was not charged.",
-      });
+      if (wasHeld) store.release(was).catch(() => {});
+      return inFlight();
+    }
+    // A credits key pays as often as it is asked to, so what a copy that has
+    // just finished left is looked for once more under the claim.
+    if (kind === "credits") {
+      let done = false;
+      const letGo = () => { store.release(key).catch(() => {}); if (wasHeld) store.release(was).catch(() => {}); };
+      try { done = await answeredMeanwhile(); } catch (e) { letGo(); throw e; }
+      if (done) { letGo(); return undefined; }
     }
     // The claim lives as long as the RUN, not the connection. A client that
     // times out closes its socket while the handler is still going; releasing
@@ -723,7 +986,11 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     let pendingSet = null;
     let ended = false;
     let released = false;
-    const renew = setInterval(() => { store.renew(key).catch(() => {}); }, INFLIGHT_RENEW_MS);
+    const renew = setInterval(() => {
+      store.renew(key).catch(() => {});
+      if (ownerKey) store.renew(ownerKey).catch(() => {});
+      if (wasHeld) store.renew(was).catch(() => {});
+    }, INFLIGHT_RENEW_MS);
     renew.unref?.();
     let maxTimer = null;
     const releaseClaim = () => {
@@ -731,7 +998,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       released = true;
       clearInterval(renew);
       clearTimeout(maxTimer);
-      Promise.resolve(pendingSet).catch(() => {}).then(() => store.release(key)).catch(() => {});
+      Promise.resolve(pendingSet).catch(() => {}).then(() => store.release(key)).catch(() => {}).then(() => (ownerKey ? store.release(ownerKey) : null)).catch(() => {}).then(() => (wasHeld ? store.release(was) : null)).catch(() => {});
     };
     maxTimer = setTimeout(releaseClaim, INFLIGHT_MAX_MS);
     maxTimer.unref?.();
@@ -747,7 +1014,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     // committed here, before the claim is let go, and a retry with the same
     // key replays it instead of running and being charged again.
     const endedGone = () => {
-      if (!goneBeforeHeaders) commit();
+      if (!goneBeforeHeaders) commit(null, true);
       setImmediate(releaseClaim);
     };
     const priorEnd = res.end;
@@ -759,7 +1026,16 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
         // release now. Waiting for "finish" left a window in which a client
         // that resent the same payment as soon as the 402's headers arrived
         // was told its first call was still running.
-        if (res.statusCode !== 200) releaseClaim();
+        if (res.statusCode !== 200) {
+          // A payment that may still land: its 402 is written now, with the
+          // pointer to it, before the claim goes, so the payer's retry under
+          // a fresh payment finds it and does not pay a second time.
+          if (ownerKey && keepUnconfirmedNow) {
+            const kept = keepUnconfirmedNow();
+            if (kept) pendingSet = Promise.resolve(kept.written).then(() => pointTo(ownerKey, { unconfirmed: uKey, sig: uSig }, kept.ttlMs));
+          }
+          releaseClaim();
+        }
         // Ended on a live socket: "finish" commits, then releases. Ended after
         // the client left (no "finish" comes): an undelivered commit ran inside
         // the call above; a client that left after headers is committed now.
@@ -784,12 +1060,38 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     let captured;
     const origJson = res.json.bind(res);
     res.json = (body) => { captured = body; return origJson(body); };
+    // A file answer (or a plain text one): the bytes the handler sent as a 200.
+    let fileBytes;
+    const origSend = res.send.bind(res);
+    res.send = (body) => {
+      if (captured === undefined && fileBytes === undefined && res.statusCode === 200 && body !== undefined && (Buffer.isBuffer(body) || typeof body === "string")) fileBytes = Buffer.isBuffer(body) ? body : Buffer.from(body, "utf8");
+      return origSend(body);
+    };
+    // What a repeat is told when this charged call's answer is not simply
+    // inline JSON (src/idempotency-files.js), and whether its file is kept.
+    let note = null, noteKept = false;
+    const noted0 = !implicit && !(typeof keepsFile === "function" && keepsFile(req) === false);
+    const writeNote = async (charged, cut, keptJson = false) => {
+      const paidCall = kind !== "pow" && !freeMode && req.gatewayCacheHit !== true;
+      let row = null;
+      // Read now, as the answer ends: the debit is named on the request.
+      if (paidCall && !(captured === undefined && fileBytes === undefined)) { try { row = lostAnswer?.rowOf(req, res) || null; } catch { row = null; } }
+      noteKept = fileBytes !== undefined && captured === undefined && await keepFile(store, key, { req, res, bytes: fileBytes, headers: keptHeadersOf(res), maxBytes: keptMaxOf(req) });
+      if (!paidCall && !noteKept) return;
+      note = noteFor({ paid: paidCall, file: noteKept, cut, row, charged: charged || null, ...(captured === undefined && fileBytes === undefined ? { streamed: true } : {}) });
+      if (!note.charged && cut && !noteKept && !keptJson && row) {
+        try { await lostAnswer.book(row); note.charged = { tx: row.tx, network: row.network ?? null, wire: row.wire ?? null }; } catch { /* asked again by a repeat */ }
+      }
+      await putNote(store, key, note);
+      if (ownerKey && captured === undefined) await pointTo(ownerKey, { paid: key });
+    };
     let committed = false;
     let stored0 = false; // the answer went to the store
     let storedCharged = false; // ... wrapped as charged
     let lateCharged = null; // a charge booked before the commit (noteChargedAfterServe)
-    const commit = (charged0 = null) => {
-      if (committed || res.statusCode !== 200 || captured === undefined) return;
+    const life = () => { try { const ms = keptMsOf?.(req, captured); return Number(ms) > 0 ? { ttlMs: ms } : {}; } catch { return {}; } };
+    const commit = (charged0 = null, cut = false) => {
+      if (committed || res.statusCode !== 200 || (captured === undefined && !noted0)) return;
       committed = true;
       const charged = charged0 || lateCharged;
       // Only a credential the server actually VERIFIED may seed the cache.
@@ -820,16 +1122,37 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       if (powVerified && kind !== "pow") return;
       const paid = Boolean(paymentHeaderOf(req)) || req.creditsSettled === true || req.tempoSettled === true;
       if (!freeMode && !paid && !powVerified) return;
+      if (captured === undefined) { pendingSet = writeNote(charged, cut || Boolean(charged)).catch(() => {}); return; }
       const stored = storedFormOf(captured, charged, keptHeadersOf(res));
       // Serialized once: the measure and a large answer's file share the text.
       const m = measureStored(stored);
-      if (!m.bytes || m.bytes > keptMaxOf(req)) return;
+      const inline = m.bytes > 0 && m.bytes <= IDEM_INLINE_MAX_BYTES;
+      if (!m.bytes || m.bytes > keptMaxOf(req)) {
+        if (noted0) pendingSet = writeNote(charged, cut || Boolean(charged)).then(() => (ownerKey ? pointTo(ownerKey, { paid: key }) : null)).catch(() => {});
+        return;
+      }
       stored0 = true;
       storedCharged = Boolean(charged);
-      pendingSet = store.set(key, stored, m.bytes, { text: m.text, part: m.part }).catch(() => {});
+      pendingSet = store.set(key, stored, m.bytes, { text: m.text, part: m.part, ...life() }).then(async (kept) => {
+        // One kept in a file on this server alone may be asked for elsewhere.
+        if (!inline && noted0) await writeNote(charged, cut || Boolean(charged), kept !== false);
+        if (inline && alsoWas) await store.set(was, stored, m.bytes, { text: m.text, part: m.part, ...life() });
+        if (ownerKey) await pointTo(ownerKey, { key });
+        if (ownerKey && ownerWas !== ownerKey && inline && alsoWas) await pointTo(ownerWas, { key: was });
+      }).catch(() => {});
     };
     chargedLaterOf.set(req, (charged) => {
       if (!committed) { lateCharged = charged; return true; }
+      // The debt of a call that has a note stands on it. One that cannot be
+      // written takes the file with it: served free and paid back is never both.
+      const onNote = () => {
+        pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(async () => {
+          if (!note || note.charged) return;
+          note.charged = charged;
+          if (!(await putNote(store, key, note)) && noteKept) await dropKept(store, key + FILE_SUFFIX);
+        }).catch(() => {});
+      };
+      if (noted0 && !stored0) { onNote(); return true; }
       if (!stored0 || storedCharged) return false;
       storedCharged = true;
       const wrapped = wrapStored(captured, charged, keptHeadersOf(res));
@@ -843,7 +1166,9 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       // instead, its used payment is refused, and the debt stays owed.
       pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(async () => {
         let kept = false;
-        if (fits) { try { kept = (await store.set(key, wrapped, m.bytes, { text: m.text, part: m.part, replaces: true })) !== false; } catch { kept = false; } }
+        if (fits) { try { kept = (await store.set(key, wrapped, m.bytes, { text: m.text, part: m.part, replaces: true, ...life() })) !== false; } catch { kept = false; } }
+        if (alsoWas && m.bytes <= IDEM_INLINE_MAX_BYTES && !(kept && await Promise.resolve(store.set(was, wrapped, m.bytes, { text: m.text, part: m.part, replaces: true, ...life() })).catch(() => false))) await dropKept(store, was);
+        if (note && !note.charged) { note.charged = charged; await putNote(store, key, note); }
         if (kept) return;
         await dropKept(store, key);
         console.warn("[idempotency] the charged rewrite of a kept answer was refused; its earlier copy was dropped");

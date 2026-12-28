@@ -37,9 +37,9 @@ import { createHash } from "node:crypto";
 import {
   substitutedFrom, TIERS, AUTO_RANKINGS, classifyPrompt, canonicalModel, tierAllows, tierFor,
   isFlatTier, flatTierQuoteUsd, servedTierFor, crossTierDisclosure, AUTO_MODEL, AUTO_TIER,
-  clampToMargin, fitBudgetBelowCap, assertMeteredAvailable, attemptsFor, serviceTierFor, validateServiceTier, cacheControlPref, upstreamUserId, PROVIDER_SORT_ENABLED,
+  clampToMargin, fitBudgetBelowCap, assertMeteredAvailable, attemptsFor, serviceTierFor, validateServiceTier, cacheControlPref, upstreamUserId, priceSortFor,
   fetchOpenRouter, assertOpenRouterConfigured, upstreamHttpError, refuseUnlistedMeteredModel, isInputTooLarge, streamOpenRouterTo, bad, MAX_IMAGES, maxInputCharsFor, inputTooLargeError,
-  failoverChain, modelFallbackPref, availabilitySubstitution, retryRateLimited,
+  failoverChain, withPrivateModel, privateModelError, PRIVATE_MODEL_NOTE, modelFallbackPref, availabilitySubstitution, retryRateLimited,
   rateLimitDelaysFor, paymentWindowTimeoutMs, timedOutBudget, streamClientWatch, STREAM_TIMEOUT_MS, bufferedAttemptMs, readUpstreamBody,
   createAnswerWatch, EMPTY_REFUSAL_MESSAGE,
   refuseCostVariants, checkBlockCacheControl, meteredQuoteForProbe, meteredBoundFor,
@@ -89,6 +89,15 @@ export function meteredMessagesQuoteUsd(input) {
  *  counter, so the two can never disagree about a body. */
 export function meteredMessagesInputSizeRefusal(input) {
   try { validateMessagesRequest(input, "v1-chat-metered"); } catch (e) { return isInputTooLarge(e) ? e : null; }
+  return null;
+}
+/** The pre-payment read of a flat Messages body that names a ":tee" model: the
+ *  refusal the margin clamp would answer after the payment, or null. */
+export function messagesPrivateFitRefusal(input, tierSlug) {
+  try {
+    const v = validateMessagesRequest(input, tierSlug);
+    clampToMargin({ ...v.probe }, TIERS[tierSlug], v.imageCount);
+  } catch (e) { return e?.overBudget === true ? privateModelError(e, input.model, MESSAGES_PATH_BY_TIER) : null; }
   return null;
 }
 export const MESSAGES_TIER_BY_PATH = Object.fromEntries(Object.entries(MESSAGES_PATH_BY_TIER).map(([t, p]) => [p, t]));
@@ -500,7 +509,7 @@ export function createMessagesAnswerWatch() {
 export const EMPTY_MAX_TOKENS_MESSAGE = "Upstream produced no content within max_tokens (thinking consumed it, after any effort or budget fit and lowest-depth retry by the gateway) - raise max_tokens, lower effort or thinking.budget_tokens, or disable thinking";
 
 export function makeMessagesHandler(routeTier) {
-  return async function messagesHandler(input, req) {
+  return withPrivateModel(async function messagesHandler(input, req) {
     // Settle-failure breaker first: refuse (nobody charged) before any upstream call.
     await gatewaySettleBreakerCheck(req);
     // Price by model (chat-wire parity): `tierSlug` is the route's tier unless
@@ -535,12 +544,16 @@ export function makeMessagesHandler(routeTier) {
       ...(meteredBound ? { max_price: { prompt: meteredBound.prompt, completion: meteredBound.completion } }
         : tier.maxPrice ? { max_price: tier.maxPrice } : {}),
       ...(body.zdr === true ? { zdr: true } : {}),
-      ...(tier.priceSort === true && PROVIDER_SORT_ENABLED() ? { sort: "price" } : {}),
     };
-    const provider = Object.keys(providerPrefs).length ? providerPrefs : undefined;
+    // Cheaper hosts are preferred where this link's model calls for it (priceSortFor).
+    const providerForLink = (model) => {
+      const p = { ...providerPrefs, ...(priceSortFor(tier, model) ? { sort: "price" } : {}) };
+      return Object.keys(p).length ? p : undefined;
+    };
     const user = upstreamUserId(req);
     const cacheControl = cacheControlPref(input);
     const outboundFor = (model, flex = false) => {
+      const linkProvider = providerForLink(model);
       // Margin: clamp max_tokens on the PROBE (image payloads excluded, images
       // billed flat), then carry the clamped cap onto the real body.
       const p = { ...probe, model };
@@ -578,7 +591,7 @@ export function makeMessagesHandler(routeTier) {
       return {
         ...body, model, max_tokens: maxOut, zdr: undefined, effort: effortForLink,
         ...(thinking !== undefined ? { thinking } : {}),
-        ...(provider ? { provider } : {}), ...(user ? { user, session_id: user } : {}),
+        ...(linkProvider ? { provider: linkProvider } : {}), ...(user ? { user, session_id: user } : {}),
         ...(cacheControl ? { cache_control: cacheControl } : {}),
         service_tier: serviceTierFor(model, body, flex), // flex / priority / explicit default on :nitro
         ...(note ? { [REASONING_ADJUSTED]: note } : {}),
@@ -729,7 +742,7 @@ export function makeMessagesHandler(routeTier) {
       }
     }
     throw lastErr || bad("No upstream model could serve this request", 502);
-  };
+  }, MESSAGES_PATH_BY_TIER);
 }
 
 const EXAMPLE_IN = { model: "anthropic/claude-sonnet-5", max_tokens: 256, messages: [{ role: "user", content: "Summarize x402 in one sentence." }] };
@@ -740,7 +753,7 @@ const EXAMPLE_OUT = { id: "msg_…", type: "message", role: "assistant", model: 
 const TAGS = ["llm", "ai", "inference", "anthropic-compatible", "messages-api", "claude", "gateway"];
 const INPUT_SCHEMA = {
   properties: {
-    model: { type: "string", description: "Model id (OpenRouter naming, e.g. anthropic/claude-sonnet-5) - allowlisted per tier; omit (or \"auto\") on the auto tier" },
+    model: { type: "string", description: `Model id (OpenRouter naming, e.g. anthropic/claude-sonnet-5) - allowlisted per tier; omit (or "auto") on the auto tier. ${PRIVATE_MODEL_NOTE}` },
     max_tokens: { type: "integer", description: "Required by the Messages API; clamped to the tier's output cap" },
     messages: { type: "array", description: "Anthropic messages: {role: user|assistant, content: string | [text|image|tool_use|tool_result blocks]}" },
     system: { type: "string", description: "Optional system prompt (string or text blocks)" },

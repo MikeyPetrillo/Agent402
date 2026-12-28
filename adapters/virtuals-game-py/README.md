@@ -169,7 +169,7 @@ A function never raises: it returns `failed`, a feedback the planner reads, and 
 | `SERVER_ERROR` | `ServerError` | The server failed (HTTP 500 and above). |
 
 The other codes are `RATE_LIMITED` (HTTP 429), `REQUEST_FAILED` (another error status), `PAYMENT_REDIRECT`, `RESPONSE_TOO_LARGE`,
-`NETWORK_ERROR` (no answer arrived; the message names the host tried) and `CALL_FAILED`.
+`NETWORK_ERROR` (no answer arrived, or not all of one; the message names the host tried and, when a payment may have left, says until when the same call can be made again for that answer without a second charge) and `CALL_FAILED`.
 
 ## Paid tools from a wallet
 

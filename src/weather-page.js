@@ -19,7 +19,8 @@ import { toolList, toolLine, priceWords, displayPrice } from "./pages.js";
 import { isComputePayable } from "./pow.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { mppMethodsSummary } from "./mpp-offers.js";
-import { creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsConnectorOn, creditsSalesEnabled, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { payLineHtml } from "./positioning.js";
 import { START_APPS_PATH, START_WALLET_PATH } from "./next-step-copy.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, OPEN_METEO_SITE_URL, CC_BY_4_URL } from "./data-attribution.js";
@@ -137,7 +138,7 @@ const H2 = 'style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;lette
 const code = (t) => `<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(t)}</code>`;
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
 
-export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enabled, connector = creditsConnectorOn() } = {}) {
+export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enabled, connector = creditsConnectorOn(), cards = creditsSalesEnabled() } = {}) {
   const canonical = `${baseUrl}${WEATHER_PATH}`;
   const tools = weatherTools(catalog);
   const bySlug = new Map(tools.map((t) => [t.slug, t]));
@@ -212,7 +213,7 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">${lead ? esc(WEATHER_LEAD_HEADING) : "Weather tools for agents"}</h1>
-    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-5);">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead and the air quality now for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, at ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
+    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-5);">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead and the air quality now for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, at ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. ${payLineHtml({ cards, mpp, attrs: A })}</p>
     <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">${lead ? `<a class="btn btn-primary" href="${toolHref(lead.tool)}">Rank your sites</a>` : ""}<a class="btn btn-secondary" href="#tools">See the tools</a></div>
     <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-5) 0 0;"><a href="${OPEN_METEO_SITE_URL}" rel="noopener" ${A}>Weather data by Open-Meteo.com</a> (<a href="${CC_BY_4_URL}" rel="noopener license" ${A}>CC BY 4.0</a>)</p>
   </div>

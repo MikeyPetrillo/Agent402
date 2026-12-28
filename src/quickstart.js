@@ -1,3 +1,4 @@
+import { KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE } from "./idempotency-limits.js";
 import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { AGENT402_MCP_VERSION, PLAIN_TOOL_NAMES_VALUE, plainToolName, afterVersionChangeText } from "./mcp-flagship.js";
@@ -152,7 +153,7 @@ const lz = (b) =&gt; { let t = 0; for (const x of b) { if (!x) { t += 8; continu
 <ul>
   <li>Use <a href="/api/find?q=weather">/api/find?q=&lt;task&gt;</a> to discover tools by keyword</li>
   <li>Check <a href="/api/pricing">/api/pricing</a> for the full price list</li>
-  <li>Add an <code>Idempotency-Key</code> header for safe retries</li>
+  <li>Lost an answer? Send an <code>Idempotency-Key</code> header, then repeat the same request with the same key and the same solve: the first answer comes back</li>
 </ul>
 </div>
 </div>
@@ -301,7 +302,7 @@ console.log(found.results, answer.answer, answer.citations);</code></pre></div>
 <div class="qs-next-title">What to try next</div>
 <ul>
   <li>Check <a href="/api/pricing">/api/pricing</a> for per-tool USDC prices</li>
-  <li>Add an <code>Idempotency-Key</code> header so retries never double-charge</li>
+  <li>Add an <code>Idempotency-Key</code> header. Repeat a served call within 10 minutes with the same key and input and the first answer comes back with no second charge: ${KEYED_REPLAY_WHO}. ${KEYED_REPLAY_ELSE}</li>
   <li>See <a href="/.well-known/x402">/.well-known/x402</a> for the machine-readable payment manifest</li>
 </ul>
 </div>

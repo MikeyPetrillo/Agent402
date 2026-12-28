@@ -4,12 +4,14 @@
 // shows it.
 import { maxOf, minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
+import { cardFirst } from "./credits-sales.js";
 import { fitTitle } from "./seo-meta.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 
 import { REPO_URL, repoUrl } from "./repo-link.js";
 import { ORG_SAME_AS } from "./org-profiles.js";
+import { a2aEnabled } from "./a2a-switch.js";
 import { ERC8004_IDENTITY_REGISTRY, erc8004AgentId } from "./tools/a2a-card.js";
 import { companyPostalLine } from "./email.js";
 import { mppOffered } from "./site-org.js";
@@ -37,7 +39,7 @@ export function companyPage(baseUrl) {
   const agentId = erc8004AgentId(baseUrl);
   const reg = ERC8004_IDENTITY_REGISTRY;
   const regLink = `<a href="https://basescan.org/address/${esc(reg.address)}" rel="noopener" style="color:var(--ink);">ERC-8004 Identity Registry</a>`;
-  const files = `<a href="/.well-known/agent-registration.json" style="color:var(--ink);">/.well-known/agent-registration.json</a>, which names this service, its endpoints and its payment support; an A2A agent card sits beside it at <a href="/.well-known/agent-card.json" style="color:var(--ink);">/.well-known/agent-card.json</a>`;
+  const files = `<a href="/.well-known/agent-registration.json" style="color:var(--ink);">/.well-known/agent-registration.json</a>, which names this service, its endpoints and its payment support${a2aEnabled() ? `; an A2A agent card sits beside it at <a href="/.well-known/agent-card.json" style="color:var(--ink);">/.well-known/agent-card.json</a>` : ""}`;
   const identityText = agentId
     ? `The operator is identified on-chain as well as on this page: Agent402 is <strong>agent ${esc(agentId)}</strong> in the ${regLink} on Base, owned by the treasury wallet that receives payment. The registration points at ${files}. An agent can resolve who operates this catalog from the chain rather than taking a web page's word for it.`
     : `This instance publishes ${files}. It has no on-chain registration in the ${regLink} configured, so the file carries no agent id.`;
@@ -95,11 +97,11 @@ export function companyPage(baseUrl) {
 <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
   </div>
 </header>
-${row("What we sell", `Per-call tools and metered models to AI agents, paid in USDC over ${mppOffered() ? "x402 and MPP" : "x402"}. Finished, cited reports (${esc(usd0(lo))} to ${esc(usd0(hi))}) and monitors (${esc(monUsd)} a month) to people, by card. An open-source pay-per-crawl gate, the tollbooth, for site owners who want to charge crawlers and agents for their content.`, [["/reports", "Reports"], ["/pricing", "Pricing"], ["/wholesale", "Wholesale"], ["/tollbooth", "Tollbooth"]])}
+${row("What we sell", `Per-call tools and metered models to AI agents, paid with ${cardFirst()}USDC over ${mppOffered() ? "x402 and MPP" : "x402"}. Finished, cited reports (${esc(usd0(lo))} to ${esc(usd0(hi))}) and monitors (${esc(monUsd)} a month) to people, by card. An open-source pay-per-crawl gate, the tollbooth, for site owners who want to charge crawlers and agents for their content.`, [["/reports", "Reports"], ["/pricing", "Pricing"], ["/wholesale", "Wholesale"], ["/tollbooth", "Tollbooth"]])}
 ${row("Proof", `Uptime from two outside observers at /status. Every settled transaction by rail and wire at /revenue. Metered receipts against their quotes at /proof. Material disclosures with on-chain receipts at /transparency. The status, transaction and receipt figures are computed from observations and ledgers; the disclosures link to the on-chain records they describe.`, [["/status", "Status"], ["/revenue", "Transactions"], ["/proof", "Receipts"], ["/transparency", "Disclosures"]])}
 ${row("Security", `Non-custodial on the payment rails (a buyer signs with their own key and no customer key or crypto balance is held; prepaid credits are a held balance, stated plainly), open source end to end, with vulnerability disclosure, safe harbor, the data inventory and the controls in the serving path and on the code stated on one page.`, [["/security", "Security"], ["/privacy", "Privacy"], ["/terms", "Terms"]])}
 ${row("Entity", `${LEGAL_ENTITY_SENTENCE}, a North Carolina limited liability company. <span class="ml-nowrap">D-U-N-S</span> number 142233542. Company site: <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">havok.holdings</a>. Operator of agent402.tools and publisher of the agent402 npm packages (author field on every package).`, [["https://havok.holdings", "havok.holdings"], ["https://www.npmjs.com/package/agent402-mcp", "npm"]])}
-${row("Identity", identityText, [["/.well-known/agent-registration.json", "registration"], ["/.well-known/agent-card.json", "agent card"]])}
+${row("Identity", identityText, [["/.well-known/agent-registration.json", "registration"], ...(a2aEnabled() ? [["/.well-known/agent-card.json", "agent card"]] : [])])}
 ${officialRow}
 <div id="contact"></div>
 ${contactRow}

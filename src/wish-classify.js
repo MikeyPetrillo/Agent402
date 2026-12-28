@@ -28,6 +28,7 @@
 // the operator reads. That is deliberate: the model is new here and unproven on
 // this data, and the docs are explicit that typed output guarantees the
 // interface, not the truth.
+import { isWording, onWordingRemoved } from "./wish.js";
 import { logSafe } from "./log-safe.js";
 import { screenTexts } from "./listing-screen-offload.js";
 import { stripFormattingCarriers } from "./hidden-chars.js";
@@ -63,6 +64,7 @@ export const CONFIDENT = Number(process.env.TYPESAFE_MIN_PROBABILITY || 0.5);
 export const NOT_ADVERTISING_MAX = Math.min(0.25, 1 - CONFIDENT);
 
 const cache = new Map(); // text -> { at, verdict }
+onWordingRemoved((key) => { for (const k of cache.keys()) if (isWording(k, key)) cache.delete(k); });
 
 /** One narrow judgment per question, and both directions asked separately.
  *  A wish can be neither (a bug report), so "not an advert" does not imply

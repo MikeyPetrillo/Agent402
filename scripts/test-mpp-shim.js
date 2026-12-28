@@ -225,11 +225,14 @@ try {
     const again = await fetch(`${B}/api/uuid`, { headers: { "PAYMENT-SIGNATURE": idHeader } });
     const againBody = await again.json();
     ok(again.status === 200 && again.headers.get("x-idempotent-replay") === "true" && facCalls.settle.length === settlesBefore + 1 && JSON.stringify(againBody) === JSON.stringify(firstBody), "exact retry (same credential + same payment id) replays the result with NO second settle - no Idempotency-Key header needed");
-    // A different credential with the same id is a NEW payment (the id is
-    // client-chosen text on an unverified payload; only the exact original
-    // credential can replay).
-    const otherAuth = { ...xAuth, nonce: `0x${"66".repeat(32)}` };
-    const otherSig = await account.signTypedData({
+    // The id is client-chosen text: another payer that names the same one reads
+    // nothing and pays for its own call. The same payer, proven by its own
+    // signature, signing afresh for the same call gets the first answer and its
+    // new payment is not settled (src/idempotency.js, THE SAME CALL UNDER A
+    // FRESH PAYMENT).
+    const freshPay = async (who, nonce) => {
+    const otherAuth = { ...xAuth, from: who.address, nonce };
+    const otherSig = await who.signTypedData({
       domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
       types: { TransferWithAuthorization: [
         { name: "from", type: "address" }, { name: "to", type: "address" },
@@ -243,8 +246,12 @@ try {
       x402Version: 2, accepted: advertised, payload: { authorization: otherAuth, signature: otherSig },
       extensions: { "payment-identifier": { info: { required: false, id: payId }, schema: pr.extensions["payment-identifier"].schema } },
     });
-    const other = await fetch(`${B}/api/uuid`, { headers: { "PAYMENT-SIGNATURE": otherHeader } });
-    ok(other.status === 200 && other.headers.get("x-idempotent-replay") !== "true" && facCalls.settle.length === settlesBefore + 2, "same payment id on a DIFFERENT credential is a new payment (settles again) - never a cross-credential replay");
+    return fetch(`${B}/api/uuid`, { headers: { "PAYMENT-SIGNATURE": otherHeader } });
+    };
+    const other = await freshPay(privateKeyToAccount(generatePrivateKey()), `0x${"66".repeat(32)}`);
+    ok(other.status === 200 && other.headers.get("x-idempotent-replay") !== "true" && JSON.stringify(await other.json()) !== JSON.stringify(firstBody) && facCalls.settle.length === settlesBefore + 2, "the same payment id from ANOTHER wallet is a new payment (settles again), never the first wallet's answer");
+    const own = await freshPay(account, `0x${"67".repeat(32)}`);
+    ok(own.status === 200 && own.headers.get("x-idempotent-replay") === "true" && JSON.stringify(await own.json()) === JSON.stringify(firstBody) && facCalls.settle.length === settlesBefore + 2, "the same payment id from the SAME wallet under a fresh signature gets the first answer, and the new payment is not settled");
   }
 
   // ---- 4b. Body-bearing POST buy over the native MPP wire ----

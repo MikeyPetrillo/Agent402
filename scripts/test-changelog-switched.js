@@ -408,9 +408,25 @@ const mdItemAt = (needle) => {
     const was = process.env[env];
     process.env[env] = "on";
     const on = render();
-    ok(on.includes(setting), `control: ${env}=on: /changelog and /changelog.xml name ${setting}`);
+    const title = OFF.find((r) => r[2] === setting)[0];
+    ok(on.includes(title) && on.includes("On this site, contractor-report") && !on.includes(setting), `control: ${env}=on: /changelog and /changelog.xml show "${title}" as on here, not as another server's setting`);
     if (was === undefined) delete process.env[env]; else process.env[env] = was;
   }
+}
+
+// An item that opens "On a server that sets X" is read by a visitor of this
+// server: where X is on it says "On this site,"; where it is off, and in
+// CHANGELOG.md, it keeps its words.
+{
+  const { itemHere } = changelogModule;
+  const item = "Site: On a server that sets `A2A_ENDPOINT=on`, a thing is there.", was = process.env.A2A_ENDPOINT;
+  delete process.env.A2A_ENDPOINT;
+  ok(itemHere(item) === item, "switch off: the item keeps its words");
+  process.env.A2A_ENDPOINT = "on";
+  ok(itemHere(item) === "Site: On this site, a thing is there.", "switch on: it says the feature is on here");
+  ok(/On this site, an A2A 1\.0 client/.test(render()) && !/On a server that sets <code>A2A_ENDPOINT=on/.test(render()), "...on the page and in the feed");
+  ok(CHANGELOG_ENTRIES.some((e) => e.items.some((x) => x.includes("On a server that sets `A2A_ENDPOINT=on`"))), "the entries themselves are not changed");
+  if (was === undefined) delete process.env.A2A_ENDPOINT; else process.env.A2A_ENDPOINT = was;
 }
 
 // Control: an entry with no switch is always shown.

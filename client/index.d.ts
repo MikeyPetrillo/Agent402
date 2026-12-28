@@ -318,6 +318,10 @@ declare class Agent402ErrorBase extends Error {
   paid?: boolean | "unknown";
   /** The amount held against the spending caps for a sent payment whose outcome is unknown. */
   heldUsd?: number;
+  /** On a call whose payment may have been taken and whose answer did not arrive: until when (ISO time) the same call can be repeated for that answer. The message says what the repeat does. */
+  repeatUntil?: string;
+  /** false when the server's error answer says this call was not charged (nothing is held for it); true when it says it was. */
+  charged?: boolean;
 }
 /**
  * Every error this SDK throws, as a union discriminated by `code`:
@@ -404,8 +408,9 @@ declare class ServerAnswerError extends Agent402ErrorBase {
   /** On a discovery read (find, route, the catalog): the path that failed and how many times it was tried. */
   surface?: string;
   attempts?: number;
-  /** Set when the server says the payment was taken before the call ran and the run failed: see ChargedCallFailure. */
-  charged?: true;
+  /** true when the server says the payment was taken before the call ran and the
+   *  run failed (see ChargedCallFailure); false when it says nothing was charged. */
+  charged?: boolean;
   refundOwed?: boolean;
   resent?: boolean;
   transaction?: string;
@@ -499,6 +504,7 @@ export interface ToolErrorResult {
     slug?: string;
     paid?: boolean | "unknown";
     heldUsd?: number;
+    repeatUntil?: string;
     limit?: string;
     needs?: Record<string, unknown>;
     /** The link of a paid run still going (ASYNC_JOB_PENDING). */

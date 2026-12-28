@@ -35,7 +35,7 @@ import { REPO_URL } from "./repo-link.js";
 import { MCP_REGISTRY_SEARCH_URL } from "./org-profiles.js";
 import { officialSurfacesDocument } from "./official-surfaces.js";
 import { meteredSkip as countMeteredSkip } from "./metered-slugs.js";
-import { creditsSalesEnabled, creditsPrepaymentPhrase } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPrepaymentPhrase, keyOrWalletPhrase } from "./credits-sales.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { WINDOW_MS as LATE_SETTLE_WINDOW_MS, MAX_AGE_MS as LATE_SETTLE_MAX_AGE_MS } from "./late-settlements.js";
 import { settledHoldText, settledValidityHoldText, CONSUMED_VALIDITY_MARGIN_MS } from "./replay-guard.js";
@@ -185,7 +185,7 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
     description: frontDoorLead({ mpp: mppMethodsSummary().enabled }),
     instructions: manifestInstructions(catalog),
     summary:
-      `${frontDoorOneLine(catalog)} Agent402.Tools - open-source, self-hostable, x402 + MPP (+ MCP server): 500+ pay-per-call tools for AI agents in one integration (the applied layer of Agentic Finance) - browser, search, PDFs, images, OCR, live financial/crypto/macro data, SEC EDGAR, ${SKILL_PACKS.length} curated multi-tool skill packs callable as MCP prompts, wallet-keyed memory, and an OpenAI-compatible LLM gateway at /v1 (${gatewayPrices ? `${gatewayPrices} - ` : ""}no API key, the wallet is the account). Free via proof-of-work, or pay per call in USDC via x402 or over MPP (native Tempo, Base/Celo USDC, cards on routes of $0.50 or more).`,
+      `${frontDoorOneLine(catalog)} Agent402.Tools - open-source, self-hostable, x402 + MPP (+ MCP server): 500+ pay-per-call tools for AI agents in one integration (the applied layer of Agentic Finance) - browser, search, PDFs, images, OCR, live financial/crypto/macro data, SEC EDGAR, ${SKILL_PACKS.length} curated multi-tool skill packs callable as MCP prompts, wallet-keyed memory, and an OpenAI-compatible LLM gateway at /v1 (${gatewayPrices ? `${gatewayPrices} - ` : ""}${keyOrWalletPhrase()}). Free via proof-of-work, or pay per call in USDC via x402 or over MPP (native Tempo, Base/Celo USDC, cards on routes of $0.50 or more).`,
     // The MPP methods the 402 offers, in its order (src/mpp-offers.js - the
     // same source /openapi.json x-payment-info and /llms.txt read).
     mpp: mppMethodsSummary(),

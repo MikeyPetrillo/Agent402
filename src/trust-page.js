@@ -8,6 +8,7 @@
 // each provider named here is named in the privacy policy and called from
 // src/, the outside probe's schedule is the Worker's cron, the restore
 // suites sit in a CI lane, and the alarm words are the ones the pagers read.
+import { KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE } from "./idempotency-limits.js";
 import { siteOrgRef } from "./site-org.js";
 import { noAccountsSentence } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
@@ -27,6 +28,8 @@ import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-se
 import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
 import { proseHtml } from "./prose-html.js";
 import { cdnRumOn } from "./cdn-rum.js";
+import { newsletterTrustRows } from "./newsletter-copy.js";
+import { pushAll } from "./spread-safe.js";
 export { BREACH_NOTICE_SENTENCE };
 
 /** The processors the server sends buyer data to, as the privacy policy names
@@ -54,6 +57,7 @@ export function trustSubprocessors() {
   // measures visits to our own site, where we are the controller, so /dpa
   // does not list it (controllerOnly, src/dpa.js dpaSubprocessors).
   if (cdnRumOn()) rows.push({ category: "Page-speed measurement", name: "Cloudflare Web Analytics", providers: ["Cloudflare Web Analytics"], controllerOnly: true, gets: "For a visitor outside the EU, the EEA, the UK and Switzerland: the page opened, the page that linked to it, the country, device type, browser and operating system, and the page's load and performance timings, collected without cookies" });
+  pushAll(rows, newsletterTrustRows());
   if (gatewayOfferPublic()) rows.push({ category: "Batched payments", name: "Circle Gateway", providers: ["Circle Gateway"], gets: "A batched payment, verified and settled off chain" });
   return rows;
 }
@@ -115,7 +119,7 @@ export function trustPage(baseUrl) {
           step(`Hash the exact bytes you received with sha256. To keep that digest beside the payment on chain, send the transaction to ${code("POST /api/attest")} from the paying EVM wallet; ${code("POST /api/receipts")} returns that wallet's settled calls with each transaction and response digest.`),
           step(`Open ${link(CONFORMANCE_PATH, code(CONFORMANCE_PATH))}, find the row whose ${code("id")} names the rail and network you paid on, and read its ${code("receipt")}, ${code("settleAfterAnswer")} and ${code("refundOnChargedFailure")} cells. ${receiptsServed() ? `Where its ${code("signedReceipt")} cell reads true, the answer also carries ${code(RECEIPT_HEADER)}: a compact JWS this server signs over the route, the request, the sha256 of the answer, the price, the rail, the payer, the address paid and the settlement, sent only after the payment settled. A streamed answer ends with a ${code(`: ${RECEIPT_SSE_COMMENT} <receipt>`)} server-sent comment line, which event-stream parsers skip, over every byte streamed before it (and an ${code(RECEIPT_HEADER)} trailer when you send ${code("TE: trailers")}); any streamed answer's head names ${code(RECEIPT_URL_HEADER)}, where ${code(`GET ${RECEIPT_FETCH_PATH}/<token>`)}, with the token that header names, answers the same receipt once it finished; a prepaid credits call's receipt names the key's id and its debit; a card-bought report's receipt is on its page and in its email; a monitor subscription gets one for each paid period, the first and every renewal, by card or over MPP, signed once the payment is final and shown with its period statement on the subscription's confirmation page or status link and in its monitor emails. Check it against the keys at ${link(RECEIPT_KEYS_PATH, code(RECEIPT_KEYS_PATH))}, or send it to ${code(`POST ${RECEIPT_VERIFY_PATH}`)} (free).${referralOffered() ? " A tool bought through a referral link carries no signed receipt from this server; the payment's transaction on chain is its record." : ""}` : `${code("signedReceipt")} reads false on every paid rail: the receipt is the settlement's own record, with no signature added by this server.`}`),
         ].join("")}</ol></div>`,
-        `A re-send with the same ${code("Idempotency-Key")}, credential, route and body within ${cacheMin} minutes replays the served JSON answer without a second charge. For an outside x402 seller the router buys from, ${code("/api/index?seller=<host>")} shows its crawl history, the live probe of its paywall and the router's verdict on paying it.`,
+        `A re-send with the same ${code("Idempotency-Key")}, route and body within ${cacheMin} minutes replays the served answer (except a stream) without a second charge ${KEYED_REPLAY_WHO}. ${KEYED_REPLAY_ELSE} For an outside x402 seller the router buys from, ${code("/api/index?seller=<host>")} shows its crawl history, the live probe of its paywall and the router's verdict on paying it.`,
       ],
       links: [[CONFORMANCE_PATH, "Conformance JSON"], ["/proof", "Receipts"], ["/api/reliability", "Reliability"]],
     },

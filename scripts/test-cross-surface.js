@@ -16,9 +16,8 @@
 //      publishes beside it
 //   3. /api/pricing <-> /.well-known/x402 resources (one URL per paid route;
 //      a route absent from the manifest is named, with its reason, or fails)
-//   4. /api/wishes beacon <-> /api/demand-radar: qualifiedClusters, threshold
-//      and the qualification bar are the same numbers, and the rows flagged
-//      qualified add up to the beacon's count
+//   4. /api/wishes beacon <-> /api/demand-radar: the board's counters are on
+//      the free beacon alone, and qualifiedOnly returns only qualified rows
 //   5. /v1/models <-> /api/pricing: every advertised endpoint exists at the
 //      advertised price; every chat tier route is advertised by some model;
 //      each tier's defaultModel is itself a listed model of that tier
@@ -56,7 +55,7 @@ async function main() {
   if (!base) ({ base, child } = await boot());
   try {
     const [health, pricing, openapi, manifest, wishes, models] = await Promise.all([
-      getJson(base, "/health"), getJson(base, "/api/pricing"), getJson(base, "/openapi.json"),
+      getJson(base, "/health"), getJson(base, "/api/pricing"), getJson(base, "/openapi-full.json"),
       getJson(base, "/.well-known/x402"), getJson(base, "/api/wishes"), getJson(base, "/v1/models"),
     ]);
     const eps = pricing.endpoints;
@@ -67,7 +66,7 @@ async function main() {
     const pricedOps = [];
     for (const [p, ops] of Object.entries(openapi.paths)) for (const [m, op] of Object.entries(ops)) if (op && op["x-price"] !== undefined) pricedOps.push({ method: m.toUpperCase(), path: p, op });
     ok(health.meta?.toolCount === eps.length, `/health toolCount (${health.meta?.toolCount}) == /api/pricing endpoints (${eps.length})`);
-    ok(pricedOps.length === eps.length, `priced /openapi.json operations (${pricedOps.length}) == /api/pricing endpoints (${eps.length})`);
+    ok(pricedOps.length === eps.length, `priced /openapi-full.json operations (${pricedOps.length}) == /api/pricing endpoints (${eps.length})`);
 
     // ---- 1b. the free-tier allowlist names catalog tools. A stale name is harmless (it
     // makes nothing free); this keeps the list honest as tools are retired or renamed.
@@ -94,10 +93,13 @@ async function main() {
       if (info?.price?.amount !== undefined && !near(info.price.amount, priceNum(e.price))) priceDrift.push(`${e.path}: x-payment-info ${info.price.amount} vs ${e.price}`);
       const offer = info?.offers?.find((o) => o.method === "evm");
       // A route priced per request publishes a range (price.mode "dynamic")
-      // whose floor is the list price, and every offer amount is null - the
-      // live 402 quotes the body. A fixed route's offer is its price.
+      // whose floor is the list price, or, on a flat route that also takes a
+      // cheaper tier's model at that tier's price, the row's own leastUsd. Every
+      // offer amount is null - the live 402 quotes the body. A fixed route's
+      // offer is its price.
       if (info?.price?.mode === "dynamic") {
-        if (!near(info.price.min, priceNum(e.price))) priceDrift.push(`${e.path}: dynamic min ${info.price.min} vs ${e.price}`);
+        const least = e.pricedByModel ? e.leastUsd : priceNum(e.price);
+        if (!near(info.price.min, least) || !(least > 0 && least <= priceNum(e.price))) priceDrift.push(`${e.path}: dynamic min ${info.price.min} vs ${least} (${e.price})`);
         if (!(Number(info.price.max) >= Number(info.price.min))) priceDrift.push(`${e.path}: dynamic max ${info.price.max} under min ${info.price.min}`);
         for (const o of info.offers || []) if (o.amount !== null) offerDrift.push(`${e.path}: dynamic route carries a fixed ${o.method} offer ${o.amount}`);
       } else if (offer && !near(Number(offer.amount) / 1e6, priceNum(e.price))) offerDrift.push(`${e.path}: MPP offer ${offer.amount} micro vs ${e.price}`);
@@ -142,14 +144,11 @@ async function main() {
 
     // ---- 4. wishes beacon <-> demand-radar
     const radar = await getJson(base, "/api/demand-radar?limit=50&minCount=1");
-    ok(radar.qualifiedClusters === wishes.qualifiedClusters, `radar.qualifiedClusters (${radar.qualifiedClusters}) == beacon qualifiedClusters (${wishes.qualifiedClusters})`);
-    ok(radar.buildThreshold === wishes.threshold, `radar.buildThreshold (${radar.buildThreshold}) == beacon threshold (${wishes.threshold})`);
-    ok(radar.qualifyMinCallers === wishes.qualifyMinCallers && radar.qualifyMinSpanHours === wishes.qualifyMinSpanHours, "radar and beacon state the same qualification bar");
-    ok(radar.distinctClusters === wishes.distinctClusters && radar.totalWishes === wishes.totalWishes, `radar totals (${radar.distinctClusters}/${radar.totalWishes}) == beacon totals (${wishes.distinctClusters}/${wishes.totalWishes})`);
+    ok(!["totalWishes", "distinctClusters", "buildThreshold", "qualifiedClusters"].some((k) => k in radar) && Number.isInteger(wishes.qualifiedClusters) && wishes.threshold > 0, "the board's counters are the beacon's alone");
     const flagged = radar.radar.filter((r) => r.qualified === true).length;
-    ok(flagged === Math.min(radar.qualifiedClusters, 50), `rows flagged qualified (${flagged}) add up to the beacon's count (${radar.qualifiedClusters}, page 50)`);
+    // The rows are requests shown with their wording, a subset the beacon does not count.
     const onlyQ = await getJson(base, "/api/demand-radar?limit=50&qualifiedOnly=true");
-    ok(onlyQ.matchedClusters === radar.qualifiedClusters && onlyQ.radar.every((r) => r.qualified), `qualifiedOnly returns exactly the qualified rows (${onlyQ.matchedClusters})`);
+    ok(Math.min(onlyQ.matchedClusters, 50) >= flagged && onlyQ.radar.every((r) => r.qualified), `qualifiedOnly returns exactly the qualified rows (${onlyQ.matchedClusters})`);
 
     // ---- 5. /v1/models <-> pricing
     const modelRows = models.data || [];

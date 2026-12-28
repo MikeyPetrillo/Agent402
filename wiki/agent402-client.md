@@ -26,7 +26,7 @@ const out = await a.call("hash", { text: "hello world", algo: "sha256" });
 ## What it guards
 
 - Spending caps (`maxPerCallUsd`, `dailyLimitUsd`, `maxPerHostUsd`, `maxTotalUsd` for one job), a payee allowlist, and a chain preference.
-- A stable `Idempotency-Key` per operation, so a retried lost response replays the paid answer on the credits and proof-of-work paths.
+- A stable `Idempotency-Key` per operation, so a retried lost response replays the paid answer: on credits and proof-of-work, and from the same wallet over x402 exact on an EVM chain even when it signs again. Elsewhere the client resends the same signed payment.
 - Paid calls never follow redirects, and `verifyReceipt` checks a signed receipt.
 
 The [package README](https://github.com/MikeyPetrillo/Agent402/blob/main/client/README.md) is the full reference. See also [[Adapters]] and [[MCP Connector]].

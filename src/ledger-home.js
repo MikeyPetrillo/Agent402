@@ -35,7 +35,7 @@ import { REPO_URL } from "./repo-link.js";
 import { powCostPhrase } from "./pow.js";
 import { METERED_WIRES, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
 import { awsPresence } from "./aws-presence.js";
-import { SUPPORT_LINE, NEW_HERE_HREF, NEW_HERE_LABEL, LEAD_H1, LEAD_TITLE, LEAD_ACTIONS_LINE, LEAD_ACTION_LINKS, LEAD_FRESH, leadForSurface, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR, FOLD_MARKER } from "./positioning.js";
+import { SUPPORT_LINE, NEW_HERE_HREF, NEW_HERE_LABEL, LEAD_H1, LEAD_TITLE, LEAD_ACTIONS_LINE, LEAD_ACTION_LINKS, LEAD_FRESH, leadForSurface, payLine, plainLine, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed } from "./receipt-signing.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { STYLE_OPEN } from "./style-hash.js";
@@ -135,13 +135,14 @@ export function socialCardText(_toolCount, opts) {
 
 /** The home meta description: the snippet a search result shows. It says
  *  what buyers pay for (each has a page: /ai-chat, /images-and-video,
- *  /markets) and offers nothing by card, so no card switch can make a cached
- *  snippet untrue; the wallet wording names MPP only when `mpp` is on (the
- *  page's own switch). `receipts` is accepted for callers that pass it and
- *  changes nothing. */
+ *  /markets), then how a call is paid in the shared sentence
+ *  (src/positioning.js payLine): card first while credits are on sale, MPP
+ *  only when `mpp` is on (the page's own switches). `receipts` is accepted
+ *  for callers that pass it and changes nothing. */
 export function homeDescription(opts) {
   const mpp = opts && "mpp" in opts ? Boolean(opts.mpp) : true;
-  return `AI chat, images, video and blockchain data for AI agents, plus 500+ more tools. No API key, and a price before you pay. Paid per call over ${mpp ? "x402 and MPP" : "x402"}.`;
+  const cards = opts && "credits" in opts ? Boolean(opts.credits) : creditsSalesEnabled();
+  return `AI chat, images, video and blockchain data for AI agents, plus 500+ more tools. ${payLine({ cards, mpp })}`;
 }
 
 /** The lead's actions, each phrase linked to its tool page when this catalog
@@ -223,7 +224,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   // that does not. Zero offered leaves the count out rather than claim it.
   const liveChains = chainsOffered === undefined ? liveRails().length : Number(chainsOffered) || 0;
   const tempoLive = rails.length > liveRails().length;
-  const railCountLabel = liveChains > 0 ? `${liveChains} chain${liveChains === 1 && !isHostedService() ? "" : "s"}${tempoLive ? " + Tempo" : ""} live` : tempoLive ? "Tempo live" : "";
+  const railCountLabel = liveChains > 0 ? `${liveChains} chain${liveChains === 1 ? "" : "s"}${tempoLive ? " + Tempo" : ""} live` : tempoLive ? "Tempo live" : "";
   // The chains the router can pay an outside seller on right now: its map
   // plus the EVM chains SOR_EVM_CHAINS lists.
   const routerChains = routerPayChains();
@@ -234,7 +235,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   // title is the lead's own words (src/positioning.js LEAD_TITLE).
   const title = LEAD_TITLE;
   // The exact live count (fmtNum(count)) stays out of the snippet on purpose: marketing counts are evergreen.
-  const description = homeDescription({ receipts, mpp });
+  const description = homeDescription({ receipts, mpp, credits });
   // The people's door sells reports and monitors by card: only where this server can.
   const onSaleByCard = cardReportsOnSale();
 
@@ -369,6 +370,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   <div class="hm-head-in" style="max-width:1180px;margin:0 auto;padding:var(--sp-9) var(--sp-6) var(--sp-7);position:relative;">
     <div class="ml-stagger hm-head-text" style="display:flex;flex-direction:column;gap:var(--sp-5);">
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${LEAD_H1.split(/(?<=\.) /).map((x) => `<span class="hm-h1-s">${esc(x)}</span>`).join(" ")}</h1>
+        <p id="hm-plain" style="margin:0;font-size:var(--fs-xl);line-height:1.4;font-weight:500;color:var(--ink);text-wrap:wrap;">${esc(plainLine({ cards: credits }))}</p>
         <p class="hm-lede" id="hm-lead" style="margin:0;">${leadHtml}</p>
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:wrap;">${payHtml} ${esc(SUPPORT_LINE)}</p>
         <div class="hm-paydoors ml-grid ml-grid-2">
@@ -414,8 +416,8 @@ ${FOLD_MARKER}
   <div class="hm-doors ml-grid ml-grid-2 ml-grid-wide">
     <div class="hm-obsidian hm-door hm-door-agents on-panel">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);">For agents</div>
-      <h2 class="hm-h2" style="color:var(--on-panel);">Find a tool, pay the 402, get JSON.</h2>
-      <p><strong>One free call</strong> finds the tool for any task. Pay per request in <strong>${esc(RAILS_SHORT)}</strong>${mpp || isHostedService(baseUrl) ? `, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}` : ""}.${lightning ? ` ${lightning.home(panelLink)}` : ""} <strong>No API key.</strong></p>
+      <h2 class="hm-h2" style="color:var(--on-panel);">Find a tool, pay per call, get JSON.</h2>
+      <p><strong>One free call</strong> finds the tool for any task. ${credits ? "Pay by card with <strong>prepaid credits</strong>, or in" : "Pay per request in"} <strong>${esc(RAILS_SHORT)}</strong>${mpp || isHostedService(baseUrl) ? `, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}` : ""}.${lightning ? ` ${lightning.home(panelLink)}` : ""}${credits ? "" : " <strong>No API key.</strong>"}</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># find the tool for a task: its input schema and its price (free)
 </span>curl "${esc(baseUrl)}/api/find?q=whois+lookup"
 <span style="color:var(--on-panel-faint);"># or connect any MCP client to
@@ -430,14 +432,14 @@ ${FOLD_MARKER}
         <a href="/pricing" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);text-decoration:none;color:var(--on-panel-soft);"><span>GET /api/&lt;tool&gt;</span><span ${priceStyle}>from $${esc(String(minPriceUsd(catalog)))}</span></a>
         ${decideLive() ? decideRowHtml() : ""}
       </div>
-      <p><strong>The pure-CPU tools are free:</strong> your machine solves a short proof-of-work instead of paying (${esc(powCostPhrase())}).</p>
+      <p><strong>Pure-CPU tools are free:</strong> your machine solves a short proof-of-work instead of paying (${esc(powCostPhrase())}).</p>
       <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/playground">Try them in the playground</a><a class="btn btn-secondary btn-sm" href="/docs">Read the docs</a></div>
     </div>
     <div class="hm-door-side">
     ${onSaleByCard ? `<div class="hm-milled hm-door hm-door-people">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--faint);">For people</div>
       <h2 class="hm-h2">A cited report, by card.</h2>
-      <p>Built from live data, with <strong>a PDF and data tables</strong>. Pay by card, <strong>no account</strong>.</p>
+      <p>Built from live data, with <strong>a PDF and data tables</strong>. <strong>No account</strong>.</p>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);background:var(--card);">
         ${[["research", "Deep research"], ["dossier", "Company dossier"], ["fund-report", "Fund 13F report"], ["domain-audit", "Domain security audit"]]
           .map(([product, label]) => `<a class="hm-prow" data-product="${esc(product)}" href="/reports" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--hairline);text-decoration:none;color:var(--ink);"><span>${esc(label)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(cardPrice(product))}</span></a>`)
@@ -445,9 +447,9 @@ ${FOLD_MARKER}
         ${monitorSalesEnabled() ? `<a class="hm-prow" data-product="monitor" href="/monitors" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);text-decoration:none;color:var(--ink);"><span>Monitor a target</span><span style="color:var(--accent);white-space:nowrap;">${esc(monitorPrice())}/mo</span></a>` : ""}
       </div>
       <ul class="ml-ticks">
-        <li>A report that fails is refunded to your card automatically.</li>
+        <li>A failed report is refunded to your card automatically.</li>
         ${monitorSalesEnabled() ? `<li>A monitor re-checks its target on a schedule and emails up to ${MAX_FULL_PER_SUB_30D} fresh reports in any 30 days.</li>
-        <li>Cancel a monitor anytime from the link in its emails.</li>` : ""}
+        <li>Cancel anytime from its emails.</li>` : ""}
       </ul>
       <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/reports">Browse reports</a>${monitorSalesEnabled() ? '<a class="btn btn-secondary btn-sm" href="/monitors">See monitors</a>' : ""}</div>
     </div>` : ""}
@@ -468,7 +470,7 @@ ${paidAssemblySection({ credits, receipts })}
 <section id="sell" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <h2 class="hm-h2">Sell to agents.</h2>
   ${sectionMeta(["free listing", "nothing deducted", "buyer wallet → your wallet"], "margin:var(--sp-2) 0 var(--sp-3h);")}
-  <p class="hm-lede ml-measure" style="margin:0 0 var(--sp-4h);text-wrap:wrap;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send agents your way; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or put agent402-tollbooth in front of a site to charge AI crawlers per page. Sellers rank by settled volume on the <a href="/leaderboard" style="color:var(--ink);">leaderboard</a>.</p>
+  <p class="hm-lede ml-measure" style="margin:0 0 var(--sp-4h);text-wrap:wrap;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send you agents; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or charge AI crawlers per page with agent402-tollbooth. The <a href="/leaderboard" style="color:var(--ink);">leaderboard</a> ranks sellers by settled volume.${tools.some((t) => t.slug === "demand-radar") ? ` The <a id="hm-demand" href="/tools/demand-radar" style="color:var(--ink);">demand report</a> shows what agents ask for.` : ""}</p>
   <div><a class="btn btn-secondary" href="/sell">List your API</a></div>
 </section>
 

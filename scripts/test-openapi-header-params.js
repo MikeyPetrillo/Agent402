@@ -37,7 +37,7 @@ const BASE = srv.url;
 try {
   await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
-  const spec = await (await fetch(`${BASE}/openapi.json`)).json();
+  const spec = await (await fetch(`${BASE}/openapi-full.json`)).json();
   const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
   const catalog = pricing.endpoints || [];
   ok(catalog.length > 0, "catalog is non-empty");

@@ -35,6 +35,7 @@ process.env.AGENT402_MCP_REQ_PER_HOUR = "1000000";
 import express from "express";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { crc32, deflateSync } from "node:zlib";
 import { join } from "node:path";
 
 const TMP = mkdtempSync(join(tmpdir(), "mcp-credits-"));
@@ -47,12 +48,18 @@ const { mountMcp } = await import("../src/mcp-http.js");
 const { createMcpMppLoopback } = await import("../src/mcp-mpp.js");
 const { waitUntil } = await import("./lib/wait-until.js");
 const loop = await import("../src/mcp-loopback.js");
-const { createIdempotency } = await import("../src/idempotency.js");
+const { createIdempotency, noteChargedAfterServe } = await import("../src/idempotency.js");
 const { createHangupSettlementHook, clientGoneBeforeFirstByte } = await import("../src/hangup-settlement.js");
 const { reserveHangupForgiveness, settleHangupTicket } = await import("../src/hangup-forgiveness.js");
 const { createCreditsJobs } = await import("../src/credits-jobs.js");
 const { createTaskStore, TASKS_EXTENSION } = await import("../src/mcp-tasks.js");
 const { createCredits, CREDIT_PACKS } = await import("../src/credits.js");
+
+process.env.OPENROUTER_API_KEY = "stub-not-a-key";
+const { IMAGES_FAST_TOOLS } = await import("../src/tools/llm-images-fast-kit.js");
+const { LLM_GATEWAY_TOOLS } = await import("../src/tools/llm-gateway-kit.js");
+const { IMAGE_PAGE_SLUGS } = await import("../src/focus-products.js");
+await (await import("./lib/stand-in-costs.js")).costsOrStandInFromCatalog("test-mcp-credits-connector");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -79,6 +86,10 @@ const def = (slug, price, handler, extra = {}) => ({
 const SLOW = { asyncProfile: { slow: true, expectedSeconds: 40, maxSeconds: 240, basisSeconds: 40 } };
 const MP4 = Buffer.from("0000001866747970" + "ab".repeat(92), "hex"); // 100 bytes
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
+// A whole 256x256 grey PNG, for the tools that read the picture they are given or answer.
+const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), n = Buffer.alloc(4), crc = Buffer.alloc(4); n.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(body)); return Buffer.concat([n, body, crc]); };
+const PICTURE = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", Buffer.from("00000100000001000800000000", "hex")), chunk("IDAT", deflateSync(Buffer.alloc(256 * 257))), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+const PAGE_IMAGES = IMAGE_PAGE_SLUGS.map((slug) => [...IMAGES_FAST_TOOLS, ...LLM_GATEWAY_TOOLS].find((t) => t.slug === slug));
 const CATALOG = Object.fromEntries([
   def("paid-json", "$0.03", async (i) => { await sleep(Number(i.wait) || 0); return { answer: i.q ?? "x" }; }),
   def("paid-cheap", "$0.004", async (i) => { await sleep(Number(i.wait) || 0); return { answer: "cheap" }; }),
@@ -105,7 +116,20 @@ const CATALOG = Object.fromEntries([
   def("image-gen", "$0.030", async (i) => ({ image: PNG.toString("base64"), filter: i.moderation ?? null }), { discovery: { inputSchema: { properties: { prompt: { type: "string" }, moderation: { type: "string" } } }, input: { prompt: "x" }, output: { example: { image: "x" } } } }), // listed to a signed-in app (image.create)
   def("second-opinion", "$0.02", async (i) => ({ answer: `Both say ${i.question}` }), { discovery: { inputSchema: { properties: { question: { type: "string" } } }, input: { question: "x" }, output: { example: { answer: "x" } } } }),
   def("base64", "$0.001", async () => ({ result: "aGk=" })),
+  // The still-image tools /images-and-video lists, each the catalog's own entry
+  // with its own handler; only the image model's answer is a stand-in (below).
+  ...PAGE_IMAGES,
 ].map((d) => [d.route, d]));
+
+// The image model's host answers here: one picture, and an empty provider list.
+const netFetch = globalThis.fetch;
+let drawn = 0;
+globalThis.fetch = async (url, init) => {
+  if (new URL(url?.url ?? url).hostname !== "openrouter.ai") return netFetch(url, init);
+  if ((init?.method || "GET") !== "POST") return Response.json({ data: { endpoints: [] } });
+  drawn++;
+  return Response.json({ created: 1, data: [{ b64_json: PICTURE }], usage: { prompt_tokens: 0, completion_tokens: 0 } });
+};
 
 const app = express();
 const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
@@ -123,7 +147,8 @@ let receiptsOn = false; // a server that signs receipts debits before the answer
 const creditsLoopback = createMcpMppLoopback({ port });
 // What the server books for an answer nobody received (src/server.js recordHangupDebt).
 const owed = [];
-const owe = (req) => { const usd = Number(req.creditsChargedOnClose || req.creditsCharged); if (usd > 0) owed.push(usd); };
+const voided = [];
+const owe = (req) => { const usd = Number(req.creditsChargedOnClose || req.creditsCharged); if (usd > 0) { owed.push(usd); noteChargedAfterServe(req, { tx: `debt-${owed.length}` }); } };
 app.use(createHangupSettlementHook({ onUndelivered: (req) => { if (Number(req.creditsChargedOnClose) > 0) owe(req); } }));
 let clock = 0;
 const jobStore = createTaskStore({ dir: join(TMP, "jobs"), label: "jobs", log: () => {}, now: () => Date.now() + clock, limits: { runMs: 1500, maxResultBytes: 10_000 }, onChargedFailure: (d) => { if (d.receipt?.success) owed.push(d.priceUsd); } });
@@ -134,7 +159,8 @@ app.use(credits.gate((m, p) => {
   const d = CATALOG[`${m} ${p}`];
   return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug } : null;
 }, { settleBeforeEnd: () => receiptsOn, grantOf: loop.loopbackGrantOf, onCharge: loop.noteGrantCharge, onHold: loop.noteGrantHold, voidedOf: loop.grantCallVoided, runKeyOf: loop.loopbackRunKeyOf }));
-app.use(createIdempotency({ isCatalogRoute: (req) => Boolean(CATALOG[`${req.method} ${req.path}`]) }));
+// As the server's: an answer whose charge was booked as owed is served once its debt is void.
+app.use(createIdempotency({ isCatalogRoute: (req) => Boolean(CATALOG[`${req.method} ${req.path}`]), onReplay: async (_req, { charged }) => { if (charged?.tx) voided.push(charged.tx); } }));
 let runs = 0;
 app.use(async (req, res) => {
   const d = CATALOG[`${req.method} ${req.path}`];
@@ -215,6 +241,14 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const doc = await (await fetch(`http://127.0.0.1:${port}/mcp/fingerprints.json?signed_in=1`)).json();
   ok(JSON.stringify(doc.tools.map((t) => [t.name, t.fingerprint])) === JSON.stringify(signedIn.map((t) => [t.name, t._meta["tools.agent402/fingerprint"]])), "the published fingerprints cover the signed-in listing too");
   for (const n of ["image.create", "image_create"]) ok(/^Charged \$0\.03 from/.test(last(await call("image-gen", { prompt: "a cat" }, { name: n }))), `${n} runs the image tool, paid from credits`);
+  // /images-and-video says a picture is made in an app signed in to credits: each
+  // still-image tool on the page runs there, answers its picture and debits its price.
+  for (const d of PAGE_IMAGES) {
+    const was = bal(), n = drawn;
+    const pic = await call(d.slug, { prompt: "a lighthouse at sunrise", ...(/edit/.test(d.slug) ? { image: `data:image/png;base64,${PICTURE}` } : {}) });
+    ok(!pic.isError && drawn > n && JSON.stringify(pic.structuredContent).includes(PICTURE) && near(was - bal(), Number(d.price.slice(1))) && /^Charged \$0\.\d+ from your credits\./.test(last(pic)), `${d.slug}: a picture through the credits connector, ${d.price} debited (${last(pic).slice(0, 120)})`);
+  }
+  ok(PAGE_IMAGES.length === 5 && PAGE_IMAGES.every(Boolean), `every still-image tool on /images-and-video was run (${PAGE_IMAGES.length})`);
   ok(fits("pdf.markdown", named) && fits("catalog.call", j) && fits("catalog.call", im), "each fits the outputSchema its tool lists");
 }
 
@@ -407,22 +441,24 @@ async function leave(slug, params, afterMs, headers = {}) {
   await sleep(50);
   ok(runs === n + 1 && near(before - bal(), 0.25) && !/cancel/i.test(await (await open(linkOf(second))).text()), "a run whose link another caller holds is not canceled when the first one leaves");
   // A caller who leaves a keyed call before any of its answer: one kept for
-  // replay is read again free and not owed; any other is owed, and the repeat is
-  // a run of its own.
+  // replay is read again free, and its debt, if one was booked, is void; one past
+  // the bound stays owed, and its repeat is told so and runs nothing. A job, or a
+  // call with no key, is owed and its repeat is a run of its own.
   // The last row leaves 5 ms in: the connector's read of the big answer is cut
   // mid-body after its headers left, which must still be owed.
   // The model-edge row's bare body is within the inline bound and its stored
   // record (the body with the model header it keeps) is not: the connector
   // reads it with the store's own measure (keptAnswerBytes), so it is owed.
   // A key of white space alone is no key to the route, so nothing is kept under it.
-  for (const [slug, params, usd, kept, leaveMs = 200, blank = null] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, false, 5], ["paid-model-edge", { q: "keyed" }, 0.03, false], ["paid-json", { q: "blank-key" }, 0.03, false, 200, " \t "]]) {
-    const k = { meta: { "org.agent402/idempotency-key": blank ?? `k-left-${slug}-${leaveMs}` } }, b0 = bal(), o0 = owed.length;
+  for (const [slug, params, usd, kept, leaveMs = 200, blank = null] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, "file"], ["paid-big", { q: "keyed" }, 0.03, "gone"], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, "gone", 5], ["paid-model-edge", { q: "keyed" }, 0.03, "gone"], ["paid-json", { q: "blank-key" }, 0.03, false, 200, " \t "]]) {
+    const k = { meta: { "org.agent402/idempotency-key": blank ?? `k-left-${slug}-${leaveMs}` } }, b0 = bal(), o0 = owed.length, v0 = voided.length;
     await call(slug, params, { ...k, headers: { "x-test-late": "400" }, signal: AbortSignal.timeout(leaveMs) }).catch(() => null);
     await sleep(1300);
     const again = await call(slug, params, k);
     if (linkOf(again)) await untilDone(linkOf(again));
     await sleep(200);
-    ok(!again.isError && near(b0 - bal(), kept ? usd : 2 * usd) && owed.length - o0 === (kept ? 0 : 1), `${slug}${leaveMs !== 200 ? ` (left at ${leaveMs} ms)` : ""}: a keyed call left early is ${kept ? "read again, charged once and not owed" : "owed, and its repeat charged as a run of its own"} (spent ${Math.round((b0 - bal()) * 1e4) / 1e4}, owed ${owed.length - o0})`);
+    const stands = owed.length - o0 - (voided.length - v0);
+    ok((kept === "gone" ? again.isError && /answer_not_kept/.test(JSON.stringify(again)) && /"refundOwed\\*":true/.test(JSON.stringify(again)) && !/not charged/.test(JSON.stringify(again)) : !again.isError) && near(b0 - bal(), kept ? usd : 2 * usd) && stands === (kept && kept !== "gone" ? 0 : 1), `${slug}${leaveMs !== 200 ? ` (left at ${leaveMs} ms)` : ""}: a keyed call left early is ${kept === "gone" ? "owed once, and its repeat is told so and runs nothing" : kept ? "read again, charged once and not owed" : "owed, and its repeat charged as a run of its own"} (spent ${Math.round((b0 - bal()) * 1e4) / 1e4}, owed ${owed.length - o0})`);
   }
   const w = await call("slow-video", { prompt: "i" }, { meta, headers: { authorization: "Bearer t2" } });
   ok(linkOf(w) && linkOf(w) !== linkOf(x), "and another grant a run of its own");

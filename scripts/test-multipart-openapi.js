@@ -63,10 +63,10 @@ try {
   ]);
   servers.push(paid.child, free.child);
 
-  const spec = await (await fetch(`${paid.base}/openapi.json`, { signal: AbortSignal.timeout(60_000) })).json();
+  const spec = await (await fetch(`${paid.base}/openapi-full.json`, { signal: AbortSignal.timeout(60_000) })).json();
   const multipartOps = [];
   for (const [p, methods] of Object.entries(spec.paths || {})) for (const [m, op] of Object.entries(methods || {})) if (isMultipartOperation(op)) multipartOps.push([`${m.toUpperCase()} ${p}`, op]);
-  ok(JSON.stringify(multipartOps.map(([k]) => k).sort()) === JSON.stringify([...formDataRoutes].sort()), `the multipart operations on /openapi.json are exactly the form-data routes (${multipartOps.length})`);
+  ok(JSON.stringify(multipartOps.map(([k]) => k).sort()) === JSON.stringify([...formDataRoutes].sort()), `the multipart operations on /openapi-full.json are exactly the form-data routes (${multipartOps.length})`);
 
   for (const [key, op] of multipartOps) {
     const p = key.split(" ")[1];

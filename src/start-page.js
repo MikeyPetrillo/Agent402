@@ -60,10 +60,11 @@ const code = (s) => `<code style="font-family:var(--font-mono);font-size:var(--f
 // A config step says "add this agent402 entry under mcpServers", so its block is that entry alone.
 const entry = (server) => `"agent402": ${JSON.stringify(server, null, 2)}`;
 // A command wraps at its spaces only: each token is held whole (a browser
-// would otherwise break after a hyphen, splitting --transport or -s), and a
-// token wider than the card scrolls inside its block. The copied text is unchanged.
+// would otherwise break after a hyphen, splitting --transport or -s). The
+// copied text is unchanged.
 // An address on its own, wider than a phone card, breaks before its last part.
-const tok = (t) => `<span class="st-tok">${t}</span>`;
+// A token longer than a phone's line is not held: it breaks after its own marks (site-chrome.js).
+const tok = (t) => (t.replace(/&(?:quot|amp|lt|gt|#39);/g, "'").length >= 32 ? t : `<span class="st-tok">${t}</span>`);
 const tokens = (text) => (/^https:\/\/\S+\/\S+$/.test(text) ? text.replace(/^(.*\/)(.+)$/, (_, head, tail) => `${tok(head)}<wbr>${tok(tail)}`) : text.replace(/\S+/g, tok));
 const block = (text, name, style = "margin:auto 0 0") => codeBlock(`<code>${tokens(esc(text))}</code>`, { html: true, name, wrap: true, style });
 
@@ -114,6 +115,9 @@ export const START_FIRST_ANSWER_PREFIX = createHash("sha256").update(START_FIRST
 // The phone path's pointer to a credits key's spend view, shown only while
 // credits are on sale (the view's balance and limits exist only then).
 export const START_SPEND_SENTENCE = "See what your credits key spent today, against its limits, at";
+
+/** What the credits connector's address pays for and asks for. */
+export const connectorPaysText = () => `This address pays for most paid tools from a credits balance you buy by ${creditsPayPhrase()}: the app asks you to sign in with your email, and you set a daily cap. Free tools run there too.`;
 
 export function startApps(baseUrl, { connector = false, creditsOnSale = false } = {}) {
   const install = mcpInstallHints(baseUrl);
@@ -279,12 +283,12 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // height reserve the box before the poster loads.
   const media = (f) => `/media/${f}?v=${ASSET_VERSION}`;
   const vid = viaCredits ? START_CREDITS_VIDEO : START_VIDEO;
-  const phoneVideo = `<div id="${START_PHONE_ID}-video" class="st-video"><video controls muted playsinline preload="none" width="${vid.width}" height="${vid.height}" poster="${media(`${vid.file}.jpg`)}" aria-label="${esc(vid.label)}"><source src="${media(`${vid.file}.webm`)}" type="video/webm"><source src="${media(`${vid.file}.mp4`)}" type="video/mp4"><track kind="captions" src="${media(`${vid.file}.vtt`)}" srclang="en" label="English"></video></div>${viaCredits ? `\n      <p class="ml-measure" ${P}>The photo in this video is AI-generated. Agent402 is not affiliated with or endorsed by Anthropic.</p>` : ""}`;
+  const phoneVideo = `<div id="${START_PHONE_ID}-video" class="st-video"><video controls muted playsinline preload="none" width="${vid.width}" height="${vid.height}" poster="${media(`${vid.file}.jpg`)}" aria-label="${esc(vid.label)}"><source src="${media(`${vid.file}.webm`)}" type="video/webm"><source src="${media(`${vid.file}.mp4`)}" type="video/mp4"><track kind="captions" src="${media(`${vid.file}.vtt`)}" srclang="en" label="English"></video>${viaCredits ? `<p class="st-video-note">The photo in this video is AI-generated. Agent402 is not affiliated with or endorsed by Anthropic.</p>` : ""}</div>`;
   const appCards = apps.map((a) => card(a, "margin:0") + (a.id === START_PHONE_ID ? `\n      ${phoneVideo}` : "")).join("\n      ");
   const walletCards = wallet.apps.map((a) => card(a)).join("\n      ");
 
   const appsLead = (viaCredits
-    ? `<p class="ml-measure" ${P}>This address pays for most paid tools from a credits balance you buy by ${creditsPayPhrase()}: the app asks you to sign in with your email, and you set a daily cap. Free tools run there too. To use only the free tools, give the app ${code(hosted)} instead.</p>`
+    ? `<p class="ml-measure" ${P}>${connectorPaysText()} To use only the free tools, give the app ${code(hosted)} instead.</p>`
     : `<p class="ml-measure" ${P}>This connector runs the free tools with no signup.${credits ? " Paid tools take a credits key (below)." : ""}</p>`)
     .replace("</p>", ` ${esc(START_TEAM_NOTE)}</p>`);
 
@@ -401,10 +405,10 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
 
   // The copy buttons are this page's only body buttons, and a newcomer taps them
   // on a phone: each is a 44px target, as is the phone card's Contact link. The phone card is the first row, its
-  // browser steps beside its app steps; the one-line terminal command has the
-  // last row to itself, so no card is stretched to a taller neighbor. At phone
+  // browser steps beside its app steps; its video stands beside the other apps'
+  // cards, one under the other, so no card is pushed out of line by it. At phone
   // width everything stacks.
-  const extraCss = `main [id]{scroll-margin-top:90px}.st-choose{margin:0 0 var(--sp-7)}.st-choose ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:var(--sp-2)}.st-choose .btn{min-height:44px}details.st-card{align-self:start}details.st-card>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:44px;list-style:none}details.st-card>summary::-webkit-details-marker{display:none}details.st-card>summary::after{content:"+";font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--muted)}details.st-card[open]>summary::after{content:"\\2212"}details.st-card>summary h3{margin:0!important}.st-card.ml-card{gap:0}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:var(--measure)}}`
+  const extraCss = `main [id]{scroll-margin-top:90px}.st-choose{margin:0 0 var(--sp-7)}.st-choose ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:var(--sp-2)}.st-choose .btn{min-height:44px}details.st-card{align-self:start}details.st-card>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:44px;list-style:none}details.st-card>summary::-webkit-details-marker{display:none}details.st-card>summary::after{content:"+";font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--muted)}details.st-card[open]>summary::after{content:"\\2212"}details.st-card>summary h3{margin:0!important}.st-card.ml-card{gap:0}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video-note{color:var(--muted);font-size:var(--fs-sm);line-height:1.5;margin:var(--sp-2) 0 0;max-width:280px}@media (min-width:901px){#apps .st-grid{grid-template-columns:280px minmax(0,1fr);grid-template-rows:repeat(${apps.length},auto) minmax(0,1fr)}#${START_PHONE_ID}-video{grid-column:1;grid-row:2/span ${apps.length}}#apps .st-grid>details{grid-column:2}}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:var(--measure)}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone or a tablet (1100px and

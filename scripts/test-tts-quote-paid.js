@@ -202,9 +202,9 @@ try {
     const cap2 = TTS_TIERS[slug].maxChars;
     ok(row?.quoted === true && row.quoteRange?.minUsd === ttsQuoteUsd(slug, 0) && row.quoteRange?.maxUsd === ttsQuoteUsd(slug, cap2) && row.quoteFormula === ttsQuoteFormula(slug), `/api/pricing: ${path} is quoted, with its range and formula`);
   }
-  const openapi = await (await fetch(`${B}/openapi.json`)).json();
+  const openapi = await (await fetch(`${B}/openapi-full.json`)).json();
   const op = openapi?.paths?.["/api/tts"]?.post;
-  ok(op?.["x-payment-info"]?.price?.mode === "dynamic" && op["x-payment-info"].price.max === "0.12" && op["x-payment-info"].quoteFormula === ttsQuoteFormula("tts") && op.description.includes(ttsQuoteFormula("tts")), "/openapi.json: a dynamic price with the range and the formula");
+  ok(op?.["x-payment-info"]?.price?.mode === "dynamic" && op["x-payment-info"].price.max === "0.12" && op["x-payment-info"].quoteFormula === ttsQuoteFormula("tts") && op.description.includes(ttsQuoteFormula("tts")), "/openapi-full.json: a dynamic price with the range and the formula");
   const page = await (await fetch(`${B}/tools/tts-hd`)).text();
   ok(page.includes(ttsQuoteFormula("tts-hd").replace(/&/g, "&amp;")), "the tool page states the formula");
   const llmsFull = await (await fetch(`${B}/llms-full.txt`)).text();

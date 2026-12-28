@@ -516,7 +516,7 @@ try {
   const src = serverSource();
   ok(/app\.use\(gatewayCacheGate\(\{\s*carriesPaymentAttempt,\s*payTo: WALLET_ADDRESS,\s*get: promptCacheGetShared,/.test(src), "server.js mounts the gate with the receiving wallet and the shared store");
   const gate = src.slice(src.indexOf("app.use(gatewayCacheGate({"), src.indexOf("app.use(gatewayCacheGate({") + 900);
-  ok(/paymentHeld: async \(req\) => \{\s*const key = await paymentReplayKeyAsync\(req\);\s*return !key \|\| \(await replayGuard\.held\(key\)\) !== null;/.test(gate), "server.js gives the gate the replay guard's own key and store");
+  ok(/paymentHeld: paymentHeldByGuard,/.test(gate) && /paymentHeldByGuard = async \(req\) => \{\s*const key = await paymentReplayKeyAsync\(req\);\s*return !key \|\| \(await replayGuard\.held\(key\)\) !== null;/.test(src), "server.js gives the gate the replay guard's own key and store");
   ok(src.indexOf("const replayGuard = createReplayGuard();") > 0 && src.indexOf("const replayGuard = createReplayGuard();") < src.indexOf("app.use(gatewayCacheGate({"), "the replay guard the gate reads is the one the paywall path claims with");
   ok(/const deferred = req\.__deferredCache \|\| \[\];\s*if \(deferred\.length\) commitGatewayCacheWrites\(req, res, deferred, \{ payTo: WALLET_ADDRESS, store: promptCacheStore \}\)/.test(src), "the route binder commits deferred cache writes through the writer scope, to the receiving wallet");
   ok(!/promptCacheStore\(w\.key, w\.body\)/.test(src), "no unscoped commit of a deferred write remains in server.js");

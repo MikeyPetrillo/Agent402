@@ -43,10 +43,10 @@ On Solana the balance is that of the token account the payment pays from, so a w
 
 Each of these 429s carries `attribution: "ours"`, a `hint` and a `reason` naming the class (`cover-short` and `cover_short`, and so on) and a `fix`, and no input schema, since the input is fine. Each comes before anything runs; x402, the MPP evm method and a Tempo pull credential are not charged for it. Applies to x402 on EVM, Solana, Algorand and Stellar, the MPP evm method, a Tempo pull credential and a Circle Gateway batched payment. The two allowances are `INFLIGHT_COVER_UNREAD_MAX` and `INFLIGHT_COVER_UNREAD_PAID_MAX` (`src/inflight-cover.js`).
 
-## Retries that never pay twice
+## Retries without paying twice
 
-- **`Idempotency-Key`:** the same key with the same credential, route, query and body returns the first 200 (`X-Idempotent-Replay: true`) with no second run and no second settlement; a copy that arrives while the first runs gets 409 `idempotent_request_in_flight` with `Retry-After: 2` (`src/idempotency.js`, store in `src/idempotency-store.js`).
-- **Implicit replay on EVM payments:** the signed payment (network, payer, nonce) is the key, so a re-sent payment returns the first answer marked `X-Replayed-Answer: 1`, except on identity-bound routes, routes with a lasting effect and streamed calls.
+- **`Idempotency-Key`:** the same key, route, query and body, with the same credential or from the same wallet over x402 exact on an EVM chain under a new signature, returns the first 200 (`X-Idempotent-Replay: true`) with no second run and no second settlement; a copy that arrives while the first runs gets 409 `idempotent_request_in_flight` with `Retry-After: 2` (`src/idempotency.js`, store in `src/idempotency-store.js`).
+- **Implicit replay on EVM payments:** the signed payment (network, payer, nonce) is the key, so a call first sent with no key returns its answer when the payment is re-sent, marked `X-Replayed-Answer: 1`; a call first sent with a key needs that same key, and a file is kept only for a call that carried one. Except on identity-bound routes, routes with a lasting effect and streamed calls.
 - **Solana:** no implicit key; send `Idempotency-Key` with the exact payment header that went out the first time.
 - On x402 a response of 400 or above is not settled, so a retry after one costs nothing extra. Read `PAYMENT-RESPONSE` on each answer to see whether it settled. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
 

@@ -599,6 +599,15 @@ JSON.parse(JSON.stringify(findTools(CATALOG, "extract", { baseUrl: "https://agen
     const r = findTools(C, q, {});
     ok(r.results[0]?.slug === "fx-rate" && r.rarestTermCovered === true, `"${q}" -> fx-rate as a strong match (got ${r.results.slice(0, 3).map((x) => x.slug).join(", ")}, covered ${r.rarestTermCovered})`);
   }
+  // The everyday question in rate words alone: the currency converter, before the crypto-market crosses.
+  for (const q of ["currency rates", "currency rate", "exchange rate", "exchange rates", "exchange rate today", "fx rates", "foreign exchange rates"]) {
+    const r = findTools(C, q, {});
+    ok(r.results[0]?.slug === "fx-rate", `"${q}" -> fx-rate first (got ${r.results.slice(0, 3).map((x) => x.slug).join(", ")})`);
+  }
+  for (const q of ["bitcoin exchange rates", "crypto rates", "crypto market exchange rates", "mortgage rates", "lending rates"]) {
+    const r = findTools(C, q, {});
+    ok(r.results[0]?.slug !== "fx-rate", `"${q}" is not sent to fx-rate (got ${r.results[0]?.slug})`);
+  }
   // Controls: crypto and unit phrasings keep their own tools.
   for (const q of ["convert eth to usd", "bitcoin price in usd", "convert miles to kilometers", "convert php to python", "try base64 decode"]) {
     const r = findTools(C, q, {});

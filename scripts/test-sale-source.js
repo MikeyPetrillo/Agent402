@@ -279,7 +279,7 @@ const js = (f) => readFileSync(new URL(`../assets/js/${f}`, import.meta.url), "u
   const cjs = js("credits.js");
   ok(cjs.includes('"/credits/account?pack=" + encodeURIComponent(pack) + (src ? "&utm_source=" + src : "")'), "credits.js: a buyer sent to sign in first keeps the page's source in the address");
   const acct = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
-  ok(acct.includes('post("/buy", saleSource ? { pack: pack, source: saleSource } : { pack: pack })') && acct.includes("/^[a-z0-9][a-z0-9_-]{0,31}$/") && !/localStorage|sessionStorage|document\.cookie/.test(acct), "the balance page sends the address's source with a purchase, in the listed shape, and stores nothing");
+  ok(acct.includes('post("/buy", withTool(saleSource ? { pack: pack, source: saleSource } : { pack: pack }))') && acct.includes("/^[a-z0-9][a-z0-9_-]{0,31}$/") && !/localStorage|sessionStorage|document\.cookie/.test(acct), "the balance page sends the address's source with a purchase, in the listed shape, and stores nothing");
   const view = js("report-view.js");
   ok((view.match(/source: \(window\.a402Source && window\.a402Source\(\)\) \|\| undefined/g) || []).length === 2, "report-view.js: its report and monitor checkouts send the page's source");
 }

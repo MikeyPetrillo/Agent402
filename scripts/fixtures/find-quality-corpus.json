@@ -715,6 +715,8 @@
       ["describe what is in this image", ["image-describe"]],
       ["ocr an image", ["image-ocr"]],
       ["read text from a screenshot", ["image-ocr"]],
+      ["read the text in a screenshot", ["image-ocr"]],
+      ["get the words off this photo", ["image-ocr"]],
       ["read a qr code from an image", ["barcode-decode"]],
       ["scan a barcode image", ["barcode-decode"]],
       ["generate a qr code", ["qr"]],

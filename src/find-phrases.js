@@ -398,7 +398,7 @@ export const FIND_PHRASES = Object.freeze({
   "epoch-convert": "what date is 1700000000; seconds since 1970 for a date; unix time to human date",
   "day-of-year": "what number day is today out of 365; how many days are left this year; julian day number of a date; how far through the year are we",
   "llm": "ask an ai a question; generate text from a prompt; have an ai write something; call gpt without an openai account",
-  "llm-pro": "use a stronger gpt model; gpt-4o or gpt-4.1 without an account; better quality ai writing",
+  "llm-pro": "use a stronger gpt model; call a gpt model without an account; better quality ai writing",
   "llm-premium": "ai that thinks through hard problems; chain of thought model for math and logic; smartest gpt for a tough question",
   "v1-chat-metered": "pay per token for a chatbot; ai model billed by actual prompt size; short prompts should cost less; cheapest ai call for small prompts",
   "v1-chat": "drop in replacement for the openai base url; use my openai sdk without a key; talk to a language model at a flat price",

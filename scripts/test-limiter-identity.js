@@ -88,7 +88,9 @@ const LIMITERS = {
   "posthog-proxy": { identity: "network", driven: "here" }, "checkout": { identity: "network", driven: "here" }, "credits-refund": { identity: "network", driven: "here" },
   "credits-revoke": { identity: "network", driven: "here" }, "session-read": { identity: "network", driven: "here" }, "fund-resolve": { identity: "service", driven: "here" },
   "alerts-signup": { identity: "network", driven: "here" }, "alerts-email": { identity: "mailbox", driven: "here" },
+  "newsletter-signup": { identity: "network", driven: "here" }, "newsletter-email": { identity: "mailbox", driven: "here" }, "newsletter-link": { identity: "network", driven: "here" },
   "large-body-unpaid": { identity: "network", driven: "here" }, "metered-quote": { identity: "network", driven: "here" },
+  "private-fit": { identity: "network", driven: "here" }, // the pre-payment size read of a ":tee" chat body (createRateLimiter on clientIp)
   "metered-quote-refused-credential": { identity: "network", driven: "here" }, "metered-quote-paid-client": { identity: "network", driven: "test-unpaid-quote-budget.js" },
   "metered-quote-paid-egress": { identity: "network", driven: "test-unpaid-quote-budget.js" }, "revenue-read": { identity: "network", driven: "here" },
   "receipt-verify": { identity: "network", driven: "here" }, "offer-verify": { identity: "network", driven: "here" }, "receipt-fetch": { identity: "network", driven: "here" }, "refund-lookup": { identity: "network", driven: "here" },
@@ -112,6 +114,8 @@ const LIMITERS = {
   "seller-ads-order": { identity: "network", driven: "here" }, "seller-ads-try": { identity: "network", driven: "here" }, "seller-ads-check": { identity: "network", driven: "here" }, "seller-ads-read": { identity: "network", driven: "here" },
   // searches counted for the seller ads' audience figures, on clientIp (src/ad-audience.js): past it a search is answered as ever and not counted
   "ad-audience-search": { identity: "network", driven: "test-seller-ads.js" },
+  // page views counted for the same figures, on clientIp: past it the relay answers as ever and the view is not counted
+  "ad-audience-view": { identity: "network", driven: "test-page-views.js" },
   // a refund's code, asked by the owner's workflow: one bucket for each of its two routes
   "seller-ads-refund-check": { identity: "service", driven: "here" }, "seller-ads-refund-send": { identity: "service", driven: "here" },
   "credits-start": { identity: "network", driven: "test-credits-start.js" }, // the credits example buttons and runs (src/credits-account.js, on limiterKey(clientIp): an IPv6 /64 is one caller)

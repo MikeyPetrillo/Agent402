@@ -152,6 +152,18 @@ export function publicRefundView(tx, row, rows = row ? [row] : []) {
 const LEAD_ORDER = REFUND_LEAD_ORDER;
 export { PUBLIC_REFUND_STATUSES };
 
+const STATUS_WORDS = { none: "No refund recorded", owed: "Owed", sending: "Being sent", paid: "Refunded", void: "No refund due", held: "Under review", remitted: "Paid to the state as unclaimed property" };
+/** The same answer as words for the form on /refunds. `view` is refundLookup's
+ *  answer, or { error } when the lookup could not be made. */
+export function refundAnswerHtml(view, esc) {
+  const box = (h, body) => `<div class="hp-answer" role="status" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);padding:var(--sp-4) var(--sp-4h);margin:0 0 var(--sp-4);max-width:var(--measure);"><strong>${esc(h)}</strong>${body}</div>`;
+  const p = (html) => `<p style="font-size:var(--fs-base);line-height:1.6;margin:var(--sp-2) 0 0;overflow-wrap:anywhere;">${html}</p>`;
+  if (view.error) return box("Not looked up", p(esc(view.error)));
+  const link = (href, t) => (href ? `<a href="${esc(href)}" rel="noopener">${esc(t)}</a>` : esc(t));
+  const each = view.refunds.length > 1 ? view.refunds.map((r) => p(`${esc(STATUS_WORDS[r.status])}: $${esc(String(r.priceUsd))}${r.refundTx ? `, ${link(r.refundTxUrl, "our transfer back")}` : ""}`)).join("") : "";
+  return box(STATUS_WORDS[view.status], p(esc(view.note)) + p(`Payment: ${link(view.txUrl, view.tx)}${view.found && !each ? `, $${esc(String(view.priceUsd))}` : ""}`) + each + (!each && view.refundTx ? p(`Our transfer back: ${link(view.refundTxUrl, view.refundTx)}`) : ""));
+}
+
 /** Look one presented transaction up. Throws a 400 for input that is not one
  *  transaction hash; otherwise always answers the same shape. */
 export function refundLookup(input, { byTransaction = refundsByTransaction } = {}) {

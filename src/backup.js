@@ -136,13 +136,13 @@ export const backupConfigured = () => {
 // ordering was dead): the refund debt ledger, the sales ledger, the two
 // customer directories (prepaid credit balances, delivered paid reports), then
 // the subscriber/alert stores. Everything else follows smallest-first.
-const PRIORITY = ["agent402-refunds.db", "agent402-sales.db", "credits", "human-checkout", "stripe-subscriptions.json", "mpp-subscriptions.json", "free-alerts.json", "followups.json", "monitor-runs.json", "agent402-stats.db", "status.db"];
+const PRIORITY = ["agent402-refunds.db", "agent402-sales.db", "credits", "human-checkout", "stripe-subscriptions.json", "mpp-subscriptions.json", "free-alerts.json", "newsletter.json", "newsletter-issues.json", "followups.json", "monitor-runs.json", "agent402-stats.db", "status.db"];
 // Directory-shaped stores (one JSON file per record) are bundled into one
 // gzip'd NDJSON object each: {"path","body"} per file. Until 2026-08-28 the
 // plan skipped every directory, so prepaid credit balances and every purchased
 // report had NO offsite copy while the module said the volume was covered.
 const DIR_BUNDLE_MAX_FILES = 50_000;
-const EXCLUDE = [/cache/i, /\btmp\b|\.tmp$/i, /-wal$/, /-shm$/, /\.log$/i, /^backup-status\.json(\.rowmark)?$/, /^_manifest\.json/]; // the status file, a name the manifest owns and, on the database, its write-through mark
+const EXCLUDE = [/cache/i, /\btmp\b|\.tmp$/i, /-wal$/, /-shm$/, /\.log$/i, /^backup-status\.json(\.rowmark)?$/, /^_manifest\.json/, /^wish-day-key\.json/]; // the demand board's day key (src/wish-day-key.js) is never copied; // the status file, a name the manifest owns and, on the database, its write-through mark
 
 /** Inventory of /data: what a run would consider, with sizes and the
  *  exclude/include decision per file. Pure read — safe pre-bucket. */
@@ -871,6 +871,9 @@ export async function stateTables() {
 const TABLE_RE = /^[a-z_][a-z0-9_]*$/;
 // Live locks: never backed up, never restored.
 const STATE_SKIP = new Set(["leases"]);
+// Rows left out of a table's backup: an A2A task lives for minutes
+// (src/a2a-store.js), so no copy of it is made to outlast it.
+const STATE_ROWS_KEPT = { records: " WHERE t.collection <> 'a2a-tasks'" };
 // Rows per FETCH. A cursor page is held in memory whole (rows, then their
 // JSON text), so a table whose single rows can be very large reads a few at a
 // time: one documents row is a whole store (two 150 MB documents in one page
@@ -936,7 +939,7 @@ async function stageOnClient(client, schema, table, gzPath, pageRows, onPage = n
   done.catch(() => {}); // seen by the await below; a stream that dies mid-FETCH is no unhandled rejection
   let n = 0;
   try {
-    await client.query(`DECLARE a402_backup_cur NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS r FROM ${schema}.${table} t`);
+    await client.query(`DECLARE a402_backup_cur NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS r FROM ${schema}.${table} t${STATE_ROWS_KEPT[table] || ""}`);
     for (;;) {
       const page = await client.query(`FETCH ${Math.max(1, Math.floor(pageRows))} FROM a402_backup_cur`);
       for (const row of page.rows) {

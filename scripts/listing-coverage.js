@@ -126,6 +126,8 @@ export function coverageFor({ pricing, bazaarItems = [], payaiItems = [], origin
       // The row's async block (src/slow-routes.js asyncAdvice): a slow route's
       // paid call is sent with Prefer: respond-async (scripts/registry-listing-pass.js).
       async: e.async && typeof e.async === "object" ? e.async : null,
+      // Paid from a credits key alone: sold on no chain (routeSellsOn), so never missing and never bought.
+      creditsOnly: isCreditsOnlyRow(e),
       sells: {}, bazaar: {}, payai: {},
       bazaarRow: registries.bazaar.has(key), payaiRow: registries.payai.has(key),
     };

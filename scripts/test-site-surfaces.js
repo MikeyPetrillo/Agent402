@@ -177,8 +177,13 @@ try {
     const plain = (t) => t.replace(/ ([,.;:])/g, "$1");
     ok(quoted.length > 0 && quoted.every((t) => plain(terms).includes(plain(t))), `the credits section on /refunds quotes /terms word for word (${quoted.length} paragraphs)`);
     ok(paras.length === 0, "no section of /refunds states a rule outside the clauses and the lookup");
-    const form = body.match(/<form class="hp-form" action="([^"]+)" method="GET">[\s\S]*?name="([a-z]+)"/);
-    ok(form && form[1] === "/api/refunds" && form[2] === "tx", "the lookup form sends tx to /api/refunds");
+    const form = body.match(/<form class="hp-form" action="([^"]+)" method="POST">[\s\S]*?name="([a-z]+)"/);
+    ok(form && form[1] === "/refunds#lookup" && form[2] === "tx" && !/JSON/.test(body.match(/<section id="lookup"[\s\S]*?<\/section>/)?.[0] || "JSON"), "the lookup form answers on the page");
+    const look = async (tx) => { const r = await fetch(`${srv.url}/refunds`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(tx === null ? {} : { tx }) }); return { r, box: unesc((await r.text()).match(/<div class="hp-answer"[\s\S]*?<\/div>/)?.[0] || "") }; };
+    const hash = `0x${"9".repeat(64)}`, seen = await look(hash), none = await look(""), odd = await look("<b>x</b>");
+    ok(seen.r.status === 200 && /No refund recorded/.test(seen.box) && seen.box.includes(hash) && /no-store/.test(seen.r.headers.get("cache-control") || "") && /html/.test(seen.r.headers.get("content-type")), `a lookup is answered in words on the page (${seen.r.status})`);
+    ok(none.r.status === 400 && /Enter the payment's transaction/.test(none.box) && (await look(null)).r.status === 400, `an empty lookup says what to enter (${none.r.status})`);
+    ok(odd.r.status === 400 && /must be one settlement transaction/.test(odd.box) && !/<b>x/.test(odd.box), "something else is refused in words, never echoed");
     const refused = await get("/api/refunds?tx=not-a-transaction");
     const rj = await refused.json().catch(() => null);
     ok(refused.status === 400 && /"tx"/.test(rj?.error || ""), `control: the lookup route reads tx and refuses one that is not a transaction (${refused.status})`);

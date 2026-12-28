@@ -157,7 +157,7 @@ const makeCatalog = (over = {}) => {
 {
   const cat = makeCatalog();
   const used = cov.callsLeft(cat, 3, [{ tool: "extract", calls: 30 }, { tool: "weather-current", calls: 10 }, { tool: "gone-tool", calls: 99 }, { tool: "x", calls: 0 }]);
-  ok(used.basis === "usage" && used.tools.join() === "extract,weather-current" && used.calls === 2400 && used.text === "About 2,400 calls of the tools this key has used most (extract, weather-current)", `a used key reads in calls of its own tools at their call-weighted price (${used.text})`);
+  ok(used.basis === "usage" && used.tools.join() === "extract,weather-current" && used.calls === 2400 && used.text === `About 2,400 calls of the tools this key has used most (${["extract", "weather-current"].map((s) => Object.values(cat).find((d) => d.slug === s).name || s).join(", ")})`, `a used key reads in calls of its own tools at their call-weighted price (${used.text})`);
   cat["GET /api/extract"].price = "$0.002";
   ok(cov.callsLeft(cat, 3, [{ tool: "extract", calls: 30 }, { tool: "weather-current", calls: 10 }]).calls === 1500, "a repriced tool moves the calls left");
   const fresh = cov.callsLeft(makeCatalog(), 3, []);

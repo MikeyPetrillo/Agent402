@@ -122,6 +122,17 @@ ok(subs.some((s) => s.name === "Cloudflare") && /Cloudflare[\s\S]{0,200}IP addre
   }
 }
 {
+  // The newsletter's provider: a row of its own exactly while the newsletter is on, ours to control (not on /dpa).
+  const ON = { NEWSLETTER: "on", EMAIL_FROM: "news@example.test", RESEND_API_KEY: "unit", COMPANY_POSTAL_ADDRESS: "1 Test Road", NEWSLETTER_SECRET: "unit-newsletter-secret-0123456789abcdef" };
+  const saved = Object.fromEntries(Object.keys(ON).map((k) => [k, process.env[k]]));
+  const row = () => trustSubprocessors().find((s) => s.category === "Newsletter");
+  ok(!row() && !/newsletter/i.test(trust), "newsletter off: /trust does not mention it");
+  Object.assign(process.env, ON);
+  const on = row(), { dpaPage } = await import("../src/dpa.js");
+  ok(on?.name === "Resend" && on.controllerOnly === true && pageText(trustPage(BASE)).includes(on.gets) && /The newsletter is sent through Resend/.test(pageText(privacyPage(BASE))) && !/newsletter/i.test(pageText(dpaPage(BASE)).split("Get Agent402 news")[0]), "newsletter on: /trust names its provider, as /privacy does, and /dpa does not");
+  for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
+{
   // The direct inference provider: a row exactly while /privacy names it.
   const KEYS = ["DIRECT_UPSTREAM_URL", "DIRECT_UPSTREAM_KEY", "DIRECT_UPSTREAM_MODELS", "DIRECT_UPSTREAM_NAME"];
   const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));

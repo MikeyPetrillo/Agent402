@@ -310,7 +310,7 @@ export const IMAGE_DESCRIBE_TOOLS = [
         properties: {
           question: { type: "string", maxLength: QUESTION_MAX_CHARS, description: `One question about the image (max ${QUESTION_MAX_CHARS} chars)` },
           imageUrl: { type: "string", description: "Public http(s) URL of one image (robots.txt honored)" },
-          imageUrls: { type: "array", items: { type: "string" }, maxItems: MAX_IMAGES_PER_CALL, description: `Several image URLs, up to ${MAX_IMAGES_PER_CALL} images a call` },
+          imageUrls: { type: "array", items: { type: "string" }, maxItems: MAX_IMAGES_PER_CALL, description: `Image URLs, up to ${MAX_IMAGES_PER_CALL} images a call` },
           image: { type: "string", description: "One image inline: base64 or a data: URL" },
           model: { type: "string", enum: [...VISION_MODELS], description: "The model asked first" },
           closerLook: { type: "boolean", description: "Ask again about an enlarged lower crop" },

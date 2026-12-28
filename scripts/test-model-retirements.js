@@ -250,6 +250,7 @@ const NOTICE_2026_12_11 = {
 // scripts/test-retirement-copy.js.
 {
   const { RETIRING_MODELS } = await import("../src/tools/llm-gateway-kit.js");
+  const { RETIRING: PROXY } = await import("../src/tools/llm-kit.js");
   const { execFileSync } = await import("node:child_process");
   const { readFileSync } = await import("node:fs");
   const root = new URL("..", import.meta.url);
@@ -259,7 +260,8 @@ const NOTICE_2026_12_11 = {
     const text = readFileSync(new URL(f, root), "utf8").replace(/\s+/g, " ");
     for (const m of text.matchAll(/From (\d{4}-\d{2}-\d{2}) a call naming `([\w.\/:-]+)` is served by `([\w.\/:-]+)`/g)) {
       seen++;
-      const r = RETIRING_MODELS[m[2]];
+      // The proxy page names the proxy tiers' ids, whose dates and successors are llm-kit's own table.
+      const r = f === "wiki/LLM-Proxy.md" ? PROXY[m[2]] : RETIRING_MODELS[m[2]];
       if (!r) { fail++; console.log(`FAIL ${f}: "From ${m[1]} a call naming ${m[2]}" but RETIRING_MODELS has no entry`); }
       else if (r.until !== m[1] || r.use !== m[3]) { fail++; console.log(`FAIL ${f}: ${m[2]} from ${m[1]} by ${m[3]}, RETIRING_MODELS ${r.until} by ${r.use}`); }
       else pass++;
@@ -276,6 +278,7 @@ const NOTICE_2026_12_11 = {
 // other model fails). Every id the tier keeps must be named this way in the
 // description and in the model field.
 const MODEL_TOKEN = /(?<![\w.-])(o\d(?:[\w.-]*\w)?|gpt-[\w.-]*\w)(?![\w-]|\.\w)/g;
+const GENERIC_RULE = /^A retired id of this tier is served by the model that replaces it, named in agent402_model_substituted$/;
 /** The "served by" clauses of one text: [{ ids, names }]. */
 function servedByClauses(text) {
   const out = [];
@@ -299,6 +302,15 @@ function servedByClauses(text) {
       const named = new Set();
       for (const { ids, names, clause } of servedByClauses(text)) {
         clausesRead++;
+        // The tier's rule with no id named ("A retired id of this tier is served by the model that replaces it"): true only
+        // of a tier that keeps no id outside its list, whose list holds retiring ids, each with a successor of that tier.
+        if (GENERIC_RULE.test(clause)) {
+          const own = Object.keys(P.RETIRING).filter((id) => P.tierAdmits(id, t.slug));
+          const bad = own.filter((id) => !P.tierAdmits(P.RETIRING[id].use, t.slug) || P.retiredSuccessor(id, Date.parse(`${P.RETIRING[id].until}T00:00:00Z`)) !== P.RETIRING[id].use);
+          if (!kept.length && own.length && !bad.length) pass++;
+          else { fail++; console.log(`FAIL ${t.slug} ${where}: says a retired id of its tier is served by its replacement, which does not hold (kept: ${kept.join(", ") || "none"}; in its list: ${own.join(", ") || "none"}; no successor on the tier: ${bad.join(", ") || "none"})`); }
+          continue;
+        }
         if (!ids.length || !names.length) { fail++; console.log(`FAIL ${t.slug} ${where}: a "served by" clause names no retired id or no successor: "${clause}"`); continue; }
         for (const id of ids) {
           const e = Object.hasOwn(P.RETIRING, id) ? P.RETIRING[id] : null;

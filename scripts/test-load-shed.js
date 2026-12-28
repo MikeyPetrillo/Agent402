@@ -2,6 +2,8 @@
 // limiter's IPv6 /64 keying and key cap, offline and booted.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
 import { oneUtcDay } from "./lib/one-utc-day.js";
@@ -127,6 +129,12 @@ ok(limiterKey("2001:db8:1:2:aaaa::1|hash") === "2001:db8:1:2:aaaa::1|hash", "a c
 
 // --- booted: every free request sheds when the in-flight ceiling is 1; the
 // protected ones do not, and the discovery CPU budget refuses before computing.
+// Our side of the AWS Marketplace setting, on a key made here.
+const AWS_ENV = {
+  AWS_MARKETPLACE_QUOTE_KEY: Buffer.from(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"),
+  AWS_MARKETPLACE_QUOTE_KEY_ID: "quote-shed-1", AWS_MARKETPLACE_PRODUCT_ID: "prod-shedtest12345", AWS_MARKETPLACE_SLUGS: "hash",
+  AWS_MARKETPLACE_PAYMENT_JWKS_URL: "http://127.0.0.1:1",
+};
 let srv = null;
 const bootOpts = {
   stores: "load-shed",
@@ -228,6 +236,30 @@ try {
   const day = (refusals.days || []).find((d) => d.day === new Date().toISOString().slice(0, 10));
   ok(shedRoute.status === 503 && day?.byRule?.["load-gate"] === 3 && day.refused === 3 && day.byRouteAndRule?.find?.["load-gate"] === 2 && day.byRouteAndRule?.route?.["load-gate"] === 1, `a search the load gate sheds is counted under the load-gate rule in the discovery-refusals view, and no other shed path is (${JSON.stringify({ byRule: day?.byRule, byRoute: day?.byRoute })})`);
 } finally { srv?.child.kill("SIGKILL"); }
+
+// The AWS gate is built only on a server that takes payment, so this one is
+// booted with a stub facilitator and sheds all the same.
+{
+  const kinds = { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }], extensions: [], signers: {} };
+  const fac = createServer((req, res) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(kinds)); });
+  await new Promise((r) => fac.listen(0, "127.0.0.1", r));
+  let srv3 = null;
+  try {
+    srv3 = await bootServer({ stores: "load-shed-aws", timeoutMs: 80_000, env: {
+      FREE_MODE: "", TARGET_URL: "", TRUST_PROXY_HOPS: "1", SHED_INFLIGHT: "1", WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", PAYMENT_NETWORKS: "base",
+      FACILITATOR_URL: `http://127.0.0.1:${fac.address().port}`, CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", MPP_SECRET_KEY: "", REDIS_URL: "",
+      X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", STATS_ALLOW_EPHEMERAL: "true", ...AWS_ENV } });
+    const b3 = srv3.url;
+    const shed = await fetch(`${b3}/api/find?q=hash`, from("203.0.113.5"));
+    ok(shed.status === 503, `control: this server is shedding free requests (${shed.status})`);
+    // The two documents an AWS buyer's client reads (issue 2233): never shed, by either verb, with a query or without.
+    for (const [path, reads] of [["/aws/.well-known/jwks.json", (j) => j.keys?.[0]?.kid === "quote-shed-1"], ["/aws/openapi.json", (j) => Boolean(j.openapi) && JSON.stringify(j.paths).includes("hash")]]) {
+      const r = await fetch(`${b3}${path}`, from("203.0.113.5")), body = r.status === 200 ? await r.json() : {};
+      const again = await fetch(`${b3}${path}?a=1`, from("203.0.113.5")), h = await fetch(`${b3}${path}`, { method: "HEAD", ...from("203.0.113.5") });
+      ok(r.status === 200 && reads(body) && /^application\/json/.test(r.headers.get("content-type") || "") && again.status === 200 && JSON.stringify(await again.json()) === JSON.stringify(body) && h.status === 200, `${path} is answered while everything free is shed (${r.status}, ${again.status}, HEAD ${h.status})`);
+    }
+  } finally { srv3?.child.kill("SIGKILL"); fac.close(); }
+}
 
 let srv2 = null;
 const bootOpts2 = {

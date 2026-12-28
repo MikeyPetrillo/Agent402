@@ -189,7 +189,7 @@ const RULES = [
   // and the first cut classified it "other".
   [/\bmust be \d+([-\u2013]\d+)? (digits|characters|chars|bytes)\b|\bmust be a valid\b|\bmust match\b|\bmust look like\b/i, "wrong_type"],
   [/\bis capped at\b|\btoo many\b|\bexceeds\b|\bmust be between\b|\bmust be at (most|least)\b/i, "out_of_range"],
-  [/\btoo large\b|\bover the .* limit\b|\bpayload too large\b/i, "too_large"],
+  [/\binput is too long for\b|\btoo large\b|\bover the .* limit\b|\bpayload too large\b/i, "too_large"],
   [/\bdoes not exist\b|\bnot found\b|\bunknown (ticker|symbol|series|manager|company)\b/i, "not_found"],
   [/\bcould not be parsed\b|\bis not valid JSON\b|\bmalformed\b|\binvalid JSON\b/i, "malformed_body"],
 ];

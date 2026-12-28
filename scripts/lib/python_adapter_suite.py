@@ -4,8 +4,10 @@ settings, the credits balance, and the README's card-only agent run as written
 against the real framework with a scripted model."""
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,8 @@ import threading
 import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import requests
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = "a402_" + "k" * 43
@@ -153,6 +157,155 @@ def run_readme(package_dir, code, env, preamble=""):
         keep = {k: v for k, v in os.environ.items() if not k.startswith("AGENT402_")}
         return subprocess.run([sys.executable, str(Path(d, "run.py"))], cwd=d, capture_output=True, text=True, timeout=120,
                               env={**keep, "PYTHONPATH": str(package_dir), "NO_PROXY": "127.0.0.1", **env})
+
+
+class CuttingService:
+    """A paid tool that cuts its answers (scripts/lib/cutting-seller.js, in
+    Python): "before" the request is read as paid, "no-headers" (charged, then
+    not a byte), "headers", "mid" body. It keeps the answer under the signed
+    payment, or the credits key (or payer) and the Idempotency-Key, as the
+    service does; every run answers its own number."""
+
+    def __init__(self):
+        svc = self
+        self.faults, self.charges, self.kept, self.dropped = [], [], {}, False
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def answer(self, status, doc, headers=None, fault=None):
+                body = json.dumps(doc).encode()
+                if fault == "no-headers":
+                    return self.cut()
+                self.send_response(status)
+                for k, v in {"Content-Type": "application/json", "Content-Length": str(len(body)), **(headers or {})}.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                if fault == "headers":
+                    return self.cut()
+                self.wfile.write(body[: len(body) // 2] if fault == "mid" else body)
+                if fault == "mid":
+                    self.cut()
+
+            def cut(self):
+                self.wfile.flush()
+                self.close_connection = True
+                try:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            def do_GET(self):
+                self.answer(200, {"endpoints": [{"slug": "paid-tool", "method": "POST", "path": "/api/paid-tool", "price": "$0.002", "computePayable": False}]})
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                signed, auth, idem = self.headers.get("PAYMENT-SIGNATURE"), self.headers.get("Authorization"), self.headers.get("Idempotency-Key")
+                if not signed and not auth:
+                    return self.answer(402, {"x402Version": 2, "error": "Payment required", "accepts": [ACCEPT], "resource": {"url": "/"}})
+                fault = svc.faults.pop(0) if svc.faults else None
+                if fault == "before":
+                    return self.cut()
+                payer = "wallet" if signed else auth
+                doc = svc.kept.get(signed) or svc.kept.get((payer, idem))
+                if doc is not None and svc.dropped and fault != "no-headers":
+                    return self.answer(409, {"error": "answer_not_kept", "reason": "consumed", "charged": True, "chargedAgain": False, "refundOwed": False,
+                                             "hint": "This call already ran and was charged once. Its answer is not held here. To buy it again, send a new Idempotency-Key: that is a new charge."})
+                if doc is None:
+                    svc.charges.append(payer)
+                    doc = {"run": len(svc.charges), "pad": "x" * 2000}
+                    svc.kept[(payer, idem)] = doc
+                    if signed:
+                        svc.kept[signed] = doc
+                self.answer(200, doc, fault=fault)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+class _Signer:
+    """An x402 client that signs nothing real: each payment is a new number."""
+
+    def __init__(self):
+        self.n = 0
+
+    def create_payment_payload(self, required):
+        self.n += 1
+        return {"x402Version": 2, "accepted": ACCEPT, "payload": {"n": self.n}}
+
+
+def _paying_fetch():
+    n = [0]
+
+    def fetch(method, url, **kw):
+        headers = dict(kw.pop("headers", {}))
+        if requests.request(method, url, headers=headers, **kw).status_code != 402:
+            raise AssertionError("the stub asks for payment first")
+        n[0] += 1
+        return requests.request(method, url, headers={**headers, "PAYMENT-SIGNATURE": f"fetch-{n[0]}"}, **kw)
+    return fetch
+
+
+def lost_answers(ok, build, throws):
+    """An answer cut off at the worst moment: paid for once, never called
+    unpaid, and collected by the same call made again. `build` as in run()."""
+    svc = CuttingService()
+    text_of = lambda e: str(e) if throws else e["feedback"]  # noqa: E731
+    get = lambda e, k: getattr(e, k, None) if throws else e.get(k)  # noqa: E731
+    ways = {"credits": lambda: {"credits_key": KEY}, "x402_client": lambda: {"x402_client": _Signer(), "max_per_call_usd": "off"},
+            "x402_fetch": lambda: {"x402_fetch": _paying_fetch(), "max_per_call_usd": "off"}}
+    for pays, opts in ways.items():
+        for fault in ("before", "no-headers", "headers", "mid"):
+            for times in (1, 3):
+                svc.charges.clear()
+                svc.kept.clear()
+                call = build(base_url=svc.url, **opts())
+                svc.faults[:] = [fault] * times
+                one, err = call("paid-tool", {"q": 1})
+                svc.faults.clear()
+                two, err2 = (one, None) if err is None else call("paid-tool", {"q": 1})
+                three, _ = call("paid-tool", {"q": 1})
+                said = "" if err is None else text_of(err)
+                honest = err is None or (get(err, "paid") == "unknown" and "Nothing was paid" not in said and re.search(r"same call .*\d{4}-\d\d-\d\dT", said))
+                ok(honest and two and two["run"] == 1 and three and three["run"] == 2 and len(svc.charges) == 2,
+                   f"{pays}, {fault} x{times}: {f'{said[-150:]!r}, then ' if said else ''}answer {two and two['run'] or err2}; the next call buys its own ({len(svc.charges)} charged)")
+    # Three identical calls at once, every answer lost: each repeat brings one.
+    for pays in ("credits", "x402_client"):
+        svc.charges.clear()
+        svc.kept.clear()
+        call = build(base_url=svc.url, **ways[pays]())
+        call("nulls", {})  # the catalog is read before the calls run side by side
+        svc.charges.clear()
+        svc.faults[:] = ["no-headers"] * 6
+        with ThreadPoolExecutor(3) as pool:
+            lost = list(pool.map(lambda _: call("paid-tool", {"q": 1})[1], range(3)))
+        svc.faults.clear()
+        back = [(call("paid-tool", {"q": 1})[0] or {}).get("run") for _ in range(4)]
+        ok(all(lost) and sorted(back[:3], key=str) == [1, 2, 3] and back[3] == 4 and len(svc.charges) == 4, f"{pays}: three lost at once are each answered by a repeat, then a new one ({back}, {len(svc.charges)} charged)")
+    # An answer that is not kept: one charge, told so, and never bought again.
+    svc.dropped = True
+    for pays in ("credits", "x402_client"):
+        for fault, times in (("mid", 1), ("no-headers", 2)):
+            svc.charges.clear()
+            svc.kept.clear()
+            capped = pays == "credits"  # the stand-in signer has no hooks for a cap
+            opts = {**ways[pays](), **({"max_per_call_usd": 1, "daily_limit_usd": 0.003} if capped else {})}
+            call = build(base_url=svc.url, **opts)
+            svc.faults[:] = [fault] * times
+            _, err = call("paid-tool", {"q": 1})
+            svc.faults.clear()
+            first = get(err, "paid")
+            if first == "unknown":
+                _, err = call("paid-tool", {"q": 1})
+            charged = len(svc.charges)
+            _, more = call("paid-tool", {"q": 2})
+            ok(get(err, "paid") is True and "new charge" in text_of(err) and charged == 1 and first == (True if times == 1 else "unknown") and (not capped or (more is not None and (more.code if throws else more.get("agent402Code")) == "SPENDING_LIMIT")),
+               f"{pays}, an answer not kept, {fault} x{times}: {text_of(err)[:110]!r}, {charged} charged{', and it counts against the day' if capped else ''}")
+    svc.server.shutdown()
 
 
 def run(ok, mod, build, package_dir, throws):

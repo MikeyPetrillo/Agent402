@@ -164,6 +164,8 @@ t node scripts/test-leads-purge-pg.js
 t node scripts/test-overlap-stores-pg.js
 # A signed email link for a record the other container made works here.
 t node scripts/test-email-links-pg.js
+# The newsletter with two servers on one database: one confirm email, one copy of an issue each.
+t node scripts/test-newsletter-pg.js
 # email status row read at module load with the state database; a later boot reports the recorded outcome (Postgres)
 t node scripts/test-email-status-boot-pg.js
 # A link whose row write cannot land answers unavailable (503), never ok.
@@ -213,6 +215,8 @@ t node scripts/test-index-parts-pg.js
 t node scripts/test-index-warm-start-turns-pg.js
 # The tool directory from the state database
 t node scripts/test-index-listings-pg.js
+# Sellers' published POST examples, one private bounded record each, read by a second process and null with the store down
+t node scripts/test-seller-example-store-pg.js
 t node scripts/test-router-calls-pg.js
 # A re-price outside a crawl reaches the other container; a boot rewrites nothing it read
 t node scripts/test-index-reprice-replicas-pg.js
@@ -254,6 +258,12 @@ t node scripts/test-sale-lookup-crosscontainer-pg.js
 t node scripts/test-attest-crosscontainer-pg.js
 # A lookup made while its sale's write is queued waits for the write.
 t node scripts/test-attest-queued-sale-pg.js
+# A2A tasks across two replicas: one payment takes a waiting task, its input leaves with it, no row reaches the backup (REAL postgres).
+t node scripts/test-a2a-store-pg.js
+# A paid A2A call that ends badly, six at once on the real server, from a wallet and a credits key: every charge has its answer or its debt, a killed process included (REAL postgres).
+t node scripts/test-a2a-money-paths-pg.js
+# A paid A2A task and the message that paid for it last their 30 minutes, whatever the header and the number of tasks (REAL postgres).
+t node scripts/test-a2a-retention-pg.js
 # One settlement, one sale in the database writer, the mirror and the operator script (REAL postgres).
 t node scripts/test-sale-repeats-pg.js
 # The operator routes for the same correction, on a ledger file and on the database (REAL postgres).
@@ -328,6 +338,7 @@ t node scripts/test-stripe-subscriptions-pg.js
 # A report read that fails answers a fixed message; the driver's text goes to the log.
 t node scripts/test-session-read-error-pg.js
 t node scripts/test-wish-pg.js
+t node scripts/test-wish-day-key-pg.js
 # A first load that failed is retried until it lands; DDL from two boots never races;
 # a failed write is kept and retried; a stats batch whose COMMIT reply was lost counts once.
 t node scripts/test-store-boot-blip-pg.js

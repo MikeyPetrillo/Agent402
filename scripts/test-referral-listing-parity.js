@@ -85,8 +85,8 @@ const pointerWalk = (hostOf) => (text, slug) => {
 /** The /ref copy's rewording of the public listing's two shortened-example notes. */
 const reworded = (v) => {
   if (typeof v === "string") {
-    if (v === "full example in /openapi.json") return "example shortened to fit the listing";
-    const m = /^<(\d+) characters; the full example is in \/openapi\.json>$/.exec(v);
+    if (/^full example: \/openapi\.json\?tool=[a-z0-9-]+$/.test(v)) return "example shortened to fit the listing";
+    const m = /^<(\d+) characters; full example: \/openapi\.json\?tool=[a-z0-9-]+>$/.exec(v);
     return m ? `<${m[1]} characters>` : v;
   }
   if (Array.isArray(v)) return v.map(reworded);
@@ -117,7 +117,7 @@ try {
   const hostOf = new URL(srv.url).host;
   const pointers = pointerWalk(hostOf);
   ok(pointers(`see https://agent402.tools/api/pricing, /openapi.json and /docs`, "hash").length === 3 && pointers(`{"url":"https://${hostOf}/ref/hash"}`, "hash").length === 0, "control: the walk finds a pointer home and passes the route's own URL");
-  ok(reworded({ a: ["full example in /openapi.json", "<300 characters; the full example is in /openapi.json>"] }).a.join("|") === "example shortened to fit the listing|<300 characters>", "control: the expected rewording of the two shortened-example notes");
+  ok(reworded({ a: ["full example: /openapi.json?tool=hash", "<300 characters; full example: /openapi.json?tool=hash>"] }).a.join("|") === "example shortened to fit the listing|<300 characters>", "control: the expected rewording of the two shortened-example notes");
 
   const descFaults = [], bazaarFaults = [], pointed = [], acceptFaults = [];
   const droppedSentences = [];

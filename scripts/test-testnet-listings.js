@@ -5,9 +5,14 @@
 // (IndexCache.set, src/testnet-networks.js) and the registration answer close
 // that gap. Offline: injected crawlers and the cache itself, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { registerOrigin, validateOriginInput, itemHasMainnetAccept, _cacheForTests, __testResetSubmitted } from "../src/x402-index.js";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isTestnetNetwork, testnetOnlyRow, dropTestnetOnlyRows, ALGORAND_MAINNET_PREFIX, TESTNET_ONLY_ERROR } from "../src/testnet-networks.js";
 import { CHAIN_PAGES } from "../src/market-page.js";
+// The index is loaded after its store is named (market-page.js loads it too when it reads a seller).
+process.env.SUBMITTED_SEEDS_FILE = join(mkdtempSync(join(tmpdir(), "testnet-listings-")), "submitted-seeds.json");
+const { registerOrigin, validateOriginInput, itemHasMainnetAccept, _cacheForTests, __testResetSubmitted, loadLeftListing, listingStateOf, __leftListingForTest, LEFT_LISTING_FILE, LEFT_LISTING_KEEP_MS } = await import("../src/x402-index.js");
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -49,6 +54,30 @@ const mixed = await submit("https://both-seller.example", [tool("/v1/x", ["eip15
 ok(mixed.listed === true && cache.get("https://both-seller.example")?.tools.map((t) => t.route).join() === "/v1/y", "control: a seller with one mainnet route is listed with that route only");
 const unknown = await submit("https://unprobed-seller.example", [tool("/v1/x", undefined)]);
 ok(unknown.listed === true, "control: a route whose network is not yet known is listed");
+
+// --- a listed seller that left this way is read again after a restart
+{
+  const O = "https://was-listed.example", NEVER = "https://never-listed.example";
+  const has = (list, origin) => list.some((x) => x === origin);
+  cache.set(O, { tools: [tool("/a", ["eip155:8453"])], fetchedAt: Date.now() });
+  cache.set(O, { tools: [tool("/a", ["eip155:84532"])], fetchedAt: Date.now() });
+  cache.set(NEVER, { tools: [tool("/a", ["eip155:84532"])], fetchedAt: Date.now() });
+  const held = __leftListingForTest({ flush: true });
+  ok(!cache.has(O) && has(held.left, O) && !has(held.left, NEVER), "a listed seller whose read turned testnet-only is remembered; an origin that was never listed is not");
+  const file = JSON.parse(readFileSync(LEFT_LISTING_FILE, "utf8"));
+  ok(file[O] > 0, "it is kept in the store");
+  const gone = __leftListingForTest({ forget: true });
+  ok(!has(gone.seeds, O) && listingStateOf(O).state === "not-listed", "control: a restarted process holds no trace of it");
+  await loadLeftListing();
+  ok(has(__leftListingForTest().seeds, O) && listingStateOf(O).state === "testnet-only", "after the boot's load it is in the crawl's list, and its state says why it is not listed");
+  cache.set(O, { tools: [tool("/a", ["eip155:8453"])], fetchedAt: Date.now() });
+  __leftListingForTest({ flush: true });
+  ok(cache.has(O) && !(O in JSON.parse(readFileSync(LEFT_LISTING_FILE, "utf8"))), "read with a mainnet accept, it is listed again and leaves the store");
+  __leftListingForTest({ forget: true });
+  writeFileSync(LEFT_LISTING_FILE, JSON.stringify({ [O]: Date.now() - LEFT_LISTING_KEEP_MS - 1000 }));
+  await loadLeftListing();
+  ok(!has(__leftListingForTest().left, O), "one that stayed testnet-only past the keep time is let go");
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

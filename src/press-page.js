@@ -4,6 +4,7 @@
 // the company, never a person; nothing here is a figure that is not read from
 // the running server.
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
+import { cardFirst } from "./credits-sales.js";
 import { COMPANY_MAILBOXES } from "./company.js";
 import { COMPANY_NAME, mppOffered } from "./site-org.js";
 import { REPO_URL } from "./repo-link.js";
@@ -51,7 +52,7 @@ export function pressPage(baseUrl, { mpp = mppOffered() } = {}) {
     <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;">${esc(leadSentence({ mpp, receipts: receiptsServed() }))} ${esc(SUPPORT_LINE)} It is built and operated by <a href="/company" style="color:var(--ink);">${esc(COMPANY_NAME)}</a>.</p>
   </div>
 </header>
-${row("What it is", `${para(`Each tool is an HTTP endpoint and an MCP tool. A call without payment answers HTTP 402 with the price, and the agent pays from its own wallet in USDC. The server is open source under AGPL-3.0 and the client packages under MIT, so anyone can run their own.`)}${links([["/101", "How it works"], [REPO_URL, "Source"]])}`)}
+${row("What it is", `${para(`Each tool is an HTTP endpoint and an MCP tool. A call without payment answers HTTP 402 with the price, and the agent pays ${cardFirst() && "with prepaid credits bought by card, or "}from its own wallet in USDC. The server is open source under AGPL-3.0 and the client packages under MIT, so anyone can run their own.`)}${links([["/101", "How it works"], [REPO_URL, "Source"]])}`)}
 ${row("Names", table(names, false))}
 ${row("Logo and card", `<img src="/logo.svg" width="96" height="96" alt="Agent402 logo" style="display:block;margin:0 0 var(--sp-4h);border-radius:var(--radius);">${table(files, true)}`)}
 ${row("Company", `${para(`${esc(COMPANY_NAME)} operates ${esc(host)} and publishes the agent402 packages. Entity details, proof and every contact are on the company page.`)}${links([["/company", "Company"]])}`)}

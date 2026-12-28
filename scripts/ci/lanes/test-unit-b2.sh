@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (45 scripts, one process each)
+# @step 1: Offline suites (51 scripts, one process each)
 # Production image carries every script the server needs at runtime (derived from source, not listed)
 t node scripts/test-image-runtime-scripts.js
 # /api/pow/challenge envelope (free-tier gate — full shape + slug scoping + 404s)
@@ -48,6 +48,16 @@ t node scripts/test-page-render-cache.js
 t node scripts/test-find-envelope.js
 # Settlement-aware idempotency (FR4-01 — a non-200/unsettled response is NOT cached; @x402/express settles AFTER the handler)
 t node scripts/test-idempotency-settlement.js
+# One key, one payment: the same wallet's repeat under a fresh signature gets the first answer and is not settled; another wallet, body or route never reads it (paid boot, stub facilitator)
+t node scripts/test-idempotency-same-payer.js
+# agent402-client: a repeated call sends the same signed payment, and an uncharged failure frees the caps (paid boot, stub facilitator)
+t node scripts/test-client-same-payment.js
+# agent402-mcp paid from a wallet: the signed receipt, an uncharged failure, the same payment again after a lost answer (paid boot, stub facilitator)
+t node scripts/test-mcp-wallet-paid.js
+# Every package that pays: an answer cut before, after or inside its body is paid for once, never called unpaid, and collected by the same call (local stub seller)
+t node scripts/test-lost-body.js
+# A bought file is kept for a repeat, one that is not kept is never run or charged twice, on the real server and with the packages (local stubs)
+t node scripts/test-kept-files.js
 t node scripts/test-idempotency-inflight.js
 # A charged answer past the inline bound is kept by reference and replayed; the bound covers every route maximum.
 t node scripts/test-idempotency-large.js
@@ -90,3 +100,5 @@ t node scripts/test-doc-mpp-snippets.js
 t node scripts/test-facilitator-diagnostics.js
 # Facilitator access policy (open-mainnet startup warning, constant-time bearer compare; offline)
 t node scripts/test-facilitator-access-policy.js
+# agent402-mcp: a paid answer counts as read only once its reply was handed over (canceled, closed, killed; offline)
+t node scripts/test-mcp-unread-reply.js

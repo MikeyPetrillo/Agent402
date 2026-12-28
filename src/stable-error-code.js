@@ -72,14 +72,15 @@ export function errorCodeField(status, fields = null) {
 //   hint       what to send instead, when there is one thing to say
 //   charged    false on a refusal made before any payment was read (a body
 //              that cannot be parsed, an input refused before the 402, a
-//              wrong method, a key that is not one). Absent on an answer
-//              made after a payment was presented: there the rail decides.
+//              wrong method, a key that is not one), and on a run that failed
+//              under a wallet or credits payment this server had not taken
+//              (src/not-charged.js). Absent where the money may have moved.
 /** The shape, as the wholesale contract publishes it. */
 export const ERROR_ANSWER_SHAPE = Object.freeze({
   error: "The message: a sentence on a tool's route, a short word (bad-request, not-found) on a request no tool read.",
   errorCode: "The stable code from the table.",
   hint: "What to send instead, when there is one thing to say.",
-  charged: "false on a refusal made before any payment was read: a body that cannot be parsed, an input refused before the 402, a wrong method, a key that is not one. Absent on an answer made after a payment was presented: there the payment rail decides, as the charging sentence says.",
+  charged: "false on a refusal made before any payment was read: a body that cannot be parsed, an input refused before the 402, a wrong method, a key that is not one. Also false on a run that failed under a wallet or credits payment that was not taken. true on a run that failed after its payment was taken. Absent where it is not known: there the payment rail decides, as the charging sentence says.",
 });
 /** `{ charged: false }` for a refusal made before any payment was read. A
  *  payment that is final before the request (`finalBefore`: a Tempo push

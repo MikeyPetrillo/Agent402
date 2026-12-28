@@ -1,3 +1,4 @@
+import { newsletterFormHtml, newsletterScript } from "./newsletter-form.js";
 import { getWalletHtml } from "./get-a-wallet.js";
 import { siteOrgRef } from "./site-org.js";
 import { fitTitle, META_TITLE_MAX, firstFit } from "./seo-meta.js";
@@ -505,9 +506,9 @@ export function blogIndex(baseUrl) {
   <div class="blog-grid ml-grid ml-grid-2">
 ${cards}
   </div>
-  </section>
+  </section>${newsletterFormHtml({ source: "blog" })}
 </div>
-${ledgerFooterCompact()}`;
+${newsletterScript()}${ledgerFooterCompact({ newsletter: false })}`;
 
   return ledgerShell({ title: pageTitle, description: pageDesc, canonical, baseUrl, activePath: "/blog", jsonLd: [jsonLd, crumbs.ld], extraCss, body });
 }
@@ -560,9 +561,9 @@ export function blogPost(baseUrl, slug) {
   <div class="post-body">
     ${wrapCodeBlocks(decideLive() ? post.body : post.body.replaceAll('href="/decide"', 'href="/docs/Decide"'))}
   </div>
-  <a href="/blog" class="bp-back">Back to blog</a>
+  <a href="/blog" class="bp-back">Back to blog</a>${newsletterFormHtml({ source: "blog" })}
 </div>
-${ledgerFooterCompact()}`;
+${newsletterScript()}${ledgerFooterCompact({ newsletter: false })}`;
 
   return ledgerShell({ title: pageTitle, description: firstFit([post.metaDescription, post.excerpt]) || post.excerpt, canonical, baseUrl, activePath: "/blog", jsonLd: [jsonLd, crumbs.ld], extraCss, body, article: articleDates(`/blog/${post.slug}`, { published: post.date }) });
 }

@@ -158,7 +158,7 @@ try {
     const c = await connect({ AGENT402_CREDITS_KEY: CREDITS, AGENT402_BUDGET: "0.025" });
     try {
       const dropped = await call(c, "cred-drop");
-      ok(dropped.isError && seen.credDrop === 1, `a dropped credits call is an error (sent ${seen.credDrop}): ${text(dropped).slice(0, 200)}`);
+      ok(dropped.isError && seen.credDrop === 2, `a dropped credits call is sent once more under its key, then is an error (sent ${seen.credDrop}): ${text(dropped).slice(0, 200)}`);
       let sc = await controls(c);
       ok(sc.heldThisSessionUsd === 0.01 && sc.spentThisSessionUsd === 0, `a credits call whose answer never arrived is held: ${JSON.stringify(sc)}`);
       const nc = await call(c, "cred-502-nc");

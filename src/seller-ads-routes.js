@@ -11,7 +11,8 @@ import { adShell } from "./sponsored-listing-copy.js";
 import { adCard, AD_CSS } from "./search-page.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { sponsoredAddressKey } from "./sponsored-listing.js";
-import { sellerAdsOrderPage, sellerAdManagePage, sellerAdEndedPage, AD_ENDED, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, sellerAdSendLine, SELLER_AD_FREE_LINE, SELLER_AD_PUBLISH_TEXT, SELLER_AD_PUBLISH_STOP } from "./seller-ads-copy.js";
+import { sellerAdsOrderPage, sellerAdManagePage, sellerAdEndedPage, AD_ENDED, SELLER_AD_DECLINE_REASONS, SELLER_AD_SCREEN_WAIT, SELLER_AD_CLOSED_LINES, SELLER_AD_END_EARLY, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, sellerAdSendLine, SELLER_AD_FREE_LINE, SELLER_AD_PUBLISH_TEXT, SELLER_AD_PUBLISH_STOP } from "./seller-ads-copy.js";
+import { adTaxNumber, AD_TAX_ABROAD, AD_TAX_JAPAN } from "./ad-countries.js";
 import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsMax, sellerAdsUsdc, sellerAdsFreeWeeks } from "./sponsored-switch.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { usdcRegionOf } from "./seller-ads-usdc.js";
@@ -21,7 +22,6 @@ import { INVITE_DAYS } from "./seller-ad-free.js";
 import { operatorSellerAdsPage } from "./operator-seller-ads.js";
 import { REFUND_CHECK_PATH, REFUND_SEND_PATH } from "./seller-ad-refund-click.js";
 
-const COUNTRIES = SELLER_AD_COUNTRIES;
 // The card's own rules, and those of the page around it that would undo them (as SPOT_CSS, src/market-ad.js).
 const AD_CARD_CSS = `.sl-body .sp-ad p{margin:0;}.sl-body .sp-ad .sp-ad-words{font-size:var(--fs-base);margin:var(--sp-3) 0 0;}.sl-body .sp-ad .sp-ad-note{font-size:var(--fs-sm);line-height:1.55;}\n${AD_CSS}`;
 /** The longest sentence of its own the operator adds to a decline. */
@@ -48,21 +48,26 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   /** The seller's reading of its order, with its ad drawn as a page draws it. */
   const seen = (s) => (s.preview ? { ...s, previewHtml: adCard({ sponsored: [s.preview], sponsoredPolicy: `${baseUrl}${SPONSORED_POLICY_PATH}` }) } : s);
   const keyOf = (req) => { const m = /^(ad_[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/.exec(typeof req.body?.key === "string" ? req.body.key : ""); return m ? [m[1], m[2]] : ["", ""]; };
+  const countries = () => ads.soldTo?.() ?? SELLER_AD_COUNTRIES;
+  /** Where a tax number is asked for, by the country's code, and what serves for want of one. */
+  const numbers = (list) => Object.fromEntries(list.map((c) => [c, adTaxNumber(c)]).filter(([, r]) => r).map(([c, r]) => [c, `${r.label}${r.example ? ` (${r.example})` : ""}${r.or ? `, or regNumber: ${r.or}` : ""}`]));
   const shown = (req, res, next) => (sellerAdTextsServed() ? next() : next("route"));
   const sold = (req, res, next) => (sellerAdsForSale() ? next() : next("route"));
 
-  app.get(SELLER_ADS_PATH, sold, (_req, res) => htmlCache(res, 300, 900).send(sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries: COUNTRIES, max: sellerAdsMax(), audience: audience() })));
+  app.get(SELLER_ADS_PATH, sold, (_req, res) => htmlCache(res, 300, 900).send(sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries: countries(), max: sellerAdsMax(), audience: audience() })));
   app.get(SELLER_AD_MANAGE_PATH, shown, (_req, res) => private_(res).type("html").send(sellerAdManagePage(baseUrl, { adShell, jsSrc, adCss: AD_CARD_CSS })));
   app.get("/api/seller-ads", sold, (req, res) => {
     const totals = audienceField(audience());
     res.set("Cache-Control", "no-store").json({
-      priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
+      priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), buyers: "businesses only", countries: countries(), countriesNotOpen: SELLER_AD_CLOSED_LINES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
+      tax: { abroad: AD_TAX_ABROAD, JP: AD_TAX_JAPAN, taxNumberAskedIn: numbers(countries()) },
       ...(sellerAdsReadFirst() ? { starts: { when: "once we have read the ad, normally within one business day of payment; its days count from then", owedBackInFullIfNotReadWithinDays: SELLER_AD_REVIEW_MAX_DAYS, exception: SELLER_AD_SCREEN_WAIT } } : {}),
       refunds: sellerAdsReadFirst() ? `${SELLER_AD_REFUND_LINE} ${sellerAdSendLine()}` : SELLER_AD_REFUND_LINE,
+      endingEarly: SELLER_AD_END_EARLY,
       ...(sellerAdsUsdc() ? { usdc: { locationAllowed: usdcRegionOf(saleLocationOf(req)) !== null, where: SELLER_AD_USDC_WHERE, check: "payWith in the checkout's answer names what that checkout takes", refunds: SELLER_AD_USDC_REFUND_LINE } } : {}),
       ...(totals ? { audience: totals } : {}),
       ...(sellerAdsFreeWeeks() ? { freeWeek: { by: "invitation only", what: SELLER_AD_FREE_LINE, order: "add \"code\" and \"publishResults\": true to the order", publishResults: SELLER_AD_PUBLISH_TEXT, stop: SELLER_AD_PUBLISH_STOP } } : {}),
-      order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", page: "optional: your page for people (https, same domain)", legalName: "registered business name", country: "US", email: "for the receipt, and for the report when the ad ends", agree: true } },
+      order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", page: "optional: your page for people (https, same domain)", legalName: "registered business name", country: "your business's country: its English name or two-letter code", taxNumber: "only where tax.taxNumberAskedIn names your country", otherCountryNumber: "optional: true when your business's own VAT number is another country's", email: "for the receipt, and for the report when the ad ends", agree: true } },
       next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix. Until it is paid, /api/seller-ads/edit changes its name, text or page (once it runs, new words wait until we have read them), and /api/seller-ads/status shows the ad as an answer carries it (preview).",
     });
   });
@@ -72,7 +77,7 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
     try {
       const ad = await ads.create(req.body, { spend: spendOf(req, orders) }), key = `${ad.id}.${ad.token}`;
       const s = await ads.status(ad.id, ad.token);
-      res.status(201).json({ id: ad.id, key, privatePage: `${baseUrl}${SELLER_AD_MANAGE_PATH}#${key}`, proof: s.proof, board: s.board, ...(s.free ? { free: true } : {}), ...(s.wordNotes ? { wordNotes: s.wordNotes, ...(s.plainerText ? { plainerText: s.plainerText } : {}), wordNotesMean: "these words may be a problem. They stop nothing: change them with /api/seller-ads/edit, or go on as written. A person reads every ad and decides" } : {}), next: `publish the record, then POST {"key"} to /api/seller-ads/checkout${s.free ? ", which places your free ad and charges nothing" : ""}; keep the key private` });
+      res.status(201).json({ id: ad.id, key, privatePage: `${baseUrl}${SELLER_AD_MANAGE_PATH}#${key}`, proof: s.proof, board: s.board, ...(s.tax ? { tax: s.tax } : {}), ...(s.free ? { free: true } : {}), ...(s.wordNotes ? { wordNotes: s.wordNotes, ...(s.plainerText ? { plainerText: s.plainerText } : {}), wordNotesMean: "these words may be a problem. They stop nothing: change them with /api/seller-ads/edit, or go on as written. A person reads every ad and decides" } : {}), next: `publish the record, then POST {"key"} to /api/seller-ads/checkout${s.free ? ", which places your free ad and charges nothing" : ""}; keep the key private` });
     } catch (e) { refuse(res, e); }
   });
   app.post("/api/seller-ads/status", shown, async (req, res) => {
@@ -136,8 +141,8 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   };
   const body = express.json({ limit: "2kb" });
   const ended = ({ ad, refund, held = null }) => ({ status: ad.status, refundUsd: (refund?.cents || 0) / 100, refunds: ad.refunds.map(({ key, cents, state }) => ({ key, usd: cents / 100, state })), ...(refund?.cents > 0 && ad.refunds.some((r) => r.state === "approval") ? { next: "nothing was sent: POST /__operator/seller-ads/refund-approve approves and sends the refund" } : {}), ...(refund?.unseen ? { note: "the payment's refunds could not be read, so a part that already went back is not counted here; refund-approve reads them again before anything is sent" } : {}), ...(held ? { held: true, sanctionsEvent: held.eventRecorded ? "recorded" : "not recorded: record it by hand" } : {}) });
-  // {"id"}: a paid ad that waits was read and may run: it starts now, and its days count from now. `showing` false: its address failed our last check, and it is not shown until one passes.
-  app.post("/__operator/seller-ads/approve", body, act(async (id) => startAnswer(await ads.approve(id))));
+  // {"id", "numberChecked"?}: a paid ad that waits was read and may run (`numberChecked`: its tax or registration number was looked up and belongs to the business; some countries' ads can't start without it): it starts now, and its days count from now. `showing` false: its address failed our last check, and it is not shown until one passes.
+  app.post("/__operator/seller-ads/approve", body, act(async (id, b) => startAnswer(await ads.approve(id, { numberChecked: b.numberChecked === true }))));
   // {"id", "of"}: the new words of an ad that runs were read (`of`: their digest, in our mail and on the page) and are shown from now, or are not.
   app.post("/__operator/seller-ads/approve-words", body, act(async (id, b) => { const a = await ads.approveWords(id, b.of); return { status: a.status, name: a.name, text: a.text }; }));
   app.post("/__operator/seller-ads/decline-words", body, act(async (id, b) => ({ status: (await ads.declineWords(id, b.of)).status })));

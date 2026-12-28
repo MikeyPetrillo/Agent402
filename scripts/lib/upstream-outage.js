@@ -4,7 +4,9 @@
 // federal data APIs, ...) answers that upstream's failure in the shared fetch
 // helper's words (src/tools/fetch-guard.js): a 502 "Source URL's host returned
 // HTTP 5xx", or a 504 "Source URL did not respond within our N s limit" /
-// "Could not connect to source URL". A sweep excuses such an answer only when
+// "Could not connect to source URL". For a host the tool chose itself the same
+// 504 says "A source this tool reads did not answer within our N s limit" (or
+// "could not be reached"). A sweep excuses such an answer only when
 // ALL of these hold, and fails it otherwise:
 //
 //   1. the answer is one of those upstream-error shapes (any other 5xx of ours,
@@ -77,12 +79,25 @@ const UPSTREAM_SHAPES = [
   [502, /^Source URL's host returned HTTP 5\d\d\b/],
   [504, /^Source URL did not respond within our \d+ s limit/],
   [504, /^Could not connect to source URL: /],
+  // The same two for a host this server chose (fetchUpstream, ownUpstream).
+  // Its own failed DNS lookup (a 503 in the same words) is ours, never this.
+  [504, /^A source this tool reads (?:did not answer within our \d+ s limit|could not be reached: (?!this server's DNS lookup))/],
   // cert-transparency reads its log with its own GET (src/tools/network-kit2.js)
   // and answers the log's deadline and 5xx or 429 in its own words, as a 502.
   [502, /^The upstream cert transparency logs? did not respond within \d+ s\b/],
   [502, /^crt\.sh returned HTTP (?:5\d\d|429)\b/],
   [502, /^The certificate log returned an empty list it may not have finished\b/],
 ];
+const OWN_SOURCE_LIMIT = /^A source this tool reads (?:did not answer within our (\d+) s limit|could not be reached: )/;
+/** For the shared helper's answer about a source this server chose: the bound,
+ *  in ms, the runner's read of the same request is held to (the limit the
+ *  answer names, else 15 s); null for any other answer. The deadline is OURS,
+ *  so the server's record of its own abort proves nothing about the source:
+ *  only the runner's read, held to the same limit, can. */
+export function ownSourceReadMs(error) {
+  const m = OWN_SOURCE_LIMIT.exec(String(error || ""));
+  return m ? (Number(m[1]) || 15) * 1000 : null;
+}
 /** True for the shared fetch helper's upstream-failure answers, and the few
  *  tools' own words for the same failure listed above. */
 export function isUpstreamErrorShape(status, body) {
@@ -286,13 +301,13 @@ export function failuresBetween(t0, t1, logPath = upstreamFailureLogPath()) {
 
 const RUNNER_UA = "Mozilla/5.0 (compatible; Agent402/1.0; +https://agent402.tools)";
 /** The runner's own direct GET of `url`: its status, or 0 for no answer
- *  within 10 s. Sent with the fetch helper's identity and the request's own
+ *  within `deadlineMs` (10 s). Sent with the fetch helper's identity and the request's own
  *  Accept header when the log recorded one. */
-export async function directReadStatus(url, { accept = "application/json,*/*" } = {}) {
+export async function directReadStatus(url, { accept = "application/json,*/*", deadlineMs = 10_000 } = {}) {
   let ua = RUNNER_UA;
   try { ua = (await import("../../src/tools/fetch-guard.js")).USER_AGENT || ua; } catch { /* the default identity */ }
   try {
-    const res = await fetch(url, { headers: { "User-Agent": ua, Accept: accept }, signal: AbortSignal.timeout(10_000) });
+    const res = await fetch(url, { headers: { "User-Agent": ua, Accept: accept }, signal: AbortSignal.timeout(deadlineMs) });
     try { await res.arrayBuffer(); } catch { /* status is the evidence */ }
     return res.status;
   } catch {
@@ -660,7 +675,8 @@ async function verdictAsWritten({ slug, shapeSlug = slug, status, body, refused 
   const logged = loggedUpstreamFailure({ shapeSlug, refused, hosts, t0, t1, logPath, root });
   if (logged.reason) return { verdict: "fail", reason: logged.reason };
   const { row } = logged;
-  const opts = row.accept ? { accept: row.accept } : undefined;
+  const heldTo = refused ? null : ownSourceReadMs(body?.error);
+  const opts = row.accept || heldTo ? { ...(row.accept ? { accept: row.accept } : {}), ...(heldTo ? { deadlineMs: heldTo } : {}) } : undefined;
   if (refused) {
     const got = await readStatus(row.url, opts);
     if (got !== refused) return { verdict: "fail", reason: `${row.host} refused the server HTTP ${refused} but answers the runner's direct read of the same request ${got || "nothing"}` };
@@ -734,10 +750,10 @@ export async function directReadAnswer(url) {
 /** The runner's own keyless direct GET of `url` held to `deadlineMs`, the
  *  bound the tool's own read of it has: { status, text, ms }, status 0 when
  *  no whole answer arrived inside the deadline (or none at all). */
-export async function directReadWithin(url, deadlineMs) {
+export async function directReadWithin(url, deadlineMs, { accept = "application/json" } = {}) {
   const started = Date.now();
   try {
-    const res = await fetch(url, { headers: { "User-Agent": RUNNER_UA, Accept: "application/json" }, signal: AbortSignal.timeout(deadlineMs) });
+    const res = await fetch(url, { headers: { "User-Agent": RUNNER_UA, Accept: accept }, signal: AbortSignal.timeout(deadlineMs) });
     const text = await res.text();
     return { status: res.status, text, ms: Date.now() - started };
   } catch {
@@ -1050,7 +1066,25 @@ export function serverLogStepVerdict({ slug, statusCode, error, packHosts = null
   const logged = loggedUpstreamFailure({ shapeSlug: slug, refused, hosts, t0, t1, logPath, root });
   if (logged.reason) return { verdict: "fail", reason: `server log: ${logged.reason}` };
   const { row } = logged;
+  // Our own limit passing (or a connection of ours failing) on a source this
+  // server chose: the log's row is our abort, so the runner reads it too.
+  const readMs = ownSourceReadMs(error);
+  if (readMs) return { verdict: "read", row, readMs, hosts: [row.host], reason: `server log: the read of ${row.host} ended ${row.status ? `HTTP ${row.status}` : row.error}; the runner's own read of it decides` };
   return { verdict: "upstream", hosts: [row.host], evidence: `server log: ${row.host} answered the server ${row.status ? `HTTP ${row.status}` : row.error} during the step (a keyless GET of the request ${slug}'s definition builds)` };
+}
+
+/** serverLogStepVerdict with the runner's read made where the log alone does
+ *  not decide: excused only when the runner's own keyless GET of the very
+ *  request the server recorded, held to the same limit, gets no answer, a 429
+ *  or a 5xx too. A source that answers the runner makes the failure ours. */
+export async function serverLogStepReadVerdict({ readWithin = directReadWithin, ...args }) {
+  const v = serverLogStepVerdict(args);
+  if (v?.verdict !== "read") return v;
+  const { row, readMs, hosts } = v;
+  const got = await readWithin(row.url, readMs, row.accept ? { accept: row.accept } : undefined);
+  const said = got.status ? `HTTP ${got.status} in ${got.ms} ms` : `no answer within ${readMs / 1000} s`;
+  if (got.status === 0 || got.status === 429 || got.status >= 500) return { verdict: "upstream", hosts, evidence: `${row.host} gave the server ${row.status ? `HTTP ${row.status}` : row.error} and fails the runner's direct read of the same request too (${said})` };
+  return { verdict: "fail", reason: `${row.host} answers the runner's direct read of the same request (${said}), so the server not getting it is ours` };
 }
 
 // A SKILL PACK'S FAILURE IS ITS STEPS'. A pack runs other catalog tools (its
@@ -1070,7 +1104,8 @@ export function serverLogStepVerdict({ slug, statusCode, error, packHosts = null
 //      source's fixed sentence (sourceAllowanceVerdict), and the runner's own
 //      direct read of that source is refused too, or the server's own
 //      failure log holds the step's upstream failure inside the call's window
-//      (serverLogStepVerdict);
+//      (serverLogStepReadVerdict: where that failure is our own limit on a
+//      source we chose, the runner's read of the same request must fail too);
 //   3. the host so read is one the PACK declares (a literal `upstreamHosts`
 //      in its entry in src/tools/skill-runner.js);
 //   4. at least one step is excused that way, and every other failed step
@@ -1116,7 +1151,7 @@ async function packVerdictAsWritten({ pack, status, body, read = directReadAnswe
     let v = (await declaredSourceVerdict({ slug, error: s?.error, read, readWithin, root })) || (await sourceAllowanceVerdict({ slug, error: s?.error, read, root }));
     // The runner's read answers (or there is none): the server's own record
     // of the failure during this call is the other input.
-    const logged = v?.verdict === "upstream" ? null : serverLogStepVerdict({ slug, statusCode: s?.statusCode, error: s?.error, packHosts: declared, t0, t1, logPath, root });
+    const logged = v?.verdict === "upstream" ? null : await serverLogStepReadVerdict({ readWithin, slug, statusCode: s?.statusCode, error: s?.error, packHosts: declared, t0, t1, logPath, root });
     if (logged?.verdict === "upstream") v = logged;
     const also = logged ? `; ${logged.reason}` : "";
     if (!v) return { verdict: "fail", reason: `step ${slug} failed for a reason that is no declared source's refusal (ours): ${String(s?.error || "").slice(0, 120)}${also}` };

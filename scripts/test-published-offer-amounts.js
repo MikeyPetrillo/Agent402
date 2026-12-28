@@ -83,7 +83,7 @@ const srv = await bootPaidServer({ label: "offer-amounts", env });
 try {
   const B = srv.url;
   // ---- 1. /openapi.json x-payment-info
-  const openapi = await (await fetch(`${B}/openapi.json`)).json();
+  const openapi = await (await fetch(`${B}/openapi-full.json`)).json();
   const ops = [];
   for (const [path, item] of Object.entries(openapi.paths || {})) {
     for (const [method, op] of Object.entries(item)) if (op?.["x-payment-info"]) ops.push({ method: method.toUpperCase(), path, op, info: op["x-payment-info"] });

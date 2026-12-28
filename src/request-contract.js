@@ -27,8 +27,10 @@
 //
 // The one private use of a sample is the unpaid quote probe: a seller's own
 // example request may be sent, bounded, as the probe body to that seller's own
-// route (src/probe-example.js, probeAttemptsFor). It is held only for that
-// crawl and never stored or projected; this file still projects no sample.
+// route (src/probe-example.js, probeAttemptsFor). It is never
+// projected; a paid POST route's is kept in a private record for the router's
+// own unpaid request (src/seller-example-store.js). This file still projects no
+// sample.
 
 // The composed-schema refusal is response-contract.js's own scan and keyword
 // set, so the two contracts refuse exactly the same constructs.

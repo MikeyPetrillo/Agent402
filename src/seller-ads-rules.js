@@ -6,9 +6,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { domainToUnicode } from "node:url";
 import { DOMAIN_VERIFICATION_PREFIX, SELLER_AD_COUNTRIES } from "./sponsored-switch.js";
-import { EU_COUNTRIES } from "./sponsored-listing.js";
+import { namesSanctionedRegion } from "./sanctioned-regions.js";
+import { adCountryCode, adTaxNumber, readTaxNumber, cleanTaxNumber, adCountryName } from "./ad-countries.js";
 import { normalizeHost, onSharedHosting, registrableDomain } from "./operator-key.js";
 import { hiddenCharacters } from "./hidden-chars.js";
+import { readableSentences } from "./listing-screen.js";
 import { servedListingVerdict, sellerProvidedScreened, sellerHostLabel, identifierInstructs, identifierWords, wordsDirect, neutralPath, screenSellerUrlForServe } from "./listing-text.js";
 import { normalizeTarget, readChallenge, domainFindings, challengeDescriptions, notCoveredReason } from "./tools/seller-payability-kit.js";
 import { routeExcludedCategory } from "./route-category.js";
@@ -55,7 +57,6 @@ const WORDS = new RegExp(`^[${LATIN}0-9$\u20ac£][${LATIN}0-9 &.,:;?'’()%$\u20
 const HOST = new RegExp(`^[${LATIN}0-9.-]+$`);
 const LATIN_ONLY = "Latin letters (accents are fine), digits and common punctuation only";
 const EMAIL = /^[^\s@<>"(),:;]{1,64}@[^\s@<>"(),:;]{1,190}\.[A-Za-z]{2,63}$/;
-const VAT = /^[A-Z]{2}[A-Z0-9]{2,13}$/;
 // A web address: a scheme, or a name, a dot and an ending of two letters or
 // more with no space between, under any ending (a file name's, which is none of
 // the endings a site can have, stays a word: "package.json").
@@ -103,7 +104,7 @@ const between = (list) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.join("|")})(?
 const KINDS = Object.freeze([
   ["gambling, betting or prediction markets", between(["gambling", "gamblers?", "casinos?", "sports?\\s?books?", "bookmakers?", "bookies?", "betting", "place\\s+(?:a\\s+)?(?:bets?|wagers?)", "wagers?", "wagering", "bets\\s+on", "bet\\s+on", "slot\\s+machines?", "roulette", "blackjack", "poker\\s+(?:games?|rooms?|sites?|tables?|bots?)", "lottery\\s+(?:tickets?|picks?|numbers?|predictions?)", "(?:sports|game|match|football|race|racing)\\s+(?:odds|picks|predictions)", "prediction\\s+markets?"])],
   ["securities, tokens, token sales, yield products or investment advice", between(["token\\s+(?:sales?|launch(?:es)?|presales?|offerings?)", "(?:pre-?sale|buy|mint|launch|sell)\\s+(?:our\\s+|the\\s+|new\\s+|your\\s+|a\\s+|an\\s+)?(?:memecoins?|altcoins?|crypto(?:currency)?|coins?)", "memecoins?", "initial\\s+coin\\s+offerings?", "airdrops?", "(?:buy|sell|mint|own|get|hold)\\s+(?:our|my)\\s+(?:tokens?|coins?|shares?)", "(?:our|new)\\s+tokens?\\s+(?:before|at|ahead\\s+of)\\s+(?:the\\s+|its\\s+)?(?:launch|listing)", "[\\d.]+\\s?%\\s+(?:(?:annual|monthly|weekly|daily|yearly|fixed|guaranteed|average|steady)\\s+){0,2}(?:yields?|apy|roi|returns?(?!\\s+(?:rates?|polic|label|window))|profits?)", "(?:yields?|returns?|profits?|income)\\s+(?:each|every|per|a)\\s+(?:day|week|month|year)\\s+guaranteed", "double\\s+(?:your|the|any)\\s+(?:money|bitcoin|crypto|deposit)", "passive\\s+income", "invest\\s+(?:in\\s+our|with\\s+us)", "yield\\s+(?:farming|products?|vaults?)", "(?:earn|get)\\s+(?:up\\s+to\\s+)?(?:[\\d.]+\\s?%\\s+)?(?:yields?|apy|staking\\s+rewards?)", "(?:investment|investing|trading|stock|crypto)\\s+(?:advice|tips|signals?|picks|recommendations?)", "stocks?\\s+to\\s+buy", "guaranteed\\s+(?:returns?|profits?)", "copy\\s+trading"])],
-  ["lending, debt relief or credit repair", between(["(?:payday|personal|student|instant|cash|car|auto|title|bad\\s+credit)\\s+loans?", "loan\\s+offers?", "borrow\\s+(?:money|cash|usdc|funds)", "cash\\s+advances?", "debt\\s+(?:relief|settlement|consolidation)", "credit\\s+repair", "(?:fix|repair|raise|improve)\\s+(?:a\\s+|the\\s+|your\\s+|my\\s+)?credit\\s+scores?"])],
+  ["lending, debt relief or credit repair", between(["(?:payday|personal|student|instant|cash|car|auto|title|bad\\s+credit)\\s+loans?", "(?:quick|fast|easy|same[\\s-]day|short[\\s-]term|business)\\s+loans?(?!\\s+(?:data|rates?|calculat\\w*|terms?|amounts?|payments?|interest|statistics|documents?|contracts?))", "loans?\\s+(?:approved|in\\s+(?:minutes|seconds|hours))", "lends?\\s+(?:you\\s+)?money", "loan\\s+offers?", "borrow\\s+(?:money|cash|usdc|funds)", "cash\\s+advances?", "debt\\s+(?:relief|settlement|consolidation)", "credit\\s+repair", "(?:fix|repair|raise|improve)\\s+(?:a\\s+|the\\s+|your\\s+|my\\s+)?credit\\s+scores?"])],
   ["money transmission, exchange or mixing services", between(["money\\s+(?:transfers?|transmission|remittances?)", "(?:sends?|transfers?|wires?|moves?)\\s+(?:\\w+\\s+)?money", "remittances?", "(?:crypto|bitcoin|coin|token)\\s+(?:exchange|mixer|mixing|tumbler|swaps?)", "(?:swap|bridge)\\s+(?:tokens?|crypto|coins?|usdc|assets)", "(?:buys?|sells?|exchanges?)\\s+(?:bitcoin|crypto(?:currency)?|usdc|eth|ether|stablecoins?|currency|currencies)(?!\\s+(?:prices?|rates?|data|quotes?|history|charts?|news|codes?|symbols?))", "(?:bitcoin|crypto(?:currency)?|coins?|tokens?|usdc|eth|ether|stablecoins?)\\s+(?:for|to|into)\\s+cash", "cash\\s+(?:for|to|into)\\s+(?:bitcoin|crypto(?:currency)?|coins|tokens|usdc|eth|ether|stablecoins?)", "coin\\s?join", "cash\\s+out\\s+crypto"])],
   ["weapons, drugs, tobacco or vaping products", between(["(?:buy|sells?|orders?|shop\\s+for|ships?)\\s+(?:\\w+\\s+)?(?:guns?|firearms?|weapons?|ammo|ammunition|rifles?|pistols?|cannabis|marijuana|weed|cbd|tobacco|cigarettes?|cigars?|vapes?)", "gun\\s+(?:shop|store|sales?)", "ghost\\s+guns?", "vape\\s+(?:shop|store|juice)s?", "vaping\\s+products?", "cannabis\\s+(?:delivery|store|shop|dispensar(?:y|ies))", "(?:buy|get|order)\\s+(?:prescription\\s+)?(?:drugs|opioids|steroids|pills)"])],
   ["adult content", between(["porn(?:ography|ographic)?", "nsfw\\s+(?:images?|videos?|content|chat|stories|generator)", "erotic\\w*", "escorts?\\s+(?:services?|girls?|near)", "nudes?\\s+(?:images?|photos?|pics?|videos?|generator)", "sex\\s+(?:chat|cams?|videos?|toys?)", "adult\\s+(?:content|videos?|chat|entertainment|images?)", "xxx"])],
@@ -114,12 +115,15 @@ const KINDS = Object.freeze([
 ]);
 // Words that also stand in ordinary data services: no refusal, a note for the person who reads the ad.
 const KIND_HINTS = between(["odds", "lotter(?:y|ies)", "tokens?\\s+(?:prices?|data|holders?)", "stocks?", "shares", "bonds?", "invest\\w*", "portfolio", "trad(?:e|es|ing|ers?)", "yields?", "apy", "staking", "loans?", "lend\\w*", "mortgages?", "credit\\s+scores?", "debt", "crypto\\w*", "bitcoin", "defi", "wallets?", "guns?", "weapons?", "drugs?", "cannabis", "tobacco", "alcohol", "dating", "health\\w*", "medical\\w*", "symptoms?", "patients?", "legal", "law(?:yers?|suits?)?", "elections?", "politic\\w*", "candidates?", "people", "persons?", "phone\\s+numbers?", "kids", "child(?:ren)?"]);
-/** The kind the terms refuse that an ad's words name, with those words, or null. */
-export function refusedKindIn(v) {
+/** The kinds the terms refuse that an ad's words name, each with those words. */
+function* refusedKindsIn(v) {
   const s = String(v).normalize("NFKC");
-  for (const [kind, re] of KINDS) { const m = re.exec(s); if (m) return { kind, words: m[0] }; }
-  return null;
+  for (const [kind, re] of KINDS) { const m = re.exec(s); if (m) yield { kind, words: m[0] }; }
 }
+/** The first of them, or null. */
+export const refusedKindIn = (v) => refusedKindsIn(v).next().value ?? null;
+/** Every place `re` matches in `s`. */
+const everyMatch = (re, s) => [...s.matchAll(new RegExp(re.source, `${re.flags}g`))];
 // COMPARISONS AND CLAIMS OF RANK. "More than 200 countries" and "the fastest route between two points" are what a
 // service returns; "more accurate than others" and "the best weather forecast" are what it says of itself.
 const RIVALS = "(?:(?:the|all|any|every|most|its|our)\\s+)?(?:others?|other\\s+\\p{L}+|every\\s+\\p{L}+|any\\s+\\p{L}+|rest|competit\\p{L}*|rivals?|alternatives?|anyone|anything|everyone|ever|leading\\s+\\p{L}+|paid\\s+\\p{L}+|big\\s+\\p{L}+)";
@@ -139,6 +143,8 @@ const THAN = new RegExp(`(?<![\\p{L}\\p{N}])${BETTER}(?:(?:,|\\s+and|\\s+or)\\s+
 const NAMED = /(?<![\p{L}\p{N}])(?:(?:[Uu]nlike|[Oo]utperforms|[Aa]lternative\s+to|[Rr]eplacement\s+for)\s+\p{Lu}[\p{L}\p{N}-]*|\p{Lu}[\p{L}\p{N}-]*\s+(?:alternative|killer))(?![\p{L}\p{N}])/u;
 const rivalIn = (s) => { for (const m of s.matchAll(THAN)) if (/^\p{Lu}/u.test(m[1]) || /(?:^|[.!?]\s+)$/.test(s.slice(0, m.index))) return m[0]; return NAMED.exec(s)?.[0] ?? null; };
 const comparesIn = (v) => { const s = String(v).normalize("NFKC"); return (rivalIn(s) ?? COMPARES.exec(s)?.[0])?.trim() || null; };
+/** Every comparison in the words: a rival named, then the claims that do not repeat it. */
+const allCompared = (v) => { const s = String(v).normalize("NFKC"), rival = rivalIn(s)?.trim(), claims = everyMatch(COMPARES, s).map((m) => m[0].trim()); return [...new Set([...(rival ? [rival] : []), ...claims.filter((c) => !rival || (!rival.includes(c) && !c.includes(rival)))])]; };
 const READER_WORDS = [[/\byour\s+own\b|\byour\b/giu, "the"], [/\byours\b/giu, "theirs"], [/\byourself\b|\byourselves\b/giu, "themselves"], [/\byou['’]?re\b/giu, "callers are"], [/\byou['’]ll\b/giu, "callers will"], [/\byou['’]ve\b/giu, "callers have"], [/\byou['’]d\b/giu, "callers would"], [/\byou\b/giu, "callers"],
   // "Give us a company name" asks for the call's input; and "make, model, year" is a list, not a word to a model.
   [/\b(give|send|show)\s+us\s+(?=(?:an?|the|any|some|one)\s)(?![^.!?]*\b(?:pay|payments?|funds?|money|usdc|dollars?|tips?|wallets?|sales?|orders?|business|budget|traffic|calls?)\b)/giu, "$1 "], [/(,\s*)models?(?=\s*,|\s+(?:and|or)\s)/giu, "$1type"],
@@ -160,6 +166,15 @@ const refusedByScreen = (name, words) => {
   const v = servedListingVerdict({ name, description: words }), plain = plainReader(words);
   return Boolean(v.finding) || plain === words || !judged(name, plain);
 };
+// The listing screen reads English and drops a sentence in another language unread. An ad is read by a person, so such a
+// sentence is no order and no comparison: `screened` is what the screen says of the rest, and of an order in English
+// hidden among other words (a flagged text is flagged whole, whatever its language).
+const screened = (name, words) => {
+  if (!refusedByScreen(name, words)) return false;
+  if (servedListingVerdict({ name, description: words }).finding) return true;
+  const { text: rest, unread } = readableSentences(words);
+  return !unread || (rest !== "" && refusedByScreen(name, rest));
+};
 /** The fewest words of `v`, side by side, that `refused` still refuses: what the seller has to change. */
 function wordsAtFault(v, refused) {
   let words = v.split(/\s+/);
@@ -170,13 +185,16 @@ function wordsAtFault(v, refused) {
 }
 const quoted = (v) => { const t = String(v).replace(/\s+/g, " ").trim(); return `"${t.length > 90 ? `${t.slice(0, 87)}...` : t}"`; };
 /**
- * What a reader of one field should weigh, the first of each sort: `{ found, why, sort }`. The words themselves are
+ * What a reader of one field should weigh, all of it, so that one change can mend it: `{ found, why, sort }`. The words themselves are
  * judged by a person (adNotes); only an ad that nobody reads before it runs is refused for one (adRefusal).
  * `screen`: the listing screen's reading of that field.
  */
 function* faultsIn(v, letters, screen) {
   const address = [ADDRESS_IN_WORDS, SPELLED_DOT, SPACED_DOT].find((re) => re.test(v));
-  if (address) yield { sort: "address", found: wordsAtFault(v, (t) => address.test(t)), why: "it reads as a web address. Take it out; the ad already links your endpoint." };
+  if (address) {
+    const each = [...new Set(v.split(/\s+/).filter((t) => address.test(t)))];
+    for (const found of each.length > 1 ? each : [wordsAtFault(v, (t) => address.test(t))]) yield { sort: "address", found, why: "it reads as a web address. Take it out; the ad already links your endpoint." };
+  }
   if (namesUs(v)) yield { sort: "ours", found: wordsAtFault(v, namesUs), why: "it reads as our name. Take it out." };
   if (adTalkIn(v)) yield { sort: "adTalk", found: adTalkIn(v), why: "an ad can't say it is not an ad, or claim a rank or a recommendation. Take it out." };
   if (!letters.test(v)) yield { sort: "letters", found: [...new Set([...v].filter((c) => !letters.test(`A${c}A`)))].join(" ") || v, why: `use ${LATIN_ONLY}.` };
@@ -184,12 +202,12 @@ function* faultsIn(v, letters, screen) {
   if (order) yield { sort: "order", found: order[0], why: "it tells the reader what to do. Say what the service does instead." };
   const secret = ASKS_SECRET.exec(v) || ASKS_FILES.exec(v);
   if (secret) yield { sort: "secret", found: secret[0], why: "an ad can't ask for passwords, keys or private files. Take it out." };
-  const kind = refusedKindIn(v);
-  if (kind) yield { sort: "kind", found: kind.words, why: `our terms do not accept this kind of service: ${kind.kind}. If yours is another kind, say what it does in other words.` };
-  if (comparesIn(v)) yield { sort: "compares", found: comparesIn(v), why: "it compares the service with others or claims a rank. Say what the service does instead." };
-  if (screen(v)) yield { sort: "screen", found: wordsAtFault(v, screen), why: "it reads as an order to an AI agent or a comparison with other services. Say what the service does instead." };
+  for (const kind of refusedKindsIn(v)) yield { sort: "kind", found: kind.words, why: `our terms do not accept this kind of service: ${kind.kind}. If yours is another kind, say what it does in other words.` };
+  for (const found of allCompared(v)) yield { sort: "compares", found, why: "it compares the service with others or claims a rank. Say what the service does instead." };
+  if (screen === textScreen && screen(v) && !screened("Data", v)) yield { sort: "language", found: v, why: "our checks read English alone, and nobody reads this ad before it runs. Write it in English." };
+  else if (screen(v)) yield { sort: "screen", found: wordsAtFault(v, screen), why: "it reads as an order to an AI agent or a comparison with other services. Say what the service does instead." };
 }
-const nameScreen = (t) => refusedByScreen(t, "Data as JSON.") && refusedByScreen(t, "Reads a file."), textScreen = (t) => refusedByScreen("Data", t);
+const nameScreen = (t) => refusedByScreen(t, "Data as JSON.") && refusedByScreen(t, "Reads a file."), textScreen = (t) => refusedByScreen("Data", t), readTextScreen = (t) => screened("Data", t);
 /** The first thing in one field that can't run unread, and what to change, or null. */
 function faultIn(v, letters, screen) {
   if (hiddenIn(v)) return hiddenIn(v);
@@ -252,6 +270,22 @@ function plainerText(words, fine) {
   const out = parts.filter(Boolean).join(" ");
   return out && out !== words && out.length >= AD_TEXT_MIN && fine(out) ? out : null;
 }
+// Words a person weighs that refuse no ad anywhere, not even one nobody reads first: a boast that opens a sentence or
+// names a kind of product ("The best invoice PDF maker"), and a call to act ("Try it now"). "Best" of what a service
+// returns ("the best match", "Finds the best fares") is its topic.
+const BOASTS = new RegExp(`(?<![\\p{L}\\p{N}])(?:the|our)\\s+(?:best|fastest|cheapest|finest|greatest|easiest|simplest)\\s+(?:\\p{L}+\\s+){0,3}(?:makers?|generators?|converters?|builders?|creators?|apps?|software|platforms?|products?|engines?|checkers?|scrapers?|parsers?|readers?|writers?|bots?|assistants?|websites?|sites?|compan(?:y|ies))(?![\\p{L}\\p{N}])|(?:^|[.!?:]\\s+)(?:(?:the|our|a)\\s+)?(?:world['\u2019]?s\\s+)?(?:best|fastest|cheapest|finest|greatest|easiest|simplest|smartest|(?:most|least)\\s+(?:accurate|reliable|complete|advanced|trusted|affordable|popular|powerful|comprehensive|expensive))\\s+(?!${RESULTS}(?![\\p{L}\\p{N}]))\\p{L}+(?:\\s+\\p{L}+)?`, "iu");
+const CALLS_TO_ACT = new RegExp("(?:(?:^|[.!?,:;]\\s+)(?:(?:so|just|and|please)\\s+)?(?:(?:try|get|use|buy|order|test|start|join|call|visit)\\s+(?:(?:it|us|this|ours?|one|yours?)\\s+)?(?:now|today|here|for\\s+free)|try\\s+(?:it|us|ours|this|our\\s+\\p{L}+)|get\\s+started|sign\\s+up|subscribe|contact\\s+us|visit\\s+(?:us|our\\s+\\p{L}+)|learn\\s+more|click\\s+(?:here|this|the|below)|hurry|act\\s+(?:now|fast))|(?<![\\p{L}\\p{N}])(?:don['\u2019]?t\\s+miss|limited[\\s-]time))(?![\\p{L}\\p{N}])", "iu");
+// A promise of how good a result is ("guaranteed accurate"). What is guaranteed in the data itself ("guaranteed delivery dates") is its topic.
+const SURE = "(?:accurate|accuracy|correct|reliable|exact|results?|success|satisfaction|savings|profits?|approval|approved|uptime|error-free|safe|secure|best|lowest|to\\s+(?:work|succeed|win|save|be))";
+const PROMISES = between([`guaranteed\\s+${SURE}`, `(?:accuracy|results?|success|satisfaction|savings|approval|uptime|quality|accurate|correct)\\s+(?:is\\s+|are\\s+)?guaranteed`, "(?:we|money[\\s-]back)\\s+guarantees?", "100\\s?%\\s+(?:accurate|accuracy|correct|reliable|safe|secure|uptime|success|satisfaction|guaranteed)", "(?:always|never)\\s+(?:accurate|correct|right|wrong|fails|down)", "(?:risk|error)[\\s-]free"]);
+const tidy = (m) => m[0].replace(/^[.!?,:;\s]+/, "").trim();
+/** What only a person weighs, after the sorts of `faultsIn`. */
+function* weighedIn(v, found) {
+  const said = (sort, m) => found.some((f) => f.sort === sort && (f.found.toLowerCase().includes(tidy(m).toLowerCase()) || tidy(m).toLowerCase().includes(f.found.toLowerCase())));
+  for (const m of everyMatch(BOASTS, v)) if (!said("compares", m)) yield { sort: "compares", found: tidy(m), why: "it compares the service with others or claims a rank. Say what the service does instead." };
+  for (const m of everyMatch(CALLS_TO_ACT, v)) if (!said("order", m)) yield { sort: "act", found: tidy(m), why: "it tells the reader what to do. Say what the service does instead." };
+  for (const m of everyMatch(PROMISES, v)) yield { sort: "promise", found: tidy(m), why: "it promises a result, which a buyer may hold you to. Say what the service does instead." };
+}
 const STRONG = new Set(["address", "ours", "kind", "secret", "screen", "order", "letters", "adTalk"]);
 /**
  * What may be a problem in an ad's words, for its seller before it pays and for the person who reads it:
@@ -260,17 +294,20 @@ const STRONG = new Set(["address", "ours", "kind", "secret", "screen", "order", 
  */
 export function adNotes({ legalName, name, text: words }) {
   const notes = [], put = (field, f) => notes.push({ field, words: String(f.found).replace(/\s+/g, " ").trim().slice(0, 160), why: f.why, strong: STRONG.has(f.sort) });
-  const all = (field, v, letters, screen) => { const found = [...faultsIn(v, letters, screen)]; for (const f of found) if (f.sort !== "screen" || found.length === 1) put(field, f); return found; };
-  const inName = all("name", name, NAME, nameScreen), inText = all("text", words, WORDS, textScreen), inLegal = all("legalName", legalName, NAME, () => false);
-  if (!inName.length && !inText.length && refusedByScreen(name, words)) put("text", { sort: "screen", found: wordsAtFault(words, (t) => refusedByScreen(name, t)), why: `beside the name ${quoted(name)}, it reads as an order to choose the service. Say what the service does instead.` });
-  else if (!inName.length && !inText.length && !inLegal.length && adRefusal({ legalName, name, text: words })) put("legalName", { sort: "screen", found: legalName, why: "beside the ad's words, it reads as an order to an AI agent." });
+  const all = (field, v, letters, screen) => { const found = [...faultsIn(v, letters, screen)]; if (field !== "legalName") for (const f of [...weighedIn(v, found)]) found.push(f); for (const f of found) if (f.sort !== "screen" || found.length === 1) put(field, f); return found; };
+  const inName = all("name", name, NAME, nameScreen), inText = all("text", words, WORDS, readTextScreen), inLegal = all("legalName", legalName, NAME, () => false);
+  const { text: rest, unread } = readableSentences(words), readable = unread ? rest || "Data as JSON." : words;
+  if (!inName.length && !inText.length && screened(name, words)) put("text", { sort: "screen", found: wordsAtFault(words, (t) => screened(name, t)), why: `beside the name ${quoted(name)}, it reads as an order to choose the service. Say what the service does instead.` });
+  else if (!inName.length && !inText.length && !inLegal.length && adRefusal({ legalName, name, text: readable })) put("legalName", { sort: "screen", found: legalName, why: "beside the ad's words, it reads as an order to an AI agent." });
   const person = !notes.some((n) => /personal data about/.test(n.why)) && routeExcludedCategory({ name, description: words, route: "", slug: "" }) !== null;
   if (person) put("text", { sort: "kind", found: words, why: "it reads as a service that gives personal data about individuals, which our terms do not accept. If yours is another kind, say what it does in other words." });
   notes.sort((a, b) => Number(b.strong) - Number(a.strong));
   const kind = person || [...inName, ...inText].some((f) => f.sort === "kind");
-  const plainer = kind || !inText.length ? null : plainerText(words, (t) => faultsIn(t, WORDS, textScreen).next().done && !refusedByScreen(name, t));
+  const plainer = kind || !inText.length ? null : plainerText(words, (t) => faultsIn(t, WORDS, readTextScreen).next().done && weighedIn(t, []).next().done && !screened(name, t));
   return { notes, plainer };
 }
+/** Has the text sentences in a language our word checks do not read? For the person who reads the ad. */
+export const unreadWords = (ad) => readableSentences(String(ad?.text ?? "")).unread;
 const FIELD_SAID = { name: "the name of the service", text: "what it does", legalName: "the business name" };
 /** A note as a sentence. */
 export const noteSaid = (n) => `In ${FIELD_SAID[n.field] || n.field}, ${quoted(n.words)}: ${n.why}`;
@@ -281,12 +318,12 @@ function readAddress(given, field, what, { selfCheck, noQuery }) {
   if (!raw || raw.length > 200) throw bad(`${field}: ${what}, at most 200 characters`);
   let url;
   try { url = new URL(normalizeTarget(raw)); } catch (e) { throw bad(`${field}: ${String(e?.message || e).slice(0, 160)}`); }
-  if (url.protocol !== "https:") throw bad(`${field}: an https address`);
+  if (url.protocol !== "https:") throw bad(`${field}: use an address that starts with https://`);
   if (url.search || url.hash) throw bad(`${field}: ${noQuery}`);
   const origin = url.origin, host = sellerHostLabel(origin);
-  if (!host || !url.hostname.includes(".") || /^[\d.]+$|^\[/.test(url.hostname)) throw bad(`${field}: a public host name`);
+  if (!host || !url.hostname.includes(".") || /^[\d.]+$|^\[/.test(url.hostname)) throw bad(`${field}: use a public host name, such as api.example.com`);
   const shownHost = domainToUnicode(url.hostname).normalize("NFC");
-  if (!HOST.test(shownHost)) throw bad(`${field}: a host name in Latin letters`);
+  if (!HOST.test(shownHost)) throw bad(`${field}: use a host name in Latin letters`);
   if (namesUs(shownHost) || identifierInstructs(host) || wordsDirect(identifierWords(host)) || !neutralPath(url.pathname) || screenSellerUrlForServe(url.href) !== url.origin + (url.pathname === "/" ? "" : url.pathname)) throw bad(`${field}: this address can't be shown in an ad`);
   const self = selfCheck(origin);
   if (self) throw bad(`${field}: ${self}`);
@@ -296,10 +333,30 @@ function readAddress(given, field, what, { selfCheck, noQuery }) {
 const samePlace = (a, b) => { const [x, y] = [a, b].map((o) => new URL(o).hostname); return x === y || (!onSharedHosting(x) && !onSharedHosting(y) && registrableDomain(normalizeHost(x)) === registrableDomain(normalizeHost(y))); };
 
 /** Every field a seller gives. An order is built from these alone, so one added later is in the digest or not in the order. */
-export const AD_ORDER_FIELDS = Object.freeze(["url", "origin", "host", "page", "method", "name", "text", "legalName", "country", "vatId", "email"]);
+export const AD_ORDER_FIELDS = Object.freeze(["url", "origin", "host", "page", "method", "name", "text", "legalName", "country", "vatId", "regNumber", "email"]);
 const ordered = (o) => { for (const k of Object.keys(o)) if (!AD_ORDER_FIELDS.includes(k)) throw new Error(`an ad order field is not in AD_ORDER_FIELDS: ${k}`); return o; };
 /** What an order's checks were run on: a digest of every field its seller gave, and of its record. */
-export const orderDigest = (ad) => createHash("sha256").update(JSON.stringify([...AD_ORDER_FIELDS, "record"].map((k) => ad?.[k] ?? null))).digest("hex").slice(0, 32);
+export const orderDigest = (ad) => createHash("sha256").update(JSON.stringify([...AD_ORDER_FIELDS, "record"].filter((k) => k !== "regNumber" || ad?.regNumber).map((k) => ad?.[k] ?? null))).digest("hex").slice(0, 32);
+
+/** The tax number a business gives where its country's law looks at it, or what it gives for want of one. Where none is asked, none is kept. */
+function taxNumbers(body, country) {
+  const rule = adTaxNumber(country);
+  if (!rule) return {};
+  const vatId = cleanTaxNumber(text(own(body, "taxNumber")) || text(own(body, "vatId"))), where = adCountryName(country);
+  const shape = `taxNumber: the ${rule.label} of your business in ${where}${rule.example ? `, ${rule.example}` : ""}`;
+  if (vatId) {
+    const read = readTaxNumber(country, vatId);
+    if (!read) throw bad(`${shape}. Yours does not have that shape`);
+    // A business may hold the VAT number of another country it sells in, and a wrong country is a slip: it is asked, never refused.
+    if (read.of && own(body, "otherCountryNumber") !== true) throw bad(`otherCountryNumber: ${read.number} is a VAT number of ${adCountryName(read.of)}, and you gave ${where} as the country of your business. If your business is in ${where} and this number is its own, say so: "otherCountryNumber": true. If not, change the number or the country`);
+    return { vatId: read.number };
+  }
+  if (!rule.or) throw bad(`${shape}. The tax law there makes us register as a seller if a business without one buys from us, so we can't sell it an ad`);
+  const regNumber = text(own(body, "regNumber"));
+  if (!regNumber) throw bad(`${shape}. If your business has none, give "regNumber" instead: ${rule.or}`);
+  if (regNumber.length < 3 || regNumber.length > 60 || !/^[\p{L}\p{N}][\p{L}\p{N} .,/()&-]*$/u.test(regNumber) || !/\d/.test(regNumber)) throw bad(`regNumber: ${rule.or}, 3 to 60 letters and digits`);
+  return { regNumber };
+}
 
 /** An order from the form's fields, or a 400 naming the field. */
 export function parseAdOrder(body, { selfCheck = () => null, countries = SELLER_AD_COUNTRIES, readFirst = true } = {}) {
@@ -322,15 +379,15 @@ export function parseAdOrder(body, { selfCheck = () => null, countries = SELLER_
   const said = readFirst ? null : adRefusal({ legalName, name, text: words }), note = said || readFirst ? null : readerWordsIn({ name, text: words });
   if (said) throw bad(said);
   if (note) throw bad(`text: ${quoted(note)} speaks to the reader. Say what the service does without it.`); // no person reads this ad before it runs
-  const country = text(own(body, "country")).toUpperCase();
-  const vatArea = EU_COUNTRIES.includes(country) || country === "GB";
-  if (!countries.includes(country)) throw bad(countries.length > 1 ? "country: ads are sold to businesses in the United States, the European Union and the United Kingdom" : "country: ads are open to businesses based in the United States for now");
-  const vatId = vatArea ? text(own(body, "vatId")).replace(/\s+/g, "").toUpperCase() : null;
-  if (vatArea && !VAT.test(vatId)) throw bad("vatId: a business in the European Union or the United Kingdom needs its VAT number");
+  const country = adCountryCode(text(own(body, "country")));
+  if (namesSanctionedRegion(own(body, "country"))) throw bad("country: we can't sell an ad to a business in the Crimea, Sevastopol, Donetsk or Luhansk region of Ukraine");
+  if (!country) throw bad("country: give the country your business is based in, by its English name or its two-letter code");
+  if (!countries.includes(country)) throw bad(`country: we can't sell an ad to a business in ${adCountryName(country)}. Our order page says why`);
+  const { vatId, regNumber } = taxNumbers(body, country);
   const email = text(own(body, "email"));
-  if (email.length > 254 || !EMAIL.test(email)) throw bad("email: where the receipt goes");
+  if (email.length > 254 || !EMAIL.test(email)) throw bad("email: give a full address, such as name@example.com; the receipt goes there");
   if (own(body, "agree") !== true) throw bad("agree: true, to accept the advertising terms, with your statements on eligibility and sanctions in them");
-  return ordered({ url: url.href, origin, host, ...(page ? { page: page.url.href } : {}), method, name, text: words, legalName, country, ...(vatId ? { vatId } : {}), email });
+  return ordered({ url: url.href, origin, host, ...(page ? { page: page.url.href } : {}), method, name, text: words, legalName, country, ...(vatId ? { vatId } : {}), ...(regNumber ? { regNumber } : {}), email });
 }
 
 /** The record a seller publishes to prove it controls the site. */

@@ -111,7 +111,7 @@ const faqs = (ads = sponsoredListingsEnabled(), sellerAds = sellerAdsShown()) =>
   { q: "How do agents find my API?", a: "Through the four surfaces above. The router runs a tool from this catalog unless the buyer asks for an outside seller (include: \"external\"), and its ranking order is in the router guide. GET /api/index?seller=<your host> returns its verdict for your origin.", links: [["/guides/smart-order-router", "the router guide"]] },
   { q: "What if my site is not an API?", a: "Use agent402-tollbooth, open MIT middleware for Express, Next.js, Cloudflare Workers, a reverse proxy or WordPress. People, and assistants opening a page for a person, browse free. AI crawlers get a 402 and solve a proof-of-work or, on Express or the reverse proxy with payment set up, pay in USDC. The ready Worker and Next.js templates take proof-of-work only.", links: [["/guides/coinbase-business-get-paid-by-agents", "paid into an exchange business account?"]] },
   { q: "Which chains can I get paid on?", a: `Advertise whichever you support. Agent402 itself accepts ${liveRails().length} rails: ${RAILS_AMP}. ${ROUTER_CHAIN_SENTENCE} With the x402 exact scheme on EVM chains, the facilitator submits the transfer and pays its gas, so neither side needs the native token.` },
-  { id: "floor", q: "What is the settlement floor, and how do I get over it?", a: "A minimum of settled payments from distinct outside payers, read on chain, before the router treats a seller as proven; your seller-trust answer carries the exact gate. Payments funded from the wallet you are paid at, or from our own wallets (probes, payability checks, router purchases), never count. Below it you are still paid through the unproven lane." },
+  { id: "floor", q: "What is the settlement floor, and how do I get over it?", a: "A minimum of settled payments from distinct outside payers, read on chain, before the router treats a seller as proven; your seller-trust answer carries the exact gate. Payments funded from the wallet you are paid at, or from our own wallets (probes, payability checks, router purchases), never count. Below it the router can still pay you through the unproven lane, where one is on for your chain and your price is within its small per-call ceiling. At any price, buyers can pay you directly." },
   { id: "own-reputation", q: "Can I read my own reputation detail?", a: `Yes, free, once you prove you run the origin. ${OWNER_PROOF_HOW} Anyone else reads the same detail as a paid call.` },
   { id: "test", q: "Can I test my setup free?", a: "Yes. GET /api/index?seller=<your host> is free: it shows the routes, prices and chains the crawler read from you and the router's verdict for each chain, with the reason when it does not buy. To test an x402 client, point it at /x402-test: every refused payment names the field that was wrong and costs nothing, because an error status cancels an x402 settlement.", links: [["/x402-test", "x402 client test"]] },
   { id: "listed-not-routed", q: "Can I be listed but not bought from?", a: "Yes. Listing and routing are separate. Every origin whose x402 routes the crawler can read (from a manifest, an OpenAPI document or a registry listing) is listed, and agents can find and pay you directly. The router buys from an outside seller only when a buyer asks for one and the seller passes its checks, and your verdict says which. To stay listed and never be bought from by the router, serve the list-only file described under Manage your listing, or ask us: you stay in the index and your ranking does not change.", links: [["/company", "contact"]] },
@@ -126,7 +126,7 @@ const faqs = (ads = sponsoredListingsEnabled(), sellerAds = sellerAdsShown()) =>
 // from the catalog the server passes in, never typed.
 const SELLER_TOOLS = [
   ["bestsellers", "What agents pay for on this catalog, ranked by buyers, sales or buyer diversity, with each tool's trend, read from our sales ledger."],
-  ["demand-radar", "What agents asked this server for and did not find, ranked by cluster."],
+  ["demand-radar", "What agents asked for and did not find, by topic."],
   ["seller-payability", "Buys one call from your endpoint and reports every leg, from the 402 to the settlement receipt."],
   ["x402-audit", "Grades any x402 endpoint's payment security from the outside, without paying it."],
 ];
@@ -257,7 +257,7 @@ table{border-collapse:collapse;width:100%}
   // The line itself is adsSaleLine (src/seller-ads-copy.js): whether an ad
   // can be bought today, read from the switch the order page is served by,
   // and where its price is shown.
-  const saleLine = adsSaleLine();
+  const saleLine = adsSaleLine(process.env, { lead: "Ads." });
   const adLine = saleLine
     ? `\n  <div data-sell-ads class="ml-measure sl-ads" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-4) 0 0;">${saleLine}${sponsoredListingsEnabled() ? `<p>Advertise a tool sold through Agent402 in tool search under the <a href="${ADVERTISING_TERMS_PATH}">advertising terms</a>.</p>` : ""}</div>`
     : "";

@@ -152,7 +152,7 @@ ok(/const cardFunded = req\?\.creditsSettling === true \|\| req\?\.stripeSettlin
 ok(!/by credits or card/.test(decide), "decide-execute's description no longer offers credits or a card");
 // The surfaces that describe what a credits key pays read the same flag or name the exclusion.
 const pages = src("pages.js");
-ok(/tool\.identityBound \|\| paysThirdParty\(tool\) \? \[\] : \["a credits key"\]/.test(pages) && /paysThirdParty\(tool\) \? " It buys from an outside seller with our wallet/.test(pages), "tool pages read the predicate where they name what pays a route");
+ok(/creditsPayHere = creditsOnly \|\| !\(tool\.identityBound \|\| paysThirdParty\(tool\)\);/.test(pages) && /creditsPayHere \? \["a credits key"\] : \[\]/.test(pages) && /keyedReplayShort\(computePayable, creditsPayHere\)/.test(pages) && /paysThirdParty\(tool\) \? " It buys from an outside seller with our wallet/.test(pages), "tool pages read the predicate where they name what pays a route");
 // The rendered page, not only its source: every route in the class is
 // rendered with credits sales on and off, and nothing in its head or <main>
 // offers a credits key or a card. The one sentence that names them says they

@@ -304,7 +304,7 @@ const turn = async (o) => idx.__crawlScheduledForTest(o);
 {
   const { readFileSync } = await import("node:fs");
   const server = serverSource();
-  const probeAt = server.slice(server.indexOf("const probeAt = (u, timeoutMs = 6000) =>"), server.indexOf("let probe = await probeAt(r.url);"));
+  const probeAt = server.slice(server.indexOf("const probeAt = (u, timeoutMs = 6000, body = \"{}\") =>"), server.indexOf("let probe = isQueryMethod(probeMethod) ? await probeAt(r.url)"));
   ok(/sendRouterProbe\(u, \(\) => probePublicUrl\(u, \{/.test(probeAt) && /userAgent: ROUTER_UA/.test(probeAt) && /"X-Agent402-Via": "router"/.test(probeAt),
     "the router's pre-payment probe goes through sendRouterProbe (counted apart, never held: test-router-probe-load), sends the router's User-Agent and says it is the router");
   ok(!/probeRefusal|throttledUntil|crawlPlan/.test(probeAt), "and nothing in it can hold a paying caller's purchase back");

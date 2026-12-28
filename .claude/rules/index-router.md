@@ -378,7 +378,8 @@ Loaded when an index, discovery, router or buyer file is read.
   Its words on what a buyer can pay (`src/seller-accept-warnings.js`) are held to the installed stock client by
   `scripts/test-seller-check-stock-client.js` and are read by no crawler, index or router path.
 - **The seller's live check (`src/seller-live-check.js`, `POST /api/index/check`):** the same words on the
-  origin's own manifest (or OpenAPI document) and one route's 402. The caller names an origin only, never a route,
+  origin's own manifest, its OpenAPI document (when no manifest is read or the manifest prices no route to ask;
+  the two merged as a crawl merges them) and one route's 402, asked with the seller's published example. The caller names an origin only, never a route,
   verb or body; reads go through `sellerCheckReads` (a registration's guarded reads and per-caller allowance);
   it lists and stores nothing (`scripts/test-seller-live-check.js`).
 - **The owner's listing choice (`src/owner-listing-choice.js`, `src/owner-choice-apply.js`):** an origin serves
@@ -471,6 +472,11 @@ Loaded when an index, discovery, router or buyer file is read.
   (Gateway rail, transfer-then-prove), a challenge differing only in the caller's query, or a refusal
   naming validBefore after our window cut the seller's; each note records its `kind` (`offer` or
   `paid-retry`) for the dossier.
+- **The opening request (`src/router-probe.js`):** a POST candidate is asked unpaid with `{}`; one that answers 400,
+  415 or 422 is asked once more, on a 3 s timeout, with its own published example (`routerProbeExample`: this
+  process's memo, else the private record in `src/seller-example-store.js`, bounded in bytes, rows and age, never on
+  an index row or in an answer). Never the caller's params. The payer sends the real body itself and rests every
+  check on the 402 that answers it (`scripts/test-router-probe-example.js`, `scripts/test-seller-example-store-pg.js`).
 - **Unproven tier:** A Base seller below the settlement floor is tried after every proven candidate in the unproven
   tier (`src/base-unproven.js`): its signed quote at most `SOR_BASE_UNPROVEN_MAX_USD` (default
   $0.05), paid only at its live 402's payTo, `sellerProof: "unproven"` on the receipt, and at most

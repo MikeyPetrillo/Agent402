@@ -31,7 +31,7 @@
 // be a buyer believing they set something they did not.
 import {
   TIERS, canonicalModel, substitutedFrom, bad, meteredQuoteForProbe, validateRequest, LLM_GATEWAY_TOOLS,
-  isFlatTier, flatTierQuoteUsd, meteredInputSizeRefusal,
+  isFlatTier, flatTierQuoteUsd, meteredInputSizeRefusal, chatPrivateFitRefusal,
 } from "./llm-gateway-kit.js";
 import { keepAnswerCharges } from "../answer-charges.js";
 
@@ -314,6 +314,18 @@ export function meteredGeminiInputSizeRefusal(input) {
     refusal = meteredInputSizeRefusal(chat);
   } catch { return null; }
   if (refusal) refusal.message = repointToGeminiWire(refusal.message);
+  return refusal;
+}
+
+/** The pre-payment read of a flat Gemini body that names a ":tee" model: the
+ *  chat wire's own check of the translated body, naming this wire's route. */
+export function geminiPrivateFitRefusal(input, tierSlug) {
+  let refusal = null;
+  try { refusal = chatPrivateFitRefusal(geminiToChat(input, modelOf(input, tierSlug)).chat, tierSlug); } catch { return null; }
+  if (refusal) {
+    refusal.message = repointToGeminiWire(refusal.message);
+    if (refusal.meteredRoute) refusal.meteredRoute = repointToGeminiWire(refusal.meteredRoute);
+  }
   return refusal;
 }
 

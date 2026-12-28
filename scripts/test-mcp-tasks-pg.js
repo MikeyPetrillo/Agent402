@@ -336,26 +336,36 @@ try {
   // one the in-place write makes, NUL and lone surrogate cleaned, and a result
   // past the route's ceiling is still refused and booked.
   {
-    const { gapMeter, bound } = await import("./lib/ours-clock.js");
+    const { gapMeter, freshBound } = await import("./lib/ours-clock.js");
     const { jsonWork, jsonWorkState } = await import("../src/json-work.js");
     const L = createTaskStore({ dir: join(TMP, "large"), log: quiet, chargeOf: noSale, onChargedFailure: (i) => charged.push(i) });
     await L.ready();
     await jsonWork("result", { result: {}, cap: 10 }); // the thread is up before the timing
     const video = { httpStatus: 200, headers: {}, body: { data: [{ b64_json: "A".repeat(60 * 1024 * 1024) }] } };
-    const v = await L.create({ slug: "v1-videos" });
+    const videoBytes = Buffer.byteLength(JSON.stringify(video));
     // What is left on the loop is the copy of 60 MB to the thread, which a slow
-    // host's page faults stretch (50 ms beside a 23 ms baseline on CI); writing
-    // it in place is 70 to 84 ms beside a 20 ms one, still over three times it.
-    const maxMs = bound(30, 3).ms;
-    const jobs0 = jsonWorkState().done;
-    const g = gapMeter(2, { lessCollector: true });
-    await new Promise((r) => setTimeout(r, 5));
-    await L.complete(v.taskId, video, { receipt: { success: true }, priceUsd: 1 });
-    await new Promise((r) => setTimeout(r, 10));
-    const { worstLessCollector: worst } = g.stop();
-    const vr = await L.get(v.taskId);
-    ok(vr?.status === "completed" && vr.result?.body?.data?.[0]?.b64_json === video.body.data[0].b64_json && vr.resultBytes === Buffer.byteLength(JSON.stringify(video)), "a 60 MB result is stored and read back whole, its size beside it");
-    ok(jsonWorkState().done === jobs0 + 1 && worst < maxMs, `storing it holds the event loop ${worst.toFixed(0)} ms at most (bound ${maxMs.toFixed(0)})`);
+    // host's page faults stretch on one reading (95 ms against a bound of 87 on
+    // CI); writing it in place is 70 to 84 ms beside a 20 ms baseline on every
+    // reading. So up to three writes are read, each beside a baseline timed
+    // then, and one under its bound shows the work is off the loop.
+    const reads = [];
+    let whole = true, offLoop = true;
+    for (let i = 0; i < 3; i++) {
+      const v = await L.create({ slug: "v1-videos" });
+      const maxMs = freshBound(30, 3).ms, jobs0 = jsonWorkState().done;
+      const g = gapMeter(2, { lessCollector: true });
+      await new Promise((r) => setTimeout(r, 5));
+      await L.complete(v.taskId, video, { receipt: { success: true }, priceUsd: 1 });
+      await new Promise((r) => setTimeout(r, 10));
+      const { worstLessCollector: worst } = g.stop();
+      offLoop &&= jsonWorkState().done === jobs0 + 1;
+      const vr = await L.get(v.taskId);
+      whole &&= vr?.status === "completed" && vr.result?.body?.data?.[0]?.b64_json === video.body.data[0].b64_json && vr.resultBytes === videoBytes;
+      reads.push({ worst, maxMs });
+      if (worst < maxMs) break;
+    }
+    ok(whole, "a 60 MB result is stored and read back whole, its size beside it");
+    ok(offLoop && reads.some((r) => r.worst < r.maxMs), `storing it holds the event loop under its bound (${reads.map((r) => `${r.worst.toFixed(0)} of ${r.maxMs.toFixed(0)} ms`).join(", ")})`);
     const odd = (n) => ({ text: `a\u0000b \ud800 \u6f22 "q" \\u0000 ${"z".repeat(n)}` });
     const [o1, o2] = [await L.create({ slug: "research" }), await L.create({ slug: "research" })];
     await L.complete(o1.taskId, odd(2 * 1024 * 1024)); await L.complete(o2.taskId, odd(8));

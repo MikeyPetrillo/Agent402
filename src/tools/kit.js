@@ -798,7 +798,7 @@ const dataTools = [
   {
     route: "POST /api/csv-to-json",
     name: "CSV to JSON",
-    slug: "csv-to-json", aliases: ["csv-parse", "csv-column"],
+    slug: "csv-to-json", aliases: ["csv-parse", "csv-column", "semicolon-separated", "semicolon-delimited"],
     category: "conversion",
     price: "$0.002",
     description: "Parse CSV (quoted fields supported) into a JSON array of objects, using the first row as headers (header=false for arrays). Comma by default, or delimiter: semicolon, tab, pipe, or any single character other than a quote or a line break.",

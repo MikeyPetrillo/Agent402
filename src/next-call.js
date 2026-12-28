@@ -51,7 +51,7 @@ const NEXT_OUTPUT_FIELD = Object.freeze({
   description: "The one call that reads this and its companion figures together: slug, route, price and, when the answer names a coin, its input",
 });
 /** `optional` (a tool's optional output fields) without `next`: the 402's
- *  listing leaves it to /openapi.json, like the read-time fields. */
+ *  listing leaves it to /openapi.json?tool=<slug>, like the read-time fields. */
 export function withoutNextOutput(optional) {
   if (!optional || typeof optional !== "object" || optional.next !== NEXT_OUTPUT_FIELD) return optional;
   const { next: _left, ...rest } = optional;

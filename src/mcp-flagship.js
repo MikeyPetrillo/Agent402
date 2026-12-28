@@ -348,6 +348,8 @@ export const META_OUTPUT_SCHEMAS = {
       relatedSellers: { type: "array", items: { type: "object", additionalProperties: true } },
       plan: { type: "object", additionalProperties: true, description: "Present when the task names several steps: each step ranked by this free search (no model), with an estimated total and the paid decide upgrade" },
       notOffered: NOT_OFFERED_SCHEMA,
+      recorded: { type: "boolean", description: "true when this search was kept because nothing matched; false when record: false was sent" },
+      privacy: { type: "string", description: "Where what is kept is explained" },
       hint: { type: "string" },
       usage: { type: "string" },
       message: { type: "string" },
@@ -399,6 +401,8 @@ export const META_OUTPUT_SCHEMAS = {
       id: { type: "string" },
       need: { type: "string" },
       clustered: { type: "boolean" },
+      recorded: { type: "boolean" },
+      privacy: { type: "string", description: "Where what is kept is explained" },
       message: { type: "string" },
     },
     additionalProperties: true,
@@ -696,7 +700,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj)) {
  * Hosted URL is parameterized; npm / Claude Code / Grok Build notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.24.0";
+export const AGENT402_MCP_VERSION = "0.25.0";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the

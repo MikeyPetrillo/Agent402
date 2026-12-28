@@ -8,14 +8,16 @@
 // Why server-rendered: same pattern as guides.js / pages.js — no SPA, no
 // client JS required, indexable by search engines, fast on cold paint.
 
+import { searchNotice } from "./demand-notices.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { marked } from "./tools/markdown-render.js"; // the one renderer configuration
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks, HOME_CRUMB } from "./ledger-chrome.js";
-import { sentenceFit } from "./seo-meta.js";
+import { sentenceFit, META_DESCRIPTION_MIN } from "./seo-meta.js";
 import { bundledDocsShown, isHostedService, operatorIdentity, SOFTWARE_NAME } from "./operator-identity.js";
 import { ownContacts } from "./own-copy.js";
+import { a2aEnabled } from "./a2a-switch.js";
 import { REPO_SLUG, REPO_URL } from "./repo-link.js";
 import { getWalletHtml } from "./get-a-wallet.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
@@ -70,6 +72,7 @@ export const DOCS_SITE_ROUTES = { Adapters: "/docs/adapters" };
 // the docs not-found and a link to it renders as its text.
 const SWITCHED_DOCS = {
   Lightning: () => lightningAnyEnabled(),
+  A2A: () => a2aEnabled(),
   // A self-hosted copy without the decide service has no /decide to document.
   Decide: () => isHostedService() || String(process.env.DECIDE_SERVICE_URL || "").trim() !== "",
 };
@@ -450,7 +453,7 @@ export function docDescription(md, title, slug = "") {
     // Whole sentences that fit a snippet; a paragraph whose first sentence
     // runs past it gives way to the next one rather than being cut.
     const fit = text.length >= 40 ? sentenceFit(text) : "";
-    if (fit.length >= 40) return fit;
+    if (fit.length >= META_DESCRIPTION_MIN) return fit;
   }
   return `Agent402 documentation: ${title}.`;
 }
@@ -525,10 +528,11 @@ export function docsApi(baseUrl, catalog, categories = {}) {
   const cats = [...byCat.keys()].sort();
   const refs = [
     ["/openapi.json", "OpenAPI spec of every route: input schema and price per operation."],
+    ["/openapi-full.json", "The same spec with every output schema and sample answer (about 6 MB)."],
     ["/api/pricing", "Every route's price and free-tier flag, and the payment rails, as JSON."],
     ["/tools", "The catalog by category, with one page per tool and its live example."],
     ["/llms.txt", "A plain-text overview of the service for language models."],
-    ["/api/find?q=<task>", "The best tool for a task, with its input schema and price."],
+    ["/api/find?q=<task>", `The best tool for a task, with its input schema and price. ${searchNotice()}`],
     ["/docs/api/explorer", "Try any route in the browser."],
   ];
   const refRows = refs.map(([path, what]) => {

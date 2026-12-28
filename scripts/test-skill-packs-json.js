@@ -99,7 +99,7 @@ try {
   // no price, route or input example.
   const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
   const rowBySlug = new Map(pricing.endpoints.map((e) => [e.slug, e]));
-  const openapi = await (await fetch(`${BASE}/openapi.json`)).json();
+  const openapi = await (await fetch(`${BASE}/openapi-full.json`)).json();
   const wrong = [];
   for (const pack of body.packs) {
     const row = rowBySlug.get(`skill-${pack.slug}`);
@@ -120,7 +120,7 @@ try {
     for (const r of pack.inputSchema.required) if (ex[r] === undefined || ex[r] === "") say(`inputExample lacks required "${r}"`);
     for (const [k, v] of Object.entries(ex)) if (!props[k] || typeof v !== props[k].type) say(`inputExample "${k}" does not fit the schema`);
     const published = openapi.paths?.[row.path]?.post?.requestBody?.content?.["application/json"]?.example;
-    if (published !== undefined && JSON.stringify(published) !== JSON.stringify(ex)) say("inputExample is not the example /openapi.json publishes for the route");
+    if (published !== undefined && JSON.stringify(published) !== JSON.stringify(ex)) say("inputExample is not the example /openapi-full.json publishes for the route");
     if (!String(pack.schema).endsWith(`/api/skill-packs/${pack.slug}/schema`) || !String(pack.fixture).endsWith(`/api/skill-packs/${pack.slug}/fixture`)) say("schema or fixture address");
   }
   ok(wrong.length === 0, wrong.length ? `each pack's call facts are its catalog row's: ${wrong.slice(0, 5).join("; ")}${wrong.length > 5 ? ` (+${wrong.length - 5} more)` : ""}` : `every pack carries catalogSlug, method, route, url, price, priceUnit, proofOfWork, inputSchema, inputExample, schema and fixture, each equal to its catalog row (${body.packs.length} packs)`);

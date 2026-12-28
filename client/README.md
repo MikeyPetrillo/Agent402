@@ -13,12 +13,15 @@ you.** Free pure-CPU tools settle with a built-in proof-of-work (no wallet, zero
 dependencies); paid tools settle through a prepaid credits key bought by card (no wallet), or from a wallet through the `x402Client` and/or `mppClient` you
 provide (held to your spending caps, $5 per call by default) or your payment `fetch` alone with the caps off. Results are cached, and every
 send carries an `Idempotency-Key` that is stable per client and per operation, so
-a retried lost response replays the paid answer on the credits and proof-of-work
-paths (the wallet path is different: see "Retries and double charges").
+a repeat of a lost response replays the paid answer; "Retries and double
+charges" says how that works for each way to pay.
 
 ```bash
 npm install agent402-client
 ```
+
+That is all the free tier and a credits key need. Paying from a wallet over x402
+needs four more packages: `npm install @x402/fetch @x402/core @x402/evm viem`.
 
 Requires Node.js 22 or later.
 
@@ -131,7 +134,7 @@ The same Bearer header also reads the balance directly, e.g. `curl -H "Authoriza
 
 Paying from a wallet, a tool settles in USDC. The SDK never touches your key: pass a
 payment-aware `fetch` and it pays 402s for you. Two wires work out of the box,
-because every paid route on Agent402 carries both offers on the same 402:
+because every wallet-paid route on Agent402 carries both offers on the same 402:
 
 **Over MPP** (Machine Payments Protocol) with the [`mppx`](https://www.npmjs.com/package/mppx) client - USDC on Base/Celo (`evm`), or natively on Tempo (`tempo`):
 
@@ -157,7 +160,11 @@ challenge that fits what the caps leave, so the amount it signs is the amount
 checked, and a credential that names another challenge is not sent. Pass
 `x402Client` and `mppClient` together to pay either wire under the same caps.
 
-**Over x402** with [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) - this snippet registers the EVM scheme, so it pays USDC on the EVM x402 chains; register the matching scheme package as well to pay on Solana, Stellar or Algorand:
+**Over x402** with [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) - this snippet registers the EVM scheme, so it pays USDC on the EVM x402 chains; register the matching scheme package as well to pay on Solana, Stellar or Algorand. It uses four packages this one does not install for you:
+
+```bash
+npm install agent402-client @x402/fetch @x402/core @x402/evm viem
+```
 
 ```js
 import { wrapFetchWithPayment } from "@x402/fetch";
@@ -307,10 +314,12 @@ Every send carries an `Idempotency-Key`. By default it is derived from the
 client instance plus the operation (slug, params, output validator), so it is
 the same key when the SDK retries inside one `call()` AND when your framework
 calls `client.call(slug, params)` again after a timeout or a dropped connection.
-With `{ cache: false }` or `{ cache: null }` on the call, identical calls are
+With `{ cache: false }` or `{ cache: null }` on the call or on the client, identical calls are
 treated as distinct purchases: nothing is served from or stored in the cache,
-and the key is fresh per invocation. Pass `idempotencyKey` yourself to override
-either behavior. Keys are scoped to the client instance: two processes
+and the key is fresh per invocation. `clearCache()` also starts new keys, after any answer still owed to that call. Pass `idempotencyKey` yourself to override
+either behavior: with the cache on, an answer is stored under the key you passed, so a new key buys a
+fresh answer and the same key reads the stored one. Identical calls made at the same time with the cache on
+share one request, one payment and one answer. Keys are scoped to the client instance: two processes
 buying the same thing are two purchases.
 
 What the server does with it depends on how the call was paid:
@@ -318,24 +327,39 @@ What the server does with it depends on how the call was paid:
 - **Prepaid credits and proof-of-work:** the server binds the key to the credits
   key (or the accepted solution) plus the route and body, and replays the
   original 200 for ten minutes. A retry of a lost response is not debited again.
-- **x402 wallet:** the server binds the key to the exact signed authorization.
-  An exact retry (same signed header, same key) replays without a second
-  settlement, and that is what the `payment-identifier` extension gives a stock
-  x402 client. A fresh `call()` through an `@x402/fetch`-wrapped fetch signs a
-  fresh authorization, which the server deliberately treats as a new payment
-  (a client-chosen id on an unverified payload is never a cross-authorization
-  dedupe). So on the wallet path a retry after a lost response can settle twice;
-  the `Idempotency-Key` cannot prevent that on its own. With the `x402Client`
-  passed (the signing guard), the client resends for you: a paid request whose
-  connection failed before any answer is sent once more with the same signed
+- **x402 wallet on Base or another EVM chain (`exact`):** the same key, route
+  and body from the same wallet within ten minutes returns the first answer, even
+  when the wallet signed a fresh authorization: the new x402 payment is not settled
+  (`X-Idempotent-Replay: true`, no `PAYMENT-RESPONSE`). So a call repeated
+  through an `@x402/fetch`-wrapped fetch with one key pays once. The
+  `payment-identifier` extension works as the key too. To buy a fresh answer to
+  the same input on purpose, pass `{ cache: false }` or a new `idempotencyKey`.
+  A file is kept like any answer, up to 96 MB. A stream is not kept, and now and
+  then an answer cannot be: a repeat with the same key is then refused as already
+  charged (`409`, `answer_not_kept`), and does not run again. After a call
+  that failed once its payment was taken, resend that same payment; the client
+  does.
+- **x402 from a contract wallet, with Permit2 (`upto`), or on Solana, Stellar or
+  Algorand:** the key is bound to the exact signed payment. Resending that signed
+  payment replays; a freshly signed one is a new payment and can settle too.
+- **On every x402 rail, with the `x402Client`
+  passed** (the signing guard), the client resends for you: a paid request whose
+  connection failed before the whole answer was in (the body included) is sent once more with the same signed
   header, the same key and body, over the client's own fetch, so one
-  authorization settles at most once (`retryResets: false` turns this off).
-  Without it, if that matters for your workload, use a credits key for the tools
-  you retry, or keep the signed request and resend it yourself. A resent signed request needs no key: the
-  server answers a request re-sent with the same signed EVM payment, to the same
-  route with the same body, from its first answer inside the replay window,
-  with no second settlement, and marks it `X-Replayed-Answer: 1` (identity-bound
-  routes, routes with a lasting effect and streamed calls excepted).
+  authorization settles at most once (`retryResets: false` turns this off). If the
+  answer is still lost (a timeout, a dropped connection), the same `call()` made
+  again within ten minutes sends that same signed payment, never a second one.
+  A call with `{ cache: false }` first collects an answer still owed to that same
+  call this way, and is a new purchase otherwise. The error of a lost answer has
+  `paid: "unknown"` and `repeatUntil` (an ISO time), and its message says what
+  repeating the call does; it says nothing was paid only when no payment left.
+  Without it, on a rail where a fresh signature is a new payment, if that matters for your workload, use a credits key for the tools
+  you retry, or keep the signed request and resend it yourself, exactly as it was. This client
+  sends an `Idempotency-Key` with every call, and an answer bought under a key comes
+  back only with that same key. A request first sent with no key is answered again for
+  the same signed EVM payment, route and body inside the replay window, marked
+  `X-Replayed-Answer: 1`; a file is kept only for a call that carried a key (identity-bound routes, routes with a lasting effect and
+  streamed calls excepted).
 - **A connection reset before any answer:** the SDK's own requests (proof-of-work,
   credits, discovery) are resent once when the connection failed before the
   server answered, for example on a kept-alive socket the edge had already
@@ -556,7 +580,7 @@ memory tools need a paid server, and no receipt is signed in free mode.
 | `await a.estimate([{ slug, params }])` | Price a list of calls without paying: `{ totalUsd, calls, withinTotal }` |
 | `a.runSpend()` | This client's running total: `{ totalUsd, heldUsd, remainingUsd, maxTotalUsd }` |
 | `a.spendingSummary()` | Rolling-24h paid spend so far: `{ dailyUsd, calls, byHost, heldUsd, heldCalls, heldByHost, freeCalls, limits }`; `dailyUsd`, `calls` and `byHost` are settled calls, the `held*` fields are payments sent without a delivered answer, or served by the built-in host's first-call allowance |
-| `a.clearCache()` | Drop the in-memory result cache |
+| `a.clearCache()` | Drop the in-memory result cache; the next identical call is a new purchase, unless an answer it paid for never arrived: that one comes first |
 
 ## Binary answers
 

@@ -66,8 +66,11 @@ ok(mintTempoChallenges({ price: "$0.001", realm: "site.test", secretKey: SECRET,
 
 // credential builder (payload shape a tempo client sends; the stub relay validates it)
 // Each challenge gets a signed transaction of its own, as a wallet makes them.
-const signedFor = (ch) => `0x${Buffer.from(String(ch.id)).toString("hex")}${"ab".repeat(70)}`;
+// Its first byte is fixed: taken from the random challenge id it was 0x76, a
+// real transaction's type, whenever the id began with "v".
+const signedFor = (ch) => `0xab${Buffer.from(String(ch.id)).toString("hex")}${"ab".repeat(70)}`;
 const credFor = (challenge, over = {}) => `Payment ${b64url(JSON.stringify({ challenge: { ...challenge, ...over }, payload: { type: "transaction", signature: signedFor({ ...challenge, ...over }) } }))}`;
+ok(["v", "x", "A"].every((c) => !/^0x7[68]/.test(signedFor({ id: c.repeat(43) }))) && signedFor({ id: "va" }) !== signedFor({ id: "vb" }), "the suite's fake signatures are one per challenge and never carry a real transaction type byte, whatever the id begins with");
 const chObj = { id: parsed[0].id, realm: parsed[0].realm, method: "tempo", intent: "charge", request: www.match(/request="([^"]+)"/)[1], expires: parsed[0].expires, opaque: parsed[0].opaque };
 const cred = parseTempoCredential(credFor(chObj));
 ok(cred && cred.challenge.id === chObj.id && cred.payload.type === "transaction", "parseTempoCredential: well-formed tempo credential parses");

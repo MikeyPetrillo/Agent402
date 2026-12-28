@@ -9,7 +9,9 @@
 // order come from the kits' own tables (src/tools/tts-kit.js,
 // src/tools/stt-kit.js, src/tools/llm-gateway-kit.js). A table that changes
 // changes this page with it.
-import { siteOrgLd } from "./site-org.js";
+import { siteOrgLd, mppOffered } from "./site-org.js";
+import { payLineHtml } from "./positioning.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { TTS_TOOLS, TTS_TIERS, VOICES, FORMATS, LITE_FORMATS, ELEVENLABS_VOICE_MAP, ELEVENLABS_VOICES, TTS_BACKUP_MODELS, TTS_DEADLINE_MS } from "./tools/tts-kit.js";
@@ -141,10 +143,10 @@ export function speechPage(baseUrl, catalog = null) {
     ${crumbs.nav}
     <div class="sp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
-        <div class="sp-chips" style="margin-bottom:var(--sp-3);"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
+        <div class="sp-chips" style="margin-bottom:var(--sp-3);"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip(`${creditsSalesEnabled() ? "card, " : ""}${mppOffered() ? "x402 or MPP" : "x402"}`)}</span></div>
         <h1 class="ml-h1-display">Speech: <span style="color:var(--accent);">text to voice</span>, voice to text</h1>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-3);"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them.</p>
-<p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
+<p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">${payLineHtml({ mpp: mppOffered(), attrs: 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"' })}</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>

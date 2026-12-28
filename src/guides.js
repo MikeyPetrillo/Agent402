@@ -44,7 +44,7 @@ import { BUYING_AT_VOLUME_PATH } from "./volume-guide-path.js";
 import { MCP_REQ_WORDS, MCP_REFUSED_PAY_WORDS } from "./mcp-request-limits.js";
 import * as inflightCover from "./inflight-cover.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
-import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
+import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, keyedReplayShort, KEYED_REPLAY_RULES_LABEL, KEYED_REPLAY_RULES_PATH } from "./idempotency-limits.js";
 import { LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { AGENT402_MCP_VERSION, afterVersionChangeCommands } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
@@ -974,7 +974,7 @@ wallet-identity routes, routes whose effect outlives the answer, routes that
 buy from an outside seller, and metered, model-backed or long-running
 routes. Where a session cannot carry a call, the 402 still lists every other
 way to pay. \`/api/pricing\` and \`/.well-known/x402\` describe the session
-offer (\`mppSessions\`) while it is served, and \`/openapi.json\` lists it on
+offer (\`mppSessions\`) while it is served, and \`/openapi-full.json\` lists it on
 each operation that takes it.
 
 ## Open, pay, top up, close
@@ -1187,10 +1187,7 @@ The mechanics of how one paywall serves both:
     description:
       "Run hundreds or thousands of paid calls in a burst: the limits and their Retry-After, retries that never pay twice, spend caps, job links and the errors to handle.",
     md: `
-An agent that buys a thousand calls in an hour needs what a buyer of one call
-needs: a price it can check before it pays, a retry that
-never pays twice, a ceiling on what it spends, and limits it can plan around.
-The limits on this page are rendered from the code that enforces them.
+For an agent that buys a thousand calls in an hour, with limits rendered from the code that enforces them.
 
 ## Before the burst: read the prices
 
@@ -1258,28 +1255,27 @@ How to plan a burst around them:
   balance is moved out mid-run turns its calls into failed settlements.
 - On a 429 or a 503, wait \`Retry-After\` and send the call again.
 
-## Retries that never pay twice
+## Retries without paying twice
 
 On x402 a response of 400 or above is not settled, so a retry after one costs
 nothing extra. ${SETTLE_FIRST_SENTENCE} For a call that may have succeeded (a timeout, a dropped
 connection), use the replay rules:
 
-- **Send an \`Idempotency-Key\`.** The same key with the same credential (the
-  same signed payment), route, query and body returns the first 200 answer (up
+- **Send an \`Idempotency-Key\`.** The same key, route, query and body returns the
+  first 200 answer ${KEYED_REPLAY_WHO} (up
   to ${IDEM_MAX_BODY_LABEL}, kept ${Math.round(IDEM_TTL_MS / 60_000)} minutes) with
   \`X-Idempotent-Replay: true\`: the tool does not run again and nothing settles
   again. A copy sent while the first runs gets 409
-  \`idempotent_request_in_flight\` with \`Retry-After: 2\`; on x402 it is not charged.
-- **On an EVM payment the signed payment is the key.** Send the same request
-  again with the same payment header within ${Math.round(IDEM_TTL_MS / 60_000)} minutes
+  \`idempotent_request_in_flight\` with \`Retry-After: 2\` and does not run; the call still running
+  decides whether the payment is taken.
+- **On an EVM payment the signed payment is the key.** Resend the same request
+  and payment header within ${Math.round(IDEM_TTL_MS / 60_000)} minutes
   and the first answer comes back marked \`X-Replayed-Answer: 1\`, with no
-  second settlement (identity-bound routes, routes with a lasting effect and
-  streamed calls excepted).
-- **On Solana, send the key yourself.** A Solana payment has no implicit key,
-  so pair an \`Idempotency-Key\` with the exact payment header sent the first
-  time.
-- **A fresh signature is a new payment.** Sign again only after an answer of
-  400 or above.
+  new charge. If the first send carried a key, send it too. A file is
+  kept only with a key, as on identity-bound and lasting-effect routes; no stream is.
+- **On Solana, send the key yourself**, with the same payment header.
+- **When you sign again.** ${KEYED_REPLAY_ELSE} Without
+  a key, sign again only after a 400 or above.
 
 Each answer says whether it settled:
 
@@ -1296,10 +1292,10 @@ Every route whose \`/api/pricing\` row has an \`async\` block runs as a job: the
 report products, video and the rest the rows mark. Send the paid call with \`Prefer: respond-async\` and it
 answers 202 at once with a \`Location\` job link. Poll \`GET /api/jobs/{id}\`
 (free), waiting \`Retry-After\` between polls, until \`status\` is \`completed\` or
-\`failed\`; \`state\`, \`stage\`, \`progress\` and \`etaSeconds\` say where it is. The
-payment settles only when the result is ready, except a Tempo transfer sent
-before the call, which is repaid after on-chain proof if the run fails;
-on x402 a failed run is not charged. ${SETTLE_FIRST_SENTENCE} A row whose block carries \`preferWait\` also takes
+\`failed\`; \`state\`, \`stage\`, \`progress\` and \`etaSeconds\` say where it is. A job
+is charged by [the same rules](#retries-without-paying-twice) as any other call;
+a Tempo transfer sent before the call is repaid after on-chain proof if the run
+fails. A row whose block carries \`preferWait\` also takes
 \`Prefer: wait=<maxSeconds>\` to wait on the connection, and a paid call there
 with neither header is answered 400 before any payment.
 
@@ -1366,7 +1362,7 @@ and refuse to send a payload signed past it.
 
 | Rail | When it settles | When the call fails |
 |---|---|---|
-| x402 exact on an EVM chain | after the tool answers, only for a response under 400 | not charged; the signed payment is its own replay key |
+| x402 exact on an EVM chain | after the tool answers, only for a response under 400 | not charged; the signed payment is its own replay key, and with an \`Idempotency-Key\` the same wallet may sign again |
 | x402 exact on Solana | after the tool answers, only for a response under 400 | not charged; send an \`Idempotency-Key\` for replays |
 | x402 exact on Stellar | after the tool answers, only for a response under 400 | not charged |
 | x402 exact on Algorand | after the tool answers, only for a response under 400 | not charged |
@@ -1377,8 +1373,7 @@ and refuse to send a payload signed past it.
 
 ${SETTLE_FIRST_SENTENCE}
 
-On the EVM chains and Tempo pull, a settlement whose outcome is not known when
-the call is answered is read on chain again; one that lands after a failed
+On Tempo pull, as on the EVM chains, a transfer that lands after a failed
 answer is booked as a refund owed and repaid after on-chain proof.
 
 - The report products and other long routes take x402 exact on EVM chains
@@ -1431,6 +1426,8 @@ curl -s https://agent402.tools/v1/models \\
 | 402 | the quote, or a refused payment; the first-contact 402 body carries the offer, \`howToCall\` and, on a job route, \`async\` | pay, or fund the wallet the refusal names |
 | 408 | a request body arrived too slowly while other callers needed its place (\`body-read-too-slow\`); a slow body with room to spare is read to the end, and a body sent at a normal upload speed is never cut this way | resend at a normal upload speed after \`Retry-After\`; nothing ran, and not charged on x402 |
 | 409 | the same keyed call is still running | wait \`Retry-After\`, then resend the same key with the same payment header to get its answer |
+| 409 with \`error: "answer_not_kept"\` | this keyed call already ran and was charged once, and its answer is not held (a stream, or a file that could not be kept) | nothing ran and nothing more was charged; when \`refundOwed\` is true the charge is on the books as owed to you. To buy the answer again, send a new key |
+| 409 with \`reason: "consumed"\` and no \`charged\` | this signed payment already paid for a call | if the first send carried an \`Idempotency-Key\`, send that same key with this same payment to read the answer; if not, resend it as it was; only then sign a new payment, which is a new charge |
 | 422 | the tool cannot serve this input (an image too large to read, a body that is not an image), or a URL you supplied answered with a 4xx (\`attribution: "caller"\`) or refused this server's access (\`attribution: "upstream-access"\`) | read \`error\` and the \`howToCall\` note; not charged on x402 |
 | 429 | one of the limits above, or a wallet whose balance does not cover its paid calls in flight (below); the input is fine | wait \`Retry-After\` and retry the same call, or add funds when \`fix\` says so; not charged on x402 |
 | 503 | busy or briefly paused; image-ocr reading another image over ${OCR_LARGE_PIXELS / 1e6} megapixels answers \`hint: "large-image-busy"\` | wait \`Retry-After\`, or send a smaller image, which is read at once |
@@ -1465,9 +1462,9 @@ const BASE = process.env.AGENT402_URL || "https://agent402.tools";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function call(path, body, { pay = fetch, tries = 5 } = {}) {
-  // The key replays a stored answer only with the same signed payment; a payment
-  // client signs afresh on each retry, so each retry here is its own paid call.
-  // This loop retries only answers that are not charged on x402.
+  // One key for every try: a call already served and paid from this wallet on an
+  // EVM chain answers from its stored answer, even though the payment client
+  // signs afresh. On other rails each try is its own paid call. This loop retries only answers that are not charged on x402.
   const key = crypto.randomUUID();
   for (let i = 0; i < tries; i++) {
     const res = await pay(BASE + path, {
@@ -1500,11 +1497,10 @@ A worked chain of paid stages is in [content pipelines](/guides/content-pipeline
     md: `
 A content pipeline turns a topic into a finished piece: find the facts, write
 the script, voice it, illustrate it, transcribe it, subtitle it, dub it and
-check the files. Here each stage is one paid call, paid from
+check the files. Here each stage is one call, paid from
 one wallet over x402 or MPP, with no API key and no account.
 
-Most stages are model-backed: a model answers, writes, speaks, draws, listens
-or translates. Subtitle conversion and the media checks are deterministic code.
+Most stages are model-backed. Subtitle conversion and the media checks are deterministic code.
 
 ## The stages
 
@@ -1783,8 +1779,9 @@ is paid. Each client's caps are on
 
 A pipeline that renders hundreds of episodes meets the per-address limits,
 retries and replay rules on [buying at volume](/guides/buying-at-volume):
-send an \`Idempotency-Key\` per stage so a retried stage returns its first
-answer instead of paying twice, and wait \`Retry-After\` on a 429 or 503.
+send an \`Idempotency-Key\` per stage so a stage repeated within ten minutes
+returns its first answer to the same ${keyedReplayShort(false)}
+([${KEYED_REPLAY_RULES_LABEL}](${KEYED_REPLAY_RULES_PATH})), and wait \`Retry-After\` on a 429 or 503.
 
 ### Choosing a rail
 
@@ -2333,6 +2330,9 @@ curl -X POST https://agent402.tools/api/index/check \\
   -H 'content-type: application/json' -d '{"origin":"https://YOUR-API-HOST"}'
 \`\`\`
 
+Addresses ending in workers.dev may not open from mainland China. Your own
+domain may work better.
+
 When it reports no problem, send the same body to \`/api/index/register\` to be
 listed. A build that is not public yet can be checked by pasting its manifest or
 402 on [/sell](/sell#validate). Moving host, removing the listing, or staying
@@ -2440,9 +2440,9 @@ route; an existing site can charge agents per request with
 ## How one agent finds the other
 
 An agent publishes what it does and how it is paid in files another agent can
-read before the first call. Agent402 serves an A2A agent card at
-[/.well-known/agent-card.json](/.well-known/agent-card.json) (the agent, its
-skills and its transport) and its x402 offers at
+read before the first call. Agent402 names every way to reach it in
+[/.well-known/agent-registration.json](/.well-known/agent-registration.json)
+and lists its x402 offers at
 [/.well-known/x402](/.well-known/x402). [/api/find](/api/find?q=extract%20a%20web%20page)
 turns a task into a route, an input schema and a price.
 
@@ -2631,7 +2631,7 @@ ROBINHOOD_FACILITATOR_URL=<an x402 facilitator that settles eip155:4663> \\
 WALLET_ADDRESS=0xYourRevenueWallet npm start
 \`\`\`
 
-Every paid route's 402 now offers USDG on Robinhood Chain alongside USDC on
+Every wallet-paid route's 402 now offers USDG on Robinhood Chain alongside USDC on
 the other chains. If the facilitator URL is unset, the server degrades
 gracefully: the robinhood option is simply omitted; every other rail keeps
 serving.
@@ -2966,6 +2966,7 @@ they offer x402.
   {
     slug: "why-many-chains",
     title: "Why Agent402 settles on {{railCount}} chains instead of just Base",
+    metaDescription: "Most x402 payments settle on Base today. Why Agent402 also settles on other chains, with the reason for each one.",
     description:
       "Base is where x402 volume actually is today. Agent402 also settles on {{usdcRailsButBase}}, and Robinhood Chain (USDG) anyway: here's the actual reason, chain by chain.",
     md: `
@@ -3229,7 +3230,7 @@ AGENT402_URL=http://127.0.0.1:3000 npx -y agent402-mcp@${AGENT402_MCP_VERSION}
     description:
       "Already holding a Coinbase Agentic Wallet, the Agentic Wallet MCP tools, Stripe's purl, or a CDP-managed wallet in code? Every Agent402 endpoint is a plain x402 resource on Base, so those pay it unchanged: here are the exact commands, the spend caps to set, and the two extensions we honor (payment-identifier, bazaar).",
     md: `
-Agent402 is indexed on the Coinbase x402 Bazaar and every paid endpoint is a
+Agent402 is indexed on the Coinbase x402 Bazaar and every wallet-paid endpoint is a
 plain x402 v2 resource settling USDC on Base (plus {{railsMore}} more rails). So the
 buyer tooling Coinbase and Stripe ship for x402 pays it with no Agent402-specific
 setup. This guide is the command sheet. Nothing here needs an API key from us:
@@ -3329,7 +3330,8 @@ const agent = new Agent402({ fetch: pay, x402Client: client, maxPerCallUsd: 0.05
   \`pay_...\` id to your payment payload and an exact retry of that payment
   (same credential, same body) replays the original result with no second
   settle, exactly as our \`Idempotency-Key\` header does. A fresh
-  authorization carrying the same id is a new payment.
+  authorization from the same wallet with the same id and body, on an EVM
+  chain, gets that result too and is not settled.
 - **bazaar**: every endpoint carries the discovery extension (input schema,
   output example), which is what makes it show up in \`awal x402 bazaar
   search\` and the Agentic Wallet MCP's resource list at all.
@@ -3498,7 +3500,7 @@ is shown once and emailed, and it goes in \`AGENT402_CREDITS_KEY\` in place of
 \`AGENT_KEY\` in every stdio block below.` : `Already hold a credits key (\`a402_…\`) from before? It keeps working: put it
 in \`AGENT402_CREDITS_KEY\` in place of \`AGENT_KEY\` in any stdio block below.`}
 \`GET /api/credits/balance\` (Bearer) reports what a credits key has left. Every route also answers a stock x402 \`402\`
-(${RAILS_COUNT_MD_TOKEN}) and an MPP challenge, so any x402 client pays per call with no key.
+(${RAILS_COUNT_MD_TOKEN}) and an MPP challenge, so any x402 client pays with no key.
 
 **In every block below that holds a wallet key, use a new wallet holding only
 a few dollars of USDC. Never your main wallet.**
@@ -3523,9 +3525,9 @@ the stdio server that pays from a wallet.
 
 ## Pay from a wallet (local proxy)
 
-The proxy runs on your machine, signs an x402 payment for each call from a
-wallet you hold (the key never leaves the machine), and forwards to the
-gateway. Any OpenAI-compatible client then uses it as its base URL:
+The proxy runs on your machine, signs an x402 payment for each call from
+your wallet (the key never leaves the machine), and forwards to the
+gateway. Any OpenAI-compatible client can use it as its base URL:
 
 \`\`\`bash
 npm i agent402-model-provider
@@ -3535,7 +3537,7 @@ npx agent402-model-provider proxy           # run from that folder; serves http:
 \`\`\`
 
 Install the four packages together and run the proxy from the same folder: the
-wallet packages are optional peers, so a proxy started without them runs unpaid
+wallet packages are optional peers, and a proxy without them runs unpaid
 and logs that x402 payment is unavailable.
 
 Use model \`auto\` or any id from \`GET /v1/models\`. Run
@@ -3764,8 +3766,9 @@ const r = await client.chat.completions.create({ model: "openai/gpt-6-luna",
 console.log(r.choices[0].message.content);
 \`\`\`
 
-Send an \`Idempotency-Key\` header on retries and a retried call replays the
-paid answer instead of paying again.
+Send an \`Idempotency-Key\` header and the same call repeated within ten minutes
+replays the paid answer to the same ${keyedReplayShort(false)}
+([${KEYED_REPLAY_RULES_LABEL}](${KEYED_REPLAY_RULES_PATH})).
 
 The same metered pricing is on the Responses wire too, for the OpenAI Agents
 SDK and \`responses.create()\`: base URL \`https://agent402.tools/v1/metered\`
@@ -4120,8 +4123,8 @@ into \`~/.openclaw/agent402/wallet.key\` (0600, never printed) and tells you the
 address: send it USDC on Base and every call is paid from it over x402, from
 $${TIERS["v1-chat-metered"].price} a call. \`agent402-model-provider wallet\` shows the
 balance; \`--credits-key a402_...\` uses a credits key you already hold instead. Every forwarded
-call carries an \`Idempotency-Key\`, so a retry replays the paid answer instead
-of paying twice. The plain config block above needs no plugin.
+call carries an \`Idempotency-Key\`; send your own and a retry with it replays
+the paid answer instead of paying twice. The plain config block above needs no plugin.
 
 ## What else the same key buys
 

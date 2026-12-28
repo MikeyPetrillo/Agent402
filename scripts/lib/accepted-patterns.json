@@ -1,5 +1,11 @@
 {
  "our own copy, settings and figures": {
+  "src/a2a-http.js": [
+   "/\\/+$/"
+  ],
+  "src/alerts-page.js": [
+   "/([A-Z][\\w.-]*(?: [A-Z][\\w.-]*)*) \\((https:\\/\\/[^)\\s]+)\\)/g"
+  ],
   "src/algorand-sellers.js": [
    "/\\/+$/"
   ],
@@ -102,6 +108,9 @@
   "src/gateway-direct-upstream.js": [
    "/\\/+$/"
   ],
+  "src/home-markdown.js": [
+   "/\\/+$/"
+  ],
   "src/host-entry.js": [
    "/\\/+$/"
   ],
@@ -160,6 +169,14 @@
   "src/next-step.js": [
    "/\\/+$/"
   ],
+  "src/openapi-compact.js": [
+   "/\\s*[:;,()]\\s*/",
+   "/[.\\s]+$/",
+   "/[\\s,;:(-]+$/"
+  ],
+  "src/own-copy.js": [
+   "/(<(?:code|pre)\\b[\\s\\S]*?<\\/(?:code|pre)>)/"
+  ],
   "src/page-markdown.js": [
    "/\\s*\\n\\s*/g"
   ],
@@ -175,7 +192,8 @@
    "/\\s*\\([^()]*\\)\\s*$/",
    "/<(pre|table|figure|nav|script|style|button)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi",
    "/<p class=\"tp-sub tp-about\">[\\s\\S]*?<\\/p\\s*>/i",
-   "/[A-Za-z_$][\\w$]*\\([^()]*/"
+   "/[A-Za-z_$][\\w$]*\\([^()]*/",
+   "/<([a-z][a-z0-9-]*)((?:\"[^\"]*\"|'[^']*'|[^>\"'])*)>/gi"
   ],
   "src/paid-price.js": [
    "/0+$/"
@@ -203,6 +221,9 @@
   ],
   "src/proof.js": [
    "/0+$/"
+  ],
+  "src/prose-html.js": [
+   "/(<(code|pre|kbd|samp|script|style)\\b[\\s\\S]*?<\\/\\2\\s*>|<[^>]*>)/i"
   ],
   "src/rail-cover.js": [
    "/\\/+$/"
@@ -264,12 +285,18 @@
    "/(\\(https:\\/\\/www\\.npmjs\\.com\\/package\\/agent402-mcp\\)[^\\n]*\\)\\.) Claude Code: `[^`\\n]*`/",
    "/; third-party steps at [^)]*\\)\\.$/"
   ],
+  "src/server/social-cards.js": [
+   "/0+$/"
+  ],
   "src/skills.js": [
    "/0+$/"
   ],
   "src/start-page.js": [
    "/^https:\\/\\/\\S+\\/\\S+$/",
    "/^(.*\\/)(.+)$/"
+  ],
+  "src/stated-length.js": [
+   "/(\\d{2,3}(?:,\\d{3})+|\\d{5,8})[ -](?:characters|chars|bytes)\\b/gi"
   ],
   "src/stellar-confirm.js": [
    "/\\/+$/"
@@ -285,6 +312,9 @@
   ],
   "src/svm-funding-refusal.js": [
    "/0+$/"
+  ],
+  "src/tool-previews.js": [
+   "/^(.*?)(\\s*\\()(CC BY[^)]*)(\\)\\.?)$/"
   ],
   "src/tools/a2a-card.js": [
    "/\\/+$/"
@@ -334,23 +364,17 @@
   "src/upstream-key.js": [
    "/0+$/"
   ],
+  "src/wallet-pay.js": [
+   "/[\\s,;:-]+$/"
+  ],
+  "src/well-known-indexes.js": [
+   "/\\/+$/"
+  ],
   "src/x402-buyer.js": [
    "/\\/+$/"
   ],
   "src/x402-index.js": [
    "/\\/+$/"
-  ],
-  "src/server/social-cards.js": [
-   "/0+$/"
-  ],
-  "src/alerts-page.js": [
-   "/([A-Z][\\w.-]*(?: [A-Z][\\w.-]*)*) \\((https:\\/\\/[^)\\s]+)\\)/g"
-  ],
-  "src/prose-html.js": [
-   "/(<(code|pre|kbd|samp|script|style)\\b[\\s\\S]*?<\\/\\2\\s*>|<[^>]*>)/i"
-  ],
-  "src/tool-previews.js": [
-   "/^(.*?)(\\s*\\()(CC BY[^)]*)(\\)\\.?)$/"
   ]
  },
  "cut to a short length, or refused over one, before it is read": {
@@ -360,6 +384,19 @@
   ],
   "src/decide/skip-codes.js": [
    "/refused the payment|rejected the paid retry|Seller .* failed/i"
+  ],
+  "src/demand-radar.js": [
+   "/\\b(probe-test|launch check|keepalive|smoke[- ]?(test|ping)|test probe)\\b|^\\S*probe\\S*$/i",
+   "/\\$\\s?\\d|\\b\\d*\\.?\\d+\\s?usdc\\b/i",
+   "/\\bhttps?:\\/\\/\\S+|\\b(?:[a-z0-9-]+\\.)+(?:com|sh|dev|app|xyz|tools|io|net|org|ai)\\b(?:\\/\\S*)?/i",
+   "/\\b(paid (x402 )?(routes|endpoints?)|payment gateway with|\\d+ m2m services|buyer for|looking for .*who will buy|prefer live seller|live seller|pay usdc\\b|pay (once|twice) (for|to) .*https?:)/i",
+   "/\\bhttps?:\\/\\/(\\S+\\.(trycloudflare\\.com|ngrok(-free)?\\.(app|dev|io)|loca\\.lt)\\b|[^\\s/]+\\/(api|v\\d+)\\/\\S)/i"
+  ],
+  "src/demand-text.js": [
+   "/\\b(?:[a-z0-9-]+\\.)+(?:com|sh|dev|app|xyz|tools|io|net|org|ai|co|me|eth|sol|uk|de|fr|eu|us|info|biz|gov|edu)\\b(?:[/:?]\\S*)?/gi",
+   "/\\b(?:ssn|social security|passport|driv(?:er'?s?|ing) licen[cs]e|iban|sort code|national insurance|tax id|medicare|nhs)\\b.*\\d/i",
+   "/@[a-z0-9_]{2,}|\\b(?:user(?:name| ?id)?|handle|login|log-?in|account|profile|screen ?name|gamertag|discord|telegram|instagram|tiktok|twitter|snapchat)\\b\\s*(?:is|of|for|named|called|id|:|=|#)?\\s*(?=[\\w.-]*[\\d_.])[a-z][\\w.-]{2,}/i",
+   "/^(?:sha|md|base|utf|ascii|latin|hex|h|mp|x|gpt|ipv|iso|cp|web|rfc|crc|aes|rsa|ed|secp|int|float|uint|win|es|py|python|node|php|java|top|s|ec|eip|erc|bip|k|cve|co|pm|form|q|fy|cusr|lns)\\d+[a-z]?\\d*$/i"
   ],
   "src/find.js": [
    "/\\b(what\\s+is|who\\s+is|explain)\\b.+\\b(with\\s+sources|with\\s+citations|cite\\s+sources)\\b/"
@@ -387,7 +424,7 @@
   ],
   "src/refusal-reason.js": [
    "/\\bis served by the .* tier\\b|\\bcall \\/v1\\/[a-z0-9/-]+ .*instead\\b/i",
-   "/\\btoo large\\b|\\bover the .* limit\\b|\\bpayload too large\\b/i",
+   "/\\binput is too long for\\b|\\btoo large\\b|\\bover the .* limit\\b|\\bpayload too large\\b/i",
    "/\\bno external (x402|MPP|x402 or MPP) seller (matched|is eligible)\\b.*\\ball of them are below\\b/i"
   ],
   "src/report-grounding.js": [

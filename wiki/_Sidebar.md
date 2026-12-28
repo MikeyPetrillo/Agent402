@@ -21,6 +21,7 @@
 - [[Buying at Volume|Buying-at-Volume]]
 - [[Content Pipeline|Content-Pipeline]]
 - [[MCP Connector]]
+- [[A2A Endpoint|A2A]]: agent to agent
 - [[Adapters]]
 - [[Model Provider|Model-Provider]]: for use with OpenClaw
 - [[agent402-client]]: the buyer SDK

@@ -72,7 +72,7 @@ export function fingerprintsDocument({ tools, endpoint, baseUrl = "", plainNames
 // algorithm (sha256 over the RFC 8785 canonical JSON) over what an HTTP buyer
 // relies on, so an agent that pinned a route can tell when it changed: the
 // method and path, the price rule, the input schema, the 200 output schema
-// /openapi.json publishes (responseSchemaFor, from the tool's documented
+// /openapi-full.json publishes (responseSchemaFor, from the tool's documented
 // example) and the description. Signed with the receipt key under its own
 // typ while one is loaded, like the connector's document.
 
@@ -138,7 +138,7 @@ export function catalogFingerprintsDocument({ catalog, baseUrl = "", slug = null
     algorithm: "sha256",
     canonicalization: "RFC 8785 (JCS)",
     covers: [...CATALOG_FINGERPRINT_FIELDS],
-    use: "Each fingerprint is sha256 over the canonical JSON of the route's method, path, priceRule (list price; quoted from the body with its range; or priced by the model named), inputSchema, outputSchema (the 200 schema /openapi.json publishes) and description. Pin it when you approve a route and review the route again when it changes. ?slug=<slug> narrows the rows; listFingerprint covers every route.",
+    use: "Each fingerprint is sha256 over the canonical JSON of the route's method, path, priceRule (list price; quoted from the body with its range; or priced by the model named), inputSchema, outputSchema (the 200 schema /openapi-full.json publishes) and description. Pin it when you approve a route and review the route again when it changes. ?slug=<slug> narrows the rows; listFingerprint covers every route.",
     connector: `${baseUrl}/mcp${FINGERPRINTS_SUBPATH}`,
     listFingerprint: whole,
     routes: rows.length,

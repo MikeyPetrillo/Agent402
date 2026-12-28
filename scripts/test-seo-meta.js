@@ -9,11 +9,16 @@
 //   node scripts/test-seo-meta.js                      # offline unit
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-seo-meta.js   # + booted sweep
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { metaDescription, metaTitle, fitTitle, trimWords, META_DESCRIPTION_MAX, META_TITLE_MAX, SERP_TITLE_MAX } from "../src/seo-meta.js";
+import { metaDescription, metaTitle, fitTitle, trimWords, sentenceFit, firstFit, META_DESCRIPTION_MIN, META_DESCRIPTION_MAX, META_TITLE_MAX, SERP_TITLE_MAX } from "../src/seo-meta.js";
 import { guidePage, guideSlugs } from "../src/guides.js";
 import { sampleMeta, SAMPLES } from "../src/sample-reports.js";
 import { categoryPage, CATEGORIES } from "../src/pages.js";
-import { docsPage } from "../src/docs.js";
+import { docsPage, docsSlugs } from "../src/docs.js";
+import { integrationPage, integrationSlugs } from "../src/integration-pages.js";
+import { skillPackPage, skillSlugs } from "../src/skills.js";
+import { blogPost, blogPosts } from "../src/blog.js";
+import { learnPage, learnSlugs } from "../src/learn.js";
+import { insiderPage, fundPage, dossierPage, SEED_TICKERS, SEED_MANAGERS } from "../src/programmatic-pages.js";
 import { ORG_SAME_AS } from "../src/org-profiles.js";
 
 let pass = 0, fail = 0;
@@ -35,6 +40,55 @@ ok(d2.length <= META_DESCRIPTION_MAX && /word\.$/.test(d2), "with no sentence en
 ok(metaDescription("  spaced   out\n\ntext  ") === "spaced out text", "whitespace is normalised");
 const priced = "Cited reports, $2 to $5 by card and $0.60 to $1.10 for an agent paying per call: deep research, company dossier, fund 13F, insider flow, market brief, SEC filings, domain security, Solana token risk evidence, FDA recalls.";
 ok(/\$2 to \$5/.test(metaDescription(priced)), "the reports description keeps its prices after the cut (test-price-prose depends on it)");
+
+// --- a full stop in an abbreviation is not a sentence end ------------------------
+{
+  const TAIL = " and then a clause that runs on well past the end of the space there is for it";
+  for (const [text, want] of [
+    ["Example Inc. (EX) from its SEC filings", ""], ["EXAMPLE CORP. holds shares", ""], ["Example and Co. files reports", ""], ["Example Ltd. of London", ""],
+    ["Rates come from the U.S. Treasury each day", ""], ["J. P. Example runs it", ""], ["Example S.p.A. and Example N.V. file", ""], ["Read No. 5 first", ""],
+    ["It opens. Example Inc. files next", "It opens."], ["Filed Dec. 31 by the fund. More here", "Filed Dec. 31 by the fund."],
+    ["Names, dates, etc. are read. More here", "Names, dates, etc. are read."],
+    ["The answer is no. It ends there", "The answer is no."], ["Runs on x402. Then more", "Runs on x402."], ["Is it up? Then more", "Is it up?"], ["It works! Then more", "It works!"],
+  ]) ok(sentenceFit(text + TAIL, 80) === want, `cut at a sentence, not an abbreviation: "${text}" gives "${want}" (got "${sentenceFit(text + TAIL, 80)}")`);
+  const second = "Example Inc. from its SEC filings, with annual results and a year of filings.";
+  ok(firstFit([`Example Inc. ${"word ".repeat(40)}.`, second]) === second && firstFit(["Example Company. " + "word ".repeat(40), second]) === second, "a candidate that comes to a name alone gives way to the next one");
+  ok(firstFit(["Too short."]) === "Too short." && firstFit([]) === "", "with nothing longer, the longest that fits is kept");
+}
+
+// --- every page type that fits its description from candidates --------------------
+{
+  const B = "https://agent402.tools", ENT = { amp: "&", quot: '"', "#39": "'", lt: "<", gt: ">" };
+  const descOf = (html) => ((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "").replace(/&(amp|quot|#39|lt|gt);/g, (_, e) => ENT[e]);
+  const says = (kind, rows) => {
+    const bad = rows.filter(([, d]) => d.length < META_DESCRIPTION_MIN || d.length > META_DESCRIPTION_MAX || !/[.!?]["')]?$/.test(d));
+    ok(rows.length > 0 && bad.length === 0, `${kind}: every description is whole and ${META_DESCRIPTION_MIN} to ${META_DESCRIPTION_MAX} characters (${rows.length} pages)${bad.length ? `: ${JSON.stringify(bad.slice(0, 5))}` : ""}`);
+  };
+  says("guides", guideSlugs().map((s) => [s, descOf(guidePage(B, s))]));
+  says("docs", docsSlugs().map((s) => [s, descOf(docsPage(B, s))]));
+  says("integrations", integrationSlugs().map((s) => [s, descOf(integrationPage(B, s, {}))]));
+  says("skill packs", skillSlugs().map((s) => [s, descOf(skillPackPage(B, s, {}))]));
+  says("blog posts", blogPosts().map((p) => [p.slug, descOf(blogPost(B, p.slug))]));
+  says("learn", learnSlugs().map((s) => [s, descOf(learnPage(B, s))]));
+  says("report samples", Object.keys(SAMPLES).map((p) => [p, sampleMeta(p, B).description]));
+  says("tool categories", Object.keys(CATEGORIES).map((c) => [c, descOf(categoryPage(B, { "POST /api/x": { name: "X", slug: "x", category: c, price: "$0.001", description: "x", tags: [] } }, c))]));
+  // The report pages take the filer's name as filed: every way a name ends in
+  // an abbreviation, short and long, on every ticker and fund we list.
+  const NAMES = ["Example Inc.", "EXAMPLE & EXAMPLE INC.", "Example Holdings, Inc.", "Example Corp.", "Example & Co.", "Example Ltd.", "Example Bros. Holdings Co., Ltd.", "Example S.p.A.", "Example N.V.", "U.S. Example Bancorp", "J. P. Example & Co.", "Example International Business Machines Holdings Group, Inc.", "Example plc", "E"];
+  const dossier = (name) => ({ name, cik: "0000320193", industry: "Electronic Computers and Related Peripheral Equipment", sic: "3571", exchanges: [], tickers: [], activity: { total: 174, byForm: [], reasons: [] }, financials: { rows: [{ revenue: 37.4e9, end: "2025-12-31" }] }, latest10K: { filingDate: "2026-02-14" } });
+  const insider = (name) => ({ name, rows: [], filingsInWindow: 12, windowDays: 90 });
+  const fund = (name) => ({ name, reportDate: "2026-09-30", filedDate: "2026-11-14", holdingsAvailable: true, totalHoldings: 4100, totalValueUsd: 9.1e10, rows: [], holdings: [] });
+  const nameOnly = (rows) => rows.filter(([n, d]) => d.replace(/[.\s]+$/, "") === n.replace(/[.\s]+$/, ""));
+  for (const [kind, slugs, page] of [
+    ["company profiles", SEED_TICKERS, (t, name) => dossierPage({ ticker: t, data: name ? dossier(name) : null, baseUrl: B })],
+    ["insider pages", SEED_TICKERS, (t, name) => insiderPage({ ticker: t, data: name ? insider(name) : null, baseUrl: B })],
+    ["fund pages", SEED_MANAGERS.map((m) => m.slug), (s, name) => fundPage({ slug: s, data: name ? fund(name) : null, baseUrl: B })],
+  ]) {
+    const rows = slugs.flatMap((s, i) => [[null, i], [NAMES[i % NAMES.length], i], ...(i === 0 ? NAMES.map((n) => [n, i]) : [])].map(([n]) => [n || s, descOf(page(s, n))]));
+    says(kind, rows);
+    ok(nameOnly(rows).length === 0, `${kind}: no description is only a name (${slugs.length} listed, ${NAMES.length} kinds of name)`);
+  }
+}
 
 // --- titles -------------------------------------------------------------------
 ok(metaTitle("Pricing - Agent402") === "Pricing - Agent402", "a short title is unchanged");

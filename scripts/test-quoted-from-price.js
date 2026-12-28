@@ -116,7 +116,7 @@ try {
   B = srv.url;
   ok((await fetch(`${B}/health`)).ok, "server booted (paid mode, stub facilitator)");
   const pricing = await (await fetch(`${B}/api/pricing`)).json();
-  const openapi = await (await fetch(`${B}/openapi.json`)).json();
+  const openapi = await (await fetch(`${B}/openapi-full.json`)).json();
   const llmsFull = (await (await fetch(`${B}/llms-full.txt`)).text()).split("\n");
   const quoted = pricing.endpoints.filter((e) => e.quoted);
   ok(quoted.length >= 6 && quoted.some((e) => e.slug === "decide"), `the quoted routes are listed, decide among them (${quoted.map((e) => e.slug).join(", ")})`);
@@ -126,10 +126,10 @@ try {
     ok(row.fromUsd === row.quoteRange?.minUsd && row.fromUsd > 0 && row.quoteRange.maxUsd >= row.fromUsd, `${row.slug}: /api/pricing fromUsd is the range's floor (${row.fromUsd})`);
     const op = openapi.paths?.[row.path]?.[row.method.toLowerCase()];
     const info = op?.["x-payment-info"]?.price;
-    ok(info?.mode === "dynamic" && Number(info.min) === row.fromUsd, `${row.slug}: /openapi.json's dynamic price starts at it (${info?.min})`);
+    ok(info?.mode === "dynamic" && Number(info.min) === row.fromUsd, `${row.slug}: /openapi-full.json's dynamic price starts at it (${info?.min})`);
     const inSummary = /\(from (\$[0-9.]+)\/call/.exec(op?.summary || "")?.[1];
     const inDescription = /quoted per request from the body, from (\$[0-9.]+)/.exec(op?.description || "")?.[1];
-    ok(inSummary === label && inDescription === label && Number(label.slice(1)) === row.fromUsd, `${row.slug}: /openapi.json says from ${label} (summary ${inSummary}, description ${inDescription})`);
+    ok(inSummary === label && inDescription === label && Number(label.slice(1)) === row.fromUsd, `${row.slug}: /openapi-full.json says from ${label} (summary ${inSummary}, description ${inDescription})`);
     const line = llmsFull.find((l) => l.startsWith(`- ${row.slug} | ${row.method} ${row.path} |`));
     const wide = row.quoteRange.maxUsd > row.quoteRange.minUsd;
     ok(line && line.split(" | ")[2] === (wide ? `from ${label}` : row.price), `${row.slug}: the /llms-full.txt line reads ${wide ? `from ${label}` : row.price} (${line?.split(" | ")[2]})`);

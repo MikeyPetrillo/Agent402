@@ -5,7 +5,7 @@
 // is held to a booted server's own answers by scripts/test-seller-ads-serve.js.
 import { NOT_CHARGED } from "./not-charged.js";
 import { SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, SELLER_ADS_PATH, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdsMax, sellerAdsReadFirst, sellerAdsUsdc } from "./sponsored-switch.js";
-import { AD_GUIDE_PATH, SELLER_AD_REFUND_LINE, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_DECLINE_REASONS, sellerAdSendLine } from "./seller-ads-copy.js";
+import { AD_GUIDE_PATH, SELLER_AD_END_EARLY, SELLER_AD_REFUND_LINE, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_WHERE, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_DECLINE_REASONS, sellerAdSendLine, sellerAdPayPhrase } from "./seller-ads-copy.js";
 import { OPEN_RATE_MIN_SHOWN } from "./seller-ad-report.js";
 import { AD_TEXT_MIN, AD_TEXT_MAX, AD_NAME_MAX, AD_ACCEPTS_MAX, OWNER_PROOF_PATH } from "./seller-ads-rules.js";
 
@@ -41,7 +41,7 @@ function md(baseUrl = "") {
   return `
 An ad puts your own paid API in front of people and agents who look for tools on
 Agent402. It costs
-${SELLER_AD_PRICE} for ${SELLER_AD_DAYS} days, paid once${usdc ? ", by card, or in USDC where the checkout offers it" : " by card"}. Nothing renews.
+${SELLER_AD_PRICE} for ${SELLER_AD_DAYS} days, paid once${usdc ? "," : ""} ${sellerAdPayPhrase()}. Nothing renews.
 [Place an ad](${SELLER_ADS_PATH}).
 
 You do not need an ad to be found. A [free listing](/sell) and its ranking are
@@ -49,7 +49,11 @@ the same with or without one.
 
 ## Who can buy one
 
-- A business based in the United States, for now.
+- A business in almost every country. The [order page](${SELLER_ADS_PATH}#sa-closed) names
+  the few we don't sell ads to.
+- Some countries' tax laws make us ask for your business's tax number. The order
+  page says if yours does. In the EU and the UK, a business without a VAT number
+  can give its registration number instead.
 - You run a paid address on your own site: an unpaid call to it answers 402
   with an x402 price that a standard client can pay.
 - Your service is none of the kinds the [advertising
@@ -73,7 +77,7 @@ promise no number of showings, clicks or sales.
 Your ad says what the service does in ${AD_TEXT_MIN} to ${AD_TEXT_MAX} characters. Its name is at
 most ${AD_NAME_MAX} characters. Searches are matched on the name, that text and the path
 of your address. On a marketplace page, the page's own search or category is
-matched the same way. The page of a chain shows the ad only when your address takes
+matched the same way; a directory search that lists no service shows no ad. The page of a chain shows the ad only when your address takes
 payment on that chain. The homepage shows running ads in turn.
 
 An ad matches a search when it holds the rarest word of the search and more than
@@ -119,8 +123,8 @@ shows after that search.
    If you already serve that file, add the field to it.
 3. **Press the button** on your private page. We read the record, call your
    address without paying, and screen the names${read ? " and the payment\n   addresses" : ", the words and the payment\n   addresses"}. You pay only after every check passes.
-4. **Pay** on the card page that opens when every check has passed and a place is
-   free. The card must be billed in the United States.
+4. **Pay** on the ${usdc ? "payment" : "card"} page that opens when every check has passed and a place is
+   free. ${usdc ? "A" : "The"} card must be billed in the country of your business.
 ${read ? `5. **We read the ad** before it starts, normally within one business day. It keeps
    its place and its days have not begun.
 6. **It starts** once we approve it, and we write to you. Its ${SELLER_AD_DAYS} days count from
@@ -165,7 +169,8 @@ ${Object.values(SELLER_AD_DECLINE_REASONS).map((r) => `- ${r}`).join("\n")}
 day in progress counted as unused. While we pause an ad its time stops, for at
 most ${SELLER_AD_PAUSE_MAX_DAYS} days. ${SELLER_AD_REFUND_LINE}${usdc ? ` ${SELLER_AD_USDC_REFUND_LINE}` : ""}
 
-Nothing is refunded if you broke the terms or ask us to end the ad early.
+Nothing is refunded if you broke the terms.
+${SELLER_AD_END_EARLY}
 The [advertising terms](${ADVERTISING_TERMS_PATH}#outside-services) are the full rules.
 
 ## Order by API
@@ -192,7 +197,7 @@ A check that fails answers 422 and says what to fix:
 
 ${json(a.failed)}
 
-When all pass it answers 200 with the card page, where a person pays:
+When all pass it answers 200 with the ${usdc ? "payment" : "card"} page, where a person pays:
 
 ${json(a.passed)}
 

@@ -52,7 +52,7 @@
 // answer.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { keepAnswerCharges } from "./answer-charges.js";
-import { settledBeforeRun } from "./settle-first.js";
+import { settledBeforeRun, settleFirstStarted, finalBeforeHandler } from "./settle-first.js";
 
 export const NOT_CHARGED = "Nothing was charged.";
 
@@ -207,4 +207,42 @@ const ANY_CHARGE_CLAIM = /(?:\b(?:not|never)|n['\u2019]t)\s+(?:be\s+|been\s+)?(?
  *  claim would be false and the gate states the payment's state itself. */
 export function withoutChargeSentences(text) {
   return String(text ?? "").split(/(?<=[.!?;])\s+/).filter((s) => !ANY_CHARGE_CLAIM.test(s)).join(" ").trim();
+}
+
+// THE FIELD ON A FAILED RUN. A wallet payment is settled after the handler,
+// and an error answer cancels it; a credits debit is taken on a 200 only. So
+// when a run that this server started under such a payment ends in an error,
+// nothing was charged, and the answer says it in the field every other
+// refusal uses (`charged: false`): a client that holds a signed payment
+// against its caps can let it go. Read when the error is written, and left
+// out wherever the money may have moved or that is not known here: a payment
+// settled before its run, or whose settlement was started; one that was final
+// before the request; one the replay guard did not hand to this request (it
+// may have been used by another); any other rail; a 402, whose own fields
+// name the settlement.
+const CLAIMED = Symbol("a402.paymentClaimedHere");
+/** The replay guard handed this x402 payment to this request and no other. */
+export function markPaymentClaimedHere(req) {
+  try { Object.defineProperty(req, CLAIMED, { value: true, enumerable: false, configurable: true }); } catch { /* the field is left out */ }
+}
+/** Whether an error answered to this request now charged nothing. */
+export function failedRunUncharged(req) {
+  if (!req || typeof req !== "object") return false;
+  if (!(req[CLAIMED] === true || (Object.hasOwn(req, "creditsSettled") && req.creditsSettled === true))) return false;
+  return !settledBeforeRun(req) && !settleFirstStarted(req) && !finalBeforeHandler(req);
+}
+/** Middleware: `charged: false` on each JSON error answer of such a run that
+ *  says nothing of the charge itself. */
+export function sayFailedRunUncharged() {
+  return (req, res, next) => {
+    const prior = res.json;
+    res.json = function unchargedAwareJson(body) {
+      let out = body;
+      try {
+        if (res.statusCode >= 400 && res.statusCode !== 402 && isPlain(body) && body.error !== undefined && body.charged === undefined && failedRunUncharged(req)) out = { ...body, charged: false };
+      } catch { out = body; }
+      return prior.call(this, out);
+    };
+    next();
+  };
 }

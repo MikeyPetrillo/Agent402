@@ -132,6 +132,12 @@ try {
   ok(prBig && Number(amountOf(prBig)) > Number(amountOf(prReal)), `the bigger turn quotes MORE than the small one (${amountOf(prBig)} > ${amountOf(prReal)}) - size is priced, never unpriced`);
   const bigFlat = await post("/v1/messages", big);
   ok(bigFlat.status === 413, `the same body on the flat /v1/messages keeps the 100 KB limit -> 413 (got ${bigFlat.status})`);
+  // Each 413 names the limit its own route's parser holds.
+  const said = async (path, body) => { const r = await fetch(`${B}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  const flat413 = await said("/v1/messages", JSON.stringify({ model: "x", pad: "a".repeat(150_000) }));
+  ok(flat413.status === 413 && /over the 100 KB limit/.test(flat413.body.hint) && /\/v1\/metered\//.test(flat413.body.hint), `the flat tier's 413 names 100 KB and the metered route (${flat413.status} ${flat413.body.hint})`);
+  const metered413 = await said("/v1/metered/messages", JSON.stringify({ model: "x", pad: "a".repeat(1_100_000) }));
+  ok(metered413.status === 413 && /over the 1 MB limit/.test(metered413.body.hint) && !/100 KB/.test(metered413.body.hint) && !metered413.body.metered, `the metered tier's 413 names 1 MB (${metered413.status} ${metered413.body.hint})`);
 
   // 4. The tier's own cap still speaks past the parser: 200k chars is a clean 402 at the
   //    cap-refusal quote (the handler's 400 fires after payment; the parser must not 413 first).

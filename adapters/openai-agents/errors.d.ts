@@ -43,6 +43,8 @@ declare class Agent402ErrorBase extends Error {
   paid?: boolean | "unknown";
   /** The amount held against the spending caps for a sent payment whose outcome is unknown. */
   heldUsd?: number;
+  /** On a call whose payment may have been taken and whose answer did not arrive: until when (ISO time) the same call can be repeated for that answer. The message says what the repeat does. */
+  repeatUntil?: string;
 }
 /** A paid tool was called with no way to pay, or a tool credits cannot pay for
  *  was called with a credits key alone. Nothing was signed or charged. */
@@ -243,6 +245,7 @@ export interface ToolErrorResult {
     slug?: string;
     paid?: boolean | "unknown";
     heldUsd?: number;
+    repeatUntil?: string;
     limit?: string;
     needs?: Record<string, unknown>;
     /** The link of a paid run still going (ASYNC_JOB_PENDING). */

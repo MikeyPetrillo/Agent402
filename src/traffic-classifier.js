@@ -86,9 +86,9 @@ export const KNOWN_INDEXERS = Object.freeze([
 // The surfaces an indexer pulls. A client that fetches two of these and no
 // tool is discovery traffic whatever its User-Agent says.
 export const DISCOVERY_PATHS = new Set([
-  "/api/pricing", "/openapi.json", "/.well-known/x402", "/.well-known/x402.json", "/.well-known/x402-services.json",
+  "/api/pricing", "/openapi.json", "/openapi-full.json", "/.well-known/x402", "/.well-known/x402.json", "/.well-known/x402-services.json",
   "/llms.txt", "/api/find", "/api/route", "/api/index", "/api/leaderboard", "/api/stats", "/health", "/api/reliability",
-  "/.well-known/agent-card.json", "/.well-known/agent.json", "/.well-known/agent-registration.json", "/sitemap.xml", "/robots.txt",
+  "/.well-known/agent-card.json", "/.well-known/agent.json", "/.well-known/agent-registration.json", "/.well-known/api-catalog", "/.well-known/agent-skills/index.json", "/sitemap.xml", "/robots.txt",
 ]);
 
 const HAS_DATA_DIR = existsSync("/data");

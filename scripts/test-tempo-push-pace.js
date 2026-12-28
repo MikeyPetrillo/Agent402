@@ -23,12 +23,16 @@ import "./lib/file-mode.js";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
+import { waitUntil } from "./lib/wait-until.js";
+import { SEC_MAX_WAIT_MS, SEC_WINDOW_MS } from "../src/tools/sec-rate.js";
 
 let pass = 0, fail = 0, rig = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 // More reads from one caller than one start a second clears inside the
 // pace's longest wait (ten seconds).
 const BURST = 13;
+// What the unpaid line takes at one start a second (SEC_MAX_WAIT_MS over SEC_WINDOW_MS, rounded up).
+const LINE = Math.ceil(SEC_MAX_WAIT_MS / SEC_WINDOW_MS);
 let cikSeq = 1000;
 const route = () => { const cik = ++cikSeq; return { method: "GET", path: `/api/edgar-filings?cik=${cik}&limit=1`, cik }; };
 const SUBMISSIONS = { name: "Example Co", tickers: ["EXM"], exchanges: ["NYSE"], filings: { recent: { form: ["10-K"], filingDate: ["2026-01-02"], reportDate: ["2025-12-31"], accessionNumber: ["0000000000-26-000001"], primaryDocument: ["a.htm"], primaryDocDescription: ["10-K"] } } };
@@ -84,8 +88,14 @@ try {
   const w = await rig.wallet("tempo");
   const pullCreds = [];
   for (let i = 0; i < BURST + 2; i++) { const r = route(); pullCreds.push({ r, h: await rig.credentialFor(w, r) }); }
-  const sat = pullCreds.slice(0, BURST).map(({ r, h }) => rig.send(r, h));
-  await sleep(400);
+  let turnedAway = 0;
+  const sat = pullCreds.slice(0, BURST).map(({ r, h }) => rig.send(r, h).then((x) => { if (busy(x)) turnedAway++; return x; }));
+  // Sent together is not arrived together: on a loaded host the last of them
+  // reached the pace over 400 ms after the first, and a read sent on the open
+  // socket then stood ahead of them as an unpaid read may. A full line answers
+  // the next read 503 at once and holds LINE - 1 waiting, so the reads turned
+  // away, the reads started and those waiting add up to the whole burst.
+  ok(await waitUntil(() => turnedAway >= 1 && turnedAway + (reads() - r1) + LINE - 1 >= BURST, { deadlineMs: 9_000 }), `control: the line filled and the whole burst is accounted for before the two reads below are sent (${turnedAway} turned away, ${reads() - r1} started)`);
   // The line is now full of this wallet's reads. One more from it is an
   // unpaid read: answered 503 at once, or (a place having opened meanwhile)
   // admitted behind the wallet's own waiting reads. A paid read joins the

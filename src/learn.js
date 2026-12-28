@@ -4,6 +4,7 @@
 // from a local boot of this server (Base USDC entry kept, the payTo address
 // replaced with a placeholder); the live 402 lists one accepts entry per
 // accepted chain. Each entry's `summary` is reused verbatim by /llms-full.txt.
+import { KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, KEYED_REPLAY_RULES_PATH } from "./idempotency-limits.js";
 import { getWalletHtml } from "./get-a-wallet.js";
 import { siteOrgRef } from "./site-org.js";
 import { GUIDE_SITE, GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink, guideText } from "./ask402-links.js";
@@ -190,7 +191,7 @@ export const LEARN = [
         { code: X402_CLIENT },
       ]],
       ["What happens when a call fails", [
-        P(`On this server the tool runs before settlement, and settlement completes only for a successful response. An error, a timeout or an upstream failure cancels the payment, so nothing moves. You can check it from the response you hold: no ${C("PAYMENT-RESPONSE")} header means you were not charged on x402. ${LATE_SETTLE_EXCEPTION} Send an ${C("Idempotency-Key")} header and a retry of a call that was already served and paid replays the first answer.`),
+        P(`On this server the tool runs before settlement, and settlement completes only for a successful response. An error, a timeout or an upstream failure cancels the payment, so nothing moves. You can check it from the response you hold: no ${C("PAYMENT-RESPONSE")} header means you were not charged on x402. ${LATE_SETTLE_EXCEPTION} Send an ${C("Idempotency-Key")} header, and a retry within 10 minutes with the same key and the same payer brings the first answer back: see <a href="${KEYED_REPLAY_RULES_PATH}">the retry rules</a>.`),
       ]],
     ],
     links: [["/what-is-x402", "x402 and MPP on Agent402"], ["/x402-test", "Test your x402 client against a real 402"], ["/guides/x402-in-5-minutes", "x402 in 5 minutes"], ["/integrations/client", "agent402-client"], ["/tools/hash", "hash, the tool in the example"]],
@@ -238,7 +239,7 @@ export const LEARN = [
     sections: [
       ["Payment as an HTTP auth scheme", [
         P(`The web already has a way for a server to say "you need to present something before I answer": the ${C("WWW-Authenticate")} and ${C("Authorization")} headers defined in RFC 9110, the mechanism behind login prompts. MPP adds a scheme to it called ${C("Payment")}. A server challenges with ${C("WWW-Authenticate: Payment")}, the client answers with ${C("Authorization: Payment")}, and a successful answer carries a signed ${C("Payment-Receipt")}.`),
-        P(`MPP and x402 express the same idea in different headers. A server can speak both on one route at one price, and every paid route on this server does.`),
+        P(`MPP and x402 express the same idea in different headers. A server can speak both on one route at one price, and every route a wallet pays on this server does.`),
       ]],
       ["Anatomy of a challenge", [
         P(`This is the challenge this server sends for ${C("POST /api/hash")}:`),
@@ -305,7 +306,7 @@ export const LEARN = [
         P(`Some routes price a request by its size rather than a flat fee. The metered model routes quote each request from its body, and a buyer paying through a Permit2 allowance settles actual usage plus the per-request fixed part the quote carries (${PREPAID} is debited actual usage), under that quote.`),
       ]],
       ["What is charged, and what is not", [
-        `<ul><li>A successful answer is charged once, and carries a receipt.</li><li>A failed call (an error, a timeout, an upstream outage) is not charged on x402, because settlement runs after the tool and only on success; a Tempo transfer sent before the call is recorded as owed and repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}</li><li>A retry with the same ${C("Idempotency-Key")} and the same credential replays the first answer instead of paying again.</li><li>Reading the 402 quote is free.</li></ul>`,
+        `<ul><li>A successful answer is charged once, and carries a receipt.</li><li>A failed call (an error, a timeout, an upstream outage) is not charged on x402, because settlement runs after the tool and only on success; a Tempo transfer sent before the call is recorded as owed and repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}</li><li>A retry within 10 minutes with the same ${C("Idempotency-Key")} and input replays the first answer instead of paying again ${KEYED_REPLAY_WHO}. ${KEYED_REPLAY_ELSE}</li><li>Reading the 402 quote is free.</li></ul>`,
       ]],
       ["Paying at volume", [
         P(`Signing and settling every request on chain is the right shape for occasional calls and the wrong one for thousands. ${creditsSalesEnabled() ? "Two options avoid it: a prepaid credits key (one card purchase, then a Bearer header on each call, debited per success) or, with a wallet on Base, a one-time Permit2 approval so metered calls settle actual usage plus the per-request fixed part the quote carries. Both keep the per-request price; only the settlement changes." : "With a wallet on Base, a one-time Permit2 approval lets metered calls settle actual usage plus the per-request fixed part the quote carries, under the quoted ceiling; the per-request price stays the same, only the settlement changes. A prepaid credits key bought earlier also avoids per-call signing (new keys are not on sale)."}`),

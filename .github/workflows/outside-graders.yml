@@ -9,7 +9,8 @@
 # grader measured and no item at warn or fail closes it. Which grader, item or
 # level it was is in this job's log only. At most two reads of one host and
 # twenty in a run, no redirects, no key, spends nothing. Unset secret: nothing
-# is read and nothing pages.
+# is read, no issue is touched, and the run ends as failed with the title "Not
+# checked": a run that read nothing never shows as a pass.
 name: Outside graders read (weekly)
 
 on:
@@ -84,4 +85,13 @@ jobs:
             fi
           elif [ "$DECISION" = "close" ] && [ -n "$OPEN" ]; then
             gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+      # Last, so the steps above ran: a run that read nothing is not a pass.
+      - name: Say so when nothing was checked
+        if: always() && steps.read.outcome == 'success'
+        run: |
+          if [ "$(cat out/decision.txt 2>/dev/null || true)" = "unchecked" ]; then
+            echo "**Not checked.** No grader list is set, so nothing was read." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Not checked::No grader list is set, so nothing was read"
+            exit 1
           fi

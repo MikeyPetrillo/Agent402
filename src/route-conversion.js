@@ -1,12 +1,15 @@
 // Attributes a settled call to the /api/route or /api/find answer the same
 // caller got in the previous 30 minutes. Hashed caller (never the ip); counts
 // only. /api/find is the control: a lexical answer with no judge in it.
-import { callerHash } from "./wish.js";
+import { createHmac, randomBytes } from "node:crypto";
 import { capturePostHogRouteConversion, capturePostHogRouteAnswers } from "./posthog.js";
 
+// Good in this process alone, and never stored: no code outlives it.
+const KEY = randomBytes(32);
+const callerOf = (ip) => createHmac("sha256", KEY).update(String(ip || "?")).digest("hex").slice(0, 16);
 const WINDOW_MS = 30 * 60_000;
 const MAX = 20_000;
-const recent = new Map(); // callerHash -> { at, source, topSlug, topOurs, judged, slugs, unpaidNoted }
+const recent = new Map(); // callerOf(ip) -> { at, source, topSlug, topOurs, judged, slugs, unpaidNoted }
 const tally = new Map();  // `${source}|${judged}|${topOurs}|${synthetic}` -> count, flushed hourly
 
 // "reordered": the judge picked a row. "tie": the judge found rows that fit
@@ -34,8 +37,7 @@ export function noteRouteAnswer(ip, body, now = Date.now(), { source = "route", 
   const t = `${source}|${judged}|${topOurs}|${!!synthetic}`;
   tally.set(t, (tally.get(t) || 0) + 1);
   if (synthetic) return;
-  const key = callerHash(ip, now);
-  if (!key) return;
+  const key = callerOf(ip);
   if (recent.size >= MAX) recent.delete(recent.keys().next().value);
   const slugs = rows.map((r) => String(r?.slug || "")).filter(Boolean);
   recent.set(key, { at: now, source: String(source), topSlug: String(top?.slug || ""), topOurs, judged, slugs, unpaidNoted: false });
@@ -48,8 +50,7 @@ export function noteRouteAnswer(ip, body, now = Date.now(), { source = "route", 
 // purchase that follows a free try still attributes: at most one unpaid and
 // one paid conversion per answer.
 export function noteRoutePurchase(ip, slug, now = Date.now(), { rail = "unknown", wire = null, paid = false } = {}) {
-  const key = callerHash(ip, now);
-  if (!key) return null;
+  const key = callerOf(ip);
   const hit = recent.get(key);
   if (!hit || now - hit.at > WINDOW_MS) return null;
   if (paid) recent.delete(key);

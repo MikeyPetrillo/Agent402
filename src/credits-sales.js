@@ -8,6 +8,7 @@ import { MALFORMED_KEY_MESSAGE } from "./credits-key-intake.js";
 import { stateDbEnabled } from "./state-db.js";
 import { creditsSetupNeeds } from "./card-setup.js";
 import { isHostedService } from "./operator-identity.js";
+import { a2aEnabled, A2A_LEGAL_DATE } from "./a2a-switch.js";
 
 // The sentence every surface that says credits never expire carries beside it
 // (scripts/test-credits-inactive-copy.js). The years and the state depend on
@@ -283,7 +284,7 @@ export function withConnectorDate(html, today = new Date().toISOString().slice(0
   return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${creditsConnectorOn() && CONNECTOR_PRIVACY_DATE > own && CONNECTOR_PRIVACY_DATE <= today ? CONNECTOR_PRIVACY_DATE : own}.`);
 }
 /** The terms version a credits checkout records: the date /terms prints now. */
-export const creditsTermsVersion = () => legalSwitchDate(legalSwitchDate(legalSwitchDate(creditsLegalDate(TERMS_VERSION), "FORM_INBOX", { on: formInboxDataServed(), textDate: FORM_INBOX_TERMS_DATE }), "SELLER_ADS", { on: false }), "CREDITS_MPP_PURCHASE", { on: creditsApiPurchaseOn(), textDate: CREDITS_PURCHASE_TERMS_DATE });
+export const creditsTermsVersion = () => legalSwitchDate(legalSwitchDate(legalSwitchDate(legalSwitchDate(creditsLegalDate(TERMS_VERSION), "FORM_INBOX", { on: formInboxDataServed(), textDate: FORM_INBOX_TERMS_DATE }), "SELLER_ADS", { on: false }), "CREDITS_MPP_PURCHASE", { on: creditsApiPurchaseOn(), textDate: CREDITS_PURCHASE_TERMS_DATE }), "A2A_ENDPOINT", { on: a2aEnabled(), textDate: A2A_LEGAL_DATE });
 
 // AGENT TOP-UPS PAID FROM A WALLET. Off unless CREDITS_MPP_PURCHASE=on exactly,
 // and then only while credits are on sale and everything the route rests on is
@@ -369,6 +370,10 @@ export function creditsKeyQualifier() { return creditsSalesEnabled() ? "" : " al
 // own wording while they are not; while they are, the one scoped sentence.
 export const WALLET_NO_SIGNUP = "Paying from a wallet needs no signup and no API key.";
 export function noSignupSentence(off) { return creditsSalesEnabled() ? WALLET_NO_SIGNUP : off; }
+/** How a wallet buyer's "no API key" is said beside the card way: the credits key first while credits are sold. */
+export const keyOrWalletPhrase = () => (creditsSalesEnabled() ? "paid with a prepaid credits key bought by card, or from a wallet with no signup" : "no API key, the wallet is the account");
+/** "prepaid credits bought by card, or " in front of a sentence that names the wallet way; empty while credits are not sold. */
+export const cardFirst = () => (creditsSalesEnabled() ? "prepaid credits bought by card, or " : "");
 // "No accounts" said of the whole service, scoped the same way.
 export function noAccountsSentence(off) {
   return creditsSalesEnabled() ? "Paying from a wallet needs no account and no password; prepaid credits are managed by signing in with an emailed code." : off;

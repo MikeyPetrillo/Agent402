@@ -16,7 +16,7 @@ import {
   directReadFails, directReadStatus, upstreamOutageVerdict, accessRefusalStatus,
   bundleLegAnswer, bundleOutageVerdict, declaresUpstreamHosts, legRefusalStatus,
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
-  directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict,
+  directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict, serverLogStepReadVerdict,
   isMarkedOutage, MARKED_SOURCE_READS, directMarkedReadFails, keyedMarkedSourceReads, markedSourceReads, ALCHEMY_KEYED_LANES,
   isBusyMarkedOutage, busyPairEntries, markedReadState, directMarkedReadAnswer, isCommonsBusyCode,
 } from "./lib/upstream-outage.js";
@@ -616,6 +616,7 @@ try {
     const packRoot = join(work, "pack-tree");
     mkdirSync(join(packRoot, "src", "tools"), { recursive: true });
     writeFileSync(join(packRoot, "src", "tools", "bls-stub-kit.js"), `export const T = [{ route: "GET /api/bls-a", slug: "bls-a", upstreamHosts: ["api.bls.gov"], handler: () => read() }, { route: "GET /api/bls-b", slug: "bls-b", upstreamHosts: ["api.bls.gov"], handler: () => read() }, { route: "POST /api/ct-stub", slug: "ct-stub", upstreamHosts: ["crt.sh"], handler: () => read() }, { route: "GET /api/other-src", slug: "other-src", upstreamHosts: ["other.example"], handler: () => read() }];\n`);
+    writeFileSync(join(packRoot, "src", "tools", "slow-stub-kit.js"), `export const T = [{ route: "GET /api/slow-src", slug: "slow-src", upstreamHosts: ["slow.example"], handler: () => read("https://slow.example/v1/forecast?latitude=1") }];\n`);
     writeFileSync(join(packRoot, "src", "tools", "kit-ct-stub.js"), `const BASE = "https://crt.sh/";\nexport const T = [{ route: "GET /api/kit-ct", slug: "kit-ct", handler: () => read(BASE) }];\n`);
     writeFileSync(join(packRoot, "src", "tools", "bare-stub-kit.js"), `export const T = [{ route: "GET /api/bare", slug: "bare-tool", handler: () => compute() }, { route: "GET /api/calc", slug: "calc-tool", handler: () => compute() }];\n`);
     const REFUSED = "The U.S. Bureau of Labor Statistics API did not answer or refused the read (the publisher's own limit or outage); retry shortly. Nothing was charged.";
@@ -713,7 +714,7 @@ try {
     // excused only when every failed step that ran is excused by a single-tool
     // rule against a host the PACK declares, and every other step never ran.
     {
-      writeFileSync(join(packRoot, "src", "tools", "skill-runner.js"), `export const PACK_STEPS = {\n  "bls-pack": {\n    mode: "chain",\n    upstreamHosts: ["api.bls.gov"],\n    steps: [{ slug: "bls-a" }, { slug: "calc-tool" }],\n  },\n  "ct-pack": {\n    mode: "fanout",\n    upstreamHosts: ["crt.sh"],\n    steps: [{ slug: "ct-stub" }],\n  },\n  "silent-pack": {\n    mode: "chain",\n    steps: [{ slug: "bls-a" }],\n  },\n  "other-pack": {\n    mode: "chain",\n    upstreamHosts: ["crt.sh"],\n    steps: [{ slug: "bls-a" }],\n  },\n};\n`);
+      writeFileSync(join(packRoot, "src", "tools", "skill-runner.js"), `export const PACK_STEPS = {\n  "bls-pack": {\n    mode: "chain",\n    upstreamHosts: ["api.bls.gov"],\n    steps: [{ slug: "bls-a" }, { slug: "calc-tool" }],\n  },\n  "ct-pack": {\n    mode: "fanout",\n    upstreamHosts: ["crt.sh"],\n    steps: [{ slug: "ct-stub" }],\n  },\n  "slow-pack": {\n    mode: "fanout",\n    upstreamHosts: ["slow.example"],\n    steps: [{ slug: "slow-src" }],\n  },\n  "silent-pack": {\n    mode: "chain",\n    steps: [{ slug: "bls-a" }],\n  },\n  "other-pack": {\n    mode: "chain",\n    upstreamHosts: ["crt.sh"],\n    steps: [{ slug: "bls-a" }],\n  },\n};\n`);
       const step = (slug, error, extra = {}) => ({ slug, statusCode: 503, error, ...extra });
       const blockedStep = { slug: "calc-tool", statusCode: 422, error: "need 6 observations", blocked: true, after: ["bls-a"] };
       const answer = (pack, failedSteps) => ({ error: `No step in the "${pack}" pack succeeded, so there is nothing to return.`, tool: `skill-${pack}`, pack, failedSteps });
@@ -819,6 +820,62 @@ try {
       setLog(row({ status: 502 }));
       r = await sweep({ ...ct502, error: "crt.sh returned HTTP 429" });
       ok(r.failed, `(pack log) a 429 answer needs a recorded 429, not a 5xx (${r.lines[0]})`);
+      // Our own limit passing on a source we chose: the log's row is our abort,
+      // so the runner's read of that very request, held to the same limit, decides.
+      {
+        const LIMIT = "A source this tool reads did not answer within our 15 s limit; your input is not the cause - retry shortly";
+        const late = { slug: "ct-stub", ok: false, statusCode: 504, error: LIMIT };
+        const asked = [];
+        const sweepRead = async (step, answer, over = {}) => {
+          const logged = [];
+          const g = createPackGrader({ read: byHost(crtAnswers), readWithin: async (u, ms) => { asked.push([u, ms]); return answer; }, root: packRoot, log: (l) => logged.push(l) });
+          const json = { summary: "1/2 steps succeeded", steps: [{ slug: "calc-tool", ok: true }, step] };
+          await g.judge(json, ["calc-tool", "ct-stub"], { ...win, ...over });
+          return { ...g.grade({ slug: "p", status: 200, json, toolSlugs: ["calc-tool", "ct-stub"], notOurs: { test: () => false } }), logged };
+        };
+        const abort = row({ status: undefined, error: "AbortError" });
+        const none = { status: 0, text: "", ms: 15_000 }, answers = { status: 200, text: "{}", ms: 900 };
+        // The stub tool that declares its source by host with no read of the runner's own (kit-ct reads BASE).
+        const plain = { ...late, slug: "slow-src" };
+        const slowUrl = "https://slow.example/v1/forecast?latitude=1";
+        const slowRow = row({ host: "slow.example", url: slowUrl, status: undefined, error: "AbortError" });
+        setLog(slowRow);
+        r = await sweepRead(plain, none, { pack: "slow-pack" });
+        ok(!r.failed && asked.length === 1 && asked[0][0] === slowUrl && asked[0][1] === 15_000 && r.logged.some((l) => /slow\.example gave the server AbortError and fails the runner's direct read of the same request too \(no answer within 15 s\)/.test(l)), `(pack limit) our 15 s limit on a source that gives the runner no answer in 15 s either is excused, and named (${r.logged.join(" | ")})`);
+        for (const st of [503, 429]) { r = await sweepRead(plain, { ...answers, status: st }, { pack: "slow-pack" }); ok(!r.failed, `(pack limit) and when the runner is answered HTTP ${st}`); }
+        r = await sweepRead(plain, answers, { pack: "slow-pack" });
+        ok(r.failed && r.logged.some((l) => /not excused: slow\.example answers the runner's direct read of the same request \(HTTP 200 in 900 ms\), so the server not getting it is ours/.test(l)), `(pack limit) control: a source that answers the runner makes it ours: FAILS, the reason printed (${r.logged.join(" | ")})`);
+        r = await sweepRead(plain, { ...answers, status: 400 }, { pack: "slow-pack" });
+        ok(r.failed, "(pack limit) control: a 4xx to the runner is an answer: FAILS");
+        const before = asked.length;
+        for (const [what, rows, step, over] of [
+          ["nothing recorded", [], plain, {}],
+          ["a request of another shape", [row({ ...slowRow, url: "https://slow.example/undefined" })], plain, {}],
+          ["a request to a host the tool does not name", [abort], plain, {}],
+          ["a row outside the call", [{ ...slowRow, t: 5000 }], plain, {}],
+          ["a keyed request", [{ ...slowRow, keyed: true, url: undefined }], plain, {}],
+          ["a host the pack does not declare", [slowRow], plain, { pack: "bls-pack" }],
+          ["our own 500 in the same words", [slowRow], { ...plain, statusCode: 500 }, {}],
+          ["our own failed DNS lookup", [slowRow], { ...plain, statusCode: 504, error: "A source this tool reads could not be reached: this server's DNS lookup for its host failed; this is on our side, not your input - retry shortly" }, {}],
+        ]) {
+          setLog(...rows);
+          r = await sweepRead(step, none, { pack: "slow-pack", ...over });
+          ok(r.failed, `(pack limit) control: ${what}: FAILS, whatever the runner would read`);
+        }
+        ok(asked.length === before, "(pack limit) and in none of those is the source read at all");
+        // The catalog sweep's rule for a pack none of whose steps ran, and for the tool alone.
+        setLog(slowRow);
+        const packAnswer = { error: 'No step in the "slow-pack" pack succeeded, so there is nothing to return.', pack: "slow-pack", failedSteps: [{ slug: "slow-src", statusCode: 504, error: LIMIT }] };
+        const pv2 = (got) => packOutageVerdict({ pack: "slow-pack", status: 502, body: packAnswer, read: byHost(crtAnswers), readWithin: async () => got, root: packRoot, logPath: flapLog, t0: 900, t1: 1100 });
+        ok((await pv2(none))?.verdict === "upstream" && (await pv2(answers))?.verdict === "fail", "(pack limit) the catalog sweep reads a pack's fields by the same rule, both ways");
+        const held = [];
+        const tool = (fails) => upstreamOutageVerdict({ slug: "slow-src", status: 504, body: { error: LIMIT }, t0: 900, t1: 1100, logPath: flapLog, root: packRoot, readFails: async (u, o) => { held.push(o?.deadlineMs); return fails; } });
+        ok((await tool(true)).verdict === "upstream" && (await tool(false)).verdict === "fail" && held.every((h) => h === 15_000), "(pack limit) and the tool sweep reads the tool's own answer so, the runner's read held to the same 15 s");
+        // The real tree: the request the energy pack's solar step makes is one its definition builds, on a host the pack declares.
+        setLog(row({ host: "api.open-meteo.com", url: "https://api.open-meteo.com/v1/forecast?latitude=33.4&longitude=-112.1&hourly=global_tilted_irradiance", status: undefined, error: "AbortError" }));
+        const real = (got) => serverLogStepReadVerdict({ slug: "solar-forecast", statusCode: 504, error: LIMIT, packHosts: packUpstreamHosts("energy-weather"), t0: 900, t1: 1100, logPath: flapLog, readWithin: async () => got });
+        ok((await real(none)).verdict === "upstream" && (await real(answers)).verdict === "fail", `(pack limit) the energy-weather pack's solar step, whose source timed out in CI, is judged by the runner's read (${(await real(answers)).reason})`);
+      }
       // The row must be a keyless GET of the request the definition builds.
       for (const o of [{ keyed: true, url: undefined }, { method: "POST" }, { url: "https://crt.sh/undefined?q=x" }]) {
         setLog(row(o));

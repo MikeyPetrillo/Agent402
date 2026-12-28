@@ -99,12 +99,12 @@ ${softwareBlock()}`,
   },
   refunds: {
     path: "/refunds", title: "Refunds", lead: (who) => `Refunds for payments made to this server are set by its operator. ${esc(who.sentence)}`,
-    body: (who) => `${who.refundUrl ? P(`Read the operator's refund policy: ${ext(who.refundUrl, who.refundUrl)}.`) : P("The operator has not published a refund policy for this server. Ask the operator for it before you rely on it for paid work.")}
+    body: (who, { answer = "" } = {}) => `${who.refundUrl ? P(`Read the operator's refund policy: ${ext(who.refundUrl, who.refundUrl)}.`) : P("The operator has not published a refund policy for this server. Ask the operator for it before you rely on it for paid work.")}
 ${P(contactLine(who))}
 ${P(`What the software itself does with a payment when a call fails (when a call is charged, and what is recorded as owed back) is published as data: <a href="${REFUND_TERMS_PATH}">${REFUND_TERMS_PATH}</a>.`)}
 ${H2("lookup", "Check a payment")}
-${P("For a payment made from a wallet: enter the settlement transaction to see whether an amount is recorded as owed back for it and whether it was repaid. The answer is JSON.")}
-<form action="/api/refunds" method="GET" style="margin:0 0 var(--sp-5);"><label for="op-tx" style="display:block;margin:0 0 var(--sp-2);">Transaction hash, signature or id</label><input type="text" id="op-tx" name="tx" required autocomplete="off" spellcheck="false" style="width:100%;max-width:var(--measure);margin:0 0 var(--sp-3);"><button type="submit" class="btn btn-secondary">Look it up</button></form>
+${P("For a payment made from a wallet: enter the settlement transaction to see whether an amount is recorded as owed back for it and whether it was repaid.")}
+${answer}<form action="/refunds#lookup" method="POST" style="margin:0 0 var(--sp-5);"><label for="op-tx" style="display:block;margin:0 0 var(--sp-2);">Transaction hash, signature or id</label><input type="text" id="op-tx" name="tx" autocomplete="off" spellcheck="false" style="width:100%;max-width:var(--measure);margin:0 0 var(--sp-3);"><button type="submit" class="btn btn-secondary">Look it up</button></form>
 ${P(`The refund clauses published at ${esc(HOSTED_HOST)} cover that hosted service only.`)}
 ${softwareBlock()}`,
   },
@@ -139,7 +139,7 @@ export function operatorNoticePage(baseUrl, kind, opts = {}) {
   <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">${k.lead(who, opts)}</p>
 </header>
 <section style="${col}padding-bottom:var(--sp-8);">
-  ${k.body(who)}
+  ${k.body(who, opts)}
 </section>
 ${ledgerFooterCompact()}`;
   return ledgerShell({

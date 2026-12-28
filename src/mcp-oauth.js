@@ -70,6 +70,7 @@ import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE, mailOffText } from "./credits-account.js";
 import { consentPage, consentErrorPage, OAUTH_CONSENT_PATH } from "./mcp-oauth-page.js";
 import { START_APPS_PATH } from "./next-step-copy.js";
+import { CHECKOUT_CANCELED } from "./credits-page.js";
 import { CLAUDE_DIRECTORY_PATH, CLAUDE_DIRECTORY_DOCS_PATH } from "./claude-directory.js";
 
 export const ACCESS_PREFIX = "a402m_";
@@ -957,7 +958,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       let p;
       try { p = await pending(req, req.query.rid); } catch { return errPage(res, 503, "Sign-in is unavailable", "Try again in a moment."); }
       if (!p) return expired(res);
-      return render(res, String(req.query.rid), p);
+      return render(res, String(req.query.rid), p, req.query.canceled === "1" ? { message: CHECKOUT_CANCELED } : {});
     });
 
     // Back from a card purchase started here: the key is claimed, and a code
@@ -1067,7 +1068,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         if (!r.email) return render(res, rid, p, { error: "Sign in with your email first.", status: 400 });
         if (await over("buy", netKey(ip), cfg.sendsPerIp())) return render(res, rid, p, { error: slowDownText(cfg.windowMs() / 1000), status: 429, retryAfter: cfg.windowMs() / 1000 });
         try {
-          const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}` }, country: saleLocationOf(req).buyerCountry, door: "connector", noCrypto: resourceGroupOf(r.resource) === "directory" || cryptoWithheldForRequest(req) });
+          const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}&canceled=1` }, country: saleLocationOf(req).buyerCountry, door: "connector", noCrypto: resourceGroupOf(r.resource) === "directory" || cryptoWithheldForRequest(req) });
           return noStore(res).redirect(303, co.url);
         } catch (e) {
           if (e?.buyerSafe) return render(res, rid, p, { error: String(e.message).slice(0, 200), status: e.statusCode === 429 ? 429 : 400, retryAfter: e.retryAfter });

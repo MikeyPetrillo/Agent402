@@ -17,13 +17,33 @@
       '<div class="report-actions"><a class="btn btn-primary" href="' + esc(install) + '" target="_blank" rel="noopener">Add to Claude</a><a class="btn btn-secondary" href="/start" target="_blank" rel="noopener">Another app</a></div>' +
       '<p class="note">No key is needed for this. Grok Build and Claude Code take this address too: <span class="mono mono-wrap">' + esc(connector) + '</span></p>';
   }
+  // The tool the buyer came from (src/credits-run.js toolCameFrom): the link
+  // back stands over the card, or in it while the key is shown once.
+  var from = document.getElementById("back-to-tool"), backLink = from ? from.querySelector("a") : null;
+  // The ready examples (src/credits-start.js), when this server offers any: under
+  // the key, and again when the page is opened or reloaded later.
+  function canTry(s) { return !!(window.a402CreditsStart && s.keyId && document.getElementById("credits-start")); }
+  function trySteps(s) {
+    if (backLink) return '<p>No code needed: run it on its own page, paid from this balance.</p><p class="report-actions"><a class="btn btn-primary" href="' + esc(backLink.getAttribute("href")) + '"' + (s.status === "minted" ? ' target="_blank" rel="noopener"' : '') + '>' + esc(backLink.textContent) + '</a>' + (canTry(s) ? '<a class="btn btn-secondary" id="try-now" href="#start-here">Try another tool here</a>' : '') + '</p>';
+    return canTry(s) ? '<p>No code needed: you can run a paid tool right here, paid from this balance. <a class="btn btn-primary" id="try-now" href="#start-here">Try a tool now</a></p>' : '';
+  }
+  function startHere(s) {
+    // What to do with it (src/credits-start.js): runs name the key id, never the key.
+    var host = document.getElementById("start-here");
+    if (window.a402CreditsStart && s.keyId && host && !host.firstChild) window.a402CreditsStart.mount(host, { keyId: s.keyId });
+    // "Try a tool now" goes to the examples and opens the first one; nothing runs until its own button is pressed.
+    var t = canTry(s) ? document.getElementById("try-now") : null;
+    if (t) t.addEventListener("click", function () {
+      var first = document.querySelector('#start-here [data-choice]');
+      if (first && first.getAttribute("aria-expanded") !== "true") first.click();
+    });
+  }
   function render(s) {
+    if (from) from.hidden = s.status === "minted" || s.status === "claimed";
     if (s.status === "minted") {
-      // The ready examples under the key (src/credits-start.js), when this server offers any.
-      var canTry = !!(window.a402CreditsStart && s.keyId && document.getElementById("credits-start"));
       app.innerHTML = '<div class="status status-left">' +
         '<div class="eyebrow">Credits loaded · $' + esc(s.balanceUsd) + '</div>' +
-        (canTry ? '<p>No code needed: you can run a paid tool right here, paid from this balance. <a class="btn btn-primary" id="try-now" href="#start-here">Try a tool now</a></p>' : '') +
+        trySteps(s) +
         claudeSteps() +
         '<div' + (claude ? ' class="th-key"' : '') + '><h2 class="status-h1-near">' + (claude ? 'For your own code: your key, shown once' : 'Your key. Shown once.') + '</h2>' +
         '<p>Copy it now and keep it secret; we also emailed it to you. We keep only a scrambled copy, so we cannot show it again. In your own code, send it on any paid tool as <span class="mono">Authorization: Bearer &lt;key&gt;</span>.</p>' +
@@ -41,18 +61,12 @@
         try { navigator.clipboard.writeText(s.key).then(function () { b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); }, no); } catch (e) { no(); }
       });
       try { if (window.a402CodeBlocks) window.a402CodeBlocks(app); } catch (e) {}
-      // What to do with it (src/credits-start.js): runs name the key id, never the key.
-      if (window.a402CreditsStart && s.keyId) window.a402CreditsStart.mount(document.getElementById("start-here"), { keyId: s.keyId });
-      // "Try a tool now" goes to the examples and opens the first one; nothing runs until its own button is pressed.
-      var t = canTry ? document.getElementById("try-now") : null;
-      if (t) t.addEventListener("click", function () {
-        var first = document.querySelector('#start-here [data-choice]');
-        if (first && first.getAttribute("aria-expanded") !== "true") first.click();
-      });
+      startHere(s);
       return;
     }
     if (s.status === "claimed") {
-      app.innerHTML = '<div class="status status-left">' + claudeSteps() + '<div' + (claude ? ' class="th-key"' : '') + '><h2>Key already claimed</h2><p>The key for this purchase was shown once and emailed to you (key id <span class="mono">' + esc(s.keyId || "") + '</span>, balance $' + esc(s.balanceUsd) + '). For safety it cannot be shown again. Lost it? Sign in on your balance page to issue a new one, add to the balance or run a tool with no code.</p><p class="status-act"><a class="btn btn-primary" href="/credits/account">Open your balance page</a> <a class="btn btn-secondary" href="/credits">Buy another pack</a></p></div></div>';
+      app.innerHTML = '<div class="status status-left">' + (s.balanceUsd != null ? '<div class="eyebrow">Credits loaded · $' + esc(s.balanceUsd) + ' left</div>' : '') + trySteps(s) + claudeSteps() + '<div' + (claude ? ' class="th-key"' : '') + '><h2 class="status-h1-near">Your key was already shown</h2><p>The key for this purchase was shown once and emailed to you (key id <span class="mono">' + esc(s.keyId || "") + '</span>). For safety it cannot be shown again. Lost it? Sign in on your balance page to issue a new one, add to the balance or run a tool with no code.</p><p class="status-act"><a class="btn btn-primary" href="/credits/account">Open your balance page</a> <a class="btn btn-secondary" href="/credits">Buy another pack</a></p></div></div>';
+      startHere(s);
       return;
     }
     // Where a refund still to come goes: a payment made in USDC goes back in
@@ -73,11 +87,19 @@
   if (!id) { render({ status: "not_found" }); return; }
   // The thanks page's own read sends this browser's reveal cookie, so a key
   // the payment webhook minted first is still shown here, once.
+  // A read that did not reach us (the host's edge answers 502 in a shape of its
+  // own while the server restarts) or that we could not answer says nothing of
+  // the purchase: it is read again, and never said to be missing.
+  var misses = 0;
+  function missed() {
+    if (++misses > 8) { app.innerHTML = '<div class="status"><h2>We could not read your purchase just now</h2><p>If you paid, your credits are safe and we email your key. Reload this page in a few minutes to look again; do not pay twice.</p></div>'; return; }
+    app.innerHTML = '<div class="status"><h2><span class="spin"></span>Still looking up your purchase</h2><p>This is taking longer than usual. This page looks again on its own; do not pay twice.</p></div>';
+    setTimeout(claim, Math.min(30000, 2500 * misses));
+  }
   function claim() {
     fetch("/credits/thanks/claim?session=" + encodeURIComponent(id), { credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
-      .then(render)
-      .catch(function () { render({ status: "not_found" }); });
+      .then(function (r) { return r.json().catch(function () { return null; }); }, function () { return null; })
+      .then(function (s) { if (!s || !s.status || s.status === "error") missed(); else render(s); });
   }
   claim();
 })();

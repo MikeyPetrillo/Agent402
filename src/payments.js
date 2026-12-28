@@ -1,4 +1,6 @@
 import { ConfigError } from "./config-error.js";
+import { examplePointer, isExamplePointer, withToolPointers } from "./openapi-request.js";
+export { examplePointer, isExamplePointer, isShortenedExampleString } from "./openapi-request.js";
 import { pushAll } from "./spread-safe.js";
 import { readJsonCapped } from "./capped-body.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
@@ -1124,7 +1126,7 @@ export const BAZAAR_SCHEMA_MAX_BYTES = Number(process.env.BAZAAR_SCHEMA_MAX_BYTE
 // buyer's HTTP client has a fixed header budget (Node's fetch reads at most
 // 16 KB of response headers), and the challenge shares it with
 // every chain offer, the MPP challenge and the security headers. The full input
-// schema with its descriptions is in /openapi.json.
+// schema with its descriptions is at /openapi.json?tool=<slug>.
 export const BAZAAR_INPUT_SCHEMA_MAX_BYTES = Number(process.env.BAZAAR_INPUT_SCHEMA_MAX_BYTES) || 900;
 // The discovery block as a whole (input example, output example, both
 // schemas) has a budget too; past it the output example gives way to the
@@ -1134,12 +1136,6 @@ export const BAZAAR_DISCOVERY_MAX_BYTES = Number(process.env.BAZAAR_DISCOVERY_MA
  *  first (it is derived from the example, which stays readable), then the
  *  example gives way to the truncation note; a schema never outlives the
  *  example it was read from. A block inside the budget is returned as is. */
-// The pointer that stands in for a sample output too large for the 402. It is
-// recognized by its note, never by a "truncated" field alone: a tool's own
-// sample output often carries one (a paged list), and that is not the pointer.
-const EXAMPLE_POINTER_NOTE = "full example in /openapi.json";
-export const examplePointer = () => ({ truncated: true, note: EXAMPLE_POINTER_NOTE });
-export const isExamplePointer = (ex) => !!ex && typeof ex === "object" && ex.truncated === true && ex.note === EXAMPLE_POINTER_NOTE;
 export function boundDiscoveryBlock(block, maxBytes = BAZAAR_DISCOVERY_MAX_BYTES) {
   if (!block || typeof block !== "object") return block;
   const bytes = (b) => JSON.stringify(b).length;
@@ -1149,7 +1145,7 @@ export function boundDiscoveryBlock(block, maxBytes = BAZAAR_DISCOVERY_MAX_BYTES
   // Long strings in the input example (an inline image, say) give way before
   // the sample output does: the challenge fit shortens them anyway once the
   // listing is over its budget (fitChallenge), so a sample output that fits
-  // beside the shortened input is kept. /openapi.json keeps both whole.
+  // beside the shortened input is kept. the tool's own document has both whole.
   if (bytes(out) > maxBytes && out.input !== undefined && out.output?.example !== undefined && !isExamplePointer(out.output.example)) {
     const shortened = { ...out, input: shortExampleStrings(out.input) };
     if (bytes(shortened) <= maxBytes) return shortened;
@@ -1170,8 +1166,8 @@ export function boundDiscoveryBlock(block, maxBytes = BAZAAR_DISCOVERY_MAX_BYTES
 // lengths, range, format), then the bounds (required stays), then long
 // strings in the input example (an inline image, say). Only then, if still over, its description shortens and its
 // sample output becomes a pointer: those are what a buyer reads to decide, so
-// they go last. /openapi.json keeps every full version. A route under the budget keeps
-// everything, and /openapi.json always carries the full versions.
+// they go last. /openapi.json?tool=<slug> keeps every full version. A route under the budget keeps
+// everything, and that document always carries the full versions.
 // 1,900 keeps the heaviest measured routes near 15.7 KB in all while about 470
 // of 596 keep their full sample output.
 export const CHALLENGE_VARIABLE_MAX_BYTES = Number(process.env.CHALLENGE_VARIABLE_MAX_BYTES) || 1_900;
@@ -1208,14 +1204,12 @@ export function uptoChallengeBytes(uptoAccepts, gasDeclarations = null) {
   const extra = Math.max(0, (Number(uptoAccepts) || 0) - 1) * UPTO_ACCEPT_JSON_BYTES;
   return extra + (gasDeclarations ? JSON.stringify(gasDeclarations).length : 0);
 }
-const LONG_EXAMPLE_STRING = 200;
 // A shortened input string is a placeholder, not a value: a buyer or a sweep
-// that replays the 402's example must take the full one from /openapi.json
+// that replays the 402's example must take the full one from the address it names
 // (scripts/lib/replayable-example.js), or the tool answers 400.
-const SHORTENED_EXAMPLE_RE = /^<\d+ characters; the full example is in \/openapi\.json>$/;
-export const isShortenedExampleString = (v) => typeof v === "string" && SHORTENED_EXAMPLE_RE.test(v);
+const LONG_EXAMPLE_STRING = 200;
 function shortExampleStrings(v) {
-  if (typeof v === "string") return v.length > LONG_EXAMPLE_STRING ? `<${v.length} characters; the full example is in /openapi.json>` : v;
+  if (typeof v === "string") return v.length > LONG_EXAMPLE_STRING ? `<${v.length} characters; ${examplePointer().note}>` : v;
   if (Array.isArray(v)) return v.map(shortExampleStrings);
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shortExampleStrings(x)]));
   return v;
@@ -1343,7 +1337,7 @@ function inputStagesOf(schema) {
 /** `descriptionFirst`: the listing description and the input's enums and
  *  bounds outrank the sample output, so past the input descriptions the
  *  output gives way to the pointer before either is cut (a model-backed route
- *  whose example is a long typed answer; /openapi.json keeps it whole). */
+ *  whose example is a long typed answer; the tool's own document has it whole). */
 export function fitChallenge(slim, description, declare, max = CHALLENGE_VARIABLE_MAX_BYTES, { keepListing = false, descriptionFirst = false } = {}) {
   const size = (b, d) => JSON.stringify(b ? declare(b) : {}).length + String(d || "").length;
   let b = slim, d = description;
@@ -1746,7 +1740,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // say what comes back and when to pick the tool.
   "crypto-price": `Checked live price for one or many coins in any quote currency: the last price with its age and a staleness flag, the gap to a second source in USD with an agree, drift or diverge word, and the 24h move, turnover and size as bands, answered in under a second. Use it when an agent needs a current crypto price it can trust to size, compare or display, or a cheap read to poll on a schedule. ${COINGECKO_ATTRIBUTION}`,
   "bestsellers": "What agents actually pay for across a 500+ tool x402 catalog: the tools ranked by settled calls or distinct buyers over a window you choose, with each one's trend, read from the seller's own sales ledger rather than the chain. Use it when an agent is deciding what to build, what to buy, or what paying demand on x402 looks like this week.",
-  "demand-radar": "What agents keep asking for that nobody serves yet: aggregated, qualified demand clusters from a live agent-demand board, with caller counts and how long each need has persisted. Use it when a seller or an agent is choosing what to build next and wants unmet demand with evidence instead of guesses.",
+  "demand-radar": "What AI agents asked this server for and did not find in the last 180 days: what to build, with callers (counted per day) and outside supply, then each topic's callers, dates, trend, unserved requests and our closest tools with prices and recent sales. Use it when choosing what to build, or how to word a listing.",
   "stock-quote": "End-of-day US equity quote from a licensed feed: last close, day range, consolidated volume, previous close and the change between them, from the consolidated end-of-day summary across all US exchanges and ATSs. Use it when an agent needs a current price for a US stock without an exchange account; indices, FX and crypto are not covered here.",
   "random": "Cryptographically secure randomness: N random bytes as hex, a uniform integer in a range, or a batch of up to 100 values in one call. Use it when an agent needs unpredictable values for nonces, sampling, shuffles or test data and cannot trust its own generator.",
   "block-number": "The latest block number on Ethereum, Base, Polygon, Arbitrum One or OP Mainnet from keyless public nodes with fallback. Use it as the cheapest possible on-chain read: a liveness check for a chain, a timestamp anchor for a query, or the first paid call to prove an x402 client works end to end.",
@@ -3570,7 +3564,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // description + discovery extensions.  Skill packs and tools with rich
   // schemas can push it past ~2900 bytes, which @x402/fetch fails to
   // negotiate.  Cap description and strip bulky output examples here; full
-  // text lives on /api/pricing, /openapi.json, tool pages, and MCP surfaces.
+  // text lives on /api/pricing, /openapi.json?tool=<slug>, tool pages, and MCP surfaces.
   // Bazaar listing copy. The Bazaar caps descriptions at 500 chars (the old
   // 250-char slice here cut every flagship mid-sentence - seen on the live
   // listing 2026-08-19). Flagships get purpose-written "what + when" copy
@@ -3598,7 +3592,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // confidence. Catalog examples are small (p50 178B, max ~1.1KB measured
       // 2026-07-24); the 2KB guard keeps a future oversized example from
       // bloating every 402 for that route — the full example always lives in
-      // /openapi.json.
+      // /openapi.json?tool=<slug>.
       //
       // The example alone is documentation for a HUMAN. A buyer deciding
       // whether to pay is a machine, and a machine reading only an example
@@ -3608,7 +3602,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // It is byte-bounded because the buyer echoes this challenge back inside
       // its payment payload (scripts/test-challenge-size.js): the schema
       // shallows a level at a time to fit and is dropped rather than blow the
-      // budget. The complete typed schema is always in /openapi.json, which
+      // budget. The complete typed schema is always at that address, which
       // the listing links. One copy here, never one per accept: with 13 rails
       // a per-accept schema would cost 13x on every 402.
       // A tool whose published example answers raw bytes (its def's
@@ -3624,14 +3618,14 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       }
       // The license fields every answer of the Open-Meteo tools carries
       // (src/data-attribution.js) are the same on every answer and stay in
-      // /openapi.json's example; the 402 sample is read without them, so they
+      // that document's example; the 402 sample is read without them, so they
       // never take room from the listing's description or its sample.
       // So are the answer-only source credits and the source license note
       // (withoutAnswerOnlyFields).
       const example = withoutAnswerOnlyFields(withoutLicenseFields(slim.output.example));
       const oversized = example !== undefined && JSON.stringify(example).length > 2048;
       // The read-time fields every live answer carries (src/read-time.js) are
-      // listed in /openapi.json and left out here, like the license fields.
+      // listed there and left out here, like the license fields.
       // A route with a written listing schema (BAZAAR_OUTPUT_SCHEMAS) lists it
       // in place of the one typed from its example, beside the same example.
       const written = item?.slug && Object.hasOwn(BAZAAR_OUTPUT_SCHEMAS, item.slug) ? BAZAAR_OUTPUT_SCHEMAS[item.slug] : null;
@@ -3702,7 +3696,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         }
         gatewayExtraFit.set(item, fit);
       }
-      if (fitted.slim) Object.assign(ext, declareFor(fitted.slim));
+      // A pointer then names this tool's own document. Its address is not
+      // charged to the fit: at most some 45 bytes, where a charge took every
+      // input description from the routes at the edge of the budget.
+      if (fitted.slim) Object.assign(ext, declareFor(withToolPointers(fitted.slim, item.slug)));
       if (ext.bazaar) LISTED_BAZAAR.set(route, ext.bazaar);
       const listingDescription = fitted.description;
       // The builder-code and payment-identifier declarations ride as the SDK

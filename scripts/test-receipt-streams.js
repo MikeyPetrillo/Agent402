@@ -451,7 +451,7 @@ try {
     await new Promise((res) => setTimeout(res, 300));
     await ok(balanceOf() === beforeReplay, `credits: the keyed replay takes nothing from the key (${beforeReplay} -> ${balanceOf()})`);
     const fv = verifyReceipt(first.headers.get(RECEIPT_HEADER) || "", { keys: keyDoc.keys, responseBody: againText });
-    await ok(again.status === 200 && again.headers.get("x-idempotent-replay") === "true" && !again.headers.get(RECEIPT_HEADER) && fv.valid && firstText === againText, `credits: a keyed replay is not debited and carries no new receipt; the first verifies against its bytes (${fv.reason})`);
+    await ok(again.status === 200 && again.headers.get("x-idempotent-replay") === "true" && again.headers.get(RECEIPT_HEADER) === first.headers.get(RECEIPT_HEADER) && fv.valid && firstText === againText, `credits: a keyed replay is not debited and carries the first call's receipt, no new one; it verifies against its bytes (${fv.reason})`);
   }
   const doc = await (await fetch(`${rig.url}${CONFORMANCE_PATH}`)).json();
   for (const id of ["credits", "card:checkout"]) {

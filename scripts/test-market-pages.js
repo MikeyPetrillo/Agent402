@@ -106,7 +106,7 @@ for (const c of NEW_CHAINS) {
   // site chrome (ledgerShell's sitewide JSON-LD) legitimately mentions USDC
   // for the other six rails, so a blanket absence check would be wrong.
   ok(html.includes('"asset"</span>: "&lt;USDG token contract address&gt;"'), "robinhood: 402 accept sample names the USDG contract address, not a bare symbol");
-  const manifestIdx = html.indexOf("RAIL MANIFEST");
+  const manifestIdx = html.indexOf("NETWORK DETAILS");
   const manifestBlock = html.slice(manifestIdx, manifestIdx + 1600); // widened for the wires row (x402 + MPP) and the spacing tokens
   ok(manifestBlock.includes("USDG") && !manifestBlock.includes("USDC"), "robinhood: rail manifest asset row reads USDG, never USDC");
 }
@@ -442,6 +442,12 @@ for (const c of NEW_CHAINS) {
   ok(allHtml.includes(`<link rel="canonical" href="${BASE}/marketplace">`), "all view: canonical is /marketplace");
   const baseHtml = marketPage("base", BASE, { snapshot: { sellers: [] }, rail: null, activity: null });
   ok(baseHtml.includes(`<link rel="canonical" href="${BASE}/base">`), "chain view: /base stays self-canonical");
+  {
+    const note = (baseHtml.match(/<p id="base-report"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "";
+    ok(/^<a [^>]*href="https:\/\/[^"]+\/reports\/where-agent-payments-settle"/.test(note) && /using data from the 7 days to December 21, 2026\. Market data and analysis, not investment advice\.$/.test(note), "chain view: /base links the settlement report, with its data window and the not-advice line");
+    ok(baseHtml.indexOf('id="base-report"') > baseHtml.indexOf("</section>", baseHtml.indexOf('id="sellers"')) && baseHtml.indexOf('id="base-report"') < baseHtml.indexOf("machine-readable"), "chain view: the report line stands beside the page's sources, outside the seller list");
+    ok(!marketPage("polygon", BASE, { snapshot: null, rail: null, activity: null, wallet: "0x1111111111111111111111111111111111111111" }).includes('id="base-report"'), "control: no other chain page carries it");
+  }
 
   // The chain pages' breadcrumb JSON-LD and the /.well-known/x402 manifest are
   // machine surfaces too — they must point at /marketplace, not the 301s.
@@ -551,7 +557,7 @@ for (const c of NEW_CHAINS) {
   // Per-chain view: the terminal row carries the mark beside the host.
   const many = Array.from({ length: 13 }, (_, i) => mkSeller(`e${i}.example`, i === 0 ? true : false));
   const chainHtml = marketPage("base", "https://agent402.tools", { snapshot: { sellers: [LOCAL, ...many] }, rail: null, activity: null, wallet: "0x1" });
-  const hostCell = (html, host) => { const i = html.indexOf(`</span>${host}`); return i < 0 ? "" : html.slice(i, html.indexOf("</span>\n", i + host.length + 8)); };
+  const hostCell = (html, host) => { const i = html.indexOf(`<span class="t-host" title="${host}">${host}</span>`); return i < 0 ? "" : html.slice(i, html.indexOf("</span>\n", i + host.length + 8)); };
   ok(/class="t-mark" title="Also reachable over the native MPP wire">MPP</.test(hostCell(chainHtml, "e0.example")), "chain view: mpp:true seller's terminal row carries the MPP mark");
   ok(!/MPP/.test(hostCell(chainHtml, "e1.example")), "chain view: mpp:false seller's terminal row carries no MPP mark");
   ok(!/t-mark/.test(hostCell(chainHtml, "agent402.tools")), "chain view: the host row carries no mark");
@@ -560,8 +566,8 @@ for (const c of NEW_CHAINS) {
     { ...mkSeller("eligible.example", false), routerDispatchEligible: true, routerDispatchReason: "eligible", routerDispatchByChain: { base: { eligible: true, reason: "eligible" } } },
     { ...mkSeller("nonet.example", false), routerDispatchEligible: false, routerDispatchReason: "network_unknown", routerDispatchByChain: { base: { eligible: false, reason: "network_unknown" } } },
     mkSeller("unlabelled.example", false)] }, rail: null, activity: null, wallet: "0x1" });
-  ok(/class="t-mark is-on" title="dispatch: the router will buy from this seller \(eligible\)">dispatch</.test(hostCell(verdictHtml, "eligible.example")), "chain view: an eligible seller's row carries the dispatch mark");
-  ok(/class="t-mark" title="not dispatch-eligible: network unknown">no dispatch</.test(hostCell(verdictHtml, "nonet.example")), "chain view: a non-eligible seller's row names the reason in the mark's title");
+  ok(/class="t-mark is-on" title="the router will buy from this seller \(eligible\)">router buys</.test(hostCell(verdictHtml, "eligible.example")), "chain view: an eligible seller's row carries the dispatch mark");
+  ok(/class="t-mark" title="the router does not buy from this seller now: network unknown">router skips</.test(hostCell(verdictHtml, "nonet.example")), "chain view: a non-eligible seller's row names the reason in the mark's title");
   ok(!/dispatch/.test(hostCell(verdictHtml, "unlabelled.example")), "chain view: a seller the handler did not label gets no dispatch mark");
 }
 
@@ -580,7 +586,7 @@ for (const c of NEW_CHAINS) {
 // crawl cadence, buyer-side gas, and the removal policy.
 {
   const { catalogPayableOn } = await import("../src/market-page.js");
-  const { marketTerminalHtml } = await import("../src/market-terminal.js");
+  const { marketTerminalHtml, TERMINAL_CSS } = await import("../src/market-terminal.js");
   const { crawlIntervalLabel } = await import("../src/crawl-cadence.js");
   const defs = [{ slug: "a" }, { slug: "mem", identityBound: true }, { slug: "rep", longRunning: true }, { slug: "only", onlyNetworks: ["eip155:8453"] }];
   const sol = catalogPayableOn(defs, CHAIN_PAGES.solana.caip2);
@@ -592,7 +598,19 @@ for (const c of NEW_CHAINS) {
   ok(/1 of <a href="\/tools">our 4 tools<\/a> take USDC on Solana/.test(solPage) && !/Every one of/.test(solPage), "solana page states the derived payable count, never 'every tool'");
   const polyPage = marketPage("polygon", "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, payable: poly });
   ok(/3 of <a href="\/tools">our 4 tools<\/a> take USDC on Polygon \(1 tool is offered on Base only\)/.test(polyPage) && !/EVM rails only/.test(polyPage), "an EVM chain page names the real reason (a route offered on Base only), never 'EVM rails only'");
-  ok(/\(2 identity-bound or long-running tools settle on the EVM rails only; 1 tool is offered on Base only\)/.test(solPage), "solana page names both reasons with their counts");
+  ok(/\(2 identity-bound or long-running tools settle on EVM chains only; 1 tool is offered on Base only\)/.test(solPage), "solana page names both reasons with their counts");
+  // A tool a credits key alone pays for: by its property, never by its name.
+  const mixed = catalogPayableOn([{ slug: "a" }, { slug: "b" }, { slug: "keyed", creditsOnly: true }], CHAIN_PAGES.base.caip2);
+  const mixedPage = marketPage("base", "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, payable: mixed });
+  ok(mixed.payable === 2 && mixed.total === 2 && mixed.creditsOnly === 1 && /Every one of <a href="\/tools">our 2 wallet-paid tools<\/a> takes USDC on Base/.test(mixedPage) && /"numberOfItems":2/.test(mixedPage), "a tool that takes only a credits key is not counted as taking USDC");
+  ok(/Every one of <a href="\/tools">our 1 tools<\/a>/.test(marketPage("base", "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, payable: catalogPayableOn([{ slug: "a" }], CHAIN_PAGES.base.caip2) })), "...and with no such tool the sentence says tools");
+  { // Card first while credits are sold.
+    const was = { ...process.env }; process.env.CREDITS_SALES = "on"; process.env.STRIPE_SECRET_KEY = "sk_test_x"; process.env.STRIPE_WEBHOOK_SECRET = "whsec_x";
+    const sold = marketPage("base", "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, payable: mixed });
+    process.env = was;
+    ok(/paid by card with <a href="\/credits">prepaid credits<\/a>, or from a wallet in USDC on Base/.test(sold) && !/The wallet is the account/.test(sold), "credits on sale: the chain page names the card first");
+    ok(/The wallet is the account/.test(mixedPage), "control: credits off, it names the wallet alone");
+  }
   const unknown = marketPage("solana", "https://agent402.tools", { snapshot: { sellers: [LOCAL] } });
   ok(!/Every one of|of <a href="\/tools">our/.test(unknown), "without derived figures the page claims no count");
 
@@ -645,13 +663,13 @@ for (const c of NEW_CHAINS) {
 
 // --- chain-page claims derived from what decides them ------------------------
 {
-  const { marketTerminalHtml } = await import("../src/market-terminal.js");
+  const { marketTerminalHtml, TERMINAL_CSS } = await import("../src/market-terminal.js");
   // Facilitator companies are not named anywhere a chain page renders its own
   // copy (manifest, canary line, sell paragraph), and the sell paragraph links
   // /sell and states the real roster order.
   for (const k of Object.keys(CHAIN_PAGES)) {
     const html = marketPage(k, "https://agent402.tools", { snapshot: { sellers: [LOCAL] } });
-    const own = html.slice(html.indexOf("RAIL MANIFEST"), html.indexOf("machine-readable"));
+    const own = html.slice(html.indexOf("NETWORK DETAILS"), html.indexOf("machine-readable"));
     ok(!/Coinbase|CDP|PayAI|Solvador|GoPlausible|molandak|OpenZeppelin|operator-configured/.test(own), `${k}: page copy names no facilitator company`);
     ok(!/health-based/.test(html) && /ordered by settled calls, then crawl health/.test(html), `${k}: ordering stated as the roster sorts it`);
     ok(/<a href="\/sell">\/sell<\/a>/.test(html), `${k}: /sell is a link`);
@@ -667,7 +685,7 @@ for (const c of NEW_CHAINS) {
   const rh = marketPage("robinhood", "https://agent402.tools", { snapshot: { sellers: [{ ...LOCAL, tools }] }, floorUsd: 0.006 });
   ok(/from \$0\.006 to \$3\.30 a call/.test(rh) && /no call on Robinhood Chain is priced below \$0\.006, as its 402 states/.test(rh), "robinhood: the price range starts at the floor its 402 quotes, and says so");
   const plain = marketPage("base", "https://agent402.tools", { snapshot: { sellers: [{ ...LOCAL, tools }] } });
-  ok(/from \$0\.001 to \$3\.30 a call/.test(plain) && !/premium/.test(plain.split("RAIL MANIFEST")[1] || ""), "base: no premium, no premium wording");
+  ok(/from \$0\.001 to \$3\.30 a call/.test(plain) && !/premium/.test(plain.split("NETWORK DETAILS")[1] || ""), "base: no premium, no premium wording");
   // Router claims match the chains the router spends on.
   ok(routerChainsProse(["base", "algorand", "tempo", "solana"]) === "Base, Algorand, Tempo and Solana", "router chain prose lists the configured spend chains");
   const all = marketPage(null, "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, routerChains: ["base", "solana"] });
@@ -675,12 +693,13 @@ for (const c of NEW_CHAINS) {
   ok(/buys on Base and Solana/.test(all), "filter-bar legend names the router's spend chains");
   // A dispatch badge on a chain the router cannot pay on names the chain it would pay on.
   const seller = { routerDispatchEligible: true, routerDispatchReason: "eligible", routerDispatchByChain: { base: { eligible: true, reason: "eligible" } } };
-  ok(/>dispatch via Base</.test(dispatchBadge(seller, "polygon")), "polygon: an eligible seller reads 'dispatch via Base'");
-  ok(/>dispatch</.test(dispatchBadge(seller, "base")), "base: the badge reads Base's own verdict");
-  ok(/no dispatch &middot; settlement required/.test(dispatchBadge({ ...seller, routerDispatchByChain: { base: { eligible: false, reason: "settlement_required" } }, routerDispatchEligible: false, routerDispatchReason: "settlement_required" }, "base")), "base: an ineligible verdict names its reason");
+  ok(/>router buys via Base</.test(dispatchBadge(seller, "polygon")), "polygon: an eligible seller reads 'dispatch via Base'");
+  ok(/>router buys</.test(dispatchBadge(seller, "base")), "base: the badge reads Base's own verdict");
+  ok(/router skips &middot; settlement required/.test(dispatchBadge({ ...seller, routerDispatchByChain: { base: { eligible: false, reason: "settlement_required" } }, routerDispatchEligible: false, routerDispatchReason: "settlement_required" }, "base")), "base: an ineligible verdict names its reason");
   // The host's terminal row is unranked and its on-chain figures are labelled.
   const term = marketTerminalHtml({ chainName: "Base", rows: [{ host: "agent402.tools", local: true, calls: 9, usd: 1, buyers: 2, tools: 5, routable: true }, { host: "x.example", calls: 5, usd: 1, buyers: 2, tools: 1, routable: true }] });
-  ok(/role="cell">host</.test(term) && /role="cell">001<\/span>\s*<span class="t-c t-c-host" role="cell"><span class="t-dot is-on" aria-hidden="true"><\/span>x\.example/.test(term), "terminal: the host row carries no rank and the first other seller is 001");
+  ok(/role="cell">host</.test(term) && /role="cell">001<\/span>\s*<span class="t-c t-c-host" role="cell"><span class="t-dot is-on" aria-hidden="true"><\/span><span class="t-host" title="x\.example">x\.example<\/span>/.test(term), "terminal: the host row carries no rank and the first other seller is 001");
+  ok(/\.t-host\{[^}]*text-overflow:ellipsis/.test(TERMINAL_CSS) && /\.t-mark\{flex:none/.test(TERMINAL_CSS) && Number(/--t-row-h:(\d+)px/.exec(TERMINAL_CSS)[1]) === Number(/var rowH = (\d+)/.exec(readFileSync(new URL("../assets/js/market-terminal.js", import.meta.url), "utf8"))[1]), "terminal: a long name ends in an ellipsis beside a whole label, and the script's row height is the stylesheet's");
   ok(/ours, own runs incl\./.test(term), "terminal: the host row's figures are labelled as including our own runs");
   // The economy strip says what it counts.
   const econ = marketPage(null, "https://agent402.tools", { snapshot: { sellers: [LOCAL] }, economySnap: { totals: { last7d: { settlements: 5, volumeUsd: 10, payers: 2, merchants: 1 }, last30d: { settlements: 9 } } } });

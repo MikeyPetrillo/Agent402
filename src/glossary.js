@@ -85,7 +85,7 @@ export const GLOSSARY = [
     def: "A tool whose output is a pure function of its input: same request, same answer, with no language model in the serving path. An agent can cache it, retry it safely and verify a paid answer, and a catalog can be tested end to end (every Agent402 tool that CI can run without a third-party key answers its own documented example there).",
     see: [["/tools", "our tools"], ["/blog/why-we-built-agent402", "why deterministic"]] },
   { id: "idempotency-key", name: "Idempotency key", alt: ["Idempotency-Key header", "paid retry"],
-    def: "A caller-chosen header that lets a paid request be retried without paying twice: the seller stores the first settled answer under the key and replays it to an identical retry, and a copy sent while the first is still running gets 409.",
+    def: "A caller-chosen header that lets a paid request be retried without paying twice: the seller replays the first settled answer to an identical retry, and a copy sent while the first still runs gets 409. Here it is an HTTP header; a tool call over MCP carries its key in _meta instead.",
     see: [["/docs", "developer docs"]] },
   { id: "mcp", name: "MCP (Model Context Protocol)", alt: ["MCP server", "MCP connector"],
     def: "The open standard AI assistants use to discover and call tools. Agent402 exposes its catalog as a hosted MCP connector and an npm stdio server, paid over x402 or MPP or with a proof-of-work solve on the free tier.",

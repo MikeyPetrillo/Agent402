@@ -24,7 +24,7 @@ ok(/mppOffersFor\(\{[^}]*identityBound: tool\.identityBound[^}]*longRunning: too
 ok(/tempoOfferedFor\(item\) \? tempoDiscoveryInfo\(\)/.test(offersSrc), "the discovery offers decide with tempoOfferedFor");
 ok(/stripe && !item\.identityBound/.test(offersSrc), "the discovery stripe offer is withheld on identity-bound routes, like the 402");
 ok(/def\.quoteRange = \{ minUsd: floor, maxUsd: Number\.isFinite\(def\.quoteMaxUsd\) && def\.quoteMaxUsd >= floor \? def\.quoteMaxUsd : METERED_MAX_QUOTE_USD \}/.test(serverSrc), "quoted routes publish a range up to their own declared ceiling, else the metered cap");
-ok(/typeof def\.tierQuote === "function"\) def\.quoteRange/.test(serverSrc), "priced-by-model routes publish a range");
+ok(/typeof def\.tierQuote === "function"\) \{?\s*def\.quoteRange/.test(serverSrc), "priced-by-model routes publish a range");
 ok(/amount: range \|\| o\.atRate \? null/.test(pagesSrc), "a ranged route's offers carry a null amount");
 ok(/\.\.\.\(o\.atRate && !range \? \{ amountUsd: fmtUsd\(priceUsd\) \} : \{\}\)/.test(pagesSrc) && /method: "lightning", intent: "charge", currency: "sat", decimals: 0, atRate: true/.test(offersSrc), "an offer priced at a rate (Lightning) carries a null amount and the dollar price in amountUsd, never the dollar price read as sats");
 

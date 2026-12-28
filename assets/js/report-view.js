@@ -488,12 +488,17 @@
     var s = Math.round((Date.now() - startedAt) / 1000);
     el.textContent = s < 60 ? "Working for " + s + "s" : "Working for " + Math.floor(s / 60) + "m " + (s % 60) + "s";
   }
+  var badReads = 0; // reads in a row that said nothing of the report
   async function poll() {
     try {
       var r = await fetch(api + encodeURIComponent(id));
       var s = await r.json();
-      if (render(s)) return;
-    } catch (e) { /* transient; keep polling */ }
+      // An error answer to the read itself (the host's edge while the server
+      // restarts, or ours) says nothing of the report: it is read again.
+      if (r.status >= 400 && s.status === "error") badReads++;
+      else { badReads = 0; if (render(s)) return; }
+    } catch (e) { badReads++; }
+    if (badReads >= 20) { app.innerHTML = '<div class="status"><h2>We can\'t read your report right now</h2><p>Your report is not lost and you do not need to pay again. Reload this page in a few minutes to look again.</p></div>'; return; }
     tickElapsed();
     setTimeout(poll, 3000);
   }

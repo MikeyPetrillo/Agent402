@@ -191,9 +191,9 @@ for (const on of [false, true]) {
     const gs = await (await fetch(`${rig.url}/api/gateway-status`)).json();
     const gsOp = await (await fetch(`${rig.url}/api/gateway-status`, { headers: { "X-Operator-Token": "paid-wires-operator-token-0123456789abcdef" } })).json();
     await ok(JSON.stringify(gs.receiptPostQuantum) === JSON.stringify({ status: on ? "on" : "off" }) && gsOp.receiptPostQuantum.kid === (on ? "pq1-test" : null) && (!on || gsOp.receiptPostQuantum.signed >= 3), `${on ? "on" : "off"}: the status word reads ${gs.receiptPostQuantum?.status}, one word publicly, the counts for the operator`);
-    const spec = await (await fetch(`${rig.url}/openapi.json`)).json();
+    const spec = await (await fetch(`${rig.url}/openapi-full.json`)).json();
     const fetchProps = spec.paths?.[`${R.RECEIPT_FETCH_PATH}/{key}`]?.get?.responses?.[200]?.content?.["application/json"]?.schema?.properties || {};
-    await ok("receipt" in fetchProps && ("postQuantumSignature" in fetchProps) === on, `${on ? "on" : "off"}: the streamed receipt's answer in /openapi.json names postQuantumSignature only while the key is set`);
+    await ok("receipt" in fetchProps && ("postQuantumSignature" in fetchProps) === on, `${on ? "on" : "off"}: the streamed receipt's answer in /openapi-full.json names postQuantumSignature only while the key is set`);
     const guide = await (await fetch(`${rig.url}/guides/verify-signed-receipts`)).text();
     await ok(/Check it offline/.test(guide) && /post-quantum/i.test(guide) === on && /ML-DSA-65/.test(guide) === on, `${on ? "on" : "off"}: the receipts guide describes the second signature only while it is made`);
     const doc = await (await fetch(`${rig.url}${R.RECEIPT_KEYS_PATH}`)).json();

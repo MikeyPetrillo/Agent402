@@ -71,7 +71,7 @@ export function referrerClassOf(referer, ownHost = "") {
 export function discoveryDocOf(path) {
   const p = String(path || "").split("?")[0];
   if (p === "/llms.txt" || p === "/llms-full.txt" || p === "/llms-install.md") return "llms";
-  if (p === "/openapi.json" || p === "/openapi.yaml") return "openapi";
+  if (p === "/openapi.json" || p === "/openapi-full.json" || p === "/openapi.yaml") return "openapi";
   if (p === "/.well-known/x402" || p === "/.well-known/x402.json") return "wellKnown";
   if (p === "/agents.md" || p === "/AGENTS.md") return "agentsMd";
   if (p === "/api/pricing") return "pricing";

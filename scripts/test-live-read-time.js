@@ -210,7 +210,7 @@ const srv = await bootServer({
   env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", TREASURY_YIELD_REFRESH: "off", AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" },
 });
 try {
-  const spec = await (await fetch(`${srv.url}/openapi.json`)).json();
+  const spec = await (await fetch(`${srv.url}/openapi-full.json`)).json();
   const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
   const pathOf = new Map(pricing.endpoints.map((e) => [e.slug, { path: e.path, method: e.method.toLowerCase() }]));
   const propsOf = (slug) => {

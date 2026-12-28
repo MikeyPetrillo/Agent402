@@ -624,9 +624,15 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (65 scripts, one process each)
+# @step 2: Offline suites (70 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
+# What the demand report says is missing, against every tool this server can list (boots a free server)
+t node scripts/test-demand-missing.js
+t node scripts/test-wish-day-key.js
+# Searches counted by topic: one per answer on three routes, cached ones too, numbers only, and what the paid report shows (boots a free server)
+t node scripts/test-search-counts.js
+t node scripts/test-search-record-opt-out.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
 t node scripts/test-corpus-harness.js
 # Correctness corpus, tier 0: every pure-CPU tool on a SECOND input, values asserted (self-booted FREE_MODE, ~3 s)
@@ -721,6 +727,7 @@ t node scripts/test-operator-revenue-visibility.js
 t node scripts/test-mpp-market-page.js
 # Agent wish loop tests (caps, dedup clustering, rate limits, file cap, aggregate shape — offline)
 t node scripts/test-wish.js
+t node scripts/test-wish-served-scores.js
 # Wish-board intent judgment: no key means no calls, a failing upstream changes no row, and no verdict can move a count (offline, stubbed)
 t node scripts/test-wish-classify.js
 # Discovery re-rank: build-vs-alias verdicts, no key means no calls, adverts never reach the build list, /api/find untouched (offline, stubbed)

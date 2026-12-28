@@ -4,16 +4,18 @@
 // stored or logged as a listing, and nothing is paid.
 //
 // What it may send, and no more: the manifest; the OpenAPI document when no
-// manifest is read; robots.txt before anything but the manifest; and one
-// unpaid request to one route that the origin's own document prices, with the
-// verb that document gives it. The caller names an origin and never a route, a
+// manifest is read, or when the manifest prices no route it could ask (a list
+// of bare addresses); robots.txt before anything but the manifest; and one
+// unpaid request to one route that the origin's own documents price, with the
+// verb they give it and the example input they publish for it, if any. Two
+// documents are merged as a crawl merges them (mergeManifestIntoTools). The caller names an origin and never a route, a
 // verb or a body, so this cannot be pointed at an address its owner does not
 // sell. Every request goes through a registration's own reads (`reads`,
 // sellerCheckReads in src/x402-index.js): the public-address guard, its
 // redirect rules, and the per-caller, per-host hourly allowance.
 import { validateSellerDocuments } from "./seller-validate.js";
 import { VALIDATE_BODY_MAX_BYTES } from "./seller-validate-path.js";
-import { normaliseManifestTools, normaliseOpenapiTools, sellerRouteUrl } from "./x402-index.js";
+import { mergeManifestIntoTools, normaliseManifestTools, normaliseOpenapiTools, openapiHasPaymentSignal, openapiProbeExamples, paywallProbeRequest, sellerRouteUrl } from "./x402-index.js";
 import { testnetOnlyRow } from "./testnet-networks.js";
 import { readTextCapped } from "./capped-body.js";
 
@@ -60,17 +62,33 @@ async function checkNow(key, reads, run) {
   const over = { status: 504, body: {} };
   const wait = (e) => ({ status: 429, retryAfterSeconds: held(e), body: { ok: false, origin: key, listed: false, error: "this origin has had its reads for now, or asked us to wait; nothing was listed", retryAfterSeconds: held(e) } });
   let rows = [];
-  for (const [name, path, rowsOf] of [["manifest", "/.well-known/x402", normaliseManifestTools], ["openapi", "/openapi.json", normaliseOpenapiTools]]) {
+  // The seller's published examples, manifest first: for the one request below
+  // only, never in the answer (src/probe-example.js).
+  const examples = new Map();
+  const readers = {
+    manifest: (doc) => normaliseManifestTools(doc, key, { examples }) || [],
+    openapi: (doc) => {
+      const own = normaliseOpenapiTools(doc, key) || [];
+      openapiProbeExamples(doc, key, examples);
+      return mergeManifestIntoTools(rows, own);
+    },
+  };
+  for (const [name, path] of [["manifest", "/.well-known/x402"], ["openapi", "/openapi.json"]]) {
     if (run.over) return over;
     const url = `${key}${path}`;
     try {
       if (name === "openapi" && await reads.robotsForbids(key, path)) { read.push({ url, result: "not read: robots.txt asks us not to" }); continue; }
       if (run.over) return over;
       const res = await reads.document(url, { headers: { accept: "application/json" }, maxBytes: VALIDATE_BODY_MAX_BYTES, timeoutMs: READ_TIMEOUT_MS });
-      input[name] = String(res.html ?? "");
+      const text = String(res.html ?? "");
       read.push({ url, result: "read" });
-      try { rows = rowsOf(JSON.parse(input[name]), key) || []; } catch { rows = []; }
-      break;
+      let doc = null;
+      try { doc = JSON.parse(text); } catch { /* the check below names the cause */ }
+      // Beside a manifest, an OpenAPI document that prices nothing is no fault.
+      if (name === "openapi" && input.manifest !== undefined && !(doc && openapiHasPaymentSignal(doc))) continue;
+      input[name] = text;
+      try { rows = readers[name](doc); } catch { /* the rows read so far stand */ }
+      if (routeToAsk(rows)) break;
     } catch (e) {
       if (held(e)) return wait(e);
       read.push({ url, result: readFailure(e) });
@@ -86,8 +104,9 @@ async function checkNow(key, reads, run) {
       if (await reads.robotsForbids(key, row.route)) read.push({ url: target, method: row.method, result: "not asked: robots.txt asks us not to" });
       else {
         if (run.over) return over;
-        const { res } = await reads.probe(target, { method: row.method, timeoutMs: READ_TIMEOUT_MS, ...(row.method === "POST" ? { headers: { "content-type": "application/json" }, body: "{}" } : {}) });
-        read.push({ url: target, method: row.method, result: `answered HTTP ${res.status}` });
+        const ask = paywallProbeRequest(row, target, examples);
+        const { res } = await reads.probe(ask.target, { method: row.method, timeoutMs: READ_TIMEOUT_MS, ...(row.method === "POST" ? { headers: { "content-type": "application/json" }, body: ask.body } : {}) });
+        read.push({ url: target, method: row.method, result: `answered HTTP ${res.status}`, ...(ask.shape === "example" ? { sent: "your published example" } : {}) });
         if (res.status === 402) {
           const header = res.headers.get("payment-required");
           input.paymentRequired = { status: 402, url: target, method: row.method, headers: { "content-type": String(res.headers.get("content-type") || "none"), ...(header ? { "PAYMENT-REQUIRED": header } : {}) }, body: await readTextCapped(res, BODY_402_MAX_BYTES).catch(() => "") };
@@ -102,10 +121,13 @@ async function checkNow(key, reads, run) {
   const out = validateSellerDocuments(input).body;
   const asked = input.paymentRequired ? null
     : target ? `no 402 was read from ${row.method} ${target}, so this rests on your document alone` : "your document names no route we could ask for its 402 (one with a price, GET or POST, and no placeholder)";
+  const answered402 = out.checks.paymentRequired;
   const { note: _note, notChecked: _notChecked, ...rest } = out;
   return { status: 200, body: {
     ...rest, fetched: true, read,
     ...(asked ? { not402: asked } : {}),
+    // One route's 402 was read here: the note names it, and never asks for it again.
+    ...(out.buyersCanPayNote && answered402?.ok && !answered402.warnings?.some((w) => w.stops) ? { buyersCanPayNote: `the 402 of ${row.method} ${target} was read and nothing in it stops a buyer. Your other routes' payment terms rest on their own 402s, which this check does not ask for` } : {}),
     // A price in a document is not a payment taken: without the 402, unknown.
     ...(asked && out.buyersCanPay === true ? { buyersCanPay: null } : {}),
     note: "Read from your live origin once, as a registration reads it. Nothing was paid, listed or stored.",

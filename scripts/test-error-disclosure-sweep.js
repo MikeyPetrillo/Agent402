@@ -43,7 +43,7 @@
 // (a stub's port included); a SQL statement or a database
 // driver's wording; a setting's name (the variables src/ reads,
 // scripts/lib/env-reads.js). A SQL text, a setting name or a name@version the
-// published documents carry word for word (/api/pricing, /openapi.json,
+// published documents carry word for word (/api/pricing, /openapi-full.json,
 // /llms.txt, /api/skill-packs.json, and a page a route serves to a plain GET)
 // is published, not disclosed. X-Powered-By is never sent.
 //
@@ -356,7 +356,7 @@ for (const [text, kept, why] of [
   });
   try {
     const ports = { bound: Number(new URL(srv.url).port), stubs: [], freeMode: true };
-    const published = await Promise.all(["/api/pricing", "/openapi.json", "/llms.txt", "/api/skill-packs.json"].map(async (p) => (await fetch(srv.url + p)).text()));
+    const published = await Promise.all(["/api/pricing", "/openapi-full.json", "/llms.txt", "/api/skill-packs.json"].map(async (p) => (await fetch(srv.url + p)).text()));
     PUBLISHED = published.join("\n");
     const endpoints = JSON.parse(published[0]).endpoints || [];
     ok(endpoints.length >= 400, `the catalog lists ${endpoints.length} routes`);
@@ -469,7 +469,7 @@ for (const [text, kept, why] of [
   try {
     const stubPort = Number(new URL(rig.F).port);
     const ports = { bound: Number(new URL(rig.url).port), stubs: [stubPort, stripe.address().port] };
-    const published = await Promise.all(["/api/pricing", "/openapi.json", "/llms.txt", "/api/skill-packs.json"].map(async (p) => (await fetch(rig.url + p)).text()));
+    const published = await Promise.all(["/api/pricing", "/openapi-full.json", "/llms.txt", "/api/skill-packs.json"].map(async (p) => (await fetch(rig.url + p)).text()));
     PUBLISHED = published.join("\n");
     const endpoints = JSON.parse(published[0]).endpoints || [];
 

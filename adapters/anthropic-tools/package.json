@@ -1,6 +1,6 @@
 {
   "name": "agent402-messages-tools",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Agent402 tools as tool-use definitions, for use with the Claude Messages API (Agentic Finance over x402 or MPP): one definition per tool of Agent402's 500+ pay-per-call tools, with payment handled by agent402-client. Formerly agent402-anthropic-tools.",
   "type": "module",
   "main": "index.js",
@@ -56,6 +56,6 @@
   },
   "homepage": "https://agent402.tools",
   "dependencies": {
-    "agent402-client": ">=0.15.3 <1.0.0"
+    "agent402-client": "^0.15.4"
   }
 }

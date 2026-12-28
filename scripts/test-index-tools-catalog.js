@@ -63,6 +63,10 @@ const page = (results, extra = {}) =>
   const html = page([tool({ described: false, description: "" })]);
   check("an undescribed tool is still listed", html.includes("A tool"));
   check("and is labelled as the seller's omission", /No description supplied by the seller/.test(html));
+  const given = page([tool({ described: false, description: "", sellerName: "my-api.test", sellerProvided: { untrusted: true, name: "Turn a sentence into capital letters", sellerName: "Shout API" } })]);
+  check("a name that is a sentence is not called a missing description", given.includes("Turn a sentence into capital letters") && !/No description supplied/.test(given));
+  check("the name a seller gives its service stands beside its host", given.includes("calls itself: Shout API") && given.includes("my-api.test"));
+  check("and is not repeated when it is the host", !/calls itself/.test(page([tool({ sellerName: "my-api.test", sellerProvided: { untrusted: true, sellerName: "my-api.test" } })])));
 }
 
 // ── Seller-supplied strings are inert ───────────────────────────────────────

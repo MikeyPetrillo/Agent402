@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (47 scripts, one process each)
+# @step 1: Offline suites (55 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -25,6 +25,9 @@ t node scripts/test-find-operator-quiet.js
 t node scripts/test-free-routing-counts.js
 # /.well-known/search: GET and QUERY rank as /api/find, Markdown, 400/405/413/415, wish and limit shared with /api/find, page head tags (booted)
 t node scripts/test-well-known-search.js
+# /.well-known/api-catalog and /.well-known/agent-skills/index.json: every address named answers with the type stated, the skill digest is the served file's, hosted and self-hosted (booted)
+t node scripts/test-well-known-indexes.js
+t node scripts/test-home-markdown.js
 # Sponsored listings, offline: the fee (list + 50%), campaigns only as a first call paid by card or credits, labeled placement apart from results, the redemption as the allowance's unsettled grant, the caps, no cash path, copy read from the switch
 t node scripts/test-sponsored-listing.js
 # Sponsored listings, booted: switch off is byte-identical with a campaign staged; on, one labeled ad after results on /api/find, /.well-known/search, /search and the connector, organic order unchanged, opt-outs, pause/resume/end, operator routes 404 without the token
@@ -43,7 +46,9 @@ t node scripts/test-seller-ads-usdc.js
 t node scripts/test-seller-lookup.js
 # /openapi.json coverage (every CATALOG tool has a path + operationId + x-price)
 t node scripts/test-openapi-coverage.js
-# /openapi.json schemas: every operation's request and answer schema present, compiling under 2020-12, examples valid, GET tools declare every input (boots free-mode)
+# /openapi.json stays under its byte limit and says what /openapi-full.json says on every operation: price, networks, MPP offers, inputs (boots paid mode, offline)
+t node scripts/test-openapi-compact.js
+# /openapi-full.json schemas: every operation's request and answer schema present, compiling under 2020-12, examples valid, GET tools declare every input (boots free-mode)
 t node scripts/test-openapi-schemas.js
 # agent402-mcp's pre-payment required-field check refuses no published example and no served corpus case; a required field sent under an accepted name counts (boots free-mode)
 t node scripts/test-mcp-required-served.js
@@ -84,6 +89,15 @@ t node scripts/test-mcp-oauth-pages.js
 t node scripts/test-credits-starter-boot.js
 # Credits connector: every answer paid from credits ends with what the debit took, never a balance, never a charge a header names; a long tool answers with a private link, held then debited only on success (real connector, loopback and credits gate over a file store, port 0)
 t node scripts/test-mcp-credits-connector.js
+# The A2A 1.0 endpoint over the connector's loopback and credits gate: protocol shapes, errors, tasks, limits, settle outcomes (offline)
+t node scripts/test-a2a-endpoint.js
+# The A2A endpoint on paid boots, switch on and off: discovery to a paid result, one settlement (stub facilitator)
+t node scripts/test-a2a-paid.js
+t node scripts/test-a2a-debit-paths.js
+# Every way a paid A2A call can fail, six at once on the real server from a wallet: each charge has its answer or its debt (stub facilitator, file stores)
+t node scripts/test-a2a-money-paths.js
+# A paid A2A task and the message that paid for it last their 30 minutes, whatever the header and the number of tasks; a full server refuses before the payment (stub facilitator, memory)
+t node scripts/test-a2a-retention.js
 # Directory connector (/mcp/claude): the allowlist cleared and inside the directory policy, a tool of each denied class refused even when the allowlist names it, the served list, instructions and search held to it, each allowed tool served and charged from credits, a denied slug, a catch-all call, an unlisted input and a payment in the call refused with nothing charged (real kit definitions, real connector and credits gate, port 0)
 t node scripts/test-claude-directory.js
 # The same with by-use billing on (METERED_MEDIA and GATEWAY_METERED_BILLING): a route that settles what it used is listed "up to" its price, and only then
@@ -99,7 +113,7 @@ t node scripts/test-limiter-identity.js
 # Class guard, per-address keys: no key in src/ is built from the raw client address (a template, a Map, a counter or digest) unless folded through limiterKey, every handoff that keys on an address inside folds it, and the cheap ones are driven rotated across a /64 with another /64 and IPv4 as controls (offline)
 t node scripts/test-address-key-fold.js
 
-# @step 2: Offline suites (63 scripts, one process each)
+# @step 2: Offline suites (64 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -195,6 +209,7 @@ t node scripts/test-official-surfaces.js
 t node scripts/test-reliability-envelope.js
 # PostHog analytics proxy abuse controls (R-17 — method allowlist + per-IP cap before the upstream call — spawns child)
 t node scripts/test-posthog-proxy.js
+t node scripts/test-page-views.js
 # Leaderboard scan memory bound (300k synthetic transfers folded in batches; proves the 7d-OOM fix)
 t node scripts/test-leaderboard-memory.js
 # Conversion tools (~970 endpoints, exact + round-trip)

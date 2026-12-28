@@ -13,11 +13,12 @@
 // handler's own validation throws, read earlier. It fails open (no fresh
 // model list, a body another rule refuses, a throw): the gates and the
 // handler then answer as they always have.
-import { canonicalModel, meteredModelVerdict, meteredInputSizeRefusal } from "./tools/llm-gateway-kit.js";
-import { meteredMessagesInputSizeRefusal } from "./tools/llm-messages-kit.js";
-import { meteredResponsesInputSizeRefusal } from "./tools/llm-responses-kit.js";
-import { meteredGeminiInputSizeRefusal, modelOf as geminiModelOf } from "./tools/llm-gemini-kit.js";
+import { canonicalModel, meteredModelVerdict, meteredInputSizeRefusal, TIERS, crossTierHome, isPrivateModel, chatPrivateFitRefusal, warmQuoteTokenCounts } from "./tools/llm-gateway-kit.js";
+import { meteredMessagesInputSizeRefusal, messagesPrivateFitRefusal, MESSAGES_PATH_BY_TIER } from "./tools/llm-messages-kit.js";
+import { meteredResponsesInputSizeRefusal, responsesPrivateFitRefusal, RESPONSES_PATH_BY_TIER } from "./tools/llm-responses-kit.js";
+import { meteredGeminiInputSizeRefusal, geminiPrivateFitRefusal, GEMINI_PATH_BY_TIER, modelOf as geminiModelOf } from "./tools/llm-gemini-kit.js";
 import { toolErrorFields } from "./tool-error-fields.js";
+import { NOT_CHARGED } from "./not-charged.js";
 
 const TYPE = "invalid_request_error";
 // OpenAI's error object (chat completions and Responses).
@@ -59,4 +60,47 @@ export function meteredPrePaymentRefusal(slug, input) {
   const tooLarge = wire.sizeRefusal(input);
   if (tooLarge) return refusal("input_too_large", tooLarge.message, toolErrorFields(tooLarge));
   return null;
+}
+
+/** The same refusal for a request whose payment was final before it arrived (a
+ *  Lightning proof): `sentence` in place of "Nothing was charged.", in the
+ *  message and in the wire's own error object. */
+export function restateNotCharged(refusal, sentence) {
+  const say = (text) => (typeof text === "string" ? text.replaceAll(NOT_CHARGED, sentence) : text);
+  const error = refusal.body?.error;
+  return { ...refusal, message: say(refusal.message), body: { ...refusal.body, ...(error && typeof error === "object" ? { error: { ...error, message: say(error.message) } } : {}) } };
+}
+
+// ---- a ":tee" model on a flat route -------------------------------------------
+// A private model is never swapped for another, so an input that leaves it no
+// room for an answer at the flat price can only be refused. The size is in the
+// body, so the refusal is answered here, before the buyer signs anything, with
+// the metered route that takes it. Only a body that names a ":tee" id is read.
+const flatTiers = (paths) => Object.keys(paths).filter((t) => TIERS[t] && !TIERS[t].metered && !TIERS[t].lockedModel);
+/** Catalog slug -> { tier, fitRefusal, errorBody } for every flat chat route. */
+export const PRIVATE_FIT_WIRES = Object.freeze(Object.fromEntries([
+  ["", TIERS, chatPrivateFitRefusal, openAiError],
+  ["-messages", MESSAGES_PATH_BY_TIER, messagesPrivateFitRefusal, anthropicError],
+  ["-responses", RESPONSES_PATH_BY_TIER, responsesPrivateFitRefusal, openAiError],
+  ["-gemini", GEMINI_PATH_BY_TIER, geminiPrivateFitRefusal, googleError],
+].flatMap(([suffix, paths, fitRefusal, errorBody]) => flatTiers(paths).map((tier) => [`${tier}${suffix}`, { tier, fitRefusal, errorBody }]))));
+
+/** True when a flat route's body names a ":tee" model: cheap, no tokenizer. */
+export function namesPrivateModel(slug, input) {
+  return Object.hasOwn(PRIVATE_FIT_WIRES, slug) && typeof input?.model === "string" && isPrivateModel(input.model.replace(/^models\//, ""));
+}
+/** The refusal for a flat body naming a ":tee" model that does not fit the
+ *  price it would be quoted at, or null. The same shape as
+ *  meteredPrePaymentRefusal. A long text is counted in pieces that yield the
+ *  loop first, as a metered quote's is. */
+export async function privateFitRefusal(slug, input) {
+  if (!namesPrivateModel(slug, input)) return null;
+  const wire = PRIVATE_FIT_WIRES[slug];
+  const tier = crossTierHome(wire.tier, input.model.replace(/^models\//, "")) || wire.tier;
+  await warmQuoteTokenCounts(() => wire.fitRefusal(input, tier));
+  const e = wire.fitRefusal(input, tier);
+  if (!e) return null;
+  const fields = e.meteredRoute ? { meteredRoute: e.meteredRoute } : {};
+  const message = `${e.message} ${NOT_CHARGED}`;
+  return { status: 400, code: "input_over_flat_price", message, fields, suggestions: [], body: wire.errorBody("input_over_flat_price", message, fields) };
 }

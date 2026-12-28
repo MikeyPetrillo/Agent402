@@ -9,6 +9,7 @@
 //   node scripts/why-wiki.js --check    exit 1 when the file differs
 //
 // scripts/test-why-wiki.js runs --check in CI.
+import "./lib/render-as-hosted.js"; // the wiki is the hosted service's, whoever runs this
 import { pathToFileURL } from "node:url";
 import { readFileSync, writeFileSync } from "node:fs";
 import { WHY_POINTS } from "../src/why.js";

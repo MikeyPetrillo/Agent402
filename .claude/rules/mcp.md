@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/mcp-*.js"
+  - "src/a2a-*.js"
   - "mcp/**"
   - "src/front-door.js"
   - "src/answer-share.js"
@@ -242,3 +243,11 @@ Loaded when a connector or front-door file is read.
   so the model loses no sight of it; `AGENT402_MEDIA_INLINE=1` keeps everything inline. A suite that spawns the stdio server sets
   `AGENT402_KEY_STORE=off` and temp `AGENT402_CONFIG_DIR` / `AGENT402_OUTPUT_DIR`, so a developer's stored key is never read.
 - **Site search endpoint (`/.well-known/search`, `src/well-known-search.js`):** GET `?q=<task>[&limit=N]` or QUERY with the task as `text/plain` or `{"q","limit"}`; JSON, or a Markdown list for `Accept: text/markdown`. Everything that decides the answer is `/api/find`'s: server.js hands the module `serveFindQuery` (the one serving path of `/api/find` either verb and this route: the same ranking, answer cache, per-client search limits and miss rule, so a weak match records a wish unless the operator header is on the request). The route calls `operatorView` itself, so its own refusals (a missing task, a body over `SEARCH_BODY_MAX_BYTES`, refused 413 unread from its Content-Length) vary on the operator header too; `scripts/test-operator-routes-refuse.js` credits every route that names a shared serving function. The path and methods live in `src/well-known-search-path.js` (no imports), which the page shell reads for the `agent:search` meta tags; `/privacy` names the route among the searches whose no-match text is kept (`scripts/test-legal-dates.js`).
+- **A2A endpoint (`/a2a`, `src/a2a-http.js`, `A2A_ENDPOINT=on`):** JSON-RPC at version 1.0 only: SendMessage, GetTask, ListTasks, CancelTask; streaming, push and the extended card answer the protocol's errors and the card
+  states them false. Text is a search and answers a message (nothing stored); a data part `{tool, input}` is a call and answers a task. A priced call is a replay of its own HTTP route through the connector's loopback, sale path `a2a`:
+  no second way of taking money. A waiting task leaves that state once (`leaveWaiting`), and only then is a payment presented; an undecided or failed settlement gets no fresh offer. Tasks: 30 minutes, capped by count and bytes
+  overall and per caller, the input only while waiting, readable by the exact id (credits-paid ones by that key too), listed only for a random context id, never in the backup. The card, the registration entry, /docs/A2A and every
+  mention follow the switch. On a waiting task a credits key pays only with the data part `{"pay": true}` or the whole call repeated as data, never beside plain text; a signed x402 payment is its own order. A 409 the
+  gates answered says neither charged nor not charged (`paymentInUseText`, `/mcp` too). Only a confirmed charge marks a task `paid` (never a payment that was merely presented); a paid task, read or not, is never evicted before it expires, paid tasks have caps of their own, and a full caller is refused before any payment with the time to wait. A paying run
+  reserves 1 MB; a larger answer with no room is sent, not kept, and owed if its caller left. A store full of other callers' tasks never refuses a paying caller: its answer goes out in the reply (`resultNotKept`). A shared row is deleted only in the state this replica knew. A credits call's `messageId` (16 characters or more) names it whatever Idempotency-Key header comes with it, and makes the route's Idempotency-Key; the header names it too, through a second record (`of`) that no method reads. A wallet's payment in a new message is answered by the route alone (10 minutes, and never on an identity-bound or lasting-effect tool), because a settled payment can be rebuilt from the chain. A body payment on an unreadable location is refused by
+  `sanctionedRegionsGate.afterBody`. `scripts/lib/a2a-schema.js` holds the protocol's shapes; suites `test-a2a-endpoint`, `test-a2a-paid`, `test-a2a-store-pg`, `test-a2a-retention`.

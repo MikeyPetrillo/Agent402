@@ -12,6 +12,7 @@
 //      credits key with a signed-in email makes an inbox that is debited once,
 //      takes a form post and reads it back with its key.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { stripScripts } from "./lib/html-text.js";
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js";
 import { createServer } from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
@@ -141,6 +142,23 @@ try {
       ok(x.status === 402 && xb.paymentRefused === true && !x.headers.get("payment-required") && !x.headers.get("payment-response"), `an x402 payment is not taken: refused before any gate, nothing settled (${x.status})`);
       const wk = await (await fetch(`${srv.url}/.well-known/x402`)).text();
       ok(!wk.includes(ROUTE) && wk.includes("/api/crypto-price"), "the route is not in the x402 offer (control: a priced route is)");
+      for (const doc of ["/openapi.json", "/openapi-full.json"]) {
+        const j = await (await fetch(`${srv.url}${doc}`)).json(), op = j.paths[ROUTE].post, other = j.paths["/api/crypto-price"].get;
+        ok(!op["x-payment-info"] && !op["x-payment-protocol"] && !/x402 \(|via x402|over x402|or MPP/.test(`${op.summary} ${op.description}`) && op["x-agent402-payment-methods"].join() === "credits" && op.security[0].creditsKey && op["x-price"] && /credits key only/.test(op.responses[402].description), `${doc}: the route is priced from a credits key alone`);
+        ok(other["x-payment-info"].protocols.some((p) => p.x402), `control: ${doc} still offers x402 on another route`);
+      }
+      // No page or connector answer offers a wallet for it.
+      const WALLET = /x402|\bMPP\b|from a wallet|a wallet \(|AGENT_KEY|funded wallet/;
+      const html = await (await fetch(`${srv.url}/tools/form-inbox`)).text(), main = stripScripts(html.slice(html.indexOf('<h1 class="tp-h1"'), html.indexOf("<footer"))).split(/class="tp-links"/)[0];
+      const meta = /<meta name="description" content="([^"]*)"/.exec(html)[1], md = await (await fetch(`${srv.url}/tools/form-inbox.md`)).text();
+      ok(!WALLET.test(main) && !WALLET.test(meta) && /prepaid credits/.test(meta), `its page offers no wallet payment (${WALLET.exec(main)?.[0] || meta})`);
+      ok(!WALLET.test(md) && /credits key only/.test(md), `nor does its markdown copy (${WALLET.exec(md)?.[0] || "ok"})`);
+      const said = await mcp(srv.url, "tools/call", { name: "catalog.call", arguments: { slug: SLUG, params: REAL } }), listed = await mcp(srv.url, "tools/call", { name: "catalog.find", arguments: { task: "form inbox for a static site" } });
+      ok(/prepaid credits only; it takes no wallet payment/.test(said) && !WALLET.test(said), `nor does the connector's answer (${said.slice(0, 200)})`);
+      const access = JSON.parse(JSON.parse(listed.slice(listed.indexOf("{"))).result.content[0].text).results.find((x) => x.slug === SLUG)?.access;
+      ok(/only/.test(access) && !WALLET.test(access), `nor its search row (${access})`);
+      const row = (await (await fetch(`${srv.url}/api/pricing`)).json()).endpoints?.find((e) => e.slug === "form-inbox");
+      ok(row?.paymentMethods?.join() === "credits", "/api/pricing marks it too");
       const before = record();
       const made = await postJson(srv.url, ROUTE, REAL, { authorization: `Bearer ${minted.key}` });
       const mb = await made.json().catch(() => ({}));

@@ -202,7 +202,7 @@ for (const boot of BOOTS) {
       const paidFound = await client.callTool({ name: "catalog.find", arguments: { task: "current weather in Paris" } });
       const rows = (paidFound.structuredContent || JSON.parse(paidFound.content?.[0]?.text || "{}")).results || [];
       const paidRow = rows.find((r) => r.slug === "weather-current") || rows.find((r) => /^(paid|wallet required)/.test(r.access || ""));
-      ok(paidRow && /^paid: a prepaid credits key already issued as AGENT402_CREDITS_KEY on the agent402-mcp npm server, or a wallet \(USDC via x402\) on that server$/.test(paidRow.access), `${boot.label}: catalog.find's access for a paid tool names a wallet and a credits key (credits are not on sale in this boot: "already issued") (${paidRow?.access})`);
+      ok(paidRow && /^paid: a prepaid credits key already issued as AGENT402_CREDITS_KEY on the agent402-mcp npm server, or a wallet \(payable here, in the call, over x402(?: or MPP)?, or on the agent402-mcp npm server\)$/.test(paidRow.access), `${boot.label}: catalog.find's access for a paid tool names a wallet and a credits key (credits are not on sale in this boot: "already issued") (${paidRow?.access})`);
       const call = await client.callTool({ name: "catalog.call", arguments: { slug: "weather-current", params: { lat: 48.85, lon: 2.35 } } });
       const firstText = String(call.content?.[0]?.text || "");
       let first = null; try { first = JSON.parse(firstText); } catch { /* read below */ }

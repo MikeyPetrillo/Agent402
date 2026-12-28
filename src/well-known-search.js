@@ -6,6 +6,7 @@
 //                               /api/find and /api/route take, read as `limit`)
 //   QUERY /.well-known/search   body: text/plain "<task>" or
 //                               application/json {"q":"<task>","limit":N}
+//   record=false (query or JSON body): the search is not kept on a miss.
 //
 // Everything that decides the answer is /api/find's: the same ranking, the
 // same answer cache, the same per-client search limits and the same miss
@@ -21,7 +22,8 @@ import express from "express";
 import { FIND_TOP_MAX } from "./find.js";
 import { clampFields } from "./partial-answer.js";
 import { SELLER_PROVIDED_NOTE } from "./listing-text.js";
-import { WELL_KNOWN_SEARCH_PATH, SEARCH_ALLOW } from "./well-known-search-path.js";
+import { searchNotice } from "./demand-notices.js";
+import { WELL_KNOWN_SEARCH_PATH, SEARCH_ACCEPT_QUERY, SEARCH_ALLOW } from "./well-known-search-path.js";
 
 export { WELL_KNOWN_SEARCH_PATH, SEARCH_ALLOW, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
 /** findTools reads at most 500 characters of a task; this many bytes holds
@@ -36,6 +38,7 @@ const usage = (baseUrl) => ({
     `QUERY ${baseUrl}${WELL_KNOWN_SEARCH_PATH} with a text/plain body holding the task, or application/json {"q":"<task>","limit":5}`,
   ],
   markdown: "Send Accept: text/markdown for a Markdown list of the same results.",
+  searchNotice: searchNotice(),
 });
 
 const BODY_TYPES = /^\s*(?:application\/json|text\/plain)\s*(?:;|$)/i;
@@ -56,6 +59,8 @@ const textOf = (v) => (typeof v === "string" ? v : typeof v === "number" && Numb
 export function wellKnownSearchBodyGate() {
   return function searchBodyGate(req, res, next) {
     if (req.path !== "/" && req.path !== "") return next();
+    // Every answer says that QUERY is taken here and with which bodies.
+    res.set("Accept-Query", SEARCH_ACCEPT_QUERY);
     const m = req.method;
     if (m !== "GET" && m !== "HEAD" && m !== "QUERY" && m !== "OPTIONS") {
       res.set("Allow", SEARCH_ALLOW);
@@ -126,6 +131,8 @@ export function searchAnswerOf(find, { limit, baseUrl }) {
     results,
     ...(find?.weakMatches ? { weakMatches: true } : {}),
     ...(find?.hint ? { hint: find.hint } : {}),
+    // Whether this search was kept (record=false keeps none), and where that is explained.
+    ...(typeof find?.recorded === "boolean" ? { recorded: find.recorded, ...(find.privacy ? { privacy: find.privacy } : {}) } : {}),
     // A seller lookup (its name, host or payTo address; src/seller-lookup.js).
     ...(find?.seller ? { seller: find.seller } : {}),
     full: `${baseUrl}/api/find?q=${encodeURIComponent(String(find?.query ?? ""))}`,
@@ -159,6 +166,7 @@ export function searchMarkdownOf(answer) {
   });
   lines.push("", `${answer.returned} of ${answer.matched} matching tools${answer.truncated ? " (more with a higher limit)" : ""}.`);
   if (answer.hint) lines.push("", mdText(answer.hint));
+  if (answer.recorded) lines.push("", `This search was recorded: ${mdCode(answer.privacy)}`);
   const seller = answer.seller;
   if (seller) {
     lines.push("", `Seller in the index: ${mdCode(seller.host)}. Verdict: ${mdCode(seller.verdict)}`);

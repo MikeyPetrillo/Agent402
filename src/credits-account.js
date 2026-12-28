@@ -39,6 +39,7 @@
 //
 // No key is needed to manage a balance and no key is ever put in a URL: the
 // page acts on the key id, and a new key is answered once in a POST response.
+import { balanceName } from "./credits-balance-name.js";
 import { slowDownText } from "./wait-words.js";
 import { mailboxKey, stripInvisible } from "./mailbox-key.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -61,6 +62,8 @@ import { noteDelivered } from "./mcp-loopback.js";
 import { responseOnce } from "./response-events.js";
 import { isHostedService, operatorIdentity } from "./operator-identity.js";
 import { CHARGED_OWED_WORDS } from "./settle-first-copy.js";
+import { toolQuery } from "./credits-run.js";
+import { lastAnswerOn } from "./credits-last-answer.js";
 
 export const ACCOUNT_PATH = "/credits/account";
 export const ACCOUNT_COOKIE = "a402_acct";
@@ -231,9 +234,11 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mail
   // `source`: the listed name the visit arrived under (src/sale-source.js),
   // carried like the pack, so a purchase made after the emailed link (which
   // opens with no campaign tag in its address) is still booked under it.
-  function signInToken(email, at = now(), pack = null, source = null) {
+  // `tool`: the slug of the tool page the buyer came from; the link's own
+  // redirect names it again, so nothing of it is kept here.
+  function signInToken(email, at = now(), pack = null, source = null, tool = null) {
     const p = packOf(pack), s = cleanSaleSource(source);
-    const body = b64(JSON.stringify({ e: normEmail(email), x: at + SIGN_IN_TTL_MS, n: randomBytes(12).toString("base64url"), ...(p ? { p } : {}), ...(s ? { s } : {}) }));
+    const body = b64(JSON.stringify({ e: normEmail(email), x: at + SIGN_IN_TTL_MS, n: randomBytes(12).toString("base64url"), ...(p ? { p } : {}), ...(s ? { s } : {}), ...(typeof tool === "string" && /^[a-z0-9][a-z0-9-]{0,99}$/.test(tool) ? { t: tool } : {}) }));
     return `${body}.${mac("signin", body)}`;
   }
   // The token's claims when its signature holds and it has not expired, else null.
@@ -248,7 +253,7 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mail
     if (!c || typeof c.e !== "string" || typeof c.n !== "string" || !Number.isFinite(c.x) || c.x < now()) return null;
     return c;
   }
-  const signInLink = (email, pack = null, source = null) => `${accountUrl}/verify?t=${encodeURIComponent(signInToken(email, now(), pack, source))}`;
+  const signInLink = (email, pack = null, source = null, tool = null) => `${accountUrl}/verify?t=${encodeURIComponent(signInToken(email, now(), pack, source, tool))}`;
 
   // ---- the sign-in email's send budgets (private table; none set: no send) ----
   const accountGuard = (k) => { const v = Number(creditsGuards()?.account?.[k]); return v > 0 ? v : null; };
@@ -343,7 +348,7 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mail
    * session this browser holds (the caller read it from the session cookie),
    * or null.
    */
-  function requestSignIn(rawEmail, ip, { pack = null, source = null, ownerEmail = null } = {}) {
+  function requestSignIn(rawEmail, ip, { pack = null, source = null, tool = null, ownerEmail = null } = {}) {
     if (!secret) return { status: 503, message: "Signing in is not available on this server." };
     if (!mailOn()) { log("[credits-account] a sign-in was refused: no mail provider is set (EMAIL_FROM with RESEND_API_KEY or ZEPTOMAIL_TOKEN)"); return { status: 503, message: mailOffText() }; }
     const ipRl = ipLimiter?.check(String(ip || "?"));
@@ -404,7 +409,7 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mail
         return b;
       }, { fallback: {} });
       if (!w?.ok) { log("[credits-account] a sign-in email was not sent: the code could not be stored"); return false; }
-      const sent = await sendEmail({ to: email, ...buildSignInEmail({ code, link: signInLink(email, chosen, from) }) });
+      const sent = await sendEmail({ to: email, ...buildSignInEmail({ code, link: signInLink(email, chosen, from, tool) }) });
       if (!sent) log("[credits-account] a sign-in email was not sent");
       return sent;
     })().catch((e) => { log(`[credits-account] sign-in request failed: ${String(e?.message || e).slice(0, 160)}`); return false; });
@@ -473,7 +478,7 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mail
       return b;
     }, { fallback: {} });
     if (!r.ok || !fresh) return null;
-    return { sid, email: c.e };
+    return { sid, email: c.e, ...(typeof c.t === "string" ? { tool: c.t } : {}) };
   }
 
   /** The signed-in address for a session id (its idle deadline moves), or null. */
@@ -635,7 +640,7 @@ export function historyCsv(h) {
  * A purchase (buy, top-up) also needs `buyOn()`: while the service winds
  * down the page keeps serving the balances it holds and sells nothing.
  */
-export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, start = null, startLimiter = null, connectorOn = () => false, log = console.log }) {
+export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, start = null, startLimiter = null, connectorOn = () => false, toolOf = () => null, log = console.log }) {
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
   const cookieAt = (path, v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${path}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
@@ -681,8 +686,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (!startLimiter?.check(`press:${limiterKey(clientIp(req))}`)?.limited && start.choices().some((c) => c.id === id)) noteCreditsOps(pressedEvent(id));
     res.status(204).end();
   });
-  app.post(`${ACCOUNT_PATH}/start/run`, async (req, res, next) => {
-    if (!salesOn() || !start) return next();
+  // One run on a balance of the signed-in account: `run({ keyId, ip, signal })`.
+  const runOnBalance = async (req, res, run) => {
     noStore(res);
     if (refuseCross(req, res)) return;
     const email = await who(req, res);
@@ -693,14 +698,61 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const mine = id ? (await credits.balancesForEmail(email)).some((b) => b.keyId === id) : false;
     if (!mine) return res.status(404).json({ error: "No balance with that id is on this account. Nothing was taken from your balance." });
     const left = new AbortController();
-    responseOnce(res, "close", () => { if (res.headersSent) noteDelivered(left.signal); left.abort(); });
+    responseOnce(res, "close", () => { if (res.writableFinished) noteDelivered(left.signal); left.abort(); }); // an answer cut off half way did not arrive
     try {
-      const r = await start.run({ choice: String(req.body?.choice || ""), value: req.body?.value, keyId: id, shownUsd: req.body?.priceUsd, pressId: req.body?.press, ip: clientIp(req), signal: left.signal });
+      const r = await run({ keyId: id, shownUsd: req.body?.priceUsd, pressId: req.body?.press, ip: clientIp(req), signal: left.signal });
       if (!res.writableEnded && !res.destroyed) res.status(r.status).json(r.body);
     } catch (e) {
       log(`[credits-account] start run failed: ${String(e?.message || e).slice(0, 160)}`);
       if (!res.headersSent) res.status(500).json({ error: `It could not be run right now. If it was charged, ${CHARGED_OWED_WORDS}` });
     }
+  };
+  app.post(`${ACCOUNT_PATH}/start/run`, (req, res, next) => (!salesOn() || !start ? next() : runOnBalance(req, res, (o) => start.run({ choice: String(req.body?.choice || ""), value: req.body?.value, ...o }))));
+  // "Run with my credits" (src/credits-run.js): any tool a page may run, with
+  // the input its form shows, through the same checks and the same limiter.
+  app.post(`${ACCOUNT_PATH}/run`, (req, res, next) => (!salesOn() || !start ? next() : runOnBalance(req, res, (o) => start.runTool({ slug: String(req.body?.slug || ""), input: req.body?.input, ...o }))));
+  // What became of a press this browser remembers (src/credits-last-answer.js):
+  // read again for its own account, never run or charged.
+  app.post(`${ACCOUNT_PATH}/run/again`, async (req, res, next) => {
+    if (!salesOn() || !start?.again || !lastAnswerOn()) return next();
+    noStore(res);
+    if (refuseCross(req, res)) return;
+    const email = await who(req, res);
+    if (!email) return;
+    const rl = startLimiter?.check(`again:${limiterKey(clientIp(req))}`);
+    if (rl?.limited) { res.set("Retry-After", String(retryAfterSecondsOf(rl.retryAfterSeconds))); return res.status(429).json({ error: slowDownText(res) }); }
+    const left = new AbortController();
+    responseOnce(res, "close", () => { if (res.writableFinished) noteDelivered(left.signal); left.abort(); });
+    try {
+      const keyIds = (await credits.balancesForEmail(email)).map((b) => b.keyId);
+      const r = await start.again({ keyIds, pressId: req.body?.press, slug: String(req.body?.slug || ""), signal: left.signal });
+      if (!res.writableEnded && !res.destroyed) res.status(r.status).json(r.body);
+    } catch (e) {
+      log(`[credits-account] last answer failed: ${String(e?.message || e).slice(0, 160)}`);
+      if (!res.headersSent) res.status(503).json({ error: "Your last answer could not be read right now. Try again in a moment." });
+    }
+  });
+  // The open balances a tool page may run on. 200 signed out too: a tool page
+  // asks only once someone uses its form, and the answer says to sign in.
+  app.get(`${ACCOUNT_PATH}/run/balances.json`, async (req, res, next) => {
+    if (!salesOn() || !start) return next();
+    noStore(res);
+    const email = await account.sessionEmail(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
+    if (!email) return res.json({ signedIn: false, balances: [] });
+    try {
+      const all = await credits.balancesForEmail(email);
+      res.json({ signedIn: true, balances: all.filter((b) => !b.disabled && !b.refund && b.balanceUsd > 0).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map((b) => ({ keyId: b.keyId, name: balanceName(b, all), balanceUsd: b.balanceUsd })) });
+    } catch (e) {
+      log(`[credits-account] run balances failed: ${String(e?.message || e).slice(0, 160)}`);
+      res.status(503).json({ error: "Your balance could not be read right now. Try again in a moment." });
+    }
+  });
+  // How the tools a search found run from the page: public catalog facts, no session read.
+  app.get(`${ACCOUNT_PATH}/run/tools.json`, (req, res, next) => {
+    if (!salesOn() || !start) return next();
+    noStore(res);
+    const slugs = String(req.query.slugs || "").slice(0, 600).split(",").filter((s) => /^[a-z0-9][a-z0-9-]{0,99}$/.test(s));
+    res.json({ tools: start.tools(slugs) });
   });
 
   app.get(`${ACCOUNT_PATH}/app.js`, (req, res, next) => {
@@ -711,7 +763,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
   });
   app.get(ACCOUNT_PATH, (req, res, next) => {
     if (!salesOn()) return next();
-    noStore(res).type("html").send(page.account());
+    noStore(res).type("html").send(page.account(toolOf(req.query.tool)));
   });
   app.post(`${ACCOUNT_PATH}/sign-in`, async (req, res, next) => {
     if (!salesOn()) return next();
@@ -720,7 +772,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     // A browser that holds a live session is the owner of that session's mailbox.
     const sid = readCookie(req, ACCOUNT_COOKIE);
     const ownerEmail = sid ? await account.sessionEmail(sid).catch(() => null) : null;
-    const r = account.requestSignIn(req.body?.email, clientIp(req), { pack: req.body?.pack, source: req.body?.source, ownerEmail });
+    const r = account.requestSignIn(req.body?.email, clientIp(req), { pack: req.body?.pack, source: req.body?.source, tool: toolOf(req.body?.tool)?.slug, ownerEmail });
     if (r.status === 200 || r.status === 429) noteSignInEvent("balance-code", { outcome: r.status === 200 ? "ok" : "limited", ip: clientIp(req), subject: typeof req.body?.email === "string" ? `email:${req.body.email.trim().slice(0, 320)}` : null });
     if (r.status === 429) res.set("Retry-After", String(retryAfterSecondsOf(r.retryAfter)));
     if (r.status === 200 && r.pending) res.setHeader("Set-Cookie", codeCookie(r.pending, Math.floor(SIGN_IN_TTL_MS / 1000)));
@@ -764,7 +816,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noteSignInEvent("balance-sign-in", { outcome: s ? "ok" : "fail", ip: clientIp(req), subject: s?.email ? `email:${s.email}` : null, reason: "link" });
     if (!s) return res.status(400).type("html").send(page.notice("This sign-in link has expired", `<p>${LINK_LIFE_NOTE()} <a href="${ACCOUNT_PATH}">Ask for a new one</a>.</p>`));
     res.setHeader("Set-Cookie", sessionCookies(s.sid, Math.floor(SESSION_MAX_MS / 1000)));
-    res.redirect(303, ACCOUNT_PATH);
+    res.redirect(303, `${ACCOUNT_PATH}${toolQuery(toolOf(s.tool), "?")}`);
   });
   app.post(`${ACCOUNT_PATH}/sign-out`, async (req, res, next) => {
     if (!salesOn()) return next();
@@ -792,7 +844,9 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (!email) return;
     const h = keyIdOf(req.query.key) ? await credits.historyFor(keyIdOf(req.query.key), email) : null;
     if (!h) return noStore(res).status(404).json({ error: "No balance with that id is on this account." });
-    noStore(res).json(h);
+    // The tools' own names, for the page; the CSV and the API keep the slugs.
+    const names = Object.fromEntries([...new Set([...h.byTool, ...h.rows, ...(h.holds || [])].map((r) => r.tool).filter(Boolean))].flatMap((slug) => { const t = toolOf(slug); return t ? [[slug, t.name]] : []; }));
+    noStore(res).json({ ...h, names });
   });
   app.get(`${ACCOUNT_PATH}/history.csv`, async (req, res, next) => {
     if (!salesOn()) return next();
@@ -813,7 +867,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     // A pack chosen before signing in is asked for once, here as on /buy.
     await account.clearPack(readCookie(req, ACCOUNT_COOKIE)).catch(() => {});
     if (limited(req, res)) return;
-    try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req), country: saleLocationOf(req).buyerCountry, noCrypto: cryptoWithheldForRequest(req) })).url }); }
+    const tool = toolOf(req.body?.tool);
+    try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req), country: saleLocationOf(req).buyerCountry, noCrypto: cryptoWithheldForRequest(req), ...(tool ? { returnTo: { success: `${baseUrl}${ACCOUNT_PATH}?topup={CHECKOUT_SESSION_ID}${toolQuery(tool)}`, cancel: `${baseUrl}${ACCOUNT_PATH}?canceled=1${toolQuery(tool)}` } } : {}) })).url }); }
     catch (e) {
       if (e?.buyerSafe) return retryAfterFromError(res, e).status(e.statusCode || 400).json({ error: String(e.message).slice(0, 300), ...(e.roomUsd != null ? { roomUsd: e.roomUsd, capUsd: e.capUsd } : {}) });
       log(`[credits-account] top-up checkout failed: ${String(e?.message || e).slice(0, 160)}`);
@@ -839,7 +894,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       // The source in the request (the page's own address), else the one the
       // sign-in carried: the emailed link opens the page with no tag.
       const source = cleanSaleSource(req.body?.source) || await account.sessionSource(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
-      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry, door: "account", noCrypto: cryptoWithheldForRequest(req) });
+      const tool = toolOf(req.body?.tool);
+      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry, door: "account", ...(tool ? { returnTo: { success: `${baseUrl}/credits/thanks?session={CHECKOUT_SESSION_ID}${toolQuery(tool)}`, cancel: `${baseUrl}/credits?canceled=1${toolQuery(tool)}` } } : {}), noCrypto: cryptoWithheldForRequest(req) });
       res.setHeader("Set-Cookie", revealCookie(nonce));
       res.json({ url: co.url });
     }
