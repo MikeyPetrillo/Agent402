@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (51 scripts, one process each)
+# @step 1: Offline suites (52 scripts, one process each)
 # Production image carries every script the server needs at runtime (derived from source, not listed)
 t node scripts/test-image-runtime-scripts.js
 # /api/pow/challenge envelope (free-tier gate — full shape + slug scoping + 404s)
@@ -50,6 +50,7 @@ t node scripts/test-find-envelope.js
 t node scripts/test-idempotency-settlement.js
 # One key, one payment: the same wallet's repeat under a fresh signature gets the first answer and is not settled; another wallet, body or route never reads it (paid boot, stub facilitator)
 t node scripts/test-idempotency-same-payer.js
+t node scripts/test-raw-body-digest.js
 # agent402-client: a repeated call sends the same signed payment, and an uncharged failure frees the caps (paid boot, stub facilitator)
 t node scripts/test-client-same-payment.js
 # agent402-mcp paid from a wallet: the signed receipt, an uncharged failure, the same payment again after a lost answer (paid boot, stub facilitator)

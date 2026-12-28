@@ -108,6 +108,15 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  // 2.29.18 begin
+  {
+    date: "2026-12-28",
+    title: "Large uploads no longer hold up other requests",
+    items: [
+      "API: A large audio or image upload is recognized as a repeat from its bytes, so it no longer holds up other requests while it is read.",
+    ],
+  },
+  // 2.29.18 end
   // 2.29.17 begin
   {
     date: "2026-12-28",

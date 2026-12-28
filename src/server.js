@@ -8790,7 +8790,7 @@ function requestShape(req) {
   // logging anything sensitive.
   try {
     const keys = new Set();
-    if (req.body && typeof req.body === "object" && !Array.isArray(req.body)) {
+    if (req.body && typeof req.body === "object" && !Array.isArray(req.body) && !Buffer.isBuffer(req.body)) {
       for (const k of Object.keys(req.body).slice(0, 20)) keys.add(`b:${k}`);
     }
     if (req.query && typeof req.query === "object") {

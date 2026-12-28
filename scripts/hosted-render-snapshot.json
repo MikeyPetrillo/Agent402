@@ -36,8 +36,8 @@
   },
   "/changelog": {
     "status": 200,
-    "bytes": 162982,
-    "sha256": "234a378c45c0330fb541b5d7c3fc16c9f24831da6d32d113419584493d4724f5"
+    "bytes": 162952,
+    "sha256": "d3311471cc40ddd6808808d554b7dd65c8048437ae6fb4ce8d5a9d7fce346085"
   },
   "/blog": {
     "status": 200,
@@ -102,7 +102,7 @@
   "/openapi.json#info": {
     "status": 200,
     "bytes": 4603,
-    "sha256": "a6cdb6b5b4521a733f68841e8153a6b6acc13250c0e2465cb2b7fbf8ae10aa41"
+    "sha256": "3ffd97e5156a2f943ec86db47b1b8b4233ba4d722e3a6bc1c17941a58d62152b"
   },
   "/api/pricing#meta": {
     "status": 200,

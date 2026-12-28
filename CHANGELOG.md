@@ -9,6 +9,12 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+## v2.29.18 - 2026-12-28
+
+### 2026-12-28 (Large uploads no longer hold up other requests)
+API:
+- A large audio or image upload is recognized as a repeat from its bytes, so it no longer holds up other requests while it is read.
+
 ## v2.29.17 - 2026-12-28
 
 ### 2026-12-28 (Run a tool from its page with card credits)
