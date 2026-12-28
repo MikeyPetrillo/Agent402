@@ -83,7 +83,7 @@
 // (SSE, WebSocket), fee-sponsored opens, configurable-account vouchers,
 // reusable challenges and the HEAD bootstrap are not offered.
 import { randomUUID, randomBytes, createHash, createHmac } from "node:crypto";
-import { bodyDigestOf, bodyDigestAsSentOf } from "./body-digest.js";
+import { bodyDigestOf, bodyDigestAsSentOf, bodyHasInput, readEarlierUploadDigest } from "./body-digest.js";
 import { secretEqual } from "./secret-equal.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createMemoryLimits } from "./shared-limits.js";
@@ -1488,7 +1488,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     const url = String(req.originalUrl || req.url || "");
     const qs = url.includes("?") ? url.slice(url.indexOf("?")) : "";
     let body = "-";
-    try { body = req.body && typeof req.body === "object" && Object.keys(req.body).length ? (asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req)) : "-"; } catch { body = "-"; }
+    try { body = req.body && typeof req.body === "object" && bodyHasInput(req.body) ? (asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req)) : "-"; } catch { body = "-"; }
     return createHash("sha256").update(`${channelId}\n${req.method} ${req.path}${qs}\n${body}\n${k}`).digest("hex");
   };
   // Two refusals. A credential that is wrong is answered here. A session that
@@ -1602,8 +1602,9 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       try {
         let served = await idem.flagGet("mpp-session-idem-served", idemKey);
         // Served before a body's fields were read in sorted order (src/body-digest.js).
+        await readEarlierUploadDigest(req);
         const was = idemKeyOf(req, channelId, { asSent: true });
-        if (!served?.ok && was !== idemKey) served = await idem.flagGet("mpp-session-idem-served", was);
+        if (!(served?.ok && served.until > Date.now()) && was !== idemKey) served = await idem.flagGet("mpp-session-idem-served", was);
         if (served?.ok && served.until > Date.now()) return res.status(409).json({ error: `This Idempotency-Key was already served on this session, with this route and body. Nothing was held for this voucher, and it was not accepted. ${NOT_CHARGED}`, code: "idempotency_key_served" });
         const c = await idem.counterAdd("mpp-session-idem", idemKey, 1, IDEM_RUNNING_MS);
         if (c?.ok && c.value > 1) return res.status(409).json({ error: `A call with this Idempotency-Key is still running on this session. Nothing was held for this voucher, and it was not accepted. ${NOT_CHARGED} Retry once it ends.`, code: "idempotency_key_in_flight" });

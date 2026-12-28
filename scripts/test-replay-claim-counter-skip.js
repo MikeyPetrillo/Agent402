@@ -178,6 +178,14 @@ try {
   const refusedForStore = async (r) => { const b = await r.json().catch(() => ({})); return { status: r.status, reason: b.reason || "", retry: r.headers.get("retry-after"), words: String(b.error || "") }; };
   const isStoreRefusal = (x) => x.status === 503 && x.reason === "replay-store-unavailable" && x.retry === "5" && /nothing was charged/i.test(x.words);
 
+  // The first server's answer can reach the client a moment before it marks the
+  // payment consumed: until then the second refuses it as still in flight.
+  const refusedByPeer = async (cred) => {
+    let r = await sendOther(PEER, cred);
+    for (const until = Date.now() + 15_000; r.status === 409 && r.headers.get("x-payment-replay") === "inflight" && Date.now() < until; r = await sendOther(PEER, cred)) await sleep(250);
+    return r;
+  };
+
   // ---- controls: the store answers ------------------------------------------
   {
     const s0 = settles;
@@ -185,7 +193,7 @@ try {
     const credW = credential(fastAccept);
     const b = await sendFast(WINDOW, { "payment-signature": credW });
     ok(a.status === 200 && b.status === 200 && settles === s0 + 2, `CONTROL: with the store answering both servers serve and settle a fast paid call (${a.status}, ${b.status}; settle +${settles - s0})`);
-    const again = await sendOther(PEER, credW);
+    const again = await refusedByPeer(credW);
     ok(again.status === 409 && again.headers.get("x-payment-replay") === "consumed" && settles === s0 + 2, `CONTROL: the second container refuses a payment the first one served: the claim is in the store (${again.status} ${again.headers.get("x-payment-replay") || ""})`);
     const v0 = verifies;
     const c = await refusedForStore(await sendCostly(LONE, credential(costlyAccept)));
@@ -236,7 +244,7 @@ try {
     const stillSkipping = skipOn("window");
     ok(r.status === 200 && settles === s0 + 1 && verifies === v0 + 1, `the store answers again: a paid call that requires the claim is served and settled once (${r.status}; verify +${verifies - v0}, settle +${settles - s0})`);
     ok(stillSkipping, "and the counters were still skipping the store when it was served");
-    const peer = await sendOther(PEER, cred);
+    const peer = await refusedByPeer(cred);
     ok(peer.status === 409 && peer.headers.get("x-payment-replay") === "consumed" && settles === s0 + 1, `the second container refuses that payment: the claim was taken in the store, not on the skipping process alone (${peer.status} ${peer.headers.get("x-payment-replay") || ""}; settle +${settles - s0})`);
     await waitUntil(async () => { await sendFast(WINDOW).catch(() => null); return !skipOn("window"); }, { deadlineMs: 60_000, stepMs: 500 }).catch(() => {});
     ok(!skipOn("window"), "the skip ends by its probe once the store answers it");
@@ -260,7 +268,7 @@ try {
     }, { deadlineMs: 90_000, stepMs: 1_000 }).catch(() => {});
     const s1 = settles;
     ok(served?.status === 200, `the store started again: the same server serves a paid call that requires the claim (${served?.status})`);
-    const peer = await sendOther(PEER, cred);
+    const peer = await refusedByPeer(cred);
     ok(peer.status === 409 && peer.headers.get("x-payment-replay") === "consumed" && settles === s1, `and the second container refuses that payment: the claim is shared again (${peer.status} ${peer.headers.get("x-payment-replay") || ""})`);
     const v1 = verifies;
     let back = null;

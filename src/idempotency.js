@@ -3,7 +3,7 @@
 // same code the server runs (scripts/test-idempotency-inflight.js).
 import { markPaymentRefusal } from "./refusal-mark.js";
 import { createHash } from "node:crypto";
-import { bodyDigestOf, bodyDigestAsSentOf } from "./body-digest.js";
+import { bodyDigestOf, bodyDigestAsSentOf, bodyHasInput, readEarlierUploadDigest } from "./body-digest.js";
 import { creditsRefusalOf } from "./credits-refusal.js";
 import { paymentHeaderOf, tempoPullCredentialOf, paymentIdentifierOf, paymentNonceIdentityOf } from "./payer.js";
 import { IDEM_MAX_BODY_BYTES, IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
@@ -202,14 +202,14 @@ export const CREDIT_TTL_MS = 24 * 3600_000;
 /** The body a settle-first credit is bound to: kept in the credit's record
  *  and compared with a resend's ("-" for none, "?" for one that cannot be read). */
 export function settledFirstCreditBodyOf(req) {
-  try { return req.body && typeof req.body === "object" && Object.keys(req.body).length ? bodyDigestOf(req) : "-"; } catch { return "?"; }
+  try { return req.body && typeof req.body === "object" && bodyHasInput(req.body) ? bodyDigestOf(req) : "-"; } catch { return "?"; }
 }
 /** Whether a credit's record names this request's body (one written before
  *  fields were read in sorted order names it as it was sent). */
 const creditBodyMatches = (body, req) => {
   if (typeof body !== "string") return false;
   if (body === settledFirstCreditBodyOf(req)) return true;
-  try { return Boolean(req.body && typeof req.body === "object" && Object.keys(req.body).length) && body === bodyDigestAsSentOf(req); } catch { return false; }
+  try { return Boolean(req.body && typeof req.body === "object" && bodyHasInput(req.body)) && body === bodyDigestAsSentOf(req); } catch { return false; }
 };
 /** The key a settle-first credit is kept under for this request's payment and
  *  route (its body is bound inside the record: settledFirstCreditBodyOf). */
@@ -454,7 +454,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     // Bind to the exact route AND the request body, so the same key+credential
     // can't be used to retrieve a cached response from a different payload or
     // different endpoint. Body is hashed (not stored) so the key stays compact.
-    const bodyHash = req.body && Object.keys(req.body).length ? (asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req)) : "-";
+    const bodyHash = bodyHasInput(req.body) ? (asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req)) : "-";
     // A GET tool takes its input on the query string: bound too (as sent), so
     // a repeat with another input is a different call. Added only when there
     // is one, so a query-less key hashes exactly as before.
@@ -470,7 +470,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
   // route answer is served only to the same call: the unconfirmed 402 is the
   // payment's whatever the call, the route's answer is that call's alone.
   const callDigestOf = (req, { asSent = false } = {}) => {
-    const bodyHash = req.body && typeof req.body === "object" && Object.keys(req.body).length ? (asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req)) : "-";
+    const bodyHash = req.body && typeof req.body === "object" && bodyHasInput(req.body) ? (asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req)) : "-";
     const url = String(req.originalUrl || req.url || "");
     const qs = url.includes("?") ? `\n?${url.slice(url.indexOf("?") + 1)}` : "";
     const wire = isX402McpRequest(req) ? "x402-mcp " : "";
@@ -781,6 +781,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     const bound = idemHashKey(req);
     if (!bound) watchUnkept(req, res);
     if (!bound && !uKey && !cKey) return next();
+    await readEarlierUploadDigest(req);
     // The key this request had under an earlier reading of its nonce or body.
     const was = bound ? idemHashKey(req, { asSent: true }).key : null;
     const payKey = bound?.kind === "x402" && !bound.implicit && !freeMode ? idemHashKey(req, { byPayment: true })?.key || null : null;
@@ -796,7 +797,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
       uKey ? readUnder(uKey, unconfirmedKeyOf(req, cred, { asSent: true }), reading).catch(() => null) : null,
       bound ? readUnder(bound.key, was, reading).catch(() => null) : null,
       cKey ? readUnder(cKey, settledFirstCreditKeyOf(req, paidWith, { asSent: true })).catch(() => null) : null,
-      bound && !bound.implicit ? readNoted(bound.key, reading) : null,
+      bound && !bound.implicit ? readNoted(bound.key, reading).then((n) => n ?? (was !== bound.key ? readNoted(was, reading) : null)) : null,
       payKey ? readByPayment(payKey, payWas, reading) : null,
     ]);
     const uHit = uRead?.hit, hit0 = read0?.hit, cHit = cRead?.hit;
@@ -949,16 +950,26 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     }
     // The payer's own copy under another payment holds the owner claim: the
     // one claimed here is let go and this copy waits like any other.
-    let ownerHeld = false;
+    let ownerHeld = false, ownerWasHeld = false;
+    const letGoOwner = () => { store.release(ownerKey).catch(() => {}); if (ownerWasHeld) { ownerWasHeld = false; store.release(ownerWas).catch(() => {}); } };
     if (claimed && ownerKey) {
       try { ownerHeld = await store.claim(ownerKey); } catch { ownerHeld = true; }
+      // The payer's copy on a container of the earlier version holds the owner
+      // claim under the key it had there, as the call's own claim above.
+      if (ownerHeld && ownerWas !== ownerKey) {
+        let free = true;
+        try { free = await store.claim(ownerWas); } catch { free = true; }
+        if (free && handingOver()) ownerWasHeld = true;
+        else if (free) store.release(ownerWas).catch(() => {});
+        else { ownerHeld = false; store.release(ownerKey).catch(() => {}); }
+      }
       if (!ownerHeld) { claimed = false; store.release(key).catch(() => {}); }
       else {
         // Read again under the claim: a copy that finished between the read
         // above and the claim left its answer.
         let done = false;
-        try { done = await answerFromPointer(); } catch (e) { store.release(ownerKey).catch(() => {}); store.release(key).catch(() => {}); throw e; }
-        if (done) { store.release(ownerKey).catch(() => {}); store.release(key).catch(() => {}); if (wasHeld) store.release(was).catch(() => {}); return undefined; }
+        try { done = await answerFromPointer(); } catch (e) { letGoOwner(); store.release(key).catch(() => {}); if (wasHeld) store.release(was).catch(() => {}); throw e; }
+        if (done) { letGoOwner(); store.release(key).catch(() => {}); if (wasHeld) store.release(was).catch(() => {}); return undefined; }
       }
     }
     if (!claimed) {
@@ -989,6 +1000,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     const renew = setInterval(() => {
       store.renew(key).catch(() => {});
       if (ownerKey) store.renew(ownerKey).catch(() => {});
+      if (ownerWasHeld) store.renew(ownerWas).catch(() => {});
       if (wasHeld) store.renew(was).catch(() => {});
     }, INFLIGHT_RENEW_MS);
     renew.unref?.();
@@ -998,7 +1010,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
       released = true;
       clearInterval(renew);
       clearTimeout(maxTimer);
-      Promise.resolve(pendingSet).catch(() => {}).then(() => store.release(key)).catch(() => {}).then(() => (ownerKey ? store.release(ownerKey) : null)).catch(() => {}).then(() => (wasHeld ? store.release(was) : null)).catch(() => {});
+      Promise.resolve(pendingSet).catch(() => {}).then(() => store.release(key)).catch(() => {}).then(() => (ownerKey ? store.release(ownerKey) : null)).catch(() => {}).then(() => (ownerWasHeld ? store.release(ownerWas) : null)).catch(() => {}).then(() => (wasHeld ? store.release(was) : null)).catch(() => {});
     };
     maxTimer = setTimeout(releaseClaim, INFLIGHT_MAX_MS);
     maxTimer.unref?.();

@@ -115,6 +115,9 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
   const given = (s) => s.calls.filter((_, i) => isGiven(s, i)).length;
   const refused = (s) => { const i = s.calls.findIndex((_, k) => !isGiven(s, k)); return i < 0 ? "none refused" : `refused: ${s.out[i]?.error?.message || wordsOf(s.tasks[i]).slice(0, 200)}`; };
   const fair = async (s) => given(s) > 0 && await becomes(s, given(s), 0) && s.calls.every((_, i) => isGiven(s, i) || (stateOf(s.tasks[i]) !== DONE && /not (?:been )?charged|[Nn]othing (?:was|has been) (?:run or )?charged|before sending a paid call again/.test(s.out[i]?.error?.message || wordsOf(s.tasks[i]))));
+  // A credits key's hold is a write to that database: a call that comes once it is down is refused
+  // before its run and never charged. How many of the six were charged:
+  const takenOf = async (s, wallet) => { const n = await s.moved(); return wallet ? N : n > 0 && n <= N ? n : -1; };
   /** The table for one rail. */
   async function table(rail) {
     const wallet = rail === "wallet", L = `[${rail}]`;
@@ -188,14 +191,16 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
     await waitUntil(async () => (await read(s).catch(() => [])).every((t) => stateOf(t) === DONE), { deadlineMs: 10_000 });
     await inject({});
     // Each debt was booked while the database was down, and ended when the task was written.
-    const ended = await waitUntil(async () => (await s.rows()).filter((r) => r.status === "void" && /written after all/.test(r.note)).length === N, { deadlineMs: 25_000, stepMs: 200 });
-    const back = (await read(s)).every((t, i) => answerOf(t) === s.calls[i].url);
-    ok(back && ended && await becomes(s, N, 0), `${L} the database is down when a background run ends: once it is back the answers are there, and the debt booked meanwhile has ended (${await say(s)}; ${JSON.stringify((await s.rows()).map((r) => [r.status, r.note]).slice(0, 2))})`);
+    const kept6 = await takenOf(s, wallet);
+    const ended = await waitUntil(async () => (await s.rows()).filter((r) => r.status === "void" && /written after all/.test(r.note)).length === kept6, { deadlineMs: 25_000, stepMs: 200 });
+    const after = await read(s), back = after.filter((t, i) => answerOf(t) === s.calls[i].url).length === kept6 && after.filter((t) => stateOf(t) === DONE).length === kept6;
+    ok(back && ended && await becomes(s, kept6, 0), `${L} the database is down when a background run ends: once it is back the answers are there, and the debt booked meanwhile has ended (${await say(s)}; ${JSON.stringify((await s.rows()).map((r) => [r.status, r.note]).slice(0, 2))})`);
     s = await six(rail, { dbDown: "reply" }, { background: true });
     await sleep(1500);
     srv.child.kill("SIGKILL"); await waitUntil(() => srv.exited());
     srv = await boot();
-    ok(await becomes(s, N, N), `${L} the database is down and the process is killed before the task is written: after the restart all six are owed (${await s.moved()} charged, ${await s.owed()} owed)`);
+    const taken = await takenOf(s, wallet);
+    ok(await becomes(s, taken, taken), `${L} the database is down and the process is killed before the task is written: after the restart every one charged is owed (${await s.moved()} charged, ${await s.owed()} owed)`);
     if (wallet) {
       // The kept answers went with the process (no shared store here): the chain takes one payment once.
       const r = await again(s);

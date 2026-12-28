@@ -199,10 +199,37 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     return ord;
   }
 
+  /** `fresh` (collated, none placed) with an ord each, evenly between the
+   *  placed keys on either side: null when a gap has no room for its run. */
+  function spreadInto(placed, fresh) {
+    const out = [];
+    let at = 0;
+    for (let i = 0; i < fresh.length;) {
+      while (at < placed.length && collate(placed[at].key, fresh[i]) < 0) at++;
+      let n = 1;
+      while (i + n < fresh.length && (at >= placed.length || collate(fresh[i + n], placed[at].key) < 0)) n++;
+      const prev = at > 0 ? placed[at - 1].ord : 0;
+      const next = at < placed.length ? placed[at].ord : prev + (n + 1) * 2 ** 20;
+      let last = prev;
+      for (let j = 1; j <= n; j++) {
+        const ord = prev + (next - prev) * (j / (n + 1));
+        if (!(ord > last && ord < next)) return null;
+        out.push({ key: fresh[i + j - 1], ord });
+        last = ord;
+      }
+      i += n;
+    }
+    return out;
+  }
+  /** Two orders, each ascending by ord, as one. */
+  const mergeOrder = (a, b) => [...a, ...b].sort((x, y) => x.ord - y.ord);
+
+  // Rows are rewritten a few sellers a statement, so none nears the
+  // database's statement limit; the orders alone go 500 at a time.
   async function writeSellerOrds(list, client, { rows = false } = {}) {
-    const s = S();
-    for (let i = 0; i < list.length; i += 500) {
-      const chunk = list.slice(i, i + 500);
+    const s = S(), step = rows ? 25 : 500;
+    for (let i = 0; i < list.length; i += step) {
+      const chunk = list.slice(i, i + step);
       const keys = chunk.map((k) => k.key), ords = chunk.map((k) => k.ord);
       await client.query(`INSERT INTO ${s}.index_listing_sellers (seller_key, ord) SELECT * FROM unnest($1::text[], $2::float8[])
         ON CONFLICT (seller_key) DO UPDATE SET ord = EXCLUDED.ord`, [keys, ords]);
@@ -225,15 +252,20 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
       const known = new Set(sellerKeys.map((k) => k.key));
       const fresh = wanted.filter((k) => !known.has(k));
       if (!fresh.length) return 0;
-      if (!sellerKeys.length || fresh.length > 50) {
-        // Many new keys at once (the first backfill, a warm start into a table
-        // that holds only a few): place them all in one renumber, rows included.
-        sellerKeys = [...sellerKeys.map((k) => k.key), ...fresh].sort(collate).map((key, i) => ({ key, ord: (i + 1) * 2 ** 20 }));
-        await writeSellerOrds(sellerKeys, c, { rows: true });
-        stats.renumbers++;
+      // Each run of new keys is spread over the gap between its two placed
+      // neighbors, so no placed seller moves and none of their rows is rewritten: a
+      // renumber of a full table outlasts the database's statement limit, and
+      // rolled back it would be tried again on every flush.
+      const placed = spreadInto(sellerKeys, fresh.sort(collate));
+      if (placed) {
+        await writeSellerOrds(placed, c, { rows: true });
+        sellerKeys = mergeOrder(sellerKeys, placed);
         return fresh.length;
       }
-      for (const k of fresh.sort(collate)) await ordFor(k, c, { locked: true });
+      // A gap has no room left: every seller is placed anew, rows included.
+      sellerKeys = [...sellerKeys.map((k) => k.key), ...fresh].sort(collate).map((key, i) => ({ key, ord: (i + 1) * 2 ** 20 }));
+      await writeSellerOrds(sellerKeys, c, { rows: true });
+      stats.renumbers++;
       return fresh.length;
     });
   }
