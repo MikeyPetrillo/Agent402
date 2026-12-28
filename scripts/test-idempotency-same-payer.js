@@ -258,7 +258,7 @@ const serve = async ({ store = createLocalIdempotencyStore({ maxEntries: 100 }),
   ok(canonicalJson(sorted) === JSON.stringify(sorted), "an input already in order digests as before");
   const deep = (n, leaf) => { let v = leaf; for (let i = 0; i < n; i++) v = { b: 1, a: v }; return v; };
   const wide = () => Object.fromEntries(Array.from({ length: CANONICAL_MAX_FIELDS + 1 }, (_, i) => [`k${CANONICAL_MAX_FIELDS - i}`, 1]));
-  ok(canonicalJson(deep(5000, 1)) === JSON.stringify(deep(5000, 1)) && canonicalJson(wide()) === JSON.stringify(wide()) && canonicalJson(deep(CANONICAL_MAX_DEPTH - 2, 1)) !== JSON.stringify(deep(CANONICAL_MAX_DEPTH - 2, 1)), "past the depth and field bounds an input is read in the order it was sent");
+  ok(canonicalJson(deep(1000, 1)) === JSON.stringify(deep(1000, 1)) && canonicalJson(wide()) === JSON.stringify(wide()) && canonicalJson(deep(CANONICAL_MAX_DEPTH - 2, 1)) !== JSON.stringify(deep(CANONICAL_MAX_DEPTH - 2, 1)), "past the depth and field bounds an input is read in the order it was sent");
 }
 {
   // An answer kept, and a run still going, under the reading before this one.

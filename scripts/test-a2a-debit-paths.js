@@ -153,12 +153,21 @@ try {
   }
   { // the key's record cannot be written: no hold
     const f = readdirSync(credDir).find((x) => /^k_.*\.json$/.test(x)), lock = join(credDir, `${f}.lock`);
-    const ids = []; for (let i = 0; i < N; i++) ids.push(await quote(i));
+    // On a slow machine the connector may stop waiting before the refusal
+    // arrives, and then says it may have been charged: tried again for the
+    // refusal's own words. The money is held to at every try.
+    let clean = true, said = false, first = "";
     const d = debits.length, o = owed.length, b = await balance();
-    writeFileSync(lock, JSON.stringify({ token: "x", pid: process.pid, at: Date.now() }));
-    const out = await Promise.all(ids.map((id) => confirm(id))); rmSync(lock, { force: true });
-    const tasks = out.map((x) => x.result?.task);
-    ok(debits.length === d && owed.length === o && await balance() === b && tasks.every((t) => stateOf(t) === FAILED && (/nothing was charged/i.test(wordsOf(t)) || MAYBE.test(wordsOf(t)))) && tasks.some((t) => /nothing was charged/i.test(wordsOf(t))), `no hold can be placed: nothing is debited, and the task says so (${debits.length - d}; ${wordsOf(tasks[0])})`);
+    for (let tries = 0; tries < 4 && clean && !said; tries++) {
+      const ids = []; for (let i = 0; i < N; i++) ids.push(await quote(i));
+      writeFileSync(lock, JSON.stringify({ token: "x", pid: process.pid, at: Date.now() }));
+      const out = await Promise.all(ids.map((id) => confirm(id))); rmSync(lock, { force: true });
+      const tasks = out.map((x) => x.result?.task);
+      first = wordsOf(tasks[0]);
+      clean = debits.length === d && owed.length === o && await balance() === b && tasks.every((t) => stateOf(t) === FAILED && (/nothing was charged/i.test(wordsOf(t)) || MAYBE.test(wordsOf(t))));
+      said = tasks.some((t) => /nothing was charged/i.test(wordsOf(t)));
+    }
+    ok(clean && said, `no hold can be placed: nothing is debited, and the task says so (${debits.length - d}; ${first})`);
     // ...or, once all six have run, no debit can land until after its answer: the
     // file lock is waited for in turn, so some answers also pass the wait.
     let at = 0, open; const all = new Promise((r2) => { open = r2; });

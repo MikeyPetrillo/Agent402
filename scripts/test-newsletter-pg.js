@@ -38,7 +38,7 @@ try {
   ok(e.status === 0 && /newsletter\.json: 1 signup\(s\) deleted/.test(e.stdout), "an erase request deletes the signup");
   await a.signup({ email: "later@example.com" }); await a.idle();
   ok(!JSON.stringify((await sdb.documents.get("newsletter.json")).body).includes("r5@example.com"), "...and a later write does not bring it back");
-  ok(!logs.join("\n").includes("example.com"), "no address in any log line");
+  ok(!/\bexample\b/i.test(logs.join("\n")), "no address in any log line");
 } finally {
   await sdb.__dropStateSchema().catch(() => {}); await sdb.closeStateDb().catch(() => {});
   rmSync(DIR, { recursive: true, force: true });

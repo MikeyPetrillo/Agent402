@@ -12,6 +12,7 @@
 //      credits key with a signed-in email makes an inbox that is debited once,
 //      takes a form post and reads it back with its key.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { stripScripts } from "./lib/html-text.js";
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js";
 import { createServer } from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
@@ -148,7 +149,7 @@ try {
       }
       // No page or connector answer offers a wallet for it.
       const WALLET = /x402|\bMPP\b|from a wallet|a wallet \(|AGENT_KEY|funded wallet/;
-      const html = await (await fetch(`${srv.url}/tools/form-inbox`)).text(), main = html.slice(html.indexOf('<h1 class="tp-h1"'), html.indexOf("<footer")).replace(/<script[\s\S]*?<\/script>/g, "").split(/class="tp-links"/)[0];
+      const html = await (await fetch(`${srv.url}/tools/form-inbox`)).text(), main = stripScripts(html.slice(html.indexOf('<h1 class="tp-h1"'), html.indexOf("<footer"))).split(/class="tp-links"/)[0];
       const meta = /<meta name="description" content="([^"]*)"/.exec(html)[1], md = await (await fetch(`${srv.url}/tools/form-inbox.md`)).text();
       ok(!WALLET.test(main) && !WALLET.test(meta) && /prepaid credits/.test(meta), `its page offers no wallet payment (${WALLET.exec(main)?.[0] || meta})`);
       ok(!WALLET.test(md) && /credits key only/.test(md), `nor does its markdown copy (${WALLET.exec(md)?.[0] || "ok"})`);

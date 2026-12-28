@@ -146,7 +146,8 @@ for (const a of ["langchain", "ai-sdk", "openai-agents", "google-adk"]) {
 
 // ---- the adapters that pay through agent402-client: the same answers, and its words passed on
 {
-  register(`data:text/javascript,${encodeURIComponent(`export const resolve = (s, c, next) => s === "agent402-client" ? { url: ${JSON.stringify(new URL("../client/index.js", import.meta.url).href)}, shortCircuit: true } : next(s, c);`)}`);
+  const hook = 'let url; export const initialize = (d) => { url = d.url; }; export const resolve = (s, c, next) => s === "agent402-client" ? { url, shortCircuit: true } : next(s, c);';
+  register(`data:text/javascript,${encodeURIComponent(hook)}`, { data: { url: new URL("../client/index.js", import.meta.url).href } });
   const at = (a) => import(`../adapters/${a}/index.js`);
   const base = { baseUrl: s.url, creditsKey: KEY }, Q = { q: 1 };
   const via = {};

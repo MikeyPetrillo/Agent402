@@ -175,7 +175,7 @@ try {
   if (fast) {
     const { method, path } = routeOf(fast);
     const q = method === "GET" ? `?sql=${encodeURIComponent("SELECT 1")}` : "";
-    const send = (base, headers) => fetch(`${base}${path}${q}`, { method, headers: { "content-type": "application/json", ...headers }, ...(method === "GET" ? {} : { body: JSON.stringify({ sql: "SELECT 1" }) }) });
+    const send = (base, headers, sql = "SELECT 1") => fetch(`${base}${path}${q}`, { method, headers: { "content-type": "application/json", ...headers }, ...(method === "GET" ? {} : { body: JSON.stringify({ sql }) }) });
     const accept = acceptOf(await send(A, {}));
     ok(!!accept, "the fast route quotes a Base payment");
 
@@ -291,8 +291,7 @@ try {
         // is, as a buyer sends it (no Idempotency-Key): the idempotency claim
         // the refused call sent during the pause lands late and must be
         // dropped by its token, or the resend is refused 409 as still
-        // running for the claim's life. The third send carries an
-        // Idempotency-Key of its own, so the replay guard alone decides it.
+        // running for the claim's life.
         const credI = credential(accept || {});
         const i1 = settles, vi = verifies;
         await admin.sendCommand(["CLIENT", "PAUSE", "5000", "ALL"]);
@@ -308,8 +307,13 @@ try {
         ok(ri2.status === 200 && ri2.headers.get("x-replayed-answer") !== "1" && settles === i1 + 1, `the refused payment was not consumed: sent again as is once the store answers it is served and settled once, never refused as a replay or a run of itself (${ri2.status} ${bi2.reason || ""} ${bi2.error || ""} ${ri2.headers.get("x-payment-replay") || ""}; settle +${settles - i1})`);
         const ri2b = await send(I, { "payment-signature": credI });
         ok(ri2b.status === 200 && ri2b.headers.get("x-replayed-answer") === "1" && settles === i1 + 1, `sent as is once more it replays the stored answer, settled once (${ri2b.status} replayed ${ri2b.headers.get("x-replayed-answer") || "-"}; settle +${settles - i1})`);
+        // An answer bought with no key is found by its payment, whatever key a
+        // repeat adds (readByPayment, src/idempotency.js): stored, never run.
         const ri3 = await send(I, { "payment-signature": credI, "idempotency-key": `outage-${randomBytes(8).toString("hex")}` });
-        ok(ri3.status === 409 && ri3.headers.get("x-payment-replay") === "consumed" && settles === i1 + 1, `and sent a third time it is the replay it is: refused as consumed, never settled twice (${ri3.status} ${ri3.headers.get("x-payment-replay") || ""}; settle +${settles - i1})`);
+        ok(ri3.status === 200 && ri3.headers.get("x-idempotent-replay") === "true" && settles === i1 + 1 && verifies === vi + 1, `with a key added it is still the stored answer, verified and settled once (${ri3.status} replayed ${ri3.headers.get("x-idempotent-replay") || "-"}; verify +${verifies - vi}, settle +${settles - i1})`);
+        // Another input has no stored answer, so the replay guard alone decides.
+        const ri4 = await send(I, { "payment-signature": credI, "idempotency-key": `outage-${randomBytes(8).toString("hex")}` }, "SELECT 2");
+        ok(ri4.status === 409 && ri4.headers.get("x-payment-replay") === "consumed" && settles === i1 + 1, `and for another input it is refused as consumed, never settled twice (${ri4.status} ${ri4.headers.get("x-payment-replay") || ""}; settle +${settles - i1})`);
       } finally {
         try { await admin.sendCommand(["CLIENT", "UNPAUSE"]); } catch { /* not paused */ }
         await admin.quit().catch(() => {});

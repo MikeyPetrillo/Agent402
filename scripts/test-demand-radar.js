@@ -5,6 +5,7 @@
 // before the recorded date, with personal details in them, from one caller or
 // removed are searched for in every answer and log line.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { stripTags } from "./lib/html-text.js";
 process.env.WISH_CALLER_SALT = "demand-radar-test";
 import { readFileSync } from "node:fs";
 import { maxOf, minOf, pushAll } from "./lib/spread-safe.js";
@@ -396,7 +397,7 @@ ok(scrubText("calculate time zone differences across continents") === "calculate
   __setNoticeForTest(demandBoardNotice);
   const { privacyPage } = await import("../src/privacy.js");
   const { DAY_KEY_GONE_MINUTES } = await import("../src/wish-day-key.js");
-  const plain = (h) => h.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const plain = (h) => stripTags(h, "").replace(/\s+/g, " ");
   const render = (v) => { if (v) process.env.DEMAND_TEXT_SHOWN_SINCE = v; else delete process.env.DEMAND_TEXT_SHOWN_SINCE; try { return plain(privacyPage("https://agent402.tools")); } finally { delete process.env.DEMAND_TEXT_SHOWN_SINCE; } };
   const shut = render(null), open = render("2027-01-05T14:04:30Z");
   const keep = `We never keep your IP address with it. To count separate callers we keep a code made from the address and a random key that is new each day. We delete the key within ${DAY_KEY_GONE_MINUTES} minutes of the end of that day (UTC), or when our server next starts if it is down then, and after that the code can't be traced back to the address. We delete the text, context and code 180 days after the request was sent.`;
@@ -411,7 +412,7 @@ ok(scrubText("calculate time zone differences across continents") === "calculate
 // --- the data processing addendum ---------------------------------------------------------------
 {
   const { dpaPage } = await import("../src/dpa.js");
-  const plain = (h) => h.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const plain = (h) => stripTags(h, "").replace(/\s+/g, " ");
   const shut = plain(dpaPage("https://agent402.tools"));
   process.env.DEMAND_TEXT_SHOWN_SINCE = "2027-01-05T14:04:30Z";
   const open = plain(dpaPage("https://agent402.tools"));

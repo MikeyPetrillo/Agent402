@@ -58,24 +58,25 @@ ok(unknown.listed === true, "control: a route whose network is not yet known is 
 // --- a listed seller that left this way is read again after a restart
 {
   const O = "https://was-listed.example", NEVER = "https://never-listed.example";
+  const has = (list, origin) => list.some((x) => x === origin);
   cache.set(O, { tools: [tool("/a", ["eip155:8453"])], fetchedAt: Date.now() });
   cache.set(O, { tools: [tool("/a", ["eip155:84532"])], fetchedAt: Date.now() });
   cache.set(NEVER, { tools: [tool("/a", ["eip155:84532"])], fetchedAt: Date.now() });
   const held = __leftListingForTest({ flush: true });
-  ok(!cache.has(O) && held.left.includes(O) && !held.left.includes(NEVER), "a listed seller whose read turned testnet-only is remembered; an origin that was never listed is not");
+  ok(!cache.has(O) && has(held.left, O) && !has(held.left, NEVER), "a listed seller whose read turned testnet-only is remembered; an origin that was never listed is not");
   const file = JSON.parse(readFileSync(LEFT_LISTING_FILE, "utf8"));
   ok(file[O] > 0, "it is kept in the store");
   const gone = __leftListingForTest({ forget: true });
-  ok(!gone.seeds.includes(O) && listingStateOf(O).state === "not-listed", "control: a restarted process holds no trace of it");
+  ok(!has(gone.seeds, O) && listingStateOf(O).state === "not-listed", "control: a restarted process holds no trace of it");
   await loadLeftListing();
-  ok(__leftListingForTest().seeds.includes(O) && listingStateOf(O).state === "testnet-only", "after the boot's load it is in the crawl's list, and its state says why it is not listed");
+  ok(has(__leftListingForTest().seeds, O) && listingStateOf(O).state === "testnet-only", "after the boot's load it is in the crawl's list, and its state says why it is not listed");
   cache.set(O, { tools: [tool("/a", ["eip155:8453"])], fetchedAt: Date.now() });
   __leftListingForTest({ flush: true });
   ok(cache.has(O) && !(O in JSON.parse(readFileSync(LEFT_LISTING_FILE, "utf8"))), "read with a mainnet accept, it is listed again and leaves the store");
   __leftListingForTest({ forget: true });
   writeFileSync(LEFT_LISTING_FILE, JSON.stringify({ [O]: Date.now() - LEFT_LISTING_KEEP_MS - 1000 }));
   await loadLeftListing();
-  ok(!__leftListingForTest().left.includes(O), "one that stayed testnet-only past the keep time is let go");
+  ok(!has(__leftListingForTest().left, O), "one that stayed testnet-only past the keep time is let go");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

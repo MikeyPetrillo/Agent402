@@ -5,6 +5,7 @@
 // a pause and a restart. The routes run on a real Express app with a stub
 // sender; nothing leaves this process.
 import "./lib/offline-stores.js";
+import { stripTags } from "./lib/html-text.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,7 +53,7 @@ try {
   const R = { kind: "purchase", amountUsd: 10, balanceUsd: 10, keyId: "k_1", at: "2027-01-01", paymentIntent: null, accountUrl: "https://site.test/a", termsUrl: "https://site.test/t", termsVersion: "1", newsUrl: "https://site.test/newsletter" };
   ok(!/news/i.test(buildReceiptEmail(R).text + buildReceiptEmail(R).html), "no receipt says a word about the newsletter");
   for (const source of ["footer", "changelog", "blog", "page", "thanks", "balance"]) {
-    const f = newsletterFormHtml({ source, box: ["thanks", "balance"].includes(source), env: FULL }).replace(/<[^>]+>/g, "");
+    const f = stripTags(newsletterFormHtml({ source, box: ["thanks", "balance"].includes(source), env: FULL }), "");
     ok(/From Havok Holdings LLC \(Agent402\), 1 Road, Town, help@agent402\.tools\. We email you a link to confirm first\. You can unsubscribe at any time\./.test(f) && /offers from us/.test(f) && !/one.click/i.test(f), `the ${source} form names the sender, its postal address and contact, and the offers`);
   }
   ok(newsletterFormHtml({ env: { ...FULL, COMPANY_POSTAL_ADDRESS: "9 Other St" } }).includes("9 Other St"), "the postal address is the company setting's");
@@ -335,7 +336,7 @@ try {
     ok(long.leftOut > 0 && long.body.length < 20_000 && long.subject.length <= SUBJECT_MAX, "a long stretch is cut to fit and says how many are left out");
     ok(!/<a [^>]*javascript/i.test(buildIssueEmail({ subject: "s", body: '[x](javascript:alert(1)) [y](https://a.b/"onx)', unsubscribeUrl: "https://site.test/u" }).html), "only an https link becomes a link");
   }
-  ok(!logs.join("\n").includes("@example.com") && !logs.join("\n").includes("example.com"), "no address in any log line");
+  ok(!/\bexample\b/i.test(logs.join("\n")), "no address in any log line");
 
   // ---- an unsubscribe link of any age ends the signup its address has now
   {

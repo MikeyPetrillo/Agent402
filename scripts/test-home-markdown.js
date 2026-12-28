@@ -5,6 +5,7 @@
 //
 //   node scripts/test-home-markdown.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { stripTags } from "./lib/html-text.js";
 import { waitUntil } from "./lib/wait-until.js";
 import http from "node:http";
 import { bootServer } from "./lib/boot-server.js";
@@ -27,7 +28,7 @@ ok(!no.some(asks), `anything else is not (${no.filter(asks).join(" | ") || "none
 
 const md = homeMarkdown("https://agent402.tools");
 const home = ledgerHomePage("https://agent402.tools", {}, {}, null, [], {});
-const plain = home.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").replace(/\s+/g, " ");
+const plain = stripTags(home, "").replace(/&#39;/g, "'").replace(/\s+/g, " ");
 ok(md.startsWith(`# ${LEAD_TITLE}\n`) && home.includes(`<title>${LEAD_TITLE}`), "its title is the homepage's own");
 ok(md.includes(`${LEAD_WHAT} ${LEAD_FRESH}`) && plain.includes(LEAD_FRESH), "its lead is the homepage's own");
 ok(!/\d/.test(md.replace(/Agent402|agent402|x402|HTTP 402/g, "")), "it states no figure");

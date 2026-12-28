@@ -126,8 +126,8 @@ try {
   store.shareSellerExamples("https://api.acme-two.dev/app", [["/a", EX]]); store.shareSellerExamples("https://api.acme-two.dev.evil.dev", [["/a", EX]]);
   store.dropSellerExamples("https://api.acme-two.dev");
   await store.__sellerExamplesSettledForTest();
-  const left = (await rows()).map((x) => x.body.o);
-  ok(!left.includes("https://api.acme-two.dev") && !left.includes("https://api.acme-two.dev/app") && left.includes("https://api.acme-two.dev.evil.dev"), "a removed seller's record goes, with those under it and no other");
+  const left = new Set((await rows()).map((x) => x.body.o));
+  ok(!left.has("https://api.acme-two.dev") && !left.has("https://api.acme-two.dev/app") && left.has("https://api.acme-two.dev.evil.dev"), "a removed seller's record goes, with those under it and no other");
   await db.stateQuery(`UPDATE ${T} SET body = jsonb_set(body, '{ex,/a}', '"{\\"apiKey\\":\\"x\\"}"') WHERE collection = $1`, [store.COLLECTION]);
   ok(await store.sharedSellerExample("https://api.acme-two.dev.evil.dev", "/a") === null, "what is read back is held to the example bounds again");
 
