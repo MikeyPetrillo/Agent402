@@ -15,6 +15,9 @@ Older releases, v2.11.0 and earlier, are in
 API:
 - A large audio or image upload is recognized as a repeat from its bytes, so it no longer holds up other requests while it is read.
 
+Marketplace:
+- The tool directory keeps up when many sellers are named another way at once: new ones are placed between the others and none is moved. Until now such a change could stop the directory's updates, and the agent demand report with them.
+
 ## v2.29.17 - 2026-12-28
 
 ### 2026-12-28 (Run a tool from its page with card credits)

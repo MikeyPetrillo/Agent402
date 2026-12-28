@@ -567,6 +567,32 @@ try {
     const split2 = await sdb.stateQuery(`SELECT l.seller_key FROM ${s}.index_listings l JOIN ${s}.index_listing_sellers k ON k.seller_key = l.seller_key WHERE l.seller_ord <> k.ord LIMIT 5`);
     ok(split2.rows.length === 0, `after a peer's renumber, a write from a container with a stale copy uses the table's position (${split2.rows.map((r) => r.seller_key).join(",") || "all match"})`);
 
+    // Hundreds of new sellers at once (an update that names sellers another
+    // way) are placed between the ones that are there: no placed seller moves,
+    // so a full table's rows are never rewritten in one transaction.
+    {
+      const orders = async () => new Map((await sdb.stateQuery(`SELECT seller_key, ord FROM ${s}.index_listing_sellers`)).rows.map((r) => [r.seller_key, Number(r.ord)]));
+      const inOrder = (m) => { const ks = [...m.keys()].sort(coll); return ks.every((k, i) => i === 0 || m.get(ks[i - 1]) < m.get(k)); };
+      const add = async (names) => { for (const k of names) { data[`https://${k}-1.example`] = { key: k, n: 1 }; A.markDirty(`https://${k}-1.example`); } await A.flush(); };
+      const was = await orders(), renumbers = A.status().renumbers;
+      await add(Array.from({ length: 600 }, (_, i) => `${["aaa", "delta", "kilo", "zz"][i % 4]}-new-${String(i).padStart(3, "0")}`));
+      const now = await orders();
+      const moved = [...was].filter(([k, o]) => now.get(k) !== o).length;
+      ok(now.size === was.size + 600 && moved === 0 && A.status().renumbers === renumbers, `600 new sellers are placed and none of the ${was.size} placed ones moves (${moved} moved, ${A.status().renumbers - renumbers} renumbers)`);
+      ok(inOrder(now), "...in the collated order of their names");
+      const off = await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${s}.index_listings l JOIN ${s}.index_listing_sellers k ON k.seller_key = l.seller_key WHERE l.seller_ord <> k.ord`);
+      ok(off.rows[0].n === 0 && A.backfillPending() === 0, `...and every row carries its seller's position (${off.rows[0].n} off)`);
+      // Two neighbors with no room between them: everyone is placed anew once.
+      const [x1, x2] = ["india", "juliet"];
+      await sdb.stateQuery(`UPDATE ${s}.index_listing_sellers SET ord = (SELECT ord FROM ${s}.index_listing_sellers WHERE seller_key = $1) WHERE seller_key = $2`, [x1, x2]);
+      await add(["india-between"]);
+      const after = await orders();
+      const off2 = await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${s}.index_listings l JOIN ${s}.index_listing_sellers k ON k.seller_key = l.seller_key WHERE l.seller_ord <> k.ord`);
+      ok(A.status().renumbers === renumbers + 1 && inOrder(after) && off2.rows[0].n === 0, `a gap with no room renumbers every seller once, rows included (${A.status().renumbers - renumbers} renumber, ${off2.rows[0].n} rows off)`);
+      for (const o of Object.keys(data)) if (/-new-|-between/.test(o)) { delete data[o]; A.markDirty(o); }
+      await A.flush();
+    }
+
     // Rows that tie on (described, rank, seller position) still page exactly
     // once each: the page order ends on (origin, pos).
     await sdb.stateQuery(`UPDATE ${s}.index_listings SET seller_ord = 1 WHERE seller_key IN ('bravo', 'charlie', 'delta')`);

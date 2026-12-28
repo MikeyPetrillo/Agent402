@@ -36,8 +36,8 @@
   },
   "/changelog": {
     "status": 200,
-    "bytes": 162952,
-    "sha256": "d3311471cc40ddd6808808d554b7dd65c8048437ae6fb4ce8d5a9d7fce346085"
+    "bytes": 163226,
+    "sha256": "9f478975777f4ab6aa015c21fda7920b9cc36a7b3d79e27ee93e109f1158a381"
   },
   "/blog": {
     "status": 200,
