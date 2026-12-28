@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cuttingSeller, FAULTS } from "./lib/cutting-seller.js";
 import { mcpChild } from "./lib/mcp-child.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
 const { wrapFetchWithPayment } = await import("@x402/fetch");
@@ -201,9 +202,12 @@ for (const a of ["langchain", "ai-sdk", "openai-agents", "google-adk"]) {
   const start = (env) => mcpChild({ url: s.url, dir, env });
   const openFile = join(dir, "cfg", "unread.json");
   const spentMicro = () => { try { return Object.values(JSON.parse(readFileSync(join(dir, "cfg", "spend.json"), "utf8")).days || {}).reduce((a, b) => a + (typeof b === "number" ? b : 0), 0); } catch { return -1; } };
-  // The package counts a spend just after its reply is written, so the total is read a moment later.
-  const spentSoon = () => new Promise((r) => setTimeout(() => r(spentMicro()), 150));
+  // The package clears a kept answer and counts a spend just after its reply is
+  // written: each is waited for, then read once more for one too many.
+  const soon = async (done) => { await waitUntil(done, { deadlineMs: 10_000, stepMs: 20 }).catch(() => {}); await wait(100); };
+  const spentOver = async (over) => { await soon(() => spentMicro() > over); return spentMicro(); };
   const rows = () => (existsSync(openFile) ? JSON.parse(readFileSync(openFile, "utf8")).unread.length : 0);
+  const cleared = async () => { await soon(() => rows() === 0); return rows() === 0; };
   let q = 0;
   try {
     for (const [pays, env] of [["wallet", { AGENT_KEY: generatePrivateKey() }], ["credits", { AGENT402_CREDITS_KEY: KEY }]]) {
@@ -219,12 +223,12 @@ for (const a of ["langchain", "ai-sdk", "openai-agents", "google-adk"]) {
         else if (restart) { old = m; m = await start(env); if (!/both/.test(restart)) { await old.stop(); old = null; } }
         const two = one.err ? await m.call(q) : one;
         const says = !one.err || (/(payment|credits key)/i.test(one.text) && /same call/i.test(one.text) && /\d{4}-\d\d-\d\dT/.test(one.text) && !/nothing was (?:paid|charged)/i.test(one.text));
-        ok(says && two.run === 1 && s.charges.length === 1 && (!one.err || held === 1) && mode === "600" && rows() === 0,
+        ok(says && two.run === 1 && s.charges.length === 1 && (!one.err || held === 1) && mode === "600" && await cleared(),
           `mcp, ${pays}, ${f} x${times}${restart ? `, ${restart}` : ""}: ${one.err ? `"${one.text.slice(0, 230)}", then ` : ""}answer ${two.run ?? two.text.slice(0, 120)}, ${s.charges.length} charged, ${rows()} kept (mode ${mode})`);
         if (old) {
           // The answer has been read, by the second server, so the first one's next
           // same call is a new purchase too, never the old answer.
-          const s1 = await spentSoon(), again = await old.call(q), next = await m.call(q), s2 = await spentSoon(), each = s1 - s0;
+          const s1 = one.err ? await spentOver(s0) : (await wait(150), spentMicro()), each = s1 - s0, again = await old.call(q), next = await m.call(q), s2 = await spentOver(one.err ? s1 + 2 * each - 1 : s1);
           ok(again.run === 2 && next.run === 3 && s.charges.length === 3 && (!one.err || each > 0) && (one.err ? s2 - s1 === 2 * each : s2 > s1), `...its answer read by one server, the same call is a new purchase on both, never the old answer; each counts once toward the daily cap (${again.run}, ${next.run}, ${s.charges.length} charged, ${each} and ${s2 - s1} micro-dollars)`);
           await old.stop();
         }
@@ -235,7 +239,7 @@ for (const a of ["langchain", "ai-sdk", "openai-agents", "google-adk"]) {
         const one = await m.call(q);
         s.faults.length = 0;
         const two = one.err && /same call/i.test(one.text) ? await m.call(q) : one;
-        ok((mode === "kept" ? !two.err : two.err && /not held here/.test(two.text) && /new charge/.test(two.text) && !/outcome is unknown|stays held/.test(two.text)) && s.charges.length === 1 && rows() === 0,
+        ok((mode === "kept" ? !two.err : two.err && /not held here/.test(two.text) && /new charge/.test(two.text) && !/outcome is unknown|stays held/.test(two.text)) && s.charges.length === 1 && await cleared(),
           `mcp, ${pays}, file ${mode}, cut x${times}: ${two.err ? `"${two.text.slice(-200)}"` : "the file"}, ${s.charges.length} charged, ${rows()} kept`);
       }
       s.files = null;
@@ -248,13 +252,14 @@ for (const a of ["langchain", "ai-sdk", "openai-agents", "google-adk"]) {
       const threeLost = await Promise.all([1, 2, 3].map(() => m.call(q)));
       s.faults.length = 0;
       const backs = []; for (let i = 0; i < 4; i++) backs.push((await m.call(q)).run);
-      ok(threeLost.every((x) => x.err) && backs.slice(0, 3).sort().join() === "1,2,3" && backs[3] === 4 && s.charges.length === 4 && rows() === 0, `mcp, ${pays}: three identical calls lost at once are each answered by a repeat, then a new one (${backs}, ${s.charges.length} charged)`);
+      ok(threeLost.every((x) => x.err) && backs.slice(0, 3).sort().join() === "1,2,3" && backs[3] === 4 && s.charges.length === 4 && await cleared(), `mcp, ${pays}: three identical calls lost at once are each answered by a repeat, then a new one (${backs}, ${s.charges.length} charged)`);
       // A repeat sent while the first copy still runs in the same server.
       s.reset(); q++; s.faults.push("running");
-      const s0 = await spentSoon(), first = m.call(q);
+      await wait(300);
+      const s0 = spentMicro(), first = m.call(q);
       await wait(700);
       const beside = await m.call(q), one = await first, after = await m.call(q);
-      ok(beside.err && !/safe until/i.test(beside.text) && one.run === 1 && after.run === 2 && s.charges.length === 2 && rows() === 0 && await spentSoon() - s0 === 20000,
+      ok(beside.err && !/safe until/i.test(beside.text) && one.run === 1 && after.run === 2 && s.charges.length === 2 && await cleared() && await spentOver(s0 + 19_999) - s0 === 20_000,
         `mcp, ${pays}, repeated while it runs: "${beside.text.slice(0, 260)}", then the first brings its answer (${one.run}) and the next same call is a new purchase, not the old answer (${after.run ?? after.text.slice(0, 120)}, ${s.charges.length} charged, ${spentMicro() - s0} micro-dollars)`);
       await m.stop();
     }
