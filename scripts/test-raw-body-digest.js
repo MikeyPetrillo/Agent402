@@ -1,5 +1,6 @@
 // A raw upload is digested as its bytes, once a request:
 // never listed as an object (one field per byte) or written out as JSON.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { bodyDigestOf, bodyDigestAsSentOf, bodyHasInput, canonicalJson, readEarlierUploadDigest, EARLIER_UPLOADS_MS } from "../src/body-digest.js";

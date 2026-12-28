@@ -16,7 +16,7 @@ API:
 - A large audio or image upload is recognized as a repeat from its bytes, so it no longer holds up other requests while it is read.
 
 Marketplace:
-- The tool directory keeps up when many sellers are named another way at once: new ones are placed between the others and none is moved. Until now such a change could stop the directory's updates, and the agent demand report with them.
+- The tool directory keeps up when many new sellers arrive at once: new ones are placed between the others, which move only when there is no room. Until now such a change could stop the directory's updates, and the agent demand report with them.
 
 ## v2.29.17 - 2026-12-28
 
