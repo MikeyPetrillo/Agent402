@@ -64,6 +64,30 @@ try {
   const missed = [...before].filter((k) => !now.has(k));
   ok(before.size > 0 && missed.length === 0, `an upload repeated across the update finds the answer kept before it (${before.size} record(s) looked for, ${missed.length} missed)`);
   ok([...before].some((k) => !other.has(k)), "another upload with the same key does not");
+
+  // While a deploy hands over, a copy still running on 2.29.17 and its retry
+  // here (a fresh signature, the same payer and key) are one call, either way
+  // round: the second is told to wait and never reaches the payment gate.
+  const asBefore = () => ({ upload: 1, toJSON: () => ({ type: "Buffer", data: [...bytes] }) });
+  const overlap = async (first, second) => {
+    const records = new Map(), claims = new Set();
+    const shared = { get: async (k) => records.get(k) ?? null, set: async (k, v) => { records.set(k, v); }, claim: async (k) => !claims.has(k) && Boolean(claims.add(k)), renew: async () => {}, release: async (k) => { claims.delete(k); }, del: async (k) => { records.delete(k); } };
+    const gate = createIdempotency({ store: shared, isCatalogRoute: () => true, ownerOf: async () => "payer-1" });
+    const send = async (body, nonce) => {
+      const own = { ...headers, "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, payload: { signature: "0x" + nonce, authorization: { from: "0x1", nonce: "0x" + nonce } } })).toString("base64") };
+      let ran = false; const answer = { ...res, statusCode: 200 };
+      answer.status = (c) => { answer.statusCode = c; return answer; };
+      await gate({ ...req, headers: own, body, header: (n) => own[String(n).toLowerCase()], get: (n) => own[String(n).toLowerCase()] }, answer, () => { ran = true; });
+      return ran ? "ran" : answer.statusCode;
+    };
+    return [await send(first, "aa"), await send(second, "bb")].join(", ");
+  };
+  for (const [name, first, second] of [["2.29.17, then here", asBefore(), bytes], ["here, then 2.29.17", bytes, asBefore()], ["here twice", bytes, Buffer.from(bytes)]]) {
+    const got = await overlap(first, second);
+    ok(got === "ran, 409", `one run for an upload retried while it runs: ${name} (${got})`);
+  }
+  const two = await overlap(bytes, Buffer.from("--x\r\nanother file\r\n--x--"));
+  ok(two === "ran, ran", `another file under the same key still runs (${two})`);
 } finally { Object.keys = realKeys; }
 
 // Any new reader of a request body goes through bodyHasInput.

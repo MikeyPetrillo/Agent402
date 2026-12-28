@@ -950,16 +950,26 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     }
     // The payer's own copy under another payment holds the owner claim: the
     // one claimed here is let go and this copy waits like any other.
-    let ownerHeld = false;
+    let ownerHeld = false, ownerWasHeld = false;
+    const letGoOwner = () => { store.release(ownerKey).catch(() => {}); if (ownerWasHeld) { ownerWasHeld = false; store.release(ownerWas).catch(() => {}); } };
     if (claimed && ownerKey) {
       try { ownerHeld = await store.claim(ownerKey); } catch { ownerHeld = true; }
+      // The payer's copy on a container of the earlier version holds the owner
+      // claim under the key it had there, as the call's own claim above.
+      if (ownerHeld && ownerWas !== ownerKey) {
+        let free = true;
+        try { free = await store.claim(ownerWas); } catch { free = true; }
+        if (free && handingOver()) ownerWasHeld = true;
+        else if (free) store.release(ownerWas).catch(() => {});
+        else { ownerHeld = false; store.release(ownerKey).catch(() => {}); }
+      }
       if (!ownerHeld) { claimed = false; store.release(key).catch(() => {}); }
       else {
         // Read again under the claim: a copy that finished between the read
         // above and the claim left its answer.
         let done = false;
-        try { done = await answerFromPointer(); } catch (e) { store.release(ownerKey).catch(() => {}); store.release(key).catch(() => {}); throw e; }
-        if (done) { store.release(ownerKey).catch(() => {}); store.release(key).catch(() => {}); if (wasHeld) store.release(was).catch(() => {}); return undefined; }
+        try { done = await answerFromPointer(); } catch (e) { letGoOwner(); store.release(key).catch(() => {}); if (wasHeld) store.release(was).catch(() => {}); throw e; }
+        if (done) { letGoOwner(); store.release(key).catch(() => {}); if (wasHeld) store.release(was).catch(() => {}); return undefined; }
       }
     }
     if (!claimed) {
@@ -990,6 +1000,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     const renew = setInterval(() => {
       store.renew(key).catch(() => {});
       if (ownerKey) store.renew(ownerKey).catch(() => {});
+      if (ownerWasHeld) store.renew(ownerWas).catch(() => {});
       if (wasHeld) store.renew(was).catch(() => {});
     }, INFLIGHT_RENEW_MS);
     renew.unref?.();
@@ -999,7 +1010,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
       released = true;
       clearInterval(renew);
       clearTimeout(maxTimer);
-      Promise.resolve(pendingSet).catch(() => {}).then(() => store.release(key)).catch(() => {}).then(() => (ownerKey ? store.release(ownerKey) : null)).catch(() => {}).then(() => (wasHeld ? store.release(was) : null)).catch(() => {});
+      Promise.resolve(pendingSet).catch(() => {}).then(() => store.release(key)).catch(() => {}).then(() => (ownerKey ? store.release(ownerKey) : null)).catch(() => {}).then(() => (ownerWasHeld ? store.release(ownerWas) : null)).catch(() => {}).then(() => (wasHeld ? store.release(was) : null)).catch(() => {});
     };
     maxTimer = setTimeout(releaseClaim, INFLIGHT_MAX_MS);
     maxTimer.unref?.();

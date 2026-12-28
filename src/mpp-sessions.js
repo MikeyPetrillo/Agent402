@@ -1604,7 +1604,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         // Served before a body's fields were read in sorted order (src/body-digest.js).
         await readEarlierUploadDigest(req);
         const was = idemKeyOf(req, channelId, { asSent: true });
-        if (!served?.ok && was !== idemKey) served = await idem.flagGet("mpp-session-idem-served", was);
+        if (!(served?.ok && served.until > Date.now()) && was !== idemKey) served = await idem.flagGet("mpp-session-idem-served", was);
         if (served?.ok && served.until > Date.now()) return res.status(409).json({ error: `This Idempotency-Key was already served on this session, with this route and body. Nothing was held for this voucher, and it was not accepted. ${NOT_CHARGED}`, code: "idempotency_key_served" });
         const c = await idem.counterAdd("mpp-session-idem", idemKey, 1, IDEM_RUNNING_MS);
         if (c?.ok && c.value > 1) return res.status(409).json({ error: `A call with this Idempotency-Key is still running on this session. Nothing was held for this voucher, and it was not accepted. ${NOT_CHARGED} Retry once it ends.`, code: "idempotency_key_in_flight" });
