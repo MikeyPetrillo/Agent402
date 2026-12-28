@@ -7,7 +7,7 @@ Works with LangChain for Python (`langchain-core`). Agent402 is not affiliated w
 
 Formerly `agent402-langchain`: the same API under a new name. Change the dependency and the import specifier; nothing else changes.
 
-> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; this package pays with a prepaid credits key bought by card, or from a wallet through the `x402_fetch` callable you pass (both below).
+> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every wallet-paid endpoint answers both on the same 402; this package pays with a prepaid credits key bought by card, or from a wallet through the `x402_fetch` callable you pass (both below).
 
 Pure-CPU tools (hashing, encoding, QR, markdown, JSON, readability…) are **free**
 via built-in proof-of-work - no wallet, no API keys. Live-data tools (market
@@ -117,7 +117,7 @@ sent and its outcome is not known) say the rest. The codes are the ones `agent40
 | `SERVER_ERROR` | `ServerError` | The server failed (HTTP 500 and above). |
 
 The other codes are `RATE_LIMITED` (HTTP 429), `REQUEST_FAILED` (another error status), `PAYMENT_REDIRECT`, `RESPONSE_TOO_LARGE`,
-`NETWORK_ERROR` (no answer arrived; the message names the host tried) and `CALL_FAILED`.
+`NETWORK_ERROR` (no answer arrived, or not all of one; the message names the host tried and, when a payment may have left, says until when the same call can be made again for that answer without a second charge) and `CALL_FAILED`.
 Every class is still the built-in error it was before (`RuntimeError`, `ValueError` for an unknown tool,
 `requests.ConnectionError` for no answer).
 

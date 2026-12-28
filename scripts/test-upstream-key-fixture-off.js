@@ -33,7 +33,7 @@ async function read(nodeEnv) {
     const route = await fetch(`${srv.url}/api/${SLUG}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ item: "alpha" }) });
     await route.text();
     const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
-    const api = await (await fetch(`${srv.url}/openapi.json`)).json();
+    const api = await (await fetch(`${srv.url}/openapi-full.json`)).json();
     const keyed = Object.entries(api.paths || {}).filter(([, ops]) => Object.values(ops || {}).some((op) => (op?.parameters || []).some((p) => p?.in === "header" && p?.name === HEADER))).map(([p]) => p);
     const row = (slug) => (pricing.endpoints || []).find((e) => e.slug === slug);
     return { status: route.status, listed: !!row(SLUG), github: row("github-repo"), keyed, count: (pricing.endpoints || []).length };

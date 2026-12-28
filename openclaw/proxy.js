@@ -42,6 +42,14 @@
 // own 402->pay retry), which does NOT make two client calls one payment.
 // Streams pass through byte for byte.
 //
+// Lost answers: an answer that is not a stream is read to its last byte before
+// any of it is passed on. When the connection breaks first, the same request is
+// sent once more with the same payment (or under the same key, for credits);
+// when that fails too, what paid for it is kept ten minutes, so the same
+// request from the client collects the answer it paid for instead of paying
+// again, and the error says so. A stream cannot be asked for again: one that is
+// cut on the way breaks the client's connection, never ends as if it were whole.
+//
 // Refusals: a refused paid call's 402 from an x402 v2 seller carries the whole
 // payment offer in its JSON body (Agent402 mirrors its PAYMENT-REQUIRED header
 // there) beside the refusal's own reason, hint and retry. OpenClaw's model
@@ -58,9 +66,11 @@
 // not loopback is refused before anything is forwarded.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { AUTO_ID, routesFromCatalog, stripTrailingSlashes, defaultPrimary } from "./models.js";
 import { DEFAULT_MAX_PER_CALL_USD, capValue, capsSet, createSpendBook, guardSpend } from "./spend.js";
+import { wholeAnswer, OwedAnswers } from "./whole-answer.js";
 import { translateResponsesRequest, translateResponsesAnswer, createResponsesStreamTranslator } from "./responses-tools.js";
 
 export const DEFAULT_UPSTREAM = "https://agent402.tools";
@@ -298,6 +308,37 @@ export function defaultRoute(table) {
   return defaultPrimary(table, { minInputChars: CODING_MIN_INPUT_CHARS });
 }
 
+// What paid for a request whose answer did not arrive, kept this long: the
+// server keeps an answer for ten minutes under the payment that bought it.
+const UNREAD_MS = 10 * 60 * 1000;
+const UNREAD_MAX = 200;
+const BROKEN = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED", "UND_ERR_SOCKET", "UND_ERR_CLOSED", "UND_ERR_RES_CONTENT_LENGTH_MISMATCH"]);
+const connectionBroke = (e) => { for (let i = 0, x = e; i < 5 && x; i++, x = x.cause) if (BROKEN.has(x.code)) return true; return false; };
+/** The header that carries a signed payment as it was signed. */
+const paymentHeader = (p) => ({ [p.x402Version === 1 ? "X-PAYMENT" : "PAYMENT-SIGNATURE"]: Buffer.from(JSON.stringify(p)).toString("base64") });
+/** Whether a failed answer says how the payment ended: not charged, or used. */
+async function saysSettled(r) {
+  try {
+    const b = JSON.parse(await bodyTextOf(r.clone()));
+    return b?.charged === false || b?.error?.charged === false || (r.status === 409 && b?.reason === "consumed");
+  } catch { return false; }
+}
+/** Whether a 402 asks for the payment already sent, once more: its transfer may still land. */
+async function asksSamePayment(r) {
+  try {
+    const b = JSON.parse(await bodyTextOf(r.clone())), said = b?.error && typeof b.error === "object" ? { ...b, ...b.error } : b;
+    return said?.retry === "same-payment" || /^settlement-(?:unconfirmed|pending)$/.test(String(said?.reason || ""));
+  } catch { return false; }
+}
+/** What a request is told that was paid for, or may have been, and got no answer. */
+function lostText({ credits, sent, stream, until }) {
+  const by = new Date(until).toISOString();
+  if (credits && stream) return "The credits key was sent, so the call may have been charged: your balance page shows it. A streamed answer is not kept, so it cannot be sent again: sending the request again is a new call.";
+  if (credits) return `The credits key was sent, so the call may have been charged. Send the same request again before ${by}: it is charged once at most, and an answer already paid for is returned if it was kept.`;
+  if (sent) return `A payment was sent, so it may have been taken. Send the same request again before ${by}: it carries the same payment, never a second one${stream ? "; a streamed answer that was already paid for is not kept, and is then refused as used, not charged again" : ", and an answer already paid for is returned if it was kept"}.`;
+  return `The payment fetch may have paid. Send the same request again before ${by}: it carries the same Idempotency-Key, which returns an answer already paid for with a plain wallet's USDC signature on an EVM network; on another network it may pay a second time.`;
+}
+
 // A refusal this package's own payment step made (a cap, an accept it will not
 // sign): every such message starts with the package name or the guard's own.
 const OWN_REFUSAL = /^(?:agent402-model-provider: |spending guard: )/;
@@ -367,6 +408,11 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
     else signerMissing = true;
   }
   if (signerMissing) log("[agent402-model-provider] a spending cap is set and the payment fetch came without its x402 client, so paid calls are refused before any payment. Pass { x402Client } beside { payFetch }, or set both caps to \"off\".");
+  // The payment each request signs, seen as it is signed, so a request whose
+  // answer is lost can send it again as it was.
+  const signing = new AsyncLocalStorage();
+  signer?.onAfterPaymentCreation?.(async ({ paymentPayload } = {}) => { const c = signing.getStore(); if (c) c.payment = paymentPayload || null; });
+  const unread = new OwedAnswers(UNREAD_MAX); // by the request, hashed: { payment, idem, until }
   let table = routes || await loadRoutes(upstream, fetchImpl, { pricing });
   const resolveModel = (id) => (id === DEFAULT_MODEL_ALIAS && !table.has(id) ? defaultRoute(table) : table.get(id)) || null;
   const stats = { requests: 0, forwarded: 0, errors: 0, startedAt: new Date().toISOString() };
@@ -378,11 +424,53 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
   // whose calls are turned back into custom_tool_call items on a 200.
   async function forward(req, res, endpoint, outbound, extraHeaders, wire, customNames = null) {
     const clientIdem = typeof req.headers["idempotency-key"] === "string" && /^[\w.:-]{8,128}$/.test(req.headers["idempotency-key"]) ? req.headers["idempotency-key"] : null;
-    const headers = { "content-type": "application/json", accept: req.headers.accept || "application/json", "idempotency-key": clientIdem || randomUUID(), "user-agent": USER_AGENT, ...extraHeaders };
+    const payload = JSON.stringify(outbound), stream = outbound.stream === true;
+    const askKey = createHash("sha256").update(`${endpoint}\n${clientIdem || ""}\n${payload}`).digest("hex");
+    // A client's own key names one purchase; without one, each lost answer is
+    // collected by one repeat.
+    const owed = clientIdem ? unread.peek(askKey) : unread.take(askKey);
+    if (owed) res.once("close", () => unread.release(owed));
+    const ctx = { payment: owed?.payment || null };
+    const idem = owed?.idem || clientIdem || randomUUID();
+    // From here to the last byte handed to the client, what paid is kept.
+    const sentAt = Date.now(); // the ten minutes are counted from the first send, never from the failure
+    const keep = () => {
+      if (key ? stream : !ctx.payment && signer) return null; // a credits stream is not kept there; no payment left
+      return unread.keep(askKey, { payment: ctx.payment, idem, until: owed?.until ?? sentAt + UNREAD_MS });
+    };
+    const headers = { "content-type": "application/json", accept: req.headers.accept || "application/json", "idempotency-key": idem, "user-agent": USER_AGENT, ...extraHeaders };
     if (key) headers.authorization = `Bearer ${key}`;
     // A paid request never follows a redirect: followed, it would pay another
     // origin's 402 or carry a signature (or the credits key) to another host.
-    const up = await paid(`${upstream}${endpoint}`, { method: "POST", headers, body: JSON.stringify(outbound), redirect: "manual", signal: AbortSignal.timeout(300_000) });
+    const init = (extra = {}) => ({ method: "POST", headers: { ...headers, ...extra }, body: payload, redirect: "manual", signal: AbortSignal.timeout(300_000) });
+    // A client that hangs up before a whole answer is still owed it.
+    let answered = false;
+    if (!stream) res.once("close", () => { if (!answered && !res.writableFinished) keep(); });
+    let up;
+    for (let again = false; ; again = true) {
+      try {
+        up = ctx.payment ? await fetchImpl(`${upstream}${endpoint}`, init(paymentHeader(ctx.payment))) : await signing.run(ctx, () => paid(`${upstream}${endpoint}`, init()));
+        if (!stream) up = await wholeAnswer(up, { cap: READ_MAX_BYTES });
+        break;
+      } catch (e) {
+        if (ownRefusal(e)) throw e;
+        if (!key && signer && !ctx.payment) {
+          if (!connectionBroke(e) && e?.name !== "TimeoutError" && !/^fetch failed$/i.test(String(e?.message))) throw e;
+          throw Object.assign(new Error(`${noAnswerError(e, upstream).message}. No payment was sent, so nothing was paid.`, { cause: e }), { lost: true });
+        }
+        if (!again && connectionBroke(e) && (key ? !stream : ctx.payment)) continue;
+        const row = keep();
+        throw Object.assign(new Error(`${noAnswerError(e, upstream).message}. ${lostText({ credits: Boolean(key), sent: Boolean(ctx.payment), stream, until: row?.until ?? Date.now() })}`, { cause: e }), { lost: true });
+      }
+    }
+    // Its outcome is still open on a fault of the server's that does not say,
+    // while the first copy runs, or while its transfer may still land; any other answer settles it.
+    const open = !up.ok && (up.status >= 500 || up.status === 409 || (up.status === 402 && await asksSamePayment(up))) && !(await saysSettled(up));
+    if (open) keep(); else if (stream || !res.destroyed) unread.end(askKey, idem); else if (unread.has(askKey, idem)) keep();
+    answered = !up.ok;
+    // A payment kept from before that no longer pays and was not taken: the
+    // request is made anew, with one of its own.
+    if (owed?.payment && up.status === 402 && !open) return forward(req, res, endpoint, outbound, extraHeaders, wire, customNames);
     if (up.type === "opaqueredirect" || (up.status >= 300 && up.status < 400)) {
       stats.errors++;
       const loc = up.headers.get("location");
@@ -440,6 +528,8 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
     if (!up.body) return res.end();
     const reader = up.body.getReader();
     req.on("close", () => { reader.cancel().catch(() => {}); });
+    // Its headers are gone: a stream cut on the way breaks the client's
+    // connection (the catch around forward), so it never reads as whole.
     for (;;) { const { done, value } = await reader.read(); if (done) break; await writeOut(res, Buffer.from(value)); }
     return res.end();
   }
@@ -534,8 +624,9 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
       // says so, never an upstream error. Nothing was paid.
       const own = ownRefusal(e);
       if (own && !res.headersSent) return json(res, 402, wire.error("payment_required", `${own.slice(0, 400)}`, "spending_cap"));
+      if (!res.headersSent && e?.lost) return json(res, 502, wire.error("upstream_error", `Upstream error: ${msg}`));
       if (!res.headersSent) return json(res, 502, wire.error("upstream_error", /^fetch failed$/i.test(msg) || e?.name === "TimeoutError" ? `Upstream error: ${key ? noAnswerError(e, upstream).message.split(key).join("[redacted]") : noAnswerError(e, upstream).message}` : `Upstream error: ${msg.slice(0, 200)}`));
-      try { res.end(); } catch { /* ignore */ }
+      res.destroy();
     }
   });
 

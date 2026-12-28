@@ -515,6 +515,85 @@
     },
     {
       "slug": "a2a-card-validate",
+      "name": "a valid 1.0 card is valid and judged against 1.0",
+      "input": {
+        "card": {
+          "name": "X",
+          "description": "d",
+          "version": "1",
+          "supportedInterfaces": [
+            {
+              "url": "https://example.com/a2a",
+              "protocolBinding": "JSONRPC",
+              "protocolVersion": "1.0"
+            }
+          ],
+          "capabilities": {},
+          "defaultInputModes": [
+            "text/plain"
+          ],
+          "defaultOutputModes": [
+            "text/plain"
+          ],
+          "skills": [
+            {
+              "id": "a",
+              "name": "A",
+              "description": "d",
+              "tags": [
+                "t"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "equals": {
+          "valid": true,
+          "specVersion": "1.0"
+        }
+      }
+    },
+    {
+      "slug": "a2a-card-validate",
+      "name": "a 1.0 card with no interface is invalid",
+      "input": {
+        "card": {
+          "name": "X",
+          "description": "d",
+          "version": "1",
+          "supportedInterfaces": [],
+          "capabilities": {},
+          "defaultInputModes": [
+            "text/plain"
+          ],
+          "defaultOutputModes": [
+            "text/plain"
+          ],
+          "skills": [
+            {
+              "id": "a",
+              "name": "A",
+              "description": "d",
+              "tags": [
+                "t"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "equals": {
+          "valid": false,
+          "specVersion": "1.0"
+        },
+        "minCount": {
+          "errors": 1
+        }
+      }
+    },
+    {
+      "slug": "a2a-card-validate",
       "name": "a card missing its url is invalid with errors",
       "input": {
         "card": {

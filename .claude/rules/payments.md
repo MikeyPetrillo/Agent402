@@ -2,6 +2,8 @@
 paths:
   - "src/payments.js"
   - "src/sponsored-listing.js"
+  - "src/wallet-pay.js"
+  - "assets/js/wallet-pay.js"
   - "src/seller-ads*.js"
   - "src/charge-waiver.js"
   - "src/mpp-*.js"
@@ -1345,18 +1347,24 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens
   without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the
   operator ends meanwhile is owed its refund once the dispute is won); a pause of ours comes back after a won one. Orders are
-  taken from `SELLER_AD_COUNTRIES` (`src/sponsored-switch.js`: the United States alone, so no new order holds a VAT
-  number; the EU and UK paths are kept and run only when the store is handed those countries). An EU
-  VAT number is read in the Commission's register at checkout, once the site is proven (`src/eu-vat-register.js`): valid
-  with the order's legal name passes; another name, no name or a UK number waits for a person (`/vat-verified`). The
-  register is asked only for an order whose country the store sells to now and only with `SELLER_AD_VAT_REGISTER=on`
-  (unset = off; `asksRegister`): an unpaid draft an earlier build took for a country no longer sold, and every order
-  while the switch is off, is sent nowhere and waits for a person, and /privacy and the order form name the register
-  only while it is asked (`vatRegisterAsked`). With the switch off, an order of a country sold now is told to us once
-  its site is proven, so its page keeps its button until a press has read the site (`vatAfterSite`) and holds it for
-  the person's check only after. The register's terms were read on `EU_VAT_TERMS_READ`; whether our use
-  fits them is the owner's decision, made before the switch is turned on. The change that adds a VAT-area country
-  moves the /privacy date and records `SELLER_AD_VAT_REGISTER` with the legal switches (`src/legal-switch-days.js`). A checked VAT
+  taken from `SELLER_AD_COUNTRIES`: every country but those `src/ad-countries.js` closes, each with its source (a duty to
+  register from the first business sale; tax rules not confirmed yet; an embargo; the card processor; our own choice), and
+  the occupied regions of Ukraine, seen only in the order's own word, a billing address (`sanctionedRegionOfAddress`) or the
+  connection, and but any the server's own sanctions list refuses. Move a country
+  only after reading its tax authority again (`AD_COUNTRIES_READ`). Where the law looks at it (`adTaxNumber`) the order
+  carries the business's tax number (`vatId`, sent as `taxNumber`); in the EU and UK a business without one gives
+  `regNumber` instead. The number holds no payment up: the person who reads the ad looks it up, only an approval
+  sent with `numberChecked` records that (`vatVerifiedAt`), an ad of a country whose rule has no `or` cannot start without
+  it, any other starts unverified, and a wrong one is declined with reason `business` and a full refund. With `SELLER_ADS_REVIEW=off`,
+  or for a draft of a country no longer sold, a person checks it before payment (`numberFirst`, `/vat-verified`). An EU
+  number is read in the Commission's register at checkout, once the site is proven, only with `SELLER_AD_VAT_REGISTER=on`
+  (`src/eu-vat-register.js`, `asksRegister`): one it calls invalid is put right before payment. /privacy and the order
+  form name the register only while it is asked (`vatRegisterAsked`), and the /privacy date follows that switch
+  (`src/legal-switch-days.js`). The register's terms were read on `EU_VAT_TERMS_READ`; whether our use fits them is the
+  owner's decision, made before the switch is turned on. A seller ad is never a consumer sale in `src/vat-report.js`.
+  A business abroad is a reverse-charge customer at Stripe, with no address of ours, so the billing country `claim`
+  compares is the payer's. USDC is offered only when the proven place of the request is the order's own country
+  (`usdcOfferedAt`); the tax
   number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the
   private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`),
   and the advertising terms' date also follows `SELLER_ADS_REVIEW`, whose two settings print different terms (`advertisingTermsDate`).
@@ -1404,7 +1412,10 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   over 30 whole UTC days, never on a request. Paid calls and distinct wallets come from the sales ledger
   (`outsideAudienceAsync`: no internal row, no card-page sale); tool searches from the `tool-search` daily counter
   (`src/stats.js`), counted only while ads are shown, never for our own traffic, a named crawler or checker, or past 60 an
-  hour from one address. A figure whose records do not cover the window, or that was not read, is absent.
+  hour from one address. Page views come first: the browser's `$pageview` events counted at the `/e/` relay after it
+  answers (`src/page-views.js`, the `page-view` daily counter, a number a day). While the dated
+  `AD_PAGE_VIEWS` figure is valid (to the 35th day after its last) it is shown with its dates, until the count holds 30 whole
+  days; without it the count shows from 7 whole days. A figure whose records do not cover the window, or that was not read, is absent.
 - **USDC for a seller ad:** `src/seller-ads-usdc.js`, off unless `SELLER_ADS_USDC=on` beside `SELLER_ADS=on` with ads read
   first (`sellerAdsUsdc`). The ad's one Stripe checkout then allows `card` and `crypto` when the order states the US, the CDN
   places the request in a US state (`saleLocationOf`), that state is not withheld (`CRYPTO_WITHHELD_REGIONS`) and no earlier
@@ -2017,6 +2028,18 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   allowance is short; proves the Transfer to the `/.well-known/x402` treasury on chain; failures follow
   the USDG leg's rules (`scripts/test-canary-cashcat.js`).
 - **Listing icon:** every 402 names `${BASE_URL}/favicon.png` (`BAZAAR_ICON_PATH`); a build before it has no such route, so a rollback serves the icon as a 404 until a build that has it deploys again: an icon fault is fixed forward.
+- `WALLET_PAY_BUTTON` (`on`; anything else off): "Pay with your wallet" on tool pages (`src/wallet-pay.js` draws it, `assets/js/wallet-pay.js`
+  runs it, `scripts/test-wallet-pay.js` drives it with a fake wallet). A browser wallet signs one EIP-3009 USDC transfer on Base for the
+  route's own 402 amount and the page sends the ordinary x402 request, so every gate applies as it does to an agent. It is offered only where
+  a resend of the same payment replays the first answer (not identity-bound, no lasting effect, no outside seller), never on a tool whose run
+  budget is past `CDN_SYNC_MAX_SECONDS` (the CDN window refuses its paid call unless it runs as a job) and never on one with an input named
+  like a secret (`secretField`). The page never signs a second payment while one has no known outcome: the signed payment and its input stay in
+  the browser's own storage until the answer is read (24 hours for a charged call that failed, whose rerun is free; other tools' expired
+  records are swept by any page with the button). Two tabs send one payment: after signing, the check, the record and the send run under one
+  browser lock, and a mark of the last send stops an approval that was open meanwhile. No lock or no working storage: no wallet
+  button, and a lock error refuses to send. After a charged failure the person can remove the record and pay anew. The page says an x402 call was
+  paid or cost nothing only on this server's own word. Card is the first and primary button while credits are on sale, and never named to a refused region or wallet. No wallet
+  library and no new policy source.
 
 ## Sanctions: geo block and events store
 - `SANCTIONS_GEO_BLOCK` (default on; `off` turns the block off, and /terms then names no refused region) and `SANCTIONS_GEO_COUNTRIES` (comma list of ISO alpha-2 codes replacing the default `CU,IR,KP`; to refuse one more country an operator names the defaults too, `CU,IR,KP,SY`). The occupied Ukraine regions (UA-43, UA-40, UA-14, UA-09) are refused only where Cloudflare sends region headers. An entry that is not two letters is dropped and the boot warns with its position, never its value (`warnGeoCountryLists`); the same boot warning names a program country the list leaves out (the list replaces the default, so nothing refuses that country then; no verdict changes), a two-letter entry no country carries (`UK`, `ZZ`), and a choice entry the list does not refuse. A listed country is one of three kinds (`refusedCountryKind`): a program country (`PROGRAM_COUNTRIES`: CU, IR, KP, a literal list that the default set is held inside by test); a country blocked by choice (`choiceCountries`: SY, whose program ended, cited in `src/sanctioned-regions.js`, plus `SANCTIONS_GEO_CHOICE_COUNTRIES`, unset = none more; a program country named there stays one): counted, never recorded as a reportable event, refused and returned at a credits or seller ad checkout (`sanctionedRegionTreatment` "refused"), named on /terms as a business choice; and any other added country: recorded exactly as IR is ("rejected" at a checkout) and named on /terms with no reason. An occupied region is read before the whole-country match, so with UA or RU on the list its refusal still carries the region code and is always recorded; a listed UA or RU whose deciding region header cannot be read (`regionUnreadable`) is refused as the whole country and recorded too, never counted as a choice. Only a paid refusal is ever recorded; an unpaid one is counted in memory. With a country outside the programs on the list, a credits refusal says `REGION_NOT_SERVED` in place of the sanctions sentence (`regionRefusedText`, `src/credits-sales.js`), except the answer for a held payment (stored outcome `blocked`, CU and KP only), which keeps the sanctions sentence; /privacy then says "we do not serve" in its personal-use sentences and names each recorded added country beside the sanctions record (`recordedAddedCountries`).

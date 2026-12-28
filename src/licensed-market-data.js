@@ -83,7 +83,7 @@
 // a buyer turned away.
 // A change here changes what the router buys: add a positive AND a control.
 import { createHash } from "node:crypto";
-import { hostOf } from "./router-listed-only.js";
+import { hostOf } from "./host-of.js";
 
 const digest = (s) => createHash("sha256").update(s).digest("hex").slice(0, 20);
 

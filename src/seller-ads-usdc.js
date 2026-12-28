@@ -3,30 +3,40 @@
 // then only while ads are sold and read before they start
 // (sellerAdsUsdc, src/sponsored-switch.js).
 //
-// WHO IS OFFERED IT. A business in the United States, outside New York. Three
-// things say so, and the first two are read here, when the checkout opens (its
-// method list is fixed then): the country the order states, and the country
-// and state the CDN places the request in (src/buyer-location.js: read only on
-// a request the CDN carried, never a header a client chose). The third is the
-// person who reads the ad before it starts, who is told both and the billing
-// address the payment named. A request with no proven US state is offered the
-// card alone, and so is a seller an earlier ad's billing address places where
-// the method is withheld (src/credits-crypto-region.js names the states). The
-// card is offered to every buyer, whatever this reads.
-import { cleanBuyerRegion } from "./buyer-location.js";
+// WHO IS OFFERED IT. A business in any country ads are sold to, but where the
+// method is withheld: New York (src/credits-crypto-region.js), and the
+// countries whose own rules bar paying with crypto (AD_USDC_WITHHELD,
+// src/ad-countries.js). The processor takes it from customers anywhere but
+// sanctioned places; that the account is a US company is what it asks of us,
+// not of the buyer. The place is read when the checkout opens (its method list
+// is fixed then): where the CDN places the request (src/buyer-location.js: read
+// only on a request the CDN carried, never a header a client chose) must be the
+// country the order states. In the United States the state must be known too.
+// A request with no proven place is offered the card alone, and so is a seller
+// an earlier ad's billing address places where the method is withheld. The
+// person who reads the ad before it starts is told all of it. The card is
+// offered to every buyer, whatever this reads.
+import { AD_USDC_WITHHELD, adSameCountry } from "./ad-countries.js";
+import { cleanBuyerRegion, cleanBuyerCountry } from "./buyer-location.js";
 import { cryptoWithheldRegion, cryptoWithheldRegionOfBilling } from "./credits-crypto-region.js";
 import { sellerAdsUsdc } from "./sponsored-switch.js";
 
 const billedWithheld = (ad) => Boolean(ad.billedWithheld) || cryptoWithheldRegionOfBilling(ad.billing && { country: ad.billing.country, postal: ad.billing.postalCode }) !== null;
 
-/** The US state a request is proven to come from when USDC may be offered to it ("US-NC"), else null. */
+/** The place a request is proven to come from when USDC may be offered to it: a US state ("US-NC") or another country ("DE"), else null. */
 export function usdcRegionOf(location, env = process.env) {
-  if (!sellerAdsUsdc(env) || location?.buyerCountry !== "US") return null;
+  const country = cleanBuyerCountry(location?.buyerCountry);
+  if (!sellerAdsUsdc(env) || !country || AD_USDC_WITHHELD.includes(country)) return null;
+  if (country !== "US") return country;
   const region = cleanBuyerRegion(location.buyerRegion);
   return region && region.startsWith("US-") && !cryptoWithheldRegion(region) ? region : null;
 }
-/** The state a checkout of `ad` is opened from when it offers USDC, else null (card only). `past`: the seller's other ads. */
-export const usdcOfferedAt = (ad, location, past = [], env = process.env) => (ad.country === "US" && !past.some(billedWithheld) ? usdcRegionOf(location, env) : null);
+/** The place a checkout of `ad` is opened from when it offers USDC, else null (card only): the business's own country. `past`: the seller's other ads. */
+export function usdcOfferedAt(ad, location, past = [], env = process.env) {
+  if (AD_USDC_WITHHELD.includes(ad.country) || past.some(billedWithheld)) return null;
+  const place = usdcRegionOf(location, env);
+  return place && adSameCountry(place.slice(0, 2), ad.country) ? place : null;
+}
 
 /** Did this checkout offer USDC: only then is the method that paid it read. */
 export const sessionOffersUsdc = (s) => s?.metadata?.pay_with === "card_usdc" || (Array.isArray(s?.allowed_payment_method_types) && s.allowed_payment_method_types.includes("crypto"));

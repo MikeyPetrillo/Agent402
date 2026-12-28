@@ -445,7 +445,7 @@ try {
   }
 
   // Surfaces.
-  const api = await fetch(`${B}/openapi.json`).then((r) => r.json());
+  const api = await fetch(`${B}/openapi-full.json`).then((r) => r.json());
   const op = api.paths?.["/api/key-fixture"]?.post;
   ok((op?.parameters || []).some((p) => p.in === "header" && p.name === "X-Agent402-Upstream-Key") && !(api.paths?.["/api/hash"]?.post?.parameters || []).some((p) => p.name === "X-Agent402-Upstream-Key"), "openapi: the header parameter is on key-fixture only");
   const llms = await fetch(`${B}/llms.txt`).then((r) => r.text());

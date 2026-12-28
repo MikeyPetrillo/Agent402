@@ -36,7 +36,8 @@ export const EMPTY_ARRAY_OK = new Map([
   // populated in production. Same reason x402-market-pulse is skiplisted above.
   ["/api/x402-trending", "sellers"],
   ["/api/x402-market-pulse", "topProviders,topToolCategories"],
-  ["/api/demand-radar", "radar"],
+  // whatToBuild too: no need is on record on a fresh boot. radar lists only wordings read and approved for showing.
+  ["/api/demand-radar", "topics,whatToBuild,radar"],
   ["/api/bestsellers", "bestsellers"],        // reads OUR sales ledger: empty on a fresh CI boot, populated in production
   ["/api/feedback/summary", "tools"],         // reads OUR feedback table: a fresh CI boot has no verdicts, production does
   // Legitimately empty for the example's own subject, not a defect:

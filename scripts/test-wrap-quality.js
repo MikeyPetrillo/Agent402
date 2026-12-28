@@ -197,7 +197,9 @@ const LIGHTNING_ON = { MPP_SECRET_KEY: "wrap-quality-mpp-secret-0123456789abcdef
 // Decide on (a plan service address that is never dialed while pages render),
 // so /decide and the rows that link it are measured too.
 const DECIDE_ON = { DECIDE_SERVICE_URL: "http://127.0.0.1:9", DECIDE_INTERNAL_TOKEN: "wrap-quality-decide-token-0123456789" };
-const SERVER_ENV = { BASE_URL: PRINTED_ORIGIN, FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0", ...LIGHTNING_ON, ...DECIDE_ON };
+// The A2A endpoint on, so its wiki page (/docs/A2A) and the rows that name it are measured too.
+const A2A_ON = { A2A_ENDPOINT: "on" };
+const SERVER_ENV = { BASE_URL: PRINTED_ORIGIN, FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0", ...LIGHTNING_ON, ...DECIDE_ON, ...A2A_ON };
 async function boot() {
   // Port 0, read back: the port is the one the server bound (scripts/lib/boot-server.js).
   // Pages print the origin they are told they are served at (a heading on

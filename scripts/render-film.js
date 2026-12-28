@@ -26,6 +26,7 @@
 //   node scripts/render-film.js --only=film|clips|gif --fps=24 --out=dist/media
 //   node scripts/render-film.js --receipts=sign       (its boot signs receipts with a throwaway key)
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/render-film.js
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { pushAll } from "./lib/spread-safe.js";
 import { spawn, execFileSync } from "node:child_process";
@@ -232,7 +233,7 @@ async function main() {
   }
   try {
     const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
-    const spec = await (await fetch(`${BASE}/openapi.json`)).json();
+    const spec = await fetchFullOpenapi(BASE);
     const keyDoc = await fetch(`${BASE}/.well-known/agent402-receipt-key.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const receipts = !!(keyDoc && keyDoc.signing === true);
     const endpoints = pricing.endpoints || [];

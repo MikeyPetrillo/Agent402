@@ -354,6 +354,9 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
         const r = await runLeg(["--registry", reg, "--chain", ch, "--live", "--include-upstream"], { env: ENV, cov: covWith(), host: creditsHost() });
         ok(r.code === 0 && r.buys.length === (ch === "base" ? 4 : 3) && !touched(r), `${reg} / ${ch}: the credits-only route is passed over and every wallet route is bought (exit ${r.code}, ${r.buys.length} buys)`);
       }
+      const said = await runLeg(["--registry", "payai", "--chain", "solana", "--include-upstream"], { env: ENV, cov: covWith(), host: creditsHost() });
+      const leftOut = said.out.split("\n").filter((l) => /LEFT OUT/.test(l));
+      ok(leftOut.length === 1 && /POST \/api\/credits-form .*paid from a credits key only/.test(leftOut[0]), `the output says the credits-only route was left out, and names no other (${leftOut.length})`);
       // The selection holds no Solana route, so the preflight falls back to
       // the catalog's cheapest one.
       const fb = await runLeg(["--registry", "payai", "--chain", "base", "--live", "--only", "memory-write"], { env: ENV, cov: covWith(), host: creditsHost() });

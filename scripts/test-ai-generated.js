@@ -183,7 +183,7 @@ ok(G.AI_GENERATED_HEADER === AI_VOICE_HEADER && G.AI_GENERATED_HEADER === "X-AI-
     const both = v1.filter((r) => G.isWireRoute(`${r.method} ${r.path}`) && Object.hasOwn(REPORT_TIERS, r.slug)).map((r) => r.slug);
     ok(v1.length >= 30 && unnamed.length === 0 && both.length === 0, `every model-backed /v1 route is a provider wire or a report product (${v1.length} routes; unnamed: ${unnamed.join(", ") || "none"}; both: ${both.join(", ") || "none"})`);
     const reportRows = v1.filter((r) => Object.hasOwn(REPORT_TIERS, r.slug));
-    const oa = await (await fetch(`${srv.url}/openapi.json`)).json();
+    const oa = await (await fetch(`${srv.url}/openapi-full.json`)).json();
     const propsOf = (r) => oa.paths?.[r.path]?.[String(r.method).toLowerCase()]?.responses?.["200"]?.content?.["application/json"]?.schema?.properties || null;
     const reportNoField = reportRows.filter((r) => !propsOf(r)?.aiGenerated).map((r) => r.slug);
     ok(reportRows.length >= 10 && reportNoField.length === 0, `every listed report product's published answer carries aiGenerated (${reportRows.length} reports; without it: ${reportNoField.join(", ") || "none"})`);

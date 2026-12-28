@@ -13,9 +13,11 @@
 // read from the allowance config and the catalog. The recovery lines state
 // each rule only where it holds; scripts/test-front-door.js reads every
 // surface in both switch states.
+import { searchNotice } from "./demand-notices.js";
 import { isHostedService, operatorIdentity } from "./operator-identity.js";
+import { a2aEnabled, A2A_PATH, A2A_VERSION, A2A_TASK_MINUTES } from "./a2a-switch.js";
 import { FLAGSHIP_MCP_NAMES, FLAGSHIP_SLUGS, AGENT402_MCP_VERSION, PLAIN_TOOL_NAMES_VALUE, plainToolName } from "./mcp-flagship.js";
-import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
+import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE } from "./idempotency-limits.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
 import { JOB_PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
@@ -115,7 +117,7 @@ export function paidWiresPhrase() {
 function switchKey() {
   const cfg = firstCallAllowanceConfig();
   const allowance = cfg.enabled ? `on:${cfg.maxMicro}:${[...cfg.slugs].join(",")}:${linkIdentityPerkEnabled() ? "link" : ""}` : "off";
-  return `${allowance}|${paidWiresPhrase()}|${mppOfferShortProse()}|${connectorWires().phrase}|${mppOfferGateSentence()}|${returningWalletClause()}`;
+  return `${allowance}|${paidWiresPhrase()}|${mppOfferShortProse()}|${connectorWires().phrase}|${mppOfferGateSentence()}|${returningWalletClause()}|${a2aEnabled() ? "a2a" : ""}`;
 }
 
 /** The free-tier count: catalog tools that take proof-of-work (src/free-tier.js
@@ -173,8 +175,8 @@ export function frontDoor(catalog, baseUrl, { code = (s) => s, link = (text) => 
     allowance,
     recovery: [
       `On x402 a call the tool fails is not charged: settlement runs after the tool and only for a response under 400, and no ${code("PAYMENT-RESPONSE")} header means nothing settled. ${SETTLE_FIRST_SENTENCE} ${LATE_SETTLE_EXCEPTION} ${UNCONFIRMED_RECEIPT_EXCEPTION}${tempoOn ? " On MPP a Tempo push payment is sent before the call, so a failure there is booked as a refund owed." : ""}`,
-      `On an EVM x402 payment, re-send the same request with the same signed payment inside the replay window for the first answer (${code("X-Replayed-Answer: 1")}) with no second settlement; not on identity-bound routes, routes with a lasting effect or streamed calls${allowance ? ", nor for a free first call (a re-send of its payment inside the replay window is refused and not charged)" : ""}.`,
-      `Send an ${code("Idempotency-Key")}: the same key with the same credential (an x402 payment, a proof-of-work token or a credits key), route and body returns the first 200 answer (up to ${IDEM_MAX_BODY_LABEL}) without a second charge.`,
+      `On an EVM x402 payment, re-send the same request with the same signed payment inside the replay window for the first answer (${code("X-Replayed-Answer: 1")}) with no second settlement; if the first send carried an ${code("Idempotency-Key")}, send that same key with it, or the answer is not returned, and a file is kept only for a call that carried one; only then sign a new payment, which is a new charge. Not on identity-bound routes or routes with a lasting effect, which keep an answer only under an ${code("Idempotency-Key")} sent with the first request, nor on streamed calls${allowance ? ", nor for a free first call (a re-send of its payment inside the replay window is refused and not charged)" : ""}.`,
+      `Send an ${code("Idempotency-Key")}: the same key, route and body within 10 minutes returns the first 200 answer (up to ${IDEM_MAX_BODY_LABEL}) without a second charge ${KEYED_REPLAY_WHO}. ${KEYED_REPLAY_ELSE}`,
       `On a slow route, send the paid call with ${code("Prefer: respond-async")} for a 202 and a job link, then poll ${code("GET /api/jobs/{id}")} (free); payment settles only on the delivered answer${JOB_PUSH_EXCEPTION}.`,
       PAYMENT_RETRY_VERBS_NOTE,
     ],
@@ -262,7 +264,8 @@ ${recoveryMarkdown(catalog, baseUrl)}
 - **Plain HTTP:** call any route. An unpaid call answers HTTP 402 with the price and ${offers}${mpp && mppOfferGateSentence() ? " (some clients get the x402 offer alone; see Pay)" : ""}; pay it and send the call again${creditsSalesEnabled() ? ": with a credits key bought by card (one header, see Pay), or with the payment your wallet signs" : " with the payment your wallet signs"}.
 - **MCP, hosted (streamable HTTP, nothing to install):** \`${baseUrl}/mcp\`. The proof-of-work tools run free there with no wallet. ${connectorPayText({ code: (s) => `\`${s}\`` })} If your app refuses a dot in a tool name, use \`${baseUrl}/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}\` as the address (in quotes in a terminal): it lists the same tools with underscores (\`${plainToolName("catalog.search")}\` for \`catalog.search\`), and either spelling runs.
 - **MCP over stdio:** \`npx -y agent402-mcp@${AGENT402_MCP_VERSION}\`. For paid tools set ${creditsSalesEnabled() ? "\`AGENT402_CREDITS_KEY\` to a credits key bought by card, or " : ""}\`AGENT_KEY\` to a new wallet holding a few dollars of USDC, never your main wallet.
-- **Buyer SDK:** \`npm install agent402-client\` resolves a task to a tool and calls it: proof-of-work is solved for you on the free tools, and paid tools use the payment-aware fetch you pass in.
+${a2aEnabled() ? `- **A2A (agent to agent), version ${A2A_VERSION}:** \`POST ${baseUrl}${A2A_PATH}\`, JSON-RPC, with the header \`A2A-Version: ${A2A_VERSION}\`; the card is at \`${baseUrl}/.well-known/agent-card.json\`. Send \`SendMessage\` with a text part saying what you need to get matching tools, or a data part \`{"tool": "<slug>", "input": {...}}\` to run one: the result is the task's artifact, kept ${A2A_TASK_MINUTES} minutes. The proof-of-work tools run free there with no wallet; a priced tool answers with its price first${creditsSalesEnabled() ? ", and a credits key bought by card pays with one header" : ""}.${creditsSalesEnabled() ? " Paying from a credits key, use a unique messageId of 16+ characters, or an Idempotency-Key. A shorter id sent again is a new paid call." : ""} [/docs/A2A](${baseUrl}/docs/A2A)
+` : ""}- **Buyer SDK:** \`npm install agent402-client\` resolves a task to a tool and calls it: proof-of-work is solved for you on the free tools, and paid tools use the payment-aware fetch you pass in.
 
 ## Pay
 
@@ -273,9 +276,9 @@ ${creditsSalesEnabled() ? `- **By card (a credits key):** a prepaid key is bough
 
 ## Find more
 
-- \`GET ${baseUrl}/api/find?q=<task>\`: the best-matching tools for a task, with route, price, input and output schema and a ready example.
+- \`GET ${baseUrl}/api/find?q=<task>\`: the best-matching tools for a task, with route, price, input and output schema and a ready example. ${searchNotice()}
 - [/llms.txt](${baseUrl}/llms.txt) and [/llms-full.txt](${baseUrl}/llms-full.txt): the full index, every route with its price.
-- [/openapi.json](${baseUrl}/openapi.json): every input and output schema.
+- [/openapi.json](${baseUrl}/openapi.json): every route's input schema and price; [/openapi-full.json](${baseUrl}/openapi-full.json) adds every output schema and sample answer.
 - [/.well-known/x402](${baseUrl}/.well-known/x402): the x402 discovery document.
 - [/status](${baseUrl}/status): live health, measured from outside production.
 

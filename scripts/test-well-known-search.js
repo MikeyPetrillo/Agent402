@@ -96,6 +96,8 @@ try {
     ok(/^# Tool search: hash a string/m.test(text) && /^1\. \*\*Hash\*\* \(`hash`\)/m.test(text) && /^2\. /m.test(text) && !/<[a-z]/i.test(text), "the Markdown lists the same rows, with no HTML");
     const q = await fetch(S, { method: "QUERY", headers: { "content-type": "text/plain", accept: "text/markdown" }, body: "hash a string" });
     ok(q.status === 200 && /^text\/markdown/.test(q.headers.get("content-type") || ""), "QUERY negotiates Markdown too");
+    const refused = await fetch(S);
+    ok([r, q, refused].every((x) => x.headers.get("accept-query") === "text/plain, application/json") && !(await fetch(`${base}/api/find?q=hash`)).headers.get("accept-query"), "every search answer, a refusal included, names the QUERY body types in Accept-Query; /api/find, which takes no QUERY, does not");
     const d = await fetch(`${S}?q=hash`, { headers: { accept: "*/*" } });
     ok(/application\/json/.test(d.headers.get("content-type") || ""), "JSON is the default");
   }

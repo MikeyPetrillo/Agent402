@@ -37,7 +37,7 @@ const BASE = srv.url;
 try {
   await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
-  const spec = await (await fetch(`${BASE}/openapi.json`)).json();
+  const spec = await (await fetch(`${BASE}/openapi-full.json`)).json();
   ok(spec.openapi?.startsWith("3."), `openapi version is 3.x (got ${spec.openapi})`);
   ok(typeof spec.info?.title === "string" && spec.info.title.length > 0, "spec.info.title is non-empty");
   ok(spec.paths && typeof spec.paths === "object", "spec.paths is an object");

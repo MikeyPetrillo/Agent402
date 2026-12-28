@@ -345,6 +345,7 @@ import { noteCreditsOps } from "./credits-ops-counts.js";
 import { noteCreditsKeyUse } from "./credits-key-watch.js";
 import { isChargeableAnswer } from "./chargeable-answer.js";
 import { cardCasePath } from "./card-case.js";
+import { setCreditsRefusalAside } from "./credits-refusal.js";
 export { REVEAL_KEEP_MS };
 // How often expired reveals are deleted even when nothing reads them. A
 // sealed key lapses one interval before REVEAL_KEEP_MS, so the sweep has
@@ -2222,7 +2223,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // src/credits-crypto-region.js). The billing locations on record for the
   // account (this balance's and its other balances', each with its top-up
   // mark) are read here and withhold it the same way.
-  async function createTopupCheckout(keyId, account, packKey, { ip = null, country = null, noCrypto = false } = {}) {
+  async function createTopupCheckout(keyId, account, packKey, { ip = null, country = null, noCrypto = false, returnTo = null } = {}) {
     const p = Object.hasOwn(CREDIT_PACKS, String(packKey)) ? CREDIT_PACKS[packKey] : null;
     const bad = (msg, extra = {}) => Object.assign(new Error(msg), { statusCode: 400, buyerSafe: true, ...extra });
     if (!p) throw bad(`Unknown credit pack. Valid packs: ${Object.keys(sellablePacks()).join(", ")}`, { validPacks: Object.keys(sellablePacks()) });
@@ -2255,8 +2256,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       custom_text: { submit: { message: ownVoice(`By paying you agree to the Terms of Service (${baseUrl}/terms). The top-up is added to your existing balance, is spent only on Agent402's own services, never expires and carries no fees, and the unspent balance is refunded on request to the payment method that paid. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE} ${PRICE_TAX_SENTENCE()}`) + (personal ? ` ${personalUseNote()}` : "") } },
       ...(creditsPromoCodesOn() ? { allow_promotion_codes: true } : {}),
       metadata: { credits_pack: packKey, credits_topup: rec.keyId, credits_account: account, terms: creditsTermsVersion(), ...whereMeta(personal, country) },
-      success_url: `${baseUrl}/credits/account?topup={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${baseUrl}/credits/account`,
+      success_url: returnTo?.success || `${baseUrl}/credits/account?topup={CHECKOUT_SESSION_ID}`,
+      cancel_url: returnTo?.cancel || `${baseUrl}/credits/account?canceled=1`,
       payment_intent_data: { description: ownVoice(`Agent402 credits top-up ${p.label}`), metadata: guard.piMetadata },
     });
     noteCreditsOps("checkoutsStarted");
@@ -4119,7 +4120,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // (0: it went back). `onHold(req, { heldMicro })`: the hold was placed.
   // `voidedOf(req)`: true gives the hold back whatever the answer (the connector
   // gave the run up). `runKeyOf(req)`: the job run this call is, booked on its sale.
-  function gate(priceFor, { settleBeforeEnd = null, grantOf = null, onCharge = null, onHold = null, voidedOf = null, runKeyOf = null } = {}) {
+  // `keptAnswersFirst`: the kept-answer store is mounted behind this gate, so a
+  // key that is only short of money is handed on to it for an answer it already
+  // paid for, its refusal set aside for that store to send (./credits-refusal.js).
+  function gate(priceFor, { settleBeforeEnd = null, grantOf = null, onCharge = null, onHold = null, voidedOf = null, runKeyOf = null, keptAnswersFirst = false } = {}) {
     // An answer that takes nothing from the hold.
     const takesNothing = (req, res) => servedWithoutRun(req, res) || voidedOf?.(req) === true;
     // What every request does before the hold: null = not ours, pass through;
@@ -4156,44 +4160,55 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return { key, grant, item, runKey: runKeyOf?.(req) || null };
     };
     // After the hold: the refusal, or the settle-on-finish wiring.
-    const arm = (req, res, next, a, item, heldShared = false) => {
-      if (!a.ok) {
-        if (a.reason === "daily_cap") noteCreditsOps("dailyCapRefusals");
-        // Only a failed lookup is slowed; a key that works is never refused here.
-        // A connector grant names its key by id from the connector itself, never
-        // a guessed key, so its refusal is not a failed lookup of this client.
-        if (failedLookup(a) && !grantOf?.(req)) {
-          const busy = heldShared || badKeyHeldHere(req.ip);
-          noteBadKey(req.ip);
-          if (busy) { res.setHeader("X-Credits-Error", "rate_limited"); res.setHeader("Retry-After", String(badKeyRetryAfter(req.ip))); return res.status(429).json(BAD_KEY_BUSY); }
-        }
-        res.setHeader("X-Credits-Error", a.reason);
-        // Under a connector grant the app is never told the balance (the
-        // consent page promises it cannot read it), and the person was never
-        // shown a key, so the refusal names neither.
-        if (grantOf?.(req)) {
-          const told = a.reason === "insufficient" ? (a.starter ? starterOutText(item.priceUsd, baseUrl) : `The balance is too low for this call ($${item.priceUsd}). ${creditsSalesEnabled() ? `Add credits to it in one step at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH}.` : "Add credits on your balance page."}`)
-            : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today. It resets at 00:00 UTC; raise the cap on your balance page to keep going now.`
-            : a.reason === "frozen" ? "This credits balance is on hold while a payment that loaded it is reviewed, so it cannot pay for calls right now."
-            : a.reason === "disabled" ? "This credits balance is disabled."
-            : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
-            : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.`
-            : "This credits balance cannot pay for calls right now.";
-          return res.status(402).json({ error: `${told} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
-        }
-        const said = a.reason === "insufficient" ? (a.starter ? starterOutText(item.priceUsd, baseUrl) : `Insufficient credits: this call costs $${item.priceUsd} and the key holds $${a.balanceUsd}.${creditsSalesEnabled() ? ` Add credits to this balance in one step at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH}.` : ""}`)
+    const dropPaymentHeaders = (req) => { for (const h of ["payment-signature", "x-payment", "payment-identifier", "x-pow-solution"]) { if (req.headers && h in req.headers) delete req.headers[h]; } };
+    // The refusal of a hold that was not placed, sent.
+    const refuseHold = (req, res, a, item, heldShared) => {
+      if (a.reason === "daily_cap") noteCreditsOps("dailyCapRefusals");
+      // Only a failed lookup is slowed; a key that works is never refused here.
+      // A connector grant names its key by id from the connector itself, never
+      // a guessed key, so its refusal is not a failed lookup of this client.
+      if (failedLookup(a) && !grantOf?.(req)) {
+        const busy = heldShared || badKeyHeldHere(req.ip);
+        noteBadKey(req.ip);
+        if (busy) { res.setHeader("X-Credits-Error", "rate_limited"); res.setHeader("Retry-After", String(badKeyRetryAfter(req.ip))); return res.status(429).json(BAD_KEY_BUSY); }
+      }
+      res.setHeader("X-Credits-Error", a.reason);
+      // Under a connector grant the app is never told the balance (the
+      // consent page promises it cannot read it), and the person was never
+      // shown a key, so the refusal names neither.
+      if (grantOf?.(req)) {
+        const told = a.reason === "insufficient" ? (a.starter ? starterOutText(item.priceUsd, baseUrl) : `The balance is too low for this call ($${item.priceUsd}). ${creditsSalesEnabled() ? `Add credits to it in one step at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH}.` : "Add credits on your balance page."}`)
           : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today. It resets at 00:00 UTC; raise the cap on your balance page to keep going now.`
           : a.reason === "frozen" ? "This credits balance is on hold while a payment that loaded it is reviewed, so it cannot pay for calls right now."
-          : a.reason === "unknown" ? `Unknown credits key: no balance matches it. Check that the whole key was sent (it is shown once after a purchase and emailed)${creditsSalesEnabled() ? `, or sign in at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH} to issue a new key or buy credits` : ""}.` : a.reason === "disabled" ? "This credits key is disabled."
+          : a.reason === "disabled" ? "This credits balance is disabled."
           : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
-          : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.` : MALFORMED_KEY_MESSAGE;
-        return res.status(402).json({ error: `${said} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, balanceUsd: a.balanceUsd ?? null, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
+          : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.`
+          : "This credits balance cannot pay for calls right now.";
+        return res.status(402).json({ error: `${told} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
+      }
+      const said = a.reason === "insufficient" ? (a.starter ? starterOutText(item.priceUsd, baseUrl) : `Insufficient credits: this call costs $${item.priceUsd} and the key holds $${a.balanceUsd}.${creditsSalesEnabled() ? ` Add credits to this balance in one step at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH}.` : ""}`)
+        : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today. It resets at 00:00 UTC; raise the cap on your balance page to keep going now.`
+        : a.reason === "frozen" ? "This credits balance is on hold while a payment that loaded it is reviewed, so it cannot pay for calls right now."
+        : a.reason === "unknown" ? `Unknown credits key: no balance matches it. Check that the whole key was sent (it is shown once after a purchase and emailed)${creditsSalesEnabled() ? `, or sign in at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH} to issue a new key or buy credits` : ""}.` : a.reason === "disabled" ? "This credits key is disabled."
+        : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
+        : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.` : MALFORMED_KEY_MESSAGE;
+      return res.status(402).json({ error: `${said} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, balanceUsd: a.balanceUsd ?? null, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
+    };
+    const arm = (req, res, next, a, item, heldShared = false) => {
+      if (!a.ok) {
+        const refuse = () => refuseHold(req, res, a, item, heldShared);
+        // What is short is money, and this same call may be paid for already:
+        // its kept answer is looked for before the refusal goes out
+        // (./credits-refusal.js). The key is all this request is read by.
+        if (!keptAnswersFirst || !setCreditsRefusalAside(req, a.reason, refuse)) return refuse();
+        dropPaymentHeaders(req);
+        return next();
       }
       // Accepted: the x402 dispatcher is bypassed for this request, so any
       // UNSIGNED payment headers riding alongside must not survive to a handler
       // that reads authorization.from (payerFromRequest) - strip them, exactly
       // as the Tempo and Stripe gates do on acceptance.
-      for (const h of ["payment-signature", "x-payment", "payment-identifier", "x-pow-solution"]) { if (req.headers && h in req.headers) delete req.headers[h]; }
+      dropPaymentHeaders(req);
       req.creditsSettling = true; req.creditsSettled = true; req.creditsKeyId = a.keyId; req.creditsPriceUsd = item.priceUsd;
       // A key back after a long idle period is counted for the operator
       // (src/credits-key-watch.js): counts only, and this call is served as
@@ -4234,6 +4249,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // recorded when the debit lands.
       const settleHold = (chargeUsd = null) => {
         if (!usePg) { fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId, buyerOrigin), charged); return; }
+        // What it takes, for a debt read before it lands (a connector that got no
+        // answer). `creditsCharged` stays the mark of a debit that has landed.
+        req.creditsDebitSentUsd = chargeUsd ?? microToUsd(a.heldMicro);
         later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId, buyerOrigin), charged, a.holdId, { persist: true });
       };
       const releaseHold = () => {
@@ -4331,7 +4349,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           const landed = (c) => { if (c) { req.creditsDebitId = debitId; charged(c); } };
           if (!usePg) {
             // A debit that cannot land now ends the answer without a receipt and is retried.
-            fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId, buyerOrigin), landed, null, charged);
+            fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId, buyerOrigin), landed, () => { req.creditsCharged ??= chargeUsd ?? microToUsd(a.heldMicro); }, charged);
             return priorEnd.apply(this, args);
           }
           const self = this;

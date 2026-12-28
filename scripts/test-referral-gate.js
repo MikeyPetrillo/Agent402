@@ -6207,9 +6207,11 @@ try {
     ];
     // What a refusal on /ref leaves out by rule: the ready-to-run call and every field whose text names this host.
     // (An input with a required field missing is refused on /ref by the direct routes' pre-payment check, before
-    // the authorization is claimed: the same status and hint fields, in that check's words.)
+    // the authorization is claimed: the same status and hint fields, in that check's words.
+    // Refused before the claim, /ref does not know the authorization is unused, so it may
+    // leave out the direct route's `charged: false`; any other word on the charge is a difference.)
     const PRECHECK = "Missing required parameter: text";
-    const comparable = (r, other) => { if (!r.json || typeof r.json !== "object") return r.text; const o = { ...r.json }; delete o.transaction; delete o.howToCall; if (r.json.error === PRECHECK || other?.json?.error === PRECHECK) delete o.error; return JSON.stringify(o); };
+    const comparable = (r, other) => { if (!r.json || typeof r.json !== "object") return r.text; const o = { ...r.json }; delete o.transaction; delete o.howToCall; if (r.json.error === PRECHECK || other?.json?.error === PRECHECK) delete o.error; if (o.charged === false) delete o.charged; return JSON.stringify(o); };
     const differs = [];
     let ran = 0, refusedAlgo = 0;
     for (const [name, method, suffix, headers, body] of shapes) {

@@ -107,7 +107,7 @@ try {
     const named = new Set([price.get("x402-verify"), price.get("extract")]);
     const quoted = [...prose.matchAll(/\$\d+(?:\.\d+)?/g)].map((m) => m[0]);
     ok(quoted.length >= 2 && quoted.every((q) => named.has(q)), `${path} quotes only catalog prices (${quoted.join(", ")})`);
-    for (const href of ["/guides/sell-your-api-over-x402", "/.well-known/agent-card.json", "/.well-known/x402", "/tools/x402-verify", "/guides/smart-order-router"]) ok(html.includes(`href="${href}"`), `${path} links ${href}`);
+    for (const href of ["/guides/sell-your-api-over-x402", "/.well-known/agent-registration.json", "/.well-known/x402", "/tools/x402-verify", "/guides/smart-order-router"]) ok(html.includes(`href="${href}"`), `${path} links ${href}`);
     ok(inSitemap(path), `${path} is in the sitemap`);
     ok(llmsFull.includes(`${SITE}${path}`), `${path} is listed in /llms-full.txt`);
     ok((await get("/guides")).text.includes(`href="${path}"`), `/guides lists ${path}`);

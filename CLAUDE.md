@@ -31,6 +31,8 @@ LLC: credit the entity, never a personal name.
 - `src/mcp-mpp.js`, `src/mcp-tasks.js`, `src/mcp-skills.js`, `src/mcp-x402.js`, `src/mcp-x402-routes.js`:
   connector payments, long calls as tasks, skill packs, the x402 MCP codec and the internal x402 twins of
   flagships (both wired to `/mcp` through `x402Loopback`, off in FREE_MODE; see `.claude/rules/mcp.md`).
+- `src/a2a-http.js` (`src/a2a-switch.js`, `src/a2a-store.js`): the A2A 1.0 endpoint at `/a2a`, off unless `A2A_ENDPOINT=on`; it
+  sells through the connector's loopback (`.claude/rules/mcp.md`).
 - `src/lightning-*.js`, `src/l402.js`, `src/x402-lnbtc.js`, `src/mpp-lightning.js`: the Lightning rail and
   its wires (MPP `lightning`, L402, x402 `lnbtc`), off unless every switch in `src/lightning-config.js`
   is set (`.claude/rules/payments.md`).
@@ -175,6 +177,12 @@ LLC: credit the entity, never a personal name.
   copy and switch in `src/sponsored-listing-copy.js` and `src/sponsored-switch.js`), `src/charge-waiver.js` (the one
   rule a sponsored first call's waiving rails, credits and a Tempo pull, read before they take a charge;
   `.claude/rules/payments.md`).
+- `src/newsletter.js` (the newsletter, off unless `NEWSLETTER=on` and its sender, provider, postal address and own
+  secret are set: double opt-in, a buyer is never added, confirm emails are capped for everyone together
+  (a signup past the cap waits in line), an issue is sent only on the code of its exact text and once
+  per reader across restarts; routes in `src/newsletter-routes.js`, the form in `src/newsletter-form.js`, the weekly
+  steps in `docs/runbook.md`). Switched off, /privacy describes the list until it is deleted, within 30 days. An issue
+  never repeats a demand board request (`src/newsletter-requests.js` stops a copy). No receipt or other bought-item email carries a line about the newsletter.
 - `src/form-inbox.js` (hosted form inboxes: `form-inbox`, credits only, behind `FORM_INBOX`; credential-shaped
   fields refused and never stored, the bot-check secret sealed, a takedown and a records hold, retention enforced by
   a leased sweep; routes in `src/form-inbox-routes.js`, legal text in `src/form-inbox-copy.js`).
@@ -197,6 +205,9 @@ LLC: credit the entity, never a personal name.
   to it alone; a data: URL is left to the tool's own size rule).
 - `src/well-known-search.js` + `src/well-known-search-path.js` (GET and QUERY on
   `/.well-known/search`, answered by the `/api/find` serving path; `.claude/rules/mcp.md`),
+  `src/well-known-indexes.js` (`/.well-known/api-catalog`, RFC 9727, and `/.well-known/agent-skills/index.json`, the served
+  `/SKILL.md` with its digest; `scripts/test-well-known-indexes.js`),
+  `src/home-markdown.js` (the homepage as markdown by Accept, `HOME_MARKDOWN`, off by default; `.claude/rules/cdn.md`),
   `src/router-listed-only.js` (hashed sellers the router lists and never buys from, plus
   `ROUTER_EXCLUDED_SELLER_HASHES`; `.claude/rules/index-router.md`).
 - `src/research-retrieval.js` (the research reports' retrieval steps: canonical URLs, a per-site cap, passages
@@ -236,6 +247,9 @@ LLC: credit the entity, never a personal name.
   is judged and queried in one canonical form), `src/tools/mailbox-provider.js` (email-validate's
   `mailboxProvider`, from the MX hosts already read), `src/tools/price-webhook-kit.js` (the
   `price-webhook` catalog entry).
+- `src/listed-badges.js` (the badges on /listed, `src/listed-places.json`: read by this server about once a day through the
+  guarded fetch, addresses from that file only, served unchanged at `/listed/badge/<id>.svg` under a policy that runs
+  nothing; a badge with no good copy leaves its row the plain name link; `scripts/test-listed-page.js`).
 - `src/official-surfaces.js` (the official packages and endpoints: /company, `official` in
   `/.well-known/x402` and the README section, from `src/generated/official-packages.json`; after
   adding, renaming or removing a published package run `node scripts/gen-official-surfaces.js --write`),
@@ -467,7 +481,7 @@ LLC: credit the entity, never a personal name.
   injection screen.
 
 ## Key machine-readable surfaces (free)
-`/health`, `/api/pricing`, `/openapi.json`, `/llms.txt`, `/.well-known/x402`,
+`/health`, `/api/pricing`, `/openapi.json` (short, under its byte limit, `src/openapi-compact.js`), `/openapi-full.json`, `/llms.txt`, `/.well-known/x402`,
 `/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/payee-screen?address=<payTo>`, `/api/stats`,
 `/api/tool-fingerprints`, `/api/spend-statement` (the caller's own account only),
 `/api/status`, `/api/gateway-status` (bucketed status words only, never numbers; its `legend` is one
@@ -671,7 +685,7 @@ registered no token opens a browser session (header automation unchanged); enrol
 - `outside-graders.yml` reads weekly what each outside grader in the Actions secret `OUTSIDE_GRADERS_JSON`
   (labels and addresses, never in a tracked file) says of our listing (`scripts/outside-graders.js`: two reads a host,
   twenty a run, no redirects) and pages one issue on a new warn or fail or a lower score against last week's
-  cached items; unreadable three runs in a row pages; unset reads nothing (`scripts/test-outside-graders.js`).
+  cached items; unreadable three runs in a row pages; unset reads nothing and the run fails as "Not checked" (`scripts/test-outside-graders.js`).
 - `protocol-drift.yml` reads daily the x402 specification folder, the MPP library's latest release and the npm
   latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a
   specification version above the one we state, a new extension or scheme name, or a pin of ours behind a release for

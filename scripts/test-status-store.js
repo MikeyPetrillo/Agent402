@@ -288,10 +288,10 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
       !!celo && celo.current.state === "unknown" && celo.current.reason === "behind its peers" && celo.current.ageMs === 23 * H && celo.current.peerAgeMs === 28 * MIN && celo.current.lastState === "operational");
     check("...its peers stay operational", of(snap, "rail_base").current.state === "operational");
     check("...the card says it was not in the latest canary run, with both ages",
-      stale(celo) === '<p class="comp-b">Not in the latest paid canary run: last observed 23h ago, other rails 28m ago.</p>');
+      stale(celo) === '<p class="comp-b">Not in the latest paid check: last observed 23h ago, other rails 28m ago.</p>');
     check("...and the headline is not degraded by a measurement gap inside the daily bound", snap.overall === "operational");
     const html2 = statusPage("https://example.test", {}, snap);
-    check("the page renders the lagging rail as Not measured, with its line", /<span class="comp-n">Celo<\/span>\s*<span class="comp-s unk">Not measured<\/span>/.test(html2) && html2.includes("Not in the latest paid canary run: last observed 23h ago, other rails 28m ago."));
+    check("the page renders the lagging rail as Not measured, with its line", /<span class="comp-n">Celo<\/span>\s*<span class="comp-s unk">Not measured<\/span>/.test(html2) && html2.includes("Not in the latest paid check: last observed 23h ago, other rails 28m ago."));
     snap = view(storeAt((key) => (key === "rail_celo" ? 5 * H : /^rail_/.test(key) ? 28 * MIN : fresh(key))));
     check("control: a rail inside the bound behind its peers stays operational", of(snap, "rail_celo").current.state === "operational");
     snap = view(storeAt(fresh));
@@ -513,7 +513,7 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
   check("Lightning on: /status shows the row with its asset", /<span class="comp-n">Lightning \(bitcoin\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">BTC<\/td>/.test(html));
   check("MPP on: Base (MPP) and Celo (MPP) rows show", /<span class="comp-n">Base \(MPP\)<\/span>/.test(html) && /<span class="comp-n">Celo \(MPP\)<\/span>/.test(html));
   check("sessions on: the row names the offer's currency", /<span class="comp-n">Tempo \(MPP sessions\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">USDC\.e<\/td>/.test(html));
-  check("every switched row follows the rail rows' wording", S.SWITCHED_RAIL_COMPONENTS.every((c) => /^Real .+, proven daily by the paid canary\.$/.test(c.blurb) && c.staleAfterMs === S.RAIL_COMPONENTS[0].staleAfterMs));
+  check("every switched row follows the rail rows' wording", S.SWITCHED_RAIL_COMPONENTS.every((c) => /^Real .+, proven daily by our own paid check\.$/.test(c.blurb) && c.staleAfterMs === S.RAIL_COMPONENTS[0].staleAfterMs));
   snap = view(["rail_lightning"], (k) => (k === "rail_lightning" ? 27 * H : fresh(k)));
   check("Lightning past the daily bound: unknown, and the headline is degraded, as for every rail", snap.railComponents.find((c) => c.key === "rail_lightning").current.state === "unknown" && snap.overall === "degraded");
   // The switches themselves: Lightning reads the MPP lightning wire the leg pays over.

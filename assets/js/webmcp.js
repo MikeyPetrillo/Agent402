@@ -81,7 +81,7 @@
     var q=String((input&&(one?input.task:input.query))||'').trim();
     if(!q)return Promise.reject(new Error(one?'A task is required.':'A query is required.'));
     var k=one?1:Math.min(Math.max(parseInt(input&&input.limit,10)||5,1),10);
-    return fetch(ep.path+'?'+query({q:q,k:k}),{signal:signal}).then(readAnswer);
+    return fetch(ep.path+'?'+query({q:q,k:k})+(input.record===false?'&record=false':''),{signal:signal}).then(readAnswer);
   }
 
   function register(list){

@@ -10,7 +10,11 @@
 // scripts/lib/server-source.js.
 import { CONFORMANCE_PATH, conformanceDocumentCached } from "../conformance.js";
 import { REFUND_TERMS_PATH, refundTermsFullDocumentCached } from "../refund-terms-doc.js";
+import { a2aEnabled } from "../a2a-switch.js";
 import { SERVER_VERSION } from "../server-version.js";
+import { ownText } from "../own-copy.js";
+import { skillMd } from "../skill-md.js";
+import { AGENT_SKILLS_INDEX_PATH, API_CATALOG_PATH, API_CATALOG_TYPE, agentSkillsIndex, apiCatalog, apiCatalogLinkHeader } from "../well-known-indexes.js";
 import { A2A_WELL_KNOWN_PATHS, SAMPLE_AGENT_CARD, buildAgentRegistration, buildOurAgentCard, erc8004AgentId } from "../tools/a2a-card.js";
 
 export function registerAgentDocuments(app, ctx) {
@@ -18,14 +22,13 @@ const { BASE_URL, CATALOG, FREE_MODE } = ctx;
 // @inline-begin
 // Static SAMPLE A2A Agent Card — the self-answering example target for the
 // a2a-card-fetch tool. Explicitly a sample (fictional weather agent), NOT an
-// A2A descriptor for this server: Agent402 speaks x402+MCP, and advertising an
-// A2A endpoint we don't serve would be a false discovery surface.
+// A2A descriptor for this server.
 app.get("/samples/a2a-agent-card.json", (_req, res) => {
   res.set("Cache-Control", "public, max-age=3600").json(SAMPLE_AGENT_CARD);
 });
-// OUR OWN AgentCard, at both paths the spec's clients read. We sold card
-// validation and card fetching and served no card of our own, which is the
-// one discovery surface an A2A client checks first. Registered BEFORE the
+// OUR OWN AgentCard, at both paths the spec's clients read, only while the A2A
+// endpoint it names is served (A2A_ENDPOINT, src/a2a-switch.js); with it off
+// both paths are the ordinary 404. Registered BEFORE the
 // operator well-known store's catch-all so it can never be shadowed, the same
 // rule x402/security.txt/glama.json already follow. The catalog count is read
 // live so the description cannot go stale.
@@ -43,8 +46,10 @@ app.get("/.well-known/agent-registration.json", (_req, res) => {
   }));
 });
 for (const p of A2A_WELL_KNOWN_PATHS) {
-  app.get(p, (_req, res) => {
-    res.set("Cache-Control", "public, max-age=900").json(buildOurAgentCard({
+  app.get(p, (_req, res, next) => {
+    if (!a2aEnabled()) return next();
+    res.set("Access-Control-Allow-Origin", "*").set("Cache-Control", "public, max-age=900").json(buildOurAgentCard({
+      freeMode: FREE_MODE,
       baseUrl: BASE_URL,
       // package.json's version, the same one the OpenAPI document reports, so
       // the two machine surfaces never disagree about which Agent402 this is.
@@ -59,5 +64,12 @@ app.get(CONFORMANCE_PATH, (_req, res) => res.set("Cache-Control", "public, max-a
 // The refund terms per rail as data, from the same cells and switches
 // (src/refund-terms-doc.js).
 app.get(REFUND_TERMS_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=300").json(refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE })));
+// The APIs here as a linkset (RFC 9727), and the skill files here with the
+// digest of the bytes each address answers (src/well-known-indexes.js). A
+// self-hosted copy rewrites /SKILL.md as it is sent (ownCopyText), so the
+// digest is taken over the same rewritten text. The index is not kept by a
+// cache: a kept one could name the digest of an earlier build's file.
+app.get(API_CATALOG_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=3600").set("Link", apiCatalogLinkHeader()).set("Content-Type", API_CATALOG_TYPE).send(Buffer.from(JSON.stringify(apiCatalog(BASE_URL)))));
+app.get(AGENT_SKILLS_INDEX_PATH, (_req, res) => res.set("Cache-Control", "no-cache").json(agentSkillsIndex([{ url: "/SKILL.md", text: ownText(skillMd(BASE_URL, CATALOG)) }])));
 // @inline-end
 }

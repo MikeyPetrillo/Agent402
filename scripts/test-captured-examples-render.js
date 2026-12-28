@@ -45,22 +45,22 @@ process.on("exit", stop);
 
 ok(/\[examples\] 1 captured output example\(s\) applied/.test(log), "boot applied exactly one captured example (the hand-written one is kept)");
 
-const spec = await (await fetch(`${base}/openapi.json`)).json();
+const spec = await (await fetch(`${base}/openapi-full.json`)).json();
 {
   const r200 = spec.paths?.[BARE.path]?.[BARE.method]?.responses?.["200"];
   const content = r200?.content?.["application/json"];
-  ok(J(content?.example) === J(CAPTURED), "/openapi.json: the tool with no example publishes the captured one");
-  ok(content?.["x-example-source"]?.kind === "captured-paid-answer" && content["x-example-source"].capturedAt === "2026-10-12" && content["x-example-source"].modelBacked === true, "/openapi.json: x-example-source names the capture, its date and the model label");
-  ok(/real paid answer captured on 2026-10-12/.test(r200?.description || "") && /model-generated, so a call with the same input varies/.test(r200?.description || ""), "/openapi.json: the 200 description says real paid answer, the date, and model-generated");
+  ok(J(content?.example) === J(CAPTURED), "/openapi-full.json: the tool with no example publishes the captured one");
+  ok(content?.["x-example-source"]?.kind === "captured-paid-answer" && content["x-example-source"].capturedAt === "2026-10-12" && content["x-example-source"].modelBacked === true, "/openapi-full.json: x-example-source names the capture, its date and the model label");
+  ok(/real paid answer captured on 2026-10-12/.test(r200?.description || "") && /model-generated, so a call with the same input varies/.test(r200?.description || ""), "/openapi-full.json: the 200 description says real paid answer, the date, and model-generated");
   // `required` is added only on routes the shape sweep enforces, so the
   // derivation is judged on the typed properties.
-  ok(content?.schema?.properties?.verdict?.type === "string" && content.schema.properties.checks?.type === "array" && content.schema.properties.capturedMarker, "/openapi.json: the schema is derived from the captured example like any other");
+  ok(content?.schema?.properties?.verdict?.type === "string" && content.schema.properties.checks?.type === "array" && content.schema.properties.capturedMarker, "/openapi-full.json: the schema is derived from the captured example like any other");
 }
 {
   const r200 = spec.paths?.[HAND.path]?.[HAND.method]?.responses?.["200"];
   const content = r200?.content?.["application/json"];
-  ok(content?.example && !J(content.example).includes("must-not-render") && Object.keys(content.example).length > 0, "/openapi.json: a hand-written example is never overwritten by a captured one");
-  ok(!content?.["x-example-source"] && r200?.description === "Success", "/openapi.json: and carries no capture note");
+  ok(content?.example && !J(content.example).includes("must-not-render") && Object.keys(content.example).length > 0, "/openapi-full.json: a hand-written example is never overwritten by a captured one");
+  ok(!content?.["x-example-source"] && r200?.description === "Success", "/openapi-full.json: and carries no capture note");
 }
 
 {

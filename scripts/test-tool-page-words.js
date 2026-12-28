@@ -9,8 +9,10 @@
 // removed first: scripts and styles, every <pre> (the code blocks), every
 // <code> span (routes, field names, commands), every <table> (parameters and
 // response fields), the paid-call <figure> (a step diagram), the breadcrumb
-// <nav>, the <h1> (the tool's name) and every <button> (a control's label,
-// the run control's). A word is a whitespace-separated token
+// <nav>, the <h1> (the tool's name), every <button> (a control's label,
+// the run control's) and every element that carries `hidden` inside a control
+// (the wallet button's payment steps, shown after a press: a reader who never
+// presses never sees them, so they take no room from what is on the page). A word is a whitespace-separated token
 // holding a letter or a digit. The same definition counts every page.
 //
 // Three counts per page, each with its budget, and together every prose word

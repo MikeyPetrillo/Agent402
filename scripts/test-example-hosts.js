@@ -22,6 +22,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requestExampleOf } from "../src/openapi-request.js";
 import { serverSource } from "./lib/server-source.js";
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGET = (process.env.TARGET_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
@@ -56,7 +57,7 @@ const BARE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|io|dev|app|co|ai|tools|xy
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
-const spec = await (await fetch(`${TARGET}/openapi.json`)).json();
+const spec = await fetchFullOpenapi(TARGET); // the request examples
 const uses = new Map(); // host -> Set(route)
 const fixtures = new Map(); // file -> Set(route)
 const walk = (v, cb) => { if (typeof v === "string") cb(v); else if (v && typeof v === "object") for (const x of Object.values(v)) walk(x, cb); };

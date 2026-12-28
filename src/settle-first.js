@@ -74,6 +74,8 @@ export function markFinalBeforeHandler(scope, req = null) {
   if (scope && typeof scope === "object") scope.finalBeforeHandler = true;
   if (req && typeof req === "object") { try { Object.defineProperty(req, FINAL, { value: true, enumerable: false, configurable: true }); } catch { /* the scope's mark stands */ } }
 }
+/** True when this request's payment was final before its handler ran. */
+export function finalBeforeHandler(req) { return Boolean(req && typeof req === "object" && Object.hasOwn(req, FINAL) && req[FINAL] === true); }
 /** What the server's reader answers from a request's scope: paid before its
  *  run when the payment is FINAL: it was final before the handler, it is the
  *  resend of a payment settled first, or its settle point returned success.

@@ -45,7 +45,7 @@
       var checks = j.checks || {}, live = kind === null, warnings = j.warnings || [];
       if (live) kind = checks.manifest ? "manifest" : "openapi";
       var c = checks[kind] || {};
-      if (!j.ok) line("p", "Not ready: " + (c.error || j.error || "it could not be read") + ".");
+      if (!j.ok) line("p", "Not ready: " + String(c.error || j.error || "it could not be read").replace("URL host could not be resolved, or resolves to a private address", "We could not find that website").replace(/\.$/, "") + ".");
       else if (j.buyersCanPay === false) line("p", "It would be listed, but buyers could not pay it. Fix these:");
       else if (warnings.some(function (w) { return w.confirm; })) line("p", "It would be listed. Before buyers can pay it, fix or confirm these:");
       else if (warnings.length) line("p", "It reads well. Worth a look:");

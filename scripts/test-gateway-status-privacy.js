@@ -291,7 +291,7 @@ ok(/max-age/.test(pub.headers.get("cache-control") || ""), "the public read is s
 // The wish board's qualification constants stay public. An attempt to hide
 // them was reverted within the hour: the PAID demand-radar ($0.05) states the
 // same three figures, so hiding them on the free beacon protected nothing an
-// attacker would not buy for five cents, while breaking the cross-surface
+// attacker would not buy for a quarter, while breaking the cross-surface
 // check that both surfaces state one bar. Obscurity you can purchase is not a
 // control; the per-caller dedupe and the distinct-caller minimum are, and they
 // work in plain sight.

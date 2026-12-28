@@ -17,7 +17,7 @@ import { ledgerShell, ledgerFooterCompact, markExternalLinks, decideLive, esc, s
 import { ownAddresses } from "./own-copy.js";
 import { isHostedService } from "./operator-identity.js";
 import { x402RailsFor, RAILS, railNotOffered } from "./rails.js";
-import { noSignupSentence } from "./credits-sales.js";
+import { noSignupSentence, creditsSalesEnabled } from "./credits-sales.js";
 import { onGatedRailOffered } from "./gated-rails.js";
 import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
 import { CATEGORIES } from "./pages.js";
@@ -106,6 +106,7 @@ export function chainMarkNotice(C) {
   if (C.markNotice) return C.markNotice;
   return `${C.chainName} is a trademark of its owner. Agent402 is independent and is not affiliated with or endorsed by it.`;
 }
+export const BASE_REPORT_HTML = `<a href="https://www.blockchainiq.co/reports/where-agent-payments-settle" rel="noopener">Where Agent Payments Settle</a>: a report we wrote with Blockchain IQ, using data from the 7 days to December 21, 2026. Market data and analysis, not investment advice.`;
 export const CHAIN_PAGES = {
   base: {
     chainName: "Base",
@@ -126,6 +127,9 @@ export const CHAIN_PAGES = {
     // can't be fooled by a testnet accept.
     isNetwork: (n) => n === "eip155:8453",
     honestyNetworkPhrase: "the Base network",
+    // The owner's approved words for a report we co-wrote (2026-12-27). It names
+    // its co-author on this page only (scripts/test-no-third-party-names.js).
+    reportHtml: BASE_REPORT_HTML,
     // Said of Base alone (src/base-no-gas.js says why it is true there).
     buyGasSentence: BASE_NO_GAS_SENTENCE,
     sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
@@ -463,14 +467,16 @@ export function sellParagraphHtml(C) {
 // The host's on-chain tx count is our wallet's whole reading, our own canary
 // and volume runs included, unlike the host card's outside-buyer figures.
 const OWN_RUNS_TAG = " on-chain, our own runs included";
-export const canaryLineFor = (C) => (isHostedService() ? `A paid canary buys tools over the ${C.chainName} rail daily - uptime proven with real settlements, not pings.` : `This server accepts payment on ${C.chainName}. Settled payments are listed below.`);
+export const canaryLineFor = (C) => (isHostedService() ? `Every day we buy tools here over ${C.chainName} with real money, to check that paying works.` : `This server accepts payment on ${C.chainName}. Settled payments are listed below.`);
 
 /** How many catalog tools take payment on `caip2`, by the same rules the 402
  *  builder applies (src/payments.js acceptsForItem): a tool that names its
  *  networks (`onlyNetworks`) takes only those; identity-bound and
- *  long-running tools take the EVM rails only. `defs` = the priced catalog. */
+ *  long-running tools take the EVM rails only. A tool paid from a credits key
+ *  alone (`creditsOnly`) takes no chain and is counted apart. `defs` = the
+ *  priced catalog. */
 export function catalogPayableOn(defs, caip2) {
-  const list = Array.isArray(defs) ? defs : [];
+  const all = Array.isArray(defs) ? defs : [], list = all.filter((d) => d?.creditsOnly !== true);
   // The same rule the live 402 applies (rails.js x402RailsFor), so the page
   // cannot count a tool the 402 withholds on this chain, plus why each
   // withheld tool is withheld, so the sentence names the real reason.
@@ -485,7 +491,7 @@ export function catalogPayableOn(defs, caip2) {
       pinned.set(names, (pinned.get(names) || 0) + 1);
     } else evmOnly++;
   }
-  return { payable, total: list.length, excluded: { evmOnly, pinned: [...pinned].map(([networks, count]) => ({ networks, count })) } };
+  return { payable, total: list.length, creditsOnly: all.length - list.length, excluded: { evmOnly, pinned: [...pinned].map(([networks, count]) => ({ networks, count })) } };
 }
 
 /** Whether a chain page is thin (the rule in programmatic-pages.js: a body
@@ -598,7 +604,7 @@ ${rowControls ? `  <script src="/js/market-filter-bar.js"></script>` : ""}`;
 // legend, the host card's scope, and how to read the 402 sample. Collapsed,
 // not removed: every sentence stays in the served HTML for crawlers and agents.
 export function dispatchLegendHtml(routerChains = null) {
-  return `<p class="mfb-legend"><strong style="color:var(--ink);">healthy</strong> = the last crawl of the origin succeeded, nothing more. <strong style="color:var(--ink);">dispatch</strong> = this host's router will buy from this seller right now, on the chain the badge names; it buys on ${esc(routerChainsProse(routerChains))}, paying from the chain the buyer paid on. A seller can be listed, healthy and still not dispatch-eligible (for example: the last crawl failed, it accepts no chain the router pays on, or it has too little settlement history yet). A row's mark names the reason, and <code>/api/index</code> carries it as <code>routerDispatchReason</code>.</p>`;
+  return `<p class="mfb-legend"><strong style="color:var(--ink);">healthy</strong> = the last crawl of the origin succeeded, nothing more. <strong style="color:var(--ink);">router buys</strong> = this host's router, which finds and pays a seller for you, will buy from this seller right now, on the chain the badge names; <strong style="color:var(--ink);">router skips</strong> = it will not right now; it buys on ${esc(routerChainsProse(routerChains))}, paying from the chain the buyer paid on. A seller can be listed, healthy and still skipped (for example: the last crawl failed, it accepts no chain the router pays on, or it has too little settlement history yet). A row's mark names the reason, and <code>/api/index</code> carries it as <code>routerDispatchReason</code>.</p>`;
 }
 /** The 402 sample's amount: $0.001 in a token with `decimals` places. */
 const sampleAmount = (decimals = 6) => `1${"0".repeat(decimals - 3)}`;
@@ -636,8 +642,8 @@ export function dispatchBadge(s, chainKey = null) {
   const v = dispatchVerdict(s, chainKey);
   if (!v) return "";
   return v.eligible
-    ? ` <span class="mlr-dispatch" title="the router will buy from this seller (${esc(v.reason)})" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--accent);">dispatch${v.via ? ` via ${esc(v.via)}` : ""}</span>`
-    : ` <span class="mlr-dispatch off" title="not dispatch-eligible: ${esc(v.reason)}" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);">no dispatch &middot; ${esc(v.reason)}</span>`;
+    ? ` <span class="mlr-dispatch" title="the router will buy from this seller (${esc(v.reason)})" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--accent);">router buys${v.via ? ` via ${esc(v.via)}` : ""}</span>`
+    : ` <span class="mlr-dispatch off" title="the router does not buy from this seller now: ${esc(v.reason)}" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);">router skips &middot; ${esc(v.reason)}</span>`;
 }
 
 function categoryGroups(tools, { maxCategories = 12, maxPerCategory = 6 } = {}) {
@@ -703,14 +709,16 @@ function sellersListedNote(merged, origins, { host = true } = {}) {
 function payableSentence(p, C) {
   const n = Number(p?.payable), t = Number(p?.total);
   if (Number.isFinite(n) && Number.isFinite(t) && t > 0) {
-    if (n === t) return `Every one of <a href="/tools">our ${t.toLocaleString("en-US")} tools</a> takes ${esc(C.asset)} on ${esc(C.chainName)}`;
+    // Tools paid from a credits key alone take no wallet payment: "tools" is said of the rest.
+    const only = Number(p.creditsOnly) || 0, tools = `<a href="/tools">our ${t.toLocaleString("en-US")} ${only ? "wallet-paid " : ""}tools</a>`;
+    if (n === t) return `Every one of ${tools} takes ${esc(C.asset)} on ${esc(C.chainName)}`;
     const x = p.excluded || {};
     const k = (c) => c.toLocaleString("en-US");
     const why = [
-      ...(x.evmOnly ? [`${k(x.evmOnly)} identity-bound or long-running tool${x.evmOnly === 1 ? " settles" : "s settle"} on the EVM rails only`] : []),
+      ...(x.evmOnly ? [`${k(x.evmOnly)} identity-bound or long-running tool${x.evmOnly === 1 ? " settles" : "s settle"} on EVM chains only`] : []),
       ...(Array.isArray(x.pinned) ? x.pinned : []).map((g) => `${k(g.count)} tool${g.count === 1 ? " is" : "s are"} offered on ${esc(g.networks)} only`),
     ];
-    return `${n.toLocaleString("en-US")} of <a href="/tools">our ${t.toLocaleString("en-US")} tools</a> take ${esc(C.asset)} on ${esc(C.chainName)}${why.length ? ` (${why.join("; ")})` : ""}`;
+    return `${n.toLocaleString("en-US")} of ${tools} take ${esc(C.asset)} on ${esc(C.chainName)}${why.length ? ` (${why.join("; ")})` : ""}`;
   }
   // Only some routes carry this chain's accept (it must fit beside the listing).
   if (C.someRoutes) return `Every one of <a href="/tools">our tools</a> whose 402 lists ${esc(C.chainName)} takes ${esc(C.asset)} there`;
@@ -1020,6 +1028,8 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   const prices = tools.map((t) => onChain(Number(t.price))).filter((n) => Number.isFinite(n) && n > 0);
   const low = prices.length ? minOf(prices) : onChain(0.001);
   const high = prices.length ? maxOf(prices) : onChain(0.5);
+  // The tools this chain pays for, when the caller counted them.
+  const chainTools = Number(payable?.payable) > 0 ? Number(payable.payable) : tools.length;
   const premiumNote = (Number(premiumUsd) > 0 ? ` (each price includes a ${usd(premiumUsd)} settlement premium on ${esc(C.chainName)}, as its 402 states)` : "")
     + (floor > 0 ? ` (no call on ${esc(C.chainName)} is priced below ${usd(floor)}, as its 402 states)` : "");
   const groups = categoryGroups(tools);
@@ -1029,7 +1039,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   const latest = own && own.tx ? own : null;
 
   const receiptHtml = latest
-    ? `<p style="margin:var(--sp-2) 0 0;">Our latest own settlement${isHostedService() ? " (canary)" : ""}: ${latest.usd != null ? `<strong>${usd(latest.usd)} ${esc(C.asset)}</strong> · ` : ""}<a href="${esc(latest.tx)}" rel="noopener">on-chain receipt</a>${latest.when ? ` · ${esc(latest.when)}` : ""}</p>`
+    ? `<p style="margin:var(--sp-2) 0 0;">Our latest own settlement: ${latest.usd != null ? `<strong>${usd(latest.usd)} ${esc(C.asset)}</strong> · ` : ""}<a href="${esc(latest.tx)}" rel="noopener">on-chain receipt</a>${latest.when ? ` · ${esc(latest.when)}` : ""}</p>`
     : `<p style="margin:var(--sp-2) 0 0;color:var(--muted);">live receipts temporarily unavailable - settlements remain verifiable at <a href="${esc(walletExplorerUrl)}" rel="noopener">${esc(C.explorerUrl)}</a></p>`;
 
 
@@ -1040,7 +1050,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   <div class="ml-2col" style="display:grid;grid-template-columns:repeat(4,1fr);gap:var(--sp-3h);margin:var(--sp-5) 0 0;">
     <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">SELLERS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${sellerCount.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:var(--sp-0h) 0 0;">${sellersListedNote(measured, sellers.filter((s) => !s.local).length)}</div></div>
     <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR TOOLS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${tools.length.toLocaleString("en-US")}</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR LATEST SETTLE</div><div style="font-size:var(--fs-2xl);font-weight:800;">${latest && latest.usd != null ? usd(latest.usd) : "-"}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:var(--sp-0h);">our own canary or volume run</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR LATEST SETTLE</div><div style="font-size:var(--fs-2xl);font-weight:800;">${latest && latest.usd != null ? usd(latest.usd) : "-"}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:var(--sp-0h);">a purchase we made ourselves</div></div>
     <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">PRICE FLOOR</div><div style="font-size:var(--fs-2xl);font-weight:800;">${usdExact(low)}</div>${Number(premiumUsd) > 0 ? `<div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:var(--sp-0h);">premium included</div>` : ""}</div>
   </div>`;
 
@@ -1054,12 +1064,12 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
       "@type": "CollectionPage",
       name: `Agent402 on ${C.chainName}`,
       url: `${baseUrl}/${chainKey}`,
-      description: `Pay-per-call tools for AI agents, settled in ${C.asset} on ${C.chainName} via the x402 protocol. ${tools.length} tools live.`,
+      description: `Pay-per-call tools for AI agents, settled in ${C.asset} on ${C.chainName} via the x402 protocol. ${chainTools} tools live.`,
       mainEntity: {
         "@type": "OfferCatalog",
         name: `${C.chainName}-payable agent tools`,
-        numberOfItems: tools.length,
-        itemListElement: { "@type": "AggregateOffer", priceCurrency: "USD", lowPrice: String(low), highPrice: String(high), offerCount: tools.length },
+        numberOfItems: chainTools,
+        itemListElement: { "@type": "AggregateOffer", priceCurrency: "USD", lowPrice: String(low), highPrice: String(high), offerCount: chainTools },
       },
     },
     breadcrumbLd(baseUrl, [HOME_CRUMB, ["Marketplace", "/marketplace"], [C.chainName, `/${chainKey}`]]),
@@ -1085,7 +1095,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
     : `<div style="display:flex;align-items:baseline;gap:var(--sp-2);"><span style="color:var(--muted);flex:none;">${label}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;min-width:0;overflow-wrap:anywhere;text-align:right;">${value}</span></div>`;
   const railManifestHtml = `
     <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-4h) var(--sp-4h);border-radius:var(--radius);">
-      <div style="display:flex;flex-direction:column;gap:var(--sp-1);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--muted);border-bottom:1px dashed var(--dash);padding-bottom:var(--sp-2);margin-bottom:var(--sp-3);"><span>·· RAIL MANIFEST ··</span><span>${esc(C.tickerLabel)}</span></div>
+      <div style="display:flex;flex-direction:column;gap:var(--sp-1);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--muted);border-bottom:1px dashed var(--dash);padding-bottom:var(--sp-2);margin-bottom:var(--sp-3);"><span>·· NETWORK DETAILS ··</span><span>${esc(C.tickerLabel)}</span></div>
       <div style="display:flex;flex-direction:column;gap:var(--sp-2);font-family:var(--font-mono);font-size:var(--fs-sm);">
         ${manifestRow("network", esc(C.caip2))}
         ${manifestRow("wires", C.mpp ? "x402 + MPP" : "x402")}
@@ -1095,7 +1105,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
         ${gatewayBatched ? manifestRow("batched option", ["Circle Gateway, no gas per payment", "after a USDC deposit,", "settled off chain in batches"]) : ""}
         ${publicIndexChains().includes(chainKey) ? manifestRow("public index", `<a href="/privacy#${PUBLIC_INDEX_ANCHOR}" style="color:var(--accent);text-decoration:none;">every settlement published</a>`) : ""}
         <div style="display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-2);"><span style="color:var(--muted);">explorer</span><span style="flex:1 1 16px;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><a href="${esc(walletExplorerUrl)}" rel="noopener" style="font-weight:700;color:var(--accent);text-decoration:none;margin:-4px 0 -4px auto;padding:var(--sp-1) 0;white-space:nowrap;">${esc(C.explorerUrl)}&nbsp;→</a></div>
-        <div style="display:flex;align-items:baseline;gap:var(--sp-2);"><span style="color:var(--muted);">${isHostedService() ? "daily canary" : "paid check"}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:${canary.color};">${esc(canary.text)}</span></div>
+        <div style="display:flex;align-items:baseline;gap:var(--sp-2);"><span style="color:var(--muted);">${isHostedService() ? "our daily paid check" : "paid check"}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:${canary.color};">${esc(canary.text)}</span></div>
       </div>
       <div style="margin-top:var(--sp-3h);padding-top:var(--sp-2);border-top:1px dashed var(--dash);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);line-height:1.6;">agents: <code>GET /api/route?q=&lt;task&gt;&amp;network=${esc(C.networkParam)}</code></div>
     </div>`;
@@ -1108,7 +1118,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   // cargo - the EVERY TOOL INDEXED link - rides the nav dropdown and footer
   // on every page. Three stacked chain lists read as clutter.
 
-  const subheadHtml = `Pay-per-call tools for AI agents, settled in ${esc(C.asset)} on ${esc(C.chainName)}. The wallet is the account.`;
+  const subheadHtml = `Pay-per-call tools for AI agents, ${creditsSalesEnabled() ? `paid by card with <a href="/credits">prepaid credits</a>, or from a wallet in ${esc(C.asset)} on ${esc(C.chainName)} with no signup.` : `settled in ${esc(C.asset)} on ${esc(C.chainName)}. The wallet is the account.`}`;
 
   const headerHtml = `
   <div class="ml-2col" style="display:grid;grid-template-columns:1.15fr .85fr;gap:var(--sp-6);align-items:start;">
@@ -1257,7 +1267,8 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
 
   <section>${sellSectionHtml}</section>
 
-  <p class="ml-meta" style="font-size:var(--fs-xs);margin-top:var(--sp-6);"><span>machine-readable</span><span><a href="/api/route?q=hash&amp;network=${esc(C.networkParam)}">/api/route?network=${esc(C.networkParam)}</a></span><span><a href="/.well-known/x402">/.well-known/x402</a></span><span><a href="/openapi.json">/openapi.json</a></span><span><a href="/api/reliability">/api/reliability</a></span></p>
+  ${C.reportHtml ? `<p id="base-report" class="ml-measure" style="font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:var(--sp-6) 0 0;">${C.reportHtml}</p>
+  ` : ""}<p class="ml-meta" style="font-size:var(--fs-xs);margin-top:var(--sp-6);"><span>machine-readable</span><span><a href="/api/route?q=hash&amp;network=${esc(C.networkParam)}">/api/route?network=${esc(C.networkParam)}</a></span><span><a href="/.well-known/x402">/.well-known/x402</a></span><span><a href="/openapi.json">/openapi.json</a></span><span><a href="/api/reliability">/api/reliability</a></span></p>
 </div>
 <script src="/js/market-seller-switch.js"></script>
 <script src="/js/market-terminal.js"></script>
@@ -1266,7 +1277,7 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({
     // A long chain name takes the shorter form rather than a clamp mid-phrase.
     title: fitTitle([`Agent402 on ${C.chainName}: pay-per-call tools for AI agents`, `Agent402 on ${C.chainName}: tools for AI agents`], META_TITLE_MAX),
-    description: `Agent402 on ${C.chainName}: ${tools.length} pay-per-call tools for AI agents, settled in ${C.asset} on ${C.chainName}.${C.mpp ? " x402 and MPP (Machine Payments Protocol) both accepted." : ""} ${noSignupSentence("No signup, no API keys - the wallet is the account.")}`,
+    description: `Agent402 on ${C.chainName}: ${chainTools} pay-per-call tools for AI agents, settled in ${C.asset} on ${C.chainName}.${C.mpp ? " x402 and MPP (Machine Payments Protocol) both accepted." : ""} ${noSignupSentence("No signup, no API keys - the wallet is the account.")}`,
     // A thin chain page names the all-chains directory (chainPageThin).
     canonical: chainPageThin(chainKey, snapshot, host) ? `${baseUrl}${CHAIN_PAGE_PARENT}` : `${baseUrl}/${chainKey}`,
     baseUrl,

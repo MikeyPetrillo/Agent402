@@ -231,7 +231,7 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
 // Demand board: request text is deleted after the retention window.
 {
   const { wishRetentionDays } = await import("../src/wish.js");
-  ok(privacy.includes(`each request's text and hash are deleted ${wishRetentionDays()} days after it was sent`), `/privacy states the ${wishRetentionDays()}-day demand-board text retention`);
+  ok(privacy.includes(`We delete the text, context and code ${wishRetentionDays()} days after the request was sent`), `/privacy states the ${wishRetentionDays()}-day demand-board text retention`);
   ok(!/the text stays in our records until we clear them/.test(privacy), "/privacy no longer says the text is kept until cleared");
   ok(/^startWishRotation\(\);$/m.test(src("src/server.js")), "control: the server starts the rotation that deletes it");
   const wishDays = [...privacy.matchAll(/(\d+) days after it was sent/g)].map((m) => Number(m[1]));

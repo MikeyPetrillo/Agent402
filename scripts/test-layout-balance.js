@@ -18,7 +18,8 @@
 // Not a finding, each for a reason: a child that is position: sticky, or whose
 // first child is (a table of contents or a side nav follows the reader down the
 // page), and a row marked data-layout-pair (a tool's input beside the output a
-// run fills).
+// run fills). A side that is a stack of cards beside one tall item (the /start
+// video) is measured as the whole stack, not its first card.
 //
 //   node scripts/test-layout-balance.js                    (boots its own FREE_MODE server)
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-layout-balance.js
@@ -59,6 +60,11 @@ function findImbalance() {
       if (row.length < 2) continue;
       const tall = row.reduce((a, b) => (b.r.height > a.r.height ? b : a));
       const short = row.reduce((a, b) => (b.r.height < a.r.height ? b : a));
+      // The short side's column: siblings under it, in its width, that sit within the tall side's height. Only
+      // their own heights count, so a stack that leaves the column mostly blank is still reported.
+      const filled = [...el.children].filter((k) => k !== tall.k && vis(k)).map((k) => k.getBoundingClientRect())
+        .filter((r) => Math.abs(r.left - short.r.left) < 8 && r.top >= short.r.top - 1 && r.top < tall.r.bottom).reduce((n, r) => n + r.height, 0);
+      if (filled / tall.r.height >= 0.5 && tall.r.height - filled < 300) continue;
       if (tall.r.height < 400 || tall.r.height - short.r.height < 300 || short.r.height / tall.r.height >= 0.5 || short.r.width < 200) continue;
       if (row.some((x) => sticky(x.k))) continue;
       out.push(`${name(el)} (${Math.round(short.r.width)}x${Math.round(short.r.height)} beside ${Math.round(tall.r.width)}x${Math.round(tall.r.height)})`);
@@ -128,10 +134,12 @@ try {
       <div id="bad" style="display:grid;grid-template-columns:1fr 1fr;width:1100px">${cell(200)}${cell(900)}</div>
       <div id="stuck" style="display:grid;grid-template-columns:1fr 1fr;width:1100px">${cell(200, "position:sticky;top:0")}${cell(900)}</div>
       <div id="pair" data-layout-pair style="display:grid;grid-template-columns:1fr 1fr;width:1100px">${cell(200)}${cell(900)}</div>
+      <div id="stack" style="display:grid;grid-template-columns:1fr 1fr;width:1100px"><div style="height:900px;grid-row:span 4"></div>${cell(200).repeat(4)}</div>
+      <div id="thin" style="display:grid;grid-template-columns:1fr 1fr;width:1100px"><div style="height:900px;grid-row:span 2"></div>${cell(200).repeat(2)}</div>
       <div id="even" style="display:grid;grid-template-columns:1fr 1fr;width:1100px">${cell(800)}${cell(900)}</div></body></html>`);
     const seen = (await page.evaluate(findImbalance)).join(" ");
-    if (/div#bad/.test(seen) && !/#stuck|#pair|#even/.test(seen)) ok("control: an unbalanced row is reported; a sticky side, a marked pair and an even row are not");
-    else fail(`control: expected only div#bad, read: ${seen || "nothing"}`);
+    if (/div#bad/.test(seen) && /div#thin/.test(seen) && !/#stuck|#pair|#stack|#even/.test(seen)) ok("control: an unbalanced row and a short stack are reported; a sticky side, a marked pair, a stack as tall as its neighbor and an even row are not");
+    else fail(`control: expected only div#bad and div#thin, read: ${seen || "nothing"}`);
   }
   await ctx.close();
 } catch (e) {

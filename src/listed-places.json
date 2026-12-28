@@ -1,13 +1,13 @@
 {
-  "note": "The outside directories, registries and marketplaces that list this service, read by src/listed-page.js for /listed. One entry a line, in the shape scripts/test-no-third-party-names.js allows here: a name, the address of our entry there, a kind, and the address of the badge that service issues for the entry when it issues one. Add an entry only after a GET of its address answers with our entry, and set `read` to that day. The AWS Marketplace row is not here: the page prints it from AWS_MARKETPLACE_LISTING_URL.",
-  "read": "2026-12-25",
+  "note": "The outside directories, registries and marketplaces that list this service, read by src/listed-page.js for /listed. One entry a line, in the shape scripts/test-no-third-party-names.js allows here: a name, the address of our entry there, a kind, and the address of the badge that service issues for the entry when it issues one (an SVG, relayed by src/listed-badges.js) and it states nothing about us that differs from what this site says. Add an entry only after a GET of its address answers with our entry, and set `read` to that day. The AWS Marketplace row is not here: the page prints it from AWS_MARKETPLACE_LISTING_URL.",
+  "read": "2026-12-27",
   "places": [
     { "name": "MCP Registry", "url": "https://registry.modelcontextprotocol.io/v0/servers?search=tools.agent402/agent402&version=latest", "kind": "registry" },
     { "name": "npm", "url": "https://www.npmjs.com/package/agent402-mcp", "kind": "registry" },
     { "name": "Glama", "url": "https://glama.ai/mcp/servers/MikeyPetrillo/Agent402", "kind": "mcp-directory", "badge": "https://glama.ai/mcp/servers/MikeyPetrillo/Agent402/badges/score.svg" },
     { "name": "mcp.market", "url": "https://mcp.market/server/mikeypetrillo-agent402", "kind": "mcp-directory", "badge": "https://mcp.market/badge/mikeypetrillo-agent402.svg" },
     { "name": "MCP Queen", "url": "https://mcpqueen.com/s/io.github.MikeyPetrillo/agent402", "kind": "mcp-directory", "badge": "https://mcpqueen.com/badge/io.github.MikeyPetrillo/agent402.svg" },
-    { "name": "mcp.so", "url": "https://mcp.so/server/agent402/MikeyPetrillo", "kind": "mcp-directory" },
+    { "name": "mcp.so", "url": "https://mcp.so/server/agent402/MikeyPetrillo", "kind": "mcp-directory", "badge": "https://mcp.so/api/badge/server/agent402.svg" },
     { "name": "PulseMCP", "url": "https://www.pulsemcp.com/servers/mikeypetrillo-agent402", "kind": "mcp-directory" },
     { "name": "Wellknown", "url": "https://wellknown.network/agents/agent402-mcp", "kind": "mcp-directory", "badge": "https://wellknown.network/agents/agent402-mcp/badge.svg" },
     { "name": "HOL Registry", "url": "https://hol.org/registry/plugins/havok-holdings-llc%2Fagent402", "kind": "mcp-directory", "badge": "https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fplugin%3Fslug%3Dhavok-holdings-llc%252Fagent402%26metric%3Dstatus%26style%3Dflat" },
@@ -16,11 +16,12 @@
     { "name": "MPPscan", "url": "https://www.mppscan.com/server/f7d8cfdf6faf87c789f923895f42d6aa319d58d88bd765f332f3dda50816001d", "kind": "payment-index" },
     { "name": "402 Index", "url": "https://402index.io/api/v1/services?q=agent402.tools", "kind": "payment-index" },
     { "name": "vet402", "url": "https://vet402.com/sellers/agent402.tools", "kind": "payment-index", "badge": "https://vet402.com/api/badge/host/agent402.tools.svg" },
-    { "name": "Agentropolis", "url": "https://agentropolis.io/listing/x402.agent402-tools", "kind": "payment-index" },
+    { "name": "Agentropolis", "url": "https://agentropolis.io/listing/x402.agent402-tools", "kind": "payment-index", "badge": "https://agentropolis.io/badge/x402.agent402-tools.svg" },
+    { "name": "DualSpec", "url": "https://github.com/srider7733/dualspec/blob/main/benchmarks/README.md#:~:text=agent402.tools", "kind": "readiness-score" },
     { "name": "Virela Launch", "url": "https://virelalaunch.com/launch/agent402", "kind": "launch-directory" },
-    { "name": "StartupScores", "url": "https://startupscores.com/startup/agent402", "kind": "launch-directory", "badge": "https://startupscores.com/badge/agent402.svg" },
+    { "name": "StartupScores", "url": "https://startupscores.com/startup/agent402", "kind": "launch-directory", "badge": "https://startupscores.com/badge/agent402.svg?style=pill&v=score&theme=dark" },
     { "name": "Morse Feed", "url": "https://morsefeed.com/s/45581", "kind": "feed-catalog" },
-    { "name": "Agent Economy Report", "url": "https://agenteconomy.report/s/most-used-2026-11", "kind": "monthly-list" },
+    { "name": "Agent Economy Report", "url": "https://agenteconomy.report/s/most-used-2026-11", "kind": "monthly-list", "badge": "https://agenteconomy.report/s/agent402.tools.most-used.svg" },
     { "name": "x402apis", "url": "https://x402apis.com/providers/agent402.tools", "kind": "claimed-directory" }
   ]
 }

@@ -184,11 +184,11 @@ try {
   const pricing = await (await fetch(`${B}/api/pricing`)).json();
   const row = pricing.endpoints.find((e) => e.slug === "image-gen-premium");
   ok(row?.async?.preferWait === "wait=75" && /Prefer: wait=75/.test(row?.description || "") && /answered 400 before any payment is taken/.test(row?.description || ""), "/api/pricing states the behavior in the row's async block and description");
-  const oa = await (await fetch(`${B}/openapi.json`)).json();
+  const oa = await (await fetch(`${B}/openapi-full.json`)).json();
   const op = oa.paths?.[PATH]?.post;
-  ok(op?.["x-agent402-async"]?.preferWait === "wait=75" && op["x-agent402-async"].withoutPrefer === 400, "/openapi.json carries the same async block");
+  ok(op?.["x-agent402-async"]?.preferWait === "wait=75" && op["x-agent402-async"].withoutPrefer === 400, "/openapi-full.json carries the same async block");
   const preferParam = (op?.parameters || []).find((p) => p?.name === "Prefer");
-  ok(preferParam && !preferParam.schema?.enum && /wait=75/.test(preferParam.description || "") && /400 before any payment/.test(preferParam.description || ""), `/openapi.json's Prefer parameter accepts wait= and names the refusal (${JSON.stringify(preferParam?.schema)})`);
+  ok(preferParam && !preferParam.schema?.enum && /wait=75/.test(preferParam.description || "") && /400 before any payment/.test(preferParam.description || ""), `/openapi-full.json's Prefer parameter accepts wait= and names the refusal (${JSON.stringify(preferParam?.schema)})`);
   const llms = await (await fetch(`${B}/llms-full.txt`)).text();
   ok(/image-gen-premium\)[^\n]*Prefer: wait=75 to wait on the connection/.test(llms), "/llms.txt marks the route with both headers");
 

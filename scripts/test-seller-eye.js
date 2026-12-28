@@ -535,7 +535,7 @@ ok(corpus.length === 10, `ten reports in the corpus (${corpus.length})`);
   ok(typeof lg["sellerEye.attention"] === "string" && !/\d/.test(lg["sellerEye.attention"]), "the legend line carries no figure");
   // The server reads a seller's record through the one composition the route serves.
   const server = serverSource();
-  ok(/json\(sellerRecordAsServed\(detail\)\)/.test(server) && /view: \(detail\) => sellerRecordAsServed\(detail\)/.test(server), "the ?seller= route and the check share sellerRecordAsServed");
+  ok(/json\(\{\s*\.\.\.sellerRecordAsServed\(detail\),/.test(server) && /view: \(detail\) => sellerRecordAsServed\(detail\)/.test(server), "the ?seller= route and the check share sellerRecordAsServed");
   ok(/app\.get\("\/__operator\/seller-eye\.json", \(req, res\) => \{\n\s+if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(server), "the operator route is token-only, registered on the app");
   ok(/sellerEye: statusWord\(sellerEyeStatus, \{ full \}\)/.test(server), "gateway-status carries the word");
 }

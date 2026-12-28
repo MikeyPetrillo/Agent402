@@ -120,6 +120,13 @@ const CONVERT_FORMS = new Set(["exchange", "converter", "converters", "conversio
 // stay words of the task. A name and its code are one currency.
 const PAIR_JOIN_RE = /^\s*(?:to|into|in|vs\.?|versus|per|against|for|\/|->|=>|→)\s*$/u;
 const RATE_WORDS = new Set(["rate", "rates", "fx", "forex", "exchange"]);
+// "currency rates", "exchange rate today", "fx rates": nothing but money and
+// rate words is the everyday question, what one currency is worth in another.
+// A crypto word, or any other word, keeps its own reading.
+const RATE_TALK = new Set([...CURRENCY_WORDS, ...RATE_WORDS, "today", "todays", "live", "current", "latest", "foreign", "money", "daily", "now"]);
+function asksForRates(terms) {
+  return terms.some((t) => t === "rate" || t === "rates") && terms.some((t) => t === "exchange" || CURRENCY_WORDS.has(t)) && terms.every((t) => RATE_TALK.has(t));
+}
 function currencyOf(t) { return FIAT_NAME_CODES[t] || (t === "pesos" ? "peso" : t); }
 function joinedPair(q) {
   const s = String(q || "").toLowerCase();
@@ -140,11 +147,12 @@ function joinedPair(q) {
 }
 export function applyCurrencyTerms(terms, q) {
   if (terms.some((t) => CRYPTO_WORDS.has(t))) return false;
+  const rates = asksForRates(terms);
   const pair = new Set(terms.filter((t) => FIAT_CODES.has(t)).map(currencyOf)).size >= 2;
-  const asked = terms.includes("convert") || terms.some((t) => CONVERT_FORMS.has(t))
+  const asked = rates || terms.includes("convert") || terms.some((t) => CONVERT_FORMS.has(t))
     || (pair && (joinedPair(q) || terms.some((t) => RATE_WORDS.has(t))));
   if (!asked) return false;
-  if (!terms.some((t) => CURRENCY_WORDS.has(t)) && terms.filter((t) => FIAT_CODES.has(t)).length < 2) return false;
+  if (!rates && !terms.some((t) => CURRENCY_WORDS.has(t)) && terms.filter((t) => FIAT_CODES.has(t)).length < 2) return false;
   if (!terms.includes("forex")) terms.push("forex");
   // A conversion asked by a joined pair or a rate word is the same task as
   // "convert": it reads the converter's curated tag too.
@@ -219,6 +227,14 @@ const PICTURE_QUESTION = /^\s*(?:what|is|are|does|do|how many|which|can you see|
 /** True when a task asks a question about a picture, or for image understanding by name. */
 export const picturesAsked = (ql) => /\b(?:image|photo|picture|visual) understanding\b/.test(ql) || (PICTURE_QUESTION.test(ql) && !OTHER_PICTURE_READS.test(ql));
 
+// Text read out of a picture ("read the text in a screenshot"): the reader's
+// job. "screenshot" alone is another tool's whole name, so without this the
+// tool that takes screenshots led. A reading verb is needed: "add text on an
+// image" and "remove text from a photo" are other jobs.
+const TEXT_IN_PICTURE = /\b(?:read|extract|get|copy|pull|grab|recogni[sz]e|transcribe) (?:out )?(?:(?:the|all|any|some|its) ){0,2}(?:text|words|writing) (?:(?:out|off) )?(?:in|on|from|of|off|inside|within) (?:(?:a|an|the|this|that|my|these|some|scanned) ){0,2}(?:screenshots?|photos?|pictures?|images?|pics?)\b/;
+/** True when a task asks for the text a picture shows. */
+export const pictureTextAsked = (ql) => TEXT_IN_PICTURE.test(ql);
+
 // A site status question: a status word ("down", "up", "offline") with a verb
 // of being ("is", "are", "went") and a site word or a host name in the four
 // words before it. "is bitcoin down today", "break down revenue" and "sign up"
@@ -268,6 +284,7 @@ export function applyFrontDoorTerms(terms, q, { opening = true } = {}) {
     if (!terms.includes("image-describe")) terms.push("image-describe");
     return null;
   }
+  if (!terms.includes("image-ocr") && pictureTextAsked(ql)) terms.push("image-ocr");
   // Web search: "search the web", "google X", "look up online", "web search for".
   // "google" or "bing" before one of its own products ("google maps places",
   // "bing maps") names that product, not a web search.
@@ -331,6 +348,10 @@ const DIRECTION_WORDS = new Set(["to", "into", "from"]);
 // states no pair (html-strip, whose name reads "html strip to text", read as
 // the reverse of that query and ranked last). Its "to" and "into" still read.
 const REMOVAL_VERBS = new Set(["strip", "remove", "delete", "drop", "erase", "trim", "dedupe", "deduplicate"]);
+// Said of making one thing out of another: "turn X into a Y", "convert X
+// into Y". What follows "into" is then the thing asked for, so a tool that
+// starts from a Y cannot be it, whatever X is called.
+const MAKING_VERBS = new Set(["turn", "turning", "convert", "converting", "make", "making", "change", "transform", "render", "save"]);
 export function conversionPairs(q, terms) {
   const kept = new Set(terms);
   const pairs = [];
@@ -352,7 +373,7 @@ export function conversionPairs(q, terms) {
       if (!DIRECTION_WORDS.has(tokens[i])) continue;
       const before = side(i, -1), after = side(i, 1);
       if (!before.out.length || !after.out.length) continue;
-      if (tokens[i] !== "from") pairs.push({ from: before.out, to: after.out });
+      if (tokens[i] !== "from") pairs.push({ from: before.out, to: after.out, ...(tokens[i] === "into" && tokens.slice(0, i).some((t) => MAKING_VERBS.has(t)) ? { into: true } : {}) });
       // "from X to Y" is the "to" pair; only a bare "Y from X" reads the other way round.
       else if (!removal && after.stop !== "to" && after.stop !== "into") pairs.push({ from: after.out, to: before.out });
     }
@@ -400,17 +421,20 @@ function statedDirections(t, entry) {
   statedMemo.set(entry, { slug: t.slug, name: t.name, aliases: al ? al.slice() : [], out });
   return out;
 }
-/** "reverse" when the tool's names state a pair backwards and never forwards, "forward" when one states it as asked, else null. */
+/** "reverse" when the tool's names state a pair backwards and never forwards, "forward" when one states it as asked,
+ *  "consumes" when one starts from what "turn X into a Y" asks to be made, else null. */
 function directionOf(t, pairs, entry) {
-  let reverse = null;
+  let reverse = null, consumes = null;
   for (const [l, r] of statedDirections(t, entry)) {
     for (const p of pairs) {
       if (p.from.some((x) => l.has(x)) && p.to.some((x) => r.has(x))) return { way: "forward" };
       const to = p.to.find((x) => l.has(x)), from = p.from.find((x) => r.has(x));
       if (to && from && !reverse) reverse = { way: "reverse", from, to };
+      // "turn my web page into a pdf": PDF to text reads one, it makes none.
+      else if (p.into && to && to === p.to[0] && !p.to.some((x) => r.has(x))) consumes = { way: "consumes" };
     }
   }
-  return reverse;
+  return reverse || consumes;
 }
 
 // A question about calling a tool, not a task: "simple example of how to use
@@ -808,7 +832,10 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
       if (pairs.length) { const d = directionOf(t, pairs, catalog[t.route]); if (d) wayOf.set(t.slug, d); }
     }
   }
+  // "consumes": it starts from the thing the query asks to be made (directionOf).
+  // It ranks low, just above a tool that states both ends backwards.
   const reversed = (t) => wayOf.get(t.slug)?.way === "reverse";
+  const backwards = (t) => (reversed(t) ? 2 : wayOf.get(t.slug)?.way === "consumes" ? 1 : 0);
   // A tool whose own name states the query's direction backwards ranks below
   // every tool that does not, whatever it scored on the shared words; then
   // highest score first; then more in-order term pairs win (directional intent);
@@ -827,7 +854,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   const inOrder = (a, b) =>
     b[3] - a[3] ||
     isDoorTool(b[1]) - isDoorTool(a[1]) ||
-    (reversed(a[1]) ? 1 : 0) - (reversed(b[1]) ? 1 : 0) ||
+    backwards(a[1]) - backwards(b[1]) ||
     (offWeb ? offWeb(a[1]) - offWeb(b[1]) : 0) ||
     (pinned ? (b[1].slug === pinned ? 1 : 0) - (a[1].slug === pinned ? 1 : 0) : 0) ||
     (joined ? joined.get(b[1].slug) - joined.get(a[1].slug) : 0) ||
@@ -886,7 +913,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // row. A tool that shares no word scores its closeness, out of ten.
   if (joined) {
     for (const x of scored) if (x[0] === 0) x[0] = 10 * nearOf.get(x[1].slug);
-    for (let i = scored.length - 2; i >= 0; i--) if (reversed(scored[i][1]) === reversed(scored[i + 1][1])) scored[i][0] = Math.max(scored[i][0], scored[i + 1][0]);
+    for (let i = scored.length - 2; i >= 0; i--) if (backwards(scored[i][1]) === backwards(scored[i + 1][1])) scored[i][0] = Math.max(scored[i][0], scored[i + 1][0]);
   }
 
   const results = scored.slice(0, limit).map(([score, t]) => {
@@ -1258,6 +1285,22 @@ export function closestCatalogWord(term, words) {
     if (d < bestD || (d === bestD && n > bestN)) { best = w; bestD = d; bestN = n; }
   }
   return bestD <= max && bestD > 0 ? best : null;
+}
+
+/** The names a mistyped tool name may mean, closest first: a slip of one letter
+ *  (two at eight or more), then a name that holds it or that it holds, word for word. */
+export function closeNames(name, names) {
+  const want = String(name || "").slice(0, 80).toLowerCase().replace(/[\s_.]+/g, "-").replace(/^-+|-+$/g, "");
+  if (want.length < 3) return [];
+  const cap = want.length >= 8 ? 2 : 1, parts = want.split("-"), out = [];
+  const within = (a, b) => a.every((w) => b.includes(w));
+  for (const n of names) {
+    const own = n.split("-");
+    const d = Math.abs(n.length - want.length) > cap ? cap + 1 : editDistance(want, n, cap);
+    if (d <= cap) out.push([d, n]);
+    else if (within(parts, own) || within(own, parts)) out.push([3 + Math.abs(own.length - parts.length), n]);
+  }
+  return out.sort((a, b) => a[0] - b[0] || a[1].length - b[1].length || (a[1] < b[1] ? -1 : 1)).map(([, n]) => n);
 }
 
 function editDistance(a, b, cap) {

@@ -122,7 +122,7 @@ ok(S.creditsApiPurchaseOn() === false && selling(() => S.creditsApiPurchaseOn())
 // ---- the /status row ---------------------------------------------------------------------------
 {
   const row = ST.SWITCHED_RAIL_COMPONENTS.find((c) => c.key === "rail_credits-topup");
-  ok(row && /^Real .+, proven daily by the paid canary\.$/.test(row.blurb) && /credits top-up on Tempo over MPP/.test(row.blurb), "the row follows the rail rows' wording");
+  ok(row && /^Real .+, proven daily by our own paid check\.$/.test(row.blurb) && /credits top-up on Tempo over MPP/.test(row.blurb), "the row follows the rail rows' wording");
   ok(row.on() === false && !ST.switchedRailKeysOn().includes("rail_credits-topup") && !ST.railComponentsNow().some((c) => c.key === "rail_credits-topup"), "switched off, /status has no such row");
   const on = selling(() => ({ on: row.on(), keys: ST.switchedRailKeysOn(), now: ST.railComponentsNow().map((c) => c.key), asset: row.asset }));
   ok(on.on === true && on.keys.includes("rail_credits-topup") && on.now.includes("rail_credits-topup"), "selling, the row is shown");

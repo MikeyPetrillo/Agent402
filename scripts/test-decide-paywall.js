@@ -87,7 +87,7 @@ async function checks(s, prices, label) {
   ok(row("/api/decide") && Number(String(row("/api/decide").price).replace(/[^0-9.]/g, "")) === prices.plan, `${label}: /api/pricing lists decide at the default depth's (plan) price from the config (${row("/api/decide")?.price})`);
 
   // ---- the decide 402 ----
-  const openapi = await (await fetch(`${s.base}/openapi.json`)).json();
+  const openapi = await (await fetch(`${s.base}/openapi-full.json`)).json();
   const op = openapi.paths?.["/api/decide"]?.post;
   const example = op?.requestBody?.content?.["application/json"]?.example || { task: "Resolve the ENS name vitalik.eth and read its wallet balance on Base", depth: "plan" };
   for (const depth of ["quick", "plan", "full"]) {

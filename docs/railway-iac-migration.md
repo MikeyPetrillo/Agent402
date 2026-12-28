@@ -14,7 +14,7 @@ owner plans and applies it by hand with the steps below.
 | Builder | `DOCKERFILE` | `DOCKERFILE` | `RAILPACK` |
 | Dockerfile | `Dockerfile.facilitator` | `Dockerfile.worker` | none set (Railway uses the root `Dockerfile`) |
 | Watch patterns | `facilitator/**`, `Dockerfile.facilitator` | none | none |
-| Healthcheck | `/health`, 60 s | `/health`, 90 s | `/health/ready`, 60 s |
+| Healthcheck | `/health`, 60 s | `/health`, 90 s | `/health/ready`, 180 s |
 | Restart policy | `ON_FAILURE`, 5 retries | `ON_FAILURE`, 5 retries | `ON_FAILURE`, 5 retries |
 | Replicas | 1 | 1 | 1 |
 | Region | `us-west2` | `us-west2` | `us-west2` |

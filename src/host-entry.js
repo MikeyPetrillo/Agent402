@@ -171,7 +171,7 @@ export function hostCardHtml(f) {
       <span><strong>${fmt(f.externalAllTime.settlements)}</strong> <span style="color:var(--faint);">paid settlement${f.externalAllTime.settlements === 1 ? "" : "s"}, ${esc(wideLabel(f))}</span></span>
       <span><strong>${fmt(f.externalAllTime.buyers)}</strong> <span style="color:var(--faint);">distinct buyer${f.externalAllTime.buyers === 1 ? "" : "s"}, ${esc(wideLabel(f))}</span></span>
     </div>
-    <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2);">${esc(brandName())} runs this index and sells 500+ tools, metered models and reports on the same rails. <a href="#about-figures" style="color:var(--muted);">What these figures count</a>.</p>
+    <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2);">${esc(brandName())} runs this index and sells tools, metered models and reports on the same networks. <a href="#about-figures" style="color:var(--muted);">What these figures count</a>.</p>
     <div class="ml-linkrow" style="font-family:var(--font-mono);font-size:var(--fs-sm);line-height:2;">
       <a href="/tools" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);">tools &rarr;</a>
       <a href="/docs#why" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);">why pay here &rarr;</a>

@@ -1,7 +1,14 @@
-// How many people search and buy here, as a seller who may place an ad is told
-// it (/sell/ads and GET /api/seller-ads): three counts over the last
+// How many people read, search and buy here, as a seller who may place an ad is told
+// it (/sell/ads and GET /api/seller-ads): four counts over the last
 // AUDIENCE_DAYS whole UTC days, read in the background and served from memory.
 //
+//   pageViews                  the daily counter (recordPageViews, src/stats.js) of
+//                              the browser's page view events, read at our own
+//                              analytics relay (src/page-views.js). Until it
+//                              holds the whole window, the dated figure of
+//                              AD_PAGE_VIEWS (`source` "analytics") while that
+//                              is valid; with none, the count from
+//                              SEARCH_DAYS_MIN whole days
 //   paidCalls, payingWallets   the sales ledger (outsideAudienceAsync,
 //                              src/sales-ledger.js): our own wallets, probes
 //                              and tests are marked there and left out
@@ -10,7 +17,7 @@
 //                              container. No search, caller or address is kept
 //
 // A figure is given only when it was read and its records cover the whole
-// window (the searches: at least the last SEARCH_DAYS_MIN whole days, and as many
+// window (the searches and page views: at least the last SEARCH_DAYS_MIN whole days, and as many
 // as were counted, up to the window); otherwise it is absent, never zero and never an older one. Each
 // carries its own days, what it holds and leaves out, and when it was read.
 // None is a promise about an ad, and the texts say so (src/ad-audience-copy.js).
@@ -19,7 +26,8 @@ import { AI_CLASS_OF_KIND, aiAgentFor } from "./ai-agents.js";
 import { OWN_UA, indexerFor, isCheckerUa } from "./traffic-classifier.js";
 import { createLimiter } from "./rate-limit.js";
 import { sellerAdsForSale, sellerAdsShown } from "./sponsored-switch.js";
-import { AUDIENCE_DAYS, SEARCH_DAYS_MIN, AUDIENCE_FIGURES, SEARCHES_PER_ADDRESS_HOUR } from "./ad-audience-copy.js";
+import { countedViewer, pageViewsIn, startingPageViews } from "./page-views.js";
+import { AUDIENCE_DAYS, SEARCH_DAYS_MIN, AUDIENCE_FIGURES, SEARCHES_PER_ADDRESS_HOUR, VIEWS_PER_ADDRESS_HOUR } from "./ad-audience-copy.js";
 
 const DAY_MS = 86_400_000;
 export const AUDIENCE_REFRESH_MS = 3_600_000;
@@ -53,16 +61,33 @@ export function audienceWindow(now) {
  *   readSales({ from, to })   `{ calls, wallets }`; rejects when it cannot be read
  *   salesSince()              the first moment the ledger recorded a sale (ms), or null
  *   readSearchDays()          `{ [day]: { counting, searches } }`; rejects when it cannot be read
- *   countSearch(surface), markCounting()   the counter
+ *   readViewDays()            `{ [day]: { counting, views } }`; rejects when it cannot be read
+ *   countSearch(surface), countViews(n), markCounting()   the counters
  */
-export function createAdAudience({ readSales, salesSince, readSearchDays, countSearch, markCounting, env = process.env, now = () => Date.now(), log = console.warn, limiter = createLimiter("ad-audience-search", { perMin: SEARCHES_PER_ADDRESS_HOUR, perHour: SEARCHES_PER_ADDRESS_HOUR }) }) {
-  let figures = {}, reading = null;
+export function createAdAudience({ readSales, salesSince, readSearchDays, readViewDays = async () => ({}), countSearch, countViews = () => {}, markCounting, env = process.env, now = () => Date.now(), log = console.warn, limiter = createLimiter("ad-audience-search", { perMin: SEARCHES_PER_ADDRESS_HOUR, perHour: SEARCHES_PER_ADDRESS_HOUR }), viewLimiter = createLimiter("ad-audience-view", { perMin: VIEWS_PER_ADDRESS_HOUR, perHour: VIEWS_PER_ADDRESS_HOUR }) }) {
+  let figures = {}, heldAt = 0, reading = null;
   /** One answered search: counted while ads are shown, when it asked something and its caller is one we count. Never throws. */
   function note(surface, { query, ua, address }) {
     try {
       if (!sellerAdsShown(env) || !String(query ?? "").trim() || !countedSearcher(ua)) return;
       if (!limiter.check(address).limited) countSearch(surface);
     } catch { /* a count never fails a search */ }
+  }
+  /** One relayed analytics body, already answered: the page views it holds are counted while ads are shown. Never rejects. */
+  async function noteViews(body, { ua, address, key, baseUrl }) {
+    try {
+      if (!sellerAdsShown(env) || !countedViewer(ua)) return;
+      let n = 0;
+      for (let left = await pageViewsIn(body, { key, baseUrl }); left > 0 && !viewLimiter.check(address).limited; left--) n++;
+      if (n) countViews(n);
+    } catch { /* a count never fails a relay */ }
+  }
+  /** The whole days counted without a gap up to `to`, from SEARCH_DAYS_MIN of them: `{ sum, since }`, else null. The day
+   *  before the first must be counted too: the counter's first day is only part of one. */
+  function counted(days, field, { from, to }) {
+    let sum = 0, t = to;
+    while (t > from && days[dayOf(t - DAY_MS)]?.counting && days[dayOf(t - 2 * DAY_MS)]?.counting) { t -= DAY_MS; sum += days[dayOf(t)][field]; }
+    return to - t >= SEARCH_DAYS_MIN * DAY_MS ? { sum, since: t } : null;
   }
   async function read() {
     const { from, to } = audienceWindow(now()), next = {};
@@ -76,15 +101,20 @@ export function createAdAudience({ readSales, salesSince, readSearchDays, countS
         put("paidCalls", s.calls); put("payingWallets", s.wallets);
       })().catch(failed("paid calls")),
       (async () => {
-        const days = await readSearchDays();
-        // The whole days counted without a gap up to the window's end, from SEARCH_DAYS_MIN of them. The day
-        // before the first must be counted too: the counter's first day is only part of one.
-        let sum = 0, t = to;
-        while (t > from && days[dayOf(t - DAY_MS)]?.counting && days[dayOf(t - 2 * DAY_MS)]?.counting) { t -= DAY_MS; sum += days[dayOf(t)].searches; }
-        if (to - t >= SEARCH_DAYS_MIN * DAY_MS) put("toolSearches", sum, t);
+        const own = counted(await readSearchDays(), "searches", { from, to });
+        if (own) put("toolSearches", own.sum, own.since);
       })().catch(failed("tool searches")),
+      (async () => {
+        // The entered figure stays until our own count covers the same number of
+        // days: a few days beside 30 would read as a fall in use.
+        const start = startingPageViews(env, now());
+        if (start) next.pageViews = { ...start, source: "analytics" };
+        const own = counted(await readViewDays(), "views", { from, to });
+        if (!own || (start && own.since > from)) return;
+        put("pageViews", own.sum, own.since); next.pageViews.source = "own count";
+      })().catch(failed("page views")),
     ]);
-    figures = next;
+    figures = next; heldAt = now();
   }
   /** The background pass: marks the day as counted while ads are shown, and reads the figures while an ad is sold. */
   function refresh() {
@@ -92,6 +122,6 @@ export function createAdAudience({ readSales, salesSince, readSearchDays, countS
     return (reading ||= (async () => { markCounting(); if (sellerAdsForSale(env)) await read(); else figures = {}; })().finally(() => { reading = null; }));
   }
   /** The figures now held, by name; those missing were not read. Never reads anything. */
-  const current = () => Object.fromEntries(AUDIENCE_FIGURES.filter((k) => figures[k] && now() - Date.parse(figures[k].readAt) < KEEP_MS).map((k) => [k, { ...figures[k] }]));
-  return { note, refresh, current };
+  const current = () => Object.fromEntries(AUDIENCE_FIGURES.filter((k) => figures[k] && now() - heldAt < KEEP_MS).map((k) => [k, { ...figures[k] }]));
+  return { note, noteViews, refresh, current };
 }

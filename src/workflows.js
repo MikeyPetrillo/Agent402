@@ -67,7 +67,7 @@ export const WORKFLOWS = [
   },
   {
     title: "Build a macro dashboard",
-    description: "Assemble a US economic snapshot from official government feeds: CPI, unemployment, Fed funds rate, and the Treasury yield curve, paid per call from a wallet.",
+    description: "Assemble a US economic snapshot from official government feeds: CPI, unemployment, Fed funds rate, and the Treasury yield curve.",
     steps: [
       { slug: "cpi-yoy", label: "Fetch CPI year-over-year rate" },
       { slug: "unemployment-rate", label: "Get current unemployment rate" },

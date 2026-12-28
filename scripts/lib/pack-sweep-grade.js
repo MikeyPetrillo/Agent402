@@ -28,6 +28,12 @@
 // line names the server log as the evidence. Nothing is remembered across
 // answers: the next answer's step is read against its own window.
 //
+// A step whose answer is our own limit passing on a source we chose ("A
+// source this tool reads did not answer within our N s limit") is not excused
+// by that record alone, which is of our own abort: the runner reads the very
+// request recorded, held to the same limit, and the step is excused only when
+// that read fails or times out too.
+//
 // A step whose tool declares a DNS source (`upstreamDns`, dnsSourceVerdict)
 // is graded by the runner's own read of the same query through the same
 // resolvers, made when the step is judged: excused, and named, only when the
@@ -35,7 +41,7 @@
 // too. Its words decide nothing else: any other failure of such a tool is
 // ours. Each failed step is read on its own (the query differs by input).
 import { minOf } from "./spread-safe.js";
-import { dnsSourceVerdict, declaresUpstreamDns, runnerDnsRead, sourceAllowanceVerdict, declaredSourceVerdict, upstreamHostsForSlug, directReadAnswer, serverLogStepVerdict, packUpstreamHosts, upstreamFailureLogPath } from "./upstream-outage.js";
+import { dnsSourceVerdict, declaresUpstreamDns, runnerDnsRead, sourceAllowanceVerdict, declaredSourceVerdict, upstreamHostsForSlug, directReadAnswer, serverLogStepReadVerdict, packUpstreamHosts, upstreamFailureLogPath } from "./upstream-outage.js";
 
 // A pack none of whose steps succeeded answers one error naming each step's
 // (src/tools/skill-runner.js): its first step, the one the rest read from,
@@ -102,7 +108,7 @@ export function createPackGrader({ read = directReadAnswer, readWithin, resolveD
       // A no-step answer's first step carries its status in the answer's fields.
       const statusCode = s.statusCode ?? json?.failedSteps?.find?.((f) => f?.slug === s.slug)?.statusCode;
       const packHosts = window.pack ? packUpstreamHosts(window.pack, ...(root ? [root] : [])) : null;
-      const lv = serverLogStepVerdict({ slug: s.slug, statusCode, error: s.error, packHosts, t0: window.t0, t1: window.t1, logPath: window.logPath || upstreamFailureLogPath(), ...opts });
+      const lv = await serverLogStepReadVerdict({ ...(readWithin ? { readWithin } : {}), slug: s.slug, statusCode, error: s.error, packHosts, t0: window.t0, t1: window.t1, logPath: window.logPath || upstreamFailureLogPath(), ...opts });
       if (lv?.verdict === "upstream") {
         if (!loggedFor.has(json)) loggedFor.set(json, new Set());
         loggedFor.get(json).add(keyOf(s));

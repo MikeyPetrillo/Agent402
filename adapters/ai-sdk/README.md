@@ -10,7 +10,7 @@ Works with the AI SDK (`ai`). Agent402 is not affiliated with or endorsed by Ver
 
 Formerly `agent402-ai-sdk`: the same API under a new name. Change the dependency and the import specifier; nothing else changes.
 
-> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; paid tools take a prepaid credits key bought by card, or a wallet: over x402 through an `@x402/fetch` fetch and its `x402Client`, or over MPP through an mppx client passed as `mppClient`.
+> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every wallet-paid endpoint answers both on the same 402; paid tools take a prepaid credits key bought by card, or a wallet: over x402 through an `@x402/fetch` fetch and its `x402Client`, or over MPP through an mppx client passed as `mppClient`.
 
 ```bash
 npm install agent402-stream-tools ai zod
@@ -160,7 +160,7 @@ A failed call throws an `Agent402Error`: `agent402_call` (and each of the other 
 | `SPENDING_LIMIT` | `SpendingLimitError` | One of your caps refused the call. |
 | `SERVER_ERROR` | `ServerError` | The server failed (HTTP 500 and above). |
 
-The other codes are `RATE_LIMITED` (HTTP 429, with `retryAfterSeconds`), `REQUEST_FAILED` (another error status), `NETWORK_ERROR` (no answer arrived; the message names the host tried) and `CALL_FAILED` (an error raised in this process, on `cause`). Every one carries `status` (the HTTP status, or null), `reason` (the server's own word, such as `insufficient-funds`) `body` (the server's answer) and `paid` (false: nothing was paid; `"unknown"`: a payment was sent and its outcome is not known). A wrong argument (a slug that is not a string, say) stays a `TypeError`.
+The other codes are `RATE_LIMITED` (HTTP 429, with `retryAfterSeconds`), `REQUEST_FAILED` (another error status), `NETWORK_ERROR` (no answer arrived, or not all of one; the message names the host tried and, when a payment may have left, `repeatUntil` says until when the same call can be made again for that answer without a second charge) and `CALL_FAILED` (an error raised in this process, on `cause`). Every one carries `status` (the HTTP status, or null), `reason` (the server's own word, such as `insufficient-funds`) `body` (the server's answer) and `paid` (false: nothing was paid; `"unknown"`: a payment was sent and its outcome is not known). A wrong argument (a slug that is not a string, say) stays a `TypeError`.
 
 ```js
 import { Agent402Error } from "agent402-stream-tools";

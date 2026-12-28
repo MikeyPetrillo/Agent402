@@ -50,7 +50,7 @@ const TEMPO_CAIP2 = "eip155:4217";
 /** The features, in column order. */
 export const FEATURES = Object.freeze([
   { id: "settleAfterAnswer", title: "Settle after a successful answer", description: `An x402 payment is settled only after the route answered below 400; an error answer is not charged on x402 (a Tempo push transfer is final before the call; see its row). ${SETTLE_FIRST_SENTENCE}` },
-  { id: "idempotencyKey", title: "Idempotency key", description: "An Idempotency-Key header bound to the credential, route and body replays a served answer without a second charge." },
+  { id: "idempotencyKey", title: "Idempotency key", description: "An Idempotency-Key header bound to the buyer, route and body replays a served answer without a second charge." },
   { id: "paymentIdentifier", title: "x402 payment-identifier", description: "The x402 payment-identifier extension is honored as an idempotency key under the same binding." },
   { id: "replayGuard", title: "Replay guard", description: "A credential already used, or in use, is refused before it can pay for a second run." },
   { id: "refundOnChargedFailure", title: "Refund on charged failure", description: "A charge that did not deliver is recorded as owed and repaid; `detail` says how." },
@@ -126,10 +126,10 @@ function liveState() {
 }
 
 const idemMinutes = Math.round(IDEM_TTL_MS / 60000);
-function idempotencyCell(L, credential) {
+function idempotencyCell(L, credential, evm = false) {
   const on = L.idempotency && IDEMPOTENCY_CREDENTIALS.includes(credential);
   return on
-    ? cell(true, `Idempotency-Key header; a repeat of the same credential, route and body within ${idemMinutes} minutes replays a served JSON answer (X-Idempotent-Replay: true).`, "src/idempotency.js")
+    ? cell(true, `Idempotency-Key header; a repeat of the same credential, route and body within ${idemMinutes} minutes replays a served answer, except a stream (X-Idempotent-Replay: true).${evm ? " The same wallet, key and body under a newly signed x402 exact payment gets that answer too, and the new payment is not settled (not for a contract wallet or a Permit2 payment)." : ""}`, "src/idempotency.js")
     : cell(false, "An Idempotency-Key is not bound to this credential; a repeat is answered by the replay guard instead.", "src/idempotency.js");
 }
 function hangupCell(L, how) {
@@ -164,6 +164,8 @@ function x402ScreenCell(L, key, evm) {
 function x402Row(L, { scheme, network, batched, offered }) {
   const { chain, asset } = chainOf(network);
   const kind = batched ? "gateway-batched" : scheme;
+  // The rows a newly signed payment of the same wallet replays on (server.js ownerOf).
+  const evmExact = kind === "exact" && /^eip155:/.test(String(network));
   const settle = batched
     ? cell(true, "Settled at Circle Gateway after the answer; an answer whose payment Gateway has not confirmed is withheld (402 settlement_pending) and served on the resend of the same payment.", "src/gateway-nanopayments.js")
     : cell(true, `The x402 paywall runs the route first and settles only an answer below 400; a 4xx or 5xx cancels settlement. ${SETTLE_FIRST_SENTENCE}`, "src/payments.js");
@@ -178,9 +180,9 @@ function x402Row(L, { scheme, network, batched, offered }) {
     offered,
     features: {
       settleAfterAnswer: settle,
-      idempotencyKey: idempotencyCell(L, "x402"),
+      idempotencyKey: idempotencyCell(L, "x402", evmExact),
       paymentIdentifier: L.idempotency && IDEMPOTENCY_CREDENTIALS.includes("x402")
-        ? cell(true, "Declared on every 402; honored as an alias of Idempotency-Key, bound to the exact signed payment, route and body.", "src/idempotency.js")
+        ? cell(true, "Declared on every 402; honored as an alias of Idempotency-Key, bound the same way: see the idempotencyKey row.", "src/idempotency.js")
         : cell(false, "Idempotency is not mounted on this server.", "src/idempotency.js"),
       replayGuard: L.replayGuard
         ? cell(true, "The payment's nonce (or the transaction it carries) is claimed before the route runs and held after it settles.", "src/replay-guard.js")

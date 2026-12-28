@@ -45,7 +45,7 @@ const srv = await bootServer({
 const browserUnavailable = (status, text) => status === 503 && /browser unavailable|executable doesn't exist|playwright/i.test(text);
 let skipped = false;
 try {
-  const spec = await (await fetch(`${srv.url}/openapi.json`)).json();
+  const spec = await (await fetch(`${srv.url}/openapi-full.json`)).json();
   const exampleOf = (path, method) => {
     const op = spec.paths?.[path]?.[method];
     if (method === "get") return Object.fromEntries((op?.parameters || []).filter((p) => p.in === "query" && p.example !== undefined).map((p) => [p.name, p.example]));

@@ -136,5 +136,16 @@ ok(Object.isFrozen(FIND_OPERATION_WORDS) && FIND_OPERATION_WORDS.has("sum"), "th
   }
 }
 
+// Tasks in a buyer's own words, whole-catalog: the tool that does the job
+// leads, and never one that only shares a word with it.
+{
+  const lead = (q, n = 3) => findTools(C, q, { k: n }).results.map((x) => x.slug);
+  for (const q of ["read this text out loud", "read my article aloud"]) ok(lead(q).every((s) => /^tts/.test(s)), `"${q}" lists the text-to-speech tools first (got ${lead(q).join(", ")})`);
+  for (const q of ["translate a sign into Spanish", "translate this menu to French", "translate my email into German"]) ok(lead(q, 1)[0] === "llm", `"${q}" leads with a chat model (got ${lead(q).join(", ")})`);
+  ok(lead("translate text to Spanish and speak it", 1)[0] === "dub", "a spoken translation is still the dub tool's");
+  for (const q of ["turn my web page into a pdf", "save a website page as a pdf"]) ok(lead(q, 1)[0] === "images-to-pdf" && !lead(q, 3).some((s) => /^pdf(-to-|$)/.test(s)), `"${q}" leads with what makes a PDF, not with what reads one (got ${lead(q, 5).join(", ")})`);
+  for (const q of ["get the text of a pdf on a web page", "extract text from a pdf"]) ok(/^pdf/.test(lead(q, 1)[0]), `"${q}" still leads with a PDF reader (got ${lead(q).join(", ")})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

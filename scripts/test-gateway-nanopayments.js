@@ -1652,7 +1652,7 @@ await check("switch on: the 402 carries the batched accept on Arc and Base only,
     assert.ok(htp.includes("Gateway batched") && htp.includes("A 402 with Retry-After; resend the same payment to be served; a payment that settles and is never served is booked as owed."), "/how-to-pay: the Gateway row in the failure table");
     const privacy = (await (await fetch(`${base}/privacy`)).text()).replace(/\s+/g, " ");
     assert.match(privacy, /not on identity-bound routes such as memory, on routes with a lasting effect, or for streamed calls/);
-    const openapi = await (await fetch(`${base}/openapi.json`)).json();
+    const openapi = await (await fetch(`${base}/openapi-full.json`)).json();
     const hashInfo = openapi.paths["/api/hash"].post["x-payment-info"];
     assert.deepEqual(hashInfo.nanopayments.networks.sort(), ["eip155:5042", "eip155:8453"]);
     assert.equal(openapi.paths["/api/memory"].post["x-payment-info"].nanopayments, undefined, "no batched option on an identity-bound route in openapi either");
@@ -1690,7 +1690,7 @@ await check("every catalog route's 402 stays under the challenge ceiling with th
   try {
     const pricing = await (await fetch(`${base}/api/pricing`)).json();
     const lasting = new Set(LASTING_EFFECT_SLUG_LIST);
-    const openapi = await (await fetch(`${base}/openapi.json`)).json();
+    const openapi = await (await fetch(`${base}/openapi-full.json`)).json();
     const routes = pricing.endpoints.map((e) => ({ method: e.method || "GET", path: e.path, slug: e.slug })).filter((r) => r.path);
     assert.ok(routes.filter((r) => lasting.has(r.slug)).length >= 8, "the lasting-effect routes are in the catalog");
     const lastingSeen = new Set();

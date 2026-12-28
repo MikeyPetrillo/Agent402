@@ -10,6 +10,7 @@
 // SILENT — losing wish history on a restart is an acceptable tradeoff for a
 // demand-signal feature, unlike payment counters or PoW replay state, so
 // there's no production hard-stop here.
+import { WISH_RETENTION_DEFAULT_DAYS, wishRetentionDays } from "./demand-notices.js";
 import { minOf } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import {
@@ -22,6 +23,7 @@ import { logSafe } from "./log-safe.js";
 import { logLines, imports, stateDbEnabled, stateDbSchema, trackStoreReady, reconcileLogFile, withSchemaLock, withImportSlot, withStateTx, stateQuery, leased } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { limiterKey } from "./rate-limit.js";
+import { callerCode, isOldCode, randomCode, startDayKeys, tickDayKeys, useDayKeyFile } from "./wish-day-key.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DATA_DIR = dataRoot();
@@ -90,8 +92,8 @@ export const QUALIFY_MIN_SPAN_MS = 24 * 3_600_000; // 24h
 // one scripted sweep re-ran ~30 queries against /api/find for two days and,
 // because find-miss recording is rate-limit exempt and had no per-caller
 // dedupe, every one of them "qualified" (5+ hits over 24h from ONE source
-// that was really one machine). A caller is a day-scoped hash of the IP
-// (never the IP itself, see callerHash): the same machine on the same day
+// that was really one machine). A caller is a day-scoped code made from the IP
+// (never the IP itself, src/wish-day-key.js): the same machine on the same day
 // is one caller however many times it asks. Three distinct callers is the
 // bar; a single bot can no longer manufacture a qualified cluster, and a
 // patient bot now needs three machines or three days.
@@ -124,41 +126,26 @@ export const WISH_STALE_DAYS = Number(process.env.WISH_STALE_DAYS) > 0 ? Number(
 // day-scoped, so a rolled-up caller count and a live caller set never
 // overlap and their sum is exact. One exception: a cluster that is not demand
 // (notDemandReason) is rolled up without its callers.
-export const WISH_RETENTION_DEFAULT_DAYS = 180;
-export function wishRetentionDays(env = process.env) {
-  const n = Number(String(env.WISH_RETENTION_DAYS ?? "").trim());
-  return Number.isInteger(n) && n > 0 ? n : WISH_RETENTION_DEFAULT_DAYS;
-}
+export { WISH_RETENTION_DEFAULT_DAYS, wishRetentionDays };
 export const WISH_ROTATE_EVERY_MS = 6 * 3_600_000;
 const CALLERS_PER_CLUSTER_CAP = 1000;
+const ASKS_PER_CLUSTER_CAP = 2000;
 
 // The served-overlay floor. FIND_WEAK_SCORE (3) is the threshold below which
 // /api/find records a miss; reusing it as the "served" bar marked 17 of 48
 // qualified clusters as served by matches scoring 5 to 24 ("todo task
 // manager" -> fund-report at 5). A cluster is served only when the catalog
 // answers it with a real match.
+//
+// It is a floor for a score alone. A score grows with the rare words a request
+// holds, so a short everyday one ("live bitcoin price in usd", 42) can sit
+// under it with the right tool first: a match named by every word the request
+// turns on is reported whatever it scored (namedFor, src/demand-radar.js).
 export const WISH_SERVED_MIN_SCORE = 45;
-
-/**
- * Day-scoped, KEYED caller fingerprint: HMAC-SHA256(secret, ip|UTC day),
- * 12 hex chars. Never the IP. Keyed, not merely hashed: the fingerprint is
- * persisted on every wish line, and a plain sha256 of an IPv4 address is
- * brute-forced from the file in minutes (2^32 candidates per day), which
- * would have made "never the IP" true only while the file stayed private.
- * The secret is WISH_CALLER_SALT, else POW_SECRET (already on prod). With
- * neither set this returns null and recordWish credits no caller and dedupes
- * nothing, rather than writing an unkeyed hash to disk. Read at call time so
- * tests and rotation take effect without a restart.
- */
-export function callerHash(ip, ts = Date.now()) {
-  const secret = (process.env.WISH_CALLER_SALT || process.env.POW_SECRET || "").trim();
-  if (!secret) return null;
-  const day = new Date(ts).toISOString().slice(0, 10);
-  return createHmac("sha256", secret).update(`${ip || "?"}|${day}`).digest("hex").slice(0, 12);
-}
 
 /** The key a rotated cluster is kept under: a keyed hash of its normalized
  *  text (WISH_CALLER_SALT, else POW_SECRET; unkeyed sha256 without either).
+ *  Nothing about a caller is made with that key (src/wish-day-key.js).
  *  Never the text. */
 export function clusterHash(key) {
   const secret = (process.env.WISH_CALLER_SALT || process.env.POW_SECRET || "").trim();
@@ -282,7 +269,7 @@ export function annotateServed(clusters, scoreFn, minScore) {
   for (const c of clusters || []) {
     try {
       const top = scoreFn(c.text);
-      if (top && top.score >= minScore) c.closestMatch = { slug: top.slug, score: Math.round(top.score) };
+      if (top && (top.score >= minScore || top.named === true)) c.closestMatch = { slug: top.slug, score: Math.round(top.score) };
     } catch { /* annotation is best-effort - the board must render regardless */ }
   }
   return clusters;
@@ -346,14 +333,181 @@ function upsertCluster(key, source, ts, caller) {
       }
       return { count: 1, firstSeen: ts, lastSeen: ts, sources: { [source]: 1 }, issueOpened: false, callers: new Set(caller ? [caller] : []), __overflow: true };
     }
-    c = { count: 0, firstSeen: ts, lastSeen: ts, sources: { api: 0, mcp: 0, "find-miss": 0 }, issueOpened: false, callers: new Set() };
+    c = { count: 0, firstSeen: ts, lastSeen: ts, sources: { api: 0, mcp: 0, "find-miss": 0 }, issueOpened: false, callers: new Set(), asks: [] };
     clusters.set(key, c);
   }
   c.count++;
   c.lastSeen = ts;
   c.sources[source] = (c.sources[source] || 0) + 1;
   if (caller && c.callers.size < CALLERS_PER_CLUSTER_CAP) c.callers.add(caller);
+  // When each request was sent, so a read can count only some of them (asksOf).
+  c.asks.push([ts, source, caller || null]);
+  if (c.asks.length > ASKS_PER_CLUSTER_CAP) c.asks.shift();
   return c;
+}
+
+/** One wording asked five times or more with every gap within 1% of the same
+ *  length, ten minutes or longer: one program on a timer, whatever caller codes
+ *  it came under. A timer that skipped a run is not noticed. */
+export function onTimer(asks) {
+  if (!Array.isArray(asks) || asks.length < 5) return false;
+  const at = asks.map((a) => a[0]).sort((a, b) => a - b);
+  const every = (at[at.length - 1] - at[0]) / (at.length - 1);
+  return every >= 600_000 && at.every((t, i) => i === 0 || Math.abs(t - at[i - 1] - every) <= every * 0.01);
+}
+/**
+ * The requests behind several clusters, counted together: signals, sources,
+ * first and last date, and distinct (day-scoped) callers, each once whatever
+ * wording they used, with how many first asked in the last 30 days and in the
+ * 30 before. `since` counts only requests sent at or after that time. Counts
+ * only: the fingerprints stay here. Rolled-up history has neither text nor
+ * fingerprints left, so its caller count is added when `since` is not given.
+ */
+export function asksOf(keys, { now = Date.now(), since = null } = {}) {
+  const month = 30 * 86_400_000;
+  const seen = new Map();
+  const sources = { api: 0, mcp: 0, "find-miss": 0 };
+  let count = 0, first = null, last = null, rolledCallers = 0;
+  for (const key of keys || []) {
+    const c = clusters.get(key);
+    if (!c) continue;
+    const timer = onTimer(c.asks);
+    for (const [ts, source, code] of c.asks || []) {
+      if (since !== null && !(ts >= since)) continue;
+      const id = timer && code ? `timer:${key}` : code;
+      count++; sources[source] = (sources[source] || 0) + 1;
+      if (first === null || ts < first) first = ts;
+      if (last === null || ts > last) last = ts;
+      if (id && !(seen.get(id) <= ts)) seen.set(id, ts);
+    }
+    const r = since === null && rolled.size ? rolled.get(hashOf(key, c)) : null;
+    if (r) rolledCallers += Number(r.callerCount) || 0;
+  }
+  let last30 = 0, prev30 = 0;
+  for (const ts of seen.values()) { const age = now - ts; if (age < month) last30++; else if (age < 2 * month) prev30++; }
+  return { count, sources, first, last, callers: seen.size + rolledCallers, last30, prev30 };
+}
+
+/** Requests closer together than this, for one same need, count as one caller. */
+export const SAME_CALLER_GAP_MS = 60 * 60_000;
+/**
+ * How many callers had one need, read strictly: the wordings all ask for the
+ * same thing, so requests within an hour of each other count as one caller
+ * whatever code they came under, a wording on a timer (onTimer) counts as one,
+ * and a code seen before is not new. For a sentence that says "separate
+ * callers"; everything else reads asksOf.
+ */
+export function separateCallers(keys, { now = Date.now() } = {}) {
+  const asks = [];
+  for (const key of keys || []) {
+    const c = clusters.get(key);
+    if (!c) continue;
+    const timer = onTimer(c.asks);
+    for (const [ts, , code] of c.asks || []) if (code) asks.push([ts, timer ? `timer:${key}` : code]);
+  }
+  asks.sort((a, b) => a[0] - b[0]);
+  const seen = new Set();
+  let callers = 0, last30 = 0, last = null;
+  for (const [ts, id] of asks) {
+    const near = last !== null && ts - last < SAME_CALLER_GAP_MS;
+    if (!near && !seen.has(id)) { callers++; if (now - ts < 30 * 86_400_000) last30++; }
+    seen.add(id); last = ts;
+  }
+  return { callers, last30, last };
+}
+
+// ---- what an operator decided about a wording ---------------------------------
+// One line per decision, { type: "mark", h, state, ts }, under the wording's
+// keyed hash: ok (read, may be shown), hold (never shown), none (undecided
+// again), gone (removed: its lines are deleted and it is not kept again). The
+// last one counts and "gone" is final. Never rotated, and never the text.
+let marks = new Map();
+let markEpoch = 0;
+const loadMark = (rec) => {
+  if (!/^[0-9a-f]{24}$/.test(String(rec?.h)) || marks.get(rec.h) === "gone") return;
+  if (rec.state === "none") marks.delete(rec.h); else if (["ok", "hold", "gone"].includes(rec.state)) marks.set(rec.h, rec.state);
+};
+/** Changes whenever a decision does, so a reader knows what it kept is out of date. */
+export const wordingEpoch = () => markEpoch;
+/** "ok", "hold", "gone" or null for a wording. */
+export const wordingMark = (text) => (marks.size ? marks.get(clusterHash(normalize(text))) || null : null);
+export const wordingOnBoard = (text) => clusters.has(normalize(text));
+const forgetters = new Set();
+/** `fn(key)` runs when a wording is removed: drop what is kept under it or holds it. */
+export function onWordingRemoved(fn) { forgetters.add(fn); }
+/** Is `kept` (a memo's key, maybe cut short) this removed wording? */
+export const isWording = (kept, key) => { const k = normalize(kept); return k === key || (k.length >= 200 && key.startsWith(k)); };
+const markLine = (key, state) => ({ type: "mark", h: clusterHash(key), state, ts: Date.now() });
+/** Record a decision (ok, hold or none). Throws when it cannot be stored: a
+ *  decision that a restart forgets is not one. */
+export async function markWording(text, state) {
+  const key = normalize(text);
+  if (!key || !["ok", "hold", "none"].includes(state)) throw Object.assign(new Error("a wording and one of ok, hold or none are required"), { statusCode: 400 });
+  if (wordingMark(key) === "gone") throw Object.assign(new Error("that wording was removed, which is final"), { statusCode: 409 });
+  const rec = markLine(key, state);
+  if (stateDbEnabled()) { await wishLoader.ready(); await logLines.append(WISH_STREAM, rec); try { privateAppend(WISH_FILE, JSON.stringify(rec) + "\n"); } catch { /* the row is the record */ } }
+  else privateAppend(WISH_FILE, JSON.stringify(rec) + "\n");
+  loadMark(rec); markEpoch++; lineCount++;
+  return { state };
+}
+/**
+ * Remove a wording by its text alone: delete every stored line that holds it
+ * (its counts stay, under the keyed hash), forget it in memory, and keep it from
+ * being stored again. Returns { removed } (lines deleted). Throws, with nothing
+ * reported as done, when the record cannot be rewritten; it can be run again.
+ */
+export async function removeWording(text) {
+  const key = normalize(text);
+  if (!key) throw Object.assign(new Error("a wording is required"), { statusCode: 400 });
+  const holds = (r) => r === null || (typeof r?.need === "string" && normalize(r.need) === key) || (r?.type === "threshold" && normalize(r.key) === key);
+  const drop = (r) => holds(r) || r?.type === "rollup";
+  if (stateDbEnabled()) await wishLoader.ready();
+  const rec = markLine(key, "gone");
+  // First, so nothing sent while this runs is kept.
+  loadMark(rec); markEpoch++;
+  let removed = 0;
+  if (!stateDbEnabled()) {
+    removed = rotateFile(drop, rec.ts, 0, null).removed;
+    privateAppend(WISH_FILE, JSON.stringify(rec) + "\n");
+    rebuildFromFile();
+  } else {
+    // A line on its way to the database lands first; the rest that hold it are dropped here.
+    while (appendDraining) await appendDraining;
+    for (let i = pendingAppends.length - 1; i >= 0; i--) if (holds(pendingAppends[i])) { pendingAppends.splice(i, 1); removed++; }
+    const s = stateDbSchema();
+    removed += await withStateTx(async (c) => {
+      const q = await c.query(`SELECT id, body FROM ${s}.log_lines WHERE stream = $1 AND (body ? 'need' OR body->>'type' IN ('threshold', 'rollup')) ORDER BY id FOR UPDATE`, [WISH_STREAM]);
+      const old = q.rows.filter((r) => drop(r.body));
+      const n = old.filter((r) => r.body?.type !== "rollup").length;
+      if (n) {
+        const folded = foldIntoRollup({}, old.map((r) => r.body));
+        rotateFile(drop, rec.ts, 0, folded);
+        await c.query(`DELETE FROM ${s}.log_lines WHERE id = ANY($1::bigint[])`, [old.map((r) => r.id)]);
+        if (Object.keys(folded).length) await c.query(`INSERT INTO ${s}.log_lines (stream, body) VALUES ($1, $2::jsonb)`, [WISH_STREAM, JSON.stringify(rollupRec(folded, rec.ts, 0))]);
+      } else rotateFile(drop, rec.ts, 0, null);
+      await c.query(`INSERT INTO ${s}.log_lines (stream, body) VALUES ($1, $2::jsonb)`, [WISH_STREAM, JSON.stringify(rec)]);
+      return n;
+    });
+    try { privateAppend(WISH_FILE, JSON.stringify(rec) + "\n"); } catch { /* the row is the record */ }
+    await rebuildFromStateDb();
+  }
+  for (const fn of forgetters) try { fn(key); } catch { /* one memo never keeps the rest */ }
+  markEpoch++;
+  return { removed };
+}
+/** Decisions another server made on the same database (two run side by side during a deploy). */
+export async function refreshMarks() {
+  if (!stateDbEnabled()) return;
+  await wishLoader.ready();
+  const q = await stateQuery(`SELECT body FROM ${stateDbSchema()}.log_lines WHERE stream = $1 AND body->>'type' = 'mark' ORDER BY id`, [WISH_STREAM]);
+  const before = JSON.stringify([...marks]);
+  const mine = marks;
+  marks = new Map();
+  for (const r of q.rows) loadMark(r.body);
+  for (const [h, m] of mine) if (m === "gone") marks.set(h, m);
+  if (JSON.stringify([...marks]) === before) return;
+  markEpoch++;
+  for (const [key, c] of clusters) if (marks.get(hashOf(key, c)) === "gone") clusters.delete(key);
 }
 
 // ---- the state database path ------------------------------------------------
@@ -456,6 +610,8 @@ function readTail(path, maxBytes) {
  */
 function rebuildFromFile() {
   clusters = new Map();
+  marks = new Map();
+  markEpoch++;
   rolled = new Map();
   lineCount = 0;
   capReached = false;
@@ -470,12 +626,16 @@ function rebuildFromFile() {
     wishLoader.ready().catch(() => {});
     return;
   }
+  useDayKeyFile(WISH_FILE);
   if (!existsSync(WISH_FILE)) return;
+  try { renewOldCodesInFile(); } catch { console.warn("[wish] the caller codes made with the earlier key could not be replaced; tried again at the next rotation"); }
   try {
     const { text, truncated, size } = readTail(WISH_FILE, MAX_READ_BYTES);
     let lines = text.split("\n").filter(Boolean);
     // A truncated read may start mid-line; drop the (possibly partial) first line.
     if (truncated && lines.length) lines.shift();
+    // Decisions count from anywhere in the file, not only the tail that was read.
+    if (truncated) for (const line of privateReadFile(WISH_FILE).split("\n")) if (line.startsWith('{"type":"mark"')) { try { loadMark(JSON.parse(line)); } catch { /* unreadable */ } }
     applyLines(lines.map((line) => { try { return JSON.parse(line); } catch { return null; } }));
     lineCount = truncated && lines.length ? Math.round(size / (text.length / lines.length)) : lines.length;
   } catch {
@@ -515,6 +675,47 @@ async function importFileOnce() {
   importedFromFile = true;
   if (n !== null) console.log(`[wish] imported ${n} line(s) from ${WISH_FILE} into the state database`);
 }
+// ---- the caller codes made with a permanent key --------------------------------
+// Until 2026-12-28 a caller code was made with a key that never changed, so it
+// could be made again from an address. Each such code (isOldCode) is replaced by
+// a random one, the same one wherever it stood, so every caller count and every
+// "same caller" stays what it was. Rolled-up records hold counts and no codes.
+// Run at each start and each rotation: a line an earlier build still writes
+// during a deploy, or one a restore brings back, is replaced as well.
+function renewOldCodesInFile(fresh = new Map()) {
+  if (!existsSync(WISH_FILE)) return 0;
+  let n = 0;
+  const lines = privateReadFile(WISH_FILE).split("\n").map((line) => {
+    if (!line.includes('"caller"')) return line;
+    let rec; try { rec = JSON.parse(line); } catch { return line; }
+    if (!isOldCode(rec?.caller)) return line;
+    if (!fresh.has(rec.caller)) fresh.set(rec.caller, randomCode());
+    n++;
+    return JSON.stringify({ ...rec, caller: fresh.get(rec.caller) });
+  });
+  if (n) privateWriteAtomic(WISH_FILE, lines.join("\n"), { tmp: `${WISH_FILE}.codes-${process.pid}` });
+  return n;
+}
+async function renewOldCodes() {
+  const s = stateDbSchema();
+  const old = `stream = $1 AND body->>'caller' ~ '^[0-9a-f]{12}$'`;
+  const fresh = new Map();
+  let n = 0;
+  if ((await stateQuery(`SELECT 1 FROM ${s}.log_lines WHERE ${old} LIMIT 1`, [WISH_STREAM])).rowCount) {
+    n = await withStateTx(async (c) => {
+      const rows = (await c.query(`SELECT id, body->>'caller' AS code FROM ${s}.log_lines WHERE ${old} ORDER BY id FOR UPDATE`, [WISH_STREAM])).rows;
+      for (const r of rows) if (!fresh.has(r.code)) fresh.set(r.code, randomCode());
+      // The file first, with the same new codes (it never holds what the stream lacks).
+      renewOldCodesInFile(fresh);
+      // line_key is a hash of the line as it was, the earlier code included.
+      await c.query(`UPDATE ${s}.log_lines l SET body = jsonb_set(l.body, '{caller}', to_jsonb(v.code)), line_key = NULL FROM unnest($1::bigint[], $2::text[]) AS v(id, code) WHERE l.id = v.id`, [rows.map((r) => r.id), rows.map((r) => fresh.get(r.code))]);
+      return rows.length;
+    });
+  } else renewOldCodesInFile(fresh);
+  if (n) console.log(`[wish] replaced the caller codes of ${n} line(s) made with the earlier key`);
+  return n;
+}
+
 /** The database copy: import the file once, then rebuild from the newest rows. Throws when the database cannot answer (the loader retries). */
 async function rebuildFromStateDb() {
   await importFileOnce();
@@ -522,6 +723,9 @@ async function rebuildFromStateDb() {
   // that cannot be appended must not cost the board: the rebuild goes on.
   try { await reconcileLogFile(WISH_STREAM, WISH_FILE); }
   catch (e) { console.warn(`[wish] could not roll the file's newer lines forward (the board is rebuilt from the stream): ${String(e?.message || e).slice(0, 120)}`); }
+  // The board loads either way; what could not be replaced is tried again at the next rotation.
+  try { await renewOldCodes(); } catch (e) { console.warn(`[wish] the caller codes made with the earlier key could not be replaced (${String(e?.code || e?.name || "error").slice(0, 40)}); tried again at the next rotation`); }
+  await tickDayKeys();
   const rows = await logLines.tail(WISH_STREAM, 50_000);
   const total = await logLines.count(WISH_STREAM);
   rows.reverse();
@@ -530,6 +734,10 @@ async function rebuildFromStateDb() {
   // The rollup row is read on its own, so it counts even past the tail window.
   const ru = await stateQuery(`SELECT body FROM ${stateDbSchema()}.log_lines WHERE stream = $1 AND body->>'type' = 'rollup' ORDER BY id DESC LIMIT 1`, [WISH_STREAM]);
   if (ru.rows[0]) loadRollup(ru.rows[0].body);
+  const mk = await stateQuery(`SELECT body FROM ${stateDbSchema()}.log_lines WHERE stream = $1 AND body->>'type' = 'mark' ORDER BY id`, [WISH_STREAM]);
+  marks = new Map();
+  for (const r of mk.rows) loadMark(r.body);
+  markEpoch++;
   applyLines(rows.map((r) => r.body).filter((b) => b?.type !== "rollup"));
   applyLines(pendingAppends); // recorded here, not written yet
   lineCount = total + pendingAppends.length;
@@ -548,11 +756,13 @@ function loadRollup(rec) {
 }
 function applyLines(recs) {
   let skipped = 0;
+  for (const rec of recs) if (rec?.type === "mark") loadMark(rec);
   for (const rec of recs) {
     // One unreadable line is skipped, never the board.
     try {
       if (!rec || typeof rec !== "object") { if (rec) skipped++; continue; }
       if (rec.type === "rollup") { loadRollup(rec); continue; }
+      if (rec.type === "mark") continue;
       if (rec.type === "threshold" && typeof rec.key === "string") {
         const c = clusters.get(rec.key);
         if (c) c.issueOpened = true;
@@ -560,7 +770,7 @@ function applyLines(recs) {
       }
       if (typeof rec.need === "string") {
         const key = normalize(rec.need);
-        if (key) upsertCluster(key, ["api", "mcp", "find-miss"].includes(rec.source) ? rec.source : "api", rec.ts || Date.now(), typeof rec.caller === "string" ? rec.caller : null);
+        if (key && wordingMark(key) !== "gone") upsertCluster(key, ["api", "mcp", "find-miss"].includes(rec.source) ? rec.source : "api", rec.ts || Date.now(), typeof rec.caller === "string" ? rec.caller : null);
       }
     } catch { skipped++; }
   }
@@ -654,6 +864,9 @@ export function recordWish({ need, context, source, ip: rawIp } = {}) {
     throw e;
   }
 
+  // Removed on request (removeWording): not kept again, whoever sends it.
+  if (wordingMark(key) === "gone") return { recorded: false, reason: "not recorded" };
+
   const exempt = src === "find-miss";
   if (!exempt) {
     const rl = checkRateLimit(ip);
@@ -674,7 +887,7 @@ export function recordWish({ need, context, source, ip: rawIp } = {}) {
   // No caller identity (no ip reached us) -> no caller is credited and no
   // dedupe applies: an anonymous signal still counts once, it just cannot
   // help a cluster qualify, and it must never collapse everyone into "?".
-  const caller = typeof ip === "string" && ip && ip !== "?" ? callerHash(ip, now) : null;
+  const caller = typeof ip === "string" && ip && ip !== "?" ? callerCode(ip, now) : null;
   if (exempt && caller) {
     // One find-miss per caller per need per day. The same machine re-running
     // the same query is one signal, not sixty; it is still recorded once.
@@ -732,8 +945,10 @@ export function recordWish({ need, context, source, ip: rawIp } = {}) {
  *    here, come sell" stays public to pull sellers in. The paid demand-radar
  *    tool sells the analysis layer; this keeps the raw list off the free path.
  */
-export function getWishesAggregate({ limit = 200, detailed = false, staleDays, offset } = {}) {
-  const cap = Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500);
+export function getWishesAggregate({ limit = 200, detailed = false, staleDays, offset, all = false } = {}) {
+  // `all` is the paid radar's own read (src/demand-radar.js): every cluster in
+  // the window, not a page. No route passes it from a request.
+  const cap = all ? Infinity : Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500);
   // The operator may widen the stale window to review older clusters (the
   // default hides everything not asked for in WISH_STALE_DAYS). Bounded to the
   // retention window, past which a cluster keeps no text; a value that is not
@@ -783,7 +998,7 @@ export function getWishesAggregate({ limit = 200, detailed = false, staleDays, o
       text: key,
       count: c.count,
       sources: { api: c.sources.api || 0, mcp: c.sources.mcp || 0, "find-miss": c.sources["find-miss"] || 0 },
-      // Distinct day-scoped caller hashes seen (never addresses). Legacy
+      // Distinct day-scoped caller codes seen (never addresses). Legacy
       // lines carry no caller, so old clusters read 0 until fresh signals.
       callers: callerCountOf(c),
       firstSeen: new Date(c.firstSeen).toISOString(),
@@ -886,16 +1101,16 @@ function foldIntoRollup(base, recs) {
   return out;
 }
 /** A line to delete: a request older than the cutoff (or with no readable time), or an earlier rollup. */
-const isOld = (rec, cutoff) => rec && typeof rec === "object" && (rec.type === "rollup" || !(Number(rec.ts) >= cutoff));
+const isOld = (rec, cutoff) => rec && typeof rec === "object" && rec.type !== "mark" && (rec.type === "rollup" || !(Number(rec.ts) >= cutoff));
 const rollupRec = (clustersObj, at, cutoff) => ({ type: "rollup", ts: at, before: cutoff, clusters: clustersObj });
-/** Rewrite the file without its old lines, the rollup first. Synchronous: no append can interleave in this process. */
-function rotateFile(cutoff, at, rollupFrom) {
+/** Rewrite the file without the lines `drop` names (earlier rollups among them), the rollup first. Synchronous: no append can interleave in this process. */
+function rotateFile(drop, at, cutoff, rollupFrom) {
   if (!existsSync(WISH_FILE)) return { removed: 0 };
   const recs = [];
   for (const line of privateReadFile(WISH_FILE).split("\n").filter(Boolean)) { try { recs.push(JSON.parse(line)); } catch { /* an unreadable line is dropped with the old ones */ recs.push(null); } }
-  const old = recs.filter((r) => r === null || isOld(r, cutoff));
+  const old = recs.filter((r) => r === null || drop(r));
   if (!rollupFrom && !old.some((r) => r?.type !== "rollup")) return { removed: 0 };
-  const keep = recs.filter((r) => r !== null && !isOld(r, cutoff));
+  const keep = recs.filter((r) => r !== null && !drop(r));
   const folded = rollupFrom || foldIntoRollup({}, old);
   const lines = [...(Object.keys(folded).length ? [rollupRec(folded, at, cutoff)] : []), ...keep].map((r) => JSON.stringify(r));
   privateWriteAtomic(WISH_FILE, lines.length ? lines.join("\n") + "\n" : "", { tmp: `${WISH_FILE}.rotate-${process.pid}` });
@@ -913,33 +1128,36 @@ function rotateFile(cutoff, at, rollupFrom) {
 export async function rotateWishes({ now = Date.now() } = {}) {
   const cutoff = now - wishRetentionDays() * 86_400_000;
   if (!stateDbEnabled()) {
-    const r = rotateFile(cutoff, now, null);
+    if (renewOldCodesInFile()) rebuildFromFile();
+    const r = rotateFile((x) => isOld(x, cutoff), now, cutoff, null);
     if (r.folded) rebuildFromFile();
     return { removed: r.removed, kept: r.kept ?? lineCount };
   }
   await wishLoader?.ready();
+  const renewed = await renewOldCodes();
   const s = stateDbSchema();
   const out = await withStateTx(async (c) => {
     const q = await c.query(
-      `SELECT id, body FROM ${s}.log_lines WHERE stream = $1 AND (body->>'type' = 'rollup' OR jsonb_typeof(body->'ts') IS DISTINCT FROM 'number' OR (body->>'ts')::numeric < $2) ORDER BY id FOR UPDATE`,
+      `SELECT id, body FROM ${s}.log_lines WHERE stream = $1 AND body->>'type' IS DISTINCT FROM 'mark' AND (body->>'type' = 'rollup' OR jsonb_typeof(body->'ts') IS DISTINCT FROM 'number' OR (body->>'ts')::numeric < $2) ORDER BY id FOR UPDATE`,
       [WISH_STREAM, cutoff],
     );
     const old = q.rows.map((r) => r.body);
     const removed = old.filter((b) => b?.type !== "rollup").length;
     if (!removed) return { removed: 0 };
     const folded = foldIntoRollup({}, old);
-    try { rotateFile(cutoff, now, folded); } catch (e) { console.warn(`[wish] could not rewrite ${WISH_FILE} (the stream is rotated): ${String(e?.message || e).slice(0, 120)}`); }
+    try { rotateFile((x) => isOld(x, cutoff), now, cutoff, folded); } catch (e) { console.warn(`[wish] could not rewrite ${WISH_FILE} (the stream is rotated): ${String(e?.message || e).slice(0, 120)}`); }
     await c.query(`DELETE FROM ${s}.log_lines WHERE id = ANY($1::bigint[])`, [q.rows.map((r) => r.id)]);
     if (Object.keys(folded).length) await c.query(`INSERT INTO ${s}.log_lines (stream, body) VALUES ($1, $2::jsonb)`, [WISH_STREAM, JSON.stringify(rollupRec(folded, now, cutoff))]);
     return { removed };
   });
-  if (out.removed) await rebuildFromStateDb();
+  if (out.removed || renewed) await rebuildFromStateDb();
   return { removed: out.removed, kept: lineCount };
 }
 let rotateTimer = null;
 /** Rotate on a timer (WISH_ROTATE_EVERY_MS, first run a few minutes after boot); under a lease with the database. */
 export function startWishRotation({ firstMs = 5 * 60_000, everyMs = WISH_ROTATE_EVERY_MS } = {}) {
   if (rotateTimer) return false;
+  startDayKeys();
   const tick = leased("wish-rotate", { ttlMs: 10 * 60_000, log: (m) => console.warn(`[wish] ${m}`) }, () => rotateWishes());
   const run = () => tick().then((r) => { if (r?.removed) console.log(`[wish] rotated ${r.removed} line(s) older than ${wishRetentionDays()} days into the rollup`); }).catch((e) => console.warn(`[wish] rotation failed: ${String(e?.message || e).slice(0, 120)}`));
   rotateTimer = setInterval(run, everyMs); rotateTimer.unref?.();

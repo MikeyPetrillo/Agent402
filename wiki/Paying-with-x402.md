@@ -151,7 +151,7 @@ The mechanism, the SDK option and the signing helpers are on [[Circle Gateway (b
 
 ## Paying over MPP instead (dual-stack)
 
-Every paid endpoint also speaks **MPP** (Machine Payments Protocol: the
+Every wallet-paid endpoint also speaks **MPP** (Machine Payments Protocol: the
 IETF-track `Payment` HTTP auth scheme from [tempoxyz/mpp](https://github.com/tempoxyz/mpp)),
 and now offers TWO MPP methods: `evm` (below, same URL, same price, same
 on-chain USDC settlement as x402, just a different HTTP dialect) and `tempo`

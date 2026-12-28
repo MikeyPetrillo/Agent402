@@ -143,18 +143,37 @@ const offers = (p) => p.allowed_payment_method_types.join();
   const env = { SELLER_ADS: "on", SELLER_ADS_USDC: "on" };
   const at = (headers, viaCdn = true) => usdcRegionOf(saleLocationOf({ headers, viaCdn }), env);
   ok(at({ "cf-ipcountry": "US", "cf-region-code": "NC" }) === "US-NC" && at({ "cf-ipcountry": "US", "cf-region-code": "CA" }) === "US-CA" && at({ "cf-ipcountry": "US", "cf-region-code": "NJ" }) === "US-NJ", "a request the CDN places in a US state is offered USDC");
-  for (const [what, h, cdn] of [["New York", { "cf-ipcountry": "US", "cf-region-code": "NY" }], ["another country", { "cf-ipcountry": "DE", "cf-region-code": "BE" }], ["a country whose region code is NC", { "cf-ipcountry": "FR", "cf-region-code": "NC" }], ["the US with no state", { "cf-ipcountry": "US" }], ["no location at all", {}], ["an unknown country", { "cf-ipcountry": "XX", "cf-region-code": "NC" }], ["an anonymity network", { "cf-ipcountry": "T1" }], ["a header sent twice", { "cf-ipcountry": "US", "cf-region-code": ["NC", "NY"] }], ["headers of a request the CDN did not carry", { "cf-ipcountry": "US", "cf-region-code": "NC" }, false]]) ok(at(h, cdn ?? true) === null, `not offered from: ${what}`);
+  for (const [what, h, cdn] of [["New York", { "cf-ipcountry": "US", "cf-region-code": "NY" }], ["Türkiye", { "cf-ipcountry": "TR", "cf-region-code": "34" }], ["China", { "cf-ipcountry": "CN" }], ["Iraq", { "cf-ipcountry": "IQ" }], ["Afghanistan", { "cf-ipcountry": "AF" }], ["the US with no state", { "cf-ipcountry": "US" }], ["no location at all", {}], ["an unknown country", { "cf-ipcountry": "XX", "cf-region-code": "NC" }], ["an anonymity network", { "cf-ipcountry": "T1" }], ["a header sent twice", { "cf-ipcountry": "US", "cf-region-code": ["NC", "NY"] }], ["headers of a request the CDN did not carry", { "cf-ipcountry": "US", "cf-region-code": "NC" }, false]]) ok(at(h, cdn ?? true) === null, `not offered from: ${what}`);
+  ok(at({ "cf-ipcountry": "DE", "cf-region-code": "BE" }) === "DE" && at({ "cf-ipcountry": "FR", "cf-region-code": "NC" }) === "FR" && at({ "cf-ipcountry": "CA" }) === "CA", "a request the CDN places in another country is offered USDC, and the country alone is kept");
   ok(usdcRegionOf(NC, { ...env, SELLER_ADS_USDC: "" }) === null, "not offered with the switch off");
 
   const w = rig(), a = await w.open(1), p = w.creates()[0];
   ok(a.c.usdc === true && offers(p) === "card,crypto" && !("payment_method_types" in p) && p.metadata.pay_with === "card_usdc" && p.metadata.seller_ad === a.id && p.line_items[0].price_data.unit_amount === PRICE && p.line_items[0].price_data.currency === "usd", "a US order opened from a US state: the one checkout offers the card and USDC, at the same price in US dollars");
   ok(p.custom_text.submit.message.length <= 1200 && p.custom_text.submit.message.endsWith("A refund of a payment made in USDC goes back in USDC to the wallet that paid, once we approve it."), "its page says how a USDC payment is refunded, inside the length the page takes");
-  for (const [what, location, o] of [["from New York", NY], ["from abroad", { buyerCountry: "CA", buyerRegion: "CA-ON" }], ["from an unknown place", null], ["from the US with no state", { buyerCountry: "US", buyerRegion: null }]]) {
+  for (const [what, location, o] of [["from New York", NY], ["from Türkiye", { buyerCountry: "TR", buyerRegion: "TR-34" }], ["from an unknown place", null], ["from the US with no state", { buyerCountry: "US", buyerRegion: null }]]) {
     const x = rig(), b = await x.open(1, location, o), q = x.creates()[0];
     ok(Boolean(b.c.url) && b.c.usdc === false && offers(q) === "card" && !("pay_with" in q.metadata) && !/USDC/.test(JSON.stringify(q)), `${what}: the card checkout opens, and nothing on it names USDC`);
   }
-  const de = rig({}, { countries: ["US", "DE"] }), d = await de.ads.create(order(1, { country: "DE", vatId: "DE123456789" })); await de.ads.verifyVat(d.id); de.dns.add(`${new URL(d.origin).hostname} ${d.record}`); de.stripe.customers = { create: async () => ({ id: "cus_1" }) };
-  ok((await de.ads.checkout(d.id, d.token, null, { location: NC })).usdc === false && offers(de.creates()[0]) === "card", "an order that states another country is offered the card alone, wherever it is opened from");
+  // From abroad: offered to a business there, paid, read, and refunded in USDC; the country's own rules keep some to the card.
+  const place = (buyerCountry, buyerRegion = null) => ({ buyerCountry, buyerRegion });
+  for (const [country, over, from, coin] of [["CA", {}, place("CA", "CA-ON"), true], ["DE", { taxNumber: "DE123456789" }, place("DE"), true], ["JP", {}, place("JP"), true], ["JP", {}, NC, false], ["US", {}, NC, true], ["US", {}, place("DE"), false], ["US", {}, place("RU"), false], ["US", {}, NY, false], ["DE", { taxNumber: "DE123456789" }, NC, false], ["US", {}, place("PR"), true], ["AF", {}, place("AF"), false], ["IQ", {}, place("IQ"), false], ["TR", { taxNumber: "1234567890" }, place("DE"), false], ["TR", { taxNumber: "1234567890" }, NC, false], ["DE", { taxNumber: "DE123456789" }, NY, false], ["DE", { taxNumber: "DE123456789" }, place(null), false]]) {
+    const x = rig(); x.stripe.customers = { create: async () => ({ id: "cus_1" }) };
+    const b = await x.open(1, from, { country, ...over }), q = x.creates()[0];
+    ok(b.c.usdc === coin && offers(q) === (coin ? "card,crypto" : "card") && q.custom_text.submit.message.length <= 1200, `a business in ${country}, opened from ${from.buyerRegion || from.buyerCountry || "an unknown place"}: ${coin ? "card and USDC" : "the card alone"}`);
+  }
+  {
+    const x = rig(); x.stripe.customers = { create: async () => ({ id: "cus_1" }) };
+    const b = await x.open(1, place("DE"), { country: "DE", taxNumber: "DE123456789" }); x.pay(b.sid); await x.event("completed", b.sid); await x.ads.tick();
+    const got = await x.get(b.id), note = x.notes.find((n) => n.kind === "waiting").text;
+    ok(got.status === "waiting" && got.paidWith === "usdc" && got.usdcFrom === "DE" && got.coin.network === "base", "a USDC payment from Germany that names no billing country waits to be read, like any other");
+    ok(note.includes("The order gives Germany, and the checkout was opened from Germany. The payment names no billing country, so nothing in it confirms where the payer is.") && note.includes("VAT number: DE123456789"), "the person who reads it has the country, the place, the number");
+    await x.ads.decline(b.id, { why: "business" }); await x.ads.approveRefund(b.id, { live: true });
+    ok(x.sends() === 1 && ((await x.ads.report()).refundsOwed || []).every((r) => r.state !== "approval"), "declined, its refund goes back in USDC once a person approves it, and not before");
+    const y = rig(); y.stripe.customers = { create: async () => ({ id: "cus_1" }) }; const c = await y.open(1, place("DE"), { country: "DE", taxNumber: "DE123456789" }); y.pay(c.sid, { cents: PRICE - 100 }); await y.event("completed", c.sid);
+    ok((await y.get(c.id)).reason === "amount" && y.sends() === 0, "a wrong amount from abroad does not start, and is owed back");
+    const z = rig(); z.stripe.customers = { create: async () => ({ id: "cus_1" }) }; const d = await z.open(1, place("DE"), { country: "DE", taxNumber: "DE123456789" }); z.pay(d.sid, { address: { country: "AT" } }); await z.event("completed", d.sid);
+    ok((await z.get(d.id)).reason === "country", "one that names another billing country is owed back");
+  }
   const off = rig({ SELLER_ADS_USDC: "" }), base = rig({ SELLER_ADS_USDC: undefined });
   await off.open(1); await base.open(1, null);
   const bare = (p) => JSON.stringify({ ...p, metadata: null, payment_intent_data: null });
@@ -190,9 +209,11 @@ const offers = (p) => p.allowed_payment_method_types.join();
   ok(got.status === "waiting" && !("paidWith" in got) && !("usdcFrom" in got) && !("coin" in got) && got.billing.postalCode === "27601", "paid by card: a card ad, with nothing about USDC kept on it");
   ok(/A person here approves the refund, and we send it back to your card within 2 business days of declining the ad, or of that deadline\./.test(w.mails[0].text) && !/USDC|automatically/.test(w.mails[0].text), "its receipt is the card's");
   await w.ads.decline(a.id, { why: "kind" });
-  ok(w.sends() === 0 && (await w.get(a.id)).refunds[0].state === "approval" && /we owe you your whole payment\. We send it back to your card by Wednesday, January 6, 2027 \(2027-01-06 12:00 UTC\)\. That time does not apply while the payment is disputed, while a sanctions check holds the refund, or if the card processor refuses it\./.test(w.mails.at(-1).text), "declined: its price is owed back to the card, and nothing is sent");
+  ok(w.sends() === 0 && (await w.get(a.id)).refunds[0].state === "approval" && /we owe you your whole payment of \$10\.00\. We send it back to your card by Wednesday, January 6, 2027 \(2027-01-06 12:00 UTC\)\. That time does not apply while the payment is disputed, while a sanctions check holds the refund, or if the card processor refuses it\./.test(w.mails.at(-1).text), "declined: its price is owed back to the card, and nothing is sent");
   const x = rig(), b = await x.open(1); x.pay(b.sid, { card: true, address: { country: "CA" } }); await x.event("completed", b.sid);
   ok((await x.get(b.id)).reason === "country" && x.sends() === 0 && (await x.ads.report()).refundsOwed[0].why === "country", "a card billed in another country is owed back in full, and waits the same way");
+  // The terms name a time for a declined or unread ad alone: this mail gives the amount and no day.
+  ok(C.refundSendBy({ why: "country", at: "2026-12-28T00:00:00Z" }) === null && /we owe you your whole payment of \$10\.00\. It goes back to your card, once we approve the refund\./.test(x.mails.at(-1).text) && !/business day|We send it back/.test(x.mails.at(-1).text), "its seller is told the amount, and no day that the terms do not name");
   const y = rig({ SELLER_ADS_USDC: "" }), c = await y.open(1); y.pay(c.sid, { card: true }); await y.event("completed", c.sid);
   ok((await y.get(c.id)).status === "waiting" && !y.calls.some((x) => x[0] === "pi"), "switch off: the card path asks the processor for nothing more than it did");
 }
@@ -364,7 +385,7 @@ const offers = (p) => p.allowed_payment_method_types.join();
   await w.ads.tick(); w.t += 2 * DAY; await w.ads.tick();
   ok((await w.get(a.id)).status === "waiting" && !(await w.get(a.id)).startsAt && w.ads.any() === false, "payment alone never starts it");
   const n = w.notes.find((x) => x.kind === "waiting").text;
-  ok(n.includes("Paid in USDC on base. USDC is only for businesses in the United States, outside New York, so check that too: the order gives the country US, the checkout was opened from US-NC, and the payment names no billing country.") && n.includes("it does not start: its whole price is owed back in USDC, and nothing is sent until you approve that refund") && !/refunded to the card/.test(n) && !n.includes(WALLET), "the person who reads it is told the method, the three things that say it is a US business, and that no clock sends a refund");
+  ok(n.includes("Paid in USDC on base. USDC is offered only when the checkout is opened in the country of the business. The order gives United States, and the checkout was opened from United States (US-NC). The payment names no billing country, so nothing in it confirms where the payer is.") && n.includes("it does not start: its whole price is owed back in USDC, and nothing is sent until you approve that refund") && !/refunded to the card/.test(n) && !n.includes(WALLET), "the person who reads it is told the method, the three things that say where it is, and that no clock sends a refund");
   await w.ads.approve(a.id);
   ok((await w.get(a.id)).status === "active" && w.ads.any() === true, "paid and approved: it starts");
   // A checkout that said an ad starts at its payment still waits when USDC paid it.
@@ -439,7 +460,7 @@ for (const [what, how, why, cents, currency] of [
   for (let i = 0; i < 3; i++) { w.t += DAY; await w.ads.tick(); }
   const r = got.refunds[0], m = w.mails.at(-1);
   ok(got.status === "refused" && got.reason === why && got.refunds.length === 1 && r.state === "approval" && r.cents === cents && r.currency === currency && w.sends() === 0 && w.sales.length === 0, `${what}: the ad does not run, and what was paid is owed back and not sent`);
-  ok(w.mails.length === 1 && /we owe you your whole payment\. It goes back in USDC to the wallet that paid, once we approve the refund\./.test(m.text) && !/card/i.test(m.text), `${what}: its seller is told so`);
+  ok(w.mails.length === 1 && m.text.includes(`we owe you your whole payment${why === "amount" ? "" : " of $10.00"}. It goes back in USDC to the wallet that paid, once we approve the refund.`) && !/card/i.test(m.text), `${what}: its seller is told so`);
 }
 // ---- The refused country set, as the server reads it ----
 // By default a payment billed in Syria is one from another country than the
@@ -463,7 +484,7 @@ for (const [what, how, why, cents, currency] of [
   const w = rig(), a = await w.paid(1);
   const r = await w.ads.decline(a.id, { why: "kind" });
   ok(r.ad.status === "refused" && r.ad.refunds[0].state === "approval" && w.sends() === 0, "declined: it does not run, and nothing is sent");
-  ok(w.mails.at(-1).text.includes("we owe you your whole payment. We send it back in USDC to the wallet that paid by Wednesday, January 6, 2027 (2027-01-06 12:00 UTC). " + C.SELLER_AD_SEND_EXCEPT), "its seller is told it is owed, where it goes and when we send it");
+  ok(w.mails.at(-1).text.includes("we owe you your whole payment of $10.00. We send it back in USDC to the wallet that paid by Wednesday, January 6, 2027 (2027-01-06 12:00 UTC). " + C.SELLER_AD_SEND_EXCEPT), "its seller is told it is owed, where it goes and when we send it");
   for (let i = 0; i < 40; i++) { w.t += 6 * HOUR; await w.ads.tick(); }
   await w.make().tick();
   ok(w.sends() === 0 && (await w.get(a.id)).refunds[0].state === "approval", "ten days of the minute job send nothing");
@@ -1147,7 +1168,7 @@ for (const [what, how, why, cents, currency] of [
           if (rnd() < 0.15) w.stripe.refunds.list = async () => { throw new Error("no answer"); }; // the payment cannot be read as the ad ends
           try { if (run) await w.ads.end(a.id); else await w.ads.decline(a.id, { why: "words" }); } catch (e) { if (e.statusCode !== 409) throw e; return; } finally { w.stripe.refunds.list = list; }
           await ended(); const m = w.mails.slice(n).find((x) => ["ended", "refused"].includes(x.kind)); if (!m) return;
-          const says = /nothing more is owed|By our records at least/.test(m.text) ? 0 : /whole payment\./.test(m.text) ? PRICE : /We are checking/i.test(m.text) ? null : Math.round(Number(/[Ww]e owe you \$([\d.]+\d)/.exec(m.text)?.[1]) * 100);
+          const says = /nothing more is owed|By our records at least/.test(m.text) ? 0 : /whole payment( of \$[\d.]+\d)?\./.test(m.text) ? PRICE : /We are checking/i.test(m.text) ? null : Math.round(Number(/[Ww]e owe you \$([\d.]+\d)/.exec(m.text)?.[1]) * 100);
           const still = ((await w.get(a.id)).refunds || []).reduce((n, r) => n + (r.state === "approval" ? r.cents : 0), 0); // not one by hand that is on its way
           if (says !== null && says !== still) bad.amount.push(`${i} ${says} mailed, ${still} listed: ${log.join(" ")}`);
           // And what is owed in truth, with no dispute in the way: a refund by hand counts though its event is still to come.
@@ -1365,9 +1386,20 @@ for (const [what, how, why, cents, currency] of [
   const env = { ...process.env }, OFF = { ...env, SELLER_ADS_USDC: "" }, page = (e) => C.sellerAdsOrderPage("https://agent402.test", { adShell, jsSrc: (f) => `/js/${f}`, countries: S.SELLER_AD_COUNTRIES, max: 5, env: e });
   const terms = C.sellerAdTerms("https://agent402.test", env), priv = C.sellerAdsPrivacyItem(env), h2 = (x) => `<h2>${x}</h2>`, sell = C.sellerAdsSellSection(h2, env), html = page(env);
   ok([terms, priv, sell, html].every((x) => /USDC/.test(x)) && [C.sellerAdTerms("https://agent402.test", OFF), C.sellerAdsPrivacyItem(OFF), C.sellerAdsSellSection(h2, OFF), page(OFF)].every((x) => x.length > 100 && !/USDC/.test(x)), "on, the terms, /privacy, /sell and the order page name USDC; off, none does");
-  ok([html, terms].every((x) => x.includes(C.SELLER_AD_USDC_WHERE)) && /a US state other than New York/.test(C.SELLER_AD_USDC_WHERE) && /If we cannot tell which state you open it from, it takes a card only\./.test(C.SELLER_AD_USDC_WHERE), "the order page and the terms say where it is offered, New York and an unknown place included");
+  ok([html, terms].every((x) => x.includes(C.SELLER_AD_USDC_WHERE)) && C.SELLER_AD_USDC_WHERE === "The checkout can take USDC beside the card when you open it from the country your business is in. It takes a card only in New York, in Afghanistan, Algeria, Bangladesh, China, Egypt, Indonesia, Iraq, Kuwait, Morocco, Nepal, Qatar, Tunisia, or Türkiye, or if we cannot tell which country or US state you open it from.", "the order page and the terms say where it is offered, New York and an unknown place included");
   ok(html.includes(C.SELLER_AD_USDC_REFUND_LINE) && terms.includes("a payment made in USDC is refunded in USDC to the wallet that paid, and the same times apply to sending it. No such refund is sent automatically: a person here approves each one first") && terms.includes("an ad paid in USDC never starts before that"), "they say who approves a refund, how it is sent, and that a person reads the ad first");
   ok(/We do not keep that address with your ad\./.test(priv) && /to decide whether to offer USDC/.test(priv), "/privacy says what decides the offer and that the paying wallet's address is not kept");
+  {
+    // Every place that says how an ad is paid follows the switch: the empty place's card, the order page and the guide.
+    const { houseCard } = await import("../src/search-page.js"), { serverSource } = await import("./lib/server-source.js"), G = await import("../src/ad-guide.js");
+    const box = (e) => houseCard({ price: "$10", days: 7, href: "/sell/ads", pay: C.sellerAdPayPhrase(e) });
+    ok(/paid by card, or in USDC where the checkout offers it</.test(box(env)) && /paid by card</.test(box(OFF)) && /href: SELLER_ADS_PATH, pay: sellerAdPayPhrase\(\), audience: adAudience.current\(\) \}/.test(serverSource()), "the box that sells an empty place names USDC with the switch on, and the card alone with it off");
+    const own = (e) => C.sellerAdManagePage("https://agent402.test", { adShell, jsSrc: (f) => `/js/${f}`, env: e });
+    ok(/the payment page opens/.test(own(env)) && !/the card page opens/.test(own(env)) && /the card page opens/.test(own(OFF)), "the private page calls it the card page only while it takes nothing but a card");
+    const was = process.env.SELLER_ADS_USDC, guide = () => G.AD_GUIDE.md("https://agent402.test");
+    const on = guide(); process.env.SELLER_ADS_USDC = ""; const off = guide(); process.env.SELLER_ADS_USDC = was;
+    ok(/paid once, by card, or in USDC/.test(on) && !/card page/.test(on) && /paid once by card\./.test(off) && /on the card page/.test(off) && !/in USDC/.test(off), "and so does the guide");
+  }
   const script = readFileSync(new URL("../assets/js/seller-ads.js", import.meta.url), "utf8");
   ok(script.includes('it does not start and we owe you your whole payment. A person here approves the refund, and we send it back " + (j.paidWith === "usdc" ? "in USDC to the wallet that paid" : "to your card") + " within 2 business days of that moment. " + EXCEPT') && /still being confirmed\. Do not pay again\./.test(script) && /did not go through\. You can pay again\./.test(script), "the private page's script says the same of a waiting, a confirming and a failed payment");
   const w = rig(), a = await w.paid(1); w.t += DAY; await w.ads.tick(); await w.ads.decline(a.id, { why: "other" }); await w.ads.tick();

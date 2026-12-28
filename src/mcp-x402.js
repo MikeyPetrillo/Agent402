@@ -343,7 +343,7 @@ export function buildSettlementFailedResult(paymentRequired, { reason, message, 
  */
 export function buildInvalidPaymentResult(paymentRequired, { reason, message, mppMeta, outputSchema } = {}) {
   if (!isPaymentRequiredV2(paymentRequired)) return null;
-  const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 200) : "Payment verification failed";
+  const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : "Payment verification failed";
   return requiredShape({ ...paymentRequired, error: why }, { message, meta: mppMeta, outputSchema });
 }
 
@@ -463,6 +463,10 @@ export function buildPaidRouteFailedResult({ label = "Agent402", status = 500, d
   const code = Number.isInteger(status) && status >= 500 && status <= 599 ? status : 500;
   const said = typeof detail === "string" && detail.trim() ? `: ${detail.trim().slice(0, 1000)}` : "";
   const where = transactions.length ? ` Transaction${transactions.length > 1 ? "s" : ""} to watch: ${transactions.join(", ")}.` : "";
+  // The route says so itself, and names no transfer: nothing to check.
+  if (r.charged === false && !transactions.length) {
+    return { isError: true, content: [{ type: "text", text: `${label} HTTP ${code}${said} This call was not charged: the payment sent with it was not taken. To try again, start a new call.` }] };
+  }
   return {
     isError: true,
     content: [{ type: "text", text: `${label} HTTP ${code}${said} The route failed after this payment was presented. Settlement normally runs only after a successful answer, so check the paying wallet before paying again. Do not sign a new authorization for this call: to try again, start a new call.${where}` }],

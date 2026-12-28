@@ -1,8 +1,9 @@
 // A2A Agent Card validator — offline unit tests. No network.
 //   node scripts/test-a2a-card.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { validateAgentCard, SAMPLE_AGENT_CARD, A2A_WELL_KNOWN_PATHS, buildOurAgentCard, buildAgentRegistration, ERC8004_IDENTITY_REGISTRY } from "../src/tools/a2a-card.js";
+import { validateAgentCard, SAMPLE_AGENT_CARD, SAMPLE_AGENT_CARD_V1, A2A_WELL_KNOWN_PATHS, buildOurAgentCard, buildAgentRegistration, ERC8004_IDENTITY_REGISTRY } from "../src/tools/a2a-card.js";
 import { srcFiles } from "./lib/src-files.js";
+import { a2aFindings } from "./lib/a2a-schema.js";
 
 let passed = 0, failed = 0;
 const ok = (cond, msg) => {
@@ -15,6 +16,86 @@ const sample = validateAgentCard(SAMPLE_AGENT_CARD);
 ok(sample.valid && sample.errors.length === 0, `SAMPLE_AGENT_CARD is valid (errors: ${JSON.stringify(sample.errors)})`);
 ok(sample.summary.name === "Sample Weather Agent" && sample.summary.skillCount === 1, "sample summary carries name + skillCount");
 ok(sample.summary.preferredTransport === "JSONRPC", "sample summary reads the declared transport");
+
+// Each card is judged against the version it is written for, and the answer names it.
+{
+  // Real-shaped cards: several interfaces, security, signatures, icon, two skills.
+  const skills = [
+    { id: "route-optimizer", name: "Route optimizer", description: "Plans a driving route around live traffic.", tags: ["maps", "routing"], examples: ["Plan a route that avoids tolls."], inputModes: ["application/json", "text/plain"], outputModes: ["application/json"] },
+    { id: "map-generator", name: "Map generator", description: "Draws a custom map image.", tags: ["maps"], inputModes: ["application/json"], outputModes: ["image/png"] },
+  ];
+  const common = { name: "Route Planner", description: "Route planning and custom maps.", version: "1.2.0", provider: { organization: "Example Geo", url: "https://geo.example.com" }, iconUrl: "https://geo.example.com/icon.png", documentationUrl: "https://geo.example.com/docs", defaultInputModes: ["application/json", "text/plain"], defaultOutputModes: ["application/json", "image/png"], skills };
+  const v1 = {
+    ...common,
+    supportedInterfaces: [
+      { url: "https://geo.example.com/a2a/v1", protocolBinding: "JSONRPC", protocolVersion: "1.0" },
+      { url: "geo.example.com:443", protocolBinding: "GRPC", protocolVersion: "1.0", tenant: "maps" },
+      { url: "https://geo.example.com/a2a/json", protocolBinding: "HTTP+JSON", protocolVersion: "0.3" },
+      { url: "wss://geo.example.com/ws", protocolBinding: "https://example.com/bindings/websocket/v1", protocolVersion: "1.0" },
+    ],
+    capabilities: { streaming: true, pushNotifications: true, extendedAgentCard: true },
+    securitySchemes: { google: { openIdConnectSecurityScheme: { openIdConnectUrl: "https://accounts.example.com/.well-known/openid-configuration" } } },
+    securityRequirements: [{ schemes: { google: { list: ["openid"] } } }],
+    signatures: [{ protected: "eyJhbGciOiJFUzI1NiJ9", signature: "QFdkNLNszlGj3z3u0YQGt_T9LixY3qtdQpZmsTdDHDe3" }],
+  };
+  const v03 = {
+    ...common, protocolVersion: "0.3.0", url: "https://geo.example.com/a2a/v1", preferredTransport: "JSONRPC",
+    additionalInterfaces: [{ url: "https://geo.example.com/a2a/v1", transport: "JSONRPC" }, { url: "https://geo.example.com/a2a/json", transport: "HTTP+JSON" }],
+    capabilities: { streaming: true, pushNotifications: true, stateTransitionHistory: false },
+    securitySchemes: { google: { type: "openIdConnect", openIdConnectUrl: "https://accounts.example.com/.well-known/openid-configuration" } }, security: [{ google: ["openid"] }], supportsAuthenticatedExtendedCard: true,
+  };
+  const without = (card, ...fields) => Object.fromEntries(Object.entries(card).filter(([k]) => !fields.includes(k)));
+  const says = (r, text) => r.errors.some((e) => e.includes(text));
+
+  const a = validateAgentCard(v1);
+  ok(a.valid && a.specVersion === "1.0" && a.warnings.length === 0 && a.versionBasis, `a valid 1.0 card is valid, judged against 1.0 (${JSON.stringify([a.errors, a.warnings])})`);
+  ok(a.summary.url === v1.supportedInterfaces[0].url && a.summary.preferredTransport === "JSONRPC" && a.summary.protocolVersion === "1.0" && a.summary.interfaces.length === 4 && a.summary.interfaces[1].transport === "GRPC" && a.summary.capabilities.extendedAgentCard === true, "its summary fills the existing fields from its first interface");
+  const b = validateAgentCard(v03);
+  ok(b.valid && b.specVersion === "0.3" && b.warnings.length === 0 && b.summary.url === v03.url && b.summary.interfaces.length === 3 && !("extendedAgentCard" in b.summary.capabilities), `a valid 0.3 card is valid, judged against 0.3 (${JSON.stringify([b.errors, b.warnings])})`);
+  ok(validateAgentCard(SAMPLE_AGENT_CARD_V1).valid && validateAgentCard(SAMPLE_AGENT_CARD_V1).specVersion === "1.0" && sample.specVersion === "0.3", "each sample card is judged against its own version");
+
+  for (const [what, card, text] of [
+    ["no interface", { ...v1, supportedInterfaces: [] }, '"supportedInterfaces"'],
+    ["supportedInterfaces that is no array", { ...v1, supportedInterfaces: {} }, '"supportedInterfaces"'],
+    ["an interface with no binding", { ...v1, supportedInterfaces: [{ url: "https://x.example", protocolVersion: "1.0" }] }, '"protocolBinding"'],
+    ["an interface with no version", { ...v1, supportedInterfaces: [{ url: "https://x.example", protocolBinding: "JSONRPC" }] }, '"protocolVersion"'],
+    ["an interface that is null", { ...v1, supportedInterfaces: [null] }, "supportedInterfaces[0] must be an object"],
+    ["a relative interface url", { ...v1, supportedInterfaces: [{ url: "/a2a", protocolBinding: "HTTP+JSON", protocolVersion: "1.0" }] }, "absolute http(s) URL"],
+    ["no skills", { ...v1, skills: [] }, '"skills"'],
+    ["a skill with no tag", { ...v1, skills: [{ ...skills[0], tags: [] }] }, "at least one tag"],
+    ["a provider with no url", { ...v1, provider: { organization: "Example Geo" } }, 'provider missing required string "url"'],
+    ["a capability that is no boolean", { ...v1, capabilities: { streaming: "yes" } }, "capabilities.streaming"],
+    ["an empty signature", { ...v1, signatures: [{}] }, "signatures[0]"],
+    ["the 0.3 shape under protocolVersion 1.0", { ...v03, protocolVersion: "1.0" }, '"supportedInterfaces"'],
+  ]) {
+    const r = validateAgentCard(card);
+    ok(!r.valid && r.specVersion === "1.0" && says(r, text), `1.0, ${what}: invalid (${r.errors[0]})`);
+  }
+  for (const [what, card, text] of [
+    ["no url", without(v03, "url"), '"url"'],
+    ["a skill with no tags", { ...v03, skills: [without(skills[0], "tags")] }, '"tags"'],
+    ["an interface with no transport", { ...v03, additionalInterfaces: [{ url: "https://x.example" }] }, "additionalInterfaces[0]"],
+  ]) {
+    const r = validateAgentCard(card);
+    ok(!r.valid && r.specVersion === "0.3" && says(r, text), `0.3, ${what}: invalid (${r.errors[0]})`);
+  }
+
+  // Both shapes on one card, for old and new clients.
+  const both = validateAgentCard({ ...v03, ...v1 });
+  ok(both.valid && both.specVersion === "1.0" && both.warnings.length === 0, "a card carrying both shapes is judged against 1.0");
+  const half = validateAgentCard({ ...v1, url: "not a url" });
+  ok(half.valid && half.warnings.some((w) => w.includes("0.3 client would refuse")), "a leftover 0.3 field never makes a 1.0 card invalid, and is named in a warning");
+  // A version that cannot be told is said, never guessed.
+  for (const [what, card] of [["no version and no address", common], ["protocolVersion 2.0", { ...v03, protocolVersion: "2.0" }], ["a protocolVersion that is no version", { ...v03, protocolVersion: "latest" }], ["interfaces of a later major only", { ...v1, supportedInterfaces: [{ url: "https://x.example", protocolBinding: "JSONRPC", protocolVersion: "2.0" }] }]]) {
+    const r = validateAgentCard(card);
+    ok(!r.valid && r.specVersion === null && r.errors[0].startsWith("cannot tell which A2A version") && (what !== "no version and no address" || r.summary.preferredTransport === null), `${what}: the answer says it cannot tell (${r.versionBasis})`);
+  }
+  const unnamed = validateAgentCard(without(v03, "protocolVersion"));
+  ok(unnamed.valid && unnamed.specVersion === "0.3" && /no version is named/.test(unnamed.versionBasis), "a 0.3-shaped card with no protocolVersion stays valid, and the basis says no version is named");
+  ok(validateAgentCard({ ...v03, protocolVersion: "0.2.6" }).warnings.some((w) => w.includes("checked against 0.3")) && validateAgentCard({ ...v1, supportedInterfaces: [{ ...v1.supportedInterfaces[0], protocolVersion: "1.1" }] }).warnings.some((w) => w.includes("checked against 1.0")), "a nearby version is checked against the known one and says so");
+  const flood = validateAgentCard({ ...v1, supportedInterfaces: Array(9000).fill({}) });
+  ok(!flood.valid && flood.errors.length === 51, "a flood of bad interfaces is capped");
+}
 
 // required-field enforcement
 const missing = validateAgentCard({ name: "x" });
@@ -58,23 +139,23 @@ ok(A2A_WELL_KNOWN_PATHS[0] === "/.well-known/agent-card.json" && A2A_WELL_KNOWN_
 // have, is the manifest-overstatement defect wearing a different hat.
 {
   const card = buildOurAgentCard({ baseUrl: "https://agent402.tools", version: "2.1.0", toolCount: 607 });
-  const v = validateAgentCard(card);
-  ok(v.valid, `our own card passes our own validator (${JSON.stringify(v.errors)})`);
-  ok(v.warnings.length === 0, `and raises no interop warnings (${JSON.stringify(v.warnings)})`);
-  ok(card.preferredTransport === "HTTP+JSON", "it declares HTTP+JSON, because we run no A2A JSON-RPC endpoint");
+  const v = a2aFindings("AgentCard", card);
+  ok(v.length === 0, `our own card is the shape A2A 1.0 defines (${JSON.stringify(v)})`);
+  ok(card.supportedInterfaces.length === 1 && card.supportedInterfaces[0].protocolBinding === "JSONRPC" && card.supportedInterfaces[0].protocolVersion === "1.0", "it declares the one transport we serve, JSON-RPC at version 1.0");
   ok(card.capabilities.streaming === false, "it does not claim A2A task streaming (our SSE is on the LLM routes)");
-  ok(card.capabilities.pushNotifications === false && card.capabilities.stateTransitionHistory === false, "nor push notifications or state history");
+  ok(card.capabilities.pushNotifications === false && card.capabilities.extendedAgentCard === false, "nor push notifications or an extended card");
   ok(card.provider.organization === "Havok Holdings LLC", "the provider is the operating entity, never a person");
   // Parsed origin, never a prefix: "https://agent402.tools" as a startsWith
   // also accepts https://agent402.tools.example.com, which is the whole point
   // of the rule CodeQL raises here.
-  ok(new URL(card.url).origin === "https://agent402.tools" && new URL(card.url).pathname === "/api/pricing", "the url is our own origin, matched exactly, on a path that answers 200 (not the bare /api, which redirects)");
-  ok(new Set(card.skills.map((s) => s.id)).size === card.skills.length && card.skills.length >= 3, "skills are unique and there are enough to be useful");
+  ok(new URL(card.supportedInterfaces[0].url).origin === "https://agent402.tools" && new URL(card.supportedInterfaces[0].url).pathname === "/a2a", "the interface is our own origin, matched exactly, on the A2A endpoint");
+  ok(new Set(card.skills.map((s) => s.id)).size === card.skills.length && card.skills.length === 2, "the two skills are the two things the endpoint does");
   ok(card.skills.every((s) => s.tags.length > 0), "every skill carries tags an A2A client can match on");
   const stale = buildOurAgentCard({ baseUrl: "https://agent402.tools/", version: "2.1.0" });
-  ok(stale.url === "https://agent402.tools/api/pricing", "a trailing slash on the base url never doubles");
-  ok(/500\+ priced endpoints/.test(stale.description), "an unreadable catalog count falls back to the evergreen claim, never to a wrong number");
-  ok(/607 priced endpoints/.test(card.description), "and a live count is used when there is one");
+  ok(stale.supportedInterfaces[0].url === "https://agent402.tools/a2a", "a trailing slash on the base url never doubles");
+  ok(/500\+ tools/.test(stale.description), "an unreadable catalog count falls back to the evergreen claim, never to a wrong number");
+  ok(/500\+ tools/.test(card.description) && !/607/.test(card.description), "the hosted catalog is counted in the one form every page uses");
+  ok(/: 40 tools,/.test(buildOurAgentCard({ baseUrl: "https://copy.example", version: "2.1.0", toolCount: 40 }).description), "a smaller server names its own count, never 500+");
 }
 
 // ERC-8004 registration file. The id is the hazard: it does not exist until
@@ -92,7 +173,12 @@ ok(A2A_WELL_KNOWN_PATHS[0] === "/.well-known/agent-card.json" && A2A_WELL_KNOWN_
   // caught by reading the EIP's own example rather than a summary of it.
   ok(reg.services.every((x) => typeof x.name === "string" && typeof x.endpoint === "string"), "every service uses the spec's { name, endpoint } fields");
   ok(!reg.services.some((x) => "url" in x || "type" in x), "and none carries the wrong field names");
-  ok(reg.services.some((x) => x.name === "MCP") && reg.services.some((x) => x.name === "A2A"), "including MCP and the A2A card");
+  const saved = process.env.A2A_ENDPOINT;
+  process.env.A2A_ENDPOINT = "on";
+  const on = buildAgentRegistration({ baseUrl: "https://agent402.tools" }).services.find((x) => x.name === "A2A");
+  delete process.env.A2A_ENDPOINT;
+  ok(reg.services.some((x) => x.name === "MCP") && on?.version === "1.0" && !buildAgentRegistration({ baseUrl: "https://agent402.tools" }).services.some((x) => x.name === "A2A"), "including MCP, and the A2A card only while the endpoint is served");
+  if (saved !== undefined) process.env.A2A_ENDPOINT = saved;
   ok(reg.x402Support === true, "x402Support is declared, which is the whole point of this seller");
   ok(!("registrations" in reg), "an UNREGISTERED deployment publishes no registrations array at all");
   ok(!("supportedTrust" in reg), "and claims no trust model, so the standard is used for discovery only");

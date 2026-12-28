@@ -141,7 +141,7 @@ for (const t of (list.result?.tools ?? [])) {
   if (wantReadOnly) assert(t.annotations.destructiveHint === false, `${t.name} is read-only and not destructive`);
   // A flagship that can charge carries the network hints, memory.write aside (checked below).
   // decide.execute runs other tools, paid and writing ones too, so it carries catalog.call's.
-  // A CI server serves no decide tool; production does, and the deploy job reads it there.
+  // Production serves it; in CI scripts/test-decide-shown.js boots a server that does.
   if (t.name === "decide.execute") {
     for (const [k, v] of Object.entries({ ...NET_HINTS, destructiveHint: true })) assert(t.annotations[k] === v, `${t.name} ${k} is ${v} (got ${t.annotations[k]})`);
   } else if (charges && t.name in slugOfName && t.name !== "memory.write") {

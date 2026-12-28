@@ -90,14 +90,14 @@ async function gateSurfaces(base) {
   const at = full.indexOf("**MPP clients are first-class");
   if (at < 0) fail("/llms-full.txt has no 'MPP clients are first-class' paragraph");
   out["/llms-full.txt 'MPP clients are first-class' paragraph"] = full.slice(at, full.indexOf("\n\n", at) < 0 ? undefined : full.indexOf("\n\n", at));
-  const spec = await (await fetch(`${base}/openapi.json`)).json();
-  out["/openapi.json info.x-guidance"] = String(spec?.info?.["x-guidance"] || "");
+  const spec = await (await fetch(`${base}/openapi-full.json`)).json();
+  out["/openapi-full.json info.x-guidance"] = String(spec?.info?.["x-guidance"] || "");
   const descs = Object.values(spec?.paths || {}).flatMap((p) => Object.values(p || {})).map((o) => o?.responses?.[402]?.description).filter((d) => typeof d === "string");
-  if (descs.length < 400) fail(`/openapi.json lists ${descs.length} 402 responses`);
+  if (descs.length < 400) fail(`/openapi-full.json lists ${descs.length} 402 responses`);
   // Every operation's description: all name the gate, or none does. A mix
   // reads as text that fails both the gate-on and the gate-off check.
   const naming = descs.filter((d) => d.includes("X-Payment-Offers: mpp") && d.includes("python-httpx/")).length;
-  out["/openapi.json 402 descriptions"] = naming === descs.length || (naming === 0 && !descs.some((d) => d.includes("X-Payment-Offers"))) ? descs[0] : `MIXED: ${naming} of ${descs.length} name X-Payment-Offers`;
+  out["/openapi-full.json 402 descriptions"] = naming === descs.length || (naming === 0 && !descs.some((d) => d.includes("X-Payment-Offers"))) ? descs[0] : `MIXED: ${naming} of ${descs.length} name X-Payment-Offers`;
   const client = new Client({ name: "test-mpp-offer-gate", version: "0.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
   try {
@@ -204,7 +204,7 @@ try {
     }
     ok(!/BOTH headers, always/.test(s["/llms-full.txt"]), "/llms-full.txt no longer says every 402 carries both headers, always");
     ok(!/Both headers are always present/.test(s["/skill.md"]), "/skill.md no longer says both headers are always present");
-    for (const name of ["/skill.md", "/llms-full.txt 'MPP clients are first-class' paragraph", "payment.info pay.mpp", "/openapi.json info.x-guidance"]) {
+    for (const name of ["/skill.md", "/llms-full.txt 'MPP clients are first-class' paragraph", "payment.info pay.mpp", "/openapi-full.json info.x-guidance"]) {
       ok(s[name].includes("Accept-Payment"), `${name} names Accept-Payment as the other way back`);
     }
   }

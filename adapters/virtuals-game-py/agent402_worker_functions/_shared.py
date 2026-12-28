@@ -11,8 +11,10 @@ from __future__ import annotations
 import json as _json
 import os
 import re
+import threading
 import time
 import warnings
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin, urlsplit
 
@@ -167,6 +169,9 @@ def said_of(body: Any) -> str:
         return body[:300]
     if not isinstance(body, dict):
         return ""
+    if body.get("charged") is True and body.get("reason") == "consumed" and isinstance(body.get("hint"), str):
+        # Charged once, and its answer is not held any more: what to do about it is in the hint.
+        return f"{body.get('error')}: {body['hint']}"[:900]
     return next((body[k] for k in ("error", "message", "detail", "hint") if isinstance(body.get(k), str)), "")[:500]
 
 
@@ -214,13 +219,31 @@ def credits_refusal(slug: str, body: Any, base: str) -> PaymentRefusedError:
     return err  # type: ignore[return-value]
 
 
-def network_error(e: Exception, url: str, method: str = "", *, slug: Optional[str] = None, paid: Any = False) -> NetworkError:
-    """A request that reached no answer: the host it tried, and that nothing
-    was paid when no payment left."""
+def network_error(e: Exception, url: str, method: str = "", *, slug: Optional[str] = None, paid: Any = False,
+                  until: Optional[float] = None, how: str = "wallet") -> NetworkError:
+    """A request that reached no answer, or not all of one: the host it tried,
+    and that nothing was paid when no payment left. When one may have, `until`
+    (unix seconds) is when the same call stops being safe to repeat, and `how`
+    what paid: "wallet", "credits" or "fetch" (the caller's own x402 fetch)."""
     at = urlsplit(url)
-    tail = "Nothing was paid." if paid is False else "A payment was sent with it, and whether it was taken is not known."
-    err = NetworkError(f"no answer from {at.netloc} ({f'{method} ' if method else ''}{at.path or '/'}): {type(e).__name__}. {tail} "
-                       "Check the address (base_url) and the network, then call again.", slug=slug, paid=paid)
+    by = datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if until else None
+    if paid is False:
+        tail = "Nothing was paid. Check the address (base_url) and the network, then call again."
+    elif by is None:
+        tail = "A payment was sent with it, and whether it was taken is not known."
+    elif how == "credits":
+        tail = (f"The credits key was sent, so whether it was charged is not known. Repeating the same call is safe until {by}: "
+                "it is charged once at most, and an answer already paid for is returned if it was kept.")
+    elif how == "fetch":
+        tail = (f"The call went out through your x402_fetch, so whether it paid is not known. Repeat the same call before {by}: it carries the same "
+                "Idempotency-Key, so an answer already paid for with a plain wallet's USDC signature on an EVM network is returned and not charged again. "
+                "On another network your x402_fetch may pay a second time: check the wallet first.")
+    else:
+        tail = (f"A payment was sent, so whether it was taken is not known. Repeating the same call is safe until {by}: "
+                "it sends the same payment, never a second one, and an answer already paid for is returned if it was kept.")
+    err = NetworkError(f"no answer from {at.netloc} ({f'{method} ' if method else ''}{at.path or '/'}): {type(e).__name__}. {tail}", slug=slug, paid=paid)
+    if by is not None:
+        err.repeat_until = by
     err.request = getattr(e, "request", None)
     err.__cause__ = e
     return err
@@ -275,7 +298,7 @@ def tool_error_result(e: BaseException, slug: Optional[str] = None) -> dict:
     code = e.code if isinstance(e, Agent402Error) else "CALL_FAILED"
     error: dict = {"code": code, "message": str(e)[:2000]}
     for key, attr in (("status", "status"), ("reason", "reason"), ("retry", "retry"), ("retryAfterSeconds", "retry_after_seconds"),
-                      ("paid", "paid"), ("limit", "limit"), ("jobUrl", "job_url"), ("needs", "needs")):
+                      ("paid", "paid"), ("limit", "limit"), ("jobUrl", "job_url"), ("needs", "needs"), ("repeatUntil", "repeat_until")):
         v = getattr(e, attr, None)
         if v is not None:
             error[key] = v
@@ -616,3 +639,86 @@ class OpenJobs:
                 doc = None
             url = doc.get("statusUrl") if isinstance(doc, dict) else None
         return self._collect(key, slug, url, first=r)
+
+
+# --- answers that did not arrive ------------------------------------------------
+# A request that failed before, or while, its answer was read. The last two are
+# a body cut off on the way, which requests does not count as a ConnectionError.
+LOST = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError, requests.exceptions.ContentDecodingError)
+UNREAD_SECONDS = 600
+_UNREAD_MAX = 200
+
+
+class UnreadCalls:
+    """The calls of one client that were paid for and whose answer never
+    arrived whole, the oldest first: what was sent to pay for each. The same
+    call made again sends the oldest that no other repeat is using, and is
+    answered from the run it paid for (the server keeps an answer for ten
+    minutes)."""
+
+    def __init__(self, says_not_charged: Callable, read_body: Callable):
+        self.says_not_charged, self.read_body = says_not_charged, read_body
+        self.rows: list = []
+        self._lock = threading.Lock()
+
+    def take(self, key: str) -> Optional[dict]:
+        with self._lock:
+            self.rows = [r for r in self.rows if r["until"] > time.time()]
+            row = next((r for r in self.rows if r["key"] == key and not r["using"]), None)
+            if row is not None:
+                row["using"] = True
+            return row
+
+    def release(self, row: dict) -> None:
+        with self._lock:
+            row["using"] = False
+
+    def has(self, key: str, idem: str) -> bool:
+        with self._lock:
+            return any(r["key"] == key and r["idem"] == idem for r in self.rows)
+
+    def _end(self, key: str, idem: str) -> None:
+        with self._lock:
+            self.rows = [r for r in self.rows if r["key"] != key or r["idem"] != idem]
+
+    def _keep(self, key: str, headers: Optional[dict], idem: str, how: str, since: float) -> float:
+        with self._lock:
+            was = next((r for r in self.rows if r["key"] == key and r["idem"] == idem), None)
+            if was is None:
+                was = {"key": key, "idem": idem, "until": since + UNREAD_SECONDS}
+                self.rows.append(was)
+                del self.rows[:-_UNREAD_MAX]
+            was.update(headers=headers, how=how, using=False)
+            return was["until"]
+
+    def _open(self, r: Any) -> bool:
+        """Whether a failed answer leaves open if the call was charged."""
+        if r.ok or not (r.status_code >= 500 or r.status_code in (402, 409)) or self.says_not_charged(r):
+            return False
+        body = self.read_body(r)
+        reason = body.get("reason") if isinstance(body, dict) else None
+        if r.status_code == 402:
+            return isinstance(body, dict) and (body.get("retry") == "same-payment" or reason in ("settlement-unconfirmed", "settlement-pending"))
+        return r.status_code != 409 or reason != "consumed"
+
+    def send(self, once: Callable, *, key: str, url: str, method: str, slug: str, headers: Optional[dict], idem: str, how: str) -> Any:
+        """One paid request, its answer read to the end by `once()`. When the connection breaks
+        first it is sent once more as it was; an x402 fetch would sign another
+        payment, so that is left to the caller."""
+        sent_at = time.time()  # the ten minutes are counted from the first send, never from the failure
+        for again in (False, True):
+            try:
+                r = once()
+                break
+            except LOST as e:
+                if isinstance(e, Agent402Error):
+                    raise
+                if not again and how != "fetch" and not isinstance(e, requests.Timeout) and "timed out" not in str(e).lower():
+                    continue
+                until = self._keep(key, headers, idem, how, sent_at)
+                raise network_error(e, url, method, slug=slug, paid="unknown", until=until, how=how) from e
+        if self._open(r):
+            self._keep(key, headers, idem, how, sent_at)
+        else:
+            self._end(key, idem)
+        return r

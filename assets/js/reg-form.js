@@ -32,6 +32,8 @@
       if (pathEl && pathEl.value.trim()) payload.path = pathEl.value.trim();
       var r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       var j = await r.json();
+      // Not an answer of ours (the host's edge while the server restarts).
+      if (!r.ok && !j.error && !("listed" in j) && !j.queued) throw new Error("answer");
       var s = j.seller || {};
       var name = s.displayName || s.name || j.origin;
       var detail;
@@ -58,7 +60,7 @@
       }
     } catch (e) {
       out.style.color = "var(--bad)";
-      out.textContent = "submission failed - try again";
+      out.textContent = "No answer came back, so this may or may not be listed yet. Submit it again to see.";
     } finally {
       btn.disabled = false;
     }

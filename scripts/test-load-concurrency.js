@@ -258,10 +258,10 @@ try {
 
   // Published examples, read from the server's own /openapi.json the way
   // scripts/test-all.js does (query params' `example`, requestBody example).
-  const spec = await (await fetch(`${base}/openapi.json`)).json();
+  const spec = await (await fetch(`${base}/openapi-full.json`)).json();
   const exampleCall = (method, path) => {
     const op = spec.paths?.[path]?.[method];
-    assert.ok(op, `${method.toUpperCase()} ${path} is in /openapi.json`);
+    assert.ok(op, `${method.toUpperCase()} ${path} is in /openapi-full.json`);
     if (method === "get") {
       const qs = new URLSearchParams();
       for (const p of op.parameters ?? []) if (p.example !== undefined && p.in === "query") qs.set(p.name, typeof p.example === "string" ? p.example : JSON.stringify(p.example));

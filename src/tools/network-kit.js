@@ -371,7 +371,7 @@ export const NETWORK_TOOLS = [
     category: "network",
     price: "$0.005",
     description:
-      "Discover and fetch a site's A2A (Agent2Agent protocol) Agent Card: tries /.well-known/agent-card.json then /.well-known/agent.json (or fetches a direct .json URL as-is), and validate it against the spec v0.3 structural core. Returns the card, errors, interop warnings, and a normalized summary. Mini-A2A discovery for agents. Marked untrustedContent: the fetched card is external, untrusted data.",
+      "Discover and fetch a site's A2A (Agent2Agent protocol) Agent Card: tries /.well-known/agent-card.json then /.well-known/agent.json (or fetches a direct .json URL as-is), and validate it against the structural core of spec 1.0 or 0.3, whichever the card is written for. Returns the card, specVersion (the version it was judged against, null when the card does not tell), errors, interop warnings, and a normalized summary. Mini-A2A discovery for agents. Marked untrustedContent: the fetched card is external, untrusted data.",
     tags: ["a2a", "agent2agent", "agent-card", "well-known", "discovery", "interop", "agents"],
     discovery: {
       bodyType: "json",
@@ -380,7 +380,7 @@ export const NETWORK_TOOLS = [
         properties: { url: { type: "string", description: "site root, domain, or a direct agent-card .json URL" } },
         required: ["url"],
       },
-      output: { example: { source: "https://agent402.tools/samples/a2a-agent-card.json", valid: true, errors: [], summary: { name: "Sample Weather Agent", skillCount: 1 } } },
+      output: { example: { source: "https://agent402.tools/samples/a2a-agent-card.json", valid: true, specVersion: "0.3", versionBasis: "protocolVersion is \"0.3.0\"", errors: [], summary: { name: "Sample Weather Agent", skillCount: 1 } } },
     },
     validateInput: (i) => { cardBaseOf(i); },
     handler: async (input) => {

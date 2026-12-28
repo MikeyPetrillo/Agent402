@@ -95,12 +95,12 @@ const DAILY = 26 * 3600_000; // a day plus slack for a late scheduled run
 // The daily paid check is the hosted service's. A self-hosted copy's rows and
 // notes say what a reading needs, not that one is taken.
 const HOSTED = isHostedService();
-const PROVEN = HOSTED ? ", proven daily by the paid canary." : ". Shown as measured once this server's operator records a paid check.";
+const PROVEN = HOSTED ? ", proven daily by our own paid check." : ". Shown as measured once this server's operator records a paid check.";
 const railComponentOf = (r, gated = false) => ({
   key: `rail_${railKey(r)}`,
   label: r.name,
   blurb: gated
-    ? `${r.asset} settlement on ${r.name}. A paid canary reading shows here once one is recorded.`
+    ? `${r.asset} settlement on ${r.name}. A paid check reading shows here once one is recorded.`
     : `Real ${r.asset} settlement on ${r.name}${PROVEN}`,
   asset: r.asset,
   staleAfterMs: DAILY,
@@ -276,7 +276,7 @@ export const COMPONENTS = [
   { key: "mcp", label: "MCP connector", blurb: "The hosted /mcp endpoint agents connect through.", staleAfterMs: QUARTER_HOURLY },
   { key: "paywall", label: "Paywall engaged", blurb: "Paid tools still answer 402 when unpaid, so nothing is given away by accident.", staleAfterMs: QUARTER_HOURLY },
   { key: "rails", label: "Payment rails", blurb: "The chains advertised in a live 402 challenge.", staleAfterMs: QUARTER_HOURLY },
-  { key: "settlement", label: HOSTED ? "Settlement (paid canary)" : "Settlement (paid check)", blurb: !HOSTED ? "A paid purchase the operator runs and records." : "A daily purchase paying real stablecoins across every supported chain (USDC, USDG on Robinhood Chain, USDC.e on Tempo).", staleAfterMs: DAILY },
+  { key: "settlement", label: HOSTED ? "Settlement (daily paid check)" : "Settlement (paid check)", blurb: !HOSTED ? "A paid purchase the operator runs and records." : "A daily purchase paying real stablecoins across every supported chain (USDC, USDG on Robinhood Chain, USDC.e on Tempo).", staleAfterMs: DAILY },
 ];
 
 const WINDOWS = [
@@ -486,7 +486,7 @@ export function observerLines(c) {
 export function staleLine(c) {
   const cur = c.current || {};
   if (cur.state === "unknown" && cur.reason === BEHIND_PEERS && Number.isFinite(cur.ageMs) && Number.isFinite(cur.peerAgeMs)) {
-    return `<p class="comp-b">${esc(`Not in the latest paid canary run: last observed ${ageStr(cur.ageMs)}, other rails ${ageStr(cur.peerAgeMs)}.`)}</p>`;
+    return `<p class="comp-b">${esc(`Not in the latest paid check: last observed ${ageStr(cur.ageMs)}, other rails ${ageStr(cur.peerAgeMs)}.`)}</p>`;
   }
   if (cur.state !== "unknown" || cur.reason !== "no recent observation" || !Number.isFinite(cur.ageMs)) return "";
   if (observerLines(c)) return "";
@@ -784,7 +784,7 @@ ${liveSection(snap.live, stats)}
 <li><b>Percentages carry their denominator.</b> 100% of three probes is a weaker claim than 100% of three thousand, and the page shows which one you are reading.</li>
 <li><b>Stale means unknown, not healthy.</b> A component whose most recent observation has aged out is reported as not measured. The paid call path has two observers; each one's reading and age is listed on its card, and one that has gone quiet is shown as not current.</li>
 <li><b>One observer cannot clear another's failure.</b> The two observers walk different proof-of-work challenges on the paid call path, so a failure either one records stands until that same observer sees the path work again.</li>
-${HOSTED ? `<li><b>Payment is proven with real money.</b> A daily canary buys tools across every supported chain and settles genuine USDC. <a href="${esc(CANARY_RUNS)}" rel="noopener">Runs are public</a>.</li>` : ""}
+${HOSTED ? `<li><b>Payment is proven with real money.</b> Every day we buy tools ourselves across every supported chain, in real USDC. <a href="${esc(CANARY_RUNS)}" rel="noopener">Runs are public</a>.</li>` : ""}
 <li><b>Incidents are derived, not authored.</b> The table above is computed from failed probes, so a bad day cannot be edited out.</li>
 </ul>
 </details>

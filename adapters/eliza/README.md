@@ -180,7 +180,8 @@ params, an unreachable catalog and no match are typed failures sent nowhere.
 | `AGENT402_MAX_RESULT_CHARS` | unset (no bound) | when set, a result JSON longer than this is an explicit `result_too_large` failure carrying the whole result in `data.result`; nothing partial reaches the text |
 
 Every paid call carries an `Idempotency-Key`, so a retried call replays the
-paid answer instead of paying twice. What the same key buys beyond tools:
+paid answer instead of paying twice (from a wallet, on Base and the other EVM
+chains). What the same key buys beyond tools:
 https://agent402.tools/docs#why. Other hosts: https://agent402.tools/guides/agent-hosts.
 
 ## License

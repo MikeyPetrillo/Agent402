@@ -84,7 +84,7 @@ const catalog = {
   ok(/href="\/leaderboard"/.test(sellSec) && !/Seller-One\.example|seller-two\.example|OTHER SELLERS/.test(html), "the home page links the seller board instead of rendering its rows");
   // The free tier is two lines in the agents card, pointing at the playground
   // where the free tools run; the in-page demo and its shell snippet are gone.
-  ok(/The pure-CPU tools are free:[\s\S]{0,400}<a class="btn btn-secondary btn-sm" href="\/playground"/.test(html) && !/id="hm-demo-/.test(html), "the free tier is stated in the agents card and links /playground");
+  ok(/Pure-CPU tools are free:[\s\S]{0,400}<a class="btn btn-secondary btn-sm" href="\/playground"/.test(html) && !/id="hm-demo-/.test(html), "the free tier is stated in the agents card and links /playground");
 }
 
 // --- honest fallback when no data is available -------------------------------
@@ -347,21 +347,20 @@ const catalog = {
 }
 
 // --- the title (the lead's) and the meta description -------------
-// The snippet a search result shows leads with what buyers pay for and offers
-// nothing by card, so no card switch can make a cached snippet untrue.
+// The snippet a search result shows leads with what buyers pay for, then the
+// shared payment sentence: card first while credits are on sale, else none.
 {
   ok(cardPayClause({ credits: true, storefront: true }) === "or by card" && cardPayClause({ credits: false, storefront: true }) === "reports and monitors also by card" && cardPayClause({ credits: false, storefront: false }) === "", "the card clause reads the switches that sell card (the social card uses it)");
   for (const credits of [true, false]) for (const storefront of [true, false]) for (const receipts of [true, false]) {
     const d = homeDescription({ credits, storefront, receipts });
-    ok(!/card/i.test(d) && /^AI chat, images, video and blockchain data for AI agents, /.test(d) && /Paid per call over x402 and MPP\.$/.test(d) && !/'/.test(d), `the description leads with what buyers pay for and offers nothing by card (credits ${credits}, storefront ${storefront}, receipts ${receipts})`);
-    ok(d.length >= 120 && d.length <= 155, `the description is 120 to 155 characters (${d.length} chars)`);
+    ok(d === `AI chat, images, video and blockchain data for AI agents, plus 500+ more tools. ${payLine({ cards: credits, mpp: true })}` && !/API key/i.test(d), `the description leads with what buyers pay for, then the shared payment sentence (credits ${credits}, storefront ${storefront}, receipts ${receipts})`);
+    ok(/by card, or from a wallet/.test(d) === credits && d.length >= 110 && d.length <= 155, `card is named only while credits are on sale, in 110 to 155 characters (${d.length} chars)`);
   }
-  ok(homeDescription({ receipts: true }) === "AI chat, images, video and blockchain data for AI agents, plus 500+ more tools. No API key, and a price before you pay. Paid per call over x402 and MPP." && homeDescription({ receipts: false }) === homeDescription({ receipts: true }), "the meta description, word for word");
   // A boot that offers no MPP names x402 alone, in the snippet as in the lead.
   for (const receipts of [true, false]) {
-    const d = homeDescription({ receipts, mpp: false });
-    ok(!/MPP/.test(d) && /Paid per call over x402\.$/.test(d) && d.length >= 120 && d.length <= 155, `with MPP off the description names x402 alone, in 120 to 155 characters (receipts ${receipts ? "on" : "off"}, ${d.length} chars)`);
-    const off = ledgerHomePage(BASE_URL, catalog, {}, {}, [], { receipts, mpp: false });
+    const d = homeDescription({ receipts, mpp: false, credits: false });
+    ok(!/MPP/.test(d) && /from a wallet over x402\.$/.test(d) && d.length >= 110 && d.length <= 155, `with MPP off the description names x402 alone, in 110 to 155 characters (receipts ${receipts ? "on" : "off"}, ${d.length} chars)`);
+    const off = ledgerHomePage(BASE_URL, catalog, {}, {}, [], { receipts, mpp: false, credits: false });
     const m = (off.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
     ok(m === d && !/MPP/.test(m), `the home page rendered with MPP off carries that description (${m.slice(0, 80)}...)`);
   }
@@ -370,7 +369,9 @@ const catalog = {
   const page = ledgerHomePage(BASE_URL, catalog, {}, {}, [], { receipts: true });
   const meta = (page.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
   const title = (page.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
-  ok(meta === homeDescription({ receipts: true }) && !/card/i.test(meta), `the rendered home description is the scoped one, with no card offer (${meta})`);
+  ok(meta === homeDescription({ receipts: true, credits: false }) && !/card/i.test(meta), `with credits not on sale the rendered home description offers no card (${meta})`);
+  const sold = (ledgerHomePage(BASE_URL, catalog, {}, {}, [], { credits: true }).match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  ok(sold === homeDescription({ credits: true }) && /Pay per call by card, or from a wallet over x402 and MPP\.$/.test(sold), `with credits on sale it names the card first (${sold})`);
   ok(title === LEAD_TITLE && title.length <= 60, `the home title is the lead's, in 60 characters or fewer (${title.length}: ${title})`);
   for (const [tag, want] of [['property="og:title"', title], ['name="twitter:title"', title], ['property="og:description"', meta], ['name="twitter:description"', meta]]) {
     const got = (page.match(new RegExp(`<meta ${tag} content="([^"]*)"`)) || [])[1];

@@ -413,7 +413,7 @@ for (const slug of [...Object.keys(RETIRED_PACKS)]) ok(snapshot.packs.has(slug),
 const gated = await envGatedSegments();
 
 // --- the wire, on a free boot ------------------------------------------------------
-const booting = bootServer({ stores: false, timeoutMs: 90_000, env: { FREE_MODE: "true", BASE_URL: "http://agent402.test", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", KALSHI_TOOLS: "" } })
+const booting = bootServer({ stores: false, timeoutMs: 90_000, env: { FREE_MODE: "true", A2A_ENDPOINT: "on", BASE_URL: "http://agent402.test", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", KALSHI_TOOLS: "" } })
   .catch((e) => { console.error(e.message); return null; });
 let base = "";
 try {

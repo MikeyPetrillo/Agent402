@@ -94,7 +94,7 @@ try {
   const free = (pricing.endpoints || []).filter((e) => e.computePayable);
   ok(free.length > 150, `found the compute-payable tools to check (${free.length})`);
 
-  const spec = await (await fetch(`${B}/openapi.json`)).json();
+  const spec = await (await fetch(`${B}/openapi-full.json`)).json();
   const exampleFor = (path, method) => {
     const op = spec.paths?.[path]?.[method.toLowerCase()];
     const body = op?.requestBody?.content?.["application/json"]?.example;

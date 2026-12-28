@@ -8,6 +8,7 @@ import { STYLE_OPEN } from "./style-hash.js";
 import { sellablePacks } from "./credits.js";
 import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack, recommendParts } from "./credits-coverage.js";
 import { creditsNotReadyHere, creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsPayPlain, creditsCryptoOn, CREDITS_OTHER_METHODS } from "./credits-sales.js";
+import { newsletterFormHtml, newsletterScript } from "./newsletter-form.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 // /refunds (src/help-pages.js REFUNDS_PATH; typed here so the two pages do not import each other).
@@ -15,8 +16,13 @@ const REFUNDS_PATH = "/refunds";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { cardReportsOnSale } from "./human-checkout.js";
 import { startTemplate, START_CSS } from "./credits-start.js";
+import { CREDITS_RUN_CSS, backToToolHtml, toolCameFrom } from "./credits-run.js";
 import { connectorInstallLink, START_FREE_PLAN_NOTE, START_TEAM_NOTE } from "./start-page.js";
 import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
+
+/** What a buyer reads back from a checkout they left: on /credits and on the
+ *  connector's sign-in page. The balance page's script carries the same words. */
+export const CHECKOUT_CANCELED = "Checkout was canceled. Your card was not charged.";
 
 // The how-it-works example is one real catalog route: its method, path, body
 // and the balance after one call are read from the catalog entry, so the
@@ -91,6 +97,7 @@ export const CREDITS_CSS = `
   .cr-buy .btn{white-space:nowrap;min-height:44px}
   .cr-pack .err{grid-column:1/-1;margin:0;min-height:0}
   .cr-pack .err:empty{display:none}
+  .cr-canceled{margin:var(--sp-4h) 0 0;padding:var(--sp-3) var(--sp-4);border:1px solid var(--hairline);border-left:3px solid var(--accent);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);line-height:1.5}
   .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:var(--sp-4h) 0 0}
   .cr-check a{overflow-wrap:anywhere}
   @media (max-width:600px){.trust{gap:var(--sp-1) var(--sp-4)}.cr-claude{padding:var(--sp-4) var(--sp-4)}.cr-claude .btn{width:100%;justify-content:center}.cr-claude>div{flex-basis:100%}.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:var(--sp-3h)}.cr-cov{grid-column:1/-1;grid-row:2}}
@@ -119,6 +126,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   // The picker (no script: a GET form whose answer is drawn here; with
   // script, assets/js/credits.js answers as the boxes change).
   const pick = readPick(query);
+  const cameFrom = toolCameFrom(query.tool, catalog);
   const rec = salesEnabled && pick.asked ? recommendPack(catalog, packList, { jobs: pick.jobs, pace: pick.pace || DEFAULT_PACE }) : null;
   const recParts = recommendParts(rec);
   const row = (k) => {
@@ -139,7 +147,8 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <h2 id="pick-h">Not sure which pack?</h2>
     <p class="cr-pick-lead">Pick what you want done and how often.</p>
     <form method="get" action="/credits#pick" id="pick-form" data-jobs="${esc(JSON.stringify(jobs.map((j) => ({ id: j.id, priceUsd: j.priceUsd }))))}" data-packs="${esc(JSON.stringify(packList.map((k) => ({ id: k.id, label: k.label, usd: k.usd }))))}" data-paces="${esc(JSON.stringify(PACES.map((x) => ({ id: x.id, perDay: x.perDay }))))}" data-days="${LAST_AT_LEAST_DAYS}">
-      <fieldset><legend>Jobs</legend>
+${cameFrom ? `      <input type="hidden" name="tool" value="${esc(cameFrom.slug)}">
+` : ""}      <fieldset><legend>Jobs</legend>
         <div class="cr-opts">${jobs.map((j) => `<label class="cr-opt"><input type="checkbox" name="jobs" value="${esc(j.id)}"${pick.jobs.includes(j.id) ? " checked" : ""}> ${esc(j.label)}</label>`).join("")}</div>
       </fieldset>
       <fieldset><legend>Pace</legend>
@@ -176,6 +185,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
     <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> ' + unspentRefundTrust() + '</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>${salesEnabled ? "" : `
     <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>`}
+    ${salesEnabled && query.canceled !== undefined ? `<p class="cr-canceled" id="checkout-note" role="status">${CHECKOUT_CANCELED}</p>` : ""}${salesEnabled ? backToToolHtml(cameFrom) : ""}
   </section>${salesEnabled && connector ? connectorBox(baseUrl) : ""}
   <section>
     ${salesEnabled && creditsPersonalUsOn() ? `<p class="cr-who" id="credits-personal"><strong>Buying for yourself?</strong> ${personalUseNote()}</p>` : ""}
@@ -243,7 +253,7 @@ ${ledgerFooterCompact()}
 
 /** What the page says of an unspent balance: the hosted service's promise, or
  *  on a copy what the software does and the operator's own terms. */
-function unspentRefundTrust(who = operatorIdentity()) {
+export function unspentRefundTrust(who = operatorIdentity()) {
   if (who.hosted) return "Unspent balance refunded on request";
   return `Ask for an unspent balance back from your balance page${who.refundUrl ? ` (<a href="${esc(who.refundUrl)}" rel="noopener" style="color:inherit;">the operator's refund terms</a>)` : ""}`;
 }
@@ -267,22 +277,22 @@ const THANKS_CSS = `
   .th-key{margin-top:var(--sp-6);padding-top:var(--sp-5);border-top:1px solid var(--hairline)}
   @media (min-width:600px){.status .report-actions>*{flex:0 1 auto}}
 `;
-export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn(), start = [] } = {}) {
+export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn(), start = [], tool = null } = {}) {
   const body = `
 <div class="wrap ml-col" style="padding-top:var(--head-top);">
   ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your credits", "/credits/thanks"]])}
-  <header class="page-head"><h1>Your credits</h1></header>
+  <header class="page-head"><h1>Your credits</h1>${backToToolHtml(tool, { hidden: true })}</header>
   <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}" data-install="${esc(connectorInstallLink(`${baseUrl}${CREDITS_CONNECTOR_PATH}`))}"` : ""}><div class="status"><h2><span class="spin"></span>Loading your credits…</h2><p>One moment.</p></div></div>
   <noscript>${STYLE_OPEN}#app{display:none}#app~.note{visibility:visible!important}</style><p>This page needs JavaScript to show your key. We also email it to you.</p></noscript>
   ${connector ? `<p class="note">${esc(CLAUDE_PLAN_NOTE)}</p>` : ""}
   <div id="start-here"></div>
-  ${startTemplate(start, { connector, primary: false })}
+  ${startTemplate(start, { connector, primary: false })}${newsletterFormHtml({ source: "thanks", box: true })}${newsletterScript()}
 </div>
-${ledgerFooterCompact()}
-${start.length ? `<script src="/js/credits-start.js"></script>` : ""}<script src="/js/credits-thanks.js"></script>`;
+${ledgerFooterCompact({ newsletter: false })}
+${start.length ? `<script src="/js/credits-run.js"></script><script src="/js/credits-start.js"></script>` : ""}<script src="/js/credits-thanks.js"></script>`;
   return ledgerShell({
     title: "Your credits - Agent402",
     description: "Your Agent402 prepaid credits key.",
-    canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + THANKS_CSS + START_CSS, body, robots: "noindex, nofollow",
+    canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + THANKS_CSS + START_CSS + CREDITS_RUN_CSS, body, robots: "noindex, nofollow",
   });
 }

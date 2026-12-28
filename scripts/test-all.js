@@ -13,6 +13,7 @@ import { clientTimeoutMs, slugOfApiPath } from "./lib/browser-call-budget.js";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
 import { IMAGES_FAST_TOOLS } from "../src/tools/llm-images-fast-kit.js";
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 
 const TARGET = process.env.TARGET_URL || "http://127.0.0.1:3000";
 
@@ -438,7 +439,7 @@ async function waitForIndexReady(target, { maxMs = Number(process.env.TEST_ALL_I
   if (ix.waitedMs > 1000) console.log(`seller index ${ix.state} after ${Math.round(ix.waitedMs / 1000)}s`);
 }
 
-const spec = await (await fetch(`${TARGET}/openapi.json`)).json();
+const spec = await fetchFullOpenapi(TARGET); // the request examples
 const paths = Object.entries(spec.paths);
 
 let strictPass = 0, strictFail = 0, lenient = 0, serverErr = 0;

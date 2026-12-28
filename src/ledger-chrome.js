@@ -1,4 +1,5 @@
 import { RAILS_AMP, RAILS_OS, RAILS, railHasPage, railKey, liveRails, onOwnRails } from "./rails.js";
+import { newsletterOn, newsletterFormHtml, newsletterScript, NEWSLETTER_CSS } from "./newsletter-form.js";
 import { BEARER_PAGE_PATH, beaconRefusedPath } from "./bearer-paths.js";
 import { metaTitle, metaDescription } from "./seo-meta.js";
 import { ogSectionFor } from "./og-cards.js";
@@ -13,7 +14,7 @@ import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-
 import { lowerSameLength } from "./text-fold.js";
 import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { awsPresence } from "./aws-presence.js";
-import { sellerAdsForSale, SELLER_ADS_PATH } from "./sponsored-switch.js";
+import { sellerAdsForSale, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH } from "./sponsored-switch.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
 import { STYLE_OPEN } from "./style-hash.js";
@@ -767,7 +768,7 @@ a { color: inherit; }
 .mlc-fg > .ml-foot-links > a, .mlc-fg > .ml-foot-links > button { margin-right: 0; }
 @media (max-width: 760px) { .mlc-fgroups { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: var(--sp-3h) var(--sp-5); } }
 .mlc-gpc { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; }
-.ml-foot-marks { margin: var(--sp-3) 0 0; padding-top: var(--sp-3); border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
+${newsletterOn() ? NEWSLETTER_CSS : ""}.ml-foot-marks { margin: var(--sp-3) 0 0; padding-top: var(--sp-3); border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
 .mlc-minhead { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); }
 .mlc-minhead-in { max-width: 1180px; margin: 0 auto; padding: var(--sp-3h) var(--sp-6); display: flex; align-items: center; gap: var(--sp-3); color: var(--ink); }
 @media (max-width: 600px) { .mlc-foot-in, .mlc-minhead-in { padding-left: var(--sp-4) !important; padding-right: var(--sp-4) !important; } }
@@ -858,14 +859,13 @@ a { color: inherit; }
      .mlr-host stays on one line and ends in an ellipsis instead (market-page.js
      ROSTER_CSS); its title carries the whole host. */
   .lb-name, .lb-addr, .mlr-name, .lb-addr a, :not(.ml-code) > pre, :not(.ml-code) > pre code { overflow-wrap: anywhere !important; word-break: break-word !important; }
-  /* The code block component never splits a word: a plain block scrolls inside its own box, a wrap block
-     breaks at its spaces and at the <wbr> seams codeBlock() puts after a URL's / and . (an address to paste).
-     Its width comes from its column, never from its longest line (inline-size containment), so a long
+  /* A code block shows its whole line on a phone: it breaks at its spaces and at the <wbr> seams codeBlock()
+     and site-chrome.js put after a long token's / . - and the like, never inside a word (what is copied has
+     no break). A line that ran past the edge read as cut off, with nothing to say it scrolled; only a run
+     with no seam that is wider than the box still scrolls inside it. Its width comes from its column, never from its longest line (inline-size containment), so a long
      line cannot widen the page. */
   .ml-code { contain: inline-size; }
-  /* A wrap block (codeBlock wrap: a command to paste) breaks at its spaces
-     only: a token split mid-word pastes broken, so a token wider than the
-     phone scrolls inside its own block instead. */
+  div.ml-code > pre { white-space: pre-wrap; }
   /* Inline code keeps whole words: it breaks at the <wbr> points site-chrome.js
      adds after its punctuation (and between camelCase words), and only a run
      with no break point at all (a hash, an address) splits where it must.
@@ -979,7 +979,7 @@ main:focus, main:focus-visible { outline: none !important; }
 .ml-code-head > .ml-code-copy { position: static; }
 .ml-code-copy { position: absolute; top: 7px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 36px; padding: var(--sp-1) var(--sp-2); background: var(--panel); color: var(--on-panel); border: 1px solid var(--on-panel-faint); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1; cursor: pointer; }
 /* On a phone a long line runs the full width, under the button: the code starts below it instead. */
-@media (max-width: 560px) { .ml-code[data-copy]:not(:has(> .ml-code-head)) > pre { padding-top: calc(var(--tap-min) + var(--sp-3)); } }
+@media (max-width: 560px) { .ml-code[data-copy]:not(:has(> .ml-code-head)) > pre { padding-top: calc(var(--tap-min) + var(--sp-3)); padding-right: var(--sp-4h); } }
 .ml-code-copy:hover { border-color: var(--on-panel); }
 .ml-code-copy.is-done { color: var(--accent-lit); border-color: var(--accent-lit); }
 /* Touch targets (DESIGN.md "Controls and focus"): on a coarse pointer the header's brand link, theme
@@ -1006,6 +1006,8 @@ main:focus, main:focus-visible { outline: none !important; }
   .ml-cell-link { display: inline-flex; align-items: center; min-height: var(--tap-min); }
   /* A link that stands on its own (marked by site-chrome.js), and a disclosure row. */
   .ml-tap44 { display: inline-flex !important; align-items: center; justify-content: center; min-height: var(--tap-min) !important; min-width: var(--tap-min); }
+  /* The same link drawn with a bottom border: the rule stays under the words, not at the foot of the 44px box. */
+  .ml-tap44u { border-bottom: 0 !important; text-decoration: underline !important; text-decoration-color: var(--ml-rule, currentColor) !important; text-decoration-thickness: 1px !important; text-underline-offset: 4px; }
   .ml-tap44b { display: flex !important; align-items: center; min-height: var(--tap-min) !important; min-width: var(--tap-min); }
   .ml-card.ml-tap44b { align-items: stretch; }
   summary { min-height: var(--tap-min); }
@@ -1426,11 +1428,11 @@ export function sectionTabs(path) {
   const panel = section && section !== "docs" ? navPanels()[section] : null;
   const rows = section === "reports" ? REPORTS_TABS : panel ? panel.cols.flat().flatMap((g) => g.rows).filter(([h]) => sectionFor(h) === section) : [];
   if (rows.length < 2) return "";
-  const p = pathKey(path);
+  const p = pathKey(path) === SELLER_AD_MANAGE_PATH ? SELLER_ADS_PATH : pathKey(path); // a seller's private ad page sits under Advertise
   const exact = rows.find(([h]) => h === p);
   const near = exact || rows.filter(([h]) => p.startsWith(`${h}/`)).sort((a, b) => b[0].length - a[0].length)[0] || (section === "marketplace" ? rows.find(([h]) => h === "/marketplace") : null);
   const name = { tools: "Tools", reports: "Reports", marketplace: "Marketplace", sell: "Sell" }[section];
-  const tabs = rows.map(([h, label]) => `<a href="${esc(h)}"${near && near[0] === h ? ` aria-current="${exact ? "page" : "true"}"` : ""}>${esc(label)}</a>`).join("");
+  const tabs = rows.map(([h, label]) => `<a href="${esc(h)}"${near && near[0] === h ? ` aria-current="${exact && pathKey(path) === p ? "page" : "true"}"` : ""}>${esc(label)}</a>`).join("");
   return `<nav class="ml-tabs" aria-label="${esc(name)} pages"><div class="ml-tabs-in">${tabs}</div></nav>`;
 }
 
@@ -1587,7 +1589,9 @@ function nav(activePath, credits = true) {
 // The commit this server was built from, linked in the footer as the source
 // of the running version (read once: a build's commit does not change).
 const RUNNING_SOURCE = runningSourceUrl();
-export function ledgerFooterCompact({ credits = true } = {}) {
+// `newsletter` false leaves the signup form out (a page that draws its own, or a
+// notice about the newsletter itself); with it off there is none to draw.
+export function ledgerFooterCompact({ credits = true, newsletter = true } = {}) {
   // Who runs this server (src/operator-identity.js): the hosted service names
   // its company; any other server names its own operator, or says it is run
   // by its operator, and carries none of the hosted company's contact links.
@@ -1611,7 +1615,8 @@ export function ledgerFooterCompact({ credits = true } = {}) {
   // test-mcp-self-consistency reads our published text to check an agent can
   // find what we say exists.
   return `<footer class="mlc-foot">
-  <div class="mlc-foot-in">
+  <div class="mlc-foot-in">${newsletter && newsletterOn() ? `
+    ${newsletterFormHtml({ source: "footer", card: false })}${newsletterScript()}` : ""}
     <div class="mlc-foot-row">
       <a href="/" class="ml-foot-brand mlc-foot-brand">${brandMark(20, "f")}<span class="mlc-foot-name">${esc(ownSiteName() || "Agent402")}</span></a>
       <span class="ml-foot-links"><a href="/reports" class="mlc-fl">reports</a><a href="/monitors" class="mlc-fl">monitors</a><a href="/tools" class="mlc-fl">tools</a>${DECIDE_LIVE ? `<a href="/decide" class="mlc-fl">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" class="mlc-fl">credits</a>` : ""}<a href="/pricing" class="mlc-fl">pricing</a><a href="/marketplace" class="mlc-fl">marketplace</a><a href="/revenue" class="mlc-fl">transactions</a><a href="/sell" class="mlc-fl">sell</a><a href="/docs" class="mlc-fl">docs</a><a href="/search" class="mlc-fl">search</a></span>

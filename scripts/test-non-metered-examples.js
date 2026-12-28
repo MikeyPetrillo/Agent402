@@ -56,6 +56,7 @@ import { realpathSync, readFileSync } from "node:fs";
 import { SKILL_PACKS } from "../src/skills.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const EXTERNAL = Boolean(process.env.TARGET_URL);
@@ -1338,7 +1339,7 @@ async function main() {
   ok(true, `server healthy at ${TARGET}`);
 
   const pricing = await (await fetch(`${TARGET}/api/pricing`)).json();
-  const spec = await (await fetch(`${TARGET}/openapi.json`)).json();
+  const spec = await fetchFullOpenapi(TARGET); // the request examples
   const scope = strictScope(spec, pricing);
   const { excluded } = scope;
   let { work } = scope;

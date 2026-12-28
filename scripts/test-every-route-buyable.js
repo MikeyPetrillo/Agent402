@@ -17,7 +17,7 @@
 // operator-tagged settle preference. Then, for EVERY route /api/pricing
 // lists, with its published example (its keep-alive fromInput when it has
 // one, else its listing-pass input from scripts/listing-inputs.json, else its
-// /openapi.json example):
+// /openapi-full.json example):
 //
 //   1. the unpaid 402 is read and every accept it carries is a leg: a
 //      (network, scheme) pair, plus the tagged Solana leg when Solana is
@@ -409,7 +409,7 @@ try {
   const pricing = await (await realFetch(`${URL0}/api/pricing`)).json();
   const offered = pricing.payment?.networks || [];
   const missingRails = railNames.filter((n) => !offered.includes(n));
-  const spec = await (await realFetch(`${URL0}/openapi.json`)).json();
+  const spec = await (await realFetch(`${URL0}/openapi-full.json`)).json();
   const examples = rb.examplesFromSpec(spec);
   const inputs = lp.parseInputs(JSON.parse(readFileSync(new URL("scripts/listing-inputs.json", ROOT), "utf8")), "scripts/listing-inputs.json");
   const clip = new Uint8Array(await (await realFetch(`${URL0}/fixtures/sample-speech.wav`)).arrayBuffer());

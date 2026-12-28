@@ -51,6 +51,7 @@ ok(ownOriginOnlyKey("/API/Onramp-Link/") === "/api/onramp-link", "a path is judg
   const { fileURLToPath } = await import("node:url");
   const ROOT = fileURLToPath(new URL("..", import.meta.url));
   const CALLER_CHOSEN = {
+    "src/a2a-http.js": "the A2A endpoint: a new message and one on a waiting task",
     "src/server.js": "the dispatcher's path guard (OWN_ORIGIN_ONLY_PATHS) on every catalog route and /ref copy",
     "src/mcp-http.js": "catalog.call and the flagships refuse the mark for a page on another site",
     "src/aws-marketplace-gate.js": "the /aws front door refuses the mark (awsIneligibility)",

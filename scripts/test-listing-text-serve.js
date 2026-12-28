@@ -384,7 +384,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   // The ?seller= answer is built by sellerRecordAsServed, which the route serves
   // and the seller's-eye check reads (src/seller-eye.js).
   const seller = src.slice(src.indexOf("function sellerRecordAsServed(detail) {"), src.indexOf("function sellerRecordAsServed(detail) {") + 600);
-  ok(/return screenSellerDetailForServe\(\{ \.\.\.sellerRow, tools,/.test(seller) && /\.json\(sellerRecordAsServed\(detail\)\)/.test(src), "/api/index?seller= serves through screenSellerDetailForServe");
+  ok(/return screenSellerDetailForServe\(\{ \.\.\.sellerRow, tools,/.test(seller) && /\.json\(\{\s*\.\.\.sellerRecordAsServed\(detail\),\s*\.\.\.\(moved \? \{ movedFrom: moved\.from,/.test(src), "/api/index?seller= serves through screenSellerDetailForServe");
 }
 
 // --- sellers.list: the name against the directive rules, the address screened ---

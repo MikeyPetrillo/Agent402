@@ -121,6 +121,7 @@
 // Exit: 0 nothing missing, nothing selected, or every selected buy settled
 // (registry ingestion lag is theirs); 1 a selected buy failed; 2 misconfigured
 // or the preflight refused (nothing spent).
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 import { pushAll } from "./lib/spread-safe.js";
 import { createHmac } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -624,7 +625,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
   const before = await measure({ ...measureOpts, log });
   log("");
   log(renderTable(before));
-  const spec = await (await fetchImpl(`${target}/openapi.json`, { signal: AbortSignal.timeout(60_000) })).json();
+  const spec = await fetchFullOpenapi(target, { fetchImpl });
   const examples = examplesFromOpenapi(spec);
   // A route on the OpenAI transcription wire takes a multipart `file` part:
   // its body is published as multipart/form-data, and its example marks that
@@ -670,6 +671,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
   log(`\n${leg}: ${plan.missing} missing · ${plan.selected.length} selected · ${plan.skipped.length} skipped`);
   for (const r of plan.selected) log(`  BUY   ${r.method.padEnd(4)} ${r.path.padEnd(40)} $${r.priceUsd.toFixed(3)}${quoteNote(r)}`);
   for (const r of plan.skipped) log(`  SKIP  ${r.method.padEnd(4)} ${r.path.padEnd(40)} $${Number(r.priceUsd || 0).toFixed(3)}  ${r.why}`);
+  // Left out before selection (they are sold on no chain): named, so a reader
+  // sees they were passed over and not lost.
+  for (const r of before.routes.filter((x) => x.creditsOnly)) log(`  LEFT OUT  ${r.method} ${r.path}  paid from a credits key only: its 402 offers no wallet payment, so it is never bought or read in the preflight`);
   log(`\nestimated spend (list prices plus premium, 402 quotes for quoted routes): $${plan.estimateUsd.toFixed(3)} over ${plan.selected.length} buys`);
   if (!plan.missing) { log(`nothing missing: every route sold on ${chain.name} has a ${registry} row`); return 0; }
   if (!plan.selected.length) { log(`nothing to buy: ${plan.missing} missing, every one skipped (see SKIP above)`); return 0; }

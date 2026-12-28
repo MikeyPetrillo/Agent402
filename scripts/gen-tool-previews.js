@@ -17,6 +17,7 @@
 // made from (the example input, the source) and the answer's shape, so a
 // changed example or answer shape fails scripts/test-tool-previews.js until
 // the file is regenerated; a value that differs run to run does not.
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
@@ -45,7 +46,7 @@ function pngSize(buf) {
 /** Build every preview against a running server at `url`. */
 export async function buildPreviews(url, { slugs = PREVIEW_SLUGS } = {}) {
   const pricing = await (await fetch(`${url}/api/pricing`)).json();
-  const openapi = await (await fetch(`${url}/openapi.json`)).json();
+  const openapi = await fetchFullOpenapi(url);
   const bySlug = new Map((pricing.endpoints || []).map((e) => [e.slug, e]));
   const previews = {};
   const problems = [];

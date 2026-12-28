@@ -44,7 +44,7 @@ ok(bp && Object.hasOwn(bp.properties, "__proto__") && ({}).type === undefined &&
   const mid = boundDiscoveryBlock(block, size(block) - 20);
   ok(mid.output.schema === undefined && mid.output.example === example, "just over the budget: the output schema goes, the example stays");
   const tight = boundDiscoveryBlock(block, 300);
-  ok(tight.output.schema === undefined && tight.output.example.truncated === true && /openapi\.json/.test(tight.output.example.note), "well over the budget: the example becomes the truncation note and no schema survives");
+  ok(tight.output.schema === undefined && tight.output.example.truncated === true && /openapi-full\.json/.test(tight.output.example.note), "well over the budget: the example becomes the truncation note and no schema survives");
   ok(block.output.schema && block.output.example === example, "the caller's block is not mutated");
   ok(boundDiscoveryBlock(null, 100) === null, "no block, no change");
   // A long input string (an inline image) gives way before the sample output:
@@ -52,7 +52,7 @@ ok(bp && Object.hasOwn(bp.properties, "__proto__") && ({}).type === undefined &&
   const img = "iVBOR" + "A".repeat(1500);
   const withImage = { ...block, input: { prompt: "p", image: img } };
   const kept = boundDiscoveryBlock(withImage, size({ ...withImage, input: { prompt: "p", image: "x".repeat(60) }, output: { type: "json", example } }));
-  ok(kept.output.example === example && kept.output.schema === undefined && kept.input.prompt === "p" && /^<\d+ characters; the full example is in \/openapi\.json>$/.test(kept.input.image), `a long input string is shortened so the sample output stays (${JSON.stringify(kept.input).slice(0, 90)})`);
+  ok(kept.output.example === example && kept.output.schema === undefined && kept.input.prompt === "p" && /^<\d+ characters; full example: \/openapi-full\.json>$/.test(kept.input.image), `a long input string is shortened so the sample output stays (${JSON.stringify(kept.input).slice(0, 90)})`);
   const lost = boundDiscoveryBlock(withImage, 300);
   ok(lost.output.example.truncated === true && lost.input.image === img, "control: when the shortened input still does not fit, the example becomes the note and the input is left whole");
   const noLong = boundDiscoveryBlock({ ...block, input: { task: "x" } }, size(block) - 20);

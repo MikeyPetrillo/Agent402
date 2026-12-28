@@ -43,8 +43,12 @@ agentcore add gateway-target \
 agentcore deploy --yes
 ```
 
-`openapi.json` is OpenAPI 3.1 with one `operationId` per route and no
-`oneOf`/`anyOf`/`allOf`, the shape AgentCore's importer accepts.
+`openapi.json` is OpenAPI 3.1 with one `operationId` per route and no `anyOf`
+or `allOf`. Five operations use `oneOf` in their request body, which AWS's
+documentation lists as [not supported for OpenAPI targets](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-schema-openapi.html):
+`POST /v1/images/edits`, `POST /v1/pro/images/edits`, `POST /api/policy-finder`,
+`POST /api/policy-alert` and `POST /api/email-guard`. If the import refuses them,
+remove those five paths from the file; the MCP target above reaches the same tools.
 
 ## Paying for a tool
 

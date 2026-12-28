@@ -20,7 +20,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 import { stripScripts } from "./lib/html-text.js";
-import { SEARCH_PATH, SEARCH_QUERY_MAX, SEARCH_GROUP_MAX, SEARCH_EXAMPLES, searchQueryOf, searchTerms, searchPages, searchPage } from "../src/search-page.js";
+import { SEARCH_PATH, SEARCH_QUERY_MAX, SEARCH_GROUP_MAX, SEARCH_EXAMPLES, searchQueryOf, searchTerms, searchPages, searchPage, searchMatchedNothing, SEARCH_OTHERS_MAX } from "../src/search-page.js";
 
 const BASE = "http://127.0.0.1:10402"; // printed, never dialed
 let pass = 0, fail = 0;
@@ -49,14 +49,16 @@ ok(searchTerms("word ".repeat(400) + Array.from({ length: 200 }, (_, i) => `t${i
     {
       // Its words: the heading is ours, nothing reads as a paid placement, and it promises nothing.
       const words = card.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      ok((card.match(/<h[1-6][^>]*>[^<]*<\/h[1-6]>/g) || []).join("") === "<h2>Advertise here</h2>" && !/\bAds?\b|\bAD\b/.test(words) && !/sponsor|promoted|paid for by/i.test(words) && !/rel="sponsored/.test(card), "the card's one heading is exactly Advertise here, and it carries no Ad label");
-      ok(/For businesses based in the United States/.test(words) && /one labeled ad that can show after the results of matching tool searches/.test(words) && /paid by card/.test(words) && !/can place/.test(words), "the card says who it is for, what is sold and how it is paid, as an offer");
+      ok((card.match(/<h[1-6][^>]*>[^<]*<\/h[1-6]>/g) || []).join("") === "<h2>Advertise to AI agents</h2>" && !/\bAds?\b|\bAD\b/.test(words) && !/sponsor|promoted|paid for by/i.test(words) && !/rel="sponsored/.test(card), "the card's one heading is exactly Advertise to AI agents, and it carries no Ad label");
+      ok(/For businesses in almost every country/.test(words) && /It can show to agents after matching tool searches on our API and MCP connector/.test(words) && /paid by card/.test(words) && !/can place/.test(words), "the card says who it is for, what is sold and how it is paid, as an offer");
       ok(!/visitor|reader|impression|view|click|sale|traffic|reach|guarantee|best|top\b|only|now\b|today|limited|hurry/i.test(words) && (words.match(/\d[\d,.]*/g) || []).join(" ") === "10 7", "the card holds no number of visitors, no promise and no number but the price and the days");
       // The price, the days and the link are the caller's, escaped; a typed literal fails here.
       const otherPage = searchPage(BASE, { q: "x402", catalog: {}, adSpace: { price: "$25<b>", days: 14, href: "/sell/ads?a=1&b=<2>" } });
       const o = otherPage.slice(otherPage.indexOf('<section class="sp-group sp-house"'));
       const other = o.slice(0, o.indexOf("</section>"));
       ok(/<span class="sp-house-fig">\$25&lt;b&gt;<\/span> for 14 days, paid by card</.test(other) && /href="\/sell\/ads\?a=1&amp;b=&lt;2&gt;"/.test(other) && !/\$10|7 days|<b>|href="\/sell\/ads"/.test(other), "the card's price, days and link come from the server, escaped");
+      const usdc = searchPage(BASE, { q: "x402", catalog: {}, adSpace: { ...adSpace, pay: "by card, or in USDC where the checkout offers it" } });
+      ok(/<\/span> for 7 days, paid by card, or in USDC where the checkout offers it</.test(usdc), "how it is paid comes from the server too");
       ok(at > own.lastIndexOf('<ul class="sp-list">') && at > own.lastIndexOf("</ul>") && !/\u2014|\sstyle=|<img|<script|url\(/.test(card), "the card is after the last result list, with no em dash, style attribute, image or script");
       const css = own.slice(own.indexOf(".sp-house{"), own.indexOf("}}", own.indexOf(".sp-house{")));
       ok(/\.sp-house\{[^}]*border:1px dashed var\(--dash\)/.test(css) && !/background|var\(--accent|var\(--card\)|radius-pill|#[0-9a-f]{3,8}\b|rgb/i.test(css) && !/\.sp-house/.test(plain) && !/\.sp-ad\{/.test(own), "the card is a dashed outline on the page ground: no fill, no accent, no color of its own, and its CSS ships only with it");
@@ -109,6 +111,19 @@ ok(searchTerms("word ".repeat(400) + Array.from({ length: 200 }, (_, i) => `t${i
     ok(cardOf(page(null)) === "" && cardOf(page({ sponsored: [] })) === "" && cardOf(searchPage(BASE, { q: "hash text", catalog, sponsoredFor: () => { throw new Error("x"); } })) === "" && cardOf(searchPage(BASE, { q: "zzzqqqxxy", catalog, sponsoredFor: () => outsideAd })) === "" && cardOf(searchPage(BASE, { sponsoredFor: () => outsideAd })) === "" && /class="sp-group sp-house"/.test(page(null, { adSpace: { price: "$10", days: 7, href: "/sell/ads" } })) && !/sp-house/.test(page(outsideAd, { adSpace: { price: "$10", days: 7, href: "/sell/ads" } })), "control: no card with no ad, an empty or failed answer, no match or no query; the house card shows only when no ad does");
   }
   ok(/Nothing matched zzzqqqxxy\./.test(html) && !/class="sp-group"/.test(html), "a query with no match says so and lists nothing");
+  ok(/<a href="\/marketplace\/tools\?q=zzzqqqxxy" rel="nofollow">Search other sellers for the same words<\/a>/.test(html), "and links the search of other sellers with the same words");
+  {
+    // Rows of the tool directory, shown where nothing of ours matched.
+    const t = (n, over = {}) => ({ ours: false, seller: `https://s${n}.test`, sellerName: `s${n}.test`, name: "POST /v1/x", url: `https://s${n}.test/v1/x`, priceUsd: 0.002, priceKnown: true, sellerProvided: { untrusted: true, name: `Shout <b>${n}</b>`, description: "Turns a sentence into capitals.", sellerName: "Shout & Co" }, ...over });
+    const others = { matched: 9, results: [t(1), t(2, { ours: true }), ...[3, 4, 5, 6, 7, 8].map((n) => t(n))] }, with_ = searchPage(BASE, { q: "zzzqqqxxy", catalog: {}, others });
+    const at = with_.indexOf('aria-label="Other sellers"'), part = with_.slice(at, with_.indexOf("</section>", at));
+    ok(searchMatchedNothing(html) && !searchMatchedNothing(with_) && !searchMatchedNothing(searchPage(BASE, { q: "x402", catalog: {} })), "a page that found nothing of ours is known as one");
+    ok(at > 0 && /<h2>Other sellers<\/h2>/.test(part) && /Run by other people\. We do not operate or test them, and a listing is no endorsement\./.test(part) && with_.includes("None of our own tools, guides or docs matched zzzqqqxxy."), "matching sellers stand under their own heading, named as other people's");
+    ok((part.match(/<li>/g) || []).length === SEARCH_OTHERS_MAX && !part.includes("s2.test"), `at most ${SEARCH_OTHERS_MAX} are shown, and none of them is ours`);
+    ok(part.includes("Shout &lt;b&gt;1&lt;/b&gt;") && part.includes("calls itself: Shout &amp; Co") && /href="https:\/\/s1\.test\/" rel="noopener nofollow ugc"/.test(part) && part.includes("$0.002, paid to that seller") && !/rank|score|best|verified|trusted|recommend/i.test(part), "each has its name, host and price, escaped, with no rank and no claim about it");
+    ok(/href="\/marketplace\/tools\?q=zzzqqqxxy&amp;source=third-party"/.test(part), "and the directory has the rest");
+    ok(!/Other sellers<\/h2>/.test(searchPage(BASE, { q: "x402", catalog: {}, others })) && searchPage(BASE, { q: "zzzqqqxxy", catalog: {}, others: { results: [] } }) === html, "CONTROL: none where ours matched, and the page as before where no seller did");
+  }
 }
 
 // ---- booted ---------------------------------------------------------------------

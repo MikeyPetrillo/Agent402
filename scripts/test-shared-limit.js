@@ -188,7 +188,10 @@ const makeStore = () => {
 // store: they are answered as they are while it is away (this module's own:
 // refused), at once. A check that must be shared still reads the store itself.
 // The skip is bounded: one command of ours asks again, and an answer ends it.
+// This section runs about 5 s and counts across it, so its window is one that
+// does not turn meanwhile (a 60 s one restarted the count at a minute turn).
 {
+  const WINDOW = 1_000_000_000; // seconds: the next turn is in 2033
   const savedOp = process.env.SHARED_LIMITS_OP_MS;
   process.env.SHARED_LIMITS_OP_MS = "300";
   const quiet = console.error, log = console.log; console.error = () => {}; console.log = () => {};
@@ -204,11 +207,11 @@ const makeStore = () => {
   try {
     const timed = async (fn) => { const t = performance.now(); const r = await fn(); return [r, performance.now() - t]; };
     // Control: a command that fails at once is a failure of that command, never a skip.
-    down = true; const failedFast = await spend("skip", "a", 5, 60); down = false;
-    ok(failedFast.degraded === true && (await getSkippableRedisClient()) === store && (await spend("skip", "a", 5, 60)).limited === false, "control: a command that fails at once starts no skip, and the next one counts");
+    down = true; const failedFast = await spend("skip", "a", 5, WINDOW); down = false;
+    ok(failedFast.degraded === true && (await getSkippableRedisClient()) === store && (await spend("skip", "a", 5, WINDOW)).limited === false, "control: a command that fails at once starts no skip, and the next one counts");
     hung = true;
-    const [first, firstMs] = await timed(() => spend("skip", "a", 5, 60));
-    const [rest, restMs] = await timed(async () => { const out = []; for (let i = 0; i < 10; i++) out.push(await spend("skip", "a", 5, 60), await peek("skip", "a", 5, 60)); return out; });
+    const [first, firstMs] = await timed(() => spend("skip", "a", 5, WINDOW));
+    const [rest, restMs] = await timed(async () => { const out = []; for (let i = 0; i < 10; i++) out.push(await spend("skip", "a", 5, WINDOW), await peek("skip", "a", 5, WINDOW)); return out; });
     ok(first.limited === true && first.degraded === true && firstMs >= 280, `the first command that gets no answer waits its own bound, and is refused (${Math.round(firstMs)} ms)`);
     ok(rest.every((r) => r.limited === true && r.degraded === true) && restMs < 250 && (await getSkippableRedisClient()) === null, `after it, twenty more are answered at once, each refused as when the store is away (${Math.round(restMs)} ms)`);
     ok(pings === 0 && connectionState().skips >= 1, "nothing asks the store for a counter while it is skipped");
@@ -221,7 +224,7 @@ const makeStore = () => {
     }
     // The skip runs out: one command of ours asks, callers are still answered at once, and no answer doubles the skip.
     await sleep(1_000);
-    const [duringProbe, probeMs] = await timed(() => spend("skip", "a", 5, 60));
+    const [duringProbe, probeMs] = await timed(() => spend("skip", "a", 5, WINDOW));
     await sleep(450);
     ok(pings === 1 && duringProbe.degraded === true && probeMs < 250 && (await getSkippableRedisClient()) === null, `once the skip has run out one command of ours asks again, and no caller waits on it (${pings} asked, ${Math.round(probeMs)} ms)`);
     await sleep(1_000);
@@ -229,7 +232,7 @@ const makeStore = () => {
     // The store answers again: the next probe ends the skip, and the counter is the shared one again, with what it held.
     hung = false;
     await sleep(1_100); await getSkippableRedisClient(); await sleep(200);
-    const back = await spend("skip", "a", 5, 60);
+    const back = await spend("skip", "a", 5, WINDOW);
     ok(pings === 2 && back.limited === false && back.degraded === false && back.count === 2, `an answered probe ends the skip, and the count goes on from where it was (${JSON.stringify(back)})`);
     ok(SKIP_MS >= 1_000 && SKIP_MAX_MS <= 60_000 && SKIP_MAX_MS >= SKIP_MS, "the skip is bounded");
   } finally {

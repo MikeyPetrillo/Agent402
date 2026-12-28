@@ -28,7 +28,7 @@ function verdict(c, threshold) {
   // verdict. It scores name similarity, not whether a tool answers a need, so
   // it may not outrank "qualified": a lexical coincidence must never bury real
   // demand, which is exactly what the old "served" label did.
-  const near = c.closestMatch ? ` - closest catalog match ${c.closestMatch.slug} (${c.closestMatch.score})` : "";
+  const near = c.closestMatch ? ` - closest catalog match ${c.closestMatch.slug} (${c.closestMatch.score})` : c.matchPending ? " - closest catalog match still being worked out" : "";
   if (c.notDemand) return { label: "not a request", color: "var(--faint)", note: `${NOT_DEMAND[c.notDemand] || c.notDemand}${near}` };
   if (c.qualified) return { label: "qualified", color: "var(--ok)", note: `opens an issue${near}` };
   if (c.count < threshold) return { label: "below", color: "var(--faint)", note: `needs ${threshold - c.count} more${near}` };
@@ -67,6 +67,32 @@ function rerankCell(c) {
   return `<span class="ow-badge" style="color:${style[0]};border-color:color-mix(in srgb,${style[0]} 33%,transparent)">${esc(style[1])}</span>`
     + `<div class="ow-note">${esc(Number(r.confidence).toFixed(2))}${slug}</div>`;
 }
+
+const CSS = `
+.ow-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.ow-sub{color:var(--muted);margin:0 0 var(--sp-5);font-size:var(--fs-md);line-height:1.55}
+.ow-sub a{color:var(--accent);text-decoration:none}
+.ow-sub a:hover{text-decoration:underline}
+.ow-sub code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);border:1px solid var(--hairline);border-radius:var(--radius);}
+.ow-h2{font-size:var(--fs-lg);margin:var(--sp-6) 0 var(--sp-2)}
+.ow-grid{display:grid;gap:var(--sp-2);grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:0 0 var(--sp-5)}
+.ow-stat{background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-3) var(--sp-4);border-radius:var(--radius);}
+.ow-stat .ow-k{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em}
+.ow-stat .ow-v{font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--on-panel);margin-top:var(--sp-0h)}
+.ow-tbl-wrap{background:var(--panel);border:1px solid var(--hairline);overflow:hidden;border-radius:var(--radius);}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;color:var(--on-panel-dim);font-weight:500;font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.04em;padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--panel-rule);background:var(--ink-panel)}
+td{padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--panel-rule);vertical-align:top;font-size:var(--fs-sm);color:var(--on-panel)}
+tr:last-child td{border-bottom:0}
+.ow-mono{font-family:var(--font-mono)}
+.ow-num{text-align:right;width:64px}
+.ow-small{font-size:var(--fs-xs)}
+.ow-faint{color:var(--on-panel-dim)}
+.ow-badge{display:inline-block;border:1px solid var(--panel-rule);padding:var(--sp-0h) var(--sp-2);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.04em}
+.ow-note{color:var(--on-panel-dim);font-size:var(--fs-2xs);margin-top:var(--sp-0h)}
+.ow-text{max-width:520px;word-break:break-word}
+.ow-empty{background:var(--card);border:1px solid var(--hairline);padding:var(--sp-6);text-align:center;color:var(--faint);border-radius:var(--radius);}
+`;
 
 export function operatorWishesPage(baseUrl, aggregate) {
   const { distinctClusters = 0, totalWishes = 0, threshold = 5, qualifyMinSpanHours = 24, clusters = [] } = aggregate || {};
@@ -112,31 +138,7 @@ export function operatorWishesPage(baseUrl, aggregate) {
   ${tableOf(apart)}` : ""}`
     : `<p class="ow-empty">No wishes recorded yet. Demand lands here from POST /api/wish, MCP request_tool, and /api/find misses.</p>`;
 
-  const extraCss = `
-.ow-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
-.ow-sub{color:var(--muted);margin:0 0 var(--sp-5);font-size:var(--fs-md);line-height:1.55}
-.ow-sub a{color:var(--accent);text-decoration:none}
-.ow-sub a:hover{text-decoration:underline}
-.ow-sub code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);border:1px solid var(--hairline);border-radius:var(--radius);}
-.ow-h2{font-size:var(--fs-lg);margin:var(--sp-6) 0 var(--sp-2)}
-.ow-grid{display:grid;gap:var(--sp-2);grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:0 0 var(--sp-5)}
-.ow-stat{background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-3) var(--sp-4);border-radius:var(--radius);}
-.ow-stat .ow-k{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em}
-.ow-stat .ow-v{font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--on-panel);margin-top:var(--sp-0h)}
-.ow-tbl-wrap{background:var(--panel);border:1px solid var(--hairline);overflow:hidden;border-radius:var(--radius);}
-table{width:100%;border-collapse:collapse}
-th{text-align:left;color:var(--on-panel-dim);font-weight:500;font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.04em;padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--panel-rule);background:var(--ink-panel)}
-td{padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--panel-rule);vertical-align:top;font-size:var(--fs-sm);color:var(--on-panel)}
-tr:last-child td{border-bottom:0}
-.ow-mono{font-family:var(--font-mono)}
-.ow-num{text-align:right;width:64px}
-.ow-small{font-size:var(--fs-xs)}
-.ow-faint{color:var(--on-panel-dim)}
-.ow-badge{display:inline-block;border:1px solid var(--panel-rule);padding:var(--sp-0h) var(--sp-2);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.04em}
-.ow-note{color:var(--on-panel-dim);font-size:var(--fs-2xs);margin-top:var(--sp-0h)}
-.ow-text{max-width:520px;word-break:break-word}
-.ow-empty{background:var(--card);border:1px solid var(--hairline);padding:var(--sp-6);text-align:center;color:var(--faint);border-radius:var(--radius);}
-`;
+  const extraCss = CSS;
 
   // Auth is the /__operator session cookie (set at POST /__operator/login),
   // sent automatically with same-origin requests — so nav is plain links, no
@@ -144,6 +146,7 @@ tr:last-child td{border-bottom:0}
   const body = `
 <div class="ow-wrap">
   <h1 class="ml-h1-display ow-h1">Agent demand</h1>
+  <p class="ow-sub"><a href="/__operator/wishes/wording">Which wordings the paid report may show</a></p>
   <p class="ow-sub">The full wish board, ranked - every cluster including single-source and below-threshold, which the public feed never shows ranked. A cluster auto-opens a GitHub issue only when <b>qualified</b> (count &ge; ${esc(threshold)} and either &ge;2 sources or sustained past ${esc(qualifyMinSpanHours)}h, and neither placeholder text nor a single word that was only searched for). Not public - gated by <code>AGENT402_OPERATOR_TOKEN</code>. <b>Intent</b> is blank unless you add <code>?intent=1</code>: it asks a paid model whether a row is a seller advertising rather than a request, and spends per uncached row. It annotates only - it can never change a count or a verdict. <b>Re-rank</b> (<code>?rerank=1</code>) asks the same model which catalog tool actually does the job: <b>build</b> means nothing we sell does it, so the row is real demand; <b>alias</b> means we DO sell it and /api/find ranked it below something else, so the fix is a curated alias rather than a new tool. Both propose only. <a href="/__operator">Back to operator</a> &middot; <form method="POST" action="/__operator/logout" style="display:inline;margin:0"><button type="submit" style="background:none;border:0;padding:0;color:var(--accent);font:inherit;cursor:pointer">Log out</button></form></p>
   ${summary}
   ${table}
@@ -159,4 +162,61 @@ ${ledgerFooterCompact()}`;
     extraCss,
     body,
   });
+}
+
+// One column that reads on a phone, each decision a target of at least 44 px.
+const WORDING_CSS = `
+.ow-cards{list-style:none;margin:0 0 var(--sp-5);padding:0;display:grid;gap:var(--sp-3)}
+.ow-card{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-4)}
+.ow-ask{margin:0;color:var(--ink);font-size:var(--fs-md);line-height:1.45;overflow-wrap:anywhere}
+.ow-act{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-3);align-items:center}
+.ow-form{margin:0}
+.ow-form button,.ow-act summary,.ow-fold>summary{min-height:44px;min-width:44px}
+.ow-act summary,.ow-fold>summary{display:flex;align-items:center;cursor:pointer}
+.ow-act summary,.ow-cards .ow-note{color:var(--muted)}
+.ow-cards .ow-note{font-size:var(--fs-sm);margin:var(--sp-1) 0 0}
+.ow-take label{display:block;margin:0 0 var(--sp-3)}
+.ow-take input[type=text]{display:block;width:100%;max-width:520px;min-height:44px;margin-top:var(--sp-1);font-size:var(--fs-lg)}
+@media (max-width:600px){.ow-wrap{padding:var(--sp-5) var(--sp-4)}}
+`;
+const WORDING = {
+  waiting: ["Waits for you to read it", "Newest first. Counted under a topic until you approve it. Look for names of people and businesses: the check misses some."],
+  shown: ["May be shown", "Approved by you."],
+  private: ["Held back by the check", "Never shown. Approving is refused."],
+  held: ["Held by you", "Counted under a topic."],
+};
+/** Which request wordings the paid demand report may show (/__operator/wishes/wording):
+ *  `list` is wordingList(), `said` the answer to the last decision. Plain forms, no script. */
+export function operatorWordingPage(baseUrl, list, said = null) {
+  const form = (action, label, text, extra = "") => `<form method="post" action="/__operator/wishes/wording" class="ow-form"><input type="hidden" name="action" value="${action}"><input type="hidden" name="text" value="${esc(text)}">${extra}<button class="btn btn-secondary" type="submit">${label}</button></form>`;
+  const removal = (text) => `<details><summary>Remove</summary><p class="ow-note">Deletes this text for good and never keeps it again.</p>${form("remove", "Yes, remove it", text, `<input type="hidden" name="confirm" value="true">`)}</details>`;
+  const buttons = (w) => [
+    w.state === "waiting" || (w.state === "held" && w.marked === "hold") ? form("approve", "Approve", w.text) : "",
+    w.state !== "held" ? form("hold", "Hold", w.text) : "",
+    w.marked ? form("undo", "Undo", w.text) : "",
+    removal(w.text),
+  ].join("");
+  const card = (w) => `<li class="ow-card"><p class="ow-ask">${esc(w.text)}</p><p class="ow-note">${esc(fmt(w.lastSeen))} &middot; ${esc(w.callers)} caller${w.callers === 1 ? "" : "s"}${w.found ? ` &middot; Found: ${esc(w.found)}` : ""}${w.leftOut ? ` &middot; Not read as a request: ${esc(w.leftOut.replace(/_/g, " "))}` : ""}</p><div class="ow-act">${buttons(w)}</div></li>`;
+  const cards = (rows) => `<ul class="ow-cards">${rows.map(card).join("")}</ul>`;
+  // Waiting ones are open, those read as requests first; the rest fold away.
+  const group = (state) => {
+    const rows = list.wordings.filter((w) => w.state === state);
+    const head = `${esc(WORDING[state][0])} (${esc(list.counts[state] || rows.length)})`, sub = `<p class="ow-sub">${esc(WORDING[state][1])}</p>`;
+    if (state !== "waiting") return rows.length ? `<details class="ow-fold"><summary>${head}</summary>${sub}${cards(rows)}</details>` : "";
+    const asks = rows.filter((w) => !w.leftOut), rest = rows.filter((w) => w.leftOut);
+    return `<h2 class="ow-h2" id="waiting">${head}</h2>${rows.length ? sub : `<p class="ow-sub">Nothing waits to be read.</p>`}${asks.length ? cards(asks) : ""}${rest.length ? `<details class="ow-fold"><summary>Not read as requests (${esc(rest.length)})</summary>${cards(rest)}</details>` : ""}`;
+  };
+  const answer = !said ? "" : said.error ? `<p class="ow-sub" role="alert">Not done: ${esc(said.error)}.</p>`
+    : `<p class="ow-sub" role="status">${said.action === "remove" ? `Removed: ${esc(said.removed)} stored line(s) deleted. It will not be kept again.${said.similar?.length ? ` Close wordings still kept: ${said.similar.map((t) => esc(t)).join("; ")}` : ""}` : "Saved."}</p>`;
+  const body = `
+<div class="ow-wrap">
+  <h1 class="ml-h1-display ow-h1">Wordings in the paid report</h1>
+  <p class="ow-sub">${list.shownSince ? `Requests sent since ${esc(fmt(list.shownSince))} may be shown with their wording. Earlier ones are counted only.` : "No go-live time is recorded (DEMAND_TEXT_SHOWN_SINCE), so the report shows no wording at all."} <a href="/__operator/wishes">The demand board</a></p>
+  ${answer}
+  ${["waiting", "shown", "private", "held"].map(group).join("\n  ")}
+  <h2 class="ow-h2">Remove a wording by email request</h2>
+  <form method="post" action="/__operator/wishes/wording" class="ow-form ow-take"><input type="hidden" name="action" value="remove"><label>The wording, as it was sent <input type="text" name="text" maxlength="500" required></label> <label><input type="checkbox" name="confirm" value="true" required> Delete it for good</label> <button class="btn btn-secondary" type="submit">Remove</button></form>
+</div>
+${ledgerFooterCompact()}`;
+  return ledgerShell({ title: "Operator · Report wordings - Agent402", description: "Agent402 operator dashboard - request wordings in the paid demand report.", canonical: `${baseUrl}/__operator/wishes/wording`, baseUrl, activePath: "__none__", extraCss: `${CSS}${WORDING_CSS}`, body });
 }

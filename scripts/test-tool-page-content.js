@@ -238,8 +238,8 @@ ok(titleName("Hash", 2) === "Ha" && titleName("One two", 5) === "One", "titleNam
   const binHtml = toolPage("https://example.test", bin, [], { computePayable: true, powDifficulty: 16 });
   ok(!/a JSON object with/.test(binHtml) && !/__note/.test(binHtml), "binary tool: no JSON object claim and no __note shown");
   ok(/raw bytes, not JSON/.test(binHtml) && /image\/jpeg/.test(binHtml), "binary tool: names raw bytes and its content types");
-  ok(/does not replay/.test(factsOf(binHtml)), "binary tool: Idempotency-Key replay not promised");
-  ok(factsOf(toolPage("https://example.test", plain, [])).includes(`larger than ${IDEM_MAX_BODY_LABEL} is not replayed`), "JSON tool: replay scoped by the body ceiling");
+  ok(/replays the first 200 uncharged for 10 minutes/.test(factsOf(binHtml)) && !/does not replay/.test(factsOf(binHtml)), "binary tool: a file is replayed under its Idempotency-Key like any answer");
+  ok(factsOf(toolPage("https://example.test", plain, [])).includes(`up to ${IDEM_MAX_BODY_LABEL}.`), "JSON tool: replay scoped by the body ceiling");
 
   ok(!/pure computation/.test(factsOf(toolPage("https://example.test", plain, [], { computePayable: true, powDifficulty: 16 }))), "free tier sentence makes no pure-computation claim");
   const sq = factsOf(toolPage("https://example.test", { ...hostile, slug: "sql-guard" }, []));
@@ -433,7 +433,7 @@ try {
     for (const slug of ["qr", "image-resize", "image-convert", "image-thumbnail", "screenshot"]) {
       const html = await page(slug);
       ok(/raw bytes, not JSON/.test(html) && !/a JSON object with/.test(html) && !/__note/.test(html), `/tools/${slug}: described as raw bytes`);
-      ok(/does not replay/.test(factsOf(html)), `/tools/${slug}: no idempotent replay promised for bytes`);
+      ok(/replays the first 200 uncharged/.test(factsOf(html)) && !/does not replay/.test(factsOf(html)), `/tools/${slug}: a file is replayed under its key like any answer`);
     }
     for (const slug of ["feedback-summary", "seller-trust", "x402-market-pulse"]) {
       const f = factsOf(await page(slug));
@@ -443,7 +443,7 @@ try {
       ok(!/reaches the network or stored state/.test(factsOf(await page(slug))), `/tools/${slug}: wallet-only reason is the policy, not network`);
     }
 
-    const spec = await (await fetch(`${BASE}/openapi.json`)).json();
+    const spec = await (await fetch(`${BASE}/openapi-full.json`)).json();
     const g = spec.info["x-guidance"];
     ok(!/Every \/api\/\* and \/v1\/\*/.test(g) && /x-price/.test(g), "x-guidance scopes pay-per-call to priced operations");
     ok(!/buy at \/credits/.test(g), "x-guidance does not send agents to buy credits");
@@ -454,12 +454,12 @@ try {
     for (const slug of ["memory-write", "memory-read", "research", "dossier"]) {
       const o = opOf(slug);
       if (!o) continue;
-      ok(!/Solana|Stellar|Algorand/.test(o.op.description), `/openapi.json ${slug}: EVM-only route names no non-EVM rail`);
+      ok(!/Solana|Stellar|Algorand/.test(o.op.description), `/openapi-full.json ${slug}: EVM-only route names no non-EVM rail`);
     }
     const hash = opOf("hash");
-    ok(hash && /Solana/.test(hash.op.description), "/openapi.json hash: a route on every rail still names them");
+    ok(hash && /Solana/.test(hash.op.description), "/openapi-full.json hash: a route on every rail still names them");
     const img = opOf("image-resize");
-    ok(img && img.op.responses[200].content["image/jpeg"] && !img.op.responses[200].content["application/json"], "/openapi.json image-resize: 200 is binary per content type");
+    ok(img && img.op.responses[200].content["image/jpeg"] && !img.op.responses[200].content["application/json"], "/openapi-full.json image-resize: 200 is binary per content type");
 
     // An example whose output shows a found/success result must not be fed a
     // placeholder all-zero hash, which can only answer not-found.

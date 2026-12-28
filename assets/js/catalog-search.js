@@ -93,7 +93,7 @@
       return;
     }
     controller = ('AbortController' in window) ? new AbortController() : null;
-    fetch('/api/find?q=' + encodeURIComponent(q), controller ? { signal: controller.signal } : {})
+    fetch('/api/find?record=false&q=' + encodeURIComponent(q), controller ? { signal: controller.signal } : {})
       .then(function(r) { return r.ok ? r.json() : null; })
       .then(function(data) { if (data) renderResults(data, q); })
       .catch(function() { /* category filter keeps working */ });

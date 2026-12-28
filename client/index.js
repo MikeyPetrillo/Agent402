@@ -26,10 +26,11 @@ import { payMppChallenge, mppChallengesOf, mppOption, isMppClient, TEMPO_DOLLAR_
 export { TEMPO_DOLLAR_TOKENS, mppChallengeUsd };
 export { distrustFetch, distrustDispatcher, distrustCheckServerIdentity, DISTRUSTED_SPKI_SHA256 } from "./tls-distrust.js";
 export { resetRetryFetch, isConnectionReset } from "./reset-retry.js";
-import { resetRetryFetch, isConnectionReset } from "./reset-retry.js";
+import { resetRetryFetch, isConnectionReset, wasResent } from "./reset-retry.js";
+import { wholeAnswer, OwedAnswers } from "./whole-answer.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS } from "./async-job.js";
 export { AsyncJobPendingError } from "./async-job.js";
-import { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, InsufficientFundsError, PaymentRefusedError, BadInputError, FUNDING_REASONS, errorOfAnswer, errorClassFor, agent402ErrorOf, saysNotCharged, noteHost, creditsRefusal } from "./errors.js";
+import { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, InsufficientFundsError, PaymentRefusedError, BadInputError, FUNDING_REASONS, errorOfAnswer, errorClassFor, answerGoneWords, agent402ErrorOf, saysNotCharged, isNetworkFailure, noteHost, creditsRefusal, repeatNote } from "./errors.js";
 export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, FUNDING_REASONS, errorClassFor, errorOfAnswer, agent402ErrorOf, isNetworkFailure, saysNotCharged, noteHost, toolErrorResult } from "./errors.js";
 // AsyncJobPendingError lives in async-job.js, a file kept identical to the
 // MCP package's copy, so it joins the family here: its class and prototype
@@ -60,7 +61,7 @@ export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-s
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.15.3";
+const VERSION = "0.15.4";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token
@@ -283,18 +284,32 @@ const countsAt = (e, now) => e.state === "held" && e.ownHost
 export const DEFAULT_BASE_URL = "https://agent402.tools";
 const DEFAULT_ORIGIN = new URL(DEFAULT_BASE_URL).origin;
 export const DEFAULT_HOST_BLIND_HOLD_MS = 15 * 60 * 1000;
+// How long a sent payment is kept to be sent again for the same call: the
+// server keeps an answer for ten minutes under the payment that bought it.
+const SAME_PAYMENT_WINDOW_MS = 10 * 60 * 1000;
+const OPEN_PAYMENTS_MAX = 200;
+// Whose word that a call was not charged gives a signed amount back to the
+// caps: the built-in host, or a server on this computer. Any other seller
+// holds an authorization it could still redeem, whatever it answers.
+function isTrustedOrigin(url) {
+  if (isDefaultOrigin(url)) return true;
+  try { return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname); } catch { return false; }
+}
 function isDefaultOrigin(url) { try { return new URL(url).origin === DEFAULT_ORIGIN; } catch { return false; } }
 
 /** Mark an error thrown after a payment header was sent: `paid: "unknown"`
  *  (the seller holds a signed authorization it may still redeem) and
  *  `heldUsd`, the amount held against the caps for it. An Agent402 refusal
  *  also says so in its message. */
-function markOutcomeUnknown(e, slug, heldUsd, { seen = true, credits = false } = {}) {
+function markOutcomeUnknown(e, slug, heldUsd, { seen = true, credits = false, until = null, opaque = false } = {}) {
   if (!e || typeof e !== "object") return e;
   try {
     const own = e.paid === false && e.slug === slug;
     e.paid = "unknown";
     e.heldUsd = heldUsd;
+    // Kept to be sent again: the error says until when. A network failure
+    // gets the sentence with its own message (./errors.js networkMessage).
+    if (until != null) { e.repeatUntil = new Date(until).toISOString(); if (credits) e.repeatCredits = true; if (opaque) e.repeatOpaque = true; }
     if (own && typeof e.message === "string" && !/spending caps/.test(e.message)) {
       // A message that already ends its sentence is not given a second stop.
       if (e.message.endsWith(".")) e.message = e.message.slice(0, -1);
@@ -303,6 +318,7 @@ function markOutcomeUnknown(e, slug, heldUsd, { seen = true, credits = false } =
         : seen
         ? `. A payment was sent, so its outcome is unknown: its signed amount stays held against this client's spending caps (spendingSummary().heldUsd).`
         : `. This client cannot see whether its payment fetch sent a payment (pass x402Client to let it see), so the amount stays held against its spending caps (spendingSummary().heldUsd).`;
+      if (until != null) e.message += ` ${repeatNote(e.repeatUntil, { credits, opaque })}`;
     }
   } catch { /* a frozen error keeps what it says */ }
   return e;
@@ -523,6 +539,11 @@ export class Agent402 {
     // Paid runs still going when this client stopped waiting: the same call
     // made again collects its run, and is not paid for a second time.
     this._openJobs = new Map();
+    // Payments sent whose answer never arrived, by idempotency key and call:
+    // the same call made again sends the same payment, never a second one.
+    this._openPayments = new Map();
+    this._unanswered = new OwedAnswers(OPEN_PAYMENTS_MAX); // see _noteAnswer
+    this._inflight = new Map(); // calls under way, by cache key: an identical one waits for the answer
     // Salt for the default Idempotency-Key: one per client instance, so the key
     // for (slug, params) is stable across call() invocations on THIS client
     // (an agent framework retrying a lost response gets the replay) and still
@@ -658,7 +679,7 @@ export class Agent402 {
           if (e?.mppRefusal && ctx) ctx.refusal = { ...e.mppRefusal, reason: e.mppRefusal.reason === "over-cap" ? "over-cap" : e.mppRefusal.reason };
           throw e;
         }
-        if (ctx) { ctx.sent.push({ usd: paid.usd, until: paid.until }); ctx.mppSent = true; }
+        if (ctx) { ctx.sent.push({ usd: paid.usd, until: paid.until }); ctx.mppSent = true; ctx.mppHeader = paid.headers; }
         return resend(paid.headers);
       }
       throw noClientRefusal(slug, limits, clientsNeeded(r, accepts));
@@ -1002,10 +1023,21 @@ export class Agent402 {
     // An error of a call whose payment left is marked paid: "unknown" before
     // it gets here (markOutcomeUnknown); one that could not be marked (frozen)
     // is never said to be unpaid.
-    try { return await this._call(slug, params, options); } catch (e) { throw agent402ErrorOf(e, { slug, unpaid: !Object.isFrozen(e) }); }
+    const own = {}; // set by a call whose key is remembered while its answer is out (_noteAnswer)
+    try {
+      const out = await this._call(slug, params, options, own);
+      this._noteAnswer(own, false);
+      return out;
+    } catch (e) {
+      const err = agent402ErrorOf(e, { slug, unpaid: !Object.isFrozen(e) });
+      this._noteAnswer(own, err?.paid === "unknown" || own.unread === true || this._openPayments.has(`${own.idem}\n${own.cacheKey}`));
+      throw err;
+    } finally {
+      own.finished?.();
+    }
   }
 
-  async _call(slug, params = {}, { idempotencyKey, cache = true, maxResponseBytes, outputValidator, respondAsync, asyncTimeoutMs, onProgress, maxUsd, timeoutMs } = {}) {
+  async _call(slug, params = {}, { idempotencyKey, cache = true, maxResponseBytes, outputValidator, respondAsync, asyncTimeoutMs, onProgress, maxUsd, timeoutMs } = {}, state = {}) {
     // The contract for this one call: a per-call validator replaces the
     // client's; null or absent keeps the client's. Refused before any work.
     const validator = outputValidator == null ? this.outputValidator : normalizeOutputValidator(outputValidator, "call");
@@ -1026,10 +1058,19 @@ export class Agent402 {
     const tool = cat.get(slug);
     if (!tool) throw new UnknownToolError(slug);
 
-    const cacheKey = resultCacheKey(slug, params, validator);
+    // A key of the caller's own names one purchase: another key is another
+    // answer, in the cache as on the server.
+    const cacheKey = resultCacheKey(slug, params, validator, idempotencyKey);
     // Only an explicit truthy `cache` (or the option left out) reads and fills
-    // the result cache; false or null asks for a fresh purchase.
-    const caching = Boolean(cache);
+    // the result cache; false or null, here or on the client, asks for a fresh
+    // purchase.
+    const caching = Boolean(cache) && this._cache !== null;
+    // The same call already under way: its answer is this one's too. If it
+    // fails, the next one waiting makes the call itself.
+    while (caching && !this._cache.has(cacheKey) && this._inflight.has(cacheKey)) await this._inflight.get(cacheKey);
+    if (caching && !this._cache.has(cacheKey)) {
+      this._inflight.set(cacheKey, new Promise((done) => { state.finished = () => { this._inflight.delete(cacheKey); done(); }; }));
+    }
     if (this._cache && caching && this._cache.has(cacheKey)) {
       const hit = this._cache.get(cacheKey);
       // A cached object is handed out by reference and may have been changed
@@ -1048,10 +1089,15 @@ export class Agent402 {
     // idempotency key agrees with the cache key instead of contradicting it.
     // With { cache: false } (or null) the caller has said identical calls are distinct
     // purchases, so the key is fresh per invocation, as before. An explicit
-    // idempotencyKey always wins.
-    const idem = idempotencyKey || (caching
-      ? `a402-${createHash("sha256").update(`${this._idemSalt}:${cacheKey}`).digest("hex").slice(0, 24)}`
-      : `a402-${createHash("sha256").update(`${cacheKey}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 24)}`);
+    // idempotencyKey always wins. With the cache off, an identical call that
+    // may have been paid for and whose answer never came is still owed that
+    // answer: the next one takes its key and collects it first.
+    const unanswered = idempotencyKey ? null : caching ? this._unanswered.peek(cacheKey) : this._unanswered.take(cacheKey);
+    if (unanswered) state.until = unanswered.until;
+    const idem = idempotencyKey || unanswered?.idem || (caching
+      ? `a402v2-${createHash("sha256").update(`${this._idemSalt}:${cacheKey}`).digest("hex").slice(0, 24)}`
+      : `a402v2-${createHash("sha256").update(`${cacheKey}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 24)}`);
+    if (!idempotencyKey) Object.assign(state, { cacheKey, idem });
     const send = async (extraHeaders = {}, useFetch = this.f, { paid = false } = {}) => {
       // UA set here too (not only in the this.f wrapper) so the x402 payFetch
       // path - the one that settles real payments - always carries it.
@@ -1082,6 +1128,11 @@ export class Agent402 {
       let r;
       try { r = await useFetch(url, init); } catch (e) { throw asTimeoutError(e, requestTimeoutMs, slug); }
       if (paid && (r?.type === "opaqueredirect" || (r?.status >= 300 && r?.status < 400))) throw new PaymentRedirectError(slug, url, r);
+      // An answer has arrived once its last byte has: one cut off on the way
+      // is a request that got no answer, whatever its status line said.
+      const resent = wasResent(r);
+      try { r = await wholeAnswer(r, { cap: maxResponseBytes === undefined ? this.maxResponseBytes : numOrNull(maxResponseBytes) }); } catch (e) { throw asTimeoutError(noteHost(e, url), requestTimeoutMs, slug); }
+      state.resent = resent;
       return r;
     };
     const paidSend = (extraHeaders = {}, useFetch = this.f) => send(extraHeaders, useFetch, { paid: true });
@@ -1099,14 +1150,14 @@ export class Agent402 {
         this._openJobs.delete(cacheKey);
         return done;
       } catch (e) {
-        if (caching && e instanceof AsyncJobPendingError && e.jobUrl && !e.gone) this._openJobs.set(cacheKey, e.jobUrl);
+        if (cache && e instanceof AsyncJobPendingError && e.jobUrl && !e.gone) this._openJobs.set(cacheKey, e.jobUrl);
         else this._openJobs.delete(cacheKey);
         throw e;
       }
     };
     // The same call made while its paid run is still going: that run is
     // collected (free). Its price is already counted against the caps.
-    const openJob = caching ? this._openJobs.get(cacheKey) : null;
+    const openJob = cache ? this._openJobs.get(cacheKey) : null;
     if (openJob) {
       const r = await collect(new Response(JSON.stringify({ statusUrl: openJob, pollIntervalSeconds: 1 }), { status: 202, headers: { "content-type": "application/json" } }));
       if (!r.ok) throw await this._failure(slug, r);
@@ -1115,10 +1166,20 @@ export class Agent402 {
 
     // Wallet-only tool → settle in USDC via the provided x402 fetch.
     if (!tool.computePayable) {
+      const openKey = `${idem}\n${cacheKey}`;
+      // The ten minutes are counted from before the first send, never from the failure.
+      const goodUntil = (state.until ??= Date.now() + SAME_PAYMENT_WINDOW_MS);
+      const deliver = (r) => this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: true });
+      // The same call, whose payment was sent and whose answer never came:
+      // that payment is sent again before anything new is signed.
+      if (this._openPayments.get(openKey)?.header) {
+        const again = await this._resendOpenPayment(openKey, { slug, paidSend, asyncHeaders, collect, deliver });
+        if (again) return again.body;
+      }
       // The Circle Gateway batched accept, when this client signs for it and
       // the 402 offers one; otherwise the paths below, as without the option.
       if (this.gateway) {
-        const paid = await this._gatewayCall(slug, tool, { params, paidSend, asyncHeaders, collect, cacheKey, cache: caching, validator, maxResponseBytes, limits });
+        const paid = await this._gatewayCall(slug, tool, { params, paidSend, asyncHeaders, collect, openKey, deliver, limits, goodUntil });
         if (paid !== NO_GATEWAY_ACCEPT) return paid;
         if (!this.payFetch && !this.x402Client && !this.mppClient && !this.creditsKey) {
           throw new PaymentRefusedError(`call "${slug}" failed: HTTP 402 - the seller offers no Circle Gateway batched accept${this.gateway.networks ? ` on ${this.gateway.networks.join(", ")}` : ""} for this route, so the gateway signer cannot pay it; construct with { fetch: payFetch } to pay a plain accept`, { status: 402, slug, paid: false, reason: "no-gateway-accept" });
@@ -1166,7 +1227,7 @@ export class Agent402 {
         const reservation = this._spendReserve(host, usd, slug, listUsd, { always: guarded, limits });
         const ctx = { slug, params, reservation, limits, signedUsd: null, refusal: null, sent: [], lastPayload: null };
         const sentPayment = () => !guarded || ctx.sent.length > 0;
-        let settled = false;
+        let settled = false, sentAgain = false, gone = false;
         try {
           let answered;
           try {
@@ -1178,10 +1239,12 @@ export class Agent402 {
             // fetch: one authorization settles at most once, and the server
             // answers a re-sent signed payment from its first answer. A retry
             // through the payment fetch would sign a fresh authorization.
-            const header = guarded && this.retryResets && isConnectionReset(e) ? paymentHeaderOf(ctx.lastPayload) : null;
+            const header = guarded && this.retryResets && isConnectionReset(e) ? ctx.mppHeader || paymentHeaderOf(ctx.lastPayload) : null;
             if (!header) throw e;
+            sentAgain = true;
             answered = await paidSend({ ...asyncHeaders, ...header });
           }
+          sentAgain ||= state.resent;
           let r = await collect(answered);
           if (!r.ok) {
             // A payment the seller settled BEFORE the call ran, whose run then
@@ -1194,16 +1257,19 @@ export class Agent402 {
               const header = guarded ? paymentHeaderOf(ctx.lastPayload) : null;
               let resent = false;
               if (header) {
-                resent = true;
+                resent = sentAgain = true;
                 r = await collect(await paidSend({ ...asyncHeaders, ...header }));
                 if (!r.ok) charged = (await settledFirstFailureOf(r, this.maxResponseBytes)) || charged;
               }
               this._spendHold(reservation, null, { settleLast: true });
               settled = true;
               if (!r.ok) throw chargedFailure(slug, r, charged, await this._failureDetail(slug, r), { resent });
-              return await this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: true });
+              return await deliver(r);
             }
-            throw await this._failure(slug, r);
+            const e = await this._failure(slug, r);
+            // This payment bought the first copy, whose answer is gone.
+            if (sentAgain && answerGone(e)) { this._spendHold(reservation, null, { settleLast: true }); settled = gone = true; e.paid = e.charged = true; }
+            throw e;
           }
           // A call the built-in host served under its first-call allowance
           // was verified and not settled, so it is no settled spend; the
@@ -1211,10 +1277,13 @@ export class Agent402 {
           // until it can no longer settle. From any other host the header is
           // the seller's own word and the call is a paid one.
           if (!sentPayment()) this._spendRelease(reservation);
+          // The server answered this key from an earlier run and did not take
+          // the payment sent with it: held until it expires unused.
+          else if (!sentAgain && this._replayedUnpaid(r)) this._spendHold(reservation, guarded ? ctx.sent : null, { ownHost: true });
           else if (firstCallGrantOf(r, this.baseUrl)) { this._spendHold(reservation, guarded ? ctx.sent : null, { ownHost: true }); this._freeCalls++; }
           else this._spendHold(reservation, guarded ? ctx.sent : null, { settleLast: true });
           settled = true;
-          return await this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: true });
+          return await deliver(r);
         } catch (e) {
           // Once a 2xx answer has been accepted the money has moved: a body
           // refused after that (oversized, unparseable, or failing the buyer's
@@ -1222,10 +1291,25 @@ export class Agent402 {
           // other failure after a payment header went out leaves an
           // authorization the seller may still redeem, so its amount is held.
           // Only a call that sent no payment gives its reservation back.
+          const header = guarded && !ctx.mppSent && ctx.sent.length ? paymentHeaderOf(ctx.lastPayload) : null;
+          // The server says this call was not charged, and this payment was
+          // sent once: it is let go. A payment sent before may have been taken
+          // by its first copy, so there the amount stays held.
+          if (!settled && header && !sentAgain && ctx.sent.length === 1 && this._saidNotCharged(e)) {
+            this._spendRelease(reservation);
+            try { e.charged = false; } catch { /* a frozen error keeps what it says */ }
+            throw e;
+          }
+          // Its outcome is not known, or its answer was lost on the way: kept,
+          // so the same call sends this payment again and not another one.
+          // An answer that came whole and could not be read keeps it too.
+          let until = null;
+          const keep = header || (guarded && ctx.mppHeader) || null;
+          if (keep && !gone && (settled ? unreadAnswer(e) : answerMayExist(e, { settled, trusted: isTrustedOrigin(this.baseUrl) }))) { until = this._keepOpenPayment(openKey, { header: keep, slug, until: goodUntil, entry: ctx.sent.length === 1 ? reservation : null }); state.unread = settled; }
           if (!settled) {
             // A payment the built-in host refused for the wallet's balance was
             // checked and never settled: nothing was paid, so nothing is held.
-            if (sentPayment() && !this._refusedUnfunded(e, ctx)) markOutcomeUnknown(e, slug, this._spendHold(reservation, guarded ? ctx.sent : null, { ownHost: this._unsettledAnswer(e) }), { seen: guarded });
+            if (sentPayment() && !this._refusedUnfunded(e, ctx)) markOutcomeUnknown(e, slug, this._spendHold(reservation, guarded ? ctx.sent : null, { ownHost: this._unsettledAnswer(e) }), { seen: guarded, until: until ?? (!guarded && answerMayExist(e, { settled, trusted: isTrustedOrigin(this.baseUrl) }) ? goodUntil : null), opaque: !guarded && until == null });
             else this._spendRelease(reservation);
           }
           // A refusal recorded while signing explains a payment that did not
@@ -1259,9 +1343,14 @@ export class Agent402 {
         // debit.
         const host = hostOf(this.baseUrl);
         const listUsd = parseUsd(tool.price);
-        const usd = await this._quotedUsd(paidSend, listUsd, { slug, mode: "credits", limits });
-        const reservation = this._spendReserve(host, usd, slug, listUsd, { limits });
-        let settled = false;
+        // The same call made again under the same key is one debit, so the
+        // amount held for the one whose answer was lost is this one's amount.
+        const lost = this._openPayments.get(openKey);
+        this._openPayments.delete(openKey);
+        const owed = lost && Date.now() < lost.until ? lost.entry : null;
+        const reservation = owed?.state === "held" ? owed
+          : this._spendReserve(host, await this._quotedUsd(paidSend, listUsd, { slug, mode: "credits", limits }), slug, listUsd, { limits });
+        let settled = false, delivered = false, again = Boolean(owed);
         // The gate debits a key only on a final 200, but once the key left
         // this process an answer that never arrived (a dropped connection, a
         // timeout, a redirect), a job still running, or a 5xx that does not
@@ -1270,25 +1359,42 @@ export class Agent402 {
         // charged: saysNotCharged) gives the reservation back.
         let answered = false;
         try {
-          const r = await collect(await paidSend({ Authorization: `Bearer ${this.creditsKey}`, ...asyncHeaders }));
+          const paidHeaders = { Authorization: `Bearer ${this.creditsKey}`, ...asyncHeaders };
+          let sent;
+          try { sent = await paidSend(paidHeaders); } catch (e) {
+            // Sent once more with the same key: the server answers it from the
+            // first run, or runs it now. One debit either way.
+            if (!this.retryResets || !isConnectionReset(e)) throw e;
+            again = true;
+            sent = await paidSend(paidHeaders);
+          }
+          again ||= state.resent;
+          const r = await collect(sent);
           if (r.status === 402) {
-            answered = true;
+            answered = !again;
             const body = await boundedJsonOf(r, this.maxResponseBytes).catch(() => ({}));
             const { message, page } = creditsRefusal(slug, body, this.baseUrl);
             throw this._fail(slug, r, body, message, { credits: true, ...(page ? { balancePage: page } : {}) });
           }
           if (!r.ok) {
-            answered = r.status < 500 || (await notChargedOf(r, this.maxResponseBytes));
-            throw await this._failure(slug, r);
+            const e = await this._failure(slug, r.clone());
+            // Charged once and its answer gone. When this call sent it before, that charge is this call's.
+            const gone = answerGone(e);
+            answered = !again && (gone || (r.status < 500 && r.status !== 409) || (await notChargedOf(r, this.maxResponseBytes)));
+            if (gone && again) { this._spendSettle(reservation); settled = delivered = true; e.paid = e.charged = true; }
+            throw e;
           }
           this._spendSettle(reservation);
           settled = true;
-          return await this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: true });
+          return await deliver(r);
         } catch (e) {
           if (!settled) {
             if (answered && !(e instanceof AsyncJobPendingError)) this._spendRelease(reservation);
-            else markOutcomeUnknown(e, slug, this._spendHold(reservation), { credits: true });
-          }
+            else {
+              const until = answerMayExist(e, { settled, trusted: isTrustedOrigin(this.baseUrl) }) ? this._keepOpenPayment(openKey, { slug, until: owed ? lost.until : goodUntil, entry: reservation }) : null;
+              markOutcomeUnknown(e, slug, this._spendHold(reservation), { credits: true, until });
+            }
+          } else if (!delivered && unreadAnswer(e)) state.unread = true;
           throw e;
         }
       }
@@ -1345,7 +1451,7 @@ export class Agent402 {
    * settle and the rolling window has passed it; only a signer that throws
    * releases the reservation.
    */
-  async _gatewayCall(slug, tool, { params, paidSend, asyncHeaders, collect, cacheKey, cache, validator, maxResponseBytes, limits = this._spend }) {
+  async _gatewayCall(slug, tool, { params, paidSend, asyncHeaders, collect, openKey, deliver, limits = this._spend, goodUntil }) {
     const pre = await paidSend();
     if (pre?.status !== 402) return NO_GATEWAY_ACCEPT;
     const env = await challengeEnvelope(pre);
@@ -1378,9 +1484,16 @@ export class Agent402 {
     const sent = [{ usd: acceptedUsd, until: signedValidUntilMs(payload, { maxSeconds: GATEWAY_MAX_TIMEOUT_SECONDS }) }];
     const heldUsd = this._spendHold(reservation, sent);
     const paidHeaders = { "PAYMENT-SIGNATURE": header, ...asyncHeaders };
-    let r;
+    const keep = () => this._keepOpenPayment(openKey, { header: { "PAYMENT-SIGNATURE": header }, slug, until: goodUntil, entry: reservation });
+    let r, resent = false;
     try {
-      r = await collect(await paidSend(paidHeaders));
+      let answered;
+      try { answered = await paidSend(paidHeaders); } catch (e) {
+        if (!this.retryResets || !isConnectionReset(e)) throw e;
+        resent = true;
+        answered = await paidSend(paidHeaders); // the same signed payment, once more
+      }
+      r = await collect(answered);
       let body = null;
       for (let resend = 0; ; resend++) {
         if (r.status !== 402) break;
@@ -1400,12 +1513,13 @@ export class Agent402 {
       // The built-in host refused it for the deposit's balance: checked, not
       // settled, so nothing is held.
       if (this._refusedUnfunded(e)) { this._spendRelease(reservation); throw e; }
+      if (resent && answerGone(e)) { this._spendSettle(reservation); e.paid = e.charged = true; throw e; }
       if (this._unsettledAnswer(e)) this._spendHold(reservation, sent, { ownHost: true });
-      markOutcomeUnknown(e, slug, heldUsd);
+      markOutcomeUnknown(e, slug, heldUsd, { until: isNetworkFailure(e) || e instanceof RequestTimeoutError ? keep() : null });
       throw e;
     }
     this._spendSettle(reservation);
-    return this._deliverResponse(slug, r, cacheKey, cache, validator, { maxResponseBytes, paid: true });
+    try { return await deliver(r); } catch (e) { if (unreadAnswer(e)) keep(); throw e; }
   }
 
   /** Check a body against a buyer validator, bounded in time. Resolves to the
@@ -1435,13 +1549,22 @@ export class Agent402 {
       // callWithReceipt: the answer's bytes are read once (under the same
       // ceiling) and kept beside the receipt and settlement headers, then
       // parsed from those bytes exactly as a plain call parses the stream.
-      const bytes = await this._readBytes(response, { maxBytes: maxResponseBytes, slug, paid });
+      let bytes;
+      try { bytes = await this._readBytes(response, { maxBytes: maxResponseBytes, slug, paid }); } catch (e) {
+        if (paid && e && typeof e === "object" && !e.paid) try { e.paid = true; } catch { /* as below */ }
+        throw e;
+      }
       const get = (name) => { const v = response?.headers?.get?.(name); return typeof v === "string" && v.trim() ? v.trim() : null; };
       kept.delivered = { bytes, receipt: get(RECEIPT_HEADER), paymentResponse: decodedSettlement(get("payment-response") || get("x-payment-response")), paymentReceipt: get("payment-receipt") };
       const text = () => Buffer.from(bytes).toString("utf8");
       response = { headers: response.headers, status: response.status, ok: response.ok, body: null, text: async () => text(), json: async () => JSON.parse(text()), arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
     }
-    const body = await this._readAnswer(response, { maxBytes: maxResponseBytes, slug, paid });
+    let body;
+    try { body = await this._readAnswer(response, { maxBytes: maxResponseBytes, slug, paid }); } catch (e) {
+      // The answer of a paid call: whatever is wrong with it, it was paid for.
+      if (paid && e && typeof e === "object" && !e.paid) try { e.paid = true; if (e instanceof SyntaxError) e.message = `call "${slug}" was paid and its answer is not readable JSON: ${e.message}`; } catch { /* a frozen error keeps what it says */ }
+      throw e;
+    }
     await this._assertOutput(slug, body, validator, { paid, cacheHit: false });
     return this._store(cacheKey, body, cache);
   }
@@ -1452,7 +1575,9 @@ export class Agent402 {
   }
 
   _store(key, val, cache) { if (this._cache && cache) this._cache.set(key, val); return val; }
-  clearCache() { this._cache?.clear(); }
+  /** Forget every kept answer: the next identical call is a new purchase, under a new key.
+   *  An answer paid for that never arrived is still owed, and comes first. */
+  clearCache() { this._cache?.clear(); this._idemSalt = randomBytes(12).toString("hex"); }
 
   /** The price THIS request will be asked to pay, read from its own 402.
    *
@@ -1614,6 +1739,77 @@ export class Agent402 {
     return isDefaultOrigin(this.baseUrl) && e instanceof InsufficientFundsError && FUNDING_REASONS.includes(e.body?.reason) && e.status === 402 && e.paid === false && !ctx?.mppSent;
   }
 
+  /** True when a trusted host's error answer says this call was not charged. */
+  _saidNotCharged(e) {
+    return isTrustedOrigin(this.baseUrl) && e instanceof Error && e.paid === false && Number.isInteger(e.status) && e.status >= 400 && e.body?.charged === false;
+  }
+
+  /** True when a trusted host answered from an earlier run of this key and
+   *  names no settlement: the payment sent with the request was not taken. */
+  _replayedUnpaid(r) {
+    if (!isTrustedOrigin(this.baseUrl) || !r?.ok || typeof r?.headers?.get !== "function") return false;
+    return String(r.headers.get("x-idempotent-replay") || "").toLowerCase() === "true" && !r.headers.get("payment-response") && !r.headers.get("x-payment-response");
+  }
+
+  // On a client whose cache is off each call has a key of its own, and on one
+  // whose cache was cleared the next call has a new one. The key of each call
+  // that may have been paid for and got no answer is remembered, so the same call
+  // made again asks for that answer before it buys another. With the cache off
+  // one owed answer is taken by one repeat; a repeat beside it takes the next,
+  // or is a purchase of its own.
+  _noteAnswer({ cacheKey, idem, until }, lost) {
+    if (!idem) return;
+    if (lost) this._unanswered.keep(cacheKey, { idem, until: until ?? Date.now() + SAME_PAYMENT_WINDOW_MS });
+    else this._unanswered.end(cacheKey, idem);
+  }
+  _keepOpenPayment(key, p) {
+    this._openPayments.delete(key);
+    this._openPayments.set(key, { ...p });
+    while (this._openPayments.size > OPEN_PAYMENTS_MAX) this._openPayments.delete(this._openPayments.keys().next().value);
+    return this._openPayments.get(key).until;
+  }
+
+  /** Send the payment kept for this same call again (_keepOpenPayment). The
+   *  delivered answer as { body }, or null when nothing is kept or that payment can no
+   *  longer pay (then a new one may be signed). Throws while its outcome is
+   *  still not known, and when it was taken and its answer is gone: this call
+   *  never signs a second payment beside one that may have been taken. */
+  async _resendOpenPayment(key, { slug, paidSend, asyncHeaders, collect, deliver }) {
+    const open = this._openPayments.get(key);
+    if (!open) return null;
+    if (Date.now() >= open.until) { this._openPayments.delete(key); return null; }
+    let r;
+    try {
+      r = await collect(await paidSend({ ...asyncHeaders, ...open.header }));
+      if (r.ok) {
+        this._spendSettle(open.entry);
+        // Kept until the answer has been read.
+        try { return { body: await deliver(r) }; } finally { this._openPayments.delete(key); }
+      }
+      const e = await this._failure(slug, r);
+      const said = e.body && typeof e.body === "object" ? e.body : {};
+      // Taken before the run, which failed: owed back, and this payment still
+      // runs the call at no further charge.
+      if (said.charged === true && said.reason !== "consumed") { this._spendSettle(open.entry); e.paid = true; e.charged = true; throw e; }
+      if (e.status === 409 && said.reason === "consumed") {
+        this._spendSettle(open.entry);
+        this._openPayments.delete(key);
+        e.paid = true;
+        if (answerGone(e)) e.charged = true;
+        else e.message = `${e.message.replace(/\.$/, "")}. This call was paid for by an earlier request whose answer did not arrive and can no longer be fetched; calling again pays again.`;
+        throw e;
+      }
+      // Refused as a payment, with nothing pending: it buys nothing now.
+      if (e.status === 402 && said.retry !== "same-payment" && !/^settlement-(?:unconfirmed|pending)$/.test(String(said.reason || ""))) { this._openPayments.delete(key); return null; }
+      // Refused for the request itself: nothing is kept for it.
+      if (e.status >= 400 && e.status < 500 && e.status !== 402 && e.status !== 409) this._openPayments.delete(key);
+      throw e;
+    } catch (e) {
+      if (e?.paid !== true) markOutcomeUnknown(e, slug, open.entry?.state === "held" ? open.entry.usd : 0, { until: this._openPayments.has(key) ? open.until : null });
+      throw e;
+    }
+  }
+
   /** The message for a failed answer; with \`out\`, its parsed body is left on \`out.body\`. */
   async _failureDetail(slug, r, when = "", out = null) {
     let detail = "";
@@ -1623,7 +1819,7 @@ export class Agent402 {
       // A refused payment that says what went wrong carries that sentence in
       // `detail` (an RFC 9457 problem) or `hint` (an x402 refusal), with no
       // `error`; a seller's plain error keeps its place first.
-      const msg = body?.error ?? body?.message ?? body?.detail ?? body?.hint;
+      const msg = answerGoneWords(body) ?? body?.error ?? body?.message ?? body?.detail ?? body?.hint;
       if (msg != null) detail = ` - ${typeof msg === "string" ? msg : JSON.stringify(msg)}`;
       if (body?.expected != null) detail += ` (expected: ${JSON.stringify(body.expected)})`;
     } catch { /* not JSON: the status is the whole story */ }
@@ -2169,6 +2365,28 @@ function paymentHeaderOf(payload) {
   return { [name]: Buffer.from(JSON.stringify(payload), "utf8").toString("base64") };
 }
 
+/** Whether a paid call that ended in `e` may have an answer waiting on the
+ *  server: no answer arrived (a dropped connection, a timeout), or one that
+ *  leaves the payment's outcome open (read from a trusted host only: any
+ *  other seller's error answer ends the call, as it always did). */
+function answerMayExist(e, { settled, trusted }) {
+  if (isNetworkFailure(e) || e instanceof RequestTimeoutError) return true;
+  if (settled || !trusted || !(e instanceof Error) || !Number.isInteger(e.status)) return false;
+  const b = e.body && typeof e.body === "object" ? e.body : {};
+  if (e.status === 402) return b.retry === "same-payment" || /^settlement-(?:unconfirmed|pending)$/.test(String(b.reason || ""));
+  if (e.status === 409) return b.reason !== "consumed";
+  return e.status >= 500;
+}
+
+/** True for the answer that says this call was charged once and what it
+ *  bought is not held any more. */
+const answerGone = (e) => e?.status === 409 && answerGoneWords(e.body) != null;
+
+/** True for a delivered answer whose body could not be read (cut, larger than
+ *  the caller's limit, not the JSON it says it is): nobody has it yet. An
+ *  answer the buyer's own validator refused was read. */
+function unreadAnswer(e) { return !(e instanceof OutputValidationError); }
+
 /** An abort raised by a timeout signal, as RequestTimeoutError; anything else as it came. */
 function asTimeoutError(e, timeoutMs, slug = null) {
   return e && (e.name === "TimeoutError" || (e.name === "AbortError" && e.cause?.name === "TimeoutError")) && timeoutMs != null
@@ -2225,8 +2443,8 @@ function withinMs(fn, ms, id) {
 
 /** The result-cache key: the plain request key, plus a namespace from the
  *  SHA-256 of the contract id when a validator governs the call. */
-function resultCacheKey(slug, params, validator) {
-  const base = `${slug}:${JSON.stringify(params)}`;
+function resultCacheKey(slug, params, validator, idempotencyKey = null) {
+  const base = `${slug}:${JSON.stringify(params)}${idempotencyKey ? `|key:${idempotencyKey}` : ""}`;
   if (!validator) return base;
   return `${base}${CONTRACT_KEY_TAG}${createHash("sha256").update(String(validator.id), "utf8").digest("hex")}`;
 }

@@ -174,7 +174,7 @@ const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++;
   const kit = readFileSync(join(ROOT, "src/tools/x402-kit.js"), "utf8");
   ok(/freshness: \{/.test(kit) && /staleFromDisk: !!snap\?\.staleFromDisk/.test(kit) && /refreshFailing: !!snap\?\.cache\?\.lastError/.test(kit),
     "the paid momentum radar publishes whether its board is a current scan, a boot restore, or a stale one whose refresh is failing - all three fields existed on the snapshot and were dropped here");
-  ok(/the demand board reports \$\{Number\(agg\.distinctClusters\)\} clusters but returned no rows/.test(kit),
+  ok(/the demand board reports \$\{Number\(agg\.distinctClusters\)\} clusters but returned no rows/.test(readFileSync(join(ROOT, "src/demand-radar.js"), "utf8")),
     "the demand radar refuses a board it cannot see rather than selling the hollow 200 that ran for six weeks");
 
   const cache = readFileSync(join(ROOT, "src/cache.js"), "utf8");

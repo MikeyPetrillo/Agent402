@@ -44,7 +44,7 @@ import { marketDataDirectoryNote } from "../licensed-market-data.js";
 const directoryQueryOf = (family) => ({ "stock-price": "stock price", "stock-price-history": "stock price history" })[family?.id] || "market data";
 import { judgeReadableListing, looksLikeListingInjection } from "../listing-screen.js";
 import { stripHiddenCharacters } from "../hidden-chars.js";
-import { observeDelivery, unpaidNonAnswerReason } from "../response-observation.js";
+import { observeDelivery, unpaidNonAnswerReason, pendingOnlyAnswer } from "../response-observation.js";
 import { isIdentityBoundRoute } from "../payments.js";
 import { evmCredentialBudgetMs, sellerSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS, sellerWindowEndsAt } from "../evm-validity.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
@@ -1433,6 +1433,31 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // paid (no quote, no receipt): nothing left the wallet, so nothing is
           // booked against it.
           const servedUnpaid = !paid.quote && !paid.receipt;
+          // A 200 whose whole body says the result is still pending, with
+          // nothing to collect it by, delivers nothing (pendingOnlyAnswer). The
+          // buyer gets the failure a failed seller gets, so nobody is charged;
+          // what left for the seller stays booked as spent with nothing
+          // delivered (closeSellerSpend, so the seller's own allowance runs
+          // down), and no other seller is tried after a paid one.
+          if (pendingOnlyAnswer(paid.result, { guaranteedPaths: ext.guaranteedPaths, lookup: { route: ext.route || ext.url, slug: ext.slug, name: ext.name, description: ext.about || ext.description, params } })) {
+            const spentUsd = servedUnpaid ? 0 : (paid.quote ? paid.quote.usd : extUsd);
+            console.warn(`[sor] ${chain} seller ${ext.seller} answered 200 with only a pending notice: not delivered`);
+            traceStep(req, "outcome", { origin: ext.seller, ok: false, pendingOnly: true, servedUnpaid });
+            if (!servedUnpaid) recordUnreported(paid.paidTo);
+            adjustSpend(spendHandle, spentUsd);
+            closeSellerSpend(sellerSpend, spentUsd);
+            noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !servedUnpaid, spentUsd });
+            lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: it answered only that the result is still pending, with no result and nothing to collect it by${servedUnpaid ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null });
+            lastErr.withheld = true; // decide/execute does not charge a withheld step
+            if (!servedUnpaid) {
+              if (spendHandle) spendHandle.withheld = true;
+              lastErr.committed = true;
+              if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd);
+              __paidAttempts++;
+            }
+            if (servedUnpaid && hasNext) continue;
+            throw lastErr;
+          }
           traceStep(req, "outcome", { origin: ext.seller, ok: true, servedUnpaid, signedUsd: paid.quote ? paid.quote.usd : null });
           // The router's own purchase, recorded against the wallet it paid so
           // the seller's third-party counts are reduced by it.

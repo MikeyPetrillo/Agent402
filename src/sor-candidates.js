@@ -31,6 +31,9 @@ export function resolvedCandidateOf(r, { provenPayTo = null, evidenceWallets = n
     // The listing's name, which the gap rule reads beside the slug
     // (gapNamedCandidates, src/tools/route-execute.js).
     ...(typeof r.name === "string" && r.name ? { name: r.name.slice(0, 200) } : {}),
+    // The start of its description, read only to tell a lookup of something's
+    // state from a pending notice (stateLookup, src/response-observation.js).
+    ...(typeof r.description === "string" && r.description ? { about: r.description.slice(0, 300) } : {}),
     ...(r.unproven ? { unproven: true } : {}),
     ...(r.judgedSelection ? { selection: r.judgedSelection } : {}),
   };

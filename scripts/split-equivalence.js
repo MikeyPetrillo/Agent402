@@ -35,6 +35,7 @@
 // and a copy of the tree with two route registrations swapped, and one with a
 // 402 field changed, are each caught. A split batch runs the compare against
 // main by hand (the batch plan names it).
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -50,7 +51,7 @@ const ROOT = resolve(HERE, "..");
 const PRELOAD = pathToFileURL(join(HERE, "lib", "split-equivalence-preload.js")).href;
 const OP_TOKEN = "split-equivalence-operator-token-0123456789abcdef";
 const FIND_QUERIES = ["hash a string", "convert currency", "extract article text", "qr code"];
-const DISCOVERY = ["/api/pricing", "/openapi.json", "/llms.txt", "/llms-full.txt", "/.well-known/x402",
+const DISCOVERY = ["/api/pricing", "/openapi.json", "/openapi-full.json", "/llms.txt", "/llms-full.txt", "/.well-known/x402",
   ...FIND_QUERIES.map((q) => `/api/find?q=${encodeURIComponent(q)}`)];
 const WORDS = ["/health", "/api/gateway-status"];
 
@@ -242,7 +243,7 @@ export async function capture(root, { quick = false, operatorReads = false, log 
     const { FREE_TIER_SLUGS } = await import(pathToFileURL(join(root, "src", "free-tier.js")).href);
     const { WALLET_ONLY_SLUGS } = await import(pathToFileURL(join(root, "src", "pow.js")).href);
     const pricing = await (await fetch(free.url + "/api/pricing")).json();
-    const spec = await (await fetch(free.url + "/openapi.json")).json();
+    const spec = await fetchFullOpenapi(free.url);
     let tools = pricing.endpoints.filter((e) => FREE_TIER_SLUGS.has(e.slug) && !WALLET_ONLY_SLUGS.has(e.slug));
     if (quick) tools = tools.filter((_, i) => i % 10 === 0);
     log(`free tool examples: ${tools.length}`);
@@ -269,7 +270,7 @@ export async function capture(root, { quick = false, operatorReads = false, log 
   }, "/api/pow");
   try {
     const pricing = await (await fetch(paid.url + "/api/pricing")).json();
-    const spec = await (await fetch(paid.url + "/openapi.json")).json();
+    const spec = await fetchFullOpenapi(paid.url);
     let eps = pricing.endpoints;
     if (quick) eps = eps.filter((_, i) => i % 10 === 0);
     log(`paid routes: ${eps.length}`);

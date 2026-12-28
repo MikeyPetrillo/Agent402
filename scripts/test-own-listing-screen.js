@@ -112,6 +112,9 @@ try {
   }
   ok(openapiOps >= ROUTE_FLOOR, `/openapi.json read (${openapiOps} paths)`);
   screenTree(openapi.info || {}, "openapi /openapi.json info", hits);
+  const whole = await (await fetch(`${base}/openapi-full.json`)).json();
+  for (const [path, ops] of Object.entries(whole.paths || {})) screenTree(ops, `${slugOfPath.get(path) || path} /openapi-full.json`, hits);
+  ok(Object.keys(whole.paths || {}).length === openapiOps, `/openapi-full.json read (${openapiOps} paths)`);
 
   const wellKnown = await (await fetch(`${base}/.well-known/x402`)).json();
   screenTree(wellKnown, "/.well-known/x402", hits);

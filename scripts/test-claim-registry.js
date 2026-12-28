@@ -83,7 +83,8 @@ const CLAIMS = [
     check: () => {
       const src = read("src/credits.js");
       const at = src.indexOf("if (grantOf?.(req)) {");
-      const block = at >= 0 ? src.slice(at, src.indexOf("\n        }", at) + 10) : "";
+      const pad = at >= 0 ? src.slice(src.lastIndexOf("\n", at), at) : ""; // the branch ends at a brace as deep as it began
+      const block = at >= 0 ? src.slice(at, src.indexOf(`${pad}}`, at)) : "";
       return /name: ACCOUNT_MCP_NAMES\.credits_balance/.test(read("src/mcp-http.js")) && /balanceUsd: \{ type/.test(read("src/mcp-http.js")) && block.length > 100 && !/balanceUsd|a\.balance|keyId/.test(block) && /The balance is too low for this call/.test(block);
     },
   },
@@ -198,7 +199,7 @@ const BASELINE = {
   "src/crawler-page.js": 1,
   "src/docs.js": 0,
   "src/glossary.js": 0,
-  "src/guides.js": 8,
+  "src/guides.js": 7,
   "src/how-to-pay.js": 3,
   "src/pages.js": 4,
   "src/privacy.js": 7,
@@ -215,7 +216,7 @@ const BASELINE = {
   "wiki/Agentic-Finance.md": 1,
   "wiki/Architecture.md": 6,
   "wiki/Audit-Report.md": 1,
-  "wiki/Buying-at-Volume.md": 3,
+  "wiki/Buying-at-Volume.md": 2,
   "wiki/Calling-the-Router.md": 1,
   "wiki/Card-Payments.md": 2,
   "wiki/Circle-Gateway.md": 3,

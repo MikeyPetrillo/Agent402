@@ -36,7 +36,7 @@ import { maxOf, minOf } from "./lib/spread-safe.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   TIERS, priorityFactorFor, AUTO_RANKINGS, SPEECH_MODELS, RETIRING_MODELS, retirementPending, flexModelIds, reasoningRows, reasoningRowMatches, costFor, tierFor, tierAllows, STEALTH_MODEL_IDS, modelsList, PRIORITY_PRICE_FACTOR,
-  IMAGES_MODEL, AVAILABILITY_SUCCESSORS, MARGIN, PREFIX_CANONICAL, advertisedPrefixes, retiringModel, meteredRowFit, directMapGaps,
+  IMAGES_MODEL, AVAILABILITY_SUCCESSORS, MARGIN, PREFIX_CANONICAL, advertisedPrefixes, retiringModel, meteredRowFit, flatRowFit, priceSortFor, priceSortEntry, directMapGaps,
 } from "../src/tools/llm-gateway-kit.js";
 import { meterMarkup } from "../src/gateway-meter.js";
 import { IMAGE_TIERS, IMAGES_FAST_TOOLS } from "../src/tools/llm-images-fast-kit.js";
@@ -61,7 +61,7 @@ import { TICKER_PACK_MODELS } from "../src/tools/ticker-pack-kit.js";
 import { TOKEN_BRIEF_MODELS } from "../src/tools/token-brief-kit.js";
 import { TOKEN_RISK_MODELS } from "../src/tools/token-risk-kit.js";
 import { requireUpstreamCosts } from "./lib/require-upstream-costs.js";
-import { noteOwnedPrice, staleHighRows, describeStaleHigh, STALE_HIGH_TOLERANCE, STALE_HIGH_WINDOW_DAYS, gradeOverWindow, timeWindowPrices, describeHeld, overridesOf, longContextGaps, describeLongContext } from "./lib/cost-row-drift.js";
+import { noteOwnedPrice, staleHighRows, describeStaleHigh, STALE_HIGH_TOLERANCE, STALE_HIGH_WINDOW_DAYS, gradeOverWindow, timeWindowPrices, describeHeld, overridesOf, longContextGaps, describeLongContext, describeDearEndpoint, removablePriceSorts } from "./lib/cost-row-drift.js";
 import { modelCostRows } from "../src/tools/llm-gateway-kit.js";
 import { PRIORITY_ENDPOINT_TAG, parseDirectPricing, listedNotCheaperAnywhere } from "../src/gateway-direct-pricebook.js";
 import { directUpstreamConfig } from "../src/gateway-direct-upstream.js";
@@ -340,6 +340,14 @@ for (const e of TTS_BACKUP_ENTRIES) {
 //    the model's endpoints fit under it, none at all, or none that takes tools
 //    where any does (2026-11-20: deepseek-v4-pro-0813 had 22 of 23 under its
 //    row and failed the all-endpoints rule with no buyer at risk).
+//
+//    A flat tier passes with an endpoint above the row only when its calls for
+//    that model really carry provider.sort "price" (priceSortFor, the function
+//    the wires call), so cheaper hosts are preferred, and an endpoint that fits
+//    the row is there to be picked (flatRowFit). Only the models a tier's
+//    priceSortModels names are sorted on base, so a new dear endpoint on any
+//    other model fails and the line says how to add it. An entry whose dear
+//    endpoint is gone is noted as removable, never failed.
 {
   const wires = ["llm-gateway-kit.js", "llm-messages-kit.js", "llm-responses-kit.js"]
     .map((f) => readFileSync(new URL(`../src/tools/${f}`, import.meta.url), "utf8"));
@@ -390,6 +398,11 @@ const admitted = models.filter((m) => {
   return !!tierFor(m.id);
 });
 const under = [];
+// Flat-tier models with an endpoint above the row whose calls prefer cheaper hosts.
+const preferCheaper = [];
+// Tier slug -> { id, read, above } per live model it admits, for the tiers with
+// a priceSortModels list.
+const sortReadings = new Map(Object.keys(TIERS).filter((s) => TIERS[s].priceSortModels).map((s) => [s, []]));
 // Row key -> the dearest routable prices of the servable models it prices
 // (the stale-high half, graded after the loop).
 const owned = new Map();
@@ -426,6 +439,8 @@ const admittedTokensFor = (tier, row, m, eps) => {
       // 2026-09-24: every metered call refused upstream).
       for (const slug of Object.keys(TIERS).filter((s) => tierAllows(s, m.id))) {
       const tier = TIERS[slug];
+      const reading = { id: m.id, read: !!eps, above: false };
+      sortReadings.get(slug)?.push(reading);
       let prices = [];
       let priorityPrices = [];
       if (eps) {
@@ -464,9 +479,20 @@ const admittedTokensFor = (tier, row, m, eps) => {
         if (!v.serviceable) under.push(brief(`${m.id} (${slug}: ${v.reasons.join(", ")})`, `${m.id} (${slug}): ${v.fit} of ${v.routable} endpoint(s) fit under the row it sends as provider.max_price (${v.reasons.join(", ")})`));
       } else if (prices.length) {
         const p = maxOf(prices.map((e) => e.p)), c = maxOf(prices.map((e) => e.c));
-        if (p > table.prompt + 1e-9 || c > table.completion + 1e-9) {
+        // The headline repeats one endpoint's price, and an endpoint priced by
+        // the hour is graded at each of its prices: one that fits only at some
+        // hours is not counted as fitting.
+        const own = eps ? prices.filter((e) => e.tag !== "headline") : prices;
+        const byTag = new Map();
+        for (const e of own) { const s = byTag.get(e.tag); byTag.set(e.tag, { prompt: Math.max(e.p, s?.prompt ?? 0), completion: Math.max(e.c, s?.completion ?? 0), tools: e.tools === true || s?.tools === true }); }
+        const v = flatRowFit(table, [...byTag.values()], { sorted: priceSortFor(tier, m.id) });
+        const above = p > table.prompt + 1e-9 || c > table.completion + 1e-9;
+        reading.above = above;
+        const todo = above ? describeDearEndpoint({ tierSlug: slug, id: m.id, reasons: v.reasons, listed: !!priceSortEntry(tier, m.id) }) : "";
+        if (above && !v.covered && v.accepted) preferCheaper.push(`${m.id} (${slug})`);
+        else if (above) {
           const dearP = prices.find((e) => e.p === p)?.tag, dearC = prices.find((e) => e.c === c)?.tag;
-          under.push(brief(`${m.id} (${slug})`, `${m.id} dearest routable endpoint $${p} (${dearP}) / $${c} (${dearC}) vs table $${table.prompt}/$${table.completion} (${slug}; ${prices.length} endpoint price(s) read)`));
+          under.push(brief(`${m.id} (${slug}): ${todo}`, `${m.id} dearest routable endpoint $${p} (${dearP}) / $${c} (${dearC}) vs table $${table.prompt}/$${table.completion} (${slug}; ${prices.length} endpoint price(s) read): ${todo}`));
         }
       }
       // 4c. Long-context prices on the endpoints this tier can route to (a
@@ -497,6 +523,10 @@ const admittedTokensFor = (tier, row, m, eps) => {
   await Promise.all(Array.from({ length: 6 }, worker));
 }
 console.log(`rule 4: ${admitted.length} admitted live models, ${endpointReads} endpoint lists read, ${headlineOnly} graded on the headline alone, ${priorityChecked} priority-tier endpoint(s) checked at the model's priority factor (${PRIORITY_PRICE_FACTOR}x unless PRIORITY_FACTOR_BY_MODEL names it) on the priority tiers, ${priorityExcluded} excluded elsewhere; metered: ${meteredGraded} graded for service under the row, ${meteredLeftOut} with an endpoint the row leaves out`);
+if (preferCheaper.length) console.log(`note - rule 4: ${preferCheaper.length} model(s) have an endpoint above the row and prefer cheaper hosts: ${preferCheaper.sort().join(", ")}`);
+for (const [slug, readings] of sortReadings) {
+  for (const e of removablePriceSorts(TIERS[slug].priceSortModels, readings)) console.log(`note - rule 4: ${e.id} no longer has an endpoint above its row on ${slug} (listed ${e.read}): its priceSortModels entry can be removed`);
+}
 ok(meteredGraded >= admitted.length / 2, `rule 4 graded the metered tier's rows for service (${meteredGraded} of ${admitted.length} admitted models); zero would mean the metered branch is blind`);
 ok(priorityChecked >= 3, `rule 4 checked priority endpoints on the priority tiers (${priorityChecked}; the 2026-09-18 read found openai/fast on sol, terra, astra and anthropic/fast on opus-5, google */priority on gemini-2.5-pro) - zero would mean the read is blind`);
 ok(endpointReads >= admitted.length / 2, `rule 4 read endpoint lists for most admitted models (${endpointReads} of ${admitted.length}); a headline-only run would be the old, weaker check`);

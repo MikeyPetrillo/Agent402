@@ -250,7 +250,7 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
       const button = { textContent: "Copy key", addEventListener(_t, fn) { this.tap = fn; } };
       const app = { innerHTML: "", getAttribute: (n) => ({ "data-session": "s1", "data-connector": CONNECTOR_URL, "data-install": connectorInstallLink(CONNECTOR_URL) })[n] || "" };
       const selected = [];
-      const document = { getElementById: (id) => (id === "app" ? app : id === "copy-key" ? button : { id }), createRange: () => ({ selectNodeContents: (n) => selected.push(n.id) }) };
+      const document = { getElementById: (id) => (id === "app" ? app : id === "copy-key" ? button : /^(back-to-tool|start-here|credits-start)$/.test(id) ? null : { id }), createRange: () => ({ selectNodeContents: (n) => selected.push(n.id) }) };
       const selection = { removeAllRanges() {}, addRange() {} };
       const fetchStub = async () => ({ json: async () => ({ status: "minted", key: "stub-key", keyId: "k1", balanceUsd: "5.00" }) });
       new Function("document", "window", "navigator", "location", "fetch", "getSelection", "setTimeout", js)(document, {}, { clipboard: { writeText: write } }, { origin: ORIGIN }, fetchStub, () => selection, () => 0);
@@ -264,7 +264,7 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
     ok([refused, threw].every((r) => /^Not copied/.test(r.label) && r.selected.join() === "key-box"), `a refused copy says so and selects the key (${refused.label})`);
     ok(/enter the email you paid with, then type the six-digit code/.test(copied.html) && copied.html.indexOf("Add to Claude") < copied.html.indexOf("stub-key"), "the steps name the emailed code and come before the key");
   }
-  const claimedLine = js.split("\n").find((l) => l.includes("Key already claimed")) || "";
+  const claimedLine = js.split("\n").find((l) => l.includes("Your key was already shown")) || "";
   ok(claimedLine.includes("claudeSteps()") && !/href="\/(start|tools|credits)"(?! target="_blank")[^>]*>(Another app|Browse tools|Buy more)/.test(js), "a later visit still shows the Claude steps, and no link beside the key replaces the page it is on");
   ok(plain(on).includes(START_FREE_PLAN_NOTE) && plain(on).includes(START_TEAM_NOTE) && !/never handle a key/.test(on), "the Claude box states the plan limits and does not say a key is never sent");
   ok(on.indexOf("calls that buy from an outside seller, are paid from a crypto wallet") > on.indexOf('id="know-h"') && on.indexOf("not from credits.") < on.indexOf('id="pick"'), "what credits do not buy is said in Good to know, under the packs");
@@ -288,6 +288,10 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   for (const q of [FAQ_FREE_Q, FAQ_CRYPTO_Q, FAQ_PHONE_Q, FAQ_DATA_Q]) ok(off.filter((it) => it.q === q).length === 1 && a(off, q).length > 40, `/faq answers "${q}" once`);
   ok([FAQ_FREE_Q, FAQ_CRYPTO_Q, FAQ_PHONE_Q].every((q) => !/credit|card|\/reports/i.test(a(off, q))), "every switch off: the free, crypto and phone answers offer no card, credits or reports");
   ok(a(on, FAQ_CRYPTO_Q).includes('href="/reports"') && a(on, FAQ_CRYPTO_Q).includes('href="/credits"') && !a(salesOnly, FAQ_CRYPTO_Q).includes("/reports") && a(salesOnly, FAQ_CRYPTO_Q).includes("/credits"), "the crypto answer names card reports and credits each by its own switch");
+  ok(/^No, a card pays for most tools/.test(a(on, FAQ_CRYPTO_Q)) && /^No, a card/.test(a(salesOnly, FAQ_CRYPTO_Q)) && /^Not to start/.test(a(off, FAQ_CRYPTO_Q)), "credits on sale: the crypto question is answered No, with the card");
+  { const CHAT = "Is there an OpenAI-compatible endpoint?", t = a(on, CHAT);
+    ok(t.indexOf("by card") > 0 && t.indexOf("by card") < t.indexOf("USDC") && !/card|credits/.test(a(off, CHAT)), "the chat endpoint's answer names the card before USDC, and only while credits are sold"); }
+  ok(!on.some((it) => /wallet-identity|canary|\brails?\b/i.test(it.a)) && on.filter((it) => /upto/.test(it.a)).every((it) => /upto scheme \(you sign a maximum/.test(it.a) || /"upto"/.test(it.a)), "the answers use no insider word unexplained");
   ok(/most paid tools by card from a credits balance/.test(a(on, FAQ_PHONE_Q)) && !/card|credit/i.test(a(salesOnly, FAQ_PHONE_Q)) && /Paid tools run from a computer with a wallet/.test(a(salesOnly, FAQ_PHONE_Q)), "the phone answer says a card pays only with credits on sale and the connector sign-in on");
   ok([off, on].every((items) => a(items, FAQ_PHONE_Q).includes(`href="${START_PATH}#${START_PHONE_ID}"`)) && startPage(ORIGIN, catalog).includes(`id="${START_PHONE_ID}"`), "the phone answer links the phone card on /start");
   ok(!/\$\d/.test(a(off, FAQ_FREE_Q) + a(off, FAQ_CRYPTO_Q) + a(off, FAQ_PHONE_Q) + a(off, FAQ_DATA_Q)) && a(off, FAQ_FREE_Q).includes('href="/pricing"'), "the four answers type no price; the free answer links /pricing");

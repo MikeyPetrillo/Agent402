@@ -6,10 +6,10 @@ import { awsPresence, awsBillSentence } from "./aws-presence.js";
 import { frontDoorLead, cardPaySentence } from "./front-door-copy.js";
 import { EDGAR_MARK_NOTICE, namesEdgar } from "./mark-notices.js";
 import { SERVER_VERSION } from "./server-version.js";
-import { siteOrgRef } from "./site-org.js";
+import { siteOrgRef, mppOffered } from "./site-org.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { frontDoorOneLine } from "./front-door.js";
-import { leadSentence, SUPPORT_LINE, FOLD_MARKER } from "./positioning.js";
+import { leadSentence, SUPPORT_LINE, FOLD_MARKER, payLineHtml } from "./positioning.js";
 import { receiptsServed, RECEIPT_FETCH_PATH, RECEIPT_URL_HEADER, RECEIPT_HEADER } from "./receipt-signing.js";
 import { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement-names.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
@@ -55,11 +55,13 @@ import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
 import { creditsSalesEnabled, creditsPayPhrase, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH, creditsApiPurchaseOn, CREDITS_PURCHASE_PATH, creditsTermsVersion } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
+import { walletPayHtml, walletPayScript, WALLET_PAY_CSS } from "./wallet-pay.js";
+import { creditsRunHtml, creditsRunScript, CREDITS_RUN_CSS } from "./credits-run.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel, LISTING_STALE_AFTER_MS } from "./crawl-cadence.js";
 import { CRAWL_ERROR_CAUSES } from "./crawl-error-cause.js";
 import { routerChoiceSentence, routingProofSentence } from "./routing-proof.js";
-import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
+import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, keyedReplayShort, KEYED_REPLAY_RULES_LABEL, KEYED_REPLAY_RULES_PATH } from "./idempotency-limits.js";
 import { mppFlagshipRows } from "./mpp-flagship.js";
 import { PRICED_BY_MODEL_NOTE } from "./tools/llm-gateway-kit.js";
 import { meteredTwinPath, meteredQuoteSentence, meteredRoutesInline, flatTiersLine, isMeteredChatSlug, meteredTimeoutSentence } from "./metered-lead.js";
@@ -294,7 +296,7 @@ export function toolMetaDescription(tool, { computePayable = false, mpp = true, 
   const MAX = 155, MIN = 120;
   const p = priceWords(tool).long;
   const how = byCard ? `${p} by card or over x402` : `${p} over x402`;
-  const payText = computePayable ? `${how}, or free with proof-of-work.` : `${how}${mpp ? " or MPP" : ""}.`;
+  const payText = tool.creditsOnly === true ? `${p}, paid from prepaid credits only.` : computePayable ? `${how}, or free with proof-of-work.` : `${how}${mpp ? " or MPP" : ""}.`;
   // The price words open their own sentence ("Quoted per request from ...").
   const pay = payText.charAt(0).toUpperCase() + payText.slice(1);
   const room = MAX - pay.length - 2;
@@ -514,6 +516,25 @@ export function paramLimits(v, exampleValue) {
 // letter or a digit; <code> spans and tags left out), so the lead can size its
 // sentence to the room the badge and the meta row leave. A scan, not a pattern:
 // it counts and never sanitizes.
+/** A fragment without what the page keeps hidden until a control is used: every
+ *  element carrying `hidden`, whole. A <section> is kept: a control's own
+ *  section is hidden only until its script loads, and is then on the page. */
+export function shownAtFirst(html) {
+  let s = String(html ?? "");
+  const tagRe = /<([a-z][a-z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  for (let m; (m = tagRe.exec(s));) {
+    const tag = m[1].toLowerCase();
+    if (tag === "section" || !/(?:^|\s)hidden(?=[\s=/]|$)/i.test(m[2].replace(/"[^"]*"|'[^']*'/g, '""'))) continue;
+    // To the close tag that matches this one, whatever is nested inside.
+    const same = new RegExp(`<(/?)${tag}(?=[\\s>/])`, "gi");
+    same.lastIndex = m.index + 1;
+    let depth = 1, end = tagRe.lastIndex;
+    for (let n; depth > 0 && (n = same.exec(s));) { depth += n[1] ? -1 : 1; if (!depth) end = s.indexOf(">", n.index) + 1; }
+    s = `${s.slice(0, m.index)} ${s.slice(end)}`;
+    tagRe.lastIndex = m.index;
+  }
+  return s;
+}
 function proseWordCount(html) {
   const src = String(html ?? "");
   let text = "", i = 0;
@@ -610,6 +631,14 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   const creditsPay = !(tool.identityBound || paysThirdParty(tool));
   // Named first wherever the page says how to pay, while credits are on sale.
   const byCard = creditsPay && creditsSalesEnabled();
+  // Paid from a prepaid credits key only (the def's creditsOnly): the page
+  // names no wallet payment and shows no wallet code.
+  const creditsOnly = tool.creditsOnly === true;
+  // "Pay with your wallet" (WALLET_PAY_BUTTON, off by default), under the card.
+  // "Run it here" on credits opens the page; the wallet's control is then the
+  // second way, so it does not repeat the card's words.
+  const creditsRun = creditsRunHtml(tool, { isFree: computePayable, sales: byCard });
+  const walletPay = creditsOnly ? "" : walletPayHtml(tool, { computePayable, byCard: byCard && !creditsRun, price: priceWords(tool).short });
   const e = ledgerEsc;
   const title = toolTitle(tool);
   const canonical = `${baseUrl}/tools/${tool.slug}`;
@@ -648,7 +677,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
         "@type": "Offer",
         price: tool.price.replace("$", ""),
         priceCurrency: "USD",
-        description: `${pw.long}, paid ${byCard ? "by card with a prepaid credits key, or " : ""}over x402 in ${railsOrFor(tool)}${orMpp}. ${noSignupSentence("No signup, no API key.")}${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
+        description: creditsOnly ? `${pw.long}, paid from a prepaid credits key only.` : `${pw.long}, paid ${byCard ? "by card with a prepaid credits key, or " : ""}over x402 in ${railsOrFor(tool)}${orMpp}. ${noSignupSentence("No signup, no API key.")}${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
       },
     },
     crumbs.ld,
@@ -732,7 +761,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // a transfer already on chain before the tool runs (src/mpp-tempo.js), so a
   // failure there is a refund owed (src/tempo-push-debts.js).
   const tempoHere = tempoOfferedFor(tool) && !!tempoDiscoveryInfo();
-  const notCharged = ["x402", ...(mpp ? ["MPP"] : []), ...(tool.identityBound || paysThirdParty(tool) ? [] : ["a credits key"])];
+  const creditsPayHere = creditsOnly || !(tool.identityBound || paysThirdParty(tool));
+  const notCharged = creditsOnly ? ["a credits key"] : ["x402", ...(mpp ? ["MPP"] : []), ...(creditsPayHere ? ["a credits key"] : [])];
   // A job's payment settles on its answer: said in the same line, so the
   // settle-first sentence (only on a route that may settle first) follows
   // both claims once. A slow route's description already states its run time
@@ -752,11 +782,12 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   const cardPays = !computePayable && byCard;
   const payHead = `Pay ${payWhat}`;
   const cardFirst = `${e(payHead)} by card with a prepaid credits key (<code>Authorization: Bearer a402_...</code>), or from a wallet${e(payHow.slice(payHead.length))}`;
-  if (computePayable) facts.unshift(`${byCard ? cardFirst : e(payHow)}, or free with proof-of-work (${e(String(powDifficulty))} leading zero bits of sha256): this tool makes no outbound network call.`);
+  if (creditsOnly) facts.unshift(`${e(payHead)} from a prepaid credits key only (<code>Authorization: Bearer a402_...</code>); it takes no wallet payment and has no free proof-of-work tier.`);
+  else if (computePayable) facts.unshift(`${byCard ? cardFirst : e(payHow)}, or free with proof-of-work; this tool makes no network call.`);
   else if (cardPays && tool.modelBacked) facts.unshift(`${cardFirst}. Model-backed, with no free proof-of-work tier; the same input can give a different result.`);
-  else if (cardPays) facts.unshift(`${cardFirst}. This tool ${WALLET_ONLY_POLICY_REASON.has(tool.slug) ? e(WALLET_ONLY_POLICY_REASON.get(tool.slug)) : "reaches the network or stored state"}, so it has no free proof-of-work tier.`);
+  else if (cardPays) facts.unshift(`${cardFirst}. No free proof-of-work tier: this tool ${WALLET_ONLY_POLICY_REASON.has(tool.slug) ? e(WALLET_ONLY_POLICY_REASON.get(tool.slug)) : "reaches the network or stored state"}.`);
   else if (tool.modelBacked) facts.unshift(`${e(payHow)}. Paid, model-backed: no proof-of-work tier; the same input can give a different result.${creditsLine}`);
-  else facts.unshift(`${e(payHow)}. Paid: this tool ${WALLET_ONLY_POLICY_REASON.has(tool.slug) ? e(WALLET_ONLY_POLICY_REASON.get(tool.slug)) : "reaches the network or stored state"}, so it has no proof-of-work tier.${creditsLine}`);
+  else facts.unshift(`${e(payHow)}. No free proof-of-work tier: this tool ${WALLET_ONLY_POLICY_REASON.has(tool.slug) ? e(WALLET_ONLY_POLICY_REASON.get(tool.slug)) : "reaches the network or stored state"}.${creditsLine}`);
   // A free-tier tool is never model-backed today; if one were, it still says so.
   if (tool.modelBacked && computePayable) facts.push(`Model-backed: the answer is generated by a model, so the same input can produce a different result.`);
   // G.S. 105-164.7(2): a tax-included price is shown with a statement saying so.
@@ -775,7 +806,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
   // The tier rule in one line (the whole note is on /api/pricing and /openapi.json).
   if (typeof tool.tierQuote === "function") facts.push(`A body naming another flat tier's model is quoted and served at that tier's price; the answer names it in <code>agent402_tier</code>.`);
-  if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code> and an <code>Age</code> header (seconds since the data was read); a JSON answer keeps its original <code>fetchedAt</code> and adds <code>cached: true</code>.`);
+  if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code> and an <code>Age</code> header (data age in seconds); a JSON answer keeps its original <code>fetchedAt</code> and adds <code>cached: true</code>.`);
   // The method alias (server.js) runs only when no catalog route of the other
   // method shares this path: /api/memory has both, so neither page says it.
   if (!otherMethodRouted) {
@@ -783,16 +814,16 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
       ? `A <code>POST</code> with a JSON body is served as this GET.`
       : `A bodyless <code>GET</code> or <code>HEAD</code> returns the same 402 quote.`);
   }
-  // The replay cache holds JSON answers only (it captures res.json) and only
+  // The replay cache holds an answer, a file included (src/idempotency-files.js),
   // up to IDEM_MAX_BODY_BYTES (past the inline bound, by reference on disk:
-  // src/idempotency-large.js); bytes and streams are never replayed.
-  if (binaryTypes) facts.push(`An <code>Idempotency-Key</code> does not replay bytes: a retried paid call runs and is charged again.`);
-  else facts.push(`An <code>Idempotency-Key</code> replays the first 200 uncharged (an answer larger than ${e(IDEM_MAX_BODY_LABEL)}${String(tool.path).startsWith("/v1/") ? " or streamed is" : " is"} not replayed).`);
+  // src/idempotency-large.js); a stream is never replayed.
+  facts.push(`An <code>Idempotency-Key</code> header replays the first 200 uncharged for 10 minutes to the same input and ${e(keyedReplayShort(computePayable, creditsPayHere))} (<a href="${KEYED_REPLAY_RULES_PATH}">${e(KEYED_REPLAY_RULES_LABEL)}</a>), up to ${e(IDEM_MAX_BODY_LABEL)}${String(tool.path).startsWith("/v1/") ? ", unless streamed" : ""}.${binaryTypesOf(tool) ? " This tool answers with a file, and a file is kept only for a call that carried a key: send one." : ""}`);
 
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
     ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, limited to ${FREE_TIER_LIMITS_WORDS}. Stdio package: <code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>.`
+    : creditsOnly ? `${byCard && creditsConnectorOn() ? "" : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): send your credits key as its bearer token. `}Stdio package (<code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>): pays from <code>AGENT402_CREDITS_KEY</code> (prepaid credits).`
     : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>): pays from ${tool.identityBound || paysThirdParty(tool) ? "a wallet" : creditsSalesEnabled() ? "<code>AGENT402_CREDITS_KEY</code> (prepaid credits) or a wallet" : "a wallet or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
@@ -897,7 +928,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   const badgeHtml = `<div class="tp-badge ml-ph-meta"><div class="tp-badge-row">${
     computePayable
       ? `<span><span class="tp-free">FREE</span> <span style="color:var(--on-panel-dim);">with proof-of-work</span></span><span style="color:var(--on-panel-muted);">or ${e(pw.short)} ${byCard ? `by ${cardLink} or USDC` : "in USDC"}</span>`
-      : `<span style="color:var(--on-panel);">${e(pw.long)}</span><span style="color:var(--on-panel-dim);">${byCard ? `${cardLink} or x402` : "USDC via x402"}</span>`
+      : `<span style="color:var(--on-panel);">${e(pw.long)}</span><span style="color:var(--on-panel-dim);">${creditsOnly ? (byCard ? `${cardLink} only` : "prepaid credits only") : byCard ? `${cardLink} or x402` : "USDC via x402"}</span>`
   }<span><code style="color:${methodColor};background:transparent;font-size:var(--fs-sm);">${e(tool.method)}</code> <code style="color:var(--on-panel-muted);background:transparent;font-size:var(--fs-sm);">${e(tool.path)}</code></span>${
     cacheTtl ? `<span style="color:var(--on-panel-dim);" title="Server caches identical responses for ${e(fmtTtl(cacheTtl))}.">Cached ${e(fmtTtl(cacheTtl))}</span>` : ""
   }</div></div>`;
@@ -934,7 +965,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   <h1 class="tp-h1" title="${e(tool.name)}">${e(tool.name)}</h1>
   ${badgeHtml}
   <p class="tp-lead">${e(leadShown)}</p>
-  ${metaHtml}
+  ${metaHtml}${creditsRun ? `\n  ${creditsRun}` : ""}
   ${connectHtml}
   ${FOLD_MARKER}
 
@@ -960,11 +991,11 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
 
   <h2 class="tp-h2">Example request</h2>
   ${codeBlock(curlExample(baseUrl, tool), { name: "the request" })}
-  ${toolRunHtml(tool, { computePayable })}
+  ${toolRunHtml(tool, { computePayable })}${walletPay ? `\n  ${walletPay}` : ""}
 
-  <h2 class="tp-h2">Watch a call get paid</h2>
-  ${paidCallFigure({ method: tool.method, path: tool.path, price: pw.short, chains: x402RailsFor(tool).length === 1 ? railsOrFor(tool) : x402RailsFor(tool).length })}${cardPays ? `
-  <p class="tp-sub">These steps are for a wallet. By card there is nothing to sign: send your credits key, and a call that succeeds is debited from your balance.</p>` : ""}
+  ${creditsOnly ? "" : `<h2 class="tp-h2">Watch a call get paid</h2>
+  ${paidCallFigure({ method: tool.method, path: tool.path, price: pw.short, chains: x402RailsFor(tool).length === 1 ? railsOrFor(tool) : x402RailsFor(tool).length })}${cardPays && !(walletPay && !creditsRun) ? `
+  <p class="tp-sub">${walletPay ? "" : "These are a wallet's steps. "}By card there is nothing to sign.</p>` : ""}`}
 
   <h2 class="tp-h2">Example response</h2>
   ${binaryTypes
@@ -977,9 +1008,9 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
 
 ${cardPays ? `<h2 class="tp-h2">Paid call by card (curl)</h2>
   ${codeBlock(cardCurlExample(baseUrl, tool), { name: "the call paid by card" })}
-  <p class="tp-sub">No wallet: <a href="/credits">buy prepaid credits by ${e(creditsPayPhrase())}</a> and send the key in this one header. The price comes off the balance only when the call succeeds.</p>
+  <p class="tp-sub">${creditsRun || walletPay ? `Send your <a href="/credits">credits key</a> in this header.` : `<a href="/credits">Buy prepaid credits by ${e(creditsPayPhrase())}</a> and send the key in this header.`} Only a call that succeeds comes off the balance.</p>
 
-  ` : ""}<h2 class="tp-h2">Paid call ${cardPays ? "from a wallet " : ""}(JavaScript agent)</h2>
+  ` : ""}${creditsOnly ? "" : `<h2 class="tp-h2">Paid call ${cardPays ? "from a wallet " : ""}(JavaScript agent)</h2>
   ${codeBlock(`import { wrapFetchWithPayment } from "@x402/fetch";
 import { x402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
@@ -994,7 +1025,7 @@ ${payExample(baseUrl, tool)}`, { name: "the paid call" })}
   <p class="tp-sub">${getWalletShortHtml()}</p>
 ${computePayable ? "" : `
   <h2 class="tp-h2">The quote (Python)</h2>
-  ${codeBlock(pythonExample(baseUrl, tool), { name: "the Python quote" })}`}
+  ${codeBlock(pythonExample(baseUrl, tool), { name: "the Python quote" })}`}`}
 
   ${packsHtml}
   ${GUIDES_SLOT}
@@ -1002,25 +1033,31 @@ ${computePayable ? "" : `
   ${RELATED_SLOT}
 </div>${GUIDES_SLOT_END}
 ${ledgerFooterCompact({ credits: creditsPay })}
-${paidCallScript()}
-${TOOL_RUN_SCRIPT()}`;
+${creditsOnly ? "" : paidCallScript()}
+${TOOL_RUN_SCRIPT()}${creditsRunScript(creditsRun)}${walletPayScript(walletPay)}`;
   // The guide links join the page only as far as its body budget allows: the
   // column's prose below the lead, less the Details paragraph, is counted as
-  // built, and guides are added in order while the section still fits.
+  // built, and guides are added in order while the section still fits. Only what
+  // is shown at first counts: words a control reveals later (the wallet button's
+  // payment steps) cost a reader of the page nothing until they press it.
   const column = bodyNoGuides.slice(0, bodyNoGuides.indexOf(GUIDES_SLOT_END));
   const firstH2 = column.search(/<h2\b/);
-  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(column.slice(firstH2).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ").replace(RELATED_SLOT, " ")
+  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(shownAtFirst(column.slice(firstH2)).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ").replace(RELATED_SLOT, " ")
     .replace(/<(pre|table|figure|nav|script|style|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
-  // The related tools come first, then the guides, each link only while the
-  // body still fits its budget (a page whose own rules run long lists fewer).
+  // One guide comes first (the worked example a page has few of), then the
+  // related tools, then the other guides, each link only while the body still
+  // fits its budget (a page whose own rules run long lists fewer).
+  // scripts/test-tool-page-links.js holds the totals over every page.
+  const firstGuide = inGuides.slice(0, 1).filter((g) => bodyWords + proseWordCount(guideSection([g])) <= TOOL_BODY_MAX_WORDS);
+  const guideWords = proseWordCount(guideSection(firstGuide));
   const relatedFitting = [];
   for (const t of related) {
-    if (bodyWords + proseWordCount(relatedSection([...relatedFitting, t])) > TOOL_BODY_MAX_WORDS) break;
+    if (bodyWords + guideWords + proseWordCount(relatedSection([...relatedFitting, t])) > TOOL_BODY_MAX_WORDS) break;
     relatedFitting.push(t);
   }
   const relatedWords = proseWordCount(relatedSection(relatedFitting));
-  const fitting = [];
-  for (const g of inGuides) {
+  const fitting = [...firstGuide];
+  for (const g of firstGuide.length ? inGuides.slice(1) : []) {
     if (bodyWords + relatedWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
     fitting.push(g);
   }
@@ -1035,7 +1072,7 @@ ${TOOL_RUN_SCRIPT()}`;
     activePath: "/tools",
     ogImage: `${baseUrl}/tools/${tool.slug}/card.png?v=${CARD_ART_VERSION}`,
     jsonLd,
-    extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS + TOOL_RUN_CSS,
+    extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS + TOOL_RUN_CSS + (creditsRun ? CREDITS_RUN_CSS : "") + (walletPay ? WALLET_PAY_CSS : ""),
     body,
     mpp,
     // The page's markdown copy (src/tool-markdown.js, src/markdown-negotiation.js).
@@ -1071,6 +1108,10 @@ export function categoryPage(baseUrl, catalog, catKey) {
   if (!tools.length) return null;
   const freeCount = tools.filter(isComputePayable).length;
   const canonical = `${baseUrl}/tools/category/${catKey}`;
+  // The shared payment sentence; card is named when a credits key pays
+  // at least one of them (toolPage's creditsPay rule).
+  const byCard = creditsSalesEnabled() && tools.some((t) => !t.identityBound && !paysThirdParty(t));
+  const payHtml = payLineHtml({ cards: byCard, mpp: mppOffered(), attrs: 'style="color:var(--accent);"' });
   const nTools = `${tools.length} ${tools.length === 1 ? "tool" : "tools"}`;
   const title = `${cat.label} - ${nTools} | Agent402`;
   const description = firstFit([`${cat.blurb} ${nTools}, ${freeCount} free via proof-of-work.`, `${cat.label}: ${nTools} Agent402 tools priced per call, ${freeCount} free via proof-of-work.`]);
@@ -1101,7 +1142,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
   ${crumbs.nav}
   <h1 style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin-bottom:var(--sp-2);">${e(cat.label)}</h1>
   <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:var(--measure);">${proseHtml(cat.blurb, e)}</p>
-  <div style="background:var(--card);border:1px solid var(--hairline);padding:var(--sp-4) var(--sp-4h);margin:var(--sp-4h) 0;font-size:var(--fs-base);border-radius:var(--radius);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? `, <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" class="ml-tap" style="color:var(--accent);">\u2190 All tools</a></div>
+  <div style="background:var(--card);border:1px solid var(--hairline);padding:var(--sp-4) var(--sp-4h);margin:var(--sp-4h) 0;font-size:var(--fs-base);border-radius:var(--radius);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? `, <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" class="ml-tap" style="color:var(--accent);">\u2190 All tools</a><p style="margin:var(--sp-2) 0 0;">${payHtml}</p></div>
   <div class="ml-grid ml-grid-2" style="margin:var(--sp-4h) 0;">${cards}</div>
 </div>
 ${ledgerFooterCompact()}`;
@@ -1151,25 +1192,25 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
   const data = faqDataSentences();
   const byCard = [storefront ? 'finished reports at <a href="/reports">/reports</a>' : "", creditsOnSale ? 'prepaid credits at <a href="/credits">/credits</a>' : ""].filter(Boolean).join(" and ");
   return [
-  { g: "paying", q: FAQ_FREE_Q, a: `Most pure-CPU tools are: they accept proof-of-work, a sha256 puzzle solved by your own CPU (${powCostPhrase()}), and the hosted MCP connector runs that same set with no wallet and no signup. Free calls are limited to ${FREE_TIER_LIMITS_WORDS}, counted separately on the connector and over HTTP; a call past the limit answers 429 and says when to retry. Every other tool is priced per call, at the price listed in <a href="/pricing">/pricing</a>.` },
-  { g: "paying", q: FAQ_CRYPTO_Q, a: `Not to start. The free tools run with no wallet${byCard ? `, and a card buys ${byCard}` : ""}. An agent that pays per call from a wallet pays in a stablecoin: ${RAILS_SHORT}. <a href="/start#fund">/start</a> shows how to fund a wallet.` },
+  { g: "paying", q: FAQ_FREE_Q, a: `Most pure-CPU tools (text, math, encoding and others that ask no outside service) are: they accept proof-of-work, a sha256 puzzle solved by your own CPU (${powCostPhrase()}), and the hosted MCP connector runs that same set with no wallet and no signup. Free calls are limited to ${FREE_TIER_LIMITS_WORDS}, counted separately on the connector and over HTTP; a call past the limit answers 429 and says when to retry. Every other tool is priced per call, at the price listed in <a href="/pricing">/pricing</a>.` },
+  { g: "paying", q: FAQ_CRYPTO_Q, a: creditsOnSale ? `No, a card pays for most tools: it buys ${byCard}, and the free tools run with no payment at all. The few tools a card does not pay for take a stablecoin from a wallet: ${RAILS_SHORT}. <a href="/start#fund">/start</a> shows how to fund a wallet.` : `Not to start. The free tools run with no wallet${byCard ? `, and a card buys ${byCard}` : ""}. An agent that pays per call from a wallet pays in a stablecoin: ${RAILS_SHORT}. <a href="/start#fund">/start</a> shows how to fund a wallet.` },
   { g: "paying", q: FAQ_PHONE_Q, a: `Yes. Add the Agent402 connector to Claude from your phone's browser and its tools run in the Claude app: the free tools with no wallet${viaCredits ? ", and most paid tools by card from a credits balance" : ""}. The steps are on <a href="/start#phone">/start</a>.${viaCredits ? "" : " Paid tools run from a computer with a wallet that pays per call."}` },
   { g: "paying", q: "Do I need an account or API key?", a: creditsOnSale
     // While credits are sold there IS a sign-in: a buyer signs in with an email
     // before paying, and the same email opens the balance (and connects an app).
-    ? `Not to call a tool: payment - USDC, proof-of-work, or a prepaid card-credits key you bought at <a href="/credits">/credits</a> - is the only credential, charged per call. Credits are the one sign-in: you sign in with your email to buy them${connector ? ", to open your balance and to connect an MCP app to it" : " and to open your balance"}.`
+    ? `Not to call a tool: payment - a prepaid credits key bought by ${creditsPayPhrase()} at <a href="/credits">/credits</a>, a stablecoin from a wallet, or proof-of-work - is the only credential, charged per call. Credits are the one sign-in: you sign in with your email to buy them${connector ? ", to open your balance and to connect an MCP app to it" : " and to open your balance"}.`
     : `No. Nothing here has a signup. Payment (USDC, proof-of-work, or a prepaid card-credits key you already hold) is the only credential, charged per call.` },
   { g: "paying", q: "Can I pay without a crypto wallet?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, ${isHostedService() ? "refunded if it fails" : "the card refunded by the software if it fails"})${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded on request to the payment method that paid.' : " Prepaid credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
   // DERIVED. Every figure in this answer was typed once and then outlived two
   // repricings: the pack ceiling was over ten times the real one and the card
   // range was quoted below its own floor, which a reader meets at checkout.
   { g: "paying", q: "What does it cost?", a: `Flat per-call prices from $0.001; most tools are ${TYPICAL_PRICE_RANGE.text}, premium AI and media tiers higher, skill packs ${PACK_PRICE_RANGE.text}, and report products ${agentReportPriceRange()?.text || "priced per product"} for an agent (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per product"} by card, which includes payment processing). Every price is in <a href="/api/pricing">/api/pricing</a> and quoted in each 402; the metered model route quotes each request from its body.` },
-  { g: "paying", q: "Which blockchain and asset does it use?", a: `${RAILS_PAREN}. The buyer needs only the stablecoin: gas is sponsored by the facilitator on EVM chains.` },
+  { g: "paying", q: "Which blockchain and asset does it use?", a: `${creditsOnSale ? "None for a card payment. From a wallet: " : ""}${RAILS_PAREN}. The buyer needs only the stablecoin: on EVM chains the service that settles the payment pays the network fee (gas).` },
   { g: "paying", q: "What happens if a tool fails after I pay?", a: `Over x402 an error is not charged: settlement runs only after a successful (under-400) response. ${SETTLE_FIRST_SENTENCE} A payment final before the call runs (a Tempo push transfer over MPP) is recorded when the call fails and repaid on chain; look one up with <code>GET /api/refunds/lookup?tx=&lt;hash&gt;</code>. Its <code>status</code> reads ${PUBLIC_REFUND_STATUSES.map((w) => `<code>${w}</code>`).join(", ")}, or <code>none</code> when no refund is recorded; <code>remitted</code> means the refund went unclaimed for three years and was paid to ${isHostedService() ? "North Carolina's" : "a state's"} unclaimed property program, where the owner can claim it. A few tools charge a partial result by design and say so in their description.` },
   { g: "protocols", q: "What is x402?", a: 'An open HTTP payment standard built on the 402 Payment Required status code, for machine-to-machine pay-per-call payments in stablecoins, with settlement infrastructure from Coinbase. How a paid request works here: <a href="/what-is-x402">x402 and MPP on Agent402</a>.' },
-  { g: "protocols", q: "What is MPP, and does Agent402 support it?", a: 'Yes. MPP (Machine Payments Protocol) carries the same pay-per-call handshake in HTTP&rsquo;s standard auth headers. Paid endpoints accept its evm method, and most also accept its tempo method (memory and the long-running report routes take evm only), at the same URL and price. <a href="/api/pricing">/api/pricing</a> marks the exceptions: a route listed with <code>x402Schemes: ["upto"]</code> is paid with the x402 upto scheme or prepaid credits, and one listed with <code>paymentMethods: ["credits"]</code> is paid from a credits key only. Header by header: <a href="/what-is-x402#compare">the comparison table</a>; how a payment works here: <a href="/what-is-mpp">MPP on Agent402</a>.' },
+  { g: "protocols", q: "What is MPP, and does Agent402 support it?", a: 'Yes. MPP (Machine Payments Protocol) carries the same pay-per-call handshake in HTTP&rsquo;s standard auth headers. Paid endpoints accept its evm method, and most also accept its tempo method (memory and the long-running report routes take evm only), at the same URL and price. <a href="/api/pricing">/api/pricing</a> marks the exceptions: a route listed with <code>x402Schemes: ["upto"]</code> is paid with the x402 upto scheme (you sign a maximum and pay for what the call used plus the fixed part the quote names) or prepaid credits, and one listed with <code>paymentMethods: ["credits"]</code> is paid from a credits key only. Header by header: <a href="/what-is-x402#compare">the comparison table</a>; how a payment works here: <a href="/what-is-mpp">MPP on Agent402</a>.' },
   { g: "models", q: "Does using this spend my AI tokens?", a: "No. You never hand us a model key; a model we run is billed to us and priced into the call. Most of the catalog is deterministic code (parsers, hashes, math, a real browser). The model-backed ones are named: the /v1 gateway tiers, the report products, Decide (<code>/api/decide</code>), the router's judgment model, and the image, speech, transcription, embedding and AI-answer tools." },
-  { g: "models", q: "Is there an OpenAI-compatible endpoint?", a: 'Yes. Point any OpenAI SDK at <code>base_url https://agent402.tools/v1/metered</code> (with <code>/v1/metered/messages</code> and <code>/v1/metered/responses</code> twins), paid per call in USDC over x402 or MPP with no API key. How each request is quoted: <a href="/guides/x402-in-5-minutes">the five-minute guide</a>; flat tiers, embeddings and images: <a href="/pricing">/pricing</a>.' },
+  { g: "models", q: "Is there an OpenAI-compatible endpoint?", a: 'Yes. Point any OpenAI SDK at <code>base_url https://agent402.tools/v1/metered</code> (with <code>/v1/metered/messages</code> and <code>/v1/metered/responses</code> twins), ' + (creditsOnSale ? 'paid per call by card, with a prepaid <a href="/credits">credits key</a> as the SDK\'s API key, or in USDC from a wallet over x402 or MPP with no key' : 'paid per call in USDC over x402 or MPP with no API key') + '. How each request is quoted: <a href="/guides/x402-in-5-minutes">the five-minute guide</a>; flat tiers, embeddings and images: <a href="/pricing">/pricing</a>.' },
   { g: "models", q: FAQ_DATA_Q, a: `${data[0]}, except in the cases <a href="/privacy">/privacy</a> lists: the memory tools store data by design (wallet-keyed, owner-deletable, optional TTL), and there are short-lived response caches and decisions bought on /api/decide (30 days). ${data[1]}, and a model-backed tool forwards your input to the AI model provider that answers it; <a href="/privacy#third-parties">Third parties</a> names them. ${data[2]}` },
   { g: "sellers", q: "Can I find tools on other x402 sellers from here?", a: `Yes. <code>POST /api/route</code> ranks tools across every x402 seller we have crawled, found in public discovery registries re-read ${discoveryIntervalLabel()} and re-probed ${crawlIntervalLabel()}; a seller whose latest crawl failed is skipped until a crawl succeeds (its last five crawls set its health score), and a new one starts routable. Browse <a href="/marketplace">/marketplace</a> or page through <a href="/api/index">/api/index</a> (<code>?seller=&lt;host&gt;</code> for one origin), both free.` },
   { g: "sellers", q: "How do I list my own API?", a: 'For free: your origin is auto-discovered from public x402 discovery registries once it is live, or paste it on <a href="/sell">/sell</a> (or call <code>POST /api/index/register</code>) for an immediate probe. Settlement lands straight in your wallet, with 0% take.' },
@@ -1179,7 +1220,7 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
   // The two entries below state the hosted service's own test pipeline,
   // wallet name and company, so only the hosted service shows them.
   ...(!isHostedService() ? [] : [
-  { g: "service", q: "How do I know the service is honest?", a: 'The server is open source; CI re-tests every tool that runs without a third-party key against its own documented example before each deploy. The wallet-identity tools (memory and usage), which need a paying wallet, ' + (kalshiToolsEnabled() ? 'and one prediction-market family whose upstream throttles CI runners ' : '') + 'get a looser check, and one rate-limited data family runs on a rotation, covered across runs. Revenue settles on chain to the receiving wallets listed in <a href="/.well-known/x402">/.well-known/x402</a> (agent402.base.eth on Base and the other EVM chains).' },
+  { g: "service", q: "How do I know the service is honest?", a: 'The server is open source; CI re-tests every tool that runs without a third-party key against its own documented example before each deploy. The tools that know you by the wallet that pays (memory and usage) ' + (kalshiToolsEnabled() ? 'and one prediction-market family whose upstream throttles CI runners ' : '') + 'get a looser check, and one rate-limited data family runs on a rotation, covered across runs. Revenue settles on chain to the receiving wallets listed in <a href="/.well-known/x402">/.well-known/x402</a> (agent402.base.eth on Base and the other EVM chains).' },
   { g: "service", q: "Is Agent402 self-hostable and open source?", a: 'Yes: the server is open source under the AGPL-3.0 license (the client SDK, MCP connector, and tollbooth are MIT). Clone the repo and run it yourself for free, with or without payments enabled. It also ships agent402-tollbooth, an open-source pay-per-crawl gate for charging AI crawlers on your own site.' },
   { g: "service", q: "Who runs Agent402?", a: `Havok Holdings LLC: a public maintainer you can reach at <a href="mailto:help@agent402.tools">help@agent402.tools</a>, on <a href="${REPO_URL}">GitHub</a>, and on <a href="https://x.com/Agent402Tools">X</a>.` },
   ]),
@@ -1392,7 +1433,7 @@ const sellerCheckAnswer = (more = {}) => ({ type: "object", required: ["ok", "fe
   warnings: { type: "array", items: { type: "object", properties: { document: { type: "string" }, route: { type: "string" }, option: { type: "integer", description: "Which payment option of that route, from 1, when it has several." }, field: { type: "string" }, message: { type: "string" }, stops: { type: "boolean" }, confirm: { type: "boolean", description: "Fix it, or confirm that the route's own 402 has it." } } } },
   checks: { type: "object" }, error: { type: "string" }, notChecked: { type: "array", items: { type: "string" } }, ...more,
 } });
-export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [], originCatalog = catalog } = {}) {
+export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [], originCatalog = catalog, rows = null } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1415,11 +1456,13 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     // `metered` is the rail's own test (server.js lightningPriceFor: a route
     // quoted from its body); a flat route priced by model has a quoteRange
     // and is not metered, and its 402 offers Lightning at the request's price.
-    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: typeof tool.quote === "function", def: tool });
+    // Paid from a prepaid credits key only: no wallet payment is offered on it.
+    const creditsOnly = tool.creditsOnly === true;
+    const mppOffers = creditsOnly ? [] : mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: typeof tool.quote === "function", def: tool });
     const mppRails = mppRailsPhrase(mppOffers);
     const op = {
       operationId: `${tool.slug}${method === "GET" ? "Get" : ""}`,
-      summary: `${tool.name} (${tool.quoteRange ? `from ${fromPriceLabel(tool)}` : tool.price}/call via x402${mppRails ? " or MPP" : ""})`,
+      summary: `${tool.name} (${tool.quoteRange ? `from ${fromPriceLabel(tool)}` : tool.price}/call ${creditsOnly ? "from a prepaid credits key" : `via x402${mppRails ? " or MPP" : ""}`})`,
       // A route that can quote MORE than its list price for some bodies says so
       // here, in the same breath as the number. `x-price` stays the list price
       // (it is what this route charges for the models it serves, and every
@@ -1427,16 +1470,15 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       // from reading as a ceiling it is not.
       // The 402 walkthrough lives ONCE in info.x-guidance; repeating it on
       // every operation was ~20% of a 2 MB document for no new information.
-      description: `${tool.description}\n\nPrice: ${typeof tool.quote === "function" ? `quoted per request from the body, from ${fromPriceLabel(tool)}${tool.quoteFormula ? ` (${tool.quoteFormula})` : ""}` : `${tool.price} per call`}, over x402 (${railsOrFor(tool)})${mppRails ? ` or MPP (${mppRails})` : ""}.${typeof tool.quote === "function" && String(tool.slug).startsWith("v1-chat-metered") ? ` ${meteredQuoteSentence()}` : ""}${typeof tool.tierQuote === "function" ? ` ${PRICED_BY_MODEL_NOTE}` : ""}${meteredTwinPath(tool.slug) ? ` For the same models quoted per request from the body (on x402, Tempo and credits, settlement never exceeds the quote), use POST ${meteredTwinPath(tool.slug)}.` : ""} Docs: ${baseUrl}/tools/${tool.slug}`,
+      description: `${tool.description}\n\nPrice: ${typeof tool.quote === "function" ? `quoted per request from the body, from ${fromPriceLabel(tool)}${tool.quoteFormula ? ` (${tool.quoteFormula})` : ""}` : `${tool.price} per call`}, ${creditsOnly ? `from a prepaid credits key only (Authorization: Bearer a402_<key>; ${baseUrl}/credits)` : `over x402 (${railsOrFor(tool)})${mppRails ? ` or MPP (${mppRails})` : ""}`}.${typeof tool.quote === "function" && String(tool.slug).startsWith("v1-chat-metered") ? ` ${meteredQuoteSentence()}` : ""}${typeof tool.tierQuote === "function" ? ` ${PRICED_BY_MODEL_NOTE}` : ""}${meteredTwinPath(tool.slug) ? ` For the same models quoted per request from the body (on x402, Tempo and credits, settlement never exceeds the quote), use POST ${meteredTwinPath(tool.slug)}.` : ""} Docs: ${baseUrl}/tools/${tool.slug}`,
       tags: [tool.category],
       responses: {
         200: {
           // A captured example (src/tool-output-examples.js) says where it came
           // from: a real paid answer and its date, and model-generated when so.
           description: discovery?.output?.captured && !binaryTypesOf(tool) ? `Success. ${captureNote(discovery.output.captured)}` : "Success",
-          // A replayed answer says so (src/idempotency.js); the replay cache
-          // holds JSON answers only, so a binary tool never carries them.
-          ...(binaryTypesOf(tool) ? {} : { headers: { "X-Idempotent-Replay": { $ref: "#/components/headers/IdempotentReplay" }, "X-Replayed-Answer": { $ref: "#/components/headers/ReplayedAnswer" } } }),
+          // A replayed answer says so (src/idempotency.js).
+          headers: { "X-Idempotent-Replay": { $ref: "#/components/headers/IdempotentReplay" }, "X-Replayed-Answer": { $ref: "#/components/headers/ReplayedAnswer" } },
           // A binary tool answers raw bytes (one content type per format it
           // can produce), never the JSON note its discovery example carries.
           // The listing's type (the one the published example answers with)
@@ -1446,7 +1488,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
             ? { schema: responseSchemaFor(path, discovery?.output?.example, discovery?.output?.optional), example: discovery?.output?.example ?? {}, ...(discovery?.output?.captured ? { "x-example-source": { kind: "captured-paid-answer", capturedAt: discovery.output.captured.capturedAt, modelBacked: discovery.output.captured.modelBacked === true } } : {}) }
             : { schema: { type: "string", format: "binary" } }])),
         },
-        402: { description: `Payment Required - x402 payment requirements in the PAYMENT-REQUIRED header, mirrored in the JSON body, and MPP challenges (WWW-Authenticate: Payment)${offerGateClause ? `; ${offerGateClause}` : ""}. A first-contact body also carries payment: this request's price in dollars on the named network, how to pay, the proof-of-work path on a free-tier tool (noWallet), the caller's own inputs on a route quoted from its body (quote), and links to /llms.txt, the pay section of /agents.md and the MCP connector. ${PAYMENT_RETRY_VERBS_NOTE}` },
+        402: creditsOnly ? { description: "Payment Required - this operation is paid from a prepaid credits key only: the JSON body says so, and offers no x402 or MPP payment." } : { description: `Payment Required - x402 payment requirements in the PAYMENT-REQUIRED header, mirrored in the JSON body, and MPP challenges (WWW-Authenticate: Payment)${offerGateClause ? `; ${offerGateClause}` : ""}. A first-contact body also carries payment: this request's price in dollars on the named network, how to pay, the proof-of-work path on a free-tier tool (noWallet), the caller's own inputs on a route quoted from its body (quote), and links to /llms.txt, the pay section of /agents.md and the MCP connector. ${PAYMENT_RETRY_VERBS_NOTE}` },
         400: { description: "Invalid input - the JSON body names the tool's input schema (expected, required), its example, and howToCall: the same example as a ready-to-run request (method, url, and a JSON body, or form parts for a multipart tool), with the other method under alternate where it is served; a call over 1024 bytes carries only method and url" },
         // One shared object (the description is the same on every route).
         429: OPENAPI_429,
@@ -1454,7 +1496,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       },
       "x-price": tool.price,
       ...(mppFlagshipBySlug.has(tool.slug) ? { "x-mpp-flagship": { order: mppFlagshipBySlug.get(tool.slug).order, why: mppFlagshipBySlug.get(tool.slug).why } } : {}),
-      "x-payment-protocol": "x402",
+      ...(creditsOnly ? { security: [{ creditsKey: [] }], "x-agent402-payment-methods": ["credits"] } : { "x-payment-protocol": "x402",
       // ONE x-payment-info object serves two advisory readers, each keyed on
       // its own fields (extra keys are tolerated by both):
       //   - x402scan (docs/DISCOVERY.md in Merit-Systems/x402scan) reads
@@ -1492,7 +1534,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
             ...(() => { const s = mpp.find((o) => o.intent === "session"); return s ? [{ mpp: { method: s.method, intent: "session", currency: s.currency } }] : []; })(),
           ],
           price: range
-            ? { mode: "dynamic", currency: "USD", min: fmtUsd(range.minUsd), max: fmtUsd(range.maxUsd) }
+            ? { mode: "dynamic", currency: "USD", min: fmtUsd(tool.leastQuoteUsd ?? range.minUsd), max: fmtUsd(range.maxUsd) }
             : { mode: "fixed", currency: "USD", amount: String(tool.price ?? "").replace(/[^0-9.]/g, "") || "0" },
           // How a dynamic price is computed from the body, where the route states it.
           ...(range && tool.quoteFormula ? { quoteFormula: tool.quoteFormula } : {}),
@@ -1523,7 +1565,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
             return { nanopayments: { kind: gw.kind, networks: Object.keys(gw.networks), buyerGas: "none per payment. After a USDC deposit into Gateway (an on-chain transfer the buyer makes and pays gas for), each payment is a signature against that balance, with no gas per payment.", settlement: "batched off chain by Circle Gateway", select: `the accept whose extra.name is ${gw.kind}` } };
           })(),
         };
-      })(),
+      })() }),
     };
     const props = discovery?.inputSchema?.properties ?? {};
     const required = discovery?.inputSchema?.required ?? [];
@@ -1536,7 +1578,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         name: "Idempotency-Key",
         in: "header",
         required: false,
-        description: "Same key + same credential + same body replays the paid result without charging again. A copy sent while the first is still running gets 409 with Retry-After and does not run.",
+        description: `The same key, route and body within 10 minutes replays the paid result without charging again ${KEYED_REPLAY_WHO}. ${KEYED_REPLAY_ELSE} A copy sent while the first is still running gets 409 with Retry-After and does not run.${binaryTypesOf(tool) ? " Send one with every paid call of this tool: it answers with a file, and a file is kept for a repeat only for a call that carried a key." : ""}`,
         schema: { type: "string" },
       },
       ...(tool.asyncProfile ? [{
@@ -1598,6 +1640,12 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     if (Object.keys(aliases).length) op["x-agent402-input-aliases"] = aliases;
     paths[path] = paths[path] ?? {};
     paths[path][method.toLowerCase()] = op;
+    // What the compact document says once for many operations (src/openapi-compact.js).
+    rows?.set(op, {
+      slug: tool.slug, name: tool.name, from: tool.quoteRange ? `from ${fromPriceLabel(tool)}` : null, description: tool.description, mppOffers,
+      networks: creditsOnly ? [] : x402RailsFor(tool).map((r) => ({ network: r.caip2, name: r.name, asset: r.asset })),
+      prefer: tool.asyncProfile && needsAsyncOrWait(tool.asyncProfile) ? tool.asyncProfile.maxSeconds : 0,
+    });
   }
   paths["/api/jobs/{id}"] = {
     get: {
@@ -2068,11 +2116,11 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       operationId: "checkSellerLive",
       security: [],
       summary: "Check a live origin before registering, with nothing listed",
-      description: "Free. Reads the origin's /.well-known/x402 (or its /openapi.json when it serves no manifest) and asks one priced route it lists for its 402, unpaid, then answers as /api/index/validate does. Nothing is paid, listed or stored. robots.txt is honored for everything but the manifest. 10 calls an hour per caller, and each host has an hourly allowance of reads per caller.",
+      description: "Free. Reads the origin's /.well-known/x402, and its /openapi.json when there is no manifest or the manifest gives no price, as a list of bare addresses does. It asks one priced route for its 402, unpaid, with the example input the documents publish for it, then answers as /api/index/validate does. Nothing is paid, listed or stored. robots.txt is honored for everything but the manifest. 10 calls an hour per caller, and each host has an hourly allowance of reads per caller.",
       tags: ["transparency"],
       requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["origin"], properties: { origin: { type: "string", maxLength: 300, description: "Your API's public https origin, or its bare host name." } } }, example: { origin: "https://<your-api-host>" } } } },
       responses: {
-        200: { description: "The checks ran on what the origin served. `read` lists each address read and what it answered.", content: { "application/json": { schema: sellerCheckAnswer({ read: { type: "array", items: { type: "object", properties: { url: { type: "string" }, method: { type: "string" }, result: { type: "string" } } } }, not402: { type: "string", description: "Why no 402 was read, when none was." } }) } } },
+        200: { description: "The checks ran on what the origin served. `read` lists each address read and what it answered.", content: { "application/json": { schema: sellerCheckAnswer({ read: { type: "array", items: { type: "object", properties: { url: { type: "string" }, method: { type: "string" }, result: { type: "string" }, sent: { type: "string", description: "Present when the request carried the example input your documents publish." } } } }, not402: { type: "string", description: "Why no 402 was read, when none was." } }) } } },
         400: { description: "No public https origin was named, or it is a placeholder host." },
         410: { description: "The origin was removed from the index, so it is not read." },
         422: { description: "The origin served neither document; `read` says what each address answered." },
@@ -2173,8 +2221,9 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         // not pay-per-call. No credits sentence: credit sales are off by
         // default (CREDITS_SALES), so "buy at /credits" is not an instruction
         // an agent can follow.
-        `Every operation in this document that carries x-price is pay-per-call: request it unauthenticated, read the 402 (x402 PAYMENT-REQUIRED or MPP WWW-Authenticate: Payment), pay and retry.${offerGateSentence ? ` ${offerGateSentence}` : ""}${cashcatGuidanceSentence()} Find the right tool with GET /api/find?q=<task> and read prices at GET /api/pricing, both free (its payment.premiumUsdByNetwork names a chain's settlement premium, added to every price quoted on that chain, and payment.minPriceUsdByNetwork a chain's floor; an operation's x-payment-info carries the premium too); many tools also accept free proof-of-work (GET /api/pow). ${PAID_LIMITS_GUIDANCE(baseUrl)} To call a model, use the metered routes (${meteredRoutesInline().replace(/`/g, "")}), the default. ${meteredQuoteSentence().replace(/`/g, "")} ${flatTiersLine().replace(/`/g, "")} Retries: an Idempotency-Key replays a served paid call without a second charge, and a request re-sent with the same signed EVM payment is replayed without one (X-Replayed-Answer: 1).`,
+        `Every operation in this document that carries x-price is pay-per-call: request it unauthenticated, read the 402 (x402 PAYMENT-REQUIRED or MPP WWW-Authenticate: Payment), pay and retry.${offerGateSentence ? ` ${offerGateSentence}` : ""}${cashcatGuidanceSentence()} Find the right tool with GET /api/find?q=<task> and read prices at GET /api/pricing, both free (its payment.premiumUsdByNetwork names a chain's settlement premium, added to every price quoted on that chain, and payment.minPriceUsdByNetwork a chain's floor; an operation's x-payment-info carries the premium too); many tools also accept free proof-of-work (GET /api/pow). ${PAID_LIMITS_GUIDANCE(baseUrl)} To call a model, use the metered routes (${meteredRoutesInline().replace(/`/g, "")}), the default. ${meteredQuoteSentence().replace(/`/g, "")} ${flatTiersLine().replace(/`/g, "")} Retries: an Idempotency-Key header works on every paid operation, listed in its parameters or not: it replays a served paid answer (up to ${IDEM_MAX_BODY_LABEL}, except a stream) without a second charge, and a request first sent without one is replayed to the same signed EVM payment (X-Replayed-Answer: 1), and an answer bought under a key is returned only with that key.`,
     },
+    externalDocs: { description: "How to call and pay for a tool, with examples", url: `${baseUrl}/docs` },
     servers: [{ url: baseUrl }],
     // Ownership proofs (src/ownership-proofs.js): only verified ones, and only
     // when configured; absent otherwise.
@@ -2193,10 +2242,10 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     components: {
       schemas: { User: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } },
       parameters: { UserId: { name: "id", in: "path", required: true, schema: { type: "string" } } },
-      // The two replay markers every JSON 200 may carry (src/idempotency.js).
+      // The two replay markers a 200 may carry (src/idempotency.js).
       headers: {
-        IdempotentReplay: { description: "true when this 200 was replayed from the first answer to the same credential, route and body (an Idempotency-Key, the x402 payment-identifier extension, or a re-sent EVM payment): no handler ran and nothing settled again.", schema: { type: "string", enum: ["true"] } },
-        ReplayedAnswer: { description: "1 when the replay was keyed on a re-sent signed EVM payment (same nonce, route and body) with no Idempotency-Key. Not on identity-bound routes, routes with a lasting effect or streamed calls.", schema: { type: "string", enum: ["1"] } },
+        IdempotentReplay: { description: `true when this 200 was replayed from the first answer to the same buyer, route and body (an Idempotency-Key or the x402 payment-identifier extension, ${KEYED_REPLAY_WHO}; or a re-sent EVM payment): no handler ran and nothing settled again.`, schema: { type: "string", enum: ["true"] } },
+        ReplayedAnswer: { description: "1 when the replay was keyed on a re-sent signed EVM payment (same nonce, route and body) and the first copy had no Idempotency-Key; an answer bought under a key is returned only with that key. A file is kept only for a call that carried an Idempotency-Key. Not on identity-bound routes, routes with a lasting effect or streamed calls.", schema: { type: "string", enum: ["1"] } },
       },
       securitySchemes: {
         x402: { type: "apiKey", in: "header", name: "PAYMENT-SIGNATURE", description: "x402 v2 payment payload (USDC, EIP-3009 authorization) - answer to the 402's PAYMENT-REQUIRED header." },

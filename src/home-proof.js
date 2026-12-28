@@ -71,7 +71,7 @@ export function homeProofFigures({ uptime, external, chains, latency } = {}) {
   }
   const c = chains?.value;
   if (c && Number.isFinite(Number(c.count)) && Number(c.count) > 0) {
-    out.push({ key: "chains", value: fmtInt(c.count), label: "chains live", href: "/how-to-pay", asOf: iso(chains.at) });
+    out.push({ key: "chains", value: fmtInt(c.count), label: Number(c.count) === 1 ? "chain live" : "chains live", href: "/how-to-pay", asOf: iso(chains.at) });
   }
   const l = latency?.value;
   if (l && Number.isFinite(Number(l.p50Ms)) && Number(l.p50Ms) > 0) {

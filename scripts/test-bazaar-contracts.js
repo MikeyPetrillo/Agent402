@@ -142,7 +142,7 @@ try {
   if (endpoints.length < MIN_ROUTES) throw new Error(`/api/pricing lists ${endpoints.length} routes, fewer than the ${MIN_ROUTES} floor`);
   // The paid sweeps replay each 402's example input; a long string there is
   // a placeholder, and the full example must come back from /openapi.json.
-  const openapi = await (await fetch(`${base}/openapi.json`)).json();
+  const openapi = await (await fetch(`${base}/openapi-full.json`)).json();
   let shortenedExamples = 0;
 
   const rows = [];
@@ -322,7 +322,7 @@ try {
       if (endpoint.mimeType) binaryListings.set(endpoint.path, listing.mimeType);
       const types = Object.keys(openapiOperation(openapi, method0(route), endpoint.path)?.responses?.["200"]?.content || {});
       const wantTypes = endpoint.responseTypes || [want];
-      if (!isDeepStrictEqual(types, wantTypes)) fail(route, `/openapi.json 200 content types ${JSON.stringify(types)} are not ${JSON.stringify(wantTypes)}`);
+      if (!isDeepStrictEqual(types, wantTypes)) fail(route, `/openapi-full.json 200 content types ${JSON.stringify(types)} are not ${JSON.stringify(wantTypes)}`);
     }
     {
       const info = ResourceInfoSchema.safeParse(paymentRequired.resource);
@@ -418,7 +418,7 @@ try {
       if (endpoint.path === "/v1/judge") {
         const modelEnum = extension.schema?.properties?.input?.properties?.body?.properties?.model?.enum;
         const published = openapiOperation(openapi, "POST", endpoint.path)?.requestBody?.content?.["application/json"]?.schema?.properties?.model?.enum;
-        if (!Array.isArray(published) || !published.length) fail(route, "/openapi.json publishes no model enum to compare the listing with");
+        if (!Array.isArray(published) || !published.length) fail(route, "/openapi-full.json publishes no model enum to compare the listing with");
         else if (!isDeepStrictEqual(modelEnum, published)) fail(route, `listing input lost the model enum (${JSON.stringify(modelEnum)})`);
       }
     }
@@ -438,7 +438,7 @@ try {
       if (!isDeepStrictEqual(JSON.parse(JSON.stringify(outputSchema ?? null)), JSON.parse(JSON.stringify(written)))) fail(route, `listing output schema is not its written schema: ${JSON.stringify(outputSchema)}`);
       else writtenSchemasSeen.add(endpoint.slug);
       const full = openapiOutputExample(openapi, endpoint);
-      if (full === undefined) fail(route, "no /openapi.json example to hold the written schema to");
+      if (full === undefined) fail(route, "no /openapi-full.json example to hold the written schema to");
       else if (!ajv.validate(written, full)) fail(route, `the written schema rejects the published example: ${ajv.errorsText(ajv.errors)}`);
       if (pointer) fail(route, "a written schema sits beside the /openapi.json pointer, not the real sample");
       else if (example && typeof example === "object") {
@@ -516,7 +516,7 @@ try {
   if (!writtenControlSeen) fail("weather-history", "control: no 402 on this boot listed the history route's typed schema");
   for (const f of FLAGSHIPS) if (!flagshipsSeen.has(f.slug)) fail(f.slug, `flagship query "${f.query}" names a slug this boot does not list`);
   console.log(`catalog routes: ${endpoints.length}`);
-  console.log(`402 examples shortened by the byte budget (replayed from /openapi.json): ${shortenedExamples}`);
+  console.log(`402 examples shortened by the byte budget (replayed from /openapi-full.json): ${shortenedExamples}`);
   console.log(`output schemas: ${schemaTally.fullyRequired} with a required list, ${schemaTally.happyPathOnly} variable, ${schemaTally.nonObject} raw`);
   console.log(`402 amount vs price list: ${fixedPriced} fixed routes at list price, ${quotedPriced} quoted routes inside their published range`);
   // The rollout switch: with X402_BINARY_LISTINGS=off every binary route

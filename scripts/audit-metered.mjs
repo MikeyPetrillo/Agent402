@@ -16,6 +16,7 @@
 //             keys / with an empty promised array (the sweep-shape rules)
 //   upstream  502/503/504/429 or a network failure (reported, not ours to fix here)
 //   skipped   no operation found in /openapi.json for the slug
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 import { writeFileSync, readFileSync } from "node:fs";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
 
@@ -33,7 +34,7 @@ const src = readFileSync(new URL("../src/metered-slugs.js", import.meta.url), "u
 const m = src.match(/METERED_SLUGS = new Set\(\[([\s\S]*?)\]\)/);
 const METERED = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
 
-const spec = await (await fetch(`${TARGET}/openapi.json`)).json();
+const spec = await fetchFullOpenapi(TARGET);
 const ops = [];
 for (const [path, item] of Object.entries(spec.paths || {})) {
   for (const [method, op] of Object.entries(item || {})) {

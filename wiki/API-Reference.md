@@ -82,11 +82,15 @@ curl https://agent402.tools/api/pricing
 
 | Endpoint | Returns |
 |---|---|
-| `GET /openapi.json` | OpenAPI **3.1.0** spec for all tool endpoints |
+| `GET /openapi.json` | OpenAPI **3.1.0** spec for all tool endpoints: inputs, prices and networks (`?tool=<slug>` for one tool with its answer schema and sample) |
+| `GET /openapi-full.json` | The same spec with every answer schema and sample answer, about 6 MB |
 | `GET /llms.txt` | Agent-oriented plain-text catalog description |
 | `GET /.well-known/x402` | x402 service manifest (payment capabilities, networks, wallet) |
-| `GET /.well-known/agent-card.json` | Our A2A AgentCard, also at `/.well-known/agent.json`. It declares `HTTP+JSON`, not the spec's default `JSONRPC`, which implies a JSON-RPC endpoint we do not run |
+| `GET /.well-known/agent-card.json` | Our A2A 1.0 agent card, also at `/.well-known/agent.json`, while the server sets `A2A_ENDPOINT=on` (404 otherwise) |
+| `POST /a2a` | The A2A endpoint the card names: JSON-RPC 2.0, version 1.0, while the server sets `A2A_ENDPOINT=on`. See [[A2A]] |
 | `GET /.well-known/agent-registration.json` | Our ERC-8004 registration file: agent **94639** in the identity registry at `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`, owned by the wallet our 402s name as payTo. Lists every way to reach us and declares `x402Support` |
+| `GET /.well-known/api-catalog` | The APIs here as a linkset (RFC 9727): the tools over HTTP, the MCP connector and, while it is served, the A2A endpoint, each with its description, docs and status |
+| `GET /.well-known/agent-skills/index.json` | The Agent Skill file here (`/SKILL.md`), with its description and the SHA-256 digest of its bytes |
 | `GET /api/reliability` | Uptime and health report |
 | `GET /api/stats` | Aggregate call counts, revenue, cache statistics |
 | `GET /api/leaderboard?top={n}&include={all\|external}&sort={usd\|calls}` | On-chain ranking of x402 sellers by Base USDC volume (`limit` is an alias of `top`) |
@@ -225,7 +229,7 @@ Challenges are single-use, short-lived, and scoped to exactly one slug. See [[Pa
 
 ## Idempotency
 
-Send an `Idempotency-Key` header to enable idempotent requests. If the same key is seen again for the same method, path, payment credential and request body, the server replays the cached result without re-charging.
+Send an `Idempotency-Key` header to enable idempotent requests. If the same key is seen again within ten minutes for the same method, path, payment credential and request body, the server replays the cached result without re-charging. An x402 exact payment on an EVM chain also replays under a new signature from the same wallet: the new payment is not settled. A contract wallet, a Permit2 payment and the other rails need the exact same credential; a new payment there is a new charge.
 
 ```bash
 curl -X POST https://agent402.tools/api/hash \
@@ -237,7 +241,7 @@ curl -X POST https://agent402.tools/api/hash \
 
 Cache key formula: `sha256(METHOD + path + Idempotency-Key + gate-credential + sha256(body))`. Replays carry `X-Idempotent-Replay: true`.
 
-**A re-sent EVM payment is replayed without a key.** An x402 EVM authorization is single-use (one nonce), so it names exactly one call: a request re-sent with the same signed payment, to the same route with the same body, inside the replay window, is answered from its first answer with no handler run and no second settlement, and carries `X-Replayed-Answer: 1` beside `X-Idempotent-Replay: true`. A copy sent while the first is still running gets `409` with `Retry-After` and is not charged. Identity-bound routes (memory, attest, feedback, my-usage), routes with a lasting effect (such as the route-execute tiers) and streamed calls keep the explicit-key behavior only. A proof-of-work token and a credits key never derive a key this way: without an `Idempotency-Key`, a repeat on those is a new call.
+**A re-sent EVM payment is replayed without a key, when the first send had none.** An answer bought under an `Idempotency-Key` is returned only with that same key: a settled payment is public on chain, and the key is not. If the first send carried a key, send that same key with the same payment. A file is kept only for a call that carried an `Idempotency-Key`: send one with every paid call of a tool that answers with a file. An x402 EVM authorization is single-use (one nonce), so it names exactly one call: a request first sent with no key and re-sent with the same signed payment, to the same route with the same body, inside the replay window, is answered from its first answer with no handler run and no second settlement, and carries `X-Replayed-Answer: 1` beside `X-Idempotent-Replay: true`. A copy sent while the first is still running gets `409` with `Retry-After` and does not run; the call still running decides whether the payment is taken. Identity-bound routes (memory, attest, feedback, my-usage), routes with a lasting effect (such as the route-execute tiers) and streamed calls keep the explicit-key behavior only. A proof-of-work token and a credits key never derive a key this way: without an `Idempotency-Key`, a repeat on those is a new call.
 
 The cache is **settlement-aware**: a response body is captured when the handler produces it but is only committed to the cache once the *final* status is `200`, i.e. after settlement succeeded. A `200` whose settlement then failed (and therefore became a `402`) is never cached and never replayed. Streamed responses are never replayable.
 

@@ -224,9 +224,9 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - One component: `codeBlock(text, { label, name, wrap })` for a block a module writes, and
   `wrapCodeBlocks(html)` for rendered markdown (guides, docs, blog), at one type step (`--fs-sm`)
   everywhere. A page never styles its own `<pre>`; it may set the block's margin or max width.
-- A block never splits a word on a phone: a plain block scrolls inside its own box (its width is its
-  column's, `contain: inline-size`), a wrap block breaks at spaces, and a block that is one URL wraps
-  only after its `/` and `.` (`<wbr>` seams from `codeBlock`). `scripts/test-phone-ux.js` reads it at 390 px.
+- On a phone a block shows its whole line and never splits a word: it breaks at spaces and, inside a
+  long token, after its own marks (`<wbr>` seams from `codeBlock` and `site-chrome.js`; its width is
+  its column's, `contain: inline-size`). Only a run with no seam scrolls inside its own box. `scripts/test-phone-ux.js` reads it at 390 px.
 - The copy button comes from `site-chrome.js`: a real button, named for what it copies ("Copy the
   request"), whose result ("Copied to the clipboard") is read out by a polite live region. With no
   script the block is a plain `<pre>`, with no dead button.

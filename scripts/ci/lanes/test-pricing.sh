@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (124 scripts, one process each)
+# @step 1: Offline suites (127 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -108,6 +108,9 @@ t node scripts/test-free-alert-probes.js
 t node scripts/test-email-status.js
 # Alert routes end to end on a booted server: confirm / unsubscribe / stop pages render (the engine test could not see a 500 here)
 t node scripts/test-alerts-routes.js
+# The newsletter: double opt-in, one answer, an issue sent once (stub sender), and where its form is drawn.
+t node scripts/test-newsletter.js
+t node scripts/test-newsletter-pages.js
 # Post-purchase follow-ups: two emails at most, stoppable, failure notice (offline)
 t node scripts/test-followups.js
 # Erasure on request, file backend: erase-subject.js removes an address from every file store that holds one (alerts, follow-ups, a leftover weekly digest file, card and MPP
@@ -181,6 +184,7 @@ t node scripts/test-router-people-data.js
 t node scripts/test-router-people-judge.js
 # An outside answer holding a person's data is never handed on: 502 (never settled), echoes of the request never a hit, the seller barred and stored after two distinct payers, the event without the answer; general business contacts delivered; 100k hostile answers in linear time; the operator's unbar route (offline, stub payer, one free boot)
 t node scripts/test-router-people-delivery.js
+t node scripts/test-router-pending-answer.js
 # A lead list worded as company data: each listing passes the rule on its words, the judge is asked where its words touch people, and the delivery check withholds every such answer uncharged (offline)
 t node scripts/test-router-people-company-worded.js
 # Sellers whose terms forbid passing their data on stay listed and are never labeled eligible or paid, on any chain (synthetic digests, offline, one free boot)

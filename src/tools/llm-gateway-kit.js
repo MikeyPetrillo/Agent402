@@ -80,8 +80,8 @@ import { servedModelHeaders, logSpeechServed } from "../speech-served.js";
 import { cacheGet, cacheSet } from "../cache.js";
 import { unknownModelVerdict, isListedModel, contextTokensOf, listedModelsWithContext, MAX_SUGGESTIONS } from "../model-catalog.js";
 import { stripControlChars } from "../prepayment-refusal.js";
-import { notChargedOn } from "../not-charged.js";
-import { settleBeforeUpstream, settleBeforeUpstreamHolding } from "../settle-first.js";
+import { notChargedOn, withoutChargeClaim } from "../not-charged.js";
+import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal } from "../settle-first.js";
 import { assertBeforeCeiling, capByCeiling, ceilingLeftMs } from "../run-ceiling.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { noteRunUpstreamUsd } from "../settle-first-meter.js";
@@ -311,6 +311,18 @@ export const TIERS = {
     maxInputChars: 32_000,
     maxTokens: 2048,
     maxPrice: { prompt: 2.5, completion: 8 }, // catastrophe bound above the priciest family prefix
+    // Models with a live endpoint inside this bound but above their own cost
+    // row: cheaper hosts are preferred for them (priceSortFor). An entry covers
+    // the id and its tagged variants (":tee"). Kept to the models that need it,
+    // because a price sort can pick a lower-precision or slower host; every
+    // other model keeps the upstream's own choice. `dearEndpoint` is the
+    // endpoint's tag and `read` the day it was seen in the live catalog.
+    // scripts/test-gateway-model-ids.js (rule 4) fails when a model not listed
+    // here gets such an endpoint, and notes an entry whose endpoint is gone.
+    priceSortModels: [
+      { id: "deepseek/deepseek-v3.2", dearEndpoint: "chutes/fp8", read: "2026-12-27" },
+      { id: "deepseek/deepseek-v4.1-flash-1214", dearEndpoint: "chutes/fp8", read: "2026-12-27" },
+    ],
     // Exact ids a family prefix below would admit but whose listed price is
     // above the bound: refused here by name (tierAllows), so the caller gets
     // the answer naming the tier that serves the model, not a failed attempt.
@@ -1056,11 +1068,79 @@ export function modelFallbackPref(input) {
   return v;
 }
 
+// ---- private models (":tee") -------------------------------------------------
+// A ":tee" variant runs on secure hardware (a trusted execution environment),
+// meant to keep the prompt from the host that runs it. A caller names one for that property, so
+// an answer from any other model is the wrong answer however good it is: such
+// a call has no fallback on any tier or wire (failoverChain, the nano fit
+// swap, the direct upstream), and its errors say so (withPrivateModel).
+/** True for an id that names a ":tee" variant, read from the tag and never from
+ *  a model's name. */
+export function isPrivateModel(model) {
+  return modelVariantTags(canonicalModel(model)).tags.includes("tee");
+}
+/** The documented rule, one copy for the schemas of the three wires. */
+export const PRIVATE_MODEL_NOTE = 'A ":tee" id (secure hardware) is never answered by another model: if its host is unavailable the call fails, and an input too long for the flat price is refused, naming the metered route.';
+const PRIVATE_MODEL_PATHS = { "v1-chat-metered": "/v1/metered/chat/completions" };
+// "No endpoints found" with no feature named: the model's hosts are gone or
+// left out, which is not something in the caller's request.
+const NO_HOST_RE = /no (?:endpoints?|allowed providers?)\b/i;
+const FEATURE_RE = /support|tool|image|context|parameter/i;
+/** `err` in the words a caller of a ":tee" model needs, or unchanged. Two
+ *  errors are reworded: an input with no room for an answer at the flat price
+ *  (400, naming `pathByTier`'s metered route), and a host that did not answer
+ *  (502, 503 or 504). A refusal made before any upstream call (a settle
+ *  breaker, a payment window that ended, a tier that is off) keeps its words. */
+export function privateModelError(err, model, pathByTier = PRIVATE_MODEL_PATHS, req = null) {
+  if (!err || typeof err !== "object" || typeof err.message !== "string" || !isPrivateModel(model)) return err;
+  if (isSettleFirstRefusal(err) || err.privateModel === true) return err;
+  const id = stripControlChars(canonicalModel(model).slice(0, 120));
+  if (err.overBudget === true) {
+    const metered = tierAllows("v1-chat-metered", model) && !inReferralRun() ? pathByTier["v1-chat-metered"] : null;
+    err.message = `This input is too long for "${id}" at this route's flat price${Number.isFinite(err.priceUsd) ? ` of $${tierPriceLabel(err.priceUsd)}` : ""}${Number.isFinite(err.inputTokens) ? ` (est. ${err.inputTokens} input tokens)` : ""}, and a private model is never swapped for another.` +
+      `${metered ? ` Send the same request to POST ${metered}, which serves this model and is priced from the request.` : " Shorten the input."}${notChargedOn(req)}`;
+    return Object.assign(err, { privateModel: true, ...(metered ? { meteredRoute: metered } : {}) });
+  }
+  if (![502, 503, 504].includes(err.statusCode) || err.hint || err.beforeUpstream === true) return err;
+  const noHost = err.upstreamRejected === true && NO_HOST_RE.test(err.message) && !FEATURE_RE.test(err.message.replace(id, ""));
+  if (err.upstreamRejected === true && !noHost) {
+    err.message = `${err.message} The call was not answered by another model.`;
+    return Object.assign(err, { privateModel: true });
+  }
+  if (noHost) { delete err.upstreamRejected; err.statusCode = 503; }
+  const why = withoutChargeClaim(err.message).replace(/(?<![.\s])[.\s]+$/, "");
+  err.message = `The private model "${id}" (secure hardware) is unavailable right now, and the call was not answered by another model.${notChargedOn(req)} Retry shortly. (${why})`;
+  return Object.assign(err, { privateModel: true });
+}
+/** A wire's handler with privateModelError on both its buffered and its
+ *  streamed answers. Once a stream's bytes are out its error is left alone. */
+export function withPrivateModel(handler, pathByTier) {
+  return async (input, req) => {
+    if (!isPrivateModel(input?.model)) return handler(input, req);
+    let out;
+    try { out = await handler(input, req); } catch (e) { throw privateModelError(e, input.model, pathByTier, req); }
+    if (typeof out?.__sse !== "function") return out;
+    const stream = out.__sse;
+    out.__sse = async (res) => {
+      try { return await stream(res); } catch (e) { throw res?.headersSent ? e : privateModelError(e, input.model, pathByTier, req); }
+    };
+    return out;
+  };
+}
+/** The pre-payment read of a flat chat body that names a ":tee" model: the
+ *  refusal its margin clamp would answer after the payment, or null
+ *  (src/gateway-prepayment.js). */
+export function chatPrivateFitRefusal(input, tierSlug) {
+  try { validateRequest(input, tierSlug); } catch (e) { return e?.overBudget === true ? privateModelError(e, input.model) : null; }
+  return null;
+}
+
 /** The ordered models a request may be served by: the requested model, its
  *  availability successor when the tier serves it, then the tier's static
- *  fallbacks. model_fallback:false keeps only the requested model. */
+ *  fallbacks. model_fallback:false keeps only the requested model, and so does
+ *  a ":tee" id (isPrivateModel) whatever that preference says. */
 export function failoverChain(model, tierSlug, { fallback = true } = {}) {
-  if (!fallback) return [model];
+  if (!fallback || isPrivateModel(model)) return [model];
   const succ = successorsOf(model).find((m) => m !== model && tierAllows(tierSlug, m));
   const head = succ ? [model, succ] : [model];
   return allowedModels([...head, ...((TIERS[tierSlug] && TIERS[tierSlug].fallbacks) || []).filter((m) => !head.includes(m))]);
@@ -1204,9 +1284,9 @@ export function paymentWindowTimeoutMs(req, defaultMs) {
   if (first) windowAttempted.add(req);
   if (left <= PAYMENT_WINDOW_TAIL_MS || (!first && left < PAYMENT_WINDOW_MIN_START_MS)) {
     if (!cdnBinds && !first && req && typeof req === "object") windowEnded.add(req);
-    throw bad(cdnBinds
+    throw Object.assign(bad(cdnBinds
       ? `The call did not finish within the time this connection waits for an answer.${notChargedOn(req)} Retry, or ask for a streamed answer where the route offers one.`
-      : `The call did not finish within the payment window.${notChargedOn(req)} Retry with a fresh payment.`, 504);
+      : `The call did not finish within the payment window.${notChargedOn(req)} Retry with a fresh payment.`, 504), { beforeUpstream: true });
   }
   return Math.min(defaultMs, left - PAYMENT_WINDOW_TAIL_MS);
 }
@@ -1452,7 +1532,7 @@ export function modelCostRows() { return upstreamCosts().models; }
 /** The metered tier quotes from the private table and refuses without it (503, never charged). */
 export const METERED_UNAVAILABLE = "The metered tier is temporarily unavailable. Use a flat tier (GET /v1/models).";
 export function assertMeteredAvailable(tier) {
-  if (tier?.metered && (!upstreamCostsLoaded() || meterMarkup() == null)) throw bad(METERED_UNAVAILABLE, 503);
+  if (tier?.metered && (!upstreamCostsLoaded() || meterMarkup() == null)) throw Object.assign(bad(METERED_UNAVAILABLE, 503), { beforeUpstream: true });
 }
 // A fixed upstream fee from the private table, or null when it is absent.
 // Pricing refuses (503, never charged) on null rather than guessing low.
@@ -2198,6 +2278,23 @@ export function meteredRowFit(row, endpoints) {
   return { routable: routable.length, fit: fit.length, serviceable: reasons.length === 0, reasons };
 }
 
+/** The live-catalog guard's rule for a row on a FLAT tier (rule 4). That tier
+ *  sends its own bound, so an endpoint inside the bound and above the row can
+ *  serve a call the clamp priced at the row. The row holds when it covers every
+ *  such endpoint. A dearer one is accepted only when the calls really prefer
+ *  cheaper hosts (`sorted`: priceSortFor for this tier and
+ *  model) and an endpoint that fits the row is there to be picked, one that
+ *  takes tools wherever any of them does. `endpoints` are `{ prompt,
+ *  completion, tools }` in the row's units, already cut to the tier's bound.
+ *  Reasons: not_sorted, none_fit, tools_unfit. */
+export function flatRowFit(row, endpoints, { sorted = false } = {}) {
+  const v = meteredRowFit(row, endpoints);
+  if (v.fit === v.routable) return { ...v, covered: true, accepted: true, reasons: [] };
+  const reasons = v.reasons.filter((r) => r !== "few_fit");
+  if (sorted !== true) reasons.unshift("not_sorted");
+  return { routable: v.routable, fit: v.fit, covered: false, accepted: reasons.length === 0, reasons };
+}
+
 /** Worst-case upstream bill (USD) for an outbound body at this tier:
  *  exact-BPE input pricing plus the full output cap × n, against the model's
  *  list cost elementwise-min'd with the tier's provider max_price bound.
@@ -2382,7 +2479,7 @@ export function clampToMargin(body, tier, imageCount) {
       throw Object.assign(bad(
         `Input is too large for "${body.model}" at this tier's price (est. ${inTokens} input tokens). ` +
         `Shrink the input, lower "n", or use a cheaper model${routeHint(" - GET /v1/models lists every model and its tier")}.`
-      ), { overBudget: true });
+      ), { overBudget: true, inputTokens: inTokens, priceUsd: tier.price });
     }
     return inTokens;
   }
@@ -2392,7 +2489,7 @@ export function clampToMargin(body, tier, imageCount) {
       `Input is too large for "${body.model}" at this tier's price (est. ${inTokens} input tokens` +
       `${turns > 1 ? `, across up to ${turns} server-tool loop turns` : ""}). ` +
       `Shrink the input${turns > 1 ? ', drop the "tools" server-tool entries' : ""}, lower "n", or use a cheaper model${routeHint(" - GET /v1/models lists every model and its tier")}.`
-    ), { overBudget: true });
+    ), { overBudget: true, inputTokens: inTokens, priceUsd: tier.price });
   }
   if (body.max_tokens > affordableOut) body.max_tokens = affordableOut;
   return inTokens;
@@ -2911,12 +3008,13 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // refuses a named model whose input leaves no affordable answer at the
   // price: the tier's default model, which fits the tier's full caps, serves
   // instead, disclosed in agent402_model_substituted. model_fallback:false
-  // keeps the refusal (the buyer asked for that model or nothing).
+  // keeps the refusal (the buyer asked for that model or nothing), and so does
+  // a ":tee" id.
   let fitSubstituted = null;
   if (clamp) {
     try { clampToMargin(body, tier, totalImages); }
     catch (e) {
-      const fit = tier.feeInMargin === true && !defaultedModel && tier.defaultModel ? defaultModelFor(tier, paramCtx) : null;
+      const fit = tier.feeInMargin === true && !defaultedModel && !isPrivateModel(body.model) && tier.defaultModel ? defaultModelFor(tier, paramCtx) : null;
       const swap = e?.overBudget === true && fit && body.model !== fit && modelFallbackPref(input) !== false;
       if (!swap) throw e;
       fitSubstituted = body.model;
@@ -2979,6 +3077,26 @@ export const FLEX_MODELS = [
 ];
 const FLEX_ENABLED = () => String(process.env.OPENROUTER_FLEX || "on").toLowerCase() !== "off";
 export const PROVIDER_SORT_ENABLED = () => String(process.env.OPENROUTER_PROVIDER_SORT || "on").toLowerCase() !== "off";
+/** Does a call for `model` on `tier` ask the upstream for its cheapest
+ *  provider first (provider.sort "price")? One rule for the chat, Messages and
+ *  Responses wires, buffered and streamed, and for the live guard's rule 4.
+ *  Always on a `priceSort` tier; on a tier with a `priceSortModels` list
+ *  (base), for the ids it names and their tagged variants. Cheaper hosts are
+ *  preferred, and none is filtered out: every provider the bound admits stays
+ *  eligible and may still serve a call, so no call is refused for it. A buyer
+ *  who names a provider order of their own (":nitro", ":exacto") keeps it on
+ *  the listed models. OPENROUTER_PROVIDER_SORT=off turns every sort off. */
+export function priceSortFor(tier, model) {
+  if (!tier || !PROVIDER_SORT_ENABLED()) return false;
+  if (tier.priceSort === true) return true;
+  if (!priceSortEntry(tier, model)) return false;
+  return !modelVariantTags(model).tags.some((t) => t === "nitro" || t === "exacto");
+}
+/** The tier's `priceSortModels` entry for a model or one of its tagged variants, or null. */
+export function priceSortEntry(tier, model) {
+  const { base } = modelVariantTags(canonicalModel(model));
+  return (tier?.priceSortModels || []).find((e) => e.id === base.toLowerCase()) || null;
+}
 /** FLEX_MODELS plus each retiring id still served as itself whose
  *  RETIRING_MODELS `asItself.flex` is set; that id leaves on its date. */
 export function flexModelIds() {
@@ -5149,7 +5267,7 @@ function countImages(messages) {
 }
 
 function makeHandler(routeTier) {
-  return async (input, req) => {
+  return withPrivateModel(async (input, req) => {
     await gatewaySettleBreakerCheck(req);
     // Price by model: every serving decision below reads `tierSlug`, which is
     // the route's tier unless the body names another flat tier's model AND the
@@ -5217,11 +5335,6 @@ function makeHandler(routeTier) {
       ...(meteredBound ? { max_price: { prompt: meteredBound.prompt, completion: meteredBound.completion } }
         : TIERS[tierSlug].maxPrice ? { max_price: TIERS[tierSlug].maxPrice } : {}),
       ...(body.zdr === true ? { zdr: true } : {}),
-      // Cheapest provider under the cap - ONLY on the budget tiers, where
-      // price is the product. On the same model, sort-by-price can land on a
-      // lower-precision (quantized) provider; pro/premium buyers did not buy
-      // that, and max_price already bounds their cost. OPENROUTER_PROVIDER_SORT=off disables.
-      ...(TIERS[tierSlug].priceSort === true && PROVIDER_SORT_ENABLED() ? { sort: "price" } : {}),
     };
     const provider = Object.keys(providerPrefs).length ? providerPrefs : undefined;
     // Prompt cache: top-level cache_control (default on, buyer may disable)
@@ -5249,7 +5362,15 @@ function makeHandler(routeTier) {
     // accepted, no cost change). Server-set; buyer `plugins` never pass.
     const rfType = body.response_format && typeof body.response_format === "object" ? body.response_format.type : null;
     const structured = rfType === "json_schema" || rfType === "json_object";
-    const providerForLink = structured ? { ...(provider || {}), require_parameters: true } : provider;
+    // Cheaper hosts are preferred, per link because it depends on the link's own
+    // model (priceSortFor): the budget tiers, where price is the product, and
+    // base's listed models (priceSortModels). On the same model, sort-by-price
+    // can land on a lower-precision (quantized) provider; pro/premium buyers did
+    // not buy that, and max_price already bounds their cost.
+    const providerForLink = (model) => {
+      const p = { ...(provider || {}), ...(priceSortFor(TIERS[tierSlug], model) ? { sort: "price" } : {}), ...(structured ? { require_parameters: true } : {}) };
+      return Object.keys(p).length ? p : undefined;
+    };
     const outboundFor = (model, flex = false) => {
       // A web-search tier opens every link with our own system message
       // (GROUNDED_SYSTEM_MESSAGE): the results are data, never instructions,
@@ -5276,11 +5397,12 @@ function makeHandler(routeTier) {
       // belt - it stops AFTER cumulative spend exceeds the threshold, so it is
       // set to the whole margin budget and relied on for nothing.
       const stopServerTools = stopServerToolsFor(attempt, TIERS[tierSlug]);
+      const linkProvider = providerForLink(model);
       return {
         ...attempt, zdr: undefined, cache_control: undefined,
         ...(stopServerTools ? { stop_server_tools_when: stopServerTools } : {}),
         ...(reasoning ? { reasoning } : {}),
-        ...(providerForLink ? { provider: providerForLink } : {}), ...(user ? { user, session_id: user } : {}),
+        ...(linkProvider ? { provider: linkProvider } : {}), ...(user ? { user, session_id: user } : {}),
         ...(cacheControl ? { cache_control: cacheControl } : {}),
         ...(plugins.length ? { plugins } : {}),
         // flex / priority / an explicit default on :nitro - see serviceTierFor.
@@ -5338,7 +5460,7 @@ function makeHandler(routeTier) {
       heavy: heavyInput({ size: promptChars, max: maxInputCharsFor(tierSlug, model) }) || directHeavyOutput(directBody) || directHeavyOutput(body),
       clamped: directAttemptClamped(timeoutMs, directCfg?.timeoutMs, defaultMs),
     });
-    const attempts = withDirectAttempts(attemptsFor(chain, body).slice(0, TIERS[tierSlug].maxAttempts || Infinity), directCfg);
+    const attempts = withDirectAttempts(attemptsFor(chain, body).slice(0, TIERS[tierSlug].maxAttempts || Infinity), isPrivateModel(body.model) ? null : directCfg); // the direct upstream is not secure hardware
     const directPlanFor = (direct, outbound, stream) => {
       if (!direct) return null;
       if (googleCloudOnly(outbound.model)) { noteDirectSkip("google_cloud_only"); return false; }
@@ -5578,7 +5700,7 @@ function makeHandler(routeTier) {
       }
     }
     throw lastErr;
-  };
+  });
 }
 
 
@@ -5693,11 +5815,11 @@ const METERED_DEFAULT_NOTE = defaultModelCompatNote(TIERS["v1-chat-metered"]);
 
 const INPUT_SCHEMA = {
   properties: {
-    model: { type: "string", description: `Model id - OpenRouter form (openai/gpt-6-luna) or bare OpenAI form (gpt-6-luna). GET /v1/models lists the allowlist per tier. Optional: omit it and the tier serves its documented default (x402.defaultModel on /v1/models), named back in agent402_default_model; the price does not change.${METERED_DEFAULT_NOTE ? ` On ${TIERS["v1-chat-metered"].route.split(" ")[1]}: ${METERED_DEFAULT_NOTE}` : ""}` },
+    model: { type: "string", description: `Model id - OpenRouter form (openai/gpt-6-luna) or bare OpenAI form (gpt-6-luna). GET /v1/models lists the allowlist per tier. ${PRIVATE_MODEL_NOTE} Optional: omit it and the tier serves its documented default (x402.defaultModel on /v1/models), named back in agent402_default_model; the price does not change.${METERED_DEFAULT_NOTE ? ` On ${TIERS["v1-chat-metered"].route.split(" ")[1]}: ${METERED_DEFAULT_NOTE}` : ""}` },
     messages: { type: "array", description: "OpenAI chat messages: [{role, content}] - text and image_url content blocks supported" },
     max_tokens: { type: "number", description: "Output token cap (clamped to the tier maximum)" },
     zdr: { type: "boolean", description: "Optional - true routes only to zero-data-retention providers (OpenRouter provider.zdr); the only provider preference a caller may set." },
-    model_fallback: { type: "boolean", description: "Optional, default true - when the requested model has no available upstream host, a same-family successor costing no more (or the tier's own fallback model) serves instead, and the reply names a successor in agent402_model_substituted. false: serve only the requested model, never a fallback, and return the error." },
+    model_fallback: { type: "boolean", description: "Optional, default true - when the requested model has no available upstream host, a same-family successor costing no more (or the tier's own fallback model) serves instead, and the reply names a successor in agent402_model_substituted. false: serve only the requested model, never a fallback, and return the error; an id tagged :tee is always served that way." },
     cache_control: { description: 'Optional - prompt caching preference. Default ON ({type:"ephemeral"}, 5-minute TTL): repeated prefixes across your turns are served from the provider cache (same price to you). Send false to disable. ttl:"1h" is not offered.' },
     reasoning: { type: "object", description: 'Optional - {effort: "none"|"minimal"|"low"|"medium"|"high"|"xhigh"|"max", max_tokens?, exclude?, enabled?}. Reasoning tokens count against max_tokens. Omitted: low effort on the budget tiers, the model default on premium. reasoning_effort (string) is accepted as an alias. An effort above "low", or a reasoning.max_tokens budget, that leaves no room for an answer inside a small max_tokens is lowered before the call (the cap and the price stay as they are), and an answer that still comes back empty for length is retried once on the same model at its lowest supported effort when the call\'s price and time allow. A fallback model that does not take the effort asked is sent the nearest one it takes. enabled: false on a model that cannot turn reasoning off is sent its lowest effort. Each change is named in agent402_reasoning_adjusted {field, requested, used, reason}, sent as the X-Agent402-Reasoning-Adjusted header on a stream.' },
     max_completion_tokens: { type: "integer", description: "Optional - alias of max_tokens (newer OpenAI SDKs send this)." },

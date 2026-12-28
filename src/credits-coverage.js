@@ -198,7 +198,7 @@ export function callsLeft(catalog, balanceUsd, byTool) {
     const total = used.reduce((a, r) => a + r.n, 0);
     const priceUsd = used.reduce((a, r) => a + r.priceUsd * r.n, 0) / total;
     const calls = aboutCalls(balanceUsd, priceUsd);
-    return { basis: "usage", tools: used.map((r) => r.slug), calls, text: `About ${fmtCount(calls)} calls of the tools this key has used most (${used.map((r) => r.slug).join(", ")})` };
+    return { basis: "usage", tools: used.map((r) => r.slug), calls, text: `About ${fmtCount(calls)} calls of the tools this key has used most (${used.map((r) => r.def.name || r.slug).join(", ")})` };
   }
   const lines = packCoverage(catalog, balanceUsd);
   if (!lines.length) return null;

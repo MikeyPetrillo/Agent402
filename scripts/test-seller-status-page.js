@@ -16,7 +16,7 @@
 //   - /sell answers re-check, remove, move, waiting line and reputation, and
 //     names no internal figure; the ad line follows the sale switch.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
@@ -42,6 +42,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   const SALE = { SELLER_ADS: "on", STRIPE_SECRET_KEY: "k", STRIPE_WEBHOOK_SECRET: "w", EMAIL_FROM: "a@host.example", RESEND_API_KEY: "r" };
   ok(adsSaleLine({}) === "", "ads off: no line about buying one");
   ok(/data-ads-sale="open"/.test(adsSaleLine(SALE)) && /can be bought today/.test(adsSaleLine(SALE)) && /href="\/sell\/ads"/.test(adsSaleLine(SALE)), "seller ads on sale: the line says so and links the order page");
+  ok(/adsSaleLine\(process\.env, \{ lead: "Ads\." \}\)/.test(readFileSync(new URL("../src/sell.js", import.meta.url), "utf8")) && adsSaleLine(SALE, { lead: "Ads." }).includes("<b>Ads.</b> An ad for your own service can be bought today"), "/sell does not say twice that an ad can be bought today");
   const closed = adsSaleLine({ SELLER_ADS: "closing" });
   ok(/data-ads-sale="closed"/.test(closed) && /cannot be bought today/.test(closed) && !/href="\/sell\/ads"/.test(closed), "seller ads not on sale (the switch the order page reads): the line says orders are closed and links no order page");
   ok(/data-ads-sale="closed"/.test(adsSaleLine({ SELLER_ADS: "on" })), "the switch on without a checkout is not a sale: the line still reads closed");
@@ -170,6 +171,8 @@ for (let i = 0; i < 130; i++) {
   if (i === 4) Object.assign(v, { error: "Name resolution for the URL host is temporarily unavailable on this server; retry shortly", errorOurs: true, history: [1, 0] });
   lines.push(JSON.stringify([origin, v]));
 }
+// A host that moved: its documents redirect to seller1 for good, and it holds no tool of its own.
+lines.push(JSON.stringify(["https://seller-old.example", { manifest: { name: "Old host", homepage: "https://seller1.example" }, tools: [], fetchedAt: now - 60_000, source: "manifest", error: null, history: [1, 1, 1], redirectedTo: "https://seller1.example" }]));
 writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: lines.length }), ...lines].join("\n") + "\n");
 let srv = null;
 try {
@@ -196,6 +199,10 @@ try {
   ok(/Last read/.test(good.text) && /Routes held/.test(good.text) && /Base/.test(good.text) && /Answers 402/.test(good.text) && /not-enough-data/.test(good.text), "it shows the last read, routes, networks, the paywall check and the reputation word");
   ok(/api\/reputation\/recheck\?seller=seller1\.example/.test(good.text) && /"replaces"/.test(good.text) && /mailto:/.test(good.text) && /href="\/sell\/status-words#/.test(good.text), "it says how to ask for a re-check, how to move and how to remove, and links each word's entry");
   const api = JSON.parse((await get("/api/index?seller=seller1.example")).text);
+  // ---- a seller that moved by permanent redirect is one seller, under its new address
+  const old = await get("/api/index?seller=seller-old.example"), oldBody = JSON.parse(old.text), oldPage = await get("/marketplace/seller/seller-old.example");
+  ok(old.status === 200 && oldBody.origin === "https://seller1.example" && oldBody.toolCount === api.toolCount && oldBody.movedFrom === "https://seller-old.example" && /permanently redirects to/.test(oldBody.movedNote) && !("movedFrom" in api), `the old address answers with the record of the one it moved to, and says so (${oldBody.origin}, ${oldBody.toolCount})`);
+  ok(oldPage.status === 302 && oldPage.headers.get("location") === "/marketplace/seller/seller1.example", `its status page leads to the new address's (${oldPage.status} ${oldPage.headers.get("location")})`);
   ok(good.text.includes(api.routerDispatchReason) && api.tools.every((t) => good.text.includes(`GET ${t.route}`)), `the router verdict and the routes are the ones /api/index?seller= serves (${api.routerDispatchReason})`);
   ok(/\/api\/t1-0<\/code><\/th><td>\$0\.00004</.test(good.text) && /\/api\/t1-1<\/code><\/th><td>free</.test(good.text), "each route's price keeps its precision; a zero price reads free");
 

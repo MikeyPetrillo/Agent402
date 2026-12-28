@@ -58,7 +58,7 @@ export function allowCorsPrefix(prefix) {
 /** Exact machine surfaces outside those prefixes (`/health` is read by
  *  monitors and dashboards like the rest; its public answer is `ok` and a
  *  tool count). */
-export const CORS_EXACT = new Set(["/openapi.json", "/llms.txt", "/api", "/v1", "/health"]);
+export const CORS_EXACT = new Set(["/openapi.json", "/openapi-full.json", "/llms.txt", "/api", "/v1", "/health"]);
 
 /**
  * Denied whatever the prefixes say. `/__operator/*` is the operator's own

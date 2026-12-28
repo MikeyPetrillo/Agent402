@@ -21,6 +21,9 @@ import { guideSearchEntries } from "./guides.js";
 import { docsSearchEntries } from "./docs.js";
 import { LEARN } from "./learn.js";
 import { sentenceFit } from "./seo-meta.js";
+import { priceLabel, sellerOriginHref } from "./index-tools-page.js";
+import { AD_BUYERS } from "./ad-countries.js";
+import { AUDIENCE_DAYS } from "./ad-audience-copy.js";
 import { siteOrgRef } from "./site-org.js";
 
 export const SEARCH_PATH = "/search";
@@ -147,12 +150,33 @@ export const HOUSE_CSS = `
 .sp-house h2{font-size:var(--fs-lg);font-weight:700;margin:0 0 var(--sp-2);padding-bottom:0;border-bottom:0;}
 .sp-house-text{min-width:0;}
 .sp-house-text p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;overflow-wrap:break-word;}
+.sp-house-reach{display:flex;flex-wrap:wrap;gap:var(--sp-3) var(--sp-6);margin:var(--sp-4) 0 0;}
+.sp-house-reach div{display:flex;flex-direction:column-reverse;justify-content:flex-end;min-width:0;}
+.sp-house-reach dt{font-size:var(--fs-sm);line-height:1.4;color:var(--muted);}
+.sp-house-reach dd{margin:0;font-size:var(--fs-xl);font-weight:600;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums;}
+.sp-house-text p.sp-house-scope{font-size:var(--fs-sm);margin:var(--sp-2) 0 0;}
 .sp-house-offer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-3) var(--sp-5);min-width:0;border-left:1px dashed var(--dash);padding-left:var(--sp-6);}
 .sp-house-price{min-width:0;margin:0;font-size:var(--fs-sm);line-height:1.4;color:var(--muted);overflow-wrap:break-word;}
 .sp-house-fig{display:block;font-size:var(--fs-xl);font-weight:600;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums;}
+@media (max-width:480px){.sp-house-reach{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media (max-width:900px){.sp-house{grid-template-columns:minmax(0,1fr);padding:var(--sp-4) var(--sp-4);}.sp-house-offer{justify-content:space-between;border-left:0;padding-left:0;border-top:1px dashed var(--dash);padding-top:var(--sp-4);}}
 `;
-export const houseCard = (o) => `<section class="sp-group sp-house" aria-label="Advertise here"><div class="sp-house-text"><h2>Advertise here</h2><p>For businesses based in the United States: one labeled ad that can show after the results of matching tool searches, on our homepage and on our marketplace pages.</p></div><div class="sp-house-offer"><p class="sp-house-price"><span class="sp-house-fig">${esc(o.price)}</span> for ${esc(o.days)} days, paid by card</p><a class="btn btn-secondary" href="${esc(o.href)}">See how ads work</a></div></section>`;
+/** Why advertise here: this site's own counted totals (src/ad-audience.js), or "" while none is held. */
+const REACH = [["pageViews", "page views"], ["toolSearches", "tool searches"], ["paidCalls", "paid calls"], ["payingWallets", "paying wallets"]];
+export function houseReach(audience) {
+  const held = REACH.filter(([k]) => audience?.[k]?.count > 0);
+  if (!held.length) return "";
+  // The line under the figures names the last AUDIENCE_DAYS days. A figure over
+  // other days says which: page views by their dates (the entered figure's do
+  // not move), the rest by how many.
+  const n = (k) => audience[k], day = (s) => new Date(`${s}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const own = (k) => n(k).days !== AUDIENCE_DAYS || n(k).source === "analytics";
+  const over = (k) => !own(k) ? "" : k === "pageViews" ? `, ${day(n(k).from)} to ${day(n(k).to)}` : `, last ${n(k).days} days`;
+  const noted = held.filter(([k]) => own(k)).length;
+  const span = !noted ? ` over the last ${AUDIENCE_DAYS} days` : noted < held.length ? `, last ${AUDIENCE_DAYS} days unless noted` : "";
+  return `<dl class="sp-house-reach">${held.map(([k, what]) => `<div><dt>${what}${over(k)}</dt><dd>${n(k).count.toLocaleString("en-US")}</dd></div>`).join("")}</dl><p class="sp-house-scope">Whole site${span}, by agents and people. Not a promise of ad views.</p>`;
+}
+export const houseCard = (o) => `<section class="sp-group sp-house" aria-label="Advertise here"><div class="sp-house-text"><h2>Advertise to AI agents</h2><p>One labeled ad for your paid service. It can show to agents after matching tool searches on our API and MCP connector, and to people on this site. For ${AD_BUYERS}.</p>${houseReach(o.audience)}</div><div class="sp-house-offer"><p class="sp-house-price"><span class="sp-house-fig">${esc(o.price)}</span> for ${esc(o.days)} days, paid ${esc(o.pay || "by card")}</p><a class="btn btn-secondary" href="${esc(o.href)}">See how ads work</a></div></section>`;
 
 const SEARCH_CSS = `
 .sp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}
@@ -182,6 +206,29 @@ const GROUPS = [["tools", "Tools"], ["guides", "Guides"], ["docs", "Docs"]];
 const row = (r) => `<li><h3><a href="${esc(r.href)}">${esc(r.title)}</a></h3>${r.price ? `<span class="sp-price">${esc(r.price)} a call</span>` : ""}${r.description ? `<p>${esc(r.description)}</p>` : ""}</li>`;
 const exampleLinks = () => `<div class="sp-try"><h2>Try a search</h2><ul>${SEARCH_EXAMPLES.map((x) => `<li><a href="${SEARCH_PATH}?q=${encodeURIComponent(x)}" rel="nofollow">${esc(x)}</a></li>`).join("")}</ul></div>`;
 
+/** Whether a page searchPage wrote found nothing of ours: then other sellers may be asked. */
+export const searchMatchedNothing = (html) => html.includes(NOTHING);
+const NOTHING = '<p class="sp-none" role="status">Nothing matched ';
+/** The most rows of other sellers this page shows. */
+export const SEARCH_OTHERS_MAX = 5;
+const OTHERS_CSS = `
+.sp-others-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:var(--sp-1) 0 0;}
+.sp-list .sp-other{font-size:var(--fs-lg);font-weight:600;overflow-wrap:break-word;}
+`;
+// Rows of the tool directory (src/index-tools-page.js), in its order and by its rules: each seller's words from its
+// envelope and escaped, its host, its price, and a link to the seller's origin. No rank, no verdict.
+const otherRow = (t) => {
+  const own = t.sellerProvided && typeof t.sellerProvided === "object" ? t.sellerProvided : {}, name = typeof own.name === "string" && own.name ? own.name : t.name;
+  const calls = typeof own.sellerName === "string" && own.sellerName && own.sellerName.toLowerCase() !== String(t.sellerName).toLowerCase() ? ` (calls itself: ${esc(own.sellerName)})` : "";
+  const words = typeof own.description === "string" && own.description !== name ? sentenceFit(own.description, 200) || "" : "";
+  return `<li><h3 class="sp-other">${esc(name)}</h3><span class="sp-price">${esc(priceLabel(t))}, paid to that seller</span>${words ? `<p>${esc(words)}</p>` : ""}<p>Seller: <a href="${esc(sellerOriginHref(t))}" rel="noopener nofollow ugc">${esc(t.sellerName)}</a>${calls}</p></li>`;
+};
+function otherSellers(others, query) {
+  const rows = (Array.isArray(others?.results) ? others.results : []).filter((t) => t && t.ours !== true).slice(0, SEARCH_OTHERS_MAX);
+  if (!rows.length) return "";
+  return `<section class="sp-group" aria-label="Other sellers"><h2>Other sellers</h2><p class="sp-others-note">Run by other people. We do not operate or test them, and a listing is no endorsement. The words are the sellers' own.</p><ul class="sp-list">${rows.map(otherRow).join("")}</ul><p><a href="/marketplace/tools?q=${encodeURIComponent(query)}&amp;source=third-party" rel="nofollow">See them in the tool directory</a>.</p></section>`;
+}
+
 /**
  * The search page. With no query: the box and example searches. With one: the
  * matching tools, guides and docs, or a line saying nothing matched.
@@ -192,9 +239,10 @@ const exampleLinks = () => `<div class="sp-try"><h2>Try a search</h2><ul>${SEARC
  * @param {object} [o.catalog]    the live catalog (route -> tool)
  * @param {Set<string>} [o.powSlugs]
  * @param {number} [o.weakScore]  the find score under which a tool answer is a miss
+ * @param {{ results: object[], matched: number }} [o.others]  directory rows of other sellers, shown where nothing of ours matched
  * @param {string} [o.notice]     shown in place of results (a search refused for load)
  */
-export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "", sponsoredFor = null, adSpace = null } = {}) {
+export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "", sponsoredFor = null, adSpace = null, others = null } = {}) {
   const query = searchQueryOf(q);
   const canonical = `${baseUrl}${SEARCH_PATH}`;
   const title = query ? `Search: ${query}` : "Search Agent402";
@@ -208,7 +256,10 @@ export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScor
     const found = { tools: searchTools(query, { catalog, powSlugs, weakScore }), guides: pages.guides, docs: pages.docs };
     const groups = GROUPS.filter(([key]) => found[key].length)
       .map(([key, label]) => `<section class="sp-group" aria-label="${label}"><h2>${label}</h2><ul class="sp-list">${found[key].map(row).join("")}</ul></section>`).join("");
-    results = groups || `<p class="sp-none" role="status">Nothing matched ${esc(query)}.</p>${exampleLinks()}`;
+    const rest = groups ? "" : otherSellers(others, query);
+    results = groups || (rest ? `<p class="sp-none" role="status">None of our own tools, guides or docs matched ${esc(query)}.</p>${rest}`
+      : `${NOTHING}${esc(query)}. This page searches our own tools, guides and docs. <a href="/marketplace/tools?q=${encodeURIComponent(query)}" rel="nofollow">Search other sellers for the same words</a>.</p>${exampleLinks()}`);
+    if (rest) adCss = OTHERS_CSS;
     if (groups && found.tools.length && typeof sponsoredFor === "function") {
       let ad = null;
       try { ad = sponsoredFor({ query, organicSlugs: found.tools.map((t) => t.slug), weak: false, rowFields: (row) => ({ slug: row.slug, name: row.name, price: row.price, description: sentenceFit(row.description, 200) || "" }) }); } catch { ad = null; }

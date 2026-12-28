@@ -371,8 +371,8 @@ try {
         // A run that read a page settles what it read; the client books that.
         ok(BigInt(settleAmount) <= BigInt(ceiling) && Math.abs(sc.spentThisSessionUsd - Number(settleAmount) / 1e6) < 1e-9, `the settled amount is what is booked (${settleAmount} of ${ceiling}): ${JSON.stringify(sc)}`);
       } else {
-        // Offline the pages cannot be read: nothing settles, and the signed ceiling stays held, never spent.
-        ok(r.isError && sc.spentThisSessionUsd === 0 && Math.abs(sc.heldThisSessionUsd - Number(ceiling) / 1e6) < 1e-9, `no page read offline: nothing settled or booked as spent, the ceiling held until it expires: ${JSON.stringify(sc)} ${t.slice(0, 300)}`);
+        // Offline the pages cannot be read: nothing settles, the service says so (charged: false), and nothing is spent or held.
+        ok(r.isError && sc.spentThisSessionUsd === 0 && sc.heldThisSessionUsd === 0 && /"charged":false/.test(t) && /Nothing was charged/.test(t), `no page read offline: nothing settled, booked as spent or held: ${JSON.stringify(sc)} ${t.slice(0, 300)}`);
       }
       console.log("upto: room-types-batch on the real server is signed by the stdio client and verified ✓");
     } finally { await c.close().catch(() => {}); }

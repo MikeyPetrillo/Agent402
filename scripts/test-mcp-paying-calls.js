@@ -76,12 +76,14 @@ const FAILED_SETTLE = encodePaymentResponseHeader({ success: false, errorReason:
 const asked = { credits: 0, x402: 0, mpp: 0 };
 // The route's gates accepted this replay's payment (the server says so at its
 // dispatch point, src/mcp-loopback.js noteLoopbackAccepted).
-const ACCEPTED = new Set(["served", "handler-404", "handler-429", "handler-500"]);
+const ACCEPTED = new Set(["served", "handler-404", "handler-409", "handler-429", "handler-500"]);
 const routeAnswer = (how, callId = null) => {
   if (ACCEPTED.has(how)) acceptLoopbackCall(callId);
   if (how === "handler-404") return answer(404, { error: "no such record" });
   if (how === "handler-429") return answer(429, { error: "this tool runs 2 at once" });
   if (how === "handler-500") return answer(500, { error: "upstream failed" });
+  if (how === "handler-409") return answer(409, { error: "that run key is taken" });
+  if (how === "charged-409") return answer(409, { error: "idempotent_request_in_flight", charged: true });
   if (how === "used") return answer(409, { error: "Payment authorization already used.", reason: "consumed" });
   if (how === "served") return answer(200, { answer: "paid" }, { "payment-response": RECEIPT });
   if (how === "refused") return answer(402, { error: "Payment required", hint: "the payment did not verify" });
@@ -157,6 +159,19 @@ try {
     ok(left === CAP, `...and they spent none of that caller's ${CAP} unpaid requests (${left} left)`);
     ok(limited(await post(port, ip, listMsg(), auth)), "...whose unpaid requests are still limited (control)");
     ok(servedPaid(await post(port, ip, paidCall("served", meta), auth)), "...and a paid call is served from a caller whose unpaid count is spent");
+  }
+
+  // ---- a 409 for a payment an earlier call carried: its outcome is not known here ----
+  for (const [what, ip, meta, auth, where] of [
+    ["credits", "203.0.113.41", null, "Bearer a", "your balance at https://agent402.example/credits/account"],
+    ["x402", "203.0.113.42", X402, null, "the paying wallet"],
+    ["MPP", "203.0.113.43", MPP, null, "the paying wallet"],
+  ]) {
+    const textOf = async (how) => (await post(port, ip, paidCall(how, meta), auth)).json?.result?.content?.[0]?.text || "";
+    const used = await textOf("used"), own = await textOf("handler-409"), took = await textOf("charged-409");
+    ok(!/not charged|nothing was charged/i.test(used) && used.includes(`HTTP 409 - whether a payment was taken is not known here, because an earlier call may have used it. Check ${where} before paying for this call again: `), `${what}: a reused payment's 409 says neither charged nor not charged (${used.slice(0, 260)})`);
+    ok(/HTTP 409 - not charged/.test(own), `${what}: control: a 409 of the tool itself, after its payment was accepted, is still not charged (${own.slice(0, 90)})`);
+    ok(/HTTP 409: \{/.test(took), `${what}: a 409 whose body says the payment was charged gets no line over it (${took.slice(0, 90)})`);
   }
 
   // ---- payment-shaped calls that reach no paywall are unpaid calls ----

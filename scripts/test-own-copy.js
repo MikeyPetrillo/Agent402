@@ -130,15 +130,15 @@ const { withTermsConsent } = await import("../src/checkout-consent.js");
   const named = [
     ["new Agent402({ fetch: payFetch })", /baseUrl: '/], ["new Agent402()", /baseUrl: '/], ["await agent402Tools({ fetch })", /baseUrl: '/], ["agent402Toolkit()", /baseUrl: '/],
     ["Agent402Toolkit()", /base_url='/], ["agent402_tool_specs(max=3)", /base_url='/],
-    ["npx -y agent402-mcp@0.24.0", /^AGENT402_URL=https/], ["claude mcp add agent402 -s user -- npx -y agent402-mcp@0.24.0", / -e AGENT402_URL=https/], ["codex mcp add agent402 -- npx -y agent402-mcp@0.24.0", / --env AGENT402_URL=https/],
-    ['"command": "npx",\n"args": ["-y", "agent402-mcp@0.24.0"]', /"env": \{ ?"AGENT402_URL": "https/], ['&quot;args&quot;: [&quot;-y&quot;, &quot;agent402-mcp@0.24.0&quot;], &quot;env&quot;: { &quot;X&quot;: &quot;1&quot; }', /&quot;AGENT402_URL&quot;: &quot;https/],
-    ['args = ["-y", "agent402-mcp@0.24.0"]', /env = \{ AGENT402_URL = "https/], ["npx agent402-model-provider setup --write", /^AGENT402_UPSTREAM=https/],
+    ["npx -y agent402-mcp@0.25.0", /^AGENT402_URL=https/], ["claude mcp add agent402 -s user -- npx -y agent402-mcp@0.25.0", / -e AGENT402_URL=https/], ["codex mcp add agent402 -- npx -y agent402-mcp@0.25.0", / --env AGENT402_URL=https/],
+    ['"command": "npx",\n"args": ["-y", "agent402-mcp@0.25.0"]', /"env": \{ ?"AGENT402_URL": "https/], ['&quot;args&quot;: [&quot;-y&quot;, &quot;agent402-mcp@0.25.0&quot;], &quot;env&quot;: { &quot;X&quot;: &quot;1&quot; }', /&quot;AGENT402_URL&quot;: &quot;https/],
+    ['args = ["-y", "agent402-mcp@0.25.0"]', /env = \{ AGENT402_URL = "https/], ["npx agent402-model-provider setup --write", /^AGENT402_UPSTREAM=https/],
   ];
   for (const [sample, re] of named) {
     const out = ownSamples(sample, B);
     ok(re.test(out) && out.includes(B) && ownSamples(out, B) === out && hostedTextIn(sample).length === 1 && hostedTextIn(out).length === 0, `a sample names this server, once, and the check tells the two apart: ${sample.slice(0, 50).replace(/\n/g, " ")}${re.test(out) ? "" : ` (${out})`}`);
   }
-  for (const s of ["npx -y agent402-mcp@0.24.0 wallet new", "npx agent402-mcp receipts", "npx -y agent402-mcp@0.24.0 --version", "new Agent402({ baseUrl: 'https://x.example' })", "npm install agent402-client"]) ok(ownSamples(s, B) === s && hostedTextIn(s).length === 0, `a line that calls no server stays: ${s}`);
+  for (const s of ["npx -y agent402-mcp@0.25.0 wallet new", "npx agent402-mcp receipts", "npx -y agent402-mcp@0.25.0 --version", "new Agent402({ baseUrl: 'https://x.example' })", "npm install agent402-client"]) ok(ownSamples(s, B) === s && hostedTextIn(s).length === 0, `a line that calls no server stays: ${s}`);
   ok(ownText("new Agent402()").includes(B) && ownText("new Agent402()", HOSTED) === "new Agent402()", "a page's text carries it; the hosted service's samples stay as written");
   const { claudeCodeNpmCommand } = await import("../src/mcp-flagship.js");
   ok(claudeCodeNpmCommand(undefined, B).includes(`AGENT402_URL=${B}`), "the connector's own install hint names this server");
@@ -275,7 +275,7 @@ const { withTermsConsent } = await import("../src/checkout-consent.js");
 // --- A paid copy, whole ------------------------------------------------------------
 {
   const example = readFileSync(join(ROOT, "wiki/Self-Hosting.md"), "utf8").match(/TOOL_OVERRIDES_JSON[\s\S]*?```json\n([\s\S]*?)```/)[1];
-  const srv = await bootPaidServer({ label: "own-copy", env: { ...OWN, FREE_MODE: "1", TOOL_OVERRIDES_JSON: JSON.stringify(JSON.parse(example)), TOOL_OVERRIDES_FILE: "", OPERATOR_TOOLS_DIR: "./examples/own-tools" } });
+  const srv = await bootPaidServer({ label: "own-copy", env: { ...OWN, FREE_MODE: "1", A2A_ENDPOINT: "on", TOOL_OVERRIDES_JSON: JSON.stringify(JSON.parse(example)), TOOL_OVERRIDES_FILE: "", OPERATOR_TOOLS_DIR: "./examples/own-tools" } });
   const get = async (p, init) => { const r = await fetch(srv.url + p, { redirect: "manual", ...init }); return { status: r.status, headers: r.headers, body: await r.text() }; };
   try {
     ok(/WARNING: FREE_MODE is set, but only the exact value true/.test(srv.log()) && (await get("/api/hash", { method: "POST", headers: { "content-type": "application/json" }, body: '{"text":"a"}' })).status === 402, "FREE_MODE=1 boots paid, with a warning");

@@ -17,7 +17,13 @@
 //     the published JWKS, issued by BASE_URL/aws, for that tool, at the
 //     offer's price, not expired.
 // Paced: one request every PACE_MS (under the gate's unpaid quote limit per
-// client), at most MAX_REQUESTS in all; a 429 waits its Retry-After once.
+// client), at most MAX_REQUESTS in all; a 429 waits its Retry-After once. An
+// address that gives no answer or a 5xx is asked again after RETRY_MS, at most
+// MAX_RETRIES in the run: one read during a restart is not the listing's state.
+// One that still fails is a failure, with what it answered.
+// The key set and the document are what the tools are judged by. While either
+// is unread the run fails on that address alone: a tool is not called with a
+// guessed method, nor its quote read against no keys.
 // Prints one line per failure and one summary line; exit 1 on any failure.
 import { createPublicKey, createVerify } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -26,6 +32,8 @@ import { AWS_LISTING_GROUPS } from "../src/aws-listing.js";
 export const LISTING_SLUGS = Object.freeze(AWS_LISTING_GROUPS.flatMap((g) => g.slugs));
 export const PACE_MS = 1500;
 export const MAX_REQUESTS = LISTING_SLUGS.length + 20;
+export const RETRY_MS = 20_000;
+export const MAX_RETRIES = 6;
 const UA = "agent402-aws-listing-check";
 
 const b64json = (s) => { try { return JSON.parse(Buffer.from(String(s), "base64url").toString("utf8")); } catch { return null; } };
@@ -53,15 +61,16 @@ export function verifyQuote(jws, jwks) {
  * Read the listing. Returns { failures: [{ what, reason }], counts }.
  * `paceMs` below PACE_MS is honored only against a loopback target.
  */
-export async function checkAwsListing({ base, issuer, slugs = LISTING_SLUGS, paceMs = PACE_MS, fetchFn = fetch, now = () => Date.now() } = {}) {
+export async function checkAwsListing({ base, issuer, slugs = LISTING_SLUGS, paceMs = PACE_MS, retryMs = RETRY_MS, fetchFn = fetch, now = () => Date.now() } = {}) {
   base = String(base).replace(/\/+$/, "");
   issuer = issuer || `${base}/aws`;
   const loopback = /^(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])(?::\d+)?$/i.test(new URL(base).host);
   const pace = loopback ? Math.max(0, paceMs) : Math.max(PACE_MS, paceMs);
-  const failures = [];
+  const again = loopback ? Math.max(0, retryMs) : Math.max(RETRY_MS, retryMs);
+  const failures = [], retried = [];
   const fail = (what, reason) => failures.push({ what, reason });
   let used = 0, last = 0;
-  const req = async (path, { method = "GET", accept = "application/json", redirect = "manual" } = {}) => {
+  const ask = async (path, { method = "GET", accept = "application/json", redirect = "manual" } = {}) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (used >= MAX_REQUESTS) throw new Error(`request budget (${MAX_REQUESTS}) spent`);
       const wait = last + pace - Date.now();
@@ -76,17 +85,26 @@ export async function checkAwsListing({ base, issuer, slugs = LISTING_SLUGS, pac
     }
     return { status: 429, headers: new Headers(), text: "" };
   };
+  const req = async (path, opts) => {
+    const first = await ask(path, opts);
+    if ((typeof first.status === "number" && first.status < 500) || retried.length >= MAX_RETRIES) return first;
+    retried.push({ path, status: first.status });
+    await new Promise((r) => setTimeout(r, again));
+    return ask(path, opts);
+  };
+  // What an address that should have answered said instead: its status and the start of its body.
+  const said = (r) => `${r.status}${r.text ? `: ${r.text.replace(/\s+/g, " ").slice(0, 120)}` : ""}`;
 
   let jwks = null, served = new Map();
   const counts = { listed: slugs.length, served: 0, quoted: 0, verified: 0 };
   try {
     const jw = await req("/aws/.well-known/jwks.json");
     jwks = jw.status === 200 ? parseJson(jw.text) : null;
-    if (!Array.isArray(jwks?.keys) || jwks.keys.length === 0) fail("/aws/.well-known/jwks.json", `no key set (${jw.status})`);
+    if (!Array.isArray(jwks?.keys) || jwks.keys.length === 0) fail("/aws/.well-known/jwks.json", `no key set (${said(jw)})`);
 
     const oa = await req("/aws/openapi.json");
     const doc = oa.status === 200 ? parseJson(oa.text) : null;
-    if (!doc?.paths) fail("/aws/openapi.json", `no OpenAPI document (${oa.status})`);
+    if (!doc?.paths) fail("/aws/openapi.json", `no OpenAPI document (${said(oa)})`);
     else {
       const servers = (doc.servers || []).map((s) => s?.url);
       if (servers.length !== 1 || servers[0] !== issuer) fail("/aws/openapi.json", `its server is not the issuer (${servers.join(", ") || "none"})`);
@@ -102,7 +120,8 @@ export async function checkAwsListing({ base, issuer, slugs = LISTING_SLUGS, pac
     if (typeof door.status !== "number" || door.status >= 400) fail("/aws", `a browser opening the endpoint gets ${door.status}`);
 
     const t = Math.floor(now() / 1000);
-    for (const slug of slugs) {
+    const judged = Array.isArray(jwks?.keys) && jwks.keys.length > 0 && Boolean(doc?.paths);
+    for (const slug of judged ? slugs : []) {
       const method = served.get(slug) || "POST";
       const r = await req(`/aws/${slug}`, { method });
       if (r.status !== 402) { fail(slug, `an unpaid ${method} answered ${r.status}, not 402`); continue; }
@@ -122,7 +141,7 @@ export async function checkAwsListing({ base, issuer, slugs = LISTING_SLUGS, pac
       counts.verified++;
     }
   } catch (e) { fail("(run)", String(e?.message || e).slice(0, 160)); }
-  return { failures, counts: { ...counts, requests: used } };
+  return { failures, retried, counts: { ...counts, requests: used } };
 }
 
 export function summaryLine({ failures, counts }) {
@@ -132,6 +151,7 @@ export function summaryLine({ failures, counts }) {
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   const base = process.env.TARGET_URL || "https://agent402.tools";
   const res = await checkAwsListing({ base, issuer: process.env.AWS_CHECK_ISSUER || undefined });
+  for (const r of res.retried) console.log(`note - ${r.path} answered ${r.status} and was asked again`);
   for (const f of res.failures) console.error(`FAIL - ${f.what}: ${f.reason}`);
   console.log(summaryLine(res));
   process.exit(res.failures.length ? 1 : 0);

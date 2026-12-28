@@ -358,6 +358,7 @@ ${R["token-brief"] ? `
       </div>
     </div>
     <p class="note note-items"><span>One-time card charge</span><span>no subscription, no auto-renew</span><span>agents buy the same reports over x402 or MPP in USDC</span>${monitorSalesEnabled() ? '<span><a href="/monitors" style="color:var(--ink);">Monitors</a> re-run one on change</span>' : ""}</p>
+    <p class="note" style="max-width:none;">Deciding what to build or sell to agents? The <a href="/tools/demand-radar" style="color:var(--ink);">agent demand report</a> shows what AI agents asked this server for and did not find, by topic. It is paid per run, and its page has the price.</p>
     <p class="note">Free SEC filing pages, no card needed:</p>
     <p class="note note-items" style="margin-top:var(--sp-1);"><span><a class="ml-tap" href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a></span><span><a class="ml-tap" href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a></span><span><a class="ml-tap" href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></span></p>
   </section>

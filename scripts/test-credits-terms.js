@@ -387,6 +387,13 @@ const want = (own) => (CREDITS_SALES_TERMS_DATE > own && CREDITS_SALES_TERMS_DAT
 ok(dateOf(tOn) === want(TERMS_VERSION) && dateOf(pOn) === want(PRIVACY_OWN), `with sales on each page prints the later of its own date and the date the on-sale text was written (${dateOf(tOn)}, ${dateOf(pOn)})`);
 process.env.CREDITS_SALES = "on";
 ok(creditsTermsVersion() === dateOf(tOn), "the version a checkout records is the date /terms prints with sales on");
+{
+  const { termsPage } = await import("../src/terms.js"), was = process.env.A2A_ENDPOINT;
+  process.env.A2A_ENDPOINT = "on";
+  const printed = dateOf(termsPage("https://agent402.tools"));
+  ok(creditsTermsVersion() === printed, `and with the A2A endpoint on too (${creditsTermsVersion()}, ${printed})`);
+  if (was === undefined) delete process.env.A2A_ENDPOINT; else process.env.A2A_ENDPOINT = was;
+}
 ok(creditsLegalDate("2099-01-01") === "2099-01-01" && creditsLegalDate("2026-01-01", "2026-11-16") === "2026-01-01", "control: a later page date wins, and the on-sale date never prints before its day");
 delete process.env.CREDITS_SALES;
 ok(/the key's record also keeps the amount refunded, when you asked, and Stripe's id for the refund/.test(strip(pOn)) && !/amount refunded, when you asked/.test(strip(pOff)), "/privacy states the refund record only while sales are on");

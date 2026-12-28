@@ -103,6 +103,7 @@
 // failure) · 1 = real work remaining: a buy failed, or a route was never paid
 // for (spend/price cap, batch stride) · 2 = misconfigured.
 
+import { fetchFullOpenapi, readFullOpenapi } from "./lib/full-openapi.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, signedEvmValueOf, signedAtomicOf } from "./lib/buyer-guard.js";
 import { knownAsset } from "../client/known-assets.js";
@@ -427,9 +428,7 @@ export function examplesFromSpec(spec) {
 }
 
 async function loadOpenapiExamples() {
-  const r = await fetch(`${TARGET}/openapi.json`);
-  if (!r.ok) throw new Error(`/openapi.json HTTP ${r.status}`);
-  return examplesFromSpec(await r.json());
+  return examplesFromSpec(await fetchFullOpenapi(TARGET));
 }
 
 // The clip a multipart route is paid with: the target's own speech fixture,
@@ -1190,7 +1189,7 @@ export async function runMcpMode({
   }
   let pricing, spec;
   try {
-    [pricing, spec] = await Promise.all([fetchJson(`${target}/api/pricing`), fetchJson(`${target}/openapi.json`)]);
+    [pricing, spec] = await Promise.all([fetchJson(`${target}/api/pricing`), readFullOpenapi((p) => fetchJson(`${target}${p}`))]);
   } catch (e) {
     err(`refresh-bazaar: could not read the catalog (${String(e?.message || e).slice(0, 120)}). Nothing bought.`);
     return 2;

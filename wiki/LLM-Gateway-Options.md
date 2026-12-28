@@ -35,6 +35,8 @@ The response discloses the decision alongside the standard `model` field:
 
 Each ranking doubles as a failover chain: if a provider returns 502/503/504, the gateway walks down the list instead of charging you for an upstream error. Every chain ends in the model the daily paid canary proves alive.
 
+Naming a `:tee` model (one that runs on secure hardware) turns the chain off on every tier and wire, whatever `model_fallback` says: the call is never answered by another model, and if the host is unavailable it fails with an error that says so. A prompt too long for that model at the flat price is refused with 400 before payment, and the error names the metered route to send it to: `/v1/metered/chat/completions`, `/v1/metered/messages`, `/v1/metered/responses` or `/v1/metered/gemini`.
+
 ## Response caching
 
 Two policies over one cache (10-minute TTL, served **before** the paywall: a hit costs nothing):

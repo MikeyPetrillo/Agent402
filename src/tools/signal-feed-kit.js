@@ -272,7 +272,7 @@ export const SIGNAL_FEED_TOOLS = [
     tags: ["crypto", "derivatives", "perpetuals", "funding", "open-interest", "signals", "trading-bot", "polling", "hyperliquid"],
     discovery: {
       bodyType: "json",
-      // What the 402's sample leaves to /openapi.json, which every full answer
+      // What the 402's sample leaves to /openapi.json?tool=<slug>, which every full answer
       // carries: whole, the sample was over its room and listed as a pointer,
       // so a buyer saw no answer before paying. Three of the eight signals
       // stay, as a full answer states them.

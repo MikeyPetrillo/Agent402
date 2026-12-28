@@ -198,8 +198,8 @@ try {
       await page.setViewportSize({ width: 1280, height: 900 });
 
       // /start at phone width: a command wraps at its spaces and never splits a
-      // token (a split URL or package name pastes broken), while a code block
-      // that is not a wrap block keeps its phone overflow protection; and every
+      // token (a split URL or package name pastes broken) unless the token is
+      // wider than the line, which breaks after its own marks only; and every
       // button in the page body is at least 44px tall (a comfortable tap target).
       await page.setViewportSize({ width: 375, height: 900 });
       await page.goto(`${BASE}/start`, { waitUntil: "load" });
@@ -227,10 +227,10 @@ try {
       const short = starts.filter((b) => b.h < 44).map((b) => `"${b.t}" ${Math.round(b.h)}px`);
       ok(starts.length > 0 && short.length === 0, `/start at 375px: ${starts.length} buttons in the page body are at least 44px tall${short.length ? ` (${list(short)})` : ""}`);
       await page.goto(`${BASE}${TOOL}`, { waitUntil: "load" });
-      // A plain block never splits a word on a phone: it keeps its lines and scrolls inside its own box,
-      // and its longest line does not widen the page (the block is sized by its column).
-      const plain = await page.evaluate(() => ({ blocks: [...document.querySelectorAll("main .ml-code:not(.ml-code-wrap) > pre")].filter((p) => window.__a11y.visible(p)).map((p) => { const cs = getComputedStyle(p); return [cs.overflowWrap, cs.whiteSpace, cs.overflowX]; }), sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
-      ok(plain.blocks.length > 0 && plain.blocks.every(([w, ws, ox]) => w !== "anywhere" && ws === "pre" && ox === "auto") && plain.sw <= plain.cw + 1, `${TOOL} at 375px: a code block that is not a wrap block scrolls inside its box, splits no word and does not widen the page (${JSON.stringify(plain)})`);
+      // A plain block shows its whole line on a phone and never splits a word: it breaks at spaces and at the
+      // seams after a long token's own marks, and anything still too wide scrolls inside its own box.
+      const plain = await page.evaluate(() => ({ blocks: [...document.querySelectorAll("main .ml-code:not(.ml-code-wrap) > pre")].filter((p) => window.__a11y.visible(p)).map((p) => { const cs = getComputedStyle(p); return [cs.overflowWrap, cs.whiteSpace, cs.overflowX, p.scrollWidth - p.clientWidth]; }), sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+      ok(plain.blocks.length > 0 && plain.blocks.every(([w, ws, ox, past]) => w !== "anywhere" && ws === "pre-wrap" && ox === "auto" && past <= 1) && plain.sw <= plain.cw + 1, `${TOOL} at 375px: a code block that is not a wrap block shows its whole line, splits no word and does not widen the page (${JSON.stringify(plain)})`);
       await page.setViewportSize({ width: 1280, height: 900 });
     }
 

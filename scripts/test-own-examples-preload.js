@@ -47,7 +47,7 @@ const post = (path, body) => fetch(`${srv.url}${path}`, { method: "POST", header
 
 try {
   // The example exactly as the sweeps read it: the OpenAPI request example.
-  const spec = await (await fetch(`${srv.url}/openapi.json`)).json();
+  const spec = await (await fetch(`${srv.url}/openapi-full.json`)).json();
   const exampleUrl = spec.paths?.["/api/a2a-card-fetch"]?.post?.requestBody?.content?.["application/json"]?.example?.url;
   ok(exampleUrl === "https://agent402.tools/samples/a2a-agent-card.json", `the published a2a-card-fetch example still names production (${exampleUrl})`);
 

@@ -1928,7 +1928,7 @@ const validatorClient = ({ validator = null, credits = false } = {}) => {
 // fresh authorization per call() and is documented as a new payment).
 {
   const creditsKey = `a402_${"B".repeat(32)}`;
-  const mk = () => {
+  const mk = (opts = {}) => {
     const keys = [];
     let n = 0;
     const c = new Agent402({
@@ -1944,6 +1944,7 @@ const validatorClient = ({ validator = null, credits = false } = {}) => {
         if (++n === 1) throw new Error("socket hang up");
         return { ok: true, status: 200, json: async () => ({ value: 7 }) };
       },
+      ...opts,
     });
     c._catalog = new Map([["answer", { method: "POST", path: "/answer", computePayable: false, price: "$0.01" }]]);
     return { c, keys };
@@ -1953,7 +1954,7 @@ const validatorClient = ({ validator = null, credits = false } = {}) => {
     let lost = false;
     try { await c.call("answer", { q: 1 }); } catch { lost = true; }
     const out = await c.call("answer", { q: 1 }); // the framework's retry
-    ok(lost && out.value === 7 && keys.length === 2 && keys[0] === keys[1] && /^a402-[0-9a-f]{24}$/.test(keys[0]),
+    ok(lost && out.value === 7 && keys.length === 2 && keys[0] === keys[1] && /^a402v2-[0-9a-f]{24}$/.test(keys[0]),
       "a retried call() after a lost response reuses the same default Idempotency-Key");
     const other = await c.call("answer", { q: 2 });
     ok(other.value === 7 && keys[2] !== keys[0], "different params on the same client get a different key");
@@ -1961,8 +1962,20 @@ const validatorClient = ({ validator = null, credits = false } = {}) => {
   {
     const { c, keys } = mk();
     try { await c.call("answer", { q: 1 }, { cache: false }); } catch { /* lost */ }
-    await c.call("answer", { q: 1 }, { cache: false });
-    ok(keys[0] !== keys[1], "{ cache: false } means distinct purchases: a fresh key per invocation");
+    for (let i = 0; i < 2; i++) await c.call("answer", { q: 1 }, { cache: false });
+    ok(keys[0] === keys[1] && keys[2] !== keys[1], "{ cache: false } asks for a lost answer under its own key, then means distinct purchases: a fresh key per invocation");
+  }
+  {
+    const { c, keys } = mk({ cache: false });
+    try { await c.call("answer", { q: 1 }); } catch { /* lost */ }
+    await c.call("answer", { q: 1 }); await c.call("answer", { q: 1 });
+    ok(keys[0] === keys[1] && keys[2] !== keys[1], "a client with its cache off asks for a lost answer under its own key, then buys afresh");
+  }
+  {
+    const { c, keys } = mk();
+    await c.call("answer", { q: 1 }).catch(() => {}); await c.call("answer", { q: 1 });
+    c.clearCache(); await c.call("answer", { q: 1 });
+    ok(keys.length === 3 && keys[2] !== keys[1], "clearCache() starts a new key");
   }
   {
     const { c, keys } = mk();

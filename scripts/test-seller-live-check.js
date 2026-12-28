@@ -65,6 +65,33 @@ ok(r.status === 200 && r.body.checks.openapi && r.body.buyersCanPay === true && 
 r = await checkSellerLive(O, site());
 ok(r.status === 422 && /answered HTTP 404/.test(r.body.error) && r.body.ok === false, "with neither, 422 names each address and what it answered");
 
+// A manifest that only lists addresses, beside an OpenAPI document that gives the verb, the
+// price and an example: the two are read together, as a registration reads them.
+const nested = { input: { text: "Cafe" } };
+const urlsOnly = { version: 1, resources: [`${O}/v1/fingerprint`, `${O}/v1/normalize`] };
+const priced = (amount, example) => ({ post: { "x-payment-info": { price: { mode: "fixed", currency: "USD", amount }, protocols: ["x402"] }, requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["input"], properties: { input: { type: "object", required: ["text"], properties: { text: { type: "string" } } } } }, ...(example ? { example } : {}) } } } } });
+const spec = (example = nested) => ({ openapi: "3.1.0", info: { title: "T", version: "1" }, paths: { "/v1/fingerprint": priced("0.01", example), "/v1/normalize": priced("0.02", example) } });
+// Answers 400 to a body it does not document, before it asks for payment.
+const strict = (url, opts) => (opts.method === "POST" && opts.body === JSON.stringify(nested)
+  ? paywall({ ...answer(), resource: { url } }) : new Response(JSON.stringify({ code: "INVALID_INPUT" }), { status: opts.method === "POST" ? 400 : 405, headers: { "content-type": "application/json" } }));
+s = site({ docs: { [WK]: urlsOnly, "/openapi.json": spec() }, probe: strict });
+r = await checkSellerLive(O, s);
+assert.deepEqual(s.sent, [`${O}${WK}`, `${O}/openapi.json`, `POST ${O}/v1/fingerprint ${JSON.stringify(nested)}`]);
+ok(r.body.checks.paymentRequired?.ok === true && !r.body.not402, "a manifest of bare addresses: the OpenAPI document gives the verb, the price and the example body, and the 402 is read");
+ok(r.body.ok === true && r.body.checks.openapi?.pricedRoutes === 2 && !(r.body.warnings || []).some((w) => /gives no price|answered POST/.test(w.message)), `and nothing it gives is said to be missing (${JSON.stringify(r.body.warnings || "")})`);
+ok(r.body.checks.manifest.sample.every((t) => t.method === null), "a verb the manifest does not give is shown as not given, not as GET");
+ok(r.body.buyersCanPay === null && /POST .*\/v1\/fingerprint/.test(r.body.buyersCanPayNote) && !/paste/.test(r.body.buyersCanPayNote), "one route's 402 was read, so the note says which, and does not ask for it again");
+ok(r.body.read.at(-1).sent === "your published example" && !JSON.stringify(r.body).includes("Cafe"), "the answer says the example was sent, and never repeats it");
+s = site({ docs: { [WK]: urlsOnly, "/openapi.json": spec(null) }, probe: strict });
+r = await checkSellerLive(O, s);
+ok(s.sent.at(-1) === `POST ${O}/v1/fingerprint {}` && /no 402 was read/.test(r.body.not402), "control: with no example published, the empty body is sent, never one we make up");
+s = site({ docs: { [WK]: urlsOnly, "/openapi.json": { openapi: "3.1.0", paths: { "/v1/fingerprint": { post: {} } } } } });
+r = await checkSellerLive(O, s);
+ok(s.sent.length === 2 && r.body.ok === true && r.body.documentsWouldList === true && !r.body.checks.openapi, "an OpenAPI document with no price takes nothing from a manifest that lists");
+s = site({ docs: { [WK]: urlsOnly, "/openapi.json": spec() }, robots: (p) => (p === "/openapi.json" ? "/" : null) });
+r = await checkSellerLive(O, s);
+ok(s.sent.length === 1 && r.status === 200, "nor is one robots.txt closes read beside a manifest");
+
 // 2. what it asks
 const POST = { method: "POST", route: "/v1/quote", price: "$0.01", networks: ["eip155:8453"] };
 ok(routeToAsk([POST]) === POST, "control: a priced mainnet POST route is asked");
@@ -72,7 +99,7 @@ for (const [what, over] of [["free", { paid: false }], ["unpriced", { price: nul
 ok(true, "a free, unpriced, testnet, placeholder, PUT or DELETE route never is");
 s = site({ docs: { [WK]: manifest({ resource: "https://victim.acme-other.dev/v1/hook" }) } });
 r = await checkSellerLive(O, s);
-ok(s.sent.length === 1 && r.body.checks.manifest.noRouteCause === "other-host", "a route on another host is never asked");
+ok(!s.sent.some((x) => x.includes("victim")) && s.sent.length === 2 && r.body.checks.manifest.noRouteCause === "other-host", "a route on another host is never asked");
 s = site({ docs: { [WK]: manifest() }, robots: (p) => (p === "/v1/quote" ? "/v1" : null) });
 r = await checkSellerLive(O, s);
 ok(s.sent.length === 1 && /robots\.txt/.test(r.body.read.at(-1).result), "nor one robots.txt closes");
@@ -100,6 +127,17 @@ r = await idx.sellerCheckReads("10.1.1.2", (reads) => checkSellerLive(O, { reads
 ok(r.status === 200, "control: another caller is not held by them");
 ok(idx.sellerDetail(O) === null && !idx.seedList().includes(O), "nothing it read is in the index");
 idx.__setCrawlFetchForTest(null); idx.__setProbeFetchForTest(null);
+// A registration reads the same two documents the same way.
+{
+  const L = "https://api.acme-listed.dev", onL = (d) => JSON.stringify(d).replaceAll(O, L), asked = [];
+  idx.__setCrawlFetchForTest(async (url) => { const d = { [WK]: onL(urlsOnly), "/openapi.json": onL(spec()) }[url.slice(L.length)]; if (!d) throw missing(); return { html: d, finalUrl: url }; });
+  idx.__setProbeFetchForTest(async (url, opts) => { asked.push(`${opts.method} ${opts.body}`); return strict(url, opts); });
+  const reg = await idx.registerOrigin(L, {});
+  const rows = idx.sellerDetail(L)?.tools || [];
+  ok(reg.listed === true && rows.length === 2 && rows.every((t) => t.method === "POST" && t.networks.includes("eip155:8453") && t.priceKnown), `a registration lists such an origin with its verbs, prices and network (${JSON.stringify(rows.map((t) => [t.method, t.price]))})`);
+  ok(asked.length > 0 && asked.every((a) => a === `POST ${JSON.stringify(nested)}`), "and asks each route with its documented example");
+  idx.__setCrawlFetchForTest(null); idx.__setProbeFetchForTest(null);
+}
 let late = 0;
 r = await checkSellerLive(O, { deadlineMs: 40, reads: { document: () => new Promise((res) => setTimeout(() => res({ html: JSON.stringify(manifest()) }), 120)), robotsForbids: async () => { late++; return null; }, probe: async () => { late++; return { res: paywall(answer()) }; } } });
 ok(r.status === 504, "a slow origin ends at the deadline");

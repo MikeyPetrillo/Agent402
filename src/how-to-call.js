@@ -15,6 +15,7 @@
 // Anything nested or an array is a POST body only.
 //
 // The origin is the server's BASE_URL, set once at boot (configureHowToCall).
+import { binaryTypesOf } from "./tool-media-type.js";
 let origin = "";
 let catalogRef = null;
 
@@ -146,13 +147,18 @@ export function howToCallField(def, opts = {}) {
  *  published example is quoted separately. */
 export const SAME_REQUEST_NOTE = "Resend the request you sent, unchanged, with the payment: payment.price is the quote for that request, not for the published example.";
 
+/** What the 402 of a tool that answers with a file says: its bytes are kept
+ *  for a repeat only under a key (src/idempotency.js). */
+export const FILE_KEY_NOTE = "The answer is a file. Send an Idempotency-Key header with the paid request: a file is kept for a repeat only for a call that carried one.";
+
 /** `{ howToCall }` for a 402 body (bounded as above); `{}` when none. With
  *  `sameRequest` (a route quoted from its body, answering a caller that sent
  *  one), the call is the caller's own request: method, URL and the note, and
  *  no example body, whose quote would differ from the one stated. */
 export function howToCall402Field(def, { sameRequest = false } = {}) {
-  const field = howToCallField(def);
+  const file = Boolean(binaryTypesOf(def));
+  const field = howToCallField(def, file ? { note: FILE_KEY_NOTE } : {});
   if (!sameRequest || !field.howToCall) return field;
   const { method, url } = field.howToCall;
-  return { howToCall: { method, url, sameRequest: true, note: SAME_REQUEST_NOTE } };
+  return { howToCall: { method, url, sameRequest: true, note: file ? `${SAME_REQUEST_NOTE} ${FILE_KEY_NOTE}` : SAME_REQUEST_NOTE } };
 }

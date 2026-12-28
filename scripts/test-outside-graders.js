@@ -6,7 +6,7 @@
 // baseline, the per-host and per-run read budget is respected, and the
 // workflow is scheduled, never on a push, bounded and least-privilege.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { readFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -133,7 +133,7 @@ const g2Page = (rows) => `<html><head><style>.x{}</style><script>var FAIL=1</scr
   // A broken list pages; an unset one reads nothing.
   const f0 = stub({});
   ok((await run({ raw: "[not json", previous: null, fetchImpl: f0, log: quiet })).decision === "page" && f0.seen.length === 0, "an unparseable grader list pages and reads nothing");
-  ok((await run({ raw: "", previous: null, fetchImpl: f0, log: quiet })).decision === "none" && f0.seen.length === 0, "an unset grader list reads nothing and pages nothing");
+  ok((await run({ raw: "", previous: null, fetchImpl: f0, log: quiet })).decision === "unchecked" && f0.seen.length === 0, "an unset grader list reads nothing and pages nothing");
   // No grader address or label reaches the decision file; the state holds no address.
   ok(!JSON.stringify(r5.state).includes("grader-one.example"), "the kept state holds no grader address");
 }
@@ -145,7 +145,7 @@ const g2Page = (rows) => `<html><head><style>.x{}</style><script>var FAIL=1</scr
     const r = spawnSync(process.execPath, ["scripts/outside-graders.js", "--state", join(dir, "s/state.json"), "--out", join(dir, "out")], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, OUTSIDE_GRADERS_JSON: "[broken" }, encoding: "utf8", timeout: 30_000 });
     ok(r.status === 0 && readFileSync(join(dir, "out/decision.txt"), "utf8").trim() === "page", `the command writes its decision (status ${r.status}, ${String(r.stderr).slice(0, 200)})`);
     const r2 = spawnSync(process.execPath, ["scripts/outside-graders.js", "--state", join(dir, "s2/state.json"), "--out", join(dir, "out2")], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, OUTSIDE_GRADERS_JSON: "" }, encoding: "utf8", timeout: 30_000 });
-    ok(r2.status === 0 && readFileSync(join(dir, "out2/decision.txt"), "utf8").trim() === "none" && !existsSync(join(dir, "s2/state.json")), "unset: decision none, no state written");
+    ok(r2.status === 0 && readFileSync(join(dir, "out2/decision.txt"), "utf8").trim() === "unchecked" && !existsSync(join(dir, "s2/state.json")), "unset: decision unchecked, no state written");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -162,6 +162,15 @@ const g2Page = (rows) => `<html><head><style>.x{}</style><script>var FAIL=1</scr
   const readStep = job.steps.find((s) => s.id === "read");
   ok(readStep?.env?.OUTSIDE_GRADERS_JSON === "${{ secrets.OUTSIDE_GRADERS_JSON }}" && job.steps.filter((s) => JSON.stringify(s).includes("OUTSIDE_GRADERS_JSON")).length === 1, "the grader list reaches the read step only");
   ok(!/GH_TOKEN/.test(JSON.stringify(readStep)), "the read step holds no GitHub token");
+  {
+    // The last step, run as the runner runs it: only a run that read nothing fails.
+    const last = job.steps.at(-1), dir = mkdtempSync(join(tmpdir(), "outside-graders-last-"));
+    const said = (word) => { mkdirSync(join(dir, "out"), { recursive: true }); writeFileSync(join(dir, "out/decision.txt"), `${word}\n`); return spawnSync("bash", ["-e", "-c", last.run], { cwd: dir, env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, "summary") }, encoding: "utf8", timeout: 30_000 }); };
+    try {
+      const un = said("unchecked");
+      ok(un.status === 1 && /Not checked/.test(un.stdout) && /Not checked/.test(readFileSync(join(dir, "summary"), "utf8")) && ["none", "page", "close"].every((w) => said(w).status === 0) && /always\(\)/.test(last.if), "a run that read nothing ends as failed, titled Not checked; every other decision ends as before");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
   const src = readFileSync(new URL("./outside-graders.js", import.meta.url), "utf8");
   ok(!/^import .* from "(?!node:|\.\/)/m.test(src) && !/^import .* from "(?!node:)/m.test(readFileSync(new URL("./lib/weekly-read.js", import.meta.url), "utf8")), "the script and its helper import node built-ins and local files only");
 }

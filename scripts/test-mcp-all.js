@@ -9,6 +9,7 @@
 //   AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
 //     FREE_MODE=true PORT=3000 node src/server.js
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-mcp-all.js
+import { fetchFullOpenapi } from "./lib/full-openapi.js";
 const TARGET = process.env.TARGET_URL || "http://127.0.0.1:3000";
 
 let idc = 1;
@@ -30,7 +31,7 @@ async function rpc(method, params) {
 // HTTP smoke test uses): GET → parameter examples; POST → requestBody example.
 const [pricing, spec] = await Promise.all([
   fetch(`${TARGET}/api/pricing`).then((r) => r.json()),
-  fetch(`${TARGET}/openapi.json`).then((r) => r.json()),
+  fetchFullOpenapi(TARGET),
 ]);
 
 function exampleFor(method, path) {

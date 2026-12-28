@@ -188,7 +188,7 @@ ok(TOPUP_LEG_PACK === "credits-2" && TOPUP_LEG_USD === 2, "the leg buys the smal
   ok(/CANARY_CREDITS_KEY: \$\{\{ secrets\.CANARY_CREDITS_KEY \}\}/.test(wf) && /add-mask::\$CANARY_CREDITS_KEY/.test(wf), "the workflow passes the key to the buy step only and masks it");
   const S = await import("../src/status.js");
   const row = S.SWITCHED_RAIL_COMPONENTS.find((c) => c.key === "rail_credits-topup");
-  ok(row && /^Real .+, proven daily by the paid canary\.$/.test(row.blurb) && !/—/.test(row.blurb + row.label), "the /status row is keyed to the leg and worded like every rail row");
+  ok(row && /^Real .+, proven daily by our own paid check\.$/.test(row.blurb) && !/—/.test(row.blurb + row.label), "the /status row is keyed to the leg and worded like every rail row");
   const saved = { ...process.env };
   for (const k of ["CREDITS_MPP_PURCHASE", "MPP_SECRET_KEY", "TEMPO_API_KEY", "REDIS_URL", "STATE_DATABASE_URL", "DATABASE_URL"]) delete process.env[k];
   ok(row.on() === false && !S.switchedRailKeysOn().includes("rail_credits-topup"), "switch unset: no row");

@@ -3,6 +3,9 @@
 // has no accounts, so there is genuinely little to say.
 import { PAIR_EXCLUDE_MS } from "./router-people-delivery.js";
 import { xReplyWatchPrivacyItem, withXReplyWatchDate } from "./x-reply-watch.js";
+import { walletPayPrivacySentence, withWalletPayDate } from "./wallet-pay.js";
+import { lastAnswerPrivacySentence, withLastAnswerDate } from "./credits-last-answer.js";
+import { a2aPrivacyItem, withA2aDate } from "./a2a-legal.js";
 import { PAYMENT_REFUSAL_RETENTION_DAYS } from "./payment-refusals.js";
 import { keepDaysOf as routerCallKeepDays } from "./router-calls.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
@@ -18,6 +21,9 @@ import { KEEP_DAYS as DISCOVERY_REFUSALS_KEEP_DAYS } from "./discovery-refusals.
 import { OPERATOR_ACCESS_KEEP_DAYS } from "./operator-access-record.js";
 import { SIGN_IN_RECORD_KEEP_DAYS } from "./sign-in-record.js";
 import { WISH_STALE_DAYS, wishRetentionDays } from "./wish.js";
+import { DAY_KEY_GONE_MINUTES } from "./wish-day-key.js";
+import { demandBoardNotice } from "./demand-text-notice.js";
+import { textDateInWords, textDateRecorded, withDemandTextDate } from "./demand-notices.js";
 import { auditRetentionDays, AUDIT_SWEEP_MS } from "./memory-retention.js";
 import { RECEIPT_STORE_DAYS, RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { SUBSCRIPTION_RECEIPTS_KEPT } from "./receipt-signing.js";
@@ -38,6 +44,9 @@ import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { returningWalletEnabled, returningWalletDataHandling, WALLET_HINT_HEADER } from "./returning-wallet.js";
 import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { sponsoredPrivacyItem, withSponsoredDate } from "./sponsored-listing-copy.js";
+import { sellerAdsShown } from "./sponsored-switch.js";
+import { PAGE_VIEW_COUNT_PRIVACY } from "./ad-audience-copy.js";
+import { newsletterPrivacyItem, newsletterCounterWords, newsletterRetentionSentence, addressFormsWords, newsletterMailProviderWords, newsletterConsentWords, withNewsletterDate } from "./newsletter-copy.js";
 import { formInboxPrivacyItem, formInboxRetentionSentence, withFormInboxDate } from "./form-inbox-copy.js";
 import { blockingDomainsPrivacyItem, withBlockingDomainsDate } from "./blocking-domains-copy.js";
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
@@ -127,6 +136,8 @@ export function privacyPage(baseUrl) {
   // accounts" is scoped to paying from a wallet (the page body says the same).
   const description = `Agent402's privacy policy: no accounts${creditsHoldersServed() ? " to pay from a wallet" : ""}, Google Analytics (advertising features off), an analytics cookie choice you can change. What we process, why, how long we keep it, and how to have it erased.`;
   const canonical = `${baseUrl}/privacy`;
+  // The recorded moment from which the paid demand report may show request text, or null.
+  const demandTextSince = textDateRecorded();
   // The Circle Gateway batched option, read from the live offer every other
   // surface reads (src/gateway-nanopayments.js): its sentence and the scoping
   // of the on-chain sentences appear only while it is offered.
@@ -217,7 +228,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-21.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-28.</p>
 <!--lg-top-->
 </section>
 
@@ -233,7 +244,7 @@ that name only. When that page belongs to an AI assistant on a fixed list of sit
 Google Analytics below) also note the assistant's name. It keeps nothing in your browser (no cookie, no storage, not even a per-visit id), so each
 page view stands alone; our server relays the
 events and forwards only their body and content type, so your IP address is not passed on to the
-analytics provider. It keeps no session
+analytics provider.${sellerAdsShown() ? ` ${PAGE_VIEW_COUNT_PRIVACY}` : ""} It keeps no session
 replay: nothing you click, type or see on a page is recorded. Pages also run
 <b>Google Analytics</b> (advertising features off) to count visits, see how people find the site and count clicks that start a report or monitor checkout (the product name only, never what you type), and count the steps of the phone setup on /start (that a step was shown or a copy button was used, never what was copied). It sets two measurement cookies
 (<code>_ga</code> and <code>_ga_&lt;id&gt;</code>, the second named for our measurement id) and Google receives your IP address and browser details under
@@ -245,9 +256,7 @@ when that is not European, from the country our network provider reports for the
 for that answer and do not keep. Your choice is kept in your browser. Wherever you are, you can make or
 change that choice at any time with "analytics choices" at the foot of the page, unless your browser sends the Global Privacy Control signal:
 then neither counter loads and you are not asked. We do not read the older Do Not Track setting, which has no agreed meaning; Global Privacy Control is the signal we honor. Pages whose address is itself a private
-link (a paid report, a receipt, a shared answer, a signed alert or manage link) do not load Google Analytics. Free email
-alerts are the form that takes an address, and it
-says so where you enter it; a card purchase gives us the email you enter at checkout. Everything we
+link (a paid report, a receipt, a shared answer, a signed alert or manage link) do not load Google Analytics. ${addressFormsWords()}; a card purchase gives us the email you enter at checkout. Everything we
 keep, and for how long, is listed below, including the backups of it. The providers that receive it and how
 the stores are protected are summarized at <a href="/trust">/trust</a>. A business that sends personal data
 through the service can ask for our Data Processing Addendum at <a href="mailto:${esc(COMPANY_MAILBOXES.operator)}">${esc(COMPANY_MAILBOXES.operator)}</a>. The entire server is <a href="${REPO_URL}" rel="noopener">open source</a>,
@@ -275,18 +284,26 @@ so every claim below is verifiable in code.</p>
     with a signed EVM x402 payment (keyed by that payment's nonce, so a re-sent copy is answered without
     a second settlement; not on identity-bound routes such as memory, on routes with a lasting effect,
     or for streamed calls) are cached for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes;</li>
+    <li id="page-runs">when you run a tool from one of our pages with your credits, we keep the answer for up to 10 minutes (a file
+    for about three), so the same run can show it again. For 24 hours we also keep a one-way hash of the run, with the time,
+    what it cost and whether its answer was sent;</li>
     <li>a search on <code>/api/find</code>, <code>/.well-known/search</code> or the connector's <code>catalog.find</code> that finds no
-    matching tool, the name of a part of a task no tool here does when a search asks for it (in our words, never yours),
-    and a request sent to <code>/api/wish</code>, is kept as text on our demand board
-    together with a hash of your IP address combined with the day (never the address itself); an entry
-    leaves the board after ${WISH_STALE_DAYS} days without a repeat, and each request's text and hash are
-    deleted ${wishRetentionDays()} days after it was sent, leaving only its counts, kept under a keyed hash
-    of the text (never the text);</li>
+    matching tool, a step of a longer search that no tool here matches well (in your words), the name of a part of a task no tool here does when a search asks for it (in our words, never yours),
+    and a request sent to <code>/api/wish</code>, is kept as text on our demand board, with any context you add. We never keep your IP address with it.
+    To count separate callers we keep a code made from the address and a random key that is new each day. We delete the
+    key within ${DAY_KEY_GONE_MINUTES} minutes of the end of that day (UTC), or when our server next starts if it is down then, and after that
+    the code can't be traced back to the address. We delete the text, context and code ${wishRetentionDays()} days after the
+    request was sent. After that we keep only its counts, under a keyed hash of the text (never the text)${demandTextSince === null ? `;
+    an entry leaves the board after ${WISH_STALE_DAYS} days without a repeat;` : `. ${demandBoardNotice({ since: textDateInWords(demandTextSince), staleDays: WISH_STALE_DAYS, help: COMPANY_MAILBOXES.operator })}`}</li>
+    <li>for a search on <code>/api/find</code>, <code>/.well-known/search</code> or the connector's <code>catalog.find</code>, we add one to
+    that day's count for its topic, from a fixed list in our own words, and for whether a tool matched. We keep only those
+    numbers, never your words or anything about who searched, and they can appear in a paid report. A search sent
+    with <code>record=false</code> is not counted. We delete each day's numbers after ${wishRetentionDays()} days;</li>
     <li>a call sent with <code>Prefer: respond-async</code>, and a long call the MCP connector runs as a
     task or answers with a link, keeps its result (up to ${jobs.maxSize}, or ${jobs.mediaMaxSize} for a generated video or image) under the job or task id so you can fetch it, and a random key
     for the run that the sales ledger also books on the sale made for it, so a run a restart cut off can be checked
     against its own sale; the record is deleted ${jobs.keptFor} after the job was created, and until then anyone who has a result's link can open it. It is stored in the state database, so a nightly backup
-    made inside that time copies it (see Backups below);</li>
+    made inside that time copies it (see Backups below);</li>${a2aPrivacyItem()}
     <li>a job or task you start with a job-done notice keeps what the notice needs in the server's memory only,
     never in the job record, the state database or a backup: a notify URL (the <code>X-Agent402-Notify-Url</code>
     header, or the connector's <code>org.agent402/notify-url</code>), or, for a job paid with a card-credits key
@@ -445,7 +462,7 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   searches our free search routes turned away under their limits and whether that client was served or
   completed a call later the same day (with the User-Agent's product name; each day is deleted after ${DISCOVERY_REFUSALS_KEEP_DAYS} days), in the record that limits how often a dropped
   connection is excused from payment (24 hours), in the record that an address paid recently, which
-  raises its limit on unpaid price quotes (one hour at most), on the demand board (combined with the day), and in the
+  raises its limit on unpaid price quotes (one hour at most), and in the
   record of the use of our own operator console and operator credentials: a sign-in, a sign-out, a read or a change made
   with an operator credential, a passkey added or removed, and a wrong or refused operator credential or passkey (the day,
   the kind of event, a count, the first and last time it happened, where known which credential it was (the name we gave
@@ -505,7 +522,7 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   and for refunding a call that was charged but failed. For tax records each sale in that ledger also keeps the
   buyer's country and first-level region (such as a US state): for a wallet payment, as the network that carries our
   traffic reports them for the request; for a card or credits sale, from the billing country and, in the US, the state its
-  ZIP code is in. Never the IP address, city or postal code.${String(process.env.TEMPO_SESSION_OPERATOR_KEY || "").trim() ? " When you pay from a deposit (an MPP session), we keep the channel's record with our accounting records: the paying wallet, the deposit, the payments you signed and what was used." : ""}${lightningAnyEnabled() ? " For a Lightning payment we keep with our accounting records the invoice, its amount and times, the route it paid for, the country the request came from, a hash of the request and, if you claim a refund, the invoice you give for it." : ""}  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
+  ZIP code is in. Never the IP address, city or postal code.${walletPayPrivacySentence()}${String(process.env.TEMPO_SESSION_OPERATOR_KEY || "").trim() ? " When you pay from a deposit (an MPP session), we keep the channel's record with our accounting records: the paying wallet, the deposit, the payments you signed and what was used." : ""}${lightningAnyEnabled() ? " For a Lightning payment we keep with our accounting records the invoice, its amount and times, the route it paid for, the country the request came from, a hash of the request and, if you claim a refund, the invoice you give for it." : ""}  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
   counts only (paying wallets, returning wallets, settled payments and amounts by chain), never a wallet
   address; a count under 3 reads <span style="white-space:nowrap">"&lt;3"</span>, and a month with fewer than 3 wallets is withheld.${scorecardPublishesTx() ? " It also links a few sample settlement transactions on public block explorers, which show the paying wallet on chain." : ""}</li>${solanaActivityStoreEnabled() ? `
   <li><b>Solana wallet activity.</b> To draw a Solana wallet's 30-day activity on its chain page, we read the payments that
@@ -541,7 +558,7 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   wallet's address in its place. When a promotion code is applied at checkout, the purchase record also keeps Stripe's id for that code, the amount paid
   and the credits loaded. We use the billing location to
   apply sales tax and VAT, the tax ID to treat a business in the EU or the UK as one once the tax authority confirms it, and keyed hashes of the email and of the card (or the wallet digest) to enforce the
-  daily purchase limit.${creditsPurchasePrivacySentence()} The email itself is kept to send the receipts and messages described here${creditsHoldersServed() ? ", as the address you sign in with to manage a balance (described below)" : ""}, and, when an unspent balance is presumed abandoned and reported to North Carolina's unclaimed property program where the law requires it, as the owner's detail in that report and remittance (a balance under the state's aggregate threshold is reported without owner detail).${personalDecideSentence()}${cryptoLocationSentence()}${creditsHoldersServed() ? ` When you ask for a key's unspent balance back, the key's record also keeps the amount refunded, when you asked, and Stripe's id for the refund, so the refund is sent once and can be traced. <span id="credits-sign-in">The purchase email is also how you buy and manage a balance: at <a href="/credits/account">/credits/account</a> you ask for a sign-in code and we send it, with a sign-in link, to the address you enter (a purchase is made signed in, so a first purchase starts the same way, and the answer is the same for every address). The code and the link each work once, for ${signInLifeWords()}; we keep a keyed hash of the code with the address until it is used or expires, and a record that the link was used until it would have expired. Asking for a code sets one cookie, <code>a402_acct_code</code>, limited to /credits/account: it holds a random id that ties the code to this browser, scripts cannot read it, and it lasts as long as the code (${signInLifeWords()}) and is cleared when you sign in. Signing in sets one cookie, <code>a402_acct</code>, limited to /credits/account${creditsSalesEnabled() && mcpOAuthSwitch() ? " and to /oauth (the connector sign-in described below)" : ""}: it holds a random session id and scripts cannot read it. On our server we keep a hash of that id with your email and the time you signed in (a new key is issued only within ten minutes of it), and the session ends after ${sessionIdleWords()} without use, after ${sessionMaxWords()} at most, or when you sign out. Starting a purchase sets one more cookie, <code>a402_reveal</code>, limited to the /credits pages: it holds a random value scripts cannot read, the checkout keeps only its hash, and it lets the thanks page show your new key once to this browser; it lasts ${revealCookieWords()} from the last purchase you started. When our payment notice creates the key before the thanks page loads, we keep the key encrypted for at most ${revealKeepWords()} and delete it as soon as it is shown. A nightly backup made in that time keeps the encrypted copy until that backup is deleted (see Backups below). A key's record also keeps its history (each charge with the tool and the amount, top-ups with the payment that made them, refunds, and when a new key was issued), shown only to you on that page and as a CSV you download, and to whoever presents the key itself at <a href="/credits/spend">/credits/spend</a> (its balance, today's spend against its limits, its latest activity and each connected app's day), the spending limits you set on it, whether you revoked its key, whether you turned off the low-balance email, and, when a payment that loaded it is disputed or reported as possibly fraudulent, that state, the card network's reference for it and what became of the balance. To protect purchases we keep short-lived counts under keyed digests of purchase details, and pass Stripe digests with each payment, never the details themselves. We email a receipt for each purchase and top-up, a note when you ask for a refund, a notice once each time a balance drops under ${lowBalanceRuleWords()}, and a notice when a call is refused by a daily spending limit you set (at most once a day); both notices can be turned off with the link in them or on the page.</span>` : ""}${creditsSalesEnabled() && mcpOAuthSwitch() ? ` <span id="connected-apps">When you connect an app to your credits (the connector sign-in), we email a six-digit code to the address you give (a purchase made there is made signed in, as on the balance page); we keep an HMAC of the code until it is used or expires, and a cookie, <code>a402_oauth</code>, limited to /oauth, ties the sign-in to your browser until it ends. While you are signed in on the balance page, its cookie <code>a402_acct</code> is also sent to /oauth, where we read it for one purpose: to tell that the browser asking for a code is already signed in to that address, so that requests from other people cannot use up the address's daily allowance of codes. For each app you connect we keep the name the app gave, a keyed hash of the email in its place, the balance's key id, the daily cap you set, when you connected it, when it was last used and the first two parts of the network address it was last used from, and hashes of its tokens. The page lists them. A connected app's record is kept while it stays connected; disconnecting it ends its tokens at once, and its record is deleted ${CONNECTED_APP_KEEP_DAYS} days later.${starterPrivacyText() ? ` ${starterPrivacyText()}` : ""}</span>` : ""} For a monitor
+  daily purchase limit.${creditsPurchasePrivacySentence()} The email itself is kept to send the receipts and messages described here${creditsHoldersServed() ? ", as the address you sign in with to manage a balance (described below)" : ""}, and, when an unspent balance is presumed abandoned and reported to North Carolina's unclaimed property program where the law requires it, as the owner's detail in that report and remittance (a balance under the state's aggregate threshold is reported without owner detail).${personalDecideSentence()}${cryptoLocationSentence()}${creditsHoldersServed() ? ` When you ask for a key's unspent balance back, the key's record also keeps the amount refunded, when you asked, and Stripe's id for the refund, so the refund is sent once and can be traced. <span id="credits-sign-in">The purchase email is also how you buy and manage a balance: at <a href="/credits/account">/credits/account</a> you ask for a sign-in code and we send it, with a sign-in link, to the address you enter (a purchase is made signed in, so a first purchase starts the same way, and the answer is the same for every address). The code and the link each work once, for ${signInLifeWords()}; we keep a keyed hash of the code with the address until it is used or expires, and a record that the link was used until it would have expired. Asking for a code sets one cookie, <code>a402_acct_code</code>, limited to /credits/account: it holds a random id that ties the code to this browser, scripts cannot read it, and it lasts as long as the code (${signInLifeWords()}) and is cleared when you sign in. Signing in sets one cookie, <code>a402_acct</code>, limited to /credits/account${creditsSalesEnabled() && mcpOAuthSwitch() ? " and to /oauth (the connector sign-in described below)" : ""}: it holds a random session id and scripts cannot read it. On our server we keep a hash of that id with your email and the time you signed in (a new key is issued only within ten minutes of it), and the session ends after ${sessionIdleWords()} without use, after ${sessionMaxWords()} at most, or when you sign out. Starting a purchase sets one more cookie, <code>a402_reveal</code>, limited to the /credits pages: it holds a random value scripts cannot read, the checkout keeps only its hash, and it lets the thanks page show your new key once to this browser; it lasts ${revealCookieWords()} from the last purchase you started. When our payment notice creates the key before the thanks page loads, we keep the key encrypted for at most ${revealKeepWords()} and delete it as soon as it is shown. A nightly backup made in that time keeps the encrypted copy until that backup is deleted (see Backups below). A key's record also keeps its history (each charge with the tool and the amount, top-ups with the payment that made them, refunds, and when a new key was issued), shown only to you on that page and as a CSV you download, and to whoever presents the key itself at <a href="/credits/spend">/credits/spend</a> (its balance, today's spend against its limits, its latest activity and each connected app's day), the spending limits you set on it, whether you revoked its key, whether you turned off the low-balance email, and, when a payment that loaded it is disputed or reported as possibly fraudulent, that state, the card network's reference for it and what became of the balance. To protect purchases we keep short-lived counts under keyed digests of purchase details, and pass Stripe digests with each payment, never the details themselves. We email a receipt for each purchase and top-up, a note when you ask for a refund, a notice once each time a balance drops under ${lowBalanceRuleWords()}, and a notice when a call is refused by a daily spending limit you set (at most once a day); both notices can be turned off with the link in them or on the page.${lastAnswerPrivacySentence()}</span>` : ""}${creditsSalesEnabled() && mcpOAuthSwitch() ? ` <span id="connected-apps">When you connect an app to your credits (the connector sign-in), we email a six-digit code to the address you give (a purchase made there is made signed in, as on the balance page); we keep an HMAC of the code until it is used or expires, and a cookie, <code>a402_oauth</code>, limited to /oauth, ties the sign-in to your browser until it ends. While you are signed in on the balance page, its cookie <code>a402_acct</code> is also sent to /oauth, where we read it for one purpose: to tell that the browser asking for a code is already signed in to that address, so that requests from other people cannot use up the address's daily allowance of codes. For each app you connect we keep the name the app gave, a keyed hash of the email in its place, the balance's key id, the daily cap you set, when you connected it, when it was last used and the first two parts of the network address it was last used from, and hashes of its tokens. The page lists them. A connected app's record is kept while it stays connected; disconnecting it ends its tokens at once, and its record is deleted ${CONNECTED_APP_KEEP_DAYS} days later.${starterPrivacyText() ? ` ${starterPrivacyText()}` : ""}</span>` : ""} For a monitor
   we also keep the subject you asked us to watch (a domain, ticker, fund, token or query), your email,
   the most recent 12 reports we generated and ${periodReceipts}, for the life of the subscription; the email is deleted when the subscription is canceled. We use that email for the monitor's reports and alerts and for notices about the subscription itself (a reminder once a year of what renews, at what price and how to cancel, and a notice when the terms that cover it change), and the record keeps when each notice was sent, so it is sent once. The input you give a report (a ticker, a
   domain, a research question) is stored with the paid session so the report can be generated once and
@@ -669,7 +686,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   or document being deleted or expiring, the entries that name it lose the key name and values (the wallet,
   action and time stay, so the log still verifies), and a namespace with no keys, documents or grants left
   loses its whole log.</li>
-  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries an unsubscribe link to a page whose button ends the alert and stops all email (opening the link alone changes nothing), and the one-click unsubscribe a mail app offers does the same. We do not use the address for anything else and do not share it.</li>
+  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries an unsubscribe link to a page whose button ends the alert and stops all email (opening the link alone changes nothing), and the one-click unsubscribe a mail app offers does the same. We do not use the address for anything else and do not share it.</li>${newsletterPrivacyItem()}
 </ul>
 
 <h2 id="third-parties">Third parties</h2>
@@ -702,7 +719,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   <li>Some tools return public information about people, such as posts on X${companiesHouseOn ? ", or the officers and persons with significant control on the UK Companies House register (as the register publishes them, with a month and year of birth and never a day). The <code>uk-company</code> tools send the company number or search text to the Companies House API" : ""}. We keep those answers only in the short caches described above. If
   you appear in one and want to object, write to <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</li>${xReplyWatchPrivacyItem()}
   <li>Card payments and subscriptions are processed by Stripe; transactional email (report links,
-  monitor and free alerts) is sent through ZeptoMail, with Resend as a fallback. Report products read public sources named in each
+  monitor and free alerts) is sent through ZeptoMail, with Resend as a fallback.${newsletterMailProviderWords()} Report products read public sources named in each
   report (for example SEC EDGAR, openFDA, DNS and certificate-transparency logs, public blockchain
   explorers, and web search) and are synthesized by third-party AI models via OpenRouter, which receive
   the report's inputs and source material, not your email. When the optional Stripe ledger mirror is on,
@@ -728,7 +745,7 @@ Tool calls made through it are processed exactly like the HTTP API.</p>
 
 <h2 id="retention">Retention</h2>
 <p>Operational logs are kept by our hosting provider for 30 days. Rate-limit counters
-expire with their window (one hour, or 24 hours for the free trial's daily allowance). Memory-tool data
+expire with their window (one hour, or 24 hours for the free trial's daily allowance${newsletterCounterWords()}). Memory-tool data
 persists until deleted by its owner or TTL expiry.${formInboxRetentionSentence()} Card-purchase records (session id, input, the
 finished report and its signed receipt) are kept for seven years after the purchase, the period our accounting records must cover,
 and then deleted (a record whose refund is still owed is kept until it is repaid).
@@ -739,7 +756,7 @@ tax ID or history), which is deleted seven years after the last use, the period 
 a balance reported to North Carolina as unclaimed property, the record is neither reduced nor deleted sooner than five years after that report). Within
 the first period a deletion request removes what tax records do not need.${creditsHoldersServed() ? ` A balance page session is deleted when it ends (${sessionIdleWords()} without use, ${sessionMaxWords()} at most, or when you sign out), a sign-in code when it is used or expires, and the record of a used sign-in link when the link would have expired (${signInLifeWords()}).` : ""}
 Free-alert records keep your email until you unsubscribe, when the address is
-removed; an unconfirmed signup is deleted after three days. Follow-up email records delete the address
+removed; an unconfirmed signup is deleted after three days.${newsletterRetentionSentence()} Follow-up email records delete the address
 as soon as the last follow-up is sent, when you stop them or buy again, or after ${MAX_SEND_FAILURES} failed deliveries
 in a row, and in any case ${DAYS(ADDRESS_MAX_AGE_MS)} days after the purchase; the rest of the record (the
 product and the subject you asked about) is deleted ${DAYS(RECORD_KEEP_MS)} days after the purchase. Memory audit-log
@@ -781,9 +798,10 @@ rate limiting, abuse control and, outside the regions above, the page counters; 
 public information, for the public posts${companiesHouseOn ? " and public register entries" : ""} about people that some tools return, which come from public sources and which
 anyone named in them can object to; our legal obligations and our
 legitimate interest in not dealing with sanctioned parties, for sanctions screening and the records it keeps;
-and your consent, for the analytics counters and for email alerts,
+our legitimate interest in learning and reporting which tools are missing, for the demand board and the paid report, which you can object to;
+and your consent, for the analytics counters and ${newsletterConsentWords().what},
 which you can withdraw at any time ("analytics choices" at the foot of the page, or the unsubscribe link
-in every alert). In the regions above neither counter loads before you choose; elsewhere they run until
+${newsletterConsentWords().where}). In the regions above neither counter loads before you choose; elsewhere they run until
 you say no, and the choice is yours to make either way. A payment from an address on the US sanctions
 list is refused automatically; if you think that is wrong, write to us and a person will review it. You have the right to ask for access to your data, to have it corrected or erased, to
 receive it in a portable form, to object to processing based on our legitimate interest, to withdraw
@@ -846,5 +864,5 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/privacy", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withCreditsPurchaseDate(withXReplyWatchDate(withBlockingDomainsDate(withFormInboxDate(withSponsoredDate(withRepresentativesDate(withUpstreamKeyDate(withDirectUpstreamDate(withPublicIndexDate(withConnectorDate(withCreditsSalesDate(page)))))))))) ) });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/privacy", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withA2aDate(withNewsletterDate(withDemandTextDate(withCreditsPurchaseDate(withWalletPayDate(withLastAnswerDate(withXReplyWatchDate(withBlockingDomainsDate(withFormInboxDate(withSponsoredDate(withRepresentativesDate(withUpstreamKeyDate(withDirectUpstreamDate(withPublicIndexDate(withConnectorDate(withCreditsSalesDate(page))))))))))) ))))) });
 }

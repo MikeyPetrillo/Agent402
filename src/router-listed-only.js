@@ -11,6 +11,9 @@
 // ROUTER_EXCLUDED_SELLER_HASHES adds digests (comma separated) at runtime.
 import { createHash } from "node:crypto";
 import { ownerListedOnly } from "./owner-listing-choice.js";
+import { hostOf } from "./host-of.js";
+
+export { hostOf };
 
 const digest = (s) => createHash("sha256").update(s).digest("hex").slice(0, 20);
 
@@ -29,14 +32,6 @@ function listedSet(env = process.env) {
     cache.clear();
   }
   return envSet;
-}
-
-/** The lowercased hostname of a URL, an origin, a seller key (origin plus a
- *  path prefix) or a bare host; "" when none can be read. */
-export function hostOf(ref) {
-  const s = String(ref ?? "").trim();
-  if (!s) return "";
-  try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`).hostname.toLowerCase().replace(/(?<!\.)\.+$/, ""); } catch { return ""; }
 }
 
 // Bounded memo: a page of index rows asks the same few hosts many times.

@@ -4,12 +4,15 @@
 // when the session cookie is good. Served only while credits are on sale
 // (src/credits-account.js). External JS (the site CSP drops inline script),
 // served from the page's own path so it too exists only while sales are on.
+import { newsletterFormHtml, newsletterScript } from "./newsletter-form.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { signInLifeWords, lowBalanceRuleWords } from "./credits-figures.js";
 import { startTemplate, START_CSS } from "./credits-start.js";
+import { CREDITS_RUN_CSS, backToToolHtml } from "./credits-run.js";
 import { creditsPersonalUsOn, personalUseNote } from "./credits-sales.js";
+export { balanceName } from "./credits-balance-name.js";
 
 export const ACCOUNT_CSS = `
   .acct-bal{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-4h);margin-top:var(--sp-2)}
@@ -32,41 +35,46 @@ export const ACCOUNT_CSS = `
   .acct-section h2,.acct-name{font-weight:700;font-size:var(--fs-lg);line-height:1.3;margin:0 0 var(--sp-1);color:var(--ink)}
   .acct-section p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:var(--sp-1) 0 0;max-width:var(--measure)}
   .acct-key{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);overflow-wrap:anywhere;user-select:all;margin:var(--sp-3) 0 0}
+  .acct-now{margin:0 0 var(--sp-4h)}.acct-now[hidden]{display:none}
+  .acct-now p{margin:0}
+  .acct-now-k{font-size:var(--fs-sm);font-weight:500;color:var(--muted)}
+  .acct-now .acct-now-amt{font-family:var(--font-mono);font-size:var(--fs-3xl);line-height:1.2;color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .acct-now-of{font-size:var(--fs-md);line-height:1.5;color:var(--muted);max-width:var(--measure)}
+  .acct-note{margin:0 0 var(--sp-3);padding:var(--sp-3) var(--sp-4);border:1px solid var(--hairline);border-left:3px solid var(--accent);border-radius:var(--radius);background:var(--card);font-size:var(--fs-md);line-height:1.5;color:var(--ink);max-width:var(--measure)}
+  .acct-note:focus{outline:none}
+  .acct-activity td:last-child,.acct-activity th:last-child{text-align:right;white-space:nowrap}
+  /* The room held while the page loads is let go once the short sign-in form is drawn. */
+  @media screen{#app[data-api]:has(#acct-signin-form){min-height:0}}
+  .acct-card>.acct-section:first-child{margin-top:0}
   .acct-msg{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin-top:var(--sp-2);min-height:0}
   .acct-msg.bad{color:var(--bad)}
   .acct-signin{max-width:520px}
   .acct-signin form{margin-top:var(--sp-1)}
-  @media (max-width:600px){.acct-card{padding:var(--sp-4h)}.acct-amt{font-size:var(--fs-2xl)}}
+  @media (max-width:600px){.acct-card{padding:var(--sp-4h)}.acct-amt{font-size:var(--fs-2xl)}
+    /* An entry is two lines on a phone: what it was and its amount, then the day and the tool. */
+    .acct-activity{display:block;min-width:0}.acct-activity thead{display:none}.acct-activity tbody{display:block}
+    .acct-activity tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--sp-3);padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--hairline)}
+    .acct-activity td{display:block;border:0;padding:0;min-width:0;overflow-wrap:anywhere}
+    .acct-activity td:nth-child(1){grid-area:2/1;color:var(--muted)}.acct-activity td:nth-child(2){grid-area:1/1}
+    .acct-activity td:nth-child(3){grid-area:3/1}.acct-activity td:nth-child(3):empty{display:none}.acct-activity td:nth-child(4){grid-area:1/2}
+  }
 `;
 
-/** A balance's name for a person: the day it was bought (UTC), not its key
- *  id. Two balances bought the same day are told apart by the last four
- *  characters of the key id. assets/credits/account.js draws the same name. */
-export function balanceName(b, all = []) {
-  // A starter balance (src/credits-starter.js) was given, not bought.
-  if (b?.starter === true) return "Starter balance (promotional credit)";
-  const day = (x) => { const d = new Date(x?.createdAt || ""); return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }); };
-  const mine = day(b);
-  if (!mine) return `Balance ${String(b?.keyId || "").slice(-4)}`;
-  const twin = (all || []).some((o) => o && o.keyId !== b.keyId && day(o) === mine);
-  return `Balance bought ${mine}${twin ? ` (${String(b.keyId || "").slice(-4)})` : ""}`;
-}
-
 const shell = ({ title, description, body, baseUrl }) => ledgerShell({
-  title, description, canonical: `${baseUrl}${ACCOUNT_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + ACCOUNT_CSS + START_CSS, body, robots: "noindex, nofollow",
+  title, description, canonical: `${baseUrl}${ACCOUNT_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + ACCOUNT_CSS + START_CSS + CREDITS_RUN_CSS, body, robots: "noindex, nofollow",
 });
 
 /** The balance page. `packs` are the packs on sale now ({ id, usd }) and
  *  `payPhrase` how they are paid (creditsPayPhrase): a pack link's heading
  *  names a price only for a pack in that list. */
-export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", start = [] } = {}) {
+export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", start = [], tool = null } = {}) {
   const listed = JSON.stringify((Array.isArray(packs) ? packs : []).filter((p) => p && typeof p.id === "string" && Number.isFinite(p.usd)).map((p) => ({ id: p.id, usd: p.usd })));
   const body = `
 <div class="wrap ml-col" style="padding-top:var(--head-top);">
   ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your balance", ACCOUNT_PATH]])}
   <header class="page-head">
     <h1>Your credits balance</h1>
-    <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>
+    <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>${backToToolHtml(tool)}
   </header>
   <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-pay="${esc(String(payPhrase || "card").replace(" (USDC)", ""))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
   ${startTemplate(start)}
@@ -101,10 +109,10 @@ export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", st
     </section>
   </template>
   <p class="note" id="acct-request-tool">Missing a tool? Your agent can ask for it with the free <span style="font-family:var(--font-mono)">demand.request</span> tool on the connector at <span style="font-family:var(--font-mono);overflow-wrap:anywhere;">${esc(baseUrl)}/mcp</span>.</p>
-  <noscript><div class="status"><h2>This page needs JavaScript</h2><p>Your key keeps working without it: <span style="font-family:var(--font-mono)">GET /api/credits/balance</span> with the key reads the balance.</p></div></noscript>
+  <noscript><div class="status"><h2>This page needs JavaScript</h2><p>Your key keeps working without it: <span style="font-family:var(--font-mono)">GET /api/credits/balance</span> with the key reads the balance.</p></div></noscript>${newsletterFormHtml({ source: "balance", box: true })}${newsletterScript()}
 </div>
-${ledgerFooterCompact()}
-${start.length ? `<script src="/js/credits-start.js"></script>` : ""}<script src="${ACCOUNT_PATH}/app.js"></script>`;
+${ledgerFooterCompact({ newsletter: false })}
+${start.length ? `<script src="/js/credits-run.js"></script><script src="/js/credits-start.js"></script>` : ""}<script src="${ACCOUNT_PATH}/app.js"></script>`;
   return shell({ title: "Your Agent402 credits balance", description: "Sign in by email to buy prepaid credits, see each balance and its history, add to it, set spending limits, export a CSV, ask for the unspent balance back, or issue a new key.", body, baseUrl });
 }
 

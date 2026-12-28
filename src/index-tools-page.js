@@ -112,6 +112,7 @@ table.ix tr.is-ours td{background:color-mix(in srgb,var(--accent) 7%,var(--card)
 table.ix tr.is-ours td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 .ix-name{font-weight:600;display:block;word-break:break-word}
 .ix-desc{color:var(--muted);font-size:var(--fs-sm);line-height:1.5;margin-top:var(--sp-0h);display:block}
+.ix-own{color:var(--muted);font-size:var(--fs-sm);overflow-wrap:anywhere}
 .ix-nodesc{color:var(--faint);font-size:var(--fs-sm);font-style:italic;margin-top:var(--sp-0h);display:block}
 .ix-seller a{color:var(--accent);text-decoration:none;font-family:var(--font-mono);font-size:var(--fs-sm);word-break:break-all}
 .ix-seller a:hover{text-decoration:underline}
@@ -143,7 +144,7 @@ table.ix tr.is-ours{background:color-mix(in srgb,var(--accent) 7%,var(--card))}
 `;
 
 /** https origin of a third-party row (the endpoint's own origin as a fallback). */
-function sellerOriginHref(t) {
+export function sellerOriginHref(t) {
   for (const u of [t.seller, t.url]) {
     try { const o = new URL(String(u || "")); if (o.protocol === "https:") return `${o.origin}/`; } catch { /* next */ }
   }
@@ -165,6 +166,8 @@ function row(t) {
   const own = !t.ours && t.sellerProvided && typeof t.sellerProvided === "object" ? t.sellerProvided : {};
   const name = typeof own.name === "string" && own.name ? own.name : t.name;
   const description = typeof own.description === "string" ? own.description : String(t.description || "");
+  // The name the seller gives its whole service, beside the host we read it from.
+  const calls = typeof own.sellerName === "string" && own.sellerName && own.sellerName.toLowerCase() !== String(t.sellerName).toLowerCase() ? `<br><span class="ix-own">calls itself: ${esc(own.sellerName)}</span>` : "";
   const badge = t.ours
     ? `<span class="ix-badge ours" title="Operated and tested by ${esc(brandName())}">OURS</span>`
     : `<span class="ix-badge third" title="Operated by a third party. Not tested by ${esc(brandName())}.">3rd party</span>`;
@@ -187,9 +190,10 @@ function row(t) {
     <span class="ix-name">${esc(name)}</span>
     ${t.described && description
       ? `<span class="ix-desc">${esc(shortDescription(description))}</span>`
-      : `<span class="ix-nodesc">No description supplied by the seller.</span>`}
+      // A name that is a sentence is the seller's description of the tool, given once.
+      : own.name && own.name.trim().split(/\s+/).length >= 4 ? "" : `<span class="ix-nodesc">No description supplied by the seller.</span>`}
   </td>
-  <td class="ix-seller">${sellerCell}${statusLink}<br><span class="ix-meth" title="${esc(t.method)} ${esc(t.route)}">${esc(t.method)} ${esc(t.route)}</span></td>
+  <td class="ix-seller">${sellerCell}${statusLink}${calls}<br><span class="ix-meth" title="${esc(t.method)} ${esc(t.route)}">${esc(t.method)} ${esc(t.route)}</span></td>
   <td class="ix-meth">${esc(t.category)}${nets ? ` \u00b7 ${nets} chain${nets === 1 ? "" : "s"}` : ""}</td>
   <td class="ix-price">${esc(priceLabel(t))}<span class="ix-pay">${pay}</span>${t.pricing === "per-request" ? `<span class="ix-meth ix-pay" title="The seller quotes each request; this is the latest live quote.">quoted per request${t.declaredPriceRangeUsd?.max > 0 ? `, up to ${esc(fmtPrice(t.declaredPriceRangeUsd.max))}` : ""}</span>` : t.declaredPriceRangeUsd?.max > 0 ? `<span class="ix-meth ix-pay" title="The seller's own OpenAPI says the price depends on the request.">up to ${esc(fmtPrice(t.declaredPriceRangeUsd.max))}, by request</span>` : ""}</td>
 </tr>`;

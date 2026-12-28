@@ -113,6 +113,39 @@ and links already mailed. Keys and balance are untouched, so the buyer signs in 
 with `POST /__operator/credits/disable`. It is kept on `/__operator/sign-in-record.json` as
 `account-access-ended`.
 
+## Send a newsletter issue
+
+Off until `NEWSLETTER=on` with `NEWSLETTER_FROM` (its own sender, on a domain verified at the mail provider; without it mail comes from `EMAIL_FROM`), `RESEND_API_KEY`, `COMPANY_POSTAL_ADDRESS` and
+`NEWSLETTER_SECRET` set (`/__operator/newsletter.json` lists what is missing). It goes out about once a week; a week can be skipped. Every issue needs the owner's yes.
+
+1. `POST /__operator/newsletter/draft-from-changelog` starts a draft from the changelog entries since
+   the last issue sent (the last seven days the first time). It answers `ok: false` when nothing is new.
+2. Edit it: `POST /__operator/newsletter/draft` with `{"id","subject","body"}`. The body takes
+   paragraphs, `## ` headings, `- ` lists, `**bold**` and `[words](https://link)`.
+   Say what agents look for in our own words: an issue never quotes a request. The preview lists
+   `problems` when the text repeats one from the demand board, and such an issue is not sent.
+3. Read it at `GET /__operator/newsletter/issue?id=<id>&html=1`, and mail one test:
+   `POST /__operator/newsletter/test` with `{"id","to"}`.
+4. With the owner's yes to that exact text, `POST /__operator/newsletter/send` with
+   `{"id","confirm":"<code>"}`. The code is in the preview and changes with any edit, so an older yes
+   sends nothing.
+5. `GET /__operator/newsletter.json` counts sent, refused, waiting and unknown. A restart goes on by
+   itself and mails nobody twice. `POST /__operator/newsletter/pause` stops it; the same send call
+   goes on. At most `NEWSLETTER_DAILY_MAX` emails (60) leave in a UTC day, the rest the next day:
+   raise it only when the provider's plan allows more, since receipts share the quota.
+
+The same view shows `confirmLine` (signups waiting for their link, the places, and the days to clear
+it), `issueDays` (how long one issue takes at the current list size) and `warnings`, one past five
+days. On a paid mail plan raise `NEWSLETTER_DAILY_MAX` and `NEWSLETTER_CONFIRM_DAILY_MAX`.
+
+Someone who pressed "Don't email me again" and later asks us in writing, from that address, to get
+the news: `POST /__operator/newsletter/lift-stop` with `{"email"}`. It only lifts the block; they
+then sign up on the form themselves.
+
+To end the newsletter, turn the switch off and leave `NEWSLETTER_SECRET` set, so unsubscribe links go
+on working. The list is deleted within 30 days (`deletesListAt`), and /privacy describes it until then.
+Keep `EMAIL_FROM` and the other settings while the switch is on: only the switch starts that clock.
+
 ## Pages and the issues they open
 
 Production is watched from outside: `heartbeat.yml` on a schedule and the status Worker

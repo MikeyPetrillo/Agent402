@@ -120,7 +120,7 @@ const html = paidAssemblySection(FIVE);
   const home = ledgerHomePage("http://127.0.0.1:3000", catalog, {}, {}, [], { chainsOffered: 12, credits: true, receipts: true });
   const at = home.indexOf(`<section id="${PAID_ASSEMBLY_ID}"`);
   ok(at > 0 && home.indexOf(`<section id="${PAID_ASSEMBLY_ID}"`, at + 1) < 0, "the home page carries the section once");
-  ok(home.indexOf("<!--a402:fold-->") < at && home.indexOf("Find a tool, pay the 402, get JSON.") < at && at < home.indexOf('<section id="why"') && !home.includes('<section id="paid-call"') && (home.match(/id="paid-call"/g) || []).length === 1, "it sits after the first screen and the agent door, before the claims, in place of the paid-call figure");
+  ok(home.indexOf("<!--a402:fold-->") < at && home.indexOf("Find a tool, pay per call, get JSON.") < at && at < home.indexOf('<section id="why"') && !home.includes('<section id="paid-call"') && (home.match(/id="paid-call"/g) || []).length === 1, "it sits after the first screen and the agent door, before the claims, in place of the paid-call figure");
   ok((home.match(/\/js\/paid-assembly\.js/g) || []).length === 1 && home.includes(".pa-stack{"), "home loads the section's styles and its script once");
   const levels = [...home.slice(home.indexOf("<main"), home.indexOf("</main>")).matchAll(/<h([1-6])\b/g)].map((m) => Number(m[1]));
   ok(levels[0] === 1 && levels.every((l, i) => i === 0 || l - levels[i - 1] <= 1), "no heading level is skipped on the page");

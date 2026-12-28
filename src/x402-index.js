@@ -26,7 +26,7 @@
 import { serviceName } from "./own-copy.js";
 import { pushAll, unshiftAll } from "./spread-safe.js";
 import { resolveLocalRefs } from "./openapi-deref.js";
-import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
+import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, probeExamplePath, challengeExample, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { isMainThread } from "node:worker_threads";
 import { dirname } from "node:path";
@@ -43,16 +43,47 @@ import { trackStoreReady, leased, stateDbEnabled, stateQuery, stateDbSchema, rec
 import { PARTS_COLLECTION, PARTS_ORPHAN_GRACE_MS, isParted, isPartedHeader, headerHashes, partId, splitEntry, assembleEntry } from "./index-parts.js";
 import { SELLER_TOOL_CAP, capSellerEntry, sellerToolsTotal, toolCapLegend, freshListBase, isDescribedTool } from "./seller-tool-cap.js";
 import { retryingLoad } from "./store-retry.js";
+import { shareSellerExamples, sharedSellerExample, dropSellerExamples } from "./seller-example-store.js";
 
 // The last crawl's probe examples per origin (src/probe-example.js), memory
-// only and module-private: no export, persist, snapshot, state DB or replica
-// path reads it. When an origin's OpenAPI examples leave it (evicted, or over
+// only and module-private: no persist, snapshot or replica path reads it. The
+// paid POST routes' bodies are also kept in a private record of their own for
+// the router alone (shareCrawledExamples, src/seller-example-store.js). When an origin's OpenAPI examples leave it (evicted, or over
 // the per-origin bound) the stored /openapi.json validator goes too, so the
 // next read is unconditional and a 304 is answered only while its examples are
 // still here: on a 304, no entry means the document published none.
 const probeExampleMemo = new ProbeExampleMemo({
   onDrop: (origin, part) => { if (part === "openapi") rememberValidator(origin, "/openapi.json", null); },
 });
+/** The seller's own published example for one POST route, for the router's
+ *  second unpaid request to a seller that refused `{}` and nothing else
+ *  (src/router-probe.js): this process's own copy, else the shared record
+ *  (src/seller-example-store.js), else null. Never logged, answered or put on a row. */
+export async function routerProbeExample(origin, method, route) {
+  if (typeof origin !== "string" || typeof route !== "string" || String(method).toUpperCase() !== "POST" || isRemovedOrigin(origin)) return null;
+  return probeExampleMemo.lookup(origin, "POST", route) ?? await sharedSellerExample(origin, route);
+}
+/** Share what a crawl just read of a seller's paid POST routes. */
+function shareCrawledExamples(origin) {
+  const rows = cache.get(origin)?.tools;
+  if (!Array.isArray(rows)) return;
+  const pairs = [];
+  for (const t of rows) {
+    if (t?.paid === false || String(t?.method).toUpperCase() !== "POST") continue;
+    const text = probeExampleMemo.lookup(origin, "POST", t.route);
+    if (text && text !== "{}") pairs.push([t.route, text]);
+  }
+  shareSellerExamples(origin, pairs);
+}
+/** A route's own 402 published an example: kept beside the documents' ones. */
+function noteLive402Example(origin, method, route, challenge) {
+  const text = method === "POST" ? challengeExample(challenge, method) : null;
+  if (!text || text === "{}" || probeExampleMemo.lookup(origin, method, route) === text) return;
+  const held = new Map(probeExampleMemo.get(origin, "live402") || []);
+  for (const k of [...held.keys()]) if (k === `POST ${route}` || k === `POST ~${probeExamplePath(route)}`) held.delete(k);
+  noteProbeExample(held, method, route, text);
+  probeExampleMemo.set(origin, "live402", held);
+}
 /** Counts only (origins, bytes), never content: for tests. */
 export function __probeExampleMemoStatsForTest() { return probeExampleMemo.stats(); }
 
@@ -1428,9 +1459,10 @@ class IndexCache extends Map {
     if (net.dropped) {
       const leftOut = leftOutOf(v.tools, net.entry.tools, v.leftOut);
       v = { ...net.entry, leftOut };
-      if (!v.tools.length) { testnetOnlyOrigins.add(origin); this.delete(origin); return this; }
+      if (!v.tools.length) { if (this.has(origin)) noteLeftListing(origin); testnetOnlyOrigins.add(origin); this.delete(origin); return this; }
     }
     testnetOnlyOrigins.delete(origin);
+    if (leftListing.size && leftListing.has(origin)) dropLeftListing(origin);
     const prev = super.get(origin);
     // A row equal in every field to the one it replaces stays that object
     // (see keepUnchangedRows): what readers built from it is kept with it.
@@ -1954,6 +1986,68 @@ const SUCCESSIONS_ADAPTER = {
   set: (k, v) => applySuccessions({ [k]: v }),
   del: (k) => { successions.delete(k); },
 };
+
+// A LISTED SELLER WHOSE LAST READ WAS TESTNET-ONLY IS STILL READ. Such a read
+// takes the entry off the index (IndexCache.set), and its stored row with it.
+// The crawl seed that would bring the seller back lived only in memory, so the
+// next restart forgot the origin: unless it had registered, or a registry
+// listed it, nothing read it again whatever its 402 said by then. The origins
+// that left this way are kept (origin -> when), seeded at boot, and let go
+// once listed again or after LEFT_LISTING_KEEP_MS. An origin that was never
+// listed is not kept: a testnet-only read of one listed nothing to come back.
+export const LEFT_LISTING_FILE = `${dirname(SUBMITTED_SEEDS_FILE)}/left-listing.json`;
+export const LEFT_LISTING_MAX = 2_000;
+export const LEFT_LISTING_KEEP_MS = 90 * 86_400_000;
+const leftListing = new GuardedMap(); // origin -> when it left (ms)
+const LEFT_LISTING_ADAPTER = {
+  entries: (b) => (b && typeof b === "object" && !Array.isArray(b) ? Object.entries(b) : [])
+    .map(([k, v]) => [k, Number(v)])
+    .filter(([k, v]) => typeof k === "string" && /^https?:\/\//.test(k) && v > 0),
+  body: (es) => Object.fromEntries(es),
+  local: () => [...leftListing],
+  set: (k, v) => { leftListing.set(k, Number(v)); if (!cache.has(k)) { discoveredSeeds.add(k); if (!isRemovedOrigin(k)) testnetOnlyOrigins.add(k); } },
+  del: (k) => { leftListing.delete(k); },
+};
+let leftListingSaveTimer = null;
+function persistLeftListing({ now = false } = {}) {
+  if (!now) {
+    if (!leftListingSaveTimer) { leftListingSaveTimer = setTimeout(contained("left-listing-save", () => persistLeftListing({ now: true })), 2_000); leftListingSaveTimer.unref?.(); }
+    return;
+  }
+  if (leftListingSaveTimer) { clearTimeout(leftListingSaveTimer); leftListingSaveTimer = null; }
+  try { sideMergeSave(LEFT_LISTING_FILE, LEFT_LISTING_ADAPTER); } catch { /* best-effort - no volume in local/dev */ }
+}
+function dropLeftListing(origin) {
+  if (!leftListing.delete(origin)) return;
+  noteDeleted(LEFT_LISTING_FILE, origin);
+  persistLeftListing();
+}
+function noteLeftListing(origin, at = Date.now()) {
+  if (leftListing.has(origin)) return;
+  while (leftListing.size >= LEFT_LISTING_MAX) dropLeftListing(leftListing.keys().next().value);
+  leftListing.set(origin, at);
+  persistLeftListing();
+}
+function applyLeftListing(b) {
+  const now = Date.now();
+  for (const [k, v] of LEFT_LISTING_ADAPTER.entries(b)) {
+    LEFT_LISTING_ADAPTER.set(k, v);
+    if (now - v > LEFT_LISTING_KEEP_MS) dropLeftListing(k);
+  }
+}
+/** Read the kept origins at boot and seed the crawl with them. */
+export function loadLeftListing() {
+  const d = docFor(LEFT_LISTING_FILE);
+  if (d.backend === "pg") return loadMerging(LEFT_LISTING_FILE, { apply: applyLeftListing, persist: persistLeftListing, keyOf: ([k]) => k, adapter: LEFT_LISTING_ADAPTER });
+  try { applyLeftListing(d.loadSync(null)); } catch { /* absent file / no volume - in-memory only */ }
+  return Promise.resolve();
+}
+/** Test hook: forget what this process holds of it, as a restart does. */
+export function __leftListingForTest({ flush = false, forget = false } = {}) {
+  if (flush) persistLeftListing({ now: true });
+  if (forget) { leftListing.clear(); discoveredSeeds.clear(); testnetOnlyOrigins.clear(); }
+  return { left: [...leftListing.keys()], seeds: seedList() };
+}
 
 // What decides that a listed route exists. A seller's listing is merged from
 // their own documents (well-known manifest, OpenAPI, agents.json, llms.txt),
@@ -2793,6 +2887,7 @@ function purgeOrigin(key) {
   for (const o of [...submissionWaitlist.keys()]) if (match(o)) leftLine = dropFromWaitlist(o) || leftLine;
   if (leftLine) persistSubmissionWaitlist();
   for (const o of [...discoveredSeeds]) if (match(o)) { discoveredSeeds.delete(o); held.discovered = true; }
+  for (const o of [...leftListing.keys()]) if (match(o)) dropLeftListing(o);
   for (const o of [...cache.keys()]) if (match(o)) { cache.delete(o); held.cache = true; }
   for (const o of [...bazaarToolsByOrigin.keys()]) if (match(o)) bazaarToolsByOrigin.delete(o);
   for (const o of [...bazaarQualityByOrigin.keys()]) if (match(o)) bazaarQualityByOrigin.delete(o);
@@ -2800,6 +2895,7 @@ function purgeOrigin(key) {
   for (const o of [...successionScanAt.keys()]) if (match(o)) successionScanAt.delete(o);
   for (const k of [...forcedCrawlAt.keys()]) if (match(k)) forcedCrawlAt.delete(k);
   probeExampleMemo.purge(match);
+  dropSellerExamples(key);
   try { clearOriginProbeState(key); } catch { /* best-effort */ }
   try { deleteSellerRegistration(key); } catch { /* best-effort */ }
   for (const fn of removalListeners) { try { fn(key); } catch { /* one reader's failure never stops the purge */ } }
@@ -8286,7 +8382,7 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
       if (!firstOutcome) firstOutcome = k;
     };
     // The seller's own example request for this route, when its documents
-    // publish one: the probe body only, never persisted, projected or logged
+    // publish one: the probe body only, never projected or logged
     // (probe-example.js); the in-memory manifest copy is slimmed before persist.
     // Never for a route the seller itself marks free (paid:false): a body the
     // route accepts would run it, and only a paid route answers it with a 402.
@@ -8393,6 +8489,7 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
           const q = quoteFromAccepts(Array.isArray(live)
             ? live.map((a) => (a && typeof a.network === "string" ? { ...a, network: normalizeNetwork(a.network) } : a))
             : live);
+          if (q) noteLive402Example(originUrl, method, tool.route, challenge);
           return { quote: q, unfillable: q ? unfillableExtensionOf(challenge) : null };
         });
         if (quote) { learned = { ...quote, method, unfillableExtension: unfillable }; break probe; }
@@ -8748,7 +8845,7 @@ export function paywallProbeBody(text) {
   return own && own !== "{}" ? own : null;
 }
 /** The answering URL as a verdict records it: the route's own query, never
- *  the one an example added (the sample is never stored or projected). */
+ *  the one an example added (the sample is never projected). */
 function paywallVerdictUrl(answered, req) {
   if (!answered || req.target === req.routeUrl) return answered || req.routeUrl;
   try {
@@ -10324,7 +10421,7 @@ export function __lookupCycleForTest({ fresh = null, lastMass = null, close = fa
 export function __lookupRunAfterForTest(prev, e, now) { return lookupRunAfter(prev, e, now); }
 async function crawlSeller(originUrl, opts = {}, outcome = { ours: false }) {
   let read = true;
-  try { return await crawlSellerOnce(originUrl, opts, outcome); }
+  try { const out = await crawlSellerOnce(originUrl, opts, outcome); shareCrawledExamples(originUrl); return out; }
   catch (e) {
     if (e?.keptPrevious) {
       // A document this crawl read was not parsed (KeptPrevious): the entry
@@ -13979,6 +14076,8 @@ export function startCrawler(opts = {}) {
   // Successions survive a restart or they stop hiding the duplicate they were
   // recorded to hide, and the seller is listed twice again on the next boot.
   loadSuccessions();
+  // Sellers whose last read was testnet-only are read again after a restart.
+  loadLeftListing();
   loadGoneRoutes();
   // The rotation index resumes from the store, or a deploy restarts it at 0
   // and the tail of every large operator's list is never reached.
@@ -18863,14 +18962,37 @@ function movedAway(origin, v) {
   if (sellerPrefixOf(origin)) return false;
   const heir = cache.get(successions.get(origin)?.to);
   if (heir && !heir.error) return true;
+  return Boolean(v?.tools?.length) && redirectHomeOf(origin, v) !== null;
+}
+/** The listed origin `origin` moved to by a permanent redirect of its own
+ *  documents, when that origin lists every tool `origin` still holds (none is
+ *  every one), else null. */
+function redirectHomeOf(origin, v) {
+  if (sellerPrefixOf(origin)) return null;
   const host = canonicalHostOf(v?.redirectedTo);
-  if (!host || host === canonicalHostOf(origin) || !v.tools?.length) return false;
-  const to = cache.get(`https://${host}`) || cache.get(String(v.redirectedTo).replace(/\/+$/, ""));
-  if (!to || to === v || to.error) return false;
+  if (!host || host === canonicalHostOf(origin)) return null;
+  const key = [`https://${host}`, String(v.redirectedTo).replace(/\/+$/, ""), `https://www.${host}`].find((k) => cache.has(k));
+  const to = key ? cache.get(key) : null;
+  if (!to || to === v || to.error) return null;
   const home = canonicalHostOf(to.manifest?.homepage);
-  if (home && home !== host) return false; // the new origin names another home (the fold's rule)
-  if (redirectComesBack(origin, to)) return false;
-  return toolsAllAt(v.tools, to);
+  if (home && home !== host) return null; // the new origin names another home (the fold's rule)
+  if (redirectComesBack(origin, to)) return null;
+  return toolsAllAt(v.tools || [], to) ? key : null;
+}
+/** Where a lookup of a seller that moved by permanent redirect is answered
+ *  from: { from, to }, both origins as held, or null when the origin asked
+ *  for answers for itself. A chain is followed to its end. A recorded
+ *  succession is not one of these: that origin answers with `succeededBy`. */
+export function sellerMovedTo(originOrHost) {
+  const from = findSellerKey(originOrHost);
+  let at = from;
+  for (let i = 0; at && i < REDIRECT_CHAIN_MAX; i++) {
+    if (successions.has(at)) break;
+    const next = redirectHomeOf(at, cache.get(at));
+    if (!next) break;
+    at = next;
+  }
+  return at && at !== from ? { from, to: at } : null;
 }
 /** Does `to`, the entry `origin` redirects to, lead back to `origin` by its own
  *  succession or redirect (or theirs, a few steps on)? Folding each side of

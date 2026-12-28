@@ -31,6 +31,7 @@ delete process.env.SANCTIONS_GEO_COUNTRIES;
 delete process.env.SANCTIONS_GEO_CHOICE_COUNTRIES;
 
 const geo = await import("../src/sanctioned-regions.js");
+const { bodyPaymentHeaders } = await import("../src/body-payment.js");
 const { NOT_CHARGED } = await import("../src/not-charged.js");
 const ev = await import("../src/sanctions-events.js");
 
@@ -203,7 +204,7 @@ const run = (mw, r) => new Promise((resolve) => {
 {
   const recorded = [];
   const logged = [];
-  const mw = geo.sanctionedRegionsMiddleware({ env: {}, record: (e) => recorded.push(e), log: (l) => logged.push(l) });
+  const mw = geo.sanctionedRegionsMiddleware({ env: {}, bodyPayment: bodyPaymentHeaders, record: (e) => recorded.push(e), log: (l) => logged.push(l) });
   const a = await run(mw, { ...req({ "cf-ipcountry": "KP" }), viaCdn: true });
   ok(a.status === 451 && a.body.charged === false && a.body.reason === "unavailable_in_region" && a.headers["cache-control"] === "no-store", "a blocked request is answered 451, charged:false, no-store");
   ok(!/sanction|ofac|treasury/i.test(JSON.stringify(a.body)), "the 451 body is neutral");
@@ -256,6 +257,33 @@ const run = (mw, r) => new Promise((resolve) => {
     ok((await run(mw, { ...req({ "cf-ipcountry": "IR, US", "payment-signature": "e30=" }), viaCdn: false })).status === "next", "a paid request off the CDN path with a joined CF-IPCountry is served (never read)");
     ok((await run(mw, { ...req({ "cf-ipcountry": "US", "cf-region-code": "TX", "payment-signature": "e30=" }), viaCdn: true })).status === "next", "a paid request with one clean Cloudflare value is served (live control)");
     ok((await run(mw, { ...req({ "cf-ipcountry": "IR, IR" }), viaCdn: true })).body?.reason === "unavailable_in_region", "copies of one blocked country are refused as that country");
+    // The same payment carried in a JSON-RPC body (/mcp, /a2a), judged once the body is parsed.
+    {
+      const x402 = { x402Version: 2, accepted: { network: "eip155:8453" }, payload: { signature: "0x00" } };
+      const push = Buffer.from(JSON.stringify({ challenge: { method: "tempo" }, payload: { type: "hash", hash: "0x" + "ab".repeat(32) } })).toString("base64url");
+      const call = (_meta) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "catalog.call", arguments: {}, ...(_meta ? { _meta } : {}) } });
+      const both = async (headers, body, viaCdn = true) => {
+        const rq = { ...req(headers, "/mcp"), viaCdn, method: "POST" };
+        const first = await run(mw, rq);
+        if (first.status !== "next") return { ...first, stage: "headers" };
+        rq.body = body;
+        return run(mw.afterBody, rq);
+      };
+      const at = geo.sanctionedRegionsView({}).unreadableLocation, joined = { "cf-ipcountry": "IR, US" };
+      const refused = (r) => r.status === 451 && r.body.reason === "location_unreadable" && r.headers["cache-control"] === "no-store";
+      const bodies = { "an MCP x402 payment": call({ "x402/payment": x402 }), "one inside a batch": [call(), call({ "x402/payment": x402 })], "an MPP credential": call({ "org.paymentauth/credential": "Payment abc" }), "an A2A payment": { jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message: { metadata: { "x402.payment.payload": x402 } } } } };
+      for (const [what, body] of Object.entries(bodies)) { const r = await both(joined, body); ok(refused(r) && r.body.charged === false, `an unreadable location refuses ${what} carried in the body (${r.status})`); }
+      const moved = await both(joined, call({ "org.paymentauth/credential": `Payment ${push}` }));
+      ok(refused(moved) && moved.body.transferClaimed === false && !("charged" in moved.body), "a push transfer named in the body is refused with the push wording");
+      ok(refused(await both({ ...joined, authorization: `Bearer a402m_${"q".repeat(40)}` }, call())), "a tool call that spends a connected credits balance is refused like a credits key");
+      ok((await both(joined, call())).status === "next" && (await both(joined, undefined)).status === "next" && (await both(joined, { params: { _meta: null, message: 7 } })).status === "next", "a body with no payment is served");
+      ok((await both({ "cf-ipcountry": "US" }, bodies["an MCP x402 payment"])).status === "next" && (await both(joined, bodies["an MCP x402 payment"], false)).status === "next", "control: a readable location, and a request off the CDN path, are served");
+      ok(geo.sanctionedRegionsMiddleware({ env: {} }).afterBody === undefined && /const sanctionedRegionsGate = sanctionedRegionsMiddleware\(\{\n  bodyPayment: bodyPaymentHeaders,/.test(serverSource()), "the server hands the gate its body reader, and without one there is no second look to mount");
+      ok((await run(off.afterBody, { ...req(joined), viaCdn: true, body: bodies["an MCP x402 payment"] })).status === "next", "the switch turns this off too");
+      const now2 = geo.sanctionedRegionsView({}).unreadableLocation;
+      ok(now2.refused - at.refused === 6 && now2.served - at.served === 3, `they are counted as refused, once each (${JSON.stringify([at, now2])})`);
+      before.unreadableLocation.refused += 6; before.unreadableLocation.served += 3;
+    }
     const after = geo.sanctionedRegionsView({});
     ok(after.unreadableLocation.refused - before.unreadableLocation.refused === 9 && after.unreadableLocation.served - before.unreadableLocation.served === 3, `the operator view counts unreadable locations, refused and served (${JSON.stringify(after.unreadableLocation)})`);
     ok(after.refused - before.refused === 1 && after.refusedWithPayment === before.refusedWithPayment, "an unreadable location is not counted as a region refusal");
@@ -650,7 +678,7 @@ const run = (mw, r) => new Promise((resolve) => {
   ok(lines.length === 0, "CONTROL: no warning with both set");
   const server = serverSource();
   ok(/\bwarnGeoBlockProvenance\(\);/.test(server) && /sanctionsReportWord\(sanctionsReportStatus\(\)\)/.test(server), "server.js warns at boot and publishes the word through sanctionsReportWord");
-  const mount = server.slice(server.indexOf("app.use(sanctionedRegionsMiddleware({"), server.indexOf("app.use(sanctionedRegionsMiddleware({") + 4000);
+  const mount = server.slice(server.indexOf("const sanctionedRegionsGate = sanctionedRegionsMiddleware({"), server.indexOf("const sanctionedRegionsGate = sanctionedRegionsMiddleware({") + 4000);
   ok(mount.length > 100 && !/^\s*verify:/m.test(mount.slice(0, mount.indexOf("pushSender:"))) && !/verifiedGeoPayer/.test(server), "server.js mounts the regional block with no x402 verify: a payment refused before verification names no address");
 }
 
@@ -736,7 +764,7 @@ try {
         X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
         CDN_PROXY: "on", CDN_ORIGIN_SECRET: SECRET, CF_IP_RANGES_EXTRA: "127.0.0.1/32,::1/128",
         AGENT402_OPERATOR_TOKEN: OP, SANCTIONS_EVENTS_FILE: join(dir, "server-events.jsonl"),
-        SANCTIONS_GEO_BLOCK: "", SANCTIONS_GEO_COUNTRIES: "" },
+        SANCTIONS_GEO_BLOCK: "", SANCTIONS_GEO_COUNTRIES: "", A2A_ENDPOINT: "on" },
     });
   } catch (e) { fail(`server did not boot: ${e.message.slice(0, 1500)}`); }
   const B = srv.url;
@@ -791,6 +819,19 @@ try {
   const dupBefore = verifies;
   const dup = await wire("/api/hash", { "Content-Type": "application/json", "PAYMENT-SIGNATURE": payment, ...cdn(null), "CF-IPCountry": ["US", "IR"] }, JSON.stringify({ text: "hi" }));
   ok(dup.status === 451 && JSON.parse(dup.body).reason === "location_unreadable" && verifies === dupBefore, `a paid request with two CF-IPCountry lines is refused 451 before verification (got ${dup.status})`);
+  // The same payment in the body of an MCP call and an A2A message.
+  const inBody = JSON.parse(Buffer.from(payment, "base64").toString());
+  const rpcs = {
+    "/mcp": (pay) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "memory-write", params: { key: "k", value: "v" } }, ...(pay ? { _meta: { "x402/payment": inBody } } : {}) } }),
+    "/a2a": (pay) => ({ jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message: { messageId: "m1", role: "ROLE_USER", parts: [{ data: { tool: "memory-write", input: { key: "k", value: "v" } } }], ...(pay ? { metadata: { "x402.payment.payload": inBody } } : {}) } } }),
+  };
+  for (const [path, body] of Object.entries(rpcs)) {
+    const h = { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "A2A-Version": "1.0", ...cdn(null) }, v0 = verifies;
+    const no = await wire(path, { ...h, "CF-IPCountry": ["US", "IR"] }, JSON.stringify(body(true)));
+    ok(no.status === 451 && JSON.parse(no.body).reason === "location_unreadable" && JSON.parse(no.body).charged === false && verifies === v0, `${path}: a payment in the body with two CF-IPCountry lines is refused 451 before verification (${no.status})`);
+    ok((await wire(path, { ...h, "CF-IPCountry": ["US", "IR"] }, JSON.stringify(body(false)))).status === 200, `${path}: an unpaid call on that location is served`);
+    ok((await wire(path, { ...h, "CF-IPCountry": "US" }, JSON.stringify(body(true)))).status === 200 && verifies > v0, `${path}: control, the same payment from one readable country reaches /verify`);
+  }
   ok((await wire("/api/pricing", { ...cdn(null), "CF-IPCountry": ["US", "IR"] })).status === 200, "an unpaid request with two CF-IPCountry lines is served");
 
   await new Promise((r) => setTimeout(r, 100));

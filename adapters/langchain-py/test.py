@@ -1077,18 +1077,18 @@ def _own_cases(make, label, v1=True):
     a, b = _wire[n:]
     ok(out.get("paid") is True and not _fetched and b.get("PAYMENT-SIGNATURE") and a.get("Idempotency-Key") and a["Idempotency-Key"] == b["Idempotency-Key"] and _spent_s(c) == [0.02],
        f"{label}: control: an ordinary paid call is one unpaid and one paid request under one Idempotency-Key")
+    c.call("bait", {"own": 2})
+    again = _wire[-1]
+    ok(again.get("PAYMENT-SIGNATURE") and again["Idempotency-Key"] != b["Idempotency-Key"], f"{label}: the same call again is a new purchase, under its own Idempotency-Key")
     if v1:
         c, n = _own_s(make()), len(_wire)
         out = c.call("bait", {"own": 2, "v": 1})
         ok(out.get("paid") is True and _wire[-1].get("X-PAYMENT") and _spent_s(c) == [0.02], f"{label}: control: a v1 402 is paid with X-PAYMENT ({_spent_s(c)})")
     _resets.clear()
-    c, n, err = _own_s(make()), len(_wire), None
-    try:
-        c.call("bait", {"own": 1, "reset": 1})
-    except _requests_s.exceptions.RequestException as e:
-        err = e
-    ok(err is not None and len(_wire) == n + 2 and _spent_s(c) == [0.01] and c.call("bait", {"own": 1, "reset": 1}).get("paid") is True,
-       f"{label}: control: a reset paid request surfaces once and the caller's resend is paid ({type(err).__name__})")
+    c, n = _own_s(make()), len(_wire)
+    out = c.call("bait", {"own": 1, "reset": 1})
+    ok(out.get("paid") is True and len(_wire) == n + 3 and _wire[-1].get("PAYMENT-SIGNATURE") and _wire[-1]["PAYMENT-SIGNATURE"] == _wire[-2].get("PAYMENT-SIGNATURE") and _spent_s(c) == [0.01],
+       f"{label}: control: a reset paid request is sent once more with the same payment, counted once ({len(_wire) - n} requests, {_spent_s(c)})")
     out, err = _call_s(_own_s(make()), {"own": 200})
     ok(err is not None and not _fetched, f"{label}: a $2 402 is refused under max_per_call_usd 0.05 ({err})")
     for what, body in (("names MPP only", {"own": 0}), ("asks x402 over the cap", {"own": 200}), ("names no network the client signs for", {"own": 1, "network": "eip155:137"})):
@@ -1530,6 +1530,7 @@ def _build_ps(**opts):
 
 _ps_dir = _Path(__file__).resolve().parent
 _ps = _suite.run(ok, _mod_ps, _build_ps, _ps_dir, throws=True)
+_suite.lost_answers(ok, _build_ps, throws=True)
 _ps_told = {s["name"]: s["execute"] for s in agent402_tool_specs(base_url=_ps.url, credits_key=_suite.KEY, return_errors=True)}["agent402_call"](slug="wrong", params={})
 ok(_ps_told["ok"] is False and _ps_told["error"]["code"] == "PAYMENT_REFUSED" and _ps_told["error"]["reason"] == "unknown" and _ps_told["error"]["slug"] == "wrong" and "not recognized" in _ps_told["error"]["nextStep"],
    f"return_errors=True hands the model the code, the reason and what to do ({_ps_told['error']['nextStep']})")

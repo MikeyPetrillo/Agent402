@@ -11,7 +11,7 @@
 // connector sign-in first while it is on (creditsConnectorOn: credits on sale
 // AND the sign-in switch), the card checkout while only credits are on sale,
 // and nothing while credits are off: the wallet wording then stands alone.
-import { LEAD_WHAT, LEAD_FRESH } from "./positioning.js";
+import { LEAD_WHAT, LEAD_FRESH, payLine as leadPayLine } from "./positioning.js";
 import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayShort } from "./credits-sales.js";
 import { creditsUrlFrom } from "./sale-source.js";
 import { CREDITS_HEADER } from "./no-wallet-paths.js";
@@ -25,8 +25,7 @@ export { LEAD_FRESH };
 /** Sentence 3: how a call is paid. The card only while credits are on sale;
  *  the wires follow the MPP switch where a surface reads it. */
 export function payLine({ card = creditsSalesEnabled(), mpp = true } = {}) {
-  const wires = mpp ? "x402 and MPP" : "x402";
-  return card ? `Pay per call by card, or from a wallet over ${wires}.` : `Pay per call from a wallet over ${wires}.`;
+  return leadPayLine({ cards: card, mpp });
 }
 
 /** The three sentences, as one paragraph. */

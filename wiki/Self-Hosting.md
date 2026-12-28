@@ -475,7 +475,7 @@ enable it. An [`mppx`](https://www.npmjs.com/package/mppx) client works out
 of the box for either method; set `MPP_SECRET_KEY` to enable the shim on your
 own instance. Same URL either way: the buyer's client picks the dialect.
 
-Agents without a wallet still use every pure-CPU tool by solving a single-use
+Agents without a wallet still use most pure-CPU tools by solving a single-use
 sha256 proof-of-work (a fraction of a second on a laptop; the MCP servers do it automatically). Details:
 [wiki: Paying with x402](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-x402)
 · [Paying with MPP](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-MPP)

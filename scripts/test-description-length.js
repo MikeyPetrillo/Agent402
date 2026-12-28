@@ -146,9 +146,9 @@ try {
   const summary = pageTexts.get(slug) || "";
   const summaryMark = summary.split(" ").slice(-12).join(" ");
   ok(full.includes("with all network access refused") && summaryMark.length > 20 && !full.includes(summaryMark), `${slug}: /api/pricing gives the full description, not the page text`);
-  const openapiText = await (await fetch(`${srv.url}/openapi.json`)).text();
+  const openapiText = await (await fetch(`${srv.url}/openapi-full.json`)).text();
   const op = Object.values(JSON.parse(openapiText).paths || {}).flatMap((p) => Object.values(p)).find((o) => typeof o?.description === "string" && flat(o.description).startsWith(full));
-  ok(!!op && !openapiText.includes(JSON.stringify(summaryMark).slice(1, -1)), `${slug}: /openapi.json gives the full description, not the page text`);
+  ok(!!op && !openapiText.includes(JSON.stringify(summaryMark).slice(1, -1)), `${slug}: /openapi-full.json gives the full description, not the page text`);
   const llmsText = await (await fetch(`${srv.url}/llms.txt`)).text();
   const mcpCall = async (name, args) => (await fetch(`${srv.url}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).text();
   const mcpRow = (raw) => {
@@ -165,7 +165,7 @@ try {
     const listed = flat(mcpRow(raw)?.description).replace(/\u2026$/, "");
     ok(listed.length >= 100 && full.startsWith(listed) && !flat(summary).startsWith(listed), `${slug}: the connector's ${name} lists the opening of the full description (${listed.length} characters)`);
   }
-  for (const [name, text] of [["/api/pricing", pricingText], ["/openapi.json", openapiText], ["/llms.txt", llmsText], ["catalog.search", mcp], ["catalog.find", mcpFind]]) {
+  for (const [name, text] of [["/api/pricing", pricingText], ["/openapi-full.json", openapiText], ["/llms.txt", llmsText], ["catalog.search", mcp], ["catalog.find", mcpFind]]) {
     ok(!text.includes("pageSummary") && !flat(text).includes(summaryMark), `${name} carries no pageSummary field and no page text`);
   }
   console.log(`longest without a page summary: ${sized.slice(0, 3).map((t) => `${t.slug} ${t.words}`).join(", ")}`);

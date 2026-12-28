@@ -148,7 +148,7 @@ export const TOOL_LINES = Object.freeze({
   "ens-resolve": "Resolve an ENS name to its Ethereum address.",
   "x402-audit": "Grade an x402 seller's payment-security posture with a read-only outside check.",
   "x402-trending": "Which x402 sellers are gaining momentum, graded for wash-trade resistance.",
-  "demand-radar": "What agents ask for that no seller serves yet, from the demand board.",
+  "demand-radar": "What agents asked for and did not find, by topic, callers and trend.",
   "bestsellers": "What agents pay for on this catalog, from its own sales ledger.",
   "b20-token-info": "ERC-20 metadata plus B20 signals for any Base address.",
   "b20-feature-id": "Turn a B20 feature string into its bytes32 feature id and isActivated calldata.",
@@ -302,7 +302,6 @@ export const TOOL_LINES = Object.freeze({
   "day-of-year": "The day number within the year for any date, plus days remaining.",
   // models
   "llm": "LLM inference proxy: send an OpenAI-format chat request and get a model's response.",
-  "llm-pro": "LLM inference proxy, Pro tier, with a choice of larger models.",
   "llm-premium": "LLM inference proxy, Premium tier, answered by a reasoning model.",
   "v1-chat-nano": "OpenAI-compatible chat completions, nano tier: small, fast models.",
   "v1-chat-auto": "OpenAI-compatible chat completions where the gateway picks the model for the task.",

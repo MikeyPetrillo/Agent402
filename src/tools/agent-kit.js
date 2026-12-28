@@ -5,7 +5,7 @@
 import { jsonWork } from "../json-work.js";
 import { tokenWork } from "../token-work.js";
 import { compileUserRegex, testUserRegex } from "./safe-regex.js";
-import { validateAgentCard, SAMPLE_AGENT_CARD } from "./a2a-card.js";
+import { validateAgentCard, SAMPLE_AGENT_CARD_V1 } from "./a2a-card.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -175,7 +175,7 @@ export const AGENT_TOOLS = [
       input: { text: "The x402 protocol lets an agent pay for a single request. A server answers with payment terms, the agent signs a stablecoin authorization, and the request is retried with the payment attached. Payment settles on chain, so the server needs no account and the agent needs no subscription. The x402 protocol prices each request on its own, and payment terms travel with the request itself.", size: 120, overlap: 20, unit: "chars" },
       inputSchema: {
         properties: {
-          text: { type: "string", description: `Text to split into chunks (max ${CHUNK_TEXT_MAX_CHARS.toLocaleString("en-US")} characters)` },
+          text: { type: "string", description: "Text to split into chunks (the whole request is at most 100 KB)" },
           size: { type: "number", description: "chunk size (default 800)" },
           overlap: { type: "number", description: `overlap between chunks (default 0); the chunks together hold at most ${CHUNK_MAX_OUTPUT_UNITS.toLocaleString("en-US")} characters or tokens` },
           unit: { type: "string", description: "chars (default) | tokens" },
@@ -237,16 +237,16 @@ export const AGENT_TOOLS = [
   {
     route: "POST /api/a2a-card-validate", name: "A2A Agent Card validate", slug: "a2a-card-validate", category: "data", price: "$0.002",
     description:
-      "Validate an A2A (Agent2Agent protocol) Agent Card: required fields, skill shape, transport names, capability flags, spec v0.3 structural core. Returns errors, interop warnings, and a normalized summary (skills, interfaces, capabilities). Deterministic mini-A2A tooling; check a card before your agent trusts it.",
+      "Validate an A2A (Agent2Agent protocol) Agent Card against spec 1.0 or 0.3, whichever it is written for: required fields, skill shape, transports, capability flags. Returns specVersion (null when the card does not tell), errors, interop warnings and a normalized summary. Check a card before your agent trusts it.",
     tags: ["a2a", "agent2agent", "agent-card", "validate", "interop", "protocol", "agents"],
     discovery: {
       bodyType: "json",
-      input: { card: SAMPLE_AGENT_CARD },
+      input: { card: SAMPLE_AGENT_CARD_V1 },
       inputSchema: {
         properties: { card: { type: "object", description: "the Agent Card JSON (object or JSON string)" } },
         required: ["card"],
       },
-      output: { example: { valid: true, errors: [], warnings: [], summary: { name: "Sample Weather Agent", skillCount: 1 } } },
+      output: { example: { valid: true, specVersion: "1.0", errors: [], warnings: [], summary: { name: "Sample Weather Agent", skillCount: 1 } } },
     },
     handler: (i) => {
       if (!("card" in i)) throw bad('Missing "card"');

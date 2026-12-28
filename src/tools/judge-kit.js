@@ -750,7 +750,7 @@ export const JUDGE_TOOLS = [{
   discovery: {
     bodyType: "json",
     // The listing keeps its whole description and the model enum; the long
-    // typed sample answer is the part that points to /openapi.json.
+    // typed sample answer is the part that points to /openapi.json?tool=<slug>.
     descriptionFirst: true,
     inputSchema: {
       type: "object",
@@ -804,7 +804,7 @@ export const JUDGE_TOOLS = [{
   discovery: {
     bodyType: "json",
     // The listing keeps its whole description and the model enum; the long
-    // typed sample answer is the part that points to /openapi.json.
+    // typed sample answer is the part that points to /openapi.json?tool=<slug>.
     descriptionFirst: true,
     inputSchema: {
       type: "object",

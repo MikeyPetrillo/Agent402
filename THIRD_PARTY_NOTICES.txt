@@ -9,7 +9,7 @@ package manifest). Copyright and licensing of Agent402 itself: see NOTICE.
 Server image (Dockerfile, Dockerfile.worker)
 ============================================
 Installed by npm ci --omit=dev from package-lock.json.
-Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-Clause 6, BlueOak-1.0.0 3, 0BSD 2, (MIT AND Zlib) 1, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
+Packages: 545. Licenses: MIT 406, Apache-2.0 93, ISC 20, BSD-2-Clause 7, BSD-3-Clause 6, BlueOak-1.0.0 3, 0BSD 2, (MIT AND Zlib) 1, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
 
   @adraffy/ens-normalize@1.11.1  MIT
   @algorandfoundation/algokit-utils@10.0.0-alpha.46  MIT
@@ -35,7 +35,7 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   @exodus/bytes@1.16.0  MIT
   @graphql-typed-document-node/core@3.2.0  MIT
   @hono/node-server@2.1.6  MIT
-  @isaacs/nonrecursive-glob-match@1.1.0  BlueOak-1.0.0
+  @isaacs/nonrecursive-glob-match@1.1.9  BlueOak-1.0.0
   @jimp/core@2.3.1  MIT
   @jimp/diff@2.3.1  MIT
   @jimp/file-ops@2.3.1  MIT
@@ -73,10 +73,10 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   @jimp/types@2.3.1  MIT
   @jimp/utils@2.3.1  MIT
   @mixmark-io/domino@2.2.0  BSD-2-Clause
-  @modelcontextprotocol/core@2.5.0  Apache-2.0
-  @modelcontextprotocol/node@2.1.2  Apache-2.0
-  @modelcontextprotocol/sdk@1.32.2  MIT  (optional)
-  @modelcontextprotocol/server@2.5.0  Apache-2.0
+  @modelcontextprotocol/core@2.6.0  Apache-2.0
+  @modelcontextprotocol/node@2.1.3  Apache-2.0
+  @modelcontextprotocol/sdk@1.32.3  MIT  (optional)
+  @modelcontextprotocol/server@2.6.0  Apache-2.0
   @mozilla/readability@0.6.0  Apache-2.0
   @napi-rs/canvas@0.1.100  MIT  (optional)
   @napi-rs/canvas@0.1.80  MIT
@@ -116,8 +116,8 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   @pdf-lib/standard-fonts@1.0.0  MIT
   @pdf-lib/upng@1.0.1  MIT
   @pgsql/types@18.0.0  MIT
-  @posthog/core@1.73.3  MIT
-  @posthog/types@1.429.0  MIT
+  @posthog/core@1.74.0  MIT
+  @posthog/types@1.430.2  MIT
   @redis/bloom@6.4.0  MIT
   @redis/client@6.4.0  MIT
   @redis/json@6.4.0  MIT
@@ -141,49 +141,49 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   @solana-program/token@0.17.0  Apache-2.0
   @solana-program/token-2022@0.19.0  Apache-2.0
   @solana-program/zk-elgamal-proof@0.4.0  Apache-2.0
-  @solana/accounts@8.6.0  MIT
-  @solana/addresses@8.6.0  MIT
-  @solana/assertions@8.6.0  MIT
-  @solana/codecs@8.6.0  MIT
-  @solana/codecs-core@8.6.0  MIT
-  @solana/codecs-data-structures@8.6.0  MIT
-  @solana/codecs-numbers@8.6.0  MIT
-  @solana/codecs-strings@8.6.0  MIT
-  @solana/errors@8.6.0  MIT
-  @solana/fast-stable-stringify@8.6.0  MIT
-  @solana/fixed-points@8.6.0  MIT
-  @solana/functional@8.6.0  MIT
-  @solana/instruction-plans@8.6.0  MIT
-  @solana/instructions@8.6.0  MIT
-  @solana/keys@8.6.0  MIT
-  @solana/kit@8.6.0  MIT
-  @solana/nominal-types@8.6.0  MIT
-  @solana/offchain-messages@8.6.0  MIT
-  @solana/options@8.6.0  MIT
-  @solana/plugin-core@8.6.0  MIT
-  @solana/plugin-interfaces@8.6.0  MIT
-  @solana/program-client-core@8.6.0  MIT
-  @solana/programs@8.6.0  MIT
-  @solana/promises@8.6.0  MIT
-  @solana/rpc@8.6.0  MIT
-  @solana/rpc-api@8.6.0  MIT
-  @solana/rpc-parsed-types@8.6.0  MIT
-  @solana/rpc-spec@8.6.0  MIT
-  @solana/rpc-spec-types@8.6.0  MIT
-  @solana/rpc-subscriptions@8.6.0  MIT
-  @solana/rpc-subscriptions-api@8.6.0  MIT
-  @solana/rpc-subscriptions-channel-websocket@8.6.0  MIT
-  @solana/rpc-subscriptions-spec@8.6.0  MIT
-  @solana/rpc-transformers@8.6.0  MIT
-  @solana/rpc-transport-http@8.6.0  MIT
-  @solana/rpc-types@8.6.0  MIT
-  @solana/signers@8.6.0  MIT
-  @solana/subscribable@8.6.0  MIT
-  @solana/sysvars@8.6.0  MIT
-  @solana/transaction-confirmation@8.6.0  MIT
-  @solana/transaction-introspection@8.6.0  MIT
-  @solana/transaction-messages@8.6.0  MIT
-  @solana/transactions@8.6.0  MIT
+  @solana/accounts@8.7.0  MIT
+  @solana/addresses@8.7.0  MIT
+  @solana/assertions@8.7.0  MIT
+  @solana/codecs@8.7.0  MIT
+  @solana/codecs-core@8.7.0  MIT
+  @solana/codecs-data-structures@8.7.0  MIT
+  @solana/codecs-numbers@8.7.0  MIT
+  @solana/codecs-strings@8.7.0  MIT
+  @solana/errors@8.7.0  MIT
+  @solana/fast-stable-stringify@8.7.0  MIT
+  @solana/fixed-points@8.7.0  MIT
+  @solana/functional@8.7.0  MIT
+  @solana/instruction-plans@8.7.0  MIT
+  @solana/instructions@8.7.0  MIT
+  @solana/keys@8.7.0  MIT
+  @solana/kit@8.7.0  MIT
+  @solana/nominal-types@8.7.0  MIT
+  @solana/offchain-messages@8.7.0  MIT
+  @solana/options@8.7.0  MIT
+  @solana/plugin-core@8.7.0  MIT
+  @solana/plugin-interfaces@8.7.0  MIT
+  @solana/program-client-core@8.7.0  MIT
+  @solana/programs@8.7.0  MIT
+  @solana/promises@8.7.0  MIT
+  @solana/rpc@8.7.0  MIT
+  @solana/rpc-api@8.7.0  MIT
+  @solana/rpc-parsed-types@8.7.0  MIT
+  @solana/rpc-spec@8.7.0  MIT
+  @solana/rpc-spec-types@8.7.0  MIT
+  @solana/rpc-subscriptions@8.7.0  MIT
+  @solana/rpc-subscriptions-api@8.7.0  MIT
+  @solana/rpc-subscriptions-channel-websocket@8.7.0  MIT
+  @solana/rpc-subscriptions-spec@8.7.0  MIT
+  @solana/rpc-transformers@8.7.0  MIT
+  @solana/rpc-transport-http@8.7.0  MIT
+  @solana/rpc-types@8.7.0  MIT
+  @solana/signers@8.7.0  MIT
+  @solana/subscribable@8.7.0  MIT
+  @solana/sysvars@8.7.0  MIT
+  @solana/transaction-confirmation@8.7.0  MIT
+  @solana/transaction-introspection@8.7.0  MIT
+  @solana/transaction-messages@8.7.0  MIT
+  @solana/transactions@8.7.0  MIT
   @stellar/js-xdr@5.0.0  Apache-2.0
   @stellar/stellar-sdk@17.4.0  Apache-2.0
   @stripe/agent-identity@0.3.1  MIT
@@ -193,26 +193,27 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   @types/json-schema@7.0.15  MIT
   @types/node@22.20.5  MIT
   @types/node@26.6.6  MIT
-  @typescript/typescript-aix-ppc64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-darwin-arm64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-darwin-x64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-freebsd-arm64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-freebsd-x64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-linux-arm@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-linux-arm64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-linux-loong64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-linux-mips64el@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-linux-ppc64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-linux-riscv64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-linux-s390x@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-linux-x64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-netbsd-arm64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-netbsd-x64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-openbsd-arm64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-openbsd-x64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-sunos-x64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-win32-arm64@7.0.2  Apache-2.0  (optional, platform-specific)
-  @typescript/typescript-win32-x64@7.0.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-aix-ppc64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-android-arm64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-darwin-arm64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-darwin-x64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-freebsd-arm64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-freebsd-x64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-linux-arm@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-linux-arm64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-linux-loong64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-linux-mips64el@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-linux-ppc64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-linux-riscv64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-linux-s390x@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-linux-x64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-netbsd-arm64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-netbsd-x64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-openbsd-arm64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-openbsd-x64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-sunos-x64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-win32-arm64@7.1.2  Apache-2.0  (optional, platform-specific)
+  @typescript/typescript-win32-x64@7.1.2  Apache-2.0  (optional, platform-specific)
   @x402/avm@2.34.0  Apache-2.0
   @x402/core@2.34.0  Apache-2.0
   @x402/evm@2.34.0  Apache-2.0
@@ -237,7 +238,7 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   ansi-styles@4.3.0  MIT
   any-base@1.1.0  MIT
   apg-js@4.4.0  BSD-2-Clause
-  archiver-node@8.0.9  MIT
+  archiver-node@9.0.1  MIT
   argparse@3.0.4  PSF-2.0
   async@3.2.6  MIT
   asynckit@0.4.0  MIT
@@ -275,7 +276,7 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   color-name@1.1.4  MIT
   combined-stream@1.0.8  MIT
   commander@14.0.3  MIT
-  commander@15.0.0  MIT
+  commander@15.1.0  MIT
   compress-commons@7.0.1  MIT
   compressible@2.0.18  MIT
   compression@1.8.2  MIT
@@ -299,7 +300,7 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   depd@2.0.0  MIT
   destroy@1.2.0  MIT
   dijkstrajs@1.0.3  MIT
-  docx@9.16.2  MIT
+  docx@9.18.0  MIT
   dotenv@16.6.1  BSD-2-Clause
   dunder-proto@1.0.1  MIT
   ee-first@1.1.1  MIT
@@ -378,7 +379,7 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   js-sha3@0.16.0  MIT
   js-sha3@0.8.0  MIT
   js-sha512@0.8.0  MIT
-  js-yaml@5.6.0  MIT
+  js-yaml@5.6.1  MIT
   jsdom@31.3.0  MIT
   json-bigint@1.0.0  MIT
   json-schema-traverse@1.0.0  MIT
@@ -404,7 +405,7 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   mppx@0.24.2  MIT
   ms@2.0.0  MIT
   ms@2.1.3  MIT
-  music-metadata@13.6.1  MIT
+  music-metadata@13.6.2  MIT
   nanoid@6.0.2  MIT
   negotiator@0.6.4  MIT
   negotiator@1.0.0  MIT
@@ -444,15 +445,15 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   pg-types@2.2.0  MIT
   pgpass@1.0.5  MIT
   pkce-challenge@5.0.1  MIT  (optional)
-  playwright@1.66.0  Apache-2.0
-  playwright-core@1.66.0  Apache-2.0
+  playwright@1.66.1  Apache-2.0
+  playwright-core@1.66.1  Apache-2.0
   pngjs@5.0.0  MIT
   pngjs@7.0.0  MIT
   postgres-array@2.0.0  MIT
   postgres-bytea@1.0.1  MIT
   postgres-date@1.0.7  MIT
   postgres-interval@1.2.0  MIT
-  posthog-node@6.10.0  MIT
+  posthog-node@6.13.1  MIT
   pptxgenjs@4.0.1  MIT
   process@0.11.10  MIT
   process-nextick-args@2.0.1  MIT
@@ -460,12 +461,12 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   punycode@2.3.1  MIT
   qrcode@1.5.4  MIT
   qs@6.16.1  BSD-3-Clause
-  railway@3.23.1  MIT
+  railway@3.26.0  MIT
   range-parser@1.2.1  MIT
   raw-body@3.0.2  MIT
   readable-stream@2.3.8  MIT
   readable-stream@4.8.0  MIT
-  readdir-glob@3.0.0  Apache-2.0
+  readdir-glob@4.0.0  Apache-2.0
   redis@6.4.0  MIT
   regenerator-runtime@0.13.11  MIT
   require-directory@2.1.1  MIT
@@ -495,7 +496,7 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   string_decoder@1.1.1  MIT
   string_decoder@1.4.0  MIT
   strip-ansi@6.0.1  MIT
-  stripe@23.3.0  MIT
+  stripe@23.4.0  MIT
   strtok3@10.10.1  MIT
   strtok3@10.8.0  MIT
   structured-headers@2.1.1  MIT
@@ -519,11 +520,11 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   turndown@7.2.5  MIT
   tweetnacl@1.0.3  Unlicense
   type-is@2.1.0  MIT
-  typescript@7.0.2  Apache-2.0  (optional)
+  typescript@7.1.2  Apache-2.0  (optional)
   uint8array-extras@1.6.0  MIT
   undici@8.14.1  MIT
   undici-types@6.21.0  MIT
-  undici-types@8.12.4  MIT
+  undici-types@8.14.1  MIT
   undici-types@8.9.0  MIT
   unpipe@1.0.0  MIT
   utif2@4.1.0  MIT
@@ -543,7 +544,7 @@ Packages: 544. Licenses: MIT 406, Apache-2.0 92, ISC 20, BSD-2-Clause 7, BSD-3-C
   win-guid@0.2.1  MIT
   wrap-ansi@6.2.0  MIT
   wrappy@1.0.2  ISC
-  write-excel-file@4.1.17  MIT
+  write-excel-file@4.1.21  MIT
   ws@8.23.1  MIT
   xml-name-validator@5.0.0  Apache-2.0
   xmlchars@2.2.0  MIT
@@ -1016,10 +1017,10 @@ These bundle no third-party code. Their dependencies are installed by the user's
     dependencies: none
     peer dependencies: ai >=3 <8, zod >=3 <5
   agent402-messages-tools (MIT)
-    dependencies: agent402-client >=0.15.3 <1.0.0
+    dependencies: agent402-client ^0.15.4
     peer dependencies: none
   agent402-actions-plugin (MIT)
-    dependencies: agent402-client >=0.15.3 <1.0.0
+    dependencies: agent402-client ^0.15.4
     peer dependencies: @x402/evm >=2.0.0 <3, @x402/fetch >=2.0.0 <3, viem >=2.0.0 <3
   agent402-dev-kit-tools (MIT)
     dependencies: none
@@ -1028,16 +1029,16 @@ These bundle no third-party code. Their dependencies are installed by the user's
     dependencies: none
     peer dependencies: @langchain/core >=0.3 <2, zod >=3 <5
   agent402-function-tools (MIT)
-    dependencies: agent402-client >=0.15.3 <1.0.0
+    dependencies: agent402-client ^0.15.4
     peer dependencies: llamaindex >=0.12.0 <1
   agent402-runner-tools (MIT)
     dependencies: none
     peer dependencies: @openai/agents >=0.0.1 <1
   agent402-function-calling (MIT)
-    dependencies: agent402-client >=0.15.3 <1.0.0
+    dependencies: agent402-client ^0.15.4
     peer dependencies: none
   agent402-agent-loop-tools (MIT)
-    dependencies: agent402-client >=0.15.3 <1.0.0
+    dependencies: agent402-client ^0.15.4
     peer dependencies: @strands-agents/sdk >=1 <2, zod >=3 <5
   agent402-worker-functions (MIT)
     dependencies: agent402-client >=0.15.3 <1.0.0

@@ -41,6 +41,7 @@ import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { hasShortenedExample } from "./lib/replayable-example.js";
 
 let pass = 0, proc = null, facilitator = null;
 const serverLog = [];
@@ -342,7 +343,7 @@ try {
   const overCeiling = [...def]
     .filter(([k, d]) => k.startsWith("POST ") && d.status === 402 && typeof d.header === "string" && d.header.length >= COMPACT_HEADER_MAX_BYTES)
     .map(([k, d]) => ({ path: k.slice(5, k.indexOf("#")), slug: k.slice(k.indexOf("#") + 1), bytes: d.header.length, body: dec(d.header).extensions?.bazaar?.info?.input?.body }))
-    .filter((x) => FREE_TIER_SLUGS.has(x.slug) && !WALLET_ONLY_SLUGS.has(x.slug) && x.body && typeof x.body === "object" && !JSON.stringify(x.body).includes("characters; the full example is in /openapi.json"))
+    .filter((x) => FREE_TIER_SLUGS.has(x.slug) && !WALLET_ONLY_SLUGS.has(x.slug) && x.body && typeof x.body === "object" && !hasShortenedExample(x.body))
     .sort((a, b) => b.bytes - a.bytes);
   ok(overCeiling.length > 0, `B5 a pure-CPU POST route's full header is over the ceiling (${overCeiling[0]?.path} ${overCeiling[0]?.bytes})`);
   const B5 = overCeiling[0] || { path: "/api/hash", body: { text: "compact" } };

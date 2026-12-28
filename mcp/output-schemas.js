@@ -190,6 +190,10 @@ const workflowHit = {
   additionalProperties: true,
 };
 
+/** What is kept of a search and of a request, as src/demand-notices.js says it on the server. */
+export const SEARCH_NOTICE = "If nothing matches, we keep your search text for 180 days (how it is used: agent402.tools/privacy). Leave out personal or confidential details, or send `record=false`.";
+export const REQUEST_NOTICE = "We keep this request for 180 days (how it is used: agent402.tools/privacy). Leave out personal or confidential details.";
+
 /** Meta-tool output schemas keyed by listed MCP name. */
 export const META_OUTPUT_SCHEMAS = {
   "catalog.search": {
@@ -213,6 +217,8 @@ export const META_OUTPUT_SCHEMAS = {
       workflows: { type: "array", items: workflowHit },
       workflowsUsage: { type: "string" },
       relatedSellers: { type: "array", items: { type: "object", additionalProperties: true } },
+      recorded: { type: "boolean", description: "true when this search was kept because nothing matched; false when record: false was sent" },
+      privacy: { type: "string", description: "Where what is kept is explained" },
       hint: { type: "string" },
       usage: { type: "string" },
       message: { type: "string" },
@@ -267,6 +273,8 @@ export const META_OUTPUT_SCHEMAS = {
       id: { type: "string" },
       need: { type: "string" },
       clustered: { type: "boolean" },
+      recorded: { type: "boolean" },
+      privacy: { type: "string", description: "Where what is kept is explained" },
       message: { type: "string" },
     },
     additionalProperties: true,
@@ -564,7 +572,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj)) {
  * Hosted URL is parameterized; npm / Claude Code / Grok Build notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.24.0";
+export const AGENT402_MCP_VERSION = "0.25.0";
 /** What to do after changing the pinned version (the text src/mcp-flagship.js
  *  serves): an app's first start on a new version downloads it, which can
  *  outlast the app's start-up limit. */
@@ -652,12 +660,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.24.0"],
+          args: ["-y", "agent402-mcp@0.25.0"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.24.0",
+    npm: "npx -y agent402-mcp@0.25.0",
     warmCache: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version`,
     afterVersionChange: afterVersionChangeText(),
     // One command: the client configs, a wallet only when asked, a free proof call.

@@ -132,6 +132,26 @@ let plain;
   await go({ [running.id]: running }, async (s) => ok(/Each one is a business that paid us to show its own service\./.test((await s.get("/sponsored")).body), "/sponsored with paid ads alone says that each one paid"));
   await go({ [running.id]: running, [free.id]: free }, async (s) => { const b = (await s.get("/sponsored")).body, c = cards(b); ok(c.length === 2 && c.filter((x) => /paid for by/.test(x)).length === 1 && c.filter((x) => /free placement for/.test(x)).length === 1 && /The label says which/.test(b), "/sponsored with both names each for what it is"); });
 }
+// ---- While the directory loads after a start ----
+// The page carries the box, or the ad that runs, as it does once loaded, and is still kept nowhere.
+{
+  const READER = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "x-forwarded-for": "192.0.2.78" };
+  for (const [name, ads] of [["no ad sold", {}], ["an ad running", { [running.id]: running }]]) {
+    const FILE = join(mkdtempSync(join(tmpdir(), "seller-ads-cold-")), "ads.json");
+    writeFileSync(FILE, JSON.stringify({ ads }));
+    const cold = await bootServer({ stores: `seller-ads-cold-${Object.keys(ads).length}`, args: ["--import", "./scripts/lib/stripe-stub-preload.js"], env: { ...ENV, SELLER_ADS: "on", SELLER_ADS_FILE: FILE, STRIPE_SECRET_KEY: "sk_test_stub", STRIPE_WEBHOOK_SECRET: WH, STRIPE_STUB_PORT: String(stub.address().port), EMAIL_FROM: "ads@agent402.test", RESEND_API_KEY: "re_stub", READY_TEST_HOOKS: "1", READY_TEST_DIRECTORY_COLD: "1" } });
+    try {
+      const s = await surfaces(cold), sold = Object.keys(ads).length > 0;
+      for (const p of ["/marketplace/tools", "/marketplace/tools?q=json"]) {
+        const r = await s.get(p, READER), again = await s.get(p, READER);
+        const box = (b) => b.split('aria-label="Advertise here"').length - 1, ad = (b) => b.split('class="sp-group sp-ad"').length - 1;
+        ok([r, again].every((x) => x.status === 200 && x.headers.get("cache-control") === "no-store" && x.headers.get("retry-after") === "5" && box(x.body) === (sold ? 0 : 1) && ad(x.body) === (sold ? 1 : 0)), `loading, ${name}: ${p} carries ${sold ? "the ad" : "our box"} once, is not cached and says when to ask again (${r.headers.get("cache-control")}, ${box(r.body)} box, ${ad(r.body)} ad)`);
+      }
+      const none = await s.get("/marketplace/tools?q=zzzznothingmatches", READER), off = await s.get("/marketplace/tools?sponsored=off", READER);
+      ok(none.headers.get("cache-control") === "no-store" && off.headers.get("cache-control") === "no-store" && [none, off].every((x) => !/Advertise here|sp-ad"/.test(x.body)), `loading, ${name}: a search that matched nothing, and the opt-out, carry neither`);
+    } finally { await cold.stop(); }
+  }
+}
 // ---- On ----
 // Its stores hold 31 days of counted searches and an outside sale before the window, one inside it, and one of ours: the audience figures (src/ad-audience.js).
 const DATA = mkdtempSync(join(tmpdir(), "seller-ads-data-")), LEDGER = join(DATA, "sales.db"), dayAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
@@ -159,7 +179,7 @@ try {
   ok((await s.find()).body === plain.find, "on, no ad sold yet: /api/find is the same bytes");
   ok(/data-seller-ads/.test((await s.get("/sell")).body) && (await s.get("/sell/ads")).status === 200, "on: /sell offers the ad and links the order page");
   {
-    const LINE = "Optional: one labeled ad for your own paid service on Agent402 is $10 for 7 days, for businesses based in the United States for now. Your free listing and its ranking are the same without it";
+    const LINE = "Optional: one labeled ad for your own paid service on Agent402 is $10 for 7 days, for businesses in almost every country. Your free listing and its ranking are the same without it";
     // Asked for first in other capitals, a page kept for everyone is still the page of its own address, trail and all.
     { const b = (await s.get("/CELO")).body; ok(b === (await s.get("/celo")).body && b.includes('class="ml-crumb-cur" aria-current="page"'), "/CELO: the kept page is that of /celo"); }
     ok((await s.get("/Marketplace/TOOLS")).body === (await s.get("/marketplace/tools")).body, "/Marketplace/TOOLS: the same page as /marketplace/tools");
@@ -171,7 +191,7 @@ try {
       ok(b.split('aria-label="Advertise here"').length === 2 && /\$10<\/span> for 7 days, paid by card/.test(box) && box.includes('href="/sell/ads"') && !b.includes("data-seller-ad-mention") && !/class="sp-group sp-ad"/.test(b) && /^public/.test(r.headers.get("cache-control")) && !off.includes("Advertise here"), `on, no ad sold: ${p} shows the place is for sale, and the opt-out leaves it out`);
     }
     const llms = (await s.get("/llms.txt")).body, full = (await s.get("/llms-full.txt")).body;
-    ok(llms.split("\n").filter((l) => l === "Sell to agents: /sell (POST /api/index/check, /register, /owner-choice to remove), /tollbooth. Optional labeled ad: $10 for 7 days, US businesses only; free listing and ranking the same without it: /sell/ads").length === 1 && full.split("\n").filter((l) => l === `- ${LINE}: BASE/sell/ads`).length === 1, "on: /llms.txt and /llms-full.txt carry it as one line");
+    ok(llms.split("\n").filter((l) => l === "Sell to agents: /sell (POST /api/index/check, /register, /owner-choice to remove), /tollbooth. Optional labeled ad: $10 for 7 days, businesses only; free listing and ranking the same without it: /sell/ads").length === 1 && full.split("\n").filter((l) => l === `- ${LINE}: BASE/sell/ads`).length === 1, "on: /llms.txt and /llms-full.txt carry it as one line");
     ok(/href="\/sell\/ads"[^>]*class="mlnav-row"/.test((await s.get("/start")).body), "on: the Sell menu links the order page");
   }
   const terms = (await s.get("/advertising-terms")).body, policy = (await s.get("/sponsored")).body;
@@ -207,6 +227,8 @@ try {
   {
     const w = await s.all(), ws = JSON.parse((await s.post("/api/seller-ads/status", { key: o.key })).body);
     ok(w.find === plain.find && w.findPost === plain.findPost && w.search === plain.search && w.markdown === plain.markdown && w.mcpFind === plain.mcpFind && w.mcpSearch === plain.mcpSearch && !/parcel-quotes/.test(w.page), "waiting to be read: every search surface is the bytes of a server with no ad");
+    // From the payment on, before anyone reads the ad: the pages it will run on are kept by no shared cache, so no copy without it is left when it starts.
+    for (const p of ["/", "/marketplace", "/marketplace/tools", "/marketplace/tools?q=json", "/base", "/stellar", "/algorand", "/sponsored"]) { const r = await s.get(p), off = await s.get(`${p}${p.includes("?") ? "&" : "?"}sponsored=off`); ok(r.headers.get("cache-control") === "private, no-cache" && !/class="sp-group sp-ad"/.test(r.body) && (p === "/sponsored" || /^public/.test(off.headers.get("cache-control"))), `waiting: ${p} shows no ad and leaves no shared copy (${r.headers.get("cache-control")})`); }
     ok((await s.get(`/sponsored/go/${o.id}`)).status === 404 && ws.status === "waiting" && Date.parse(ws.waiting.readBy) - Date.parse(ws.waiting.since) === 3 * 86_400_000 && !("startsAt" in ws) && !("shown" in ws), "waiting: its link is not found, and the private page names the moment an unread ad is refunded");
     const offer = JSON.parse((await s.get("/api/seller-ads")).body), orderPage = (await s.get("/sell/ads")).body, script = (await s.get("/js/seller-ads.js")).body;
     ok(offer.starts?.owedBackInFullIfNotReadWithinDays === 3 && offer.starts.exception === "If one of our screens matches the ad, those 3 days do not apply while a person checks the match." && orderPage.includes(offer.starts.exception) && /once we have read the ad/.test(offer.starts.when) && offer.board.taken === 1 && /When it starts\./.test(orderPage) && /normally within one business day/.test(orderPage) && /It starts once we have read it/.test(script) && /When your ad starts\./.test((await s.get("/advertising-terms")).body), "the offer, the order page, the private page's script and the advertising terms say an ad is read before it starts, the offer and the order page with the one case its 3 days do not cover; the waiting ad holds its place");
@@ -285,6 +307,7 @@ try {
     }
     ok(!/parcel-quotes/.test(json + tj + (await s.get("/api/index", browser)).body), "the JSON answers carry no ad");
     ok((await s.post("/__operator/seller-ads/pause", { id: o.id, paused: true }, op)).status === 200 && has(await s.get("/marketplace", browser)) === 0 && (await s.get("/marketplace", browser)).body === (await s.get("/marketplace", robot)).body, "paused: gone from the next answer, though the page itself is kept a minute");
+    ok((await Promise.all(["/", "/marketplace", "/marketplace/tools", "/base", "/stellar", "/algorand", "/sponsored"].map((p) => s.get(p, robot)))).every((r) => r.headers.get("cache-control") === "private, no-cache"), "paused: no shared cache takes a copy without it, which would stand in its place when it runs on");
     { const r = await s.get(`/search?q=${encodeURIComponent(Q)}`, browser); ok(has(r) === 0 && r.headers.get("cache-control") === "public, max-age=60, stale-while-revalidate=300", "paused: gone from /search's next answer, which is cached as before"); }
     ok(has(await s.get("/", browser)) === 0 && has(await s.get("/sponsored", browser)) === 0 && /<h2 id="running-now">Running now<\/h2>\s*<p>No ad for another seller's service runs now\./.test((await s.get("/sponsored")).body), "paused: gone from the homepage and the list too");
     await s.post("/__operator/seller-ads/pause", { id: o.id, paused: false }, op);

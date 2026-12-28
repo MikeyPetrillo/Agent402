@@ -62,6 +62,7 @@ try {
   const dupBody = await dup.json();
   ok(dup.status === 409 && dupBody.error === "idempotent_request_in_flight" && dup.headers.get("retry-after") === "2",
     `an overlapping copy of a running keyed call gets 409 in_flight with Retry-After (got ${dup.status})`);
+  ok(!/not charged|nothing was charged/i.test(dupBody.hint) && !("charged" in dupBody) && /the call still running decides whether anything is charged/.test(dupBody.hint), `the copy's hint says neither charged nor not charged (${dupBody.hint})`);
   ok(runs === 1, `the copy never reached the handler (runs ${runs})`);
   releaseFirst();
   const firstRes = await first;
@@ -139,6 +140,7 @@ try {
     await waitFor(() => typeof release === "function");
     const dup = await send();
     const body = await dup.json();
+    ok(!/not charged|nothing was charged/i.test(body.hint) && /the call still running decides whether the payment is taken/.test(body.hint), `its hint says neither charged nor not charged (${body.hint})`);
     ok(dup.status === 409 && /same signed payment/.test(body.hint || "") && !/Idempotency-Key/.test(body.hint || ""), `an implicit copy's 409 names the payment, not a key it never sent (${body.hint})`);
     release();
     await first;

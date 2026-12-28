@@ -87,6 +87,7 @@
 // The pure parts (catalog, plan, rotation, grading, exit code, summary) are
 // exported and unit-tested offline by scripts/test-catalog-buy.js against a stub
 // server and a fake payer; importing this module never spends anything.
+import { readFullOpenapi } from "./lib/full-openapi.js";
 import { maxOf } from "./lib/spread-safe.js";
 import { createHmac } from "node:crypto";
 import { appendFileSync, writeFileSync, realpathSync, mkdirSync } from "node:fs";
@@ -134,6 +135,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // empty by construction, while a real payer's carry the rows the example shows.
 export const PROD_EMPTY_ARRAY_OK = new Map([
   ["/api/receipts", "rows"],
+  // Lists only wordings read and approved for showing, so it can be empty;
+  // topics and whatToBuild come from the board and must hold rows.
+  ["/api/demand-radar", "radar"],
   ["/api/weather-alerts", "alerts"],
   ["/api/nft-metadata", "attributes"],
   ["/api/coin-profile", "platforms"],
@@ -439,7 +443,7 @@ export async function runCatalogBuy({
 } = {}) {
   const base = String(target).replace(/\/+$/, "");
   const getJson = async (p) => { const r = await fetchImpl(`${base}${p}`, { signal: AbortSignal.timeout(30_000) }); if (!r.ok) throw Object.assign(new Error(`GET ${p} HTTP ${r.status}`), { exitCode: 2 }); return r.json(); };
-  const [pricing, spec] = await Promise.all([getJson("/api/pricing"), getJson("/openapi.json")]);
+  const [pricing, spec] = await Promise.all([getJson("/api/pricing"), readFullOpenapi(getJson)]);
   const catalog = catalogFromSurfaces(pricing, spec);
   if (!catalog.length) throw Object.assign(new Error("the catalog read empty: nothing to buy"), { exitCode: 2 });
   const plan = planRun(catalog, { tier, only, skip, now, capUsd });

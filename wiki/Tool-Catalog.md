@@ -6,7 +6,7 @@
 
 - [`/api/find?q={task}`](https://agent402.tools/api/find?q=extract%20article): **resolve a task description to the right tool** (route, price, schema, ready example) in one call, so an agent skips the token-heavy "search to find a tool" step. Also the `catalog.find` MCP tool on the connector.
 - [`/api/pricing`](https://agent402.tools/api/pricing): slug, route, price, category, description for everything
-- [`/openapi.json`](https://agent402.tools/openapi.json): OpenAPI 3.1 with schemas
+- [`/openapi.json`](https://agent402.tools/openapi.json): OpenAPI 3.1 with every input schema and price; [`/openapi-full.json`](https://agent402.tools/openapi-full.json) adds answer schemas and samples
 - [`/tools`](https://agent402.tools/tools): human-readable docs, one page per tool with a working example
 - x402 Bazaar discovery extension: every 402 response self-describes
 
@@ -93,7 +93,7 @@ When the job is a whole report rather than a call, the `/v1` report routes sell 
 
 150+ utilities at mostly **$0.001**: hashing/HMAC, base58/base32/base64, JWT decode+verify, UUIDs, CRC32, morse, HTML entities, `token-count` (exact OpenAI BPE), `text-chunk` (RAG), `json-validate` (JSON Schema), `jsonl`, text stats/dedupe/sort/truncate/diff (Levenshtein), JSON/CSV/YAML conversion and querying, date math and cron calculators, validators (email syntax, IP, IBAN-style checksums and more), math/stats, QR codes, and **`unit-convert`**, one parametric endpoint (`POST /api/unit-convert` with `{value, from, to}`) covering every unit pair across length, mass, volume, area, speed, time, data, pressure, energy, power, angle, frequency, temperature.
 
-`unit-convert` accepts the other spelling of a unit (plural or singular, British spellings, spaces or underscores, the `statute-` prefix); an unknown unit is still a 400.
+`unit-convert` accepts the other spelling of a unit (plural or singular, British spellings, spaces or underscores, the `statute-` prefix) and the usual short forms (`gal`, `pt`, `fl oz`, `sq ft`, `hr`, `kwh`). Gallons, quarts, pints, cups, fluid ounces and tons are the US ones unless you say otherwise (`uk-gallons`, `uk-pints`, `tonnes`). The answer names the units used in `fromUnit` and `toUnit`, with a `note` where a word has two sizes. An unknown unit is a 400 that lists the closest accepted spellings or the category's units.
 
 `judge` and `decisions` ($0.001 each, listed when the judgment upstream is configured) are model-backed, paid-only typed judgments: a choice from your named options, a position on levels you describe, or a yes/no as a probability. The image, locate and long-document preview routes are on [[LLM Gateway|LLM-Gateway]].
 
@@ -165,7 +165,7 @@ Four design points worth knowing:
 | **x402 seller intelligence** | Three rungs on the same question, cheapest first. `seller-trust` (`GET /api/x402/seller-trust`, $0.005): the router's gate field by field: indexed, manifest parses, chains advertised, settled calls observed, would we spend buyer money there. `seller-dossier` (`POST /api/seller-dossier`, $0.05): the assembled record: every price with its provenance, advertised wallets against the wallets actually paid, settlement evidence per source, the dispatch verdict per chain with its reason, and what each route delivered when our router called it, paid calls and the unpaid non-answers it refused to resell alike. `seller-payability` (`POST /api/seller-payability`, $0.10), buys one real call right now and reports every leg, including whether the accept's EIP-712 domain matches the token it names. The first two are offline reads of what we already know; the third spends USDC to find out |
 | **150+ pure-CPU utilities** | hashing, JWT, base58, JSON⇄CSV/YAML, `token-count`, `text-chunk`, `json-validate`, text stats, cron math, validators, unit conversions across 13 categories (one parametric tool) |
 
-Full schemas live in [`/openapi.json`](https://agent402.tools/openapi.json); a
+Full schemas live in [`/openapi-full.json`](https://agent402.tools/openapi-full.json); a
 machine-readable catalog is at [`/api/pricing`](https://agent402.tools/api/pricing)
 and [`/llms.txt`](https://agent402.tools/llms.txt). Don't know which tool you need?
 [`/api/find?q=<task>`](https://agent402.tools/api/find?q=extract%20article) resolves

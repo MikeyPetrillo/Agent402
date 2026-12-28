@@ -21,6 +21,9 @@
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, codeBlock, HOME_CRUMB } from "./ledger-chrome.js";
 import { articleDates } from "./page-dates.js";
 import { toolList } from "./pages.js";
+import { payLineHtml } from "./positioning.js";
+import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence } from "./credits-sales.js";
+import { cardConnect, CARD_CONNECT_HEADING } from "./card-connect-steps.js";
 import { isComputePayable } from "./pow.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { RAILS_OR } from "./rails.js";
@@ -51,7 +54,7 @@ const CSS = `
 .sl-wrap p{margin:0 0 var(--sp-3h)}
 .sl-wrap li{margin:0 0 var(--sp-2)}
 .sl-wrap ol,.sl-wrap ul{padding-left:var(--sp-5);margin:0 0 var(--sp-3h)}
-.sl-wrap a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
+.sl-wrap a:not(.btn){color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
 .sl-wrap code{font-family:var(--font-mono);font-size:var(--fs-code-inline)}
 .sl-wrap p.sl-credit{color:var(--ink);font-size:var(--fs-base)}
 .sl-links{display:block;text-wrap:balance;list-style:none;padding:0;margin:0}
@@ -103,11 +106,11 @@ export function payPerCallApiPage(baseUrl, catalog, { mpp = mppOffered() } = {})
   const wires = mpp ? "x402 and MPP" : "x402";
   const receipt = receiptsServed() ? "a signed receipt" : "the settlement receipt";
   const body = `
-<p class="sl-lead">A pay-per-call API prices each request on its own and takes payment with it. No account, no API key and no monthly plan: the agent reads the price, pays it and gets the answer.</p>
+<p class="sl-lead">A pay-per-call API prices each request on its own and takes payment with it. ${noSignupSentence("No account, no API key and no monthly plan.")} The agent reads the price, pays it and gets the answer.</p>
 <h2>How one call is paid</h2>
 <ol>
   <li>The agent calls a route and gets HTTP 402 with the price and the ways to pay.</li>
-  <li>It pays from its own wallet${mpp ? " over x402 or with an MPP credential" : " over x402"} and sends the call again.</li>
+  <li>It ${creditsSalesEnabled() ? "sends a prepaid credits key bought by card, or pays" : "pays"} from its own wallet${mpp ? " over x402 or with an MPP credential" : " over x402"} and sends the call again.</li>
   <li>The server settles the payment and answers with the result and ${receipt}.</li>
 </ol>
 <p>On x402, a call that answers an error is not charged. ${esc(SETTLE_FIRST_SENTENCE)}</p>
@@ -115,6 +118,7 @@ export function payPerCallApiPage(baseUrl, catalog, { mpp = mppOffered() } = {})
 <p>Most tools cost ${esc(TYPICAL_PRICE_RANGE.text)} per call, and every price is listed on the tool's page and in <a href="/api/pricing">/api/pricing</a> before you pay.${free ? ` ${free} pure-CPU tool${free === 1 ? " is" : "s are"} also free through proof-of-work: the agent solves a small puzzle instead of paying.` : ""}</p>
 <h2>Ways to pay</h2>
 <ul>
+  ${creditsSalesEnabled() ? `<li>Card: <a href="/credits">buy prepaid credits</a> and send the key with each call; there is no wallet to set up.</li>` : ""}
   <li>x402: ${esc(RAILS_OR)}. ${esc(BASE_NO_GAS_SENTENCE)}</li>
   ${mpp ? `<li>MPP: the same routes answer an MPP Payment challenge; see <a href="/what-is-mpp">MPP on Agent402</a>.</li>` : ""}
   <li>Proof-of-work for the pure-CPU tools, with no wallet.</li>
@@ -132,29 +136,59 @@ ${links([["/start", "First call"], ["/learn/pay-per-call-api", "The headers, ste
 }
 
 /** /paid-mcp-tools: one MCP server, the whole catalog, paid per call. */
-export function paidMcpToolsPage(baseUrl, catalog, { wires = connectorWires() } = {}) {
+export function paidMcpToolsPage(baseUrl, catalog, { wires = connectorWires(), connector = creditsConnectorOn() } = {}) {
   const slugs = new Set(toolList(catalog).map((t) => t.slug));
   const named = Object.entries(FLAGSHIP_MCP_NAMES).filter(([slug]) => slugs.has(slug)).map(([, name]) => name);
   const c = (s) => `<code>${esc(s)}</code>`;
   // connectorPayText marks its wire keys; escape the prose, then format them.
   const payText = esc(connectorPayText({ code: (s) => `\u0001${s}\u0002` })).replace(/\u0001([^\u0002]*)\u0002/g, "<code>$1</code>");
+  const localServer = `<p>The local server pays from a wallet you give it. Use a new wallet holding a few dollars of USDC, never your main wallet:</p>
+${pre(`${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
+${CLAUDE_CODE_ADD_COMMAND}`)}
+<p>${getWalletHtml()}</p>`;
+  const sees = `<h2>What the agent sees</h2>
+<p>${c("catalog.search")}, ${c("catalog.find")} and ${c("catalog.call")} reach every tool by task or slug, and ${c("payment.info")} says how to pay.${named.length ? ` Common tools also have their own names: ${named.length > 1 ? `${named.slice(0, -1).map(c).join(", ")} and ${c(named[named.length - 1])}` : c(named[0])}.` : ""}</p>`;
+  const catalogLine = `One MCP server gives an agent the whole Agent402 catalog: search it, read a tool's price and input schema, and call it. Pure-CPU tools are free through proof-of-work. For the rest: ${payLineHtml({ mpp: mppOffered() }).replace(/^Pay/, "pay")}`;
+  const more = `<h2>More</h2>
+${links([["/guides/add-paid-tools-to-mcp-client", "Add paid tools to your MCP client"], ["/integrations/mcp", "MCP package"], ["/docs/MCP-Connector", "Connector docs"], ["/how-to-pay", "How to pay"], ["/pay-per-call-api", "Pay-per-call APIs"], ["/compare", "Compare"]])}`;
+  // The card path leads while it is offered; the wallet path follows it.
+  if (connector) {
+    const card = cardConnect(baseUrl);
+    return page(baseUrl, {
+      path: "/paid-mcp-tools",
+      title: "Paid MCP server: 500+ tools, pay per use by card | Agent402",
+      description: "A paid MCP server with 500+ tools: add one address to your AI app, buy credits by card and pay only for calls that succeed. Most paid tools need no crypto wallet.",
+      h1: "Paid MCP server with 500+ tools, pay per use",
+      crumb: "Paid MCP tools",
+      body: `
+<p class="sl-lead">Agent402 is a paid MCP server: add one address to your AI app, buy credits by card, and pay only for calls that succeed. Most paid tools need no crypto wallet. Memory and usage calls, and calls that buy from an outside seller, do.</p>
+<p>${card.button}</p>
+<p>${catalogLine}</p>
+<h2 id="card">${esc(CARD_CONNECT_HEADING)}</h2>
+${card.steps}
+${card.address}
+<h2>Another app, paid by card</h2>
+${card.otherApps}
+${sees}
+<h2 id="wallet">Pay from a wallet instead</h2>
+<p>The hosted connector for a wallet client is ${c(`${baseUrl}/mcp`)}, with no sign-in. ${payText}</p>
+${localServer}
+${more}
+${card.notice}`,
+    });
+  }
   const body = `
-<p class="sl-lead">One MCP server gives an agent the whole Agent402 catalog: search it, read a tool's price and input schema, and call it. Pure-CPU tools are free through proof-of-work; the rest are paid per call.</p>
+<p class="sl-lead">${catalogLine}</p>
 <h2>Add it</h2>
 <p>The hosted connector, in Claude Code:</p>
 ${pre(`claude mcp add --transport http agent402 ${baseUrl}/mcp`)}
 <p>In the ${c("mcp.json")} Grok Build (formerly Cursor) reads:</p>
 ${pre(`{ "mcpServers": { "agent402": { "url": "${baseUrl}/mcp" } } }`)}
-<p>The local server pays from a wallet you give it. Use a new wallet holding a few dollars of USDC, never your main wallet:</p>
-${pre(`${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
-${CLAUDE_CODE_ADD_COMMAND}`)}
-<p>${getWalletHtml()}</p>
-<h2>What the agent sees</h2>
-<p>${c("catalog.search")}, ${c("catalog.find")} and ${c("catalog.call")} reach every tool by task or slug, and ${c("payment.info")} says how to pay.${named.length ? ` Common tools also have their own names: ${named.length > 1 ? `${named.slice(0, -1).map(c).join(", ")} and ${c(named[named.length - 1])}` : c(named[0])}.` : ""}</p>
+${localServer}
+${sees}
 <h2>How a paid tool is paid</h2>
 <p>${payText}</p>
-<h2>More</h2>
-${links([["/guides/add-paid-tools-to-mcp-client", "Add paid tools to your MCP client"], ["/integrations/mcp", "MCP package"], ["/docs/MCP-Connector", "Connector docs"], ["/how-to-pay", "How to pay"], ["/pay-per-call-api", "Pay-per-call APIs"], ["/compare", "Compare"]])}`;
+${more}`;
   return page(baseUrl, {
     path: "/paid-mcp-tools",
     title: "Paid MCP tools for AI agents | Agent402",
@@ -230,7 +264,7 @@ ${pre(`curl -i -X POST ${baseUrl}${r.path} \\
 ${byCard ? `<p>People can buy the same report by card at <a href="/reports">Reports</a>.</p>` : ""}`;
   }
   const bodyHtml = `
-<p class="sl-lead">Form 4 is the filing an officer, director or 10% holder makes after trading the company's stock. Agent402 reads those filings from SEC EDGAR and serves them by API, paid per call from an agent's wallet with no account or key.</p>
+<p class="sl-lead">Form 4 is the filing an officer, director or 10% holder makes after trading the company's stock. Agent402 reads those filings from SEC EDGAR and serves them by API. ${payLineHtml({ mpp })}</p>
 <h2>List the Form 4 filings against a company</h2>
 <p>${c(`${l.method} ${l.path}`)} costs ${esc(list.price)} a call. It takes ${or(inputFields)}, and returns the Form 4 filings where the company is the issuer.</p>
 ${pre(`curl -i "${baseUrl}${l.path}?${query}"`)}
@@ -249,7 +283,7 @@ ${links([[`/tools/${list.slug}`, "Insider trades tool"], ...(report ? [[`/tools/
   return page(baseUrl, {
     path: INSIDER_TRADES_PATH,
     title: "Insider trades API: SEC Form 4 data for agents | Agent402",
-    description: "SEC Form 4 insider trades by API: the filings against any US ticker, paid per call with no account or key, plus a cited report. Information only.",
+    description: "SEC Form 4 insider trades by API: the filings against any US ticker, paid per call, plus a cited report. Information only.",
     h1: "Insider trades by API: SEC Form 4 data",
     crumb: "Insider trades API",
     body: bodyHtml,
@@ -303,7 +337,7 @@ ${LOOKBACK.map(({ def, what }) => { const p = routeParts(def); return `  <li>${c
 </ul>
 ${pre(LOOKBACK.map(({ def }) => curlOf(def)).join("\n"))}` : "";
   const bodyHtml = `
-<p class="sl-lead">Agent402 answers questions about a coin's past year with statistics computed here: one-year return, largest drawdown and annualized volatility. The routes return those figures, not the price series behind them, paid per call from an agent's wallet with no account or key.</p>
+<p class="sl-lead">Agent402 answers questions about a coin's past year with statistics computed here: one-year return, largest drawdown and annualized volatility. The routes return those figures, not the price series behind them. ${payLineHtml({ mpp: mppOffered() })}</p>
 ${credit}
 <h2>One-year return, drawdown and volatility for a list of coins</h2>
 <p>${c(`${y.method} ${y.path}`)} costs ${esc(year.price)} a coin, quoted in the 402 for the coins you send. It reads a year of price candles for each coin and reduces them to the figures below, then ranks the list.</p>
@@ -367,7 +401,7 @@ export function claudeFilingsPage(baseUrl, catalog) {
   ].filter(Boolean);
   const credit = `<p class="sl-credit">Crypto statistics powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>.</p>`;
   const bodyHtml = `
-<p class="sl-lead">Add one connector to Claude and ask for a company's SEC filings and financials, or a coin's one-year statistics. Each answer is one call, priced in the 402 before it runs and paid from a wallet, with no subscription and no API key.</p>
+<p class="sl-lead">Add one connector to Claude and ask for a company's SEC filings and financials, or a coin's one-year statistics. Each answer is one call, priced before it runs, with no subscription. ${payLineHtml({ mpp: mppOffered() })}</p>
 <h2>Add the connector</h2>
 <p>In Claude Code:</p>
 ${pre(`claude mcp add --transport http agent402 ${baseUrl}/mcp`)}
@@ -390,7 +424,7 @@ ${links([["/paid-mcp-tools", "Paid MCP tools"], [INSIDER_TRADES_PATH, "Insider t
   return page(baseUrl, {
     path: CLAUDE_FILINGS_PATH,
     title: "SEC filings and crypto stats in Claude | Agent402",
-    description: "Give Claude SEC filings, company financials and computed crypto statistics through one connector: each call priced in the 402, no subscription or API key.",
+    description: "Give Claude SEC filings, company financials and computed crypto statistics through one connector: each call priced before it runs, no subscription.",
     h1: "SEC filings and crypto statistics in Claude, no subscription",
     crumb: "SEC filings in Claude",
     body: bodyHtml,

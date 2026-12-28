@@ -260,8 +260,16 @@ tier's route is priced at its home tier: the 402 quotes that tier's price, and t
 that tier's caps (the answer says so in `agent402_tier`). The router, grounded and stealth tiers still answer a
 400 naming the right route; nothing is charged on x402. A client-supplied `Idempotency-Key`
 is passed through: on a credits key, a retry with the same key replays the paid
-answer; on a wallet, each forwarded call signs a fresh payment, which the server
-treats as a new purchase. Without a key, each call is its own payment.
+answer; on a wallet, a retry with the same key and body within ten minutes gets the
+first answer and its freshly signed payment is not taken (a streamed answer is not
+kept: its retry is refused as already charged, and a new key buys it again). Without a key, each call is its own payment.
+
+An answer that is not a stream is read whole before any of it is passed on. When
+the connection to the gateway breaks first, the proxy sends the same request once
+more with the same payment. If that fails too, or your client hung up while
+waiting, the same request sent again within ten minutes gets the answer that was
+paid for, not a second charge; the error says so and until when. A stream that is
+cut on the way ends as a broken connection, never as a finished answer.
 
 The proxy answers native clients on loopback only: requests carrying a browser
 `Origin` header or a non-loopback `Host` are refused, so a web page cannot spend

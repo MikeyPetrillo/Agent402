@@ -1196,7 +1196,7 @@ export function referralAnswersByDay(sinceDay, untilDay = "9999-12-31") {
 // the day-bucketed outbound-call table under a name of its own, like the
 // referral answers above, so it is shared across replicas and restarts.
 const FREE_ROUTING_KEY = "free-routing";
-export const FREE_ROUTING_SURFACES = Object.freeze(["api-route", "api-find", "well-known-search", "mcp-catalog-find", "mcp-catalog-search", "mcp-catalog-call"]);
+export const FREE_ROUTING_SURFACES = Object.freeze(["api-route", "api-find", "well-known-search", "mcp-catalog-find", "mcp-catalog-search", "mcp-catalog-call", "a2a-search"]);
 const FREE_ROUTING_SET = new Set(FREE_ROUTING_SURFACES);
 /** Count one answered call on a free routing surface. One synchronous
  *  counter bump, best-effort; an unknown surface name is ignored. */
@@ -1226,6 +1226,24 @@ export async function toolSearchDays() {
     const d = (days[r.day] ||= { counting: false, searches: 0 });
     if (r.caller === COUNTING) d.counting = true;
     else if (TOOL_SEARCH_SURFACES.includes(r.caller)) d.searches += Number(r.n) || 0;
+  }
+  return days;
+}
+// Page views, as the same pages state them (src/page-views.js says which are
+// counted): one number per UTC day under a name of its own. No page, address
+// or visitor is read here.
+const PAGE_VIEW_KEY = "page-view";
+/** Add `n` page views to today. Best-effort. */
+export function recordPageViews(n) { for (let i = Math.min(Number(n) || 0, 100); i > 0; i--) recordUpstreamCall(PAGE_VIEW_KEY, "views"); }
+/** Mark today as a day on which page views are counted. */
+export function markPageViewCounting() { recordUpstreamCall(PAGE_VIEW_KEY, COUNTING); }
+/** `{ [day]: { counting, views } }`, every container's counts. Rejects when the store cannot be read. */
+export async function pageViewDays() {
+  const days = {};
+  for (const r of await S.readDailyUpstream(PAGE_VIEW_KEY)) {
+    const d = (days[r.day] ||= { counting: false, views: 0 });
+    if (r.caller === COUNTING) d.counting = true;
+    else if (r.caller === "views") d.views += Number(r.n) || 0;
   }
   return days;
 }

@@ -11,7 +11,7 @@ import { operatorIdentity } from "./operator-identity.js";
 //   GET /acp/manifest — service metadata (who, what, how to buy)
 
 import { toolList, CATEGORIES } from "./pages.js";
-import { noSignupSentence } from "./credits-sales.js";
+import { noSignupSentence, cardFirst } from "./credits-sales.js";
 import { challengeUrlHelp } from "./pow.js";
 
 /**
@@ -43,7 +43,7 @@ export function acpFeed({ baseUrl, catalog, powSlugs }) {
     merchant: {
       name: serviceName(),
       url: baseUrl,
-      description: `Open-source, self-hostable x402 + MCP server: ${tools.length} pay-per-call tools for AI agents - browser, search, PDFs, OCR, finance, crypto, and more. Pay per call in USDC via x402, or free via proof-of-work.`,
+      description: `Open-source, self-hostable x402 + MCP server: ${tools.length} pay-per-call tools for AI agents - browser, search, PDFs, OCR, finance, crypto, and more. Pay per call with ${cardFirst()}USDC via x402, or free via proof-of-work.`,
     },
     catalog_size: products.length,
     categories: Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, v.label])),

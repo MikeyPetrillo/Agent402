@@ -188,6 +188,9 @@ try {
   ok(txt.includes("/llms.txt") && txt.includes("/openapi.json"), "robots.txt advertises /llms.txt + /openapi.json as machine-readable catalogs");
   ok(/^# Crawling this catalog/m.test(txt) && txt.includes(`${SITE}/crawler`), "robots.txt points crawlers at the crawl policy page");
 
+  const signalGroups = txt.split(/^User-agent: /m).slice(1);
+  ok(signalGroups.length > 20 && signalGroups.every((g) => (g.match(/^Content-Signal: search=yes, ai-input=yes, ai-train=yes$/mg) || []).length === 1), `every one of the ${signalGroups.length} crawler groups states the content signal once`);
+
   console.log(`\n${pass} passed (${LLM_BOTS.length} LLM bots allowed; ${NAMED.length} named crawlers checked by outcome)`);
   await srv.stop();
   process.exit(0);

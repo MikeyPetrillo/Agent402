@@ -137,6 +137,7 @@ export const ALLOWED = [
   { file: "src/gateway-nanopayments.js", calls: 1, values: 0, hosts: "gateway-api.circle.com", why: "the default fetch of the batched payment client; the base URL is a constant" },
   { file: "src/indexnow.js", calls: 0, values: 2, hosts: "api.indexnow.org, this server's own sitemap", why: "injectable fetches for its suite; reads our own sitemap and pings the IndexNow endpoint" },
   { file: "src/late-settlements.js", calls: 0, values: 1, hosts: "the chains' RPC hosts", why: "an injectable fetch for its suite; reads settlement receipts from configured RPCs" },
+  { file: "src/home-markdown.js", calls: 0, values: 1, hosts: "this server's own public address", why: "an injectable fetch for its suite; reads how the CDN answers the homepage, at the configured BASE_URL" },
   { file: "src/leaderboard.js", calls: 2, values: 0, hosts: "Base RPCs, api.cdp.coinbase.com", why: "reads chain and discovery data from constant hosts for the seller boards" },
   { file: "src/lightning-wallet-remote.js", calls: 1, values: 0, hosts: "the Lightning wallet service", why: "the default fetch of the wallet client; the URL is the private service this deployment sets" },
   { file: "src/loopback-dispatcher.js", calls: 1, values: 1, hosts: "loopback only", why: "undici's fetch on the loopback dispatcher, which connects to this machine and nowhere else" },

@@ -71,7 +71,7 @@ const srv = await bootServer({
 });
 const setBody = (b, sourceStatus = 200) => new Promise((resolve) => { srv.child.once("message", resolve); srv.child.send({ sourceBody: JSON.stringify(b), sourceStatus }); });
 try {
-  const doc = await (await fetch(`${srv.url}/openapi.json`)).json();
+  const doc = await (await fetch(`${srv.url}/openapi-full.json`)).json();
   const { endpoints } = await (await fetch(`${srv.url}/api/pricing`)).json();
   const bySlug = new Map(endpoints.map((e) => [e.slug, e]));
   const call = async (slug) => {

@@ -401,7 +401,7 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.010",
     description:
-      "LLM inference proxy: send an OpenAI-format chat/completions request and get a response from gpt-6-luna (the default; gpt-4o-mini by its id). Supports vision (up to 2 image URLs, low detail) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 4096 tokens.",
+      "LLM inference proxy: send an OpenAI-format chat/completions request and get a response from gpt-6-luna (the default). Supports vision (up to 2 image URLs, low detail) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 4096 tokens.",
     // Named entities (companies, people, places) in free text are a model's
     // reading, asked for with a json_schema; no deterministic tool here does it
     // (extract-entities reads emails, URLs, mentions and hashtags only). An
@@ -413,12 +413,12 @@ export const LLM_TOOLS = [
       input: { model: "gpt-6-luna", messages: [{ role: "user", content: "Say hello in one sentence." }], max_tokens: 64 },
       inputSchema: {
         properties: {
-          model: { type: "string", description: "Model ID - gpt-6-luna (default) or gpt-4o-mini" },
+          model: { type: "string", description: "Model ID - gpt-6-luna (default). A retired id of this tier is served by the model that replaces it, named in agent402_model_substituted" },
           messages: { type: "array", description: "Array of {role, content} objects. content can be a string or array of {type:'text',text} and {type:'image_url',image_url:{url,detail}} blocks" },
           max_tokens: { type: "number", description: "Max output tokens (default 1024, cap 4096)" },
           response_format: { type: "object", description: 'Optional: {type:"json_object"} or {type:"json_schema",json_schema:{name,schema}}' },
-          temperature: { type: "number", description: "Sampling temperature (0-2); the gpt-4o and gpt-4.1 families only (the reasoning models refuse it; a call naming no model is served gpt-6-luna without it, named in agent402_params_not_sent)" },
-          top_p: { type: "number", description: "Nucleus sampling (0-1); the gpt-4o and gpt-4.1 families only" },
+          temperature: { type: "number", description: "Sampling temperature (0-2), for a model that takes it. The gpt-5 and gpt-6 families do not: a call naming no model is served gpt-6-luna without it, named in agent402_params_not_sent" },
+          top_p: { type: "number", description: "Nucleus sampling (0-1), for a model that takes it; the gpt-5 and gpt-6 families do not" },
           reasoning_effort: { type: "string", description: "Optional, gpt-5 and gpt-6 families: none | minimal | low | medium | high | xhigh | max, as the model lists it (default low)" },
           stop: { type: "string", description: "Stop sequence(s)" },
         },
@@ -445,19 +445,19 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.100",
     description:
-      "LLM inference proxy (Pro tier): gpt-6-luna by default, or gpt-6.1-sol, GPT-4o or GPT-4.1 by its id. Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 2048 tokens.",
+      "LLM inference proxy (Pro tier): gpt-6-luna by default, or gpt-6.1-sol by its id. Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 2048 tokens.",
     tags: [...SHARED_TAGS, "gpt-6-luna", "gpt-6.1-sol", "vision", "json-mode"],
     discovery: {
       bodyType: "json",
       input: { model: "gpt-6-luna", messages: [{ role: "user", content: "Say hello in one sentence." }], max_tokens: 64 },
       inputSchema: {
         properties: {
-          model: { type: "string", description: "Model ID - gpt-6-luna (default), gpt-6.1-sol, gpt-4o or gpt-4.1" },
+          model: { type: "string", description: "Model ID - gpt-6-luna (default) or gpt-6.1-sol. A retired id of this tier is served by the model that replaces it, named in agent402_model_substituted" },
           messages: { type: "array", description: "Array of {role, content} objects. content can be a string or array of {type:'text',text} and {type:'image_url',image_url:{url,detail}} blocks" },
           max_tokens: { type: "number", description: "Max output tokens (default 1024, cap 2048)" },
           response_format: { type: "object", description: 'Optional: {type:"json_object"} or {type:"json_schema",json_schema:{name,schema}}' },
-          temperature: { type: "number", description: "Sampling temperature (0-2); the gpt-4o and gpt-4.1 families only (the reasoning models refuse it; a call naming no model is served gpt-6-luna without it, named in agent402_params_not_sent)" },
-          top_p: { type: "number", description: "Nucleus sampling (0-1); the gpt-4o and gpt-4.1 families only" },
+          temperature: { type: "number", description: "Sampling temperature (0-2), for a model that takes it. The gpt-5 and gpt-6 families do not: a call naming no model is served gpt-6-luna without it, named in agent402_params_not_sent" },
+          top_p: { type: "number", description: "Nucleus sampling (0-1), for a model that takes it; the gpt-5 and gpt-6 families do not" },
           reasoning_effort: { type: "string", description: "Optional, gpt-5 and gpt-6 families: none | minimal | low | medium | high | xhigh | max, as the model lists it (default low)" },
           stop: { type: "string", description: "Stop sequence(s)" },
         },

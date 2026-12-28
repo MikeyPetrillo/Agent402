@@ -1,6 +1,7 @@
-// The sponsored listings switch and the names its copy reads, with no imports,
+// The sponsored listings switch and the names its copy reads, with no import but the ad countries (which has none),
 // so a page module (/terms, /privacy, /llms.txt) can read them without loading
 // the campaign store or the payment modules (src/sponsored-listing.js).
+import { AD_COUNTRIES } from "./ad-countries.js";
 
 /** Off unless SPONSORED_LISTINGS is exactly "on". */
 export const sponsoredListingsEnabled = (env = process.env) => String(env?.SPONSORED_LISTINGS ?? "").trim() === "on";
@@ -30,11 +31,9 @@ export function sponsoredOptOut(v) {
 // A paid ad is read by us before it starts (sellerAdsReadFirst): until then it
 // is shown nowhere, holds its place and its days have not begun.
 export const SELLER_ADS_PATH = "/sell/ads";
-/** The countries whose businesses may order a seller ad. The United States only
- *  for now: an EU or UK order needs its VAT number, its card's country and the
- *  card processor's record of it handled first (src/seller-ads.js still runs one
- *  when it is handed those countries, as its suite does). */
-export const SELLER_AD_COUNTRIES = Object.freeze(["US"]);
+/** The countries whose businesses may order a seller ad: every one but those
+ *  src/ad-countries.js names, with the reason and the source for each. */
+export const SELLER_AD_COUNTRIES = AD_COUNTRIES;
 export const SELLER_AD_MANAGE_PATH = "/sell/manage";
 export const SELLER_AD_LINK_PATH = "/sponsored/go";
 export const SELLER_AD_CENTS = 1000;

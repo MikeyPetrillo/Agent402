@@ -24,8 +24,8 @@ const DEFINITION = "Agentic Finance (AIFI) is software agents paying and getting
 // links them instead of retelling them.
 const CARD_ANSWER = "Not to buy here: most paid tools also take a prepaid credits key, bought by card. ";
 const FAQS = [
-  { q: "Do agents need crypto to take part?", a: "{{card}}To pay over x402 or MPP, an agent needs a wallet holding a stablecoin (USDC, or USDG on Robinhood Chain, or a dollar token on Tempo) on a supported chain; gas is sponsored on the EVM rails, so no native token is required. Most pure-CPU tools are also payable with a proof-of-work solve instead of money." },
-  { q: "Is it live today?", a: isHostedService() ? "Yes. Agent402 settles on {{railCount}} x402 chains plus Tempo over MPP, and a daily canary buys real tools over both wires. Every figure on the revenue page links to its on-chain proof." : "Yes. The networks this server accepts are listed in /.well-known/x402, and its settled payments are on the revenue page." },
+  { q: "Do agents need crypto to take part?", a: "{{card}}To pay over x402 or MPP, an agent needs a wallet holding a stablecoin (USDC, or USDG on Robinhood Chain, or a dollar token on Tempo) on a supported chain; on EVM chains the network fee is covered, so no other token is needed. Most pure-CPU tools are also payable with a proof-of-work solve instead of money." },
+  { q: "Is it live today?", a: isHostedService() ? "Yes. Agent402 settles on {{railCount}} x402 chains plus Tempo over MPP, and every day we buy real tools ourselves over both protocols. Every figure on the revenue page links to its on-chain proof." : "Yes. The networks this server accepts are listed in /.well-known/x402, and its settled payments are on the revenue page." },
 ];
 
 // Where Agent402 sits: one row per thing a reader can do, each with its page.

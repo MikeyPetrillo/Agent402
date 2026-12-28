@@ -472,7 +472,7 @@ const text = [
   },
   {
     route: "POST /api/extract-entities", name: "Extract entities", slug: "extract-entities", category: "text", price: "$0.002",
-    description: "Pull emails, URLs, IPv4s, @mentions, and #hashtags out of free text. Reads up to 500,000 characters and returns deduped lists of emails, urls, ipv4 addresses, mentions and hashtags, each in the order first seen and empty when none is found. Pattern matching, no model.",
+    description: "Pull emails, URLs, IPv4s, @mentions, and #hashtags out of free text. Reads as much text as a request of at most 100 KB holds and returns deduped lists of emails, urls, ipv4 addresses, mentions and hashtags, each in the order first seen and empty when none is found. Pattern matching, no model.",
     tags: ["extract", "emails", "urls", "entities", "nlp"],
     discovery: { bodyType: "json", input: { text: "ping @ada at ada@x.com see https://x.com #news" }, inputSchema: { properties: { text: { type: "string" } }, required: ["text"] }, output: { example: { emails: ["ada@x.com"], urls: ["https://x.com"], mentions: ["@ada"], hashtags: ["#news"] } } },
     handler: (i) => {
@@ -1112,21 +1112,142 @@ export function normalizeUnitId(raw) {
   return null;
 }
 
+// Ordinary words and abbreviations for the table's units, each read one fixed
+// way; the answer names the unit used (fromUnit, toUnit), and says so in `note`
+// where the same word means another size elsewhere (UNIT_READINGS). Kept apart
+// from UNIT_ALIASES, which /api/find also ranks on. An entry is an id, or
+// [id, how many of it one is, the name the answer gives it]. "nm" is left out
+// (nanometers or nautical miles), and so is "mw" (milliwatts or megawatts).
+const UK_GALLON_PARTS = Object.fromEntries([["quart", 1 / 4], ["pint", 1 / 8], ["fluid-ounce", 1 / 160]]
+  .map(([w, n]) => [w, ["uk-gallons", n, `uk-${w}s`]]));
+const ORDINARY_UNITS = {
+  gallon: "us-gallons", gallons: "us-gallons", gal: "us-gallons", gals: "us-gallons", "us-gal": "us-gallons", "uk-gal": "uk-gallons",
+  qt: "quarts", qts: "quarts", pt: "pints", pts: "pints",
+  "fl-oz": "fluid-ounces", floz: "fluid-ounces", "fluid-oz": "fluid-ounces", "fl-ounce": "fluid-ounces", "fl-ounces": "fluid-ounces",
+  tbsp: "tablespoons", tbsps: "tablespoons", tbs: "tablespoons", tsp: "teaspoons", tsps: "teaspoons", bbl: "barrels", bbls: "barrels",
+  l: "liters", ml: "milliliters", cc: "cubic-centimeters", cm3: "cubic-centimeters", m3: "cubic-meters",
+  ton: "us-tons", tons: "us-tons", "short-ton": "us-tons", "short-tons": "us-tons", "long-ton": "uk-tons", "long-tons": "uk-tons",
+  lbs: "pounds", ozs: "ounces", kgs: "kilograms", kilo: "kilograms", kilos: "kilograms", mcg: "micrograms", ug: "micrograms", ct: "carats",
+  kms: "kilometers", "sea-mile": "nautical-miles", "sea-miles": "nautical-miles", um: "micrometers", micron: "micrometers", microns: "micrometers", ly: "light-years", au: "astronomical-units",
+  sqft: "square-feet", "sq-ft": "square-feet", ft2: "square-feet", sqm: "square-meters", "sq-m": "square-meters", m2: "square-meters", sqkm: "square-kilometers", "sq-km": "square-kilometers", km2: "square-kilometers",
+  sqmi: "square-miles", "sq-mi": "square-miles", mi2: "square-miles", sqin: "square-inches", "sq-in": "square-inches", in2: "square-inches", sqyd: "square-yards", "sq-yd": "square-yards", yd2: "square-yards", ha: "hectares", ac: "acres",
+  "km/h": "kilometers-per-hour", kmh: "kilometers-per-hour", "m/s": "meters-per-second", "ft/s": "feet-per-second", fps: "feet-per-second", kt: "knots", kts: "knots",
+  sec: "seconds", secs: "seconds", mins: "minutes", hr: "hours", hrs: "hours", wks: "weeks", mo: "months", mos: "months", yrs: "years",
+  pa: "pascals", kpa: "kilopascals", atm: "atmospheres",
+  j: "joules", kj: "kilojoules", cal: "calories", cals: "calories", kcal: "kilocalories", kcals: "kilocalories", wh: "watt-hours", kwh: "kilowatt-hours", ev: "electronvolts",
+  w: "watts", kw: "kilowatts", hp: "horsepower", deg: "degrees", rad: "radians", hz: "hertz", khz: "kilohertz", mhz: "megahertz", ghz: "gigahertz",
+  centigrade: "celsius", "degrees-celsius": "celsius", "degree-celsius": "celsius", "degrees-c": "celsius", "deg-c": "celsius", "\u00b0c": "celsius",
+  "degrees-fahrenheit": "fahrenheit", "degree-fahrenheit": "fahrenheit", "degrees-f": "fahrenheit", "deg-f": "fahrenheit", "\u00b0f": "fahrenheit",
+};
+// The units whose everyday name has another size somewhere, and how it is read here.
+const usMeasure = (one, liters) => `US ${one} (${liters} liters); send "uk-${one.replace(/ /g, "-")}s" for the imperial one`;
+const UNIT_READINGS = {
+  "us-gallons": usMeasure("gallon", 3.785411784), quarts: usMeasure("quart", 0.946352946), pints: usMeasure("pint", 0.473176473),
+  cups: "US cup (236.5882365 milliliters; a metric cup is 250)", "fluid-ounces": usMeasure("fluid ounce", 0.0295735295625),
+  tablespoons: "US tablespoon (14.78676478125 milliliters)", teaspoons: "US teaspoon (4.92892159375 milliliters)", barrels: "oil barrel (42 US gallons)",
+  "us-tons": 'US short ton (2,000 pounds); send "tonnes" for the metric one (1,000 kilograms) or "uk-tons" for the long ton',
+  calories: 'small calorie (4.184 joules); send "kilocalories" for the calories on a food label',
+  months: "average month (30.4375 days)", years: "average year (365.25 days)",
+};
+// Spelled out in full, these say which one is meant, so the answer adds nothing.
+const SAYS_WHICH = /^(?:us|american|short|average|oil)-/;
+// Two units share this short form, so neither is assumed: the error names both.
+const TWO_READINGS = { nm: ["nanometers", "nautical-miles"] };
+
+const unitKey = (raw) => String(raw ?? "").trim().toLowerCase().replace(/\./g, "").replace(/[\s_-]+/g, "-");
+/** An ordinary word for a unit -> [id, scale, name], or null. */
+function ordinaryUnit(raw) {
+  const u = unitKey(raw).replace(/litre/g, "liter").replace(/metre/g, "meter");
+  if (Object.hasOwn(ORDINARY_UNITS, u)) { const a = ORDINARY_UNITS[u]; return [a, 1, a]; }
+  const uk = /^(?:uk|imperial|british)-(.+)$/.exec(u);
+  if (uk) {
+    const w = uk[1].replace(/^(?:fl-oz|fluid-oz|floz)$/, "fluid-ounce").replace(/s$/, "");
+    if (Object.hasOwn(UK_GALLON_PARTS, w)) return UK_GALLON_PARTS[w];
+    if (w === "gallon" || w === "gal") return ["uk-gallons", 1, "uk-gallons"];
+    if (w === "ton") return ["uk-tons", 1, "uk-tons"];
+    return null;
+  }
+  // "US pint", "US cups": the table's own row, which is the US one.
+  const us = /^(?:us|american)-(.+)$/.exec(u);
+  if (us) {
+    const id = Object.hasOwn(ORDINARY_UNITS, us[1]) ? ORDINARY_UNITS[us[1]] : normalizeUnitId(us[1]);
+    return id && /^US /.test(UNIT_READINGS[id] || "") ? [id, 1, id] : null;
+  }
+  const squared = /^(square|sq)-(foot|inch|yard|mile|meter|kilometer|centimeter|millimeter)$/.exec(u);
+  if (squared) { const id = `square-${{ foot: "feet", inch: "inches" }[squared[2]] || `${squared[2]}s`}`; return KNOWN_UNIT_IDS.has(id) ? [id, 1, id] : null; }
+  return null;
+}
+
+/** How far apart two short spellings are (insert, delete, replace). */
+function spellingDistance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+const categoryOf = (id) => Object.keys(UNIT_CATEGORIES).find((c) => Object.hasOwn(UNIT_CATEGORIES[c].units, id));
+const unitsOf = (cat) => Object.keys(UNIT_CATEGORIES[cat].units).concat(cat === "volume" ? Object.values(UK_GALLON_PARTS).map((p) => p[2]) : []);
+/** The accepted spellings nearest an unknown one, best first (five at most). */
+function closestUnits(raw) {
+  const u = unitKey(raw).slice(0, 40);
+  if (!u) return [];
+  if (Object.hasOwn(TWO_READINGS, u)) return TWO_READINGS[u];
+  const words = u.split("-").filter((w) => w.length > 2 && w !== "per");
+  const best = new Map();
+  const offer = (spelling, id) => {
+    const d = spellingDistance(u, spelling), shared = words.some((w) => spelling.split("-").some((x) => x === w || x === `${w}s` || `${x}s` === w));
+    if (d > Math.floor(Math.max(u.length, spelling.length) / 3) && !shared) return;
+    const rank = shared ? Math.min(d, 3) : d;
+    if (!best.has(id) || best.get(id) > rank) best.set(id, rank);
+  };
+  for (const cat of Object.keys(UNIT_CATEGORIES)) for (const id of unitsOf(cat)) offer(id, id);
+  // A short alias is one letter from many things: only the longer ones are compared.
+  for (const [w, id] of [...Object.entries(UNIT_ALIASES), ...Object.entries(ORDINARY_UNITS)]) if (w.length > 3 && typeof id === "string") offer(w, id);
+  return [...best].sort((a, b) => a[1] - b[1]).slice(0, 5).map(([id]) => id);
+}
+function unknownUnit(raw, other) {
+  const cat = other && categoryOf(other), near = closestUnits(raw);
+  const parts = [`Unknown unit "${String(raw).slice(0, 60)}".`];
+  if (near.length) parts.push(`Closest accepted: ${near.join(", ")}.`);
+  if (cat) parts.push(`Units of ${cat}: ${unitsOf(cat).join(", ")}.`);
+  else if (!near.length) parts.push(`Send a unit by name, such as ${Object.values(UNIT_CATEGORIES).map((c) => Object.keys(c.units)[0]).join(", ")}.`);
+  parts.push("Singular, plural and common short forms work.");
+  return bad(parts.join(" "));
+}
+
 // A capital letter followed by a lowercase b is the bit spelling (Kb, Mb,
 // Gb, Tb); every other spelling is read case-insensitively, so MB and mb stay
 // megabytes.
 const BIT_SPELLINGS = { Kb: ["bits", 1e3], Mb: ["bits", 1e6], Gb: ["bits", 1e9], Tb: ["bits", 1e12] };
 
+/** A caller's spelling -> [table id, how many of it one is, the name the answer gives it], or null. */
+function resolveUnit(raw) {
+  if (Object.hasOwn(BIT_SPELLINGS, String(raw))) return [...BIT_SPELLINGS[String(raw)], BIT_NAMES[String(raw).toLowerCase()]];
+  const key = String(raw).toLowerCase();
+  if (Object.hasOwn(UNIT_ALIASES, key)) { const a = UNIT_ALIASES[key]; return Array.isArray(a) ? [...a, BIT_NAMES[key.slice(0, 2)]] : [a, 1, a]; }
+  const id = normalizeUnitId(key);
+  return id ? [id, 1, id] : ordinaryUnit(raw);
+}
+const BIT_NAMES = { kb: "kilobits", mb: "megabits", gb: "gigabits", tb: "terabits" };
+
+/** -> { result, fromUnit, toUnit, note? }: the units used are always named. */
 function convertUnit(value, from, to) {
-  const resolve = (u) => {
-    if (Object.hasOwn(BIT_SPELLINGS, String(u))) return BIT_SPELLINGS[String(u)];
-    const key = String(u).toLowerCase();
-    const a = (Object.hasOwn(UNIT_ALIASES, key) ? UNIT_ALIASES[key] : null) ?? (KNOWN_UNIT_IDS.has(key) ? key : normalizeUnitId(key) ?? key);
-    return Array.isArray(a) ? a : [a, 1];
-  };
-  const [fromId, fromScale] = resolve(from);
-  const [toId, toScale] = resolve(to);
-  return convertAnyUnit(value * fromScale, fromId, toId) / toScale;
+  const f = resolveUnit(from), t = resolveUnit(to);
+  if (!f) throw unknownUnit(from, t?.[0]);
+  if (!t) throw unknownUnit(to, f[0]);
+  // "ounces to cups": the weight and the measure share a name.
+  const kinds = [categoryOf(f[0]), categoryOf(t[0])];
+  if ((f[0] === "ounces" && kinds[1] === "volume") || (t[0] === "ounces" && kinds[0] === "volume")) throw bad('"ounces" is mass here; for a volume send "fluid-ounces" (or "fl oz") - units must share a category');
+  const result = convertAnyUnit(value * f[1], f[0], t[0]) / t[1];
+  const read = [];
+  for (const [raw, [, , name]] of [[from, f], [to, t]]) {
+    const reading = Object.hasOwn(UNIT_READINGS, name) && !SAYS_WHICH.test(unitKey(raw)) ? `"${String(raw).trim().slice(0, 40)}" is read as the ${UNIT_READINGS[name]}.` : null;
+    if (reading && !read.includes(reading)) read.push(reading);
+  }
+  return { result, fromUnit: f[2], toUnit: t[2], ...(read.length ? { note: read.join(" ") } : {}) };
 }
 
 function percentile(sorted, p) {
@@ -1189,15 +1310,16 @@ const math = [
       input: { value: 100, from: "fahrenheit", to: "celsius" },
       inputSchema: { properties: {
         value: { type: "number" },
-        from: { type: "string", description: 'Source unit id - any unit of length, mass, temperature, volume, area, speed, time, data, pressure, energy, power, angle, or frequency (e.g. "miles", "fahrenheit", "us-gallons"). Short aliases like "km"/"lb"/"f" also work.' },
+        from: { type: "string", description: 'Source unit id - any unit of length, mass, temperature, volume, area, speed, time, data, pressure, energy, power, angle, or frequency (e.g. "miles", "fahrenheit", "us-gallons"). Singulars and short forms like "km", "lb", "f", "gal" and "fl oz" also work. "gallon", "pint" and the like are US measures ("uk-gallons" for imperial); the answer names the unit used.' },
         to: { type: "string", description: "Target unit id - must be in the same category as `from`." },
       }, required: ["value", "from", "to"] },
-      output: { example: { result: 37.7777777778, from: "fahrenheit", to: "celsius" } },
+      output: { example: { result: 37.7777777778, from: "fahrenheit", to: "celsius", fromUnit: "fahrenheit", toUnit: "celsius" } },
     },
     handler: (i) => {
       const value = Number(need(i, "value", "any"));
       if (!Number.isFinite(value)) throw bad('"value" must be a number');
-      return { result: +convertUnit(value, need(i, "from"), need(i, "to")).toPrecision(12), from: i.from, to: i.to };
+      const { result, ...units } = convertUnit(value, need(i, "from"), need(i, "to"));
+      return { result: +result.toPrecision(12), from: i.from, to: i.to, ...units };
     },
   },
   {

@@ -66,6 +66,21 @@ try {
     && /const plainSellerPage = async \(\) => htmlCache\(res, 120, 600\)\.send\(await memoSurfaceAsync\(`\$\{plainKey\}:seller`, 60_000, async \(\) => withSellerViewRobots\(await plainHtmlOf\(\)\)\)\);/.test(src), "a ?seller= value naming no listed seller is the plain page (its noindex copy, memoized), never a build");
   ok(/const host = selectedSeller\.host;\s*const html = await chainSellerViewMemo\.get\(`\$\{chainKey\}:\$\{all\}:\$\{host\}`/.test(src) && !/chainSellerViewMemo\.get\([^)]*req\.query/.test(src), "a listed seller's view is keyed by its resolved host, never the raw query");
   ok(/const chainSellerViewMemo = createBoundedMemo\(\{\s*max:[^\n]+\n[\s\S]{0,200}maxBytes:/.test(src), "the per-seller memo is bounded by entries and bytes");
+  // The tool directory's first page is a shared surface by name; a filtered or later page is one of a bounded set.
+  ok(/TOOLS_FRONT_KEY = "market:tools"/.test(src) && /memoSurfaceAsync\(TOOLS_FRONT_KEY, TOOLS_PAGE_MS, build\)/.test(src) && !/\btoolsFront\b/.test(src), "the tool directory's first page is kept under market:tools in the shared surface memo, not in a variable of its own");
+  ok(/const toolsPageMemo = createBoundedMemo\(\{ max: \d+, maxBytes: [^\n]*maxStaleMs: TOOLS_PAGE_STALE_MS[^\n]*keep: toolsPageKept/.test(src) && !/toolsPageMemo\.get\([^)]*req\.query/.test(src), "filtered directory pages are kept in a memo bounded by entries, bytes and age, under the filters as read");
+  ok(["stellar", "algorand"].every((k) => src.includes(`memoSurfaceAsync("market:${k}", 60_000, () => build(""))`)), "/stellar and /algorand are kept a minute, as /base is");
+  const heap = async () => (await (await fetch(`${base}/__operator/heap.json`, { headers: { "x-operator-token": TOKEN } })).json()).stores;
+  const kept = (h) => { const r = JSON.stringify(h).match(/"server\.toolsPages"[^}]*\}/)?.[0] || JSON.stringify(h).match(/\{[^{}]*server\.toolsPages[^{}]*\}/)?.[0] || ""; return Number(/"(?:entries|rows)":(\d+)/.exec(r)?.[1] ?? NaN); };
+  const get = async (p) => { const r = await fetch(`${base}${p}`, { redirect: "manual" }); return { status: r.status, body: await r.text(), to: r.headers.get("location") }; };
+  const k0 = kept(await heap());
+  const q1 = await get("/marketplace/tools?q=json&sort=price-asc"), q2 = await get("/marketplace/tools?sort=price-asc&q=json&utm_source=x");
+  const k1 = kept(await heap());
+  ok(q1.status === 200 && q1.body === q2.body && k1 === k0 + 1, `the same filters in another order, with a stray parameter, are one kept page (${k0} to ${k1})`);
+  const nothing = await get("/marketplace/tools?q=zzzznothingmatches"), past = await get("/marketplace/tools?q=json&page=9999"), past2 = await get("/marketplace/tools?q=json&page=9999");
+  ok(nothing.status === 200 && past.status === 302 && past2.to === past.to && kept(await heap()) === k1, "a search that matched nothing and a page past the end are answered and never kept");
+  const other = await get("/marketplace/tools?q=weather");
+  ok(other.body !== q1.body && /value="weather"/.test(other.body), "another search is another page");
   const memoFn = src.slice(src.indexOf("function memoSurface("), src.indexOf("function dropSurface("));
   ok(/if \(hit\) \{[\s\S]*setImmediate\([\s\S]*return hit\.value;/.test(memoFn), "an expired surface serves its last value and rebuilds after the response (no request waits on a rebuild)");
   ok(/surfaceMemo\.get\(key\) === hit/.test(memoFn) && /hit\.rebuilding = false/.test(memoFn), "one rebuild at a time, and a rebuild never overwrites a dropped or newer entry");

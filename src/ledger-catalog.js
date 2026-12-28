@@ -1,10 +1,11 @@
 // Machine Ledger — Catalog page (/tools), Aug 2026 revamp.
 // Tab strip (Tools / Skill packs / Playground / Pricing / Integrations),
-// live search, "browse by category" table with a real cpu/usdc/mixed
-// pays-with column, free-tier + paid-tools explainer, closing CTA.
+// live search, "browse by category" table whose pays-with column is read from
+// the tools (free, paid or both; card first while credits are on sale), free-tier + paid-tools explainer, closing CTA.
 
 import { minOf } from "./spread-safe.js";
-import { siteOrgLd } from "./site-org.js";
+import { siteOrgLd, mppOffered } from "./site-org.js";
+import { payLine, payLineHtml } from "./positioning.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { toolList, CATEGORIES } from "./pages.js";
@@ -12,7 +13,8 @@ import { weatherTools, WEATHER_PATH } from "./weather-page.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
 import { RAILS_OR } from "./rails.js";
 import { isPhoneReady, phoneReadyDefinition } from "./phone-ready.js";
-import { noSignupSentence, creditsConnectorOn } from "./credits-sales.js";
+import { creditsPay } from "./credits-coverage.js";
+import { creditsConnectorOn, creditsSalesEnabled } from "./credits-sales.js";
 import { previewGridHtml, CATALOG_PREVIEW_SLUGS, TOOL_PREVIEW_CSS } from "./tool-previews.js";
 import { proseHtml } from "./prose-html.js";
 
@@ -37,7 +39,8 @@ export function toolFilterSets(tools, { cardCredits = creditsConnectorOn() } = {
 
 
 
-export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { cardCredits = creditsConnectorOn() } = {}) {
+export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { cardCredits = creditsConnectorOn(), cards = creditsSalesEnabled() } = {}) {
+  const paidWith = cards ? "card" : "usdc";
   const tools = toolList(catalog);
   const filter = parseToolFilter(query);
   const count = tools.length;
@@ -64,9 +67,12 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
     const inCat = tools.filter((t) => t.category === key);
     if (!inCat.length) return null;
     const cpuCount = inCat.filter(isComputePayable).length;
+    // Tools bound to the paying wallet take no credits: a category of only those says wallet.
+    const byCard = cards && inCat.some((t) => !isComputePayable(t) && creditsPay(t));
+    const paidWith = byCard ? "card" : cards ? "wallet" : "usdc";
     const pays = cpuCount === inCat.length ? "cpu" : cpuCount === 0 ? "usdc" : "mixed";
     const payColor = pays === "cpu" ? "var(--ok)" : pays === "usdc" ? "var(--accent)" : "var(--muted)";
-    const payLabel = pays === "mixed" ? "cpu + usdc" : pays;
+    const payLabel = pays === "mixed" ? `${paidWith} + free` : pays === "cpu" ? "free" : paidWith;
     return { key, label, blurb, count: inCat.length, href: key === "skill-pack" ? "/skills" : `/tools/category/${key}`, pays, payLabel, payColor };
   }).filter(Boolean);
 
@@ -106,7 +112,7 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
   // ---- SEO ----
   const canonical = baseUrl + "/tools";
   const title = "500+ pay-per-call tools for AI agents - Agent402 Tools";
-  const description = `500+ tools an AI agent can call and pay for per request in USDC. ${fmtNum(freeCount)} run free on proof-of-work. ${noSignupSentence("No signup, no API keys.")} Browse by category, or describe a task and let the router resolve it.`;
+  const description = `500+ tools an AI agent can call. ${payLine({ mpp: mppOffered() })} ${fmtNum(freeCount)} run free on proof-of-work. Browse by category or by task.`;
 
   const orgLd = siteOrgLd(baseUrl);
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"]]);
@@ -168,7 +174,7 @@ ${TOOL_PREVIEW_CSS}`;
 
   // Weather has a page of its own: the first row, not a category (the stats and the category list leave it out).
   const weather = weatherTools(catalog);
-  const weatherRow = weather.length ? [{ key: "weather", label: "Weather", blurb: "Rank sites by weather risk in one call; forecasts, history, air quality, alerts, solar and wind output, flood and climate risk.", count: weather.length, href: WEATHER_PATH, payLabel: weather.some(isComputePayable) ? "cpu + usdc" : "usdc", payColor: "var(--muted)" }] : [];
+  const weatherRow = weather.length ? [{ key: "weather", label: "Weather", blurb: "Rank sites by weather risk in one call; forecasts, history, air quality, alerts, solar and wind output, flood and climate risk.", count: weather.length, href: WEATHER_PATH, payLabel: weather.some(isComputePayable) ? `${paidWith} + free` : paidWith, payColor: "var(--muted)" }] : [];
   const catRowsHtml = [...weatherRow, ...catData].map((c) =>
     `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3h) var(--sp-4h);color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" class="ml-tap" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:var(--sp-3h) var(--sp-4h);color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${proseHtml(c.blurb, esc)}</td><td style="padding:var(--sp-3h) var(--sp-4h);text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:var(--sp-3h) var(--sp-4h);text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
   ).join("");
@@ -178,7 +184,7 @@ ${TOOL_PREVIEW_CSS}`;
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-6);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">Our tools</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure);">500+ tools an agent can call and pay for per request. ${fmtNum(freeCount)} of them run free on proof-of-work. These are <em style="color:var(--ink);font-style:normal;font-weight:500;">our own</em> tools; for every tool in the index, ours and other sellers', see <a href="/marketplace/tools" style="color:var(--ink);border-bottom:1px solid var(--accent);text-decoration:none;">all indexed tools</a>.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure);">500+ tools for your AI app or your code. ${payLineHtml({ cards, mpp: mppOffered(), attrs: 'style="color:var(--ink);border-bottom:1px solid var(--dash);text-decoration:none;"' })} ${fmtNum(freeCount)} of them are free. These are <em style="color:var(--ink);font-style:normal;font-weight:500;">our own</em> tools; for every tool in the index, ours and other sellers', see <a href="/marketplace/tools" style="color:var(--ink);border-bottom:1px solid var(--accent);text-decoration:none;">all indexed tools</a>.</p>
 
     <div class="cat-search-wrap" style="display:flex;gap:0;background:var(--card);max-width:100%;margin:var(--sp-5) 0 0;">
       <label for="cat-search" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Search tools</label>
@@ -190,7 +196,7 @@ ${TOOL_PREVIEW_CSS}`;
 
     <div class="cat-stats">
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">tools</div></div>
-      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;color:var(--ok);">${fmtNum(freeCount)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">free · proof-of-work</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;color:var(--ok);">${fmtNum(freeCount)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">free tools</div></div>
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;"><span style="color:var(--accent);">$</span>${esc(floorLabel)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">floor price</div></div>
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${catData.length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">categories</div></div>
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">0</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">api keys needed</div></div>
@@ -223,7 +229,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
     </table>
   </div>
   <p id="cat-empty" style="display:none;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);padding:var(--sp-4h) 0;text-align:center;">No categories match "<span id="cat-empty-q"></span>". Try <a href="/api/find" style="color:var(--accent);"><code>GET /api/find</code></a> for a task-level search across every tool.</p>
-  <p class="cat-note">A tool can appear under more than one category, so the column does not sum to ${fmtNum(count)}. <span style="color:var(--ok);">cpu</span> means every tool in it is payable in compute via proof-of-work; <span style="color:var(--accent);">usdc</span> means all of them cost real money; <span style="color:var(--muted);white-space:nowrap;">cpu + usdc</span> means the category mixes both.</p>
+  <p class="cat-note">A tool can appear under more than one category, so the column does not sum to ${fmtNum(count)}. ${cards ? '<span style="color:var(--accent);">card</span> means its tools are paid per call, most of them with prepaid credits you buy by card, or from a wallet; <span style="color:var(--accent);">wallet</span> means a wallet only' : '<span style="color:var(--accent);">usdc</span> means its tools are paid per call from a wallet'}; <span style="color:var(--ok);">free</span> means your machine solves a short proof-of-work instead of paying; <span style="color:var(--muted);white-space:nowrap;">${paidWith} + free</span> means the category mixes both.</p>
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
@@ -231,7 +237,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
     <div style="padding:var(--sp-6);background:var(--footer-bg);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ok);margin-bottom:var(--sp-3h);">FREE TIER</div>
       <h2 style="font-weight:700;font-size:var(--fs-2xl);margin:0 0 var(--sp-3h);color:var(--ink);">The proof-of-work free tier</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Every pure-CPU tool is payable in compute. Your machine solves a single-use sha256 puzzle (${esc(powCostPhrase())}) and the call goes through. No wallet, no funding.</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Most pure-CPU tools are payable in compute. Your machine solves a single-use sha256 puzzle (${esc(powCostPhrase())}) and the call goes through. No wallet, no funding.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># the MCP connector solves it for you
 </span>claude mcp add --transport http -s user \
   agent402 https://agent402.tools/mcp`, { name: "the install command", html: true, wrap: true, style: "margin:0 0 var(--sp-4)" })}
@@ -240,7 +246,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
     <div style="padding:var(--sp-6);background:var(--footer-bg);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">PAID TOOLS</div>
       <h2 style="font-weight:700;font-size:var(--fs-2xl);margin:0 0 var(--sp-3h);color:var(--ink);">Prices</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Anything that costs us money to run (live search, browser rendering, inference, stored memory) is priced per call and states its price in the 402 challenge. A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof), and there is no key to leak. x402 settles in ${esc(RAILS_OR)}. ${SETTLE_FIRST_SENTENCE}</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Anything that costs us money to run (live search, browser rendering, inference, stored memory) is priced per call and states its price${cards ? " on its page and" : ""} in the 402 challenge.${cards ? ' Prepaid <a href="/credits" style="color:var(--ink);border-bottom:1px solid var(--dash);text-decoration:none;">credits bought by card</a> pay for most of them with no wallet.' : ""} A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof), and there is no key to leak. x402 settles in ${esc(RAILS_OR)}. ${SETTLE_FIRST_SENTENCE}</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># price, asset and rail, before paying
 </span>curl -i "https://agent402.tools/api/search?q=x402+adoption"`, { name: "the price check", html: true, wrap: true, style: "margin:0 0 var(--sp-4)" })}
       <a href="/pricing" class="ml-tap-up" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding-bottom:var(--sp-0h);">the full price list →</a>
@@ -252,7 +258,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
   <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-3h);color:var(--on-panel);">Find a tool by task</h2>
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);">Paste the MCP URL and describe the job: the hosted connector picks the tool, solves the proof-of-work for the free tools and hands back the result. Install agent402-mcp with a wallet key and it signs the payment for every other tool too.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);">Paste the MCP URL and describe the job: the hosted connector picks the tool, solves the proof-of-work for the free tools and hands back the result. ${cards && cardCredits ? "Sign in there to pay for the other tools with credits bought by card, or install agent402-mcp with a wallet key and it signs each payment." : "Install agent402-mcp with a wallet key and it signs the payment for every other tool too."}</p>
       <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/start">Add to your agent →</a>
         <a class="btn btn-secondary on-panel" href="/playground">Try the playground</a>

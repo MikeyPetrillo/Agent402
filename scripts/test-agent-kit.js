@@ -55,7 +55,7 @@ ok(r.chunks.join("") === "The quick brown fox jumps over the lazy dog", `text-ch
   const full = await refusal({ text: "x".repeat(200_000), size: 1000, overlap: 800 });
   ok(full.status === 200 && full.count === 996 && CHUNK_MAX_OUTPUT_UNITS >= 996 * 1000, `text-chunk: the largest text at 80% overlap still answers (${full.status}, ${full.count} chunks)`);
   const tool2 = tool("text-chunk");
-  ok(tool2.description.includes(CHUNK_MAX_COUNT.toLocaleString("en-US")) && /200,000 characters/.test(tool2.discovery.inputSchema.properties.text.description) && !/500KB/.test(JSON.stringify(tool2.discovery.inputSchema)), "text-chunk: the description and schema state the bounds the handler holds");
+  ok(tool2.description.includes(CHUNK_MAX_COUNT.toLocaleString("en-US")) && /at most 100 KB/.test(tool2.discovery.inputSchema.properties.text.description) && !/500KB/.test(JSON.stringify(tool2.discovery.inputSchema)), "text-chunk: the description and schema state the bounds the handler holds");
 }
 
 // json-validate: pass + fail

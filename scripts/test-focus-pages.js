@@ -7,7 +7,7 @@
 //      answers 402 with the price the page shows; the paid call, copied off the
 //      page, is paid and served where the upstream has a stub;
 //   3. <page>/openapi.json holds the page's tools and no other, each operation
-//      as /openapi.json states it;
+//      as /openapi-full.json states it;
 //   4. the pages are in the sitemap, in /llms.txt and linked from the header.
 //
 //   node scripts/test-focus-pages.js
@@ -58,7 +58,7 @@ try {
   const get = async (p) => { const r = await fetch(rig.url + p); return { status: r.status, text: await r.text(), etag: r.headers.get("etag") }; };
   const catalog = JSON.parse((await get("/api/pricing")).text).endpoints;
   const bySlug = new Map(catalog.map((e) => [e.slug, e]));
-  const full = JSON.parse((await get("/openapi.json")).text);
+  const full = JSON.parse((await get("/openapi-full.json")).text);
   const sitemap = (await get("/sitemap-pages.xml")).text;
   const llms = (await get("/llms.txt")).text;
   const llmsFull = (await get("/llms-full.txt")).text;
@@ -113,8 +113,8 @@ try {
     const ops = Object.entries(spec.paths).flatMap(([p, o]) => Object.keys(o).map((m) => `${m.toUpperCase()} ${p}`)).sort();
     const own = listed.map((s) => `${bySlug.get(s).method} ${bySlug.get(s).path}`).sort();
     ok(ops.length > 0 && ops.join() === own.join(), `${path}/openapi.json: the page's tools and no other (${ops.length})`);
-    ok(Object.entries(spec.paths).every(([p, o]) => Object.entries(o).every(([m, op]) => JSON.stringify(op) === JSON.stringify(unmarked(full.paths[p]?.[m])))), `${path}/openapi.json: each operation is the one /openapi.json states`);
-    ok(spec.info.description === copy.lede && spec.info["x-subset"]?.full === `${new URL(full.servers[0].url).origin}/openapi.json` && spec.info["x-subset"]?.operations === ops.length, `${path}/openapi.json: names the product and the whole document`);
+    ok(Object.entries(spec.paths).every(([p, o]) => Object.entries(o).every(([m, op]) => JSON.stringify(op) === JSON.stringify(unmarked(full.paths[p]?.[m])))), `${path}/openapi.json: each operation is the one /openapi-full.json states`);
+    ok(spec.info.description === copy.lede && spec.info["x-subset"]?.full === `${new URL(full.servers[0].url).origin}/openapi-full.json` && spec.info["x-subset"]?.operations === ops.length, `${path}/openapi.json: names the product and the whole document`);
     ok((await fetch(`${rig.url}${path}/openapi.json`, { headers: { "If-None-Match": doc.etag } })).status === 304, `${path}/openapi.json: an unchanged document answers 304`);
 
     ok(new RegExp(`<loc>[^<]*${path}</loc>`).test(sitemap), `${path}: in the sitemap`);

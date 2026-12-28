@@ -16,6 +16,7 @@ import { REPO_URL, repoUrl } from "./repo-link.js";
 import { proseHtml } from "./prose-html.js";
 import { termsText } from "./terms.js";
 import { sellerAdRefundItems } from "./seller-ads-copy.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 
 export const REFUNDS_PATH = "/refunds";
 export const SUPPORT_PATH = "/support";
@@ -44,6 +45,9 @@ const HELP_CSS = `@media (max-width:900px){.hp-2col{grid-template-columns:minmax
 .hp-form{display:flex;gap:var(--sp-2);flex-wrap:wrap;max-width:var(--measure);margin:0 0 var(--sp-3h);}
 .hp-form input{flex:1 1 320px;min-width:0;font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);background:var(--card);color:var(--ink);}
 .hp-form label{flex:1 0 100%;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);}`;
+
+/** How a card buyer asks for a refund, in the words of the button they press. */
+const cardRefundLine = () => `Bought credits by card? <a href="/credits/account" style="color:var(--ink);">Sign in to your balance page</a> and press <strong>Refund the unspent balance</strong>.`;
 
 /** The clauses of a refund terms document grouped by their section, in the
  *  order the document gives them. */
@@ -83,8 +87,9 @@ export function creditsRefundSentences(baseUrl) {
 /**
  * @param {string} baseUrl
  * @param {object} doc  the refund terms document (refundTermsFullDocumentCached)
+ * @param {{ answer?: string }} [opts]  a lookup's answer (refundAnswerHtml), shown above the form
  */
-export function refundsPage(baseUrl, doc) {
+export function refundsPage(baseUrl, doc, { answer = "" } = {}) {
   const canonical = `${baseUrl}${REFUNDS_PATH}`;
   const title = "Refunds on Agent402";
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Refunds", REFUNDS_PATH]]);
@@ -101,18 +106,21 @@ export function refundsPage(baseUrl, doc) {
       <div data-quote="terms-credits">${paras.map((t) => `<p style="${P}">${esc(t)}</p>`).join("\n      ")}</div>`, [["/credits/account", "Your balance page"], ["/terms#refunds", "Terms of service"]], "credits") : "";
   const groupHtml = (g) => section(g.section, g.clauses.map((c) => `<p style="${P}" data-clause="${esc(String(c.id || ""))}">${proseHtml(c.text, esc)}</p>`).join("\n      "));
   const lookup = section("Check a payment", `
-      <p style="${P}">For a payment made from a wallet: enter the settlement transaction of the payment to see whether an amount is recorded as owed back for it and whether it was repaid. The answer is JSON.</p>
-      <form class="hp-form" action="/api/refunds" method="GET">
+      <p style="${P}">For a payment made from a wallet: enter the settlement transaction of the payment to see whether an amount is recorded as owed back for it and whether it was repaid.</p>
+      ${answer}<form class="hp-form" action="/refunds#lookup" method="POST">
         <label for="hp-tx">Transaction hash, signature or id</label>
-        <input type="text" id="hp-tx" name="tx" required autocomplete="off" spellcheck="false">
+        <input type="text" id="hp-tx" name="tx" autocomplete="off" spellcheck="false">
         <button type="submit" class="btn btn-secondary">Look it up</button>
-      </form>`, [["/terms", "Terms of service"], [REFUND_TERMS_PATH, "These rules as data"], [SUPPORT_PATH, "Support"]]);
+      </form>`, [["/terms", "Terms of service"], [REFUND_TERMS_PATH, "These rules as data"], [SUPPORT_PATH, "Support"]], "lookup");
   // The advertising terms' own items, while ads are sold or a record of one is held.
   const adItems = sellerAdRefundItems(baseUrl);
   const ads = adItems.length ? section("Ads for your own service", `
       <p style="${P}">The paragraphs below are items of the <a href="/advertising-terms#outside-services" style="color:var(--ink);">advertising terms</a>, word for word.</p>
       <div data-quote="advertising-terms">${adItems.map((t) => `<p style="${P}">${t}</p>`).join("\n      ")}</div>`, [["/advertising-terms#outside-services", "Advertising terms"]], "ads") : "";
-  const body = `${header(crumbs.nav, "Refunds.", `${esc(String(doc?.governs || "The terms of service govern."))} The paragraphs below are the refund clauses of the <a href="/terms" style="color:var(--ink);">terms of service</a>, word for word.`)}
+  // The plain way first; what the terms say, word for word, under it.
+  const legal = `${esc(String(doc?.governs || "The terms of service govern."))} The paragraphs below are the refund clauses of the <a href="/terms" style="color:var(--ink);">terms of service</a>, word for word.`;
+  const plain = creditsSalesEnabled() ? cardRefundLine() : "";
+  const body = `${header(crumbs.nav, "Refunds.", plain || legal)}${plain ? section("What the terms say", `<p style="${P}">${legal}</p>`) : ""}
 ${credits}${groups.filter(isCard).map(groupHtml).join("")}
 ${lookup}
 ${groups.filter((g) => !isCard(g)).map(groupHtml).join("")}${ads}
@@ -128,6 +136,7 @@ export function supportPage(baseUrl) {
   const description = "Where to get help with Agent402: service status, a payment or refund lookup, setup guides, security reports and the help address.";
   const mail = (a) => `<a href="mailto:${esc(a)}" style="color:var(--ink);">${esc(a)}</a>`;
   const rows = [
+    ...(creditsSalesEnabled() ? [["Bought by card?", `<p style="${P}">${cardRefundLine()} The same page shows what each balance paid for.</p>`, [["/credits/account", "Your balance page"]]]] : []),
     ["Is the service up?", `<p style="${P}">The status page shows uptime as measured from outside production.</p>`, [["/status", "Status"], ["/api/gateway-status", "Status words"]]],
     ["A payment or a refund", `<p style="${P}">The refunds page has the rules and a lookup for one transaction: it shows whether an amount is recorded as owed back and whether it was repaid.</p>`, [[REFUNDS_PATH, "Refunds"], ["/terms", "Terms of service"]]],
     ["A paid call was refused", `<p style="${P}">The payment check page diagnoses a refused payment. The how to pay page lists every way to pay and what each one needs.</p>`, [["/x402-test", "Payment check"], ["/how-to-pay", "How to pay"]]],

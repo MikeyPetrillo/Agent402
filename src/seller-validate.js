@@ -49,7 +49,8 @@ function parseDoc(raw, label) {
 }
 
 const rowView = (t) => ({
-  method: t.method || null,
+  // A verb the document does not give is not shown as one it does.
+  method: t.methodInferred ? null : t.method || null,
   route: t.route || null,
   price: t.price ?? null,
   priced: t.price != null && t.price !== "",
@@ -105,7 +106,14 @@ function whyNoRoute(doc, base, source) {
   return { cause: "no-routes", hosts, text: source === "manifest" ? "the manifest names no route on this origin. List your routes under resources" : "the document names no paid operation on this origin" };
 }
 
-function checkManifest(raw, base) {
+/** The rows a document leaves unpriced that `other` prices on the same route
+ *  are not missing a price: a crawl reads the two documents as one. */
+function pricedBy(rows, other) {
+  const there = new Set((other || []).filter((t) => t.price != null && t.price !== "").map((t) => t.route));
+  return there.size ? rows.filter((t) => (t.price != null && t.price !== "") || !there.has(t.route)) : rows;
+}
+
+function checkManifest(raw, base, openapiRows = null) {
   const origin = base.origin;
   const p = parseDoc(raw, "manifest");
   if (p.check) { const { pasted, ...check } = p.check; return { ...check, error: pasted || check.errorSummary }; }
@@ -113,14 +121,14 @@ function checkManifest(raw, base) {
   try { rows = normaliseManifestTools(p.doc, origin); } catch (e) { return { ok: false, error: `the manifest could not be read: ${String(e?.message || e).slice(0, 200)}` }; }
   const v = rowsVerdict(rows, { source: "manifest", doc: p.doc, base });
   if (!v.routes && looksLike402Body(p.doc)) return { ...v, error: "this looks like the 402 answer of a paid route, not a manifest. Send it as paymentRequired: { status: 402, body: <this> }. A manifest lists your routes under resources" };
-  return withDocument(v, p.doc, rows, base);
+  return withDocument(v, p.doc, rows, base, pricedBy(rows, openapiRows));
 }
 
 /** A verdict with what would stop a buyer from paying, the rows it was read
  *  from and whether a buyer can pay (all three kept for the comparisons
  *  below, and answered once for the whole check). */
 const ROWS = Symbol("rows"), CAN_PAY = Symbol("canPay");
-function withDocument(v, doc, rows, base) {
+function withDocument(v, doc, rows, base, unsettled = rows) {
   const read = documentVerdict(doc);
   // A route with no payment options here says nothing of whether it can be paid.
   const canPay = read.canPay === true && rows.some((t) => !Object.keys(t.payToByNetwork || {}).length) ? null : read.canPay;
@@ -128,7 +136,7 @@ function withDocument(v, doc, rows, base) {
   const others = own && rows.length ? [...addressesIn(doc).keys()].filter((h) => h.toLowerCase() !== own) : [];
   return withWarnings(v, [
     ...read.warnings,
-    ...rowWarnings(rows, { prices: !acceptsIn(doc).length }),
+    ...rowWarnings(rows, { prices: !acceptsIn(doc).length, unpricedOf: unsettled }),
     ...(others.length ? [{ field: "resource", message: `writes other routes at ${hostList(others)}. Those are not listed under ${own}`, stops: false }] : []),
   ], rows, canPay);
 }
@@ -325,8 +333,9 @@ export function validateSellerDocuments(input) {
   const base = baseOrigin(b.origin);
   if (base.error) return { status: 400, body: { ok: false, error: base.error } };
   const checks = {};
-  if (has("manifest")) checks.manifest = checkManifest(b.manifest, base);
-  if (has("openapi")) checks.openapi = checkOpenapi(b.openapi, base);
+  const openapi = has("openapi") ? checkOpenapi(b.openapi, base) : null;
+  if (has("manifest")) checks.manifest = checkManifest(b.manifest, base, openapi?.[ROWS]);
+  if (openapi) checks.openapi = openapi;
   if (has("paymentRequired")) checks.paymentRequired = checkPaymentRequired(b.paymentRequired);
   const basePath = base.named ? new URL(base.origin).pathname : "/";
   const paid = checks.paymentRequired?.[QUOTE];

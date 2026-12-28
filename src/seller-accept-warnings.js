@@ -293,7 +293,7 @@ function addressWarning(where) {
 /** Listed rows a buyer or the router cannot call as they are written.
  *  `prices`: the rows' prices were written in dollars (no payment options to
  *  read them from), so a far too high one is named here. */
-export function rowWarnings(rows, { prices = false } = {}) {
+export function rowWarnings(rows, { prices = false, unpricedOf = rows } = {}) {
   const out = [];
   if (prices) for (const t of Array.isArray(rows) ? rows : []) {
     const m = highPrice(dollarsOf(t?.price), 'A price here is in dollars: "0.01" is one cent');
@@ -303,7 +303,7 @@ export function rowWarnings(rows, { prices = false } = {}) {
     const route = typeof t?.route === "string" ? t.route : "";
     if (/\{[^{}/]{1,80}\}|\/:[A-Za-z_]/.test(route)) out.push({ route: SAFE(route, 200), field: "route", message: "holds a placeholder. It is listed, and the router does not buy from it, because it cannot fill the placeholder. Take the value in the body or the query instead", stops: false });
   }
-  const unpriced = (Array.isArray(rows) ? rows : []).filter((t) => t?.price == null || t.price === "").length;
+  const unpriced = (Array.isArray(unpricedOf) ? unpricedOf : []).filter((t) => t?.price == null || t.price === "").length;
   if (unpriced) out.push({ field: "accepts", message: `gives no price this check can read for ${unpriced === 1 ? "one route" : `${unpriced} routes`}. The price is then read from the route's own 402, so paste that 402 here too`, stops: false });
   return out;
 }

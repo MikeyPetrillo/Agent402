@@ -37,7 +37,7 @@ const ROUTES = {
   "/api/four":        { slug: "four",        usd: 0.001, input: { q: "a" },      output: { ok: true },                    answer: () => [422, { error: "bad input" }] },
   "/api/missing":     { slug: "missing",     usd: 0.001, input: { q: "a" },      output: { a: 1, b: [1] },                answer: () => [200, { c: 1 }] },
   "/api/memory":      { slug: "memory",      usd: 0.001, input: { q: "a" },      output: { keys: ["k"] },                 answer: () => [200, { keys: [] }], identityBound: true },
-  "/api/demand-radar":{ slug: "demand-radar",usd: 0.001, input: { q: "a" },      output: { radar: [1] },                  answer: () => [200, { radar: [] }] },
+  "/api/demand-radar":{ slug: "demand-radar",usd: 0.001, input: { q: "a" },      output: { topics: [1], radar: [1] },     answer: () => [200, { topics: [], radar: [] }] },
   "/api/quote-high":  { slug: "quote-high",  usd: 0.001, input: { q: "a" },      output: { ok: true },                    answer: () => [200, { ok: true }], quoteMicro: 2000 },
   "/api/binary":      { slug: "binary",      usd: 0.001, input: { q: "a" },      binary: true,                            answer: () => [200, Buffer.from("PNG...bytes")] },
   "/api/no-example":  { slug: "no-example",  usd: 0.001, input: undefined,       output: { ok: true },                    answer: () => [200, { ok: true }] },
@@ -224,9 +224,9 @@ eq(gradeAnswer(row, { status: 200, bytes: 12 }).grade, "non-json", "bytes where 
 eq(gradeAnswer(catalog.find((r) => r.slug === "binary"), { status: 200, bytes: 12 }).grade, "ok", "bytes where bytes are documented pass");
 eq(gradeAnswer(catalog.find((r) => r.slug === "binary"), { status: 200, bytes: 0 }).grade, "empty-body", "an empty binary body fails");
 eq(gradeAnswer(catalog.find((r) => r.slug === "memory"), { status: 200, body: { keys: [] } }).grade, "ok", "the payer-keyed memory reads may be empty on production");
-eq(gradeAnswer(catalog.find((r) => r.slug === "demand-radar"), { status: 200, body: { radar: [] } }).grade, "empty:radar", "a board-backed tool is NOT excused on production (the CI cold-boot excuse does not apply)");
+eq(gradeAnswer(catalog.find((r) => r.slug === "demand-radar"), { status: 200, body: { topics: [], radar: [] } }).grade, "empty:topics", "a board-backed tool is NOT excused on production (the CI cold-boot excuse does not apply)");
 eq(gradeAnswer(catalog.find((r) => r.slug === "receipts"), { status: 200, body: { total: 0, rows: [] } }).grade, "ok", "the burner's receipts may be empty: the run's own buys book internal and receipts list external rows");
-ok(!PROD_EMPTY_ARRAY_OK.has("/api/demand-radar") && !PROD_EMPTY_ARRAY_OK.has("/api/bestsellers") && !PROD_EMPTY_ARRAY_OK.has("/api/x402-trending"), "control: the production excuse list carries none of the board-backed cold-boot excuses");
+ok(PROD_EMPTY_ARRAY_OK.get("/api/demand-radar") === "radar" && !PROD_EMPTY_ARRAY_OK.has("/api/bestsellers") && !PROD_EMPTY_ARRAY_OK.has("/api/x402-trending"), "control: the production excuse list carries none of the board-backed cold-boot excuses");
 
 // ---- a full run against the stub ----------------------------------------------
 const run = (opts) => runCatalogBuy({ target, payer: fakePayer, powSecret: SECRET, tier: "all", now: JAN7, capUsd: 100, paceMs: 0, retryBackoffMs: 0, log: quiet, readBalanceUsd: async () => 50, ...opts });
@@ -251,7 +251,7 @@ const run = (opts) => runCatalogBuy({ target, payer: fakePayer, powSecret: SECRE
   eq(by["error-field"].grade, "error-field", "a 200 with an error field fails");
   eq(by.missing.grade, "missing-keys:a+b", "missing documented keys are named");
   eq(by.memory.grade, "ok", "a payer-keyed memory read may be empty");
-  eq(by["demand-radar"].grade, "empty:radar", "a board-backed tool is graded strictly on production");
+  eq(by["demand-radar"].grade, "empty:topics", "a board-backed tool is graded strictly on production");
   eq(by.binary.grade, "ok", "a binary answer passes on bytes");
   eq(by["no-example"].grade, "no-example", "the tool without an example is reported by name");
   ok(by["no-example"].status === null && !seen.some((x) => x.path === "/api/no-example"), "and is never called");

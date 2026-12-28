@@ -119,7 +119,7 @@ for (const path of ["/__operator/sales.json", "/__operator/wishes.json", "/__ope
 // 4. No served surface may leak an un-interpolated template placeholder. A
 //    quoted string where a template literal was intended shipped a literal
 //    "${RAILS_OR}" in the OpenAPI description to every crawler.
-for (const path of ["/openapi.json", "/llms.txt", "/api/pricing", "/.well-known/x402"]) {
+for (const path of ["/openapi.json", "/openapi-full.json", "/llms.txt", "/api/pricing", "/.well-known/x402"]) {
   const body = await (await fetch(`${TARGET}${path}`)).text();
   const hits = [...body.matchAll(/\$\{[A-Za-z_]/g)].length;
   ok(hits === 0, `${path} contains no un-interpolated \${...} placeholder${hits ? ` (${hits} found)` : ""}`);

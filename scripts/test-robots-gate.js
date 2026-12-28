@@ -185,7 +185,7 @@ const srv = await bootServer({
   env: { FREE_MODE: "true", ROBOTS_STUB: "1", RENDER_STATIC_READ: "on", AGENT402_MCP_MAX_PER_MIN: "999999" },
 });
 try {
-  const spec = await (await fetch(`${srv.url}/openapi.json`)).json();
+  const spec = await (await fetch(`${srv.url}/openapi-full.json`)).json();
   const opBySlug = new Map();
   for (const [path, ops] of Object.entries(spec.paths || {})) for (const [method, op] of Object.entries(ops)) {
     const slug = String(path).replace(/^\/api\//, "").replace(/^\/v1\//, "v1-");

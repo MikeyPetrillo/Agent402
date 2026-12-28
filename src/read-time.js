@@ -146,7 +146,7 @@ export function isLiveDataTool(def, { egress = false } = {}) {
 }
 
 /** The output fields a live tool declares (discovery.output.optional), typed
- *  for /openapi.json and the 402's output schema. */
+ *  for /openapi-full.json and the 402's output schema. */
 export const READ_TIME_OUTPUT_FIELDS = Object.freeze({
   [READ_TIME_FIELD]: { type: "string", description: "When this answer's data was read from its source (ISO 8601); a kept answer keeps its original read time" },
   [CACHED_FIELD]: { type: "boolean", description: "true when the data was read earlier and kept" },

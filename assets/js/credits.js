@@ -73,8 +73,11 @@
         // The page's utm_source (site-chrome.js) rides with the request and
         // with the way to the balance page (src/sale-source.js).
         var src = typeof window.a402Source === "function" ? window.a402Source() : "";
-        var r = await fetch("/credits/account/buy", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(src ? { pack: pack, source: src } : { pack: pack }) });
-        if (r.status === 401) { location.href = "/credits/account?pack=" + encodeURIComponent(pack) + (src ? "&utm_source=" + src : ""); return; }
+        // The tool the buyer came from, which the server put on the page.
+        var from = document.getElementById("back-to-tool"), tool = from ? from.getAttribute("data-back-tool") : "";
+        var body = { pack: pack }; if (src) body.source = src; if (tool) body.tool = tool;
+        var r = await fetch("/credits/account/buy", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (r.status === 401) { location.href = "/credits/account?pack=" + encodeURIComponent(pack) + (src ? "&utm_source=" + src : "") + (tool ? "&tool=" + encodeURIComponent(tool) : ""); return; }
         var j = await r.json();
         if (!r.ok || !j.url) throw new Error(j.error || "Could not start checkout");
         location.href = j.url;

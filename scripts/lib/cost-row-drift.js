@@ -197,3 +197,29 @@ export function describeLongContext(key, f) {
     ? `${key} ${f.unit}: long-context tier missing, upstream bills more from ${f.aboveTokens} prompt tokens`
     : `${key} ${f.unit}: under at >=${f.aboveTokens} prompt tokens (long-context tier below the upstream price)`;
 }
+
+// ---- price sort on a flat tier (rule 4) --------------------------------------
+// A tier's `priceSortModels` (src/tools/llm-gateway-kit.js) names the models
+// with a live endpoint inside the tier's bound and above their cost row.
+
+/** What to do about a flat-tier model with an endpoint above its row. `reasons`
+ *  are flatRowFit's, `listed` whether the tier's list already names the model.
+ *  Names ids only: no rate, so the line may go in a public log. */
+export function describeDearEndpoint({ tierSlug, id, reasons = [], listed = false }) {
+  if (!reasons.length) return "its row is under the live listing: read the endpoints and correct the row";
+  const other = reasons.filter((r) => r !== "not_sorted");
+  if (other.length) return `${other.join(", ")}: a price sort cannot help, no endpoint this call needs fits its row; it needs a cost row of its own`;
+  if (listed) return "listed in priceSortModels but the price sort is not sent (OPENROUTER_PROVIDER_SORT)";
+  return `to accept it, add { id: "${id.split(":")[0]}", dearEndpoint: "<endpoint tag>", read: "<today>" } to priceSortModels of "${tierSlug}" in src/tools/llm-gateway-kit.js (cheaper hosts are then preferred), or correct its cost row`;
+}
+
+/** The `priceSortModels` entries a tier no longer needs: no live model under
+ *  the id (or a tagged variant) has an endpoint above its row there. `readings`
+ *  are `{ id, read, above }`, one per live model the tier admits; an entry with
+ *  a model whose endpoints could not be read is never called removable. */
+export function removablePriceSorts(entries, readings) {
+  return (entries || []).filter((e) => {
+    const mine = (readings || []).filter((r) => r.id.split(":")[0] === e.id);
+    return mine.every((r) => r.read === true && r.above !== true);
+  });
+}

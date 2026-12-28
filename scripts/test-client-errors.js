@@ -65,9 +65,10 @@ const CLIENT_BASED = {
     const files = JSON.parse(read(`adapters/${a}/package.json`)).files;
     ok(files.includes("errors.js") && files.includes("errors.d.ts"), `adapters/${a} ships errors.js and errors.d.ts`);
   }
-  for (const f of ["settings.js", "async-job.js"]) for (const a of STANDALONE) {
+  for (const f of ["settings.js", "async-job.js", "whole-answer.js"]) for (const a of STANDALONE) {
     ok(read(`adapters/${a}/${f}`) === read(`client/${f}`) && JSON.parse(read(`adapters/${a}/package.json`)).files.includes(f), `adapters/${a}/${f} is client/${f}, byte for byte, and ships`);
   }
+  for (const d of ["mcp", "openclaw"]) ok(read(`${d}/whole-answer.js`) === read("client/whole-answer.js") && JSON.parse(read(`${d}/package.json`)).files.includes("whole-answer.js"), `${d}/whole-answer.js is client/whole-answer.js, byte for byte, and ships`);
   ok(!/^import /m.test(canon), "errors.js imports nothing, so a copy stands alone");
   ok(JSON.parse(read("client/package.json")).files.includes("errors.js"), "agent402-client ships errors.js");
   const codes = Object.values(sdk.ERROR_CODES);

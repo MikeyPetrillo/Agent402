@@ -85,7 +85,8 @@
 // re-send that reaches the other replica reads the book and the replay guard
 // (both shared) and is refused as already used; it does not run again.
 import { createHash, randomUUID } from "node:crypto";
-import { bodyDigestOf } from "./body-digest.js";
+import { bodyDigestOf, bodyDigestAsSentOf } from "./body-digest.js";
+import { usedPaymentError } from "./used-payment.js";
 import { verifyTypedData, parseCompactSignature, compactSignatureToSignature, serializeSignature } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC_DOMAIN_BY_NETWORK } from "./evm-usdc-domain.js";
@@ -107,6 +108,7 @@ import { saleLocationOf } from "./buyer-location.js";
 import { responseOnce } from "./response-events.js";
 import { ownOriginOnlyRefusalOf } from "./own-origin-only.js";
 import { referralSlugsOf } from "./referral-slugs.js";
+import { isExamplePointerNote, shortenedExampleLength } from "./openapi-request.js";
 import { buyerCausedRefusalCode } from "./refused-credential-gate.js";
 
 export const REFERRAL_NETWORK = "eip155:8453";
@@ -935,13 +937,13 @@ export function referralReplayKey(auth) {
  * and an Idempotency-Key (a header an intermediary may set per request).
  * A body that cannot be digested is bound to a value nothing else matches.
  */
-export function referralCallDigestOf(req) {
+export function referralCallDigestOf(req, { asSent = false } = {}) {
   const b = req?.body;
   let body = "-";
   try {
     if (Buffer.isBuffer(b)) body = b.length ? `bytes:${createHash("sha256").update(b).digest("hex")}` : "-";
     else if (typeof b === "string") body = b.length ? `text:${createHash("sha256").update(b, "utf8").digest("hex")}` : "-";
-    else if (b && typeof b === "object" && Object.keys(b).length) body = bodyDigestOf(req);
+    else if (b && typeof b === "object" && Object.keys(b).length) body = asSent ? bodyDigestAsSentOf(req) : bodyDigestOf(req);
   } catch { body = `unreadable:${randomUUID()}`; }
   const url = String(req?.originalUrl || req?.url || "");
   const qs = url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";
@@ -2124,9 +2126,9 @@ export function createReferralGate({
   // dropped.
   const refListingText = (v) => {
     if (typeof v !== "string") return v;
-    if (/^full example in \/openapi\.json$/.test(v)) return "example shortened to fit the listing";
-    const short = /^<(\d+) characters; the full example is in \/openapi\.json>$/.exec(v);
-    return short ? `<${short[1]} characters>` : v;
+    if (isExamplePointerNote(v)) return "example shortened to fit the listing";
+    const length = shortenedExampleLength(v);
+    return length === null ? v : `<${length} characters>`;
   };
   function refListingCopy(value, depth = 0) {
     if (typeof value === "string") return withoutPointers(refListingText(value));
@@ -2817,7 +2819,10 @@ export function createReferralGate({
     // it was paid for (referralCallDigestOf). Worked out once, and only for a
     // request that carries a payment whose signature verified.
     const callDigest = referralCallDigestOf(req);
-    const consumed = () => { counters.replays++; res.setHeader("X-Payment-Replay", "consumed"); return res.status(409).json({ error: "Payment authorization already used. Each payment authorization (nonce) is single-use - sign a fresh authorization to make another paid call.", reason: "consumed" }); };
+    // An answer kept before a body's fields were read in sorted order names
+    // its call as it was sent.
+    const isThisCall = (digest) => digest === callDigest || digest === referralCallDigestOf(req, { asSent: true });
+    const consumed = () => { counters.replays++; res.setHeader("X-Payment-Replay", "consumed"); return res.status(409).json({ error: usedPaymentError("consumed"), reason: "consumed" }); };
     // Not handed out to this request: nothing is read, settled, marked or
     // closed for it, so what is owed for the answer stays owed.
     const withheld = (text) => { try { return answerWithheld(def, JSON.parse(text)); } catch { return null; } };
@@ -2828,7 +2833,7 @@ export function createReferralGate({
       // Nothing is read, settled, marked or closed for it, so the entry stays
       // the buyer's (a re-send of the paid call is served; an answer never
       // delivered is still owed back by the sweep).
-      if (held.callDigest !== callDigest) { counters.resendOtherCall++; return consumed(); }
+      if (!isThisCall(held.callDigest)) { counters.resendOtherCall++; return consumed(); }
       { const w = withheld(held.text); if (w) return res.status(403).json(scrub(w)); }
       return resend(req, res, held);
     }
@@ -2846,7 +2851,7 @@ export function createReferralGate({
       // served to no request: the entry is left open as it is, so a charged
       // buyer's refund is written by the sweep once the answer is past its
       // retention, and nothing a request sends can mark it delivered.
-      if (stored.callDigest !== callDigest) { counters.resendOtherCall++; return consumed(); }
+      if (!isThisCall(stored.callDigest)) { counters.resendOtherCall++; return consumed(); }
       { const w = withheld(stored.text); if (w) return res.status(403).json(scrub(w)); }
       // The answer was stored at rest for the open entry (this process
       // restarted, or dropped it from memory): restored, and served by the
@@ -2992,7 +2997,7 @@ export function createReferralGate({
       if (verdict !== "ok") {
         counters.replays++;
         res.setHeader("X-Payment-Replay", verdict);
-        return res.status(409).json({ error: "Payment authorization already used. Each payment authorization (nonce) is single-use - sign a fresh authorization to make another paid call.", reason: verdict });
+        return res.status(409).json({ error: usedPaymentError(verdict), reason: verdict });
       }
       claimed = true;
 
@@ -3129,9 +3134,11 @@ export function createReferralGate({
           const json = res.json.bind(res);
           const status = Number(err?.statusCode);
           const ownInput = status >= 400 && status < 500 && !notCallersInput(err, 0);
+          // This run's authorization was claimed here and never sent to settle.
+          const withNoCharge = (body) => (body && typeof body === "object" && !Array.isArray(body) && body.charged === undefined ? { ...body, charged: false } : body);
           res.json = (body) => json(scrub(ownInput && body && typeof body === "object" && !Array.isArray(body)
-            ? { ...body, expected: def.discovery?.inputSchema?.properties || {}, required: def.discovery?.inputSchema?.required || [], example: def.discovery?.input || {} }
-            : body));
+            ? withNoCharge({ ...body, expected: def.discovery?.inputSchema?.properties || {}, required: def.discovery?.inputSchema?.required || [], example: def.discovery?.input || {} })
+            : withNoCharge(body)));
           sendToolError(res, err, def.slug);
         }
         return undefined;

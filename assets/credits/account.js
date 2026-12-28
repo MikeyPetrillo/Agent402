@@ -51,7 +51,16 @@
   function callsText(n) { n = Number(n) || 0; return n + (n === 1 ? " call" : " calls"); }
   function post(path, body) {
     return fetch(API + path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) })
-      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; return j; }); });
+      .then(function (r) { return r.json().catch(function () { return null; }).then(function (j) {
+        // Not an answer of ours: while the server restarts the host's edge answers
+        // 502 {"status":"error","message":"Application failed to respond"}, or a proxy
+        // a page of its own. What was asked may have been done: a dropped connection.
+        var said = j && typeof j.error === "string" ? j.error : "";
+        if (!j || typeof j !== "object" || !r.ok && !said && (r.status >= 500 || !j.message || j.status === "error") || r.status >= 500 && r.status !== 503 && !/\s/.test(said)) throw new Error("answer");
+        // Turned away at our door with a machine's word ("busy"): never taken.
+        if (!r.ok && said && !/\s/.test(said)) j.error = "We could not take this just now, so nothing changed. Try again in a moment.";
+        j._status = r.status; return j;
+      }); });
   }
 
   // The pack chosen on /credits (?pack=), carried through the sign-in.
@@ -59,9 +68,12 @@
   // The utm_source this page was opened with, in the shape src/sale-source.js
   // keeps (the server drops any name not on its list); never stored.
   var saleSource = (function () { try { var v = new URLSearchParams(location.search).get("utm_source") || ""; return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(v) ? v : ""; } catch (e) { return ""; } })();
+  // The tool the buyer came from, as the server put it on the page (src/credits-run.js toolCameFrom).
+  var fromTool = (function () { var e = document.getElementById("back-to-tool"); return e ? e.getAttribute("data-back-tool") || "" : ""; })();
+  function withTool(b) { if (fromTool) b.tool = fromTool; return b; }
   // Both ride the sign-in, so the emailed link (opened with neither in its
   // address) lands in a session that still holds them.
-  function signInBody(email) { var b = { email: email }; if (chosenPack) b.pack = chosenPack; if (saleSource) b.source = saleSource; return b; }
+  function signInBody(email) { var b = { email: email }; if (chosenPack) b.pack = chosenPack; if (saleSource) b.source = saleSource; return withTool(b); }
   // ---- signed out: the email form, then the code form, from the page's templates
   function signInForm() {
     var tpl = document.getElementById("acct-signin");
@@ -131,6 +143,9 @@
     fetch(API + "/history.json?key=" + encodeURIComponent(keyId), { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (hist) {
       if (!hist) return;
       wrap.textContent = "";
+      // A tool by its name, linked to its page; a slug the catalog no longer lists as it is.
+      var names = hist.names || {};
+      function toolCell(slug) { return Object.prototype.hasOwnProperty.call(names, slug) ? h("a", { href: "/tools/" + encodeURIComponent(slug), text: names[slug] }) : h("code", { text: slug }); }
       // Today against the balance's own limits, and when they reset (hist.today, src/credits.js todayOf).
       var t = hist.today;
       if (t) wrap.appendChild(h("div", { class: "acct-section" }, [
@@ -147,18 +162,18 @@
         h("h3", { text: "Spent by tool" }),
         byTool.length ? h("div", { class: "tablewrap" }, [h("table", null, [
           h("thead", null, [h("tr", null, [h("th", { text: "Tool" }), h("th", { text: "Calls" }), h("th", { text: "Spent" })])]),
-          h("tbody", null, byTool.map(function (t) { return h("tr", null, [h("td", null, [h("code", { text: t.tool })]), h("td", { text: String(t.calls) }), h("td", { text: usdFine(t.spentUsd) })]); })),
+          h("tbody", null, byTool.map(function (t) { return h("tr", null, [h("td", null, [toolCell(t.tool)]), h("td", { text: String(t.calls) }), h("td", { text: usdFine(t.spentUsd) })]); })),
         ])]) : h("p", { text: "No calls yet." }),
       ]));
       var rows = (hist.holds || []).concat(hist.rows || []);
       var NAMES = { charge: "Charge", purchase: "Purchase", starter: "Starter balance (promotional)", topup: "Top-up", refund: "Refund", hold: "Held for a call", key: "New key issued", revoked: "Key revoked", repaid: "Charge repaid" };
       wrap.appendChild(h("div", { class: "acct-section" }, [
         h("h3", { text: "Activity" }),
-        rows.length ? h("div", { class: "tablewrap" }, [h("table", null, [
+        rows.length ? h("div", { class: "tablewrap" }, [h("table", { class: "acct-activity" }, [
           h("thead", null, [h("tr", null, [h("th", { text: "Date" }), h("th", { text: "What" }), h("th", { text: "Tool" }), h("th", { text: "Amount" })])]),
           h("tbody", null, rows.slice(0, 100).map(function (r) {
             var sign = r.type === "charge" || r.type === "refund" || r.type === "hold" ? "-" : r.type === "key" || r.type === "revoked" ? "" : "+";
-            return h("tr", null, [h("td", { text: String(r.at).slice(0, 16).replace("T", " ") }), h("td", { text: NAMES[r.type] || r.type }), h("td", null, r.tool ? [h("code", { text: r.tool })] : []), h("td", { text: r.type === "key" || r.type === "revoked" ? "" : sign + usdFine(r.amountUsd) })]);
+            return h("tr", null, [h("td", { text: String(r.at).slice(0, 16).replace("T", " ") }), h("td", { text: NAMES[r.type] || r.type }), h("td", null, r.tool ? [toolCell(r.tool)] : []), h("td", { text: r.type === "key" || r.type === "revoked" ? "" : sign + usdFine(r.amountUsd) })]);
           })),
         ])]) : h("p", { text: "Nothing yet." }),
         hist.historyFrom ? h("p", { text: "The page keeps the latest entries; the totals by tool cover every call." }) : null,
@@ -175,8 +190,8 @@
         h("div", { class: "acct-row" }, [h("button", { class: "btn btn-secondary", type: "button", disabled: b.balanceUsd > 0 ? null : true, onclick: function (e) {
           if (!window.confirm("Refund the unspent balance to the payment method that paid and close this balance?")) return;
           var btn = e.currentTarget; btn.disabled = true;
-          post("/refund", { key: b.keyId }).then(function (j) { msg(card, j.message || j.error || "", j._status >= 400); if (j._status < 400) setTimeout(load, 1200); else btn.disabled = false; })
-            .catch(function () { btn.disabled = false; msg(card, "Could not take the refund request.", true); });
+          post("/refund", { key: b.keyId }).then(function (j) { if (j._status < 400) { done(j.message); return; } msg(card, j.error || j.message, true); btn.disabled = false; })
+            .catch(function () { btn.disabled = false; msg(card, "The connection dropped, so we cannot say here whether the refund was made. Reload this page to see; a balance is refunded once at most.", true); });
         } }, ["Refund the unspent balance"])]),
       ]);
   }
@@ -193,18 +208,19 @@
       b.heldUsd > 0 ? h("span", { text: "Held " + usdFine(b.heldUsd) }) : null, h("span", { text: callsText(b.calls) }),
     ]));
     var actions = h("div", { class: "acct-row" });
-    if (open && b.starter === true) actions.appendChild(h("p", { text: "A starter balance cannot be topped up. Buy credits below as a balance of their own." }));
+    if (open && b.starter === true) actions.appendChild(h("p", { text: "A starter balance cannot be topped up. Buy credits above as a balance of their own." }));
     if (open && b.starter !== true) {
+      // One form buys credits (buyBlock): this button takes the buyer to it with this balance chosen.
       var fits = packs.filter(function (p) { return p.usd <= b.roomUsd + 1e-9; });
-      var sel = h("select", { id: "pack-" + b.keyId, disabled: fits.length ? null : true }, fits.length ? fits.map(function (p) { return h("option", { value: p.id, text: "Add " + usd(p.usd) }); }) : [h("option", { text: "No room under the cap" })]);
-      actions.appendChild(h("label", { for: "pack-" + b.keyId }, ["Top up (room for " + usd(b.roomUsd) + ")", sel]));
-      actions.appendChild(h("button", { class: "btn btn-primary", type: "button", disabled: fits.length ? null : true, onclick: function (e) {
-        var btn = e.currentTarget; btn.disabled = true; msg(card, "Opening checkout...");
-        post("/top-up", { key: b.keyId, pack: sel.value }).then(function (j) {
-          if (j.url) { location.href = j.url; return; }
-          btn.disabled = false; msg(card, j.error || "Could not start checkout.", true);
-        }).catch(function () { btn.disabled = false; msg(card, "Could not start checkout.", true); });
-      } }, ["Add to balance"]));
+      actions.appendChild(h("button", { class: "btn btn-secondary", type: "button", disabled: fits.length ? null : true, onclick: function () {
+        var to = document.getElementById("buy-to"), pack = document.getElementById("buy-pack");
+        if (!to || !pack) return;
+        if (!fits.some(function (p) { return p.id === pack.value; })) pack.value = fits[fits.length - 1].id;
+        to.value = b.keyId;
+        to.dispatchEvent(new Event("change"));
+        pack.focus();
+        pack.closest(".acct-card").scrollIntoView({ block: "center" });
+      } }, [fits.length ? "Add to this balance" : "No room to add more"]));
     }
     actions.appendChild(h("a", { class: "btn btn-secondary", href: API + "/history.csv?key=" + encodeURIComponent(b.keyId), download: "agent402-credits-" + b.keyId + ".csv" }, ["Download CSV"]));
     card.appendChild(actions);
@@ -221,7 +237,7 @@
             btn.disabled = false;
             if (j.key) { keyBox.textContent = ""; keyBox.appendChild(h("pre", { class: "acct-key", text: j.key })); keyBox.appendChild(h("div", { class: "acct-row" }, [copyKeyButton(j.key)])); keyBox.appendChild(h("p", { text: "Copy it now: it is not stored and will not be shown again." })); return; }
             msg(card, j.error || "Could not issue a new key.", true);
-          }).catch(function () { btn.disabled = false; msg(card, "Could not issue a new key.", true); });
+          }).catch(function () { btn.disabled = false; msg(card, "The connection dropped, so the new key did not reach this page. The old key may have stopped working: issue a new key again.", true); });
         } }, ["Issue a new key"])]),
         keyBox,
       ]));
@@ -239,7 +255,7 @@
             var btn = e.currentTarget; btn.disabled = true;
             post("/limits", { key: b.keyId, dailyUsd: daily.value === "" ? null : Number(daily.value), perCallUsd: perCall.value === "" ? null : Number(perCall.value) }).then(function (j) {
               btn.disabled = false; msg(card, j._status === 200 ? "Limits saved." : j.error || "Could not save the limits.", j._status !== 200);
-            }).catch(function () { btn.disabled = false; msg(card, "Could not save the limits.", true); });
+            }).catch(function () { btn.disabled = false; msg(card, "The connection dropped, so the limits may not be saved. Press Save limits again.", true); });
           } }, ["Save limits"]),
         ]),
       ]));
@@ -249,12 +265,12 @@
         h("div", { class: "acct-row" }, [h("button", { class: "btn btn-secondary", type: "button", onclick: function (e) {
           if (!window.confirm("Revoke this key? It stops working at once.")) return;
           var btn = e.currentTarget; btn.disabled = true;
-          post("/revoke", { key: b.keyId }).then(function (j) { msg(card, j.message || j.error || "", j._status >= 400); if (j._status < 400) setTimeout(load, 1200); else btn.disabled = false; })
-            .catch(function () { btn.disabled = false; msg(card, "Could not revoke the key.", true); });
+          post("/revoke", { key: b.keyId }).then(function (j) { if (j._status < 400) { done(j.message); return; } msg(card, j.error || j.message, true); btn.disabled = false; })
+            .catch(function () { btn.disabled = false; msg(card, "The connection dropped, so the key may still work. Press Revoke the key again.", true); });
         } }, ["Revoke the key"])]),
       ]));
       var lowUsd = typeof b.lowNoticeUsd === "number" ? b.lowNoticeUsd : lowNoticeUsd;
-      var cb = h("input", { type: "checkbox", checked: b.lowNotice ? true : null, onchange: function () { post("/low-notice", { key: b.keyId, on: cb.checked }); } });
+      var cb = h("input", { type: "checkbox", checked: b.lowNotice ? true : null, onchange: function () { post("/low-notice", { key: b.keyId, on: cb.checked }).then(function (j) { if (j._status >= 400) throw new Error("answer"); }).catch(function () { msg(card, "That change may not be saved. Reload this page to see.", true); }); } });
       card.appendChild(h("div", { class: "acct-section" }, [h("label", { class: "acct-check" }, [cb, typeof lowUsd === "number" ? "Low-balance and spending-limit emails (balance under " + usd(lowUsd) + (typeof b.lowNoticeUsd === "number" && b.lowNoticeUsd < lowNoticeUsd ? ", a quarter of what you last added" : "") + ", or a call refused by the daily limit)" : "Low-balance and spending-limit emails"])]));
     }
     // A revoked or switched-off balance keeps its unspent balance refundable.
@@ -271,7 +287,7 @@
   function startCheckout(card, btn, pack, addTo) {
     if (btn) btn.disabled = true;
     msg(card, "Opening checkout...");
-    var asked = addTo ? post("/top-up", { key: addTo, pack: pack }) : post("/buy", saleSource ? { pack: pack, source: saleSource } : { pack: pack });
+    var asked = addTo ? post("/top-up", withTool({ key: addTo, pack: pack })) : post("/buy", withTool(saleSource ? { pack: pack, source: saleSource } : { pack: pack }));
     asked.then(function (j) {
       if (j.url) { location.href = j.url; return; }
       if (btn) btn.disabled = false; msg(card, j.error || "Could not start checkout.", true);
@@ -290,6 +306,7 @@
     return fit ? fit.keyId : "";
   }
   if (typeof window !== "undefined") window.a402CreditsBuyTarget = { addable: addable, defaultTarget: defaultTarget };
+  function leftName(b) { return balanceName(b) + " (" + usdFine(b.balanceUsd) + " left)"; }
   function buyBlock(packs, cont, useNote, balances) {
     var want = cont || chosenPack;
     var card = h("div", { class: "acct-card" });
@@ -297,11 +314,11 @@
     var usdOf = function (id) { for (var i = 0; i < packs.length; i++) if (packs[i].id === id) return packs[i].usd; return 0; };
     var sel = h("select", { id: "buy-pack", disabled: packs.length ? null : true }, packs.length ? packs.map(function (p) { return h("option", { value: p.id, selected: p.id === want ? true : null, text: usd(p.usd) }); }) : [h("option", { text: "Not on sale" })]);
     // A returning buyer adds to the balance they hold unless they choose otherwise.
-    var to = mine.length ? h("select", { id: "buy-to" }, mine.map(function (b) { return h("option", { value: b.keyId, text: balanceName(b) + " (" + usdFine(b.balanceUsd) + " left)" }); }).concat([h("option", { value: "", text: "A separate balance with its own key" })])) : null;
+    var to = mine.length ? h("select", { id: "buy-to" }, mine.map(function (b) { return h("option", { value: b.keyId, text: leftName(b) }); }).concat([h("option", { value: "", text: "A separate balance with its own key" })])) : null;
     var chose = false;
     function aim() { if (to && !chose) to.value = defaultTarget(balances, usdOf(sel.value)); }
     if (to) { to.addEventListener("change", function () { chose = true; }); sel.addEventListener("change", aim); }
-    card.appendChild(h("div", { class: "acct-section", style: "margin-top:0" }, [
+    card.appendChild(h("div", { class: "acct-section" }, [
       h("h2", { text: "Buy credits" }),
       h("p", { text: mine.length
         ? "Adding to a balance you hold keeps its key, so nothing you have set up needs to change. A separate balance comes with a new key of its own, shown once after you pay and emailed to you. Your bank may ask you to confirm the payment."
@@ -343,9 +360,13 @@
       if (!c.apps || !c.apps.length) { sec.appendChild(h("p", { text: "No apps are connected." })); bind(wrap); return; }
       c.apps.forEach(function (a) {
         var card = h("div", { class: "acct-card", "data-app": a.id });
-        card.appendChild(h("div", { class: "acct-head" }, [h("span", { class: "acct-id", text: a.app }), h("span", { class: "acct-state ok", text: "Connected" })]));
+        // An app whose balance was refunded, closed or switched off is still
+        // signed in but pays for nothing, and says so.
+        var bal = allBalances.filter(function (x) { return x.keyId === a.keyId; })[0], pays = !!bal && !bal.refund && !bal.disabled;
+        card.appendChild(h("div", { class: "acct-head" }, [h("span", { class: "acct-id", text: a.app }), h("span", { class: "acct-state " + (pays ? "ok" : "warn"), text: pays ? "Connected" : "Not paying" })]));
+        if (!pays) card.appendChild(h("p", { class: "acct-app-off", text: (bal && bal.refund ? "Its balance was refunded and is closed" : bal && bal.revoked ? "The key of its balance was revoked" : "Its balance is closed") + ", so paid tools do not run in this app. Disconnect it, then connect it again and pick an open balance." }));
         card.appendChild(h("div", { class: "acct-meta" }, [
-          h("span", { text: balanceName(allBalances.filter(function (x) { return x.keyId === a.keyId; })[0] || { keyId: a.keyId }) }), h("span", { text: "Spent today " + usdFine(a.spentTodayUsd) + " of " + usd(a.capUsd) }),
+          h("span", { text: balanceName(bal || { keyId: a.keyId }) }), h("span", { text: "Spent today " + usdFine(a.spentTodayUsd) + " of " + usd(a.capUsd) }),
           h("span", { text: "Connected " + when(a.createdAt) }), h("span", { text: "Last used " + when(a.lastUsedAt) }),
           a.lastNetwork ? h("span", { text: "From " + a.lastNetwork }) : null,
         ]));
@@ -353,12 +374,12 @@
         card.appendChild(h("div", { class: "acct-row" }, [
           h("label", { for: "cap-" + a.id }, ["Daily cap (USD, up to " + usd(c.capMaxUsd) + ")", cap]),
           h("button", { class: "btn btn-secondary", type: "button", onclick: function () {
-            post("/connected/cap", { id: a.id, capUsd: cap.value }).then(function (j) { msg(card, j.ok ? "Cap saved: " + usd(j.capUsd) + " a day." : j.error || "Could not change the cap.", !j.ok); });
+            post("/connected/cap", { id: a.id, capUsd: cap.value }).then(function (j) { msg(card, j.ok ? "Cap saved: " + usd(j.capUsd) + " a day." : j.error || "Could not change the cap.", !j.ok); }).catch(function () { msg(card, "The connection dropped, so the cap may not be saved. Press Save cap again.", true); });
           } }, ["Save cap"]),
           h("button", { class: "btn btn-secondary", type: "button", onclick: function (e) {
             if (!window.confirm("Disconnect " + a.app + "? It stops paying from your credits at once.")) return;
             var btn = e.currentTarget; btn.disabled = true;
-            post("/connected/revoke", { id: a.id }).then(function (j) { if (j.ok) connectedApps(wrap); else { btn.disabled = false; msg(card, j.error || "Could not disconnect.", true); } });
+            post("/connected/revoke", { id: a.id }).then(function (j) { if (j.ok) connectedApps(wrap); else { btn.disabled = false; msg(card, j.error || "Could not disconnect.", true); } }).catch(function () { btn.disabled = false; msg(card, "The connection dropped, so this app may still be connected. Press Disconnect again.", true); });
           } }, ["Disconnect"]),
         ]));
         card.appendChild(h("div", { class: "acct-msg", "aria-live": "polite" }));
@@ -367,16 +388,15 @@
       bind(wrap);
     }).catch(function () {});
   }
-  // The balance the start examples run on (src/credits-start.js): the one just
-  // topped up, else the newest open one with few calls; a link that names an
-  // example takes any open one.
+  // The balance the examples and the search run on (src/credits-start.js): the
+  // one just topped up, else the newest open one.
   var justAdded = "";
   function startOn(balances) {
     var S = window.a402CreditsStart;
     if (!S) return null;
     var open = balances.filter(function (b) { return !b.disabled && !b.refund && b.balanceUsd > 0; }).sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
-    var b = open.filter(function (x) { return justAdded && x.keyId === justAdded; })[0] || open.filter(function (x) { return (x.calls || 0) < S.few(); })[0] || (S.asked() ? open[0] : null);
-    return b ? { keyId: b.keyId, open: S.asked(), many: open.length > 1, name: balanceName(b) } : null;
+    var b = open.filter(function (x) { return justAdded && x.keyId === justAdded; })[0] || open[0];
+    return b ? { keyId: b.keyId, open: S.asked(), tool: S.askedTool(), many: open.length > 1, name: balanceName(b) } : null;
   }
   // What the page says of a top-up that added nothing. The claim's
   // `refunded` is true only once the refund was sent; false or null means it
@@ -391,40 +411,68 @@
     if (c.held === true) return why + ". The top-up was not added.";
     return why + ". " + (c.refunded === true ? "The top-up was not added and was refunded in full." : c.awaitingApproval === true ? "The top-up was not added and will be refunded in full in USDC to the wallet that paid, once we approve the refund." : "The top-up was not added and will be refunded in full to the payment method that paid.");
   }
-  // What a top-up that landed said, kept across the redraw that follows it.
-  var addedNote = "";
+  // What is left to spend, under the page's title: the sum of the open
+  // balances, and how many calls it is about good for when there is one.
+  function balanceGlance(balances) {
+    var open = balances.filter(function (b) { return !b.disabled && !b.refund; });
+    if (!balances.length) return h("div", { class: "acct-now", hidden: true });
+    var total = open.reduce(function (n, b) { return n + Number(b.balanceUsd || 0); }, 0);
+    var one = open.length === 1 ? open[0] : null;
+    return h("div", { class: "acct-now" }, [
+      h("p", { class: "acct-now-k", text: "Left to spend" }),
+      h("p", { class: "acct-now-amt", text: usdFine(total) }),
+      h("p", { class: "acct-now-of", text: !open.length ? "No balance is open. Buy credits below to start a new one." : one ? (one.callsLeft && one.callsLeft.text ? one.callsLeft.text + "." : balanceName(one)) : "Across " + open.length + " balances, listed below." }),
+    ]);
+  }
+  // What a top-up, a refund or a revoked key said, under the amount and kept
+  // across the redraw that follows it.
+  var pageNote = "", pageNoteNew = false;
+  function done(text) { pageNote = text || ""; pageNoteNew = true; load(); }
   function render(s) {
     root.textContent = "";
+    var news = document.getElementById("nl-balance"); // the news box below: the address typed for them, the box left unticked
+    if (news && !news.value) news.value = s.email;
+    var lede = document.querySelector(".page-head .lede"); // the way in; signed in, the amount takes its place
+    if (lede) lede.hidden = true;
     var head = h("div", { class: "acct-head" }, [
       h("p", { class: "acct-msg", text: "Signed in as " + s.email }),
-      h("button", { class: "btn btn-secondary btn-sm", type: "button", onclick: function () { post("/sign-out").then(function () { location.reload(); }); } }, ["Sign out"]),
+      h("button", { class: "btn btn-secondary btn-sm", type: "button", onclick: function () { post("/sign-out").catch(function () {}).then(function () { if (window.a402CreditsRun) window.a402CreditsRun.forget(); location.reload(); }); } }, ["Sign out"]),
     ]);
     root.appendChild(head);
-    if (addedNote) root.appendChild(h("p", { class: "acct-msg", role: "status", text: addedNote }));
+    var said = h("p", { class: "acct-note", role: "status", tabindex: "-1", text: pageNote });
+    if (pageNote) root.appendChild(said);
+    // Back from a checkout that was left without paying (the cancel address, src/credits.js).
+    if (new URLSearchParams(location.search).has("canceled")) root.appendChild(h("p", { class: "acct-note", id: "checkout-note", role: "status", text: "Checkout was canceled. Your card was not charged." }));
     var topup = new URLSearchParams(location.search).get("topup");
     if (topup) {
       var note = h("p", { class: "acct-msg", "aria-live": "polite", text: "Adding your top-up..." });
       root.appendChild(note);
       fetch("/api/credits/claim?session=" + encodeURIComponent(topup)).then(function (r) { return r.json(); }).then(function (c) {
-        if (c.status === "topped_up") { justAdded = c.keyId || ""; addedNote = usd(c.addedUsd) + " added. Balance now " + usdFine(c.balanceUsd) + "."; note.textContent = addedNote; history.replaceState(null, "", location.pathname); load(); return; }
+        if (c.status === "topped_up") { justAdded = c.keyId || ""; pageNote = usd(c.addedUsd) + " added. Balance now " + usdFine(c.balanceUsd) + "."; note.textContent = pageNote; history.replaceState(null, "", location.pathname + (fromTool ? "?tool=" + encodeURIComponent(fromTool) : "")); load(); return; }
         note.className = "acct-msg bad";
         note.textContent = topupNotAdded(c);
-      }).catch(function () {});
+      }).catch(function () { note.className = "acct-msg bad"; note.textContent = topupNotAdded({}); });
     }
     allBalances = s.balances || [];
+    // What is left comes first; each balance's own card is further down.
+    var glance = balanceGlance(allBalances);
+    root.insertBefore(glance, head);
     // Connected apps sit above the balances, so an app user sees first what
     // pays for their app (the section is absent while the connector is off).
     var apps = h("div");
     var on = s.continuePack ? null : startOn(allBalances);
     if (on) {
       // After a run the balance's card is drawn again from the server: amount, spent, calls and history.
-      var sec = window.a402CreditsStart.mount(root, { keyId: on.keyId, open: on.open, onRun: function () {
+      var sec = window.a402CreditsStart.mount(root, { keyId: on.keyId, open: on.open, tool: on.tool, onRun: function () {
         fetch(API + "/session.json", { credentials: "same-origin" }).then(function (r) { return r.status === 200 ? r.json() : null; }).then(function (t) {
           var b = t && (t.balances || []).filter(function (x) { return x.keyId === on.keyId; })[0];
           var old = root.querySelector('.acct-card[data-key="' + on.keyId + '"]');
           if (!b || !old) return;
           allBalances = t.balances;
+          glance.replaceWith(glance = balanceGlance(allBalances));
           old.replaceWith(balanceCard(b, t.packs || [], t.lowNoticeUsd));
+          // The same amount wherever the page names it.
+          Array.prototype.forEach.call(document.querySelectorAll("#buy-to option"), function (o) { if (o.value === b.keyId) o.textContent = leftName(b); });
           bind(root);
         }).catch(function () {});
       } });
@@ -440,6 +488,8 @@
     s.balances.forEach(function (b) { list.appendChild(balanceCard(b, s.packs || [], s.lowNoticeUsd)); });
     root.appendChild(h("p", { class: "note", text: "Each balance holds at most " + usd(s.capUsd) + ". Credits never expire and carry no fees. " + (s.inactiveNote || "") }));
     bind(root);
+    // The answer to the press just made, where the amount it changed is.
+    if (pageNoteNew && pageNote) { pageNoteNew = false; window.scrollTo(0, 0); said.focus({ preventScroll: true }); }
   }
   function load() {
     fetch(API + "/session.json", { credentials: "same-origin" }).then(function (r) { return r.status === 200 ? r.json() : null; }).then(function (s) { if (s) render(s); else signInForm(); }).catch(function () { signInForm(); });

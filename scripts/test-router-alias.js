@@ -10,7 +10,7 @@
 // Offline, no server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { findRelatedSellers } from "../src/find.js";
-import { indexSnapshot, routableSellerSummaries, __resetRoutableSummaryMemoForTest, warmSellerLookup, sellerLookupBlock, sellerEntry, computeAliasOrigins, routeQuery, allIndexedTools, recordSuccession, _cacheForTests, _resetFlatCacheForTest, _resetIndexRowsForTest } from "../src/x402-index.js";
+import { indexSnapshot, routableSellerSummaries, __resetRoutableSummaryMemoForTest, warmSellerLookup, sellerLookupBlock, sellerEntry, computeAliasOrigins, routeQuery, allIndexedTools, sellerMovedTo, recordSuccession, _cacheForTests, _resetFlatCacheForTest, _resetIndexRowsForTest } from "../src/x402-index.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 const ok = (c, m) => { if (!c) fail(m); };
@@ -321,3 +321,27 @@ console.log("router-alias tests passed");
   cache.clear();
 }
 
+// A lookup of a seller that moved by permanent redirect is answered from the
+// origin it moved to (sellerMovedTo; GET /api/index?seller= and the status page).
+{
+  const OLD = "https://old-host.example", HOME = "https://new-host.example", LAST = "https://last-host.example";
+  const entry = (extra = {}, tools = [tool(HOME, "run")]) => ({ tools, fetchedAt: Date.now(), error: null, ...extra });
+  const moved = (h = "old-host.example") => { const m = sellerMovedTo(h); return m ? `${m.from} > ${m.to}` : null; };
+  cache.clear(); cache.set(OLD, entry({ redirectedTo: HOME }, [])); cache.set(HOME, entry());
+  ok(moved() === `${OLD} > ${HOME}` && moved(OLD) === `${OLD} > ${HOME}`, `an old host with no tools left is answered from its new origin (${moved()})`);
+  ok(moved("new-host.example") === null, "the new origin answers for itself");
+  cache.set(OLD, entry({ redirectedTo: HOME }));
+  ok(moved() === `${OLD} > ${HOME}`, "and so is one whose tools the new origin lists");
+  cache.set(OLD, entry({ redirectedTo: HOME }, [tool(OLD, "only-here")]));
+  ok(moved() === null, "one that still holds a tool the new origin does not list answers for itself");
+  cache.set(OLD, entry({ redirectedTo: HOME }, [])); cache.set(HOME, { ...entry(), error: "HTTP 500" });
+  ok(moved() === null, "nor while the new origin is in error");
+  cache.delete(HOME);
+  ok(moved() === null, "nor when we do not list the new origin");
+  cache.set(HOME, entry({ redirectedTo: LAST })); cache.set(LAST, entry());
+  ok(moved() === `${OLD} > ${LAST}`, "a second move is followed to the end");
+  cache.set(LAST, entry({ redirectedTo: OLD }));
+  ok(moved() === null, "a loop folds nothing");
+  cache.clear();
+}
+console.log("ok - router alias: moved sellers are answered from their new origin");

@@ -106,3 +106,9 @@ export function structureBoundVerify(maxTokens) {
 export function boundedJson({ limit, maxTokens, ...options }) {
   return express.json({ ...options, limit, verify: structureBoundVerify(maxTokens) });
 }
+
+/** A parser's byte limit in words for its 413 ("100 KB", "1 MB"), or "size" when the error names none. */
+export function bodyLimitWords(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return "size";
+  return bytes >= 1_048_576 ? `${Math.floor(bytes / 1_048_576)} MB` : `${Math.floor(bytes / 1024)} KB`;
+}

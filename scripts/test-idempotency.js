@@ -285,9 +285,11 @@ try {
   ok(otherRoute.status !== 200 && !replayed(otherRoute) && !otherRouteBody.includes("b94d27b9"),
     `the same nonce on a different route is not a replay and serves nothing (got ${otherRoute.status})`);
   ok(settles === 1, `neither mutated copy settled (settles ${settles})`);
-  // d. An explicit key wins: the entry is bound to it, so the same nonce
-  // re-sent WITHOUT the key is not a replay, and re-sent WITH it is an
-  // Idempotency-Key replay (no implicit marker).
+  // d. An explicit key wins: the same nonce re-sent WITH it is an
+  // Idempotency-Key replay (no implicit marker). A key added to a payment
+  // first sent without one still reads that answer. An answer bought under a key
+  // is read only with that key: a settled payment's header can be rebuilt from
+  // public call data, the key cannot.
   const nonce2 = freshNonce();
   const cred2 = credential(accept, nonce2);
   const keyed = await pay(TOOL, cred2, { headers: { "Idempotency-Key": "k-with-nonce" } });
@@ -296,8 +298,21 @@ try {
   ok(keyedAgain.status === 200 && keyedAgain.headers.get("x-idempotent-replay") === "true" && !replayed(keyedAgain) && settles === 2,
     `the same key + payment replays as an Idempotency-Key replay, not an implicit one (status ${keyedAgain.status})`);
   const unkeyedAgain = await pay(TOOL, cred2);
-  ok(unkeyedAgain.status !== 200 && !replayed(unkeyedAgain) && settles === 2,
-    `the same payment without its key is not served from the keyed entry (got ${unkeyedAgain.status}, settles ${settles})`);
+  const keyedBody = await keyedAgain.text();
+  const sayKey = "If the first send carried an Idempotency-Key, send that same key with this same payment to read the answer";
+  const told = async (r) => { const t = await r.text(); return r.status === 409 && t.includes(sayKey) && t.indexOf(sayKey) < t.indexOf("fresh authorization") && !t.includes(keyedBody); };
+  ok(await told(unkeyedAgain) && !replayed(unkeyedAgain) && settles === 2,
+    `the same payment without its key is told to send the key, reads nothing and settles nothing (got ${unkeyedAgain.status}, settles ${settles})`);
+  const v0 = verifies;
+  const added = await pay(TOOL, cred1, { headers: { "Idempotency-Key": "k-added-later" } });
+  const changed = await pay(TOOL, cred2, { headers: { "Idempotency-Key": "k-another-one" } });
+  ok(added.status === 200 && await added.text() === firstBody && settles === 2 && verifies === v0 && await told(changed) && settles === 2,
+    `a key added after a keyless call brings the first answer back; another key than the first is told to send that one (${added.status}, ${changed.status}, settles ${settles})`);
+  const forged = JSON.parse(Buffer.from(cred2, "base64").toString("utf8"));
+  forged.payload.signature = `0x${"ab".repeat(65)}`;
+  const forgedCred = Buffer.from(JSON.stringify(forged)).toString("base64");
+  const strangers = [await pay(TOOL, forgedCred), await pay(TOOL, forgedCred, { headers: { "Idempotency-Key": "k-with-nonce" } }), await pay("/api/demand-radar?limit=2", cred2), await pay("/api/demand-radar?limit=2", cred2, { headers: { "Idempotency-Key": "k-with-nonce" } })];
+  ok(strangers.every((x) => x.status !== 200 && x.headers.get("x-idempotent-replay") !== "true"), `never for another signature or another input (${strangers.map((x) => x.status)})`);
   // e. A route whose effect outlives the answer never replays implicitly: the
   // memory writer settles, and its re-sent copy takes the normal path.
   const memAccept = await acceptFor("/api/memory", "POST", JSON.stringify({ key: "idem/test", value: { n: 1 } }));
@@ -322,10 +337,10 @@ try {
   await sleep(300);
   const salesAfter = await usdcSales();
   ok(sales === 3 && salesAfter === 3, `the sales ledger holds one usdc sale per settled payment and none for a replay (sales ${sales}, then ${salesAfter}; settles ${settles})`);
-  // h. Replays are counted per slug on the operator detail: one implicit, one keyed.
+  // h. Replays are counted per slug on the operator detail: one without a key, two with one.
   const tf = await opJson("/__operator/tool-failures.json");
   const row = (tf.replays || []).find((r) => r.slug === "demand-radar");
-  ok(row && row.hour.implicit === 1 && row.hour.keyed === 1 && tf.replayTotals?.hour?.implicit === 1,
+  ok(row && row.hour.implicit === 1 && row.hour.keyed === 2 && tf.replayTotals?.hour?.implicit === 1,
     `the operator detail counts the replays by slug (${JSON.stringify(row)})`);
   ok(!JSON.stringify(tf.replays).toLowerCase().includes(PAYER.slice(2, 12)), "and names no payer");
   // i. An identity-bound route (one payer's own data) never replays implicitly:
@@ -338,6 +353,8 @@ try {
   const usage = await pay("/api/my-usage", cred4, { method: "POST", body: usageBody });
   ok(usage.status === 200 && settles === s0 + 1, `my-usage (identity-bound) settles (status ${usage.status})`);
   const usageCopy = await pay("/api/my-usage", cred4, { method: "POST", body: usageBody });
+  const usageSaid = (await usageCopy.json()).error || "";
+  ok(usageCopy.status === 409 && /keeps an answer only for a request that carried one/.test(usageSaid) && /not kept, and reading again is a new call/.test(usageSaid) && /recorded as owed and repaid after on-chain proof/.test(usageSaid) && usageSaid.indexOf("fresh authorization") > usageSaid.indexOf("Idempotency-Key"), `the refusal says what this route keeps, and a new payment last (${usageSaid.slice(80, 330)})`);
   ok(usageCopy.status !== 200 && !replayed(usageCopy), `its re-sent copy is never served from the store (got ${usageCopy.status}, replay ${usageCopy.headers.get("x-replayed-answer")})`);
   // j. A POST to a GET-only tool (served through the method alias) is one
   // canonical request to the store: its re-sent payment is answered from the

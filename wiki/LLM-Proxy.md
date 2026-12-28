@@ -17,8 +17,8 @@ The operator's own `OPENROUTER_API_KEY` (or `OPENAI_API_KEY`) handles upstream a
 
 | Endpoint | Price | Models | Input cap | Output cap |
 |---|---|---|---|---|
-| `POST /api/llm` | $0.01 | `gpt-6-luna` (default), `gpt-4o-mini` | 16k chars | 4,096 tokens |
-| `POST /api/llm-pro` | $0.10 | `gpt-6-luna` (default), `gpt-6.1-sol`, `gpt-4o`, `gpt-4.1` | 16k chars | 2,048 tokens |
+| `POST /api/llm` | $0.01 | `gpt-6-luna` (default). From 2027-01-14 a call naming `gpt-4o-mini` is served by `gpt-6-luna` | 16k chars | 4,096 tokens |
+| `POST /api/llm-pro` | $0.10 | `gpt-6-luna` (default), `gpt-6.1-sol`. From 2027-01-14 a call naming `gpt-4o` is served by `gpt-6.1-sol`. From 2027-01-14 a call naming `gpt-4.1` is served by `gpt-6.1-sol` | 16k chars | 2,048 tokens |
 | `POST /api/llm-premium` | $0.50 | `gpt-5.6-terra` (default; the retired `o3` ids are still accepted, served by `gpt-6.1-sol`) | 32k chars | 2,048 tokens |
 
 From 2027-01-14, OpenAI's shutdown date for GPT-4o, GPT-4o mini, GPT-4.1 and GPT-4.1 mini, a call naming one is served by its successor (`gpt-6-luna` for the mini ids, `gpt-6.1-sol` for the others), and the answer names the swap in `agent402_model_substituted`.
@@ -27,7 +27,7 @@ All three tiers are **paid-only**: there is no proof-of-work free tier because e
 
 ## Request format
 
-Every tier accepts the same OpenAI-shaped JSON body. `model` is optional: with none, each tier serves its default (below). `temperature` and `top_p` apply only to the gpt-4o and gpt-4.1 families on `/api/llm` and `/api/llm-pro`, so a body carrying them names one of those models.
+Every tier accepts the same OpenAI-shaped JSON body. `model` is optional: with none, each tier serves its default (below). `temperature` and `top_p` apply only to the gpt-4o and gpt-4.1 families on `/api/llm` and `/api/llm-pro`, so a body carrying them names one of those models. OpenAI shuts those two families down on 2027-01-14; from then their ids are served by the models that replace them, which take neither parameter.
 
 ```json
 {

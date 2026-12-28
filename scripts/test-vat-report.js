@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { vatReport, quarterOf, quarterBounds, VAT_STANDARD_RATES, VAT_COUNTRIES } from "../src/vat-report.js";
+import { SELLER_AD_SLUG } from "../src/seller-ads.js";
 import { serverSource } from "./lib/server-source.js";
 import { srcFiles } from "./lib/src-files.js";
 
@@ -29,6 +30,7 @@ const rows = [
   { ts: q4, priceUsd: 1, rail: "usdc", buyerCountry: "US" },       // outside: out
   { ts: q4, priceUsd: 1, rail: "usdc", buyerCountry: null },       // unproven: out
   { ts: q1, priceUsd: 1.23, rail: "usdc", buyerCountry: "IE" },    // counts: next quarter
+  { ts: q4, priceUsd: 10, rail: "card", slug: SELLER_AD_SLUG, buyerCountry: "DE" }, // a seller ad, sold to businesses only: out
 ];
 const r = vatReport(rows);
 const de = r.quarters["2026-Q4"]?.eu?.DE;

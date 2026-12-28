@@ -37,6 +37,8 @@ const pageHead = (title) => `<header class="page-head"><h1>${esc(title)}</h1></h
 
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 const ERR_ID = "oc-err";
+// The cap the form suggests: never more than the balance it would be spent from.
+const suggestedCap = (capUsd, balanceUsd) => Math.min(Number(capUsd), Math.floor(Number(balanceUsd || 0) * 100 + 1e-6) / 100 || Number(capUsd));
 
 // `withAction`: false when the form's buttons name the action themselves.
 function hidden(rid, csrf, action, withAction = true) {
@@ -119,7 +121,7 @@ export function consentPage(baseUrl, v) {
           ${usable.map((b, i) => `<label><input type="radio" name="keyId" value="${esc(b.keyId)}"${i === 0 ? " checked" : ""}> ${esc(balanceName(b, usable))}: ${esc(usd(b.balanceUsd))}</label>`).join("")}
         </div>
         <label class="flabel" for="oc-cap" style="margin-top:var(--sp-3h)">Daily spending cap (USD, UTC day)</label>
-        <div class="field"><input id="oc-cap" name="capUsd" inputmode="decimal" value="${esc(Number(capUsd).toFixed(2))}" required${tie()}></div>
+        <div class="field"><input id="oc-cap" name="capUsd" inputmode="decimal" value="${esc(suggestedCap(capUsd, usable[0].balanceUsd).toFixed(2))}" required${tie()}></div>
         ${errLine}
         <ul class="oc-list">
           <li>The app pays for Agent402 tool calls from this balance, at list price, only when a call succeeds.</li>

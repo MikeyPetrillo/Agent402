@@ -56,6 +56,7 @@
 //
 // Exit codes: 0 = the run reached its count or its money cap · 1 = stopped
 // early (failures or health) · 2 = misconfigured (inputs, key, secret, set).
+import { readFullOpenapi } from "./lib/full-openapi.js";
 import { createHmac } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -621,7 +622,7 @@ export async function main(env = process.env) {
   const marked = markInternal(fetch, secret);
 
   const [pricing, spec, manifest] = await Promise.all([
-    readJson(`${target}/api/pricing`, marked), readJson(`${target}/openapi.json`, marked), readJson(`${target}/.well-known/x402`, marked),
+    readJson(`${target}/api/pricing`, marked), readFullOpenapi((p) => readJson(`${target}${p}`, marked)), readJson(`${target}/.well-known/x402`, marked),
   ]);
   if (!pricing || !spec) { console.error("load-run: /api/pricing or /openapi.json unreadable; nothing is paid"); return 2; }
   const payTos = publishedPayTos(manifest);

@@ -19,6 +19,7 @@
 import { isComputePayable } from "./pow.js";
 import { clipToolDescription } from "./mcp-flagship.js";
 import { isMultipartDiscovery } from "./openapi-request.js";
+import { searchNotice } from "./demand-notices.js";
 
 export const PAGE_TOOLS_PATH = "/api/page-tools";
 export const WEBMCP_SPEC = Object.freeze({ name: "WebMCP", version: "Draft Community Group Report, 10 December 2026", url: "https://webmachinelearning.github.io/webmcp/" });
@@ -26,21 +27,22 @@ export const FREE_TOOL_PREFIX = "free.";
 // The catalog lookups: /api/find's own query (q) and result count (k).
 const FIND_PATH = "/api/find";
 const SEARCH_MAX = 10;
+const RECORD = { type: "boolean", description: "false: a search that finds nothing is not kept." };
 
 const CATALOG_TOOLS = Object.freeze([
   {
     name: "catalog.search",
     title: "Search the Agent402 catalog",
-    description: `List Agent402 tools that match a task, best first, each with its slug, route, price and whether it runs free. Reads the free GET ${FIND_PATH}.`,
-    inputSchema: { type: "object", properties: { query: { type: "string", description: "What the tool should do, for example \"convert miles to kilometers\"." }, limit: { type: "integer", minimum: 1, maximum: SEARCH_MAX, description: `How many tools to list (default 5, at most ${SEARCH_MAX}).` } }, required: ["query"] },
+    description: `List Agent402 tools that match a task, best first, each with its slug, route, price and whether it runs free. Reads the free GET ${FIND_PATH}. ${searchNotice()}`,
+    inputSchema: { type: "object", properties: { query: { type: "string", description: "What the tool should do, for example \"convert miles to kilometers\"." }, record: RECORD, limit: { type: "integer", minimum: 1, maximum: SEARCH_MAX, description: `How many tools to list (default 5, at most ${SEARCH_MAX}).` } }, required: ["query"] },
     endpoint: { method: "GET", path: FIND_PATH },
     annotations: { readOnlyHint: true },
   },
   {
     name: "catalog.find",
     title: "Find the best Agent402 tool",
-    description: `The one Agent402 tool that best matches a task, with its slug, route, price and input schema. Tools named free.<slug> on this page run it free. Reads the free GET ${FIND_PATH}.`,
-    inputSchema: { type: "object", properties: { task: { type: "string", description: "The task in a sentence." } }, required: ["task"] },
+    description: `The one Agent402 tool that best matches a task, with its slug, route, price and input schema. Tools named free.<slug> on this page run it free. Reads the free GET ${FIND_PATH}. ${searchNotice()}`,
+    inputSchema: { type: "object", properties: { task: { type: "string", description: "The task in a sentence." }, record: RECORD }, required: ["task"] },
     endpoint: { method: "GET", path: FIND_PATH },
     annotations: { readOnlyHint: true },
   },

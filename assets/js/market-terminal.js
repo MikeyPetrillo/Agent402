@@ -42,7 +42,7 @@
   var view = all.slice();          // current filter + sort order
   var cursor = 0;                  // index into `view`
   var spacerTop, spacerBottom;
-  var rowH = 26;
+  var rowH = 44;
 
   function measureRowHeight() {
     var h = all[0] && all[0].getBoundingClientRect ? all[0].getBoundingClientRect().height : 0;

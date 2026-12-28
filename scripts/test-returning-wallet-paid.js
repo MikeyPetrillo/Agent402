@@ -144,7 +144,7 @@ try {
     ok(plain.status === 402 && plain.accept?.amount === "1000" && hinted.accept?.amount === "1000", `off: a hint changes no quote (${plain.accept?.amount} / ${hinted.accept?.amount})`);
     ok(hinted.json && hinted.json.returningWalletPrice === undefined, "off: the 402 names no offer");
     const llmsOff = (await fetch(`${off.url}/llms.txt`).then((r) => r.text())) + (await fetch(`${off.url}/llms-full.txt`).then((r) => r.text()));
-    const apiOff = await fetch(`${off.url}/openapi.json`).then((r) => r.json());
+    const apiOff = await fetch(`${off.url}/openapi-full.json`).then((r) => r.json());
     const wk = await fetch(`${off.url}/.well-known/x402`).then((r) => r.text());
     ok(!/X-Agent402-Wallet/.test(llmsOff) && !/X-Agent402-Wallet/.test(JSON.stringify(apiOff)) && !/X-Agent402-Wallet/.test(wk), "off: the llms documents, the OpenAPI document and the service manifest never name the header");
     ok(!/X-Agent402-Wallet/.test(await fetch(`${off.url}/privacy`).then((r) => r.text())), "off: /privacy does not name it either");
@@ -255,7 +255,7 @@ try {
     ok(!/X-Agent402-Wallet-Proof/.test(short) && !/Returning wallets pay less/.test(short) && !/UTC days in the last/.test(short), "CONTROL the rule itself (proof, bar) is on llms-full.txt, not on llms.txt");
     const notes = (await servedChangelogText(B)).replace(/\s+/g, " "); // the page and its archive
     ok(/\/llms-full\.txt states the rule/.test(notes) && !/\/llms\.txt states the rule/.test(notes), "the release notes name the document that carries the rule");
-    const api = await fetch(`${B}/openapi.json`).then((r) => r.json());
+    const api = await fetch(`${B}/openapi-full.json`).then((r) => r.json());
     const headersOf = (path) => (api.paths?.[path]?.post?.parameters || []).filter((p) => p.in === "header").map((p) => p.name);
     ok(headersOf("/api/hash").includes("X-Agent402-Wallet") && headersOf("/api/hash").includes("X-Agent402-Wallet-Proof") && !headersOf("/api/base64").includes("X-Agent402-Wallet") && !headersOf("/api/base64").includes("X-Agent402-Wallet-Proof"), `the OpenAPI document declares the header on an eligible route only (${headersOf("/api/hash").join(", ")} / ${headersOf("/api/base64").join(", ")})`);
     const param = (api.paths?.["/api/hash"]?.post?.parameters || []).find((x) => x.name === "X-Agent402-Wallet");

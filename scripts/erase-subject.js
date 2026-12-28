@@ -46,6 +46,7 @@
 // Stores:
 //   free-alerts.json           alerts[*].email             -> record deleted
 //   followups.json             seqs[*].email               -> record deleted
+//   newsletter.json            subs[*].email               -> record deleted
 //   wallet-digest.json         subs[*].email (leftover)    -> record deleted
 //   stripe-subscriptions.json  {subId: rec.email}          -> email nulled, record kept (billing history)
 //   mpp-subscriptions.json     {mpp_*: rec.email}          -> email nulled, record kept (billing history)
@@ -162,6 +163,7 @@ async function step(store, fn) { try { await fn(); } catch (e) { failed(store, e
 
 await step("free-alerts.json", () => eraseDocument("free-alerts.json", deleteWhere("alerts"), "record", "deleted"));
 await step("followups.json", () => eraseDocument("followups.json", deleteWhere("seqs"), "sequence", "deleted"));
+await step("newsletter.json", () => eraseDocument("newsletter.json", deleteWhere("subs"), "signup", "deleted"));
 await step("wallet-digest.json", () => eraseDocument("wallet-digest.json", deleteWhere("subs"), "subscription", "deleted"));
 await step("stripe-subscriptions.json", () => eraseDocument("stripe-subscriptions.json", nullEmails, "record", "had the address removed (subscription ids kept for billing history; cancel in Stripe if still active)", "stripped of the address"));
 await step("mpp-subscriptions.json", () => eraseDocument("mpp-subscriptions.json", nullEmails, "record", "had the address removed (subscription kept; cancel it from its manage link if still active)", "stripped of the address"));

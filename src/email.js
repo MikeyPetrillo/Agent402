@@ -191,6 +191,32 @@ export async function sendEmail({ to, subject, html, text, headers = null }) {
   return false;
 }
 
+/** One newsletter email (src/newsletter.js). Only through the provider whose
+ *  terms allow newsletters; the transactional one's do not, so there is no
+ *  fallback. The outcome stays out of the transactional status word above. A
+ *  repeat with the same idempotencyKey inside 24 hours is not delivered twice.
+ *  Never throws: { ok, status (null when nothing answered), code }. */
+export async function sendListEmail({ to, subject, html, text, headers = null, idempotencyKey = null, replyTo = null }) {
+  // The newsletter's own sender address (its domain verified at Resend), else the one every other email uses.
+  const from = key("NEWSLETTER_FROM") || key("EMAIL_FROM");
+  if (!from || !key("RESEND_API_KEY") || !postalAddress() || !to) return { ok: false, status: null, code: "unconfigured" };
+  ({ subject, html, text } = ownMail({ subject, html, text }));
+  ({ html, text } = withPostalFooter(html, text));
+  const mh = mimeHeaders(headers);
+  try {
+    const res = await fetch(RESEND_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key("RESEND_API_KEY")}`, "Content-Type": "application/json", ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
+      body: JSON.stringify({ from, to: [to], subject, html, text, ...(replyTo ? { reply_to: replyTo } : {}), ...(mh ? { headers: mh } : {}) }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    const body = await res.text().catch(() => "");
+    return { ok: res.ok, status: res.status, code: res.ok ? null : providerErrorCode(body) };
+  } catch (e) {
+    return { ok: false, status: null, code: e?.name === "TimeoutError" ? "timeout" : "network" };
+  }
+}
+
 /** "Here's your report" email with the durable link. Best-effort. */
 // Header material: no control characters and a hard length (email-text.js).
 const hdr = headerText;

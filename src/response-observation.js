@@ -305,3 +305,77 @@ export function unpaidNonAnswerReason(body, guaranteedPaths = []) {
 
 export function __resetObservationsForTest() { store.clear(); version++; }
 export function __observationCountForTest() { return store.size; }
+
+// ---- a 200 that only says the result is not ready ----------------------------
+// Some sellers answer a paid call with 200 and `{"status":"pending"}` and
+// nothing more: no result, and nothing the buyer could collect one with. The
+// router does not hand that on as a delivery. The set is narrow on purpose:
+// every value in the body must be one of the words, keys and sentences below,
+// so a body holding anything else is the seller's answer: a job id, a link to
+// poll, a figure, a sentence that merely contains the word. A route that looks
+// up the state of something ("is this transaction confirmed?") answers
+// "pending" as its result, so none of this applies to one (stateLookup).
+const PENDING_WORDS = new Set(["pending", "processing", "in_progress", "in progress", "in-progress", "queued", "running", "generating", "not_ready", "not ready", "accepted"]);
+const PENDING_STATE_KEYS = new Set(["status", "state"]);
+const PENDING_TEXT_KEYS = new Set(["message", "detail", "note", "info"]);
+const PENDING_FLAG_KEYS = new Set(["ok", "success", "ready", "done", "completed", "complete", "finished"]);
+const PENDING_RETRY_KEYS = new Set(["retryAfter", "retry_after", "retryAfterSeconds", "retry_after_seconds", "retryAfterMs", "retry_after_ms", "retryInSeconds"]);
+const PENDING_WRAPPERS = new Set(["data", "result", "response"]);
+const SUBJECT = "(?:(?:the|your) )?(?:results?|response|answer|output|report|data|request|job|task)";
+const NOT_READY = "(?:not ready(?: yet)?|(?:is|are) (?:not (?:yet )?(?:ready|available|complete|finished)(?: yet)?|(?:still |currently )?(?:pending|processing|queued|running|being (?:processed|generated|prepared|computed)))|(?:has|have) been (?:queued|accepted)(?: for processing)?|(?:still )?(?:pending|processing))";
+const ASK_AGAIN = "(?:[.,;:!]* *(?:please )?(?:try|check|come|poll|retry|ask)(?: back| again)*(?: (?:later|soon|shortly|in (?:a few|\\d{1,4}|a|one) (?:moments?|seconds?|minutes?|hours?)|in a (?:moment|minute|while)))?)?";
+const PENDING_SENTENCE = new RegExp(`^(?:${SUBJECT} ${NOT_READY}|(?:still )?(?:processing|pending|in progress|not ready(?: yet)?)|(?:please )?(?:try|check|come)(?: back| again)+(?: (?:later|soon|shortly))?)${ASK_AGAIN}[.!\\u2026]*$`, "i");
+const pendingText = (v) => typeof v === "string" && v.length <= 200 && PENDING_SENTENCE.test(v.trim().replace(/\s+/g, " "));
+const pendingWord = (v) => typeof v === "string" && PENDING_WORDS.has(v.trim().toLowerCase());
+const holdsNothing = (v) => v === null || v === undefined || v === "" || (typeof v === "object" && Object.keys(v).length === 0);
+
+function pendingObject(body, depth) {
+  let says = false, keys = 0;
+  for (const k in body) {
+    if (!Object.hasOwn(body, k)) continue;
+    if (++keys > 12) return false;
+    const v = body[k];
+    if (holdsNothing(v)) continue;
+    if (PENDING_STATE_KEYS.has(k) && pendingWord(v)) { says = true; continue; }
+    if (PENDING_TEXT_KEYS.has(k) && (pendingWord(v) || pendingText(v))) { says = true; continue; }
+    if (PENDING_FLAG_KEYS.has(k) && typeof v === "boolean") continue;
+    if (PENDING_RETRY_KEYS.has(k) && (typeof v === "number" || /^\d{1,9}$/.test(String(v)))) continue;
+    if ((k === "code" || k === "statusCode") && (v === 200 || v === 202)) continue;
+    if (PENDING_WRAPPERS.has(k) && depth < 2 && (pendingWord(v) || pendingText(v) || (typeof v === "object" && !Array.isArray(v) && pendingObject(v, depth + 1)))) { says = true; continue; }
+    return false; // anything else is content
+  }
+  return says;
+}
+
+/** Does this route answer the state of something its caller names (a
+ *  transaction, an order, a job)? Then "pending" is its result. */
+export function stateLookup({ route = "", slug = "", name = "", description = "", params = null } = {}) {
+  const words = [route, slug, name].map((x) => String(x || "").replace(/([a-z])([A-Z])/g, "$1 $2")).join(" ").toLowerCase();
+  if (/status|state|track|poll|progress|confirm|receipt|settle|transaction|\btx|[^a-z]tx(?![a-z])|order|invoice|payment|transfer|shipment|parcel|delivery|deploy|verif|jobs?\b|tasks?\b|check/.test(words)) return true;
+  if (/\b(?:status|state|progress|whether) of\b|\bis (?:pending|confirmed)\b|\btrack(?:s|ing)?\b/i.test(String(description || ""))) return true;
+  return Boolean(params) && typeof params === "object" && Object.keys(params).some((k) => /^(?:id|hash|sig|signature|tx.*)$|(?:_id|Id|ID|_hash|Hash|_sig|Signature)$/.test(k));
+}
+
+/**
+ * Does the whole 200 body say only that the result is pending? True for the
+ * narrow set above, and never for a lookup of something's state (`lookup`, a
+ * stateLookup argument) or a body that holds every path the seller promised.
+ */
+export function pendingOnlyAnswer(body, { guaranteedPaths = [], lookup = null } = {}) {
+  try {
+    if (lookup && stateLookup(lookup)) return false;
+    if (body && typeof body === "object" && NOT_SELLER_BODY.has(body)) {
+      const sent = standInSent(body);
+      if (sent.unreadable || sent.cut) return false;
+      if ("json" in sent) return pendingOnlyAnswer(sent.json, { guaranteedPaths });
+      let parsed;
+      try { parsed = JSON.parse(sent.text); } catch { parsed = sent.text; }
+      return pendingOnlyAnswer(parsed, { guaranteedPaths });
+    }
+    if (typeof body === "string") return pendingWord(body) || pendingText(body);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+    const paths = (Array.isArray(guaranteedPaths) ? guaranteedPaths : []).slice(0, MAX_PATHS_PER_ROUTE).map(String);
+    if (paths.length && paths.every((p) => pathPresent(body, p))) return false;
+    return pendingObject(body, 0);
+  } catch { return false; }
+}

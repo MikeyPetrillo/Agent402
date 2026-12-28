@@ -17,7 +17,7 @@ Agent402 tools are also sold in AWS Marketplace. An agent on Amazon Bedrock Agen
 2. In AgentCore Payments, give your agent a payment connection that uses the AWS Billing connector, and set the most its payment session may spend.
 3. Call a tool at `https://agent402.tools/aws/<tool>`: the first answer is a `402` with one x402 `exact` offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the tool's JSON.
 
-The setup guide at [agent402.tools/aws/start](https://agent402.tools/aws/start) lists every tool sold there with its price, a first call, billing, and how a failed call is handled. The wallet path below works for every tool in the catalog.
+The setup guide at [agent402.tools/aws/start](https://agent402.tools/aws/start) lists every tool sold there with its price, a first call, billing, and how a failed call is handled. The wallet path below works for every wallet-paid tool in the catalog.
 <!-- /aws-presence -->
 
 ## The live-proven path: AgentCore Payments plugin

@@ -18,12 +18,15 @@
 //     never do.
 // A failed build is not cached; the previous value (if any) stays.
 // A value the builder marks partial (isPartial) lives `partialTtlMs` at most.
+// A value `keep` refuses goes to the callers waiting for it and is not kept
+// (nor is one it would have replaced), and one older than `maxStaleMs` is
+// rebuilt before it is served, never served stale.
 
 export const SHED = Symbol("bounded-memo-shed");
 
 const defaultSizeOf = (v) => (typeof v === "string" ? v.length : 0);
 
-export function createBoundedMemo({ max = 256, maxBytes = Infinity, sizeOf = defaultSizeOf, ttlMs = 60_000, partialTtlMs = 2_000, isPartial = () => false, onError = null } = {}) {
+export function createBoundedMemo({ max = 256, maxBytes = Infinity, sizeOf = defaultSizeOf, ttlMs = 60_000, partialTtlMs = 2_000, maxStaleMs = Infinity, isPartial = () => false, keep = () => true, onError = null } = {}) {
   const cap = Math.max(1, Math.floor(Number(max)) || 1);
   const byteCap = Number(maxBytes) > 0 ? Number(maxBytes) : Infinity;
   let bytes = 0;
@@ -50,7 +53,8 @@ export function createBoundedMemo({ max = 256, maxBytes = Infinity, sizeOf = def
       try {
         const partial = !!isPartial();
         const value = await build();
-        store(key, { at: Date.now(), value, partial, size: Math.max(0, Number(sizeOf(value)) || 0) });
+        if (!keep(value)) drop(key);
+        else store(key, { at: Date.now(), value, partial, size: Math.max(0, Number(sizeOf(value)) || 0) });
         return value;
       } catch (e) {
         stats.failures++;
@@ -66,6 +70,7 @@ export function createBoundedMemo({ max = 256, maxBytes = Infinity, sizeOf = def
      *  a build was needed and `admit()` refused it. */
     async get(key, build, { admit = () => true } = {}) {
       const now = Date.now();
+      if (entries.has(key) && now - entries.get(key).at > maxStaleMs) drop(key);
       const hit = entries.get(key);
       if (hit && fresh(hit, now)) { stats.hits++; touch(key, hit); return hit.value; }
       if (hit) {

@@ -1162,7 +1162,7 @@ try {
   ok(sess.form.get("payment_method_options[card][request_three_d_secure]") === "any" && sess.form.get("payment_intent_data[metadata][ref_buyer]") && sess.form.get("payment_intent_data[metadata][ref_source]"), "with card authentication requested and the purchase-check tags");
   r = await get(`${B}/oauth/consent/bought?rid=${S.rid}&session=${sess.id}`, { cookie: S.cookie });
   html = await r.text();
-  ok(r.status === 200 && /Your credits are ready/.test(html) && /Allow this app to pay/.test(html) && /Daily spending cap/.test(html) && /value="5\.00"/.test(html), "back from the purchase, the new balance and a $5.00 default cap are offered");
+  ok(r.status === 200 && /Your credits are ready/.test(html) && /Allow this app to pay/.test(html) && /Daily spending cap/.test(html) && Number((/id="oc-cap"[^>]*value="([\d.]+)"/.exec(html) || [])[1]) === Math.min(5, Number((/name="keyId"[^$]*\$([\d.]+)/.exec(html) || [])[1])), "back from the purchase, the new balance and a cap of $5.00, or the whole balance when it holds less, are offered");
   ok(!/a402_[A-Za-z0-9_-]{20}/.test(html) && !mails.some((m) => /a402_[A-Za-z0-9_-]{20}/.test(m.text || "") && isCode(m)), "no key is shown or put in a code mail");
   const keyId = (/name="keyId" value="([0-9a-f]{12})"/.exec(html) || [])[1];
   r = await post(S, { action: "approve", keyId, capUsd: "0", csrf: csrfIn(html) });

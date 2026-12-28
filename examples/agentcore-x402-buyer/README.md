@@ -67,8 +67,8 @@ transfer, and the Payment Session's spend limit bounds every call it pays for.
 AgentCore Gateway lists the x402 Bazaar as a pre-configured target ("Coinbase x402
 Bazaar"), so an agent that searches it for a task can reach Agent402's listings
 there and pays them with this plugin. Each listing carries its input schema, a
-sample output (or, for a large one, a link to it in `/openapi.json`) and the price
-in its 402, the same prices `GET https://agent402.tools/api/pricing` publishes.
+sample output (or, for a large one, the address that has it,
+`/openapi.json?tool=<slug>`) and the price in its 402, the same prices `GET https://agent402.tools/api/pricing` publishes.
 
 ## Tested without an AWS account
 

@@ -9,6 +9,7 @@
 import { focusPage, focusTools, priceSpan } from "./focus-page.js";
 import { esc } from "./ledger-chrome.js";
 import { mppOffered } from "./site-org.js";
+import { payLine, payLineHtml } from "./positioning.js";
 import { COINGECKO_API_URL } from "./data-attribution.js";
 import { META_TTL_MS as SIGNALS_META_TTL_MS } from "./tools/crypto-signals-kit.js";
 import { META_TTL_MS as DERIV_META_TTL_MS } from "./tools/derivatives-kit.js";
@@ -45,9 +46,9 @@ export function marketsCopy(catalog, { mpp = mppOffered() } = {}) {
   const { lo, hi } = priceSpan(marketsTools(catalog));
   return {
     title: "Blockchain data API for agents, paid per call | Agent402",
-    description: `Blockchain data by API: perp funding rates, stablecoin pegs and SQL over Base and Solana, ${lo} to ${hi} a call. No API key: pay over ${mpp ? "x402 or MPP" : "x402"}.`,
+    description: `Perp funding rates, stablecoin pegs and SQL over Base and Solana by API, ${lo} to ${hi} a call. ${payLine({ mpp })}`,
     h1: "Blockchain data, paid per call",
-    lede: "Read perpetual funding rates, check stablecoin pegs and query Base and Solana with SQL, with no account or API key.",
+    lede: "Read perpetual funding rates, check stablecoin pegs and query Base and Solana with SQL.",
   };
 }
 
@@ -58,7 +59,7 @@ export function marketsPage(baseUrl, catalog, { mpp = mppOffered() } = {}) {
   return focusPage(baseUrl, catalog, {
     path: MARKETS_PATH, crumb: "Blockchain data", ...marketsCopy(catalog, { mpp }),
     notes: [
-      `Each call costs ${esc(lo)} to ${esc(hi)}. Pay over <a href="/what-is-x402">x402</a>${mpp ? ` or <a href="/what-is-mpp">MPP</a>` : ""} from a wallet.`,
+      `Each call costs ${esc(lo)} to ${esc(hi)}. ${payLineHtml({ mpp })}`,
       `A market reading can come from a shared cache up to ${MAX_CACHE_MIN} minutes old.${credit}`,
     ],
     groups: GROUPS, first: MARKETS_HERO_SLUG,

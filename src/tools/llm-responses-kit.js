@@ -27,9 +27,9 @@ import { pushAll } from "../spread-safe.js";
 import {
   substitutedFrom, TIERS, AUTO_RANKINGS, classifyPrompt, canonicalModel, tierAllows, tierFor, meteredQuoteForProbe, meteredBoundFor,
   isFlatTier, flatTierQuoteUsd, servedTierFor, crossTierDisclosure, AUTO_MODEL, AUTO_TIER,
-  clampToMargin, assertMeteredAvailable, attemptsFor, serviceTierFor, validateServiceTier, cacheControlPref, upstreamUserId, PROVIDER_SORT_ENABLED,
+  clampToMargin, assertMeteredAvailable, attemptsFor, serviceTierFor, validateServiceTier, cacheControlPref, upstreamUserId, priceSortFor,
   fetchOpenRouter, assertOpenRouterConfigured, upstreamHttpError, refuseUnlistedMeteredModel, isInputTooLarge, streamOpenRouterTo, bad, MAX_IMAGES, maxInputCharsFor, inputTooLargeError,
-  failoverChain, modelFallbackPref, availabilitySubstitution, retryRateLimited,
+  failoverChain, withPrivateModel, privateModelError, PRIVATE_MODEL_NOTE, modelFallbackPref, availabilitySubstitution, retryRateLimited,
   rateLimitDelaysFor, paymentWindowTimeoutMs, timedOutBudget, streamClientWatch, STREAM_TIMEOUT_MS, bufferedAttemptMs, readUpstreamBody,
   createAnswerWatch, EMPTY_REFUSAL_MESSAGE,
   validateReasoning, reasoningForLink, lowestEffortRetry, recoveryRunAffordable, retryEmptyAtLowestEffort,
@@ -79,6 +79,15 @@ export function meteredResponsesQuoteUsd(input) {
  *  counter, so the two can never disagree about a body. */
 export function meteredResponsesInputSizeRefusal(input) {
   try { validateResponsesRequest(input, "v1-chat-metered"); } catch (e) { return isInputTooLarge(e) ? e : null; }
+  return null;
+}
+/** The pre-payment read of a flat Responses body that names a ":tee" model: the
+ *  refusal the margin clamp would answer after the payment, or null. */
+export function responsesPrivateFitRefusal(input, tierSlug) {
+  try {
+    const v = validateResponsesRequest(input, tierSlug);
+    clampToMargin({ ...v.probe }, TIERS[tierSlug], v.imageCount);
+  } catch (e) { return e?.overBudget === true ? privateModelError(e, input.model, RESPONSES_PATH_BY_TIER) : null; }
   return null;
 }
 
@@ -427,7 +436,7 @@ export function createResponsesAnswerWatch() {
 export const EMPTY_INCOMPLETE_MESSAGE = "Upstream produced no output within max_output_tokens (reasoning consumed it, after any effort fit and lowest-effort retry by the gateway) - raise max_output_tokens, lower reasoning.effort, or pick a non-reasoning model";
 
 export function makeResponsesHandler(routeTier) {
-  return async function responsesHandler(input, req) {
+  return withPrivateModel(async function responsesHandler(input, req) {
     // Settle-failure breaker first: refuse (nobody charged) before any upstream call.
     await gatewaySettleBreakerCheck(req);
     // Price by model (chat-wire parity): `tierSlug` is the route's tier unless
@@ -459,13 +468,17 @@ export function makeResponsesHandler(routeTier) {
       ...(meteredBound ? { max_price: { prompt: meteredBound.prompt, completion: meteredBound.completion } }
         : tier.maxPrice ? { max_price: tier.maxPrice } : {}),
       ...(body.zdr === true ? { zdr: true } : {}),
-      ...(tier.priceSort === true && PROVIDER_SORT_ENABLED() ? { sort: "price" } : {}),
       ...(structured ? { require_parameters: true } : {}),
     };
-    const provider = Object.keys(providerPrefs).length ? providerPrefs : undefined;
+    // Cheaper hosts are preferred where this link's model calls for it (priceSortFor).
+    const providerForLink = (model) => {
+      const p = { ...providerPrefs, ...(priceSortFor(tier, model) ? { sort: "price" } : {}) };
+      return Object.keys(p).length ? p : undefined;
+    };
     const user = upstreamUserId(req);
     const cacheControl = cacheControlPref(input);
     const outboundFor = (model, flex = false) => {
+      const linkProvider = providerForLink(model);
       const p = { ...probe, model };
       clampToMargin(p, tier, imageCount); // max_tokens in the probe IS max_output_tokens
       const maxOut = Math.min(body.max_output_tokens, p.max_tokens);
@@ -476,7 +489,7 @@ export function makeResponsesHandler(routeTier) {
       return {
         ...body, model, max_output_tokens: maxOut, zdr: undefined,
         ...(reasoning ? { reasoning } : {}),
-        ...(provider ? { provider } : {}), ...(user ? { user, session_id: user } : {}),
+        ...(linkProvider ? { provider: linkProvider } : {}), ...(user ? { user, session_id: user } : {}),
         ...(cacheControl ? { cache_control: cacheControl } : {}),
         service_tier: serviceTierFor(model, body, flex), // flex / priority / explicit default on :nitro
         ...(note ? { [REASONING_ADJUSTED]: note } : {}),
@@ -611,7 +624,7 @@ export function makeResponsesHandler(routeTier) {
       }
     }
     throw lastErr || bad("No upstream model could serve this request", 502);
-  };
+  }, RESPONSES_PATH_BY_TIER);
 }
 
 const EXAMPLE_MODEL_BY_TIER = {
@@ -626,7 +639,7 @@ const priceString = (tierSlug) => (tierSlug === "v1-chat-nano" ? "$0.003" : tier
 const EXAMPLE_OUT = { id: "resp_…", object: "response", status: "completed", model: "openai/gpt-6-luna", output: [{ id: "msg_…", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "x402 is an HTTP-native way for agents to pay per request with USDC.", annotations: [] }] }], usage: { input_tokens: 14, output_tokens: 18, total_tokens: 32 } };
 const INPUT_SCHEMA = {
   properties: {
-    model: { type: "string", description: "Model id (OpenRouter naming) - allowlisted per tier; omit (or \"auto\") on the auto tier" },
+    model: { type: "string", description: `Model id (OpenRouter naming) - allowlisted per tier; omit (or "auto") on the auto tier. ${PRIVATE_MODEL_NOTE}` },
     input: { description: "A string, or an array of input items ({role, content} messages with input_text / input_image parts, function_call, function_call_output)" },
     instructions: { type: "string", description: "Optional system/developer instructions" },
     max_output_tokens: { type: "integer", description: "Optional output cap (clamped to the tier cap)" },

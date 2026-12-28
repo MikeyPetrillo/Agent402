@@ -444,8 +444,8 @@ ok((await cr.refundsOwedWord(0)) === "ok", "with every approval made, nothing is
   // The three checkout starts hand the request's decision to the checkout.
   const acct = readFileSync(new URL("../src/credits-account.js", import.meta.url), "utf8");
   const oauth = readFileSync(new URL("../src/mcp-oauth.js", import.meta.url), "utf8");
-  ok(/credits\.createTopupCheckout\(keyIdOf\(req\.body\?\.key\), email, req\.body\?\.pack, \{ ip: clientIp\(req\), country: saleLocationOf\(req\)\.buyerCountry, noCrypto: cryptoWithheldForRequest\(req\) \}\)/.test(acct), "the balance page's top-up passes the request's decision");
-  ok(/credits\.createCheckout\(req\.body\?\.pack, \{[^\n]*door: "account", noCrypto: cryptoWithheldForRequest\(req\) \}\)/.test(acct), "the balance page's purchase passes the request's decision");
+  ok(/credits\.createTopupCheckout\(keyIdOf\(req\.body\?\.key\), email, req\.body\?\.pack, \{ ip: clientIp\(req\), country: saleLocationOf\(req\)\.buyerCountry, noCrypto: cryptoWithheldForRequest\(req\)(?: \}|, \.\.\.\(tool )/.test(acct), "the balance page's top-up passes the request's decision");
+  ok(/credits\.createCheckout\(req\.body\?\.pack, \{[^\n]*door: "account",[^\n]* noCrypto: cryptoWithheldForRequest\(req\)[ ,]/.test(acct), "the balance page's purchase passes the request's decision");
   ok(/noCrypto: resourceGroupOf\(r\.resource\) === "directory" \|\| cryptoWithheldForRequest\(req\) \}\)/.test(oauth), "the connector sign-in's purchase passes it too, beside the directory connector's own rule");
   const src = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
   ok((src.match(/stripe\.checkout\.sessions\.create\(/g) || []).length === 2 && /const withheld = noCrypto === true \|\| await accountCryptoWithheld\(email\);/.test(src) && /\.\.\.creditsCheckoutMethodFields\(\{ noCrypto: withheld \}\),/.test(src) && /\.\.\.creditsCheckoutMethodFields\(\{ noCrypto: noCrypto === true \|\| cryptoWithheldForBalance\(rec\) \|\| await accountCryptoWithheld\(account\) \}\),/.test(src), "both credits checkouts read the decision and the account's billing locations on record, and the top-up its own balance's first");

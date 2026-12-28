@@ -226,11 +226,15 @@
           "qualifiedOnly": true
         },
         "populated": [
-          "qualifyMinCallers",
-          "qualifyMinSpanHours"
+          "summary",
+          "generatedAt"
         ],
+        "minCount": {
+          "topics": 0
+        },
         "gte": {
-          "qualifiedClusters": 0
+          "matchedClusters": 0,
+          "summary.realRequests": 0
         }
       }
     },

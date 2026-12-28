@@ -9,7 +9,7 @@
 // lines keep their indentation, so every handler keeps its source text;
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
-import { slowDownText } from "../wait-words.js";
+import { slowDownText, waitInWords } from "../wait-words.js";
 import { isHostedService } from "../operator-identity.js";
 import { operatorNoticePage } from "../operator-pages.js";
 import express from "express";
@@ -21,6 +21,7 @@ import { withReportAiMark } from "../ai-generated.js";
 import { aifiCardSvg } from "../aifi-card.js";
 import { companyPage } from "../company.js";
 import { consentRegionRoute } from "../consent-region.js";
+import { contained } from "../contained-turn.js";
 import { crawlerPage } from "../crawler-page.js";
 import { decidePage } from "../decide-page.js";
 import { dpaPage } from "../dpa.js";
@@ -35,7 +36,7 @@ import { integrationPage } from "../integration-pages.js";
 import { getLeaderboardSnapshot } from "../leaderboard.js";
 import { learnIndex, learnPage } from "../learn.js";
 import { LIGHTNING_PAGE_PATH, lightningPage } from "../lightning-page.js";
-import { HOME_CRUMB, breadcrumbLd, setDecideLive } from "../ledger-chrome.js";
+import { HOME_CRUMB, breadcrumbLd, esc, setDecideLive } from "../ledger-chrome.js";
 import { ledgerIntegrationsPage } from "../ledger-integrations.js";
 import { ledgerPricingPage } from "../ledger-pricing.js";
 import { MANAGED_AGENTS_SLUG, managedAgentsListed, managedAgentsPage } from "../managed-agents-page.js";
@@ -50,17 +51,17 @@ import { privacyPage } from "../privacy.js";
 import { proofPage } from "../proof.js";
 import { publicNetworks, capDroppedSentence } from "../public-networks.js";
 import { quickstartPage } from "../quickstart.js";
-import { createLimiter as createRateLimiter, limitedWithRetryAfter } from "../rate-limit.js";
+import { createLimiter as createRateLimiter, limitedWithRetryAfter, retryAfterSecondsOf } from "../rate-limit.js";
 import { RECIPES_PATH, recipesPage } from "../recipes-page.js";
 import { refundByEvidenceFresh } from "../refund-ledger.js";
-import { refundLookup } from "../refund-lookup.js";
+import { refundLookup, refundAnswerHtml } from "../refund-lookup.js";
 import { refundTermsFullDocumentCached } from "../refund-terms-doc.js";
 import { markWarming } from "../request-timing.js";
 import { buyerScorecardAsync, firstRecordedTs, proofFeed, salesLedgerReady } from "../sales-ledger.js";
 import { midSentence, sampleJson, sampleMeta } from "../sample-reports.js";
 import { SCORECARD_MIN_GROUP, SCORECARD_MONTHS, SCORECARD_SAMPLES, createScorecard, sampleOk as scorecardSampleOk, scorecardBody, scorecardNetworkKey, scorecardPage, scorecardPublishesTx } from "../scorecard.js";
 import { securityPage } from "../security-page.js";
-import { listedPage, LISTED_PATH } from "../listed-page.js";
+import { listedBadges, listedPage, LISTED_PATH } from "../listed-page.js";
 import { mountShortlinks } from "../shortlinks.js";
 import { siteOrgRef } from "../site-org.js";
 import { speechPage } from "../speech-page.js";
@@ -140,10 +141,23 @@ app.get("/x402-test", (_req, res) => htmlCache(res, 300, 900).send(x402TestPage(
 mountShortlinks(app, BASE_URL);
 app.get("/security", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? securityPage(BASE_URL) : operatorNoticePage(BASE_URL, "security")));
 // Where the service is listed: outside directories, registries and marketplaces (src/listed-page.js).
-app.get(LISTED_PATH, (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? listedPage(BASE_URL) : operatorNoticePage(BASE_URL, "listed")));
+// The badges on it are pictures served from here (src/listed-badges.js), read once shortly after a
+// start; until each has been tried the page is kept only briefly, so a copy without them is short-lived.
+if (HOSTED) setTimeout(contained("listed-badges-start", () => { void listedBadges.refresh(); }), 5_000).unref?.();
+app.get("/listed/badge/:id.svg", (req, res, next) => (HOSTED ? listedBadges.serve(req, res) : next()));
+app.get(LISTED_PATH, (_req, res) => htmlCache(res, HOSTED && !listedBadges.settled() ? 30 : 300, 900).send(HOSTED ? listedPage(BASE_URL) : operatorNoticePage(BASE_URL, "listed")));
 // /refunds prints the terms' refund clauses from the refund terms document;
 // /support lists where each kind of question is answered (src/help-pages.js).
-app.get(REFUNDS_PATH, (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? refundsPage(BASE_URL, refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE })) : operatorNoticePage(BASE_URL, "refunds")));
+const refundsHtml = (answer = "") => (HOSTED ? refundsPage(BASE_URL, refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE }), { answer }) : operatorNoticePage(BASE_URL, "refunds", { answer }));
+app.get(REFUNDS_PATH, (_req, res) => htmlCache(res, 300, 900).send(refundsHtml()));
+// The page's own form posts here and the answer is the page: a post, so the
+// transaction is in no address, history entry or page count.
+app.post(REFUNDS_PATH, express.urlencoded({ extended: false, limit: "4kb" }), async (req, res) => {
+  const asked = typeof req.body?.tx === "string" ? req.body.tx.trim() : "";
+  const out = asked ? await refundAnswerFor(req, asked) : { status: 400, body: { error: "Enter the payment's transaction hash, signature or id first. It is on the receipt, and on the network's explorer page for the payment." } };
+  if (out.status === 429) res.set("Retry-After", String(out.retryAfter));
+  res.set("Cache-Control", "no-store").status(out.status).type("html").send(refundsHtml(refundAnswerHtml(out.body, esc)));
+});
 app.get(SUPPORT_PATH, (_req, res) => htmlCache(res, 300, 900).send(supportPage(BASE_URL)));
 app.get("/trust", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? trustPage(BASE_URL) : operatorNoticePage(BASE_URL, "trust")));
 app.get("/company", (_req, res) => htmlCache(res, 300, 900).send(HOSTED ? companyPage(BASE_URL) : operatorNoticePage(BASE_URL, "company")));
@@ -243,17 +257,20 @@ app.get("/decide", (req, res, next) => (CATALOG["POST /api/decide"] ? htmlCache(
 // so this only stops a spray; it does not ride sessionReadLimiter, which guards
 // the routes a paying buyer polls.
 const refundLookupLimiter = createRateLimiter("refund-lookup", { perMin: 30, perHour: 300 });
-async function serveRefundLookup(req, res) {
-  res.set("Cache-Control", "no-store");
-  if (refundLookupLimiter.check(clientIp(req)).limited) {
-    res.set("Retry-After", "60");
-    return res.status(429).json({ error: "Too many refund lookups from this address; retry in a minute.", retryAfterSeconds: 60 });
-  }
-  const tx = (req.query && typeof req.query.tx === "string" ? req.query.tx : null) ?? (req.body && typeof req.body.tx === "string" ? req.body.tx : "");
+async function refundAnswerFor(req, tx) {
+  const rl = refundLookupLimiter.check(clientIp(req));
+  if (rl.limited) { const retryAfter = retryAfterSecondsOf(rl.retryAfterSeconds); return { status: 429, retryAfter, body: { error: `Too many refund lookups from this address. Try again in ${waitInWords(retryAfter)}.`, retryAfterSeconds: retryAfter } }; }
   // Another container may have paid this refund moments ago: pull first.
   try { await refundByEvidenceFresh(""); } catch { /* the mirror answers */ }
-  try { return res.json(refundLookup(tx)); }
-  catch (e) { return res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? e.message : "Refund lookup failed" }); }
+  try { return { status: 200, body: refundLookup(tx) }; }
+  catch (e) { return e?.statusCode === 400 ? { status: 400, body: { error: e.message } } : { status: 500, body: { error: "Refund lookup failed" } }; }
+}
+async function serveRefundLookup(req, res) {
+  res.set("Cache-Control", "no-store");
+  const tx = (req.query && typeof req.query.tx === "string" ? req.query.tx : null) ?? (req.body && typeof req.body.tx === "string" ? req.body.tx : "");
+  const out = await refundAnswerFor(req, tx);
+  if (out.status === 429) res.set("Retry-After", String(out.retryAfter));
+  return res.status(out.status).json(out.body);
 }
 // GET /api/refunds?tx=<payment tx> is the short name of the same lookup (same
 // limiter, same answer); it takes no other parameter and never lists rows.

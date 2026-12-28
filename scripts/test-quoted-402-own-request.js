@@ -15,7 +15,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 import { quoteInputs, quoteBasis, MAX_BASIS_KEYS } from "../src/payment-guide.js";
-import { howToCall402Field, SAME_REQUEST_NOTE } from "../src/how-to-call.js";
+import { howToCall402Field, SAME_REQUEST_NOTE, FILE_KEY_NOTE } from "../src/how-to-call.js";
 
 let pass = 0, failed = 0, srv = null, facilitator = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -104,7 +104,7 @@ try {
     ok(r.status === 402 && r.micro > 0 && microOf(b.payment?.price) === r.micro, `${row.slug}: payment.price is the quote for the body sent (${b.payment?.price})`);
     const q = b.payment?.quote || {};
     ok(Object.entries(own.basis).every(([k, v]) => q[k] === v), `${row.slug}: payment.quote states what the quote read from that body (${JSON.stringify(q)})`);
-    ok(b.howToCall?.sameRequest === true && b.howToCall.note === SAME_REQUEST_NOTE && !("body" in b.howToCall) && !("alternate" in b.howToCall) && b.howToCall.url === `${srv.url}${row.path}`, `${row.slug}: howToCall is the caller's own request, with no example body`);
+    ok(b.howToCall?.sameRequest === true && [SAME_REQUEST_NOTE, `${SAME_REQUEST_NOTE} ${FILE_KEY_NOTE}`].includes(b.howToCall.note) && !("body" in b.howToCall) && !("alternate" in b.howToCall) && b.howToCall.url === `${srv.url}${row.path}`, `${row.slug}: howToCall is the caller's own request, with no example body`);
     ok(!JSON.stringify({ p: b.payment, h: b.howToCall }).includes("Buyer words"), `${row.slug}: none of the caller's text is echoed in either block`);
     const info = r.pr?.extensions?.bazaar?.info?.input;
     ok(info && !JSON.stringify(info).includes("Buyer words") && JSON.stringify(b.extensions?.bazaar?.info?.input) === JSON.stringify(info), `${row.slug}: the Bazaar extension keeps the published example`);

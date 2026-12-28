@@ -681,13 +681,13 @@ delete process.env.OPENAI_API_KEY;
     const after = src.slice(m.index + m[0].length).split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//"));
     return after[0] === "await gatewaySettleBreakerCheck(req);";
   };
-  ok(firstStatementIs(kit, /function makeHandler\((?:tierSlug|routeTier)\) \{\n\s*return async \(input, req\) => \{/), "chat tiers: the consult is the handler's first statement");
+  ok(firstStatementIs(kit, /function makeHandler\((?:tierSlug|routeTier)\) \{\n\s*return withPrivateModel\(async \(input, req\) => \{/), "chat tiers: the consult is the handler's first statement");
   ok(firstStatementIs(kit, /async function embeddingsHandler\(input, req\) \{/), "embeddings: consult first");
   ok(firstStatementIs(kit, /async function rerankHandler\(input, req\) \{/), "rerank: consult first");
   ok(firstStatementIs(kit, /async function imagesHandler\(input, req\) \{/), "images: consult first");
   ok(firstStatementIs(kit, /async function speechHandler\(input, req\) \{/), "speech: consult first (the handler now takes the request the binder already passes)");
-  ok(firstStatementIs(msg, /return async function messagesHandler\(input, req\) \{/), "Messages wire: consult first");
-  ok(firstStatementIs(rsp, /return async function responsesHandler\(input, req\) \{/), "Responses wire: consult first");
+  ok(firstStatementIs(msg, /return withPrivateModel\(async function messagesHandler\(input, req\) \{/), "Messages wire: consult first");
+  ok(firstStatementIs(rsp, /return withPrivateModel\(async function responsesHandler\(input, req\) \{/), "Responses wire: consult first");
   const throws402 = (src) => /bad\([^;]*,\s*402\s*\)/.test(src) || /statusCode\s*=\s*402\b/.test(src);
   ok(!throws402(kit) && !throws402(msg) && !throws402(rsp), "no gateway kit throws a 402 of its own - a post-arm 402 is a settlement failure, which the finish listener relies on");
 }

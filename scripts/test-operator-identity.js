@@ -137,7 +137,7 @@ async function sweep(srv, label) {
 const text = async (srv, p, init) => { const r = await fetch(srv.url + p, { redirect: "manual", ...init }); return { status: r.status, body: await r.text() }; };
 
 {
-  const srv = await bootPaidServer({ label: "operator-identity-unset", env: { TEST_RENDER_AS_HOSTED: "", WALLET_ADDRESS: WALLET, WALLET_ENS: "", OPERATOR_NAME: "", OPERATOR_LEGAL_ENTITY: "", OPERATOR_SITE_NAME: "", OPERATOR_CONTACT_EMAIL: "", SECURITY_CONTACT_EMAIL: "", OPERATOR_TERMS_URL: "", OPERATOR_PRIVACY_URL: "", GLAMA_MAINTAINER_EMAIL: "" } });
+  const srv = await bootPaidServer({ label: "operator-identity-unset", env: { A2A_ENDPOINT: "on", TEST_RENDER_AS_HOSTED: "", WALLET_ADDRESS: WALLET, WALLET_ENS: "", OPERATOR_NAME: "", OPERATOR_LEGAL_ENTITY: "", OPERATOR_SITE_NAME: "", OPERATOR_CONTACT_EMAIL: "", SECURITY_CONTACT_EMAIL: "", OPERATOR_TERMS_URL: "", OPERATOR_PRIVACY_URL: "", GLAMA_MAINTAINER_EMAIL: "" } });
   try {
     ok(/WARNING: this paid server names no operator/.test(srv.log()), "the boot log warns that no operator is named");
     await sweep(srv, "unset");
@@ -187,7 +187,7 @@ const text = async (srv, p, init) => { const r = await fetch(srv.url + p, { redi
 
 {
   const env = { TEST_RENDER_AS_HOSTED: "", WALLET_ADDRESS: WALLET, WALLET_ENS: "example-ops.base.eth", OPERATOR_NAME: "Example Tools", OPERATOR_LEGAL_ENTITY: "Example Tools Ltd", OPERATOR_SITE_NAME: "ExampleHub", OPERATOR_CONTACT_EMAIL: "ops@example.org", SECURITY_CONTACT_EMAIL: "sec@example.org", OPERATOR_TERMS_URL: "https://example.org/terms", OPERATOR_PRIVACY_URL: "https://example.org/privacy", OPERATOR_REFUND_URL: "https://example.org/refunds" };
-  const srv = await bootPaidServer({ label: "operator-identity-set", env });
+  const srv = await bootPaidServer({ label: "operator-identity-set", env: { ...env, A2A_ENDPOINT: "on" } });
   try {
     ok(!/WARNING: this paid server/.test(srv.log()), "a server with its identity set boots without the operator warning");
     await sweep(srv, "set");

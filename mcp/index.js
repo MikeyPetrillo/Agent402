@@ -49,10 +49,11 @@
 //   AGENT402_NETWORKS     restrict + order the chains to pay on (e.g. "robinhood" for USDG on
 //                         Robinhood Chain, "base,solana", or a raw CAIP-2 like eip155:4663), optional
 import { format } from "node:util";
+import { randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 import { sessionMode as sessionModeOf, otherServersHeld } from "./mpp-session-pay.js";
-import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, sponsoredPermitOf, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
+import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, sponsoredPermitOf, signedSchemes, ownUptoUsd, receiptKeysLoader, receiptKeysTrusted, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
 import { parseNetworkPrefs, withNetworkPreference, distrustFetch, networkHintOf, NETWORK_HINT_HEADER } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson, jsonOf, bodyTextOf } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
@@ -72,6 +73,9 @@ import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { outsideCapsFromEnv, sellerKeys } from "./outside-caps.js";
 import { createHeldPayments } from "./held-payments.js";
+import { createUnread, UNREAD_MS } from "./unread.js";
+import { delivered, callerGone, whenCallerGone, whenReplied, DeliveringTransport } from "./delivery.js";
+import { wholeAnswer } from "./whole-answer.js";
 import { join as joinPath } from "node:path";
 import { solanaRpcUrlOf, registerSolanaExact, PUBLIC_SOLANA_RPC_URL } from "./solana-rpc.js";
 import { createPayAny, payFetchDescription } from "./pay-any.js";
@@ -90,8 +94,7 @@ import { createBalanceReader, balanceLine, knownShort, usdLabel, BASE_CAIP2, SOL
 // a handler that needs one reads it from the raw message (this server reads
 // none: progressToken is not such a key).
 import { Server, ProtocolError, ProtocolErrorCode as ErrorCode } from "@modelcontextprotocol/server";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import {
+import { SEARCH_NOTICE, REQUEST_NOTICE,
   FLAGSHIP_MCP_NAMES,
   FORMER_FLAGSHIP_MCP_NAMES,
   META_MCP_NAMES,
@@ -427,8 +430,53 @@ const holds = []; // [{ usd, until }], until Infinity = the rest of the session
 // (HELD.othersUsd), so a server that stops after this one started leaves
 // nothing uncounted.
 const HELD = createHeldPayments({ file: joinPath(KEY_DIR, "spend.json"), warn: (m) => console.error(`[agent402-mcp] ${m}`) });
-const holdPayment = (usd, until = Infinity) => { holds.push({ usd, until }); HELD.add(usd, until); };
-for (const h of HELD.adopt()) holds.push({ usd: h.usd, until: h.until });
+const holdPayment = (usd, until = Infinity) => { const h = { usd, until }; holds.push(h); h.id = HELD.add(usd, until); return h; };
+/** Let a hold go: its payment's outcome is booked. */
+const dropHold = (h) => { const i = holds.indexOf(h); if (i < 0) return; holds.splice(i, 1); HELD.remove(h.id); };
+// Payments sent whose answer never arrived, by the call they paid for: the
+// same call made again sends the same payment again, so it is answered from
+// the run it paid for and never paid for twice. The service keeps an answer
+// for ten minutes under the payment (or the credits key's Idempotency-Key)
+// that bought it. Kept on disk too (./unread.js), so a restart sends the same.
+const UNREAD = createUnread({ file: joinPath(KEY_DIR, "unread.json"), secret: [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY].map((k) => k || "").join("\n"), base: BASE, warn: (m) => console.error(`[agent402-mcp] ${m}`),
+  // Counted by the copy that read the answer, which let its hold go in the file too.
+  ended: (row) => { const h = holds.find((x) => x.id === row.held); if (h && !HELD.has(h.id)) dropHold(h); } });
+/** What a call is told whose payment left and whose answer did not arrive, or
+ *  (`answered`) came as a failure that does not say how the payment ended. */
+const repeatNote = (row, { answered = false } = {}) => {
+  const until = new Date(row.until).toISOString();
+  return row.payload
+    ? ` A payment of $${row.usd} was sent ${answered ? "with this request and its outcome is unknown" : "and its answer did not arrive, so whether it was taken is not known"}; the amount stays held against AGENT402_BUDGET. Repeating the same call is safe until ${until}, or until a repeat has brought its answer: it sends the same payment, never a second one, and an answer already paid for is returned if it was kept.`
+    : ` The credits key was sent ${answered ? "with this request and its outcome is unknown" : `and the answer did not arrive, so whether $${row.usd} was charged is not known`}; $${row.usd} stays held against AGENT402_BUDGET. Repeating the same call is safe until ${until}, or until a repeat has brought its answer: it is charged once at most, and an answer already paid for is returned if it was kept.`;
+};
+// A connection that broke before or while the answer came, or an answer that
+// came short: the one failure the same request is sent again for at once.
+const BROKEN = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED", "UND_ERR_SOCKET", "UND_ERR_CLOSED", "UND_ERR_RES_CONTENT_LENGTH_MISMATCH", "ANSWER_CUT"]);
+const connectionBroke = (e) => { for (let i = 0, x = e; i < 5 && x; i++, x = x.cause) if (BROKEN.has(x.code)) return true; return false; };
+/** `r` read to its last byte, or a throw.
+ *  `strict`: a JSON answer that does not parse is one that came short. */
+async function readWhole(r, { strict = false } = {}) {
+  try {
+    const whole = await wholeAnswer(r);
+    if (strict && whole.ok && whole !== r && /^application\/(?:[\w.-]+\+)?json\b/i.test(whole.headers.get("content-type") || "")) {
+      try { await jsonOf(whole.clone()); } catch { throw Object.assign(new Error("the answer was cut off"), { code: "ANSWER_CUT" }); }
+    }
+    return whole;
+  } catch (e) { throw e instanceof Error ? e : new Error(String(e)); }
+}
+// Whose word that a call was not charged lets a signed amount go: the hosted
+// service, or one on this computer (the hosts whose receipt keys are read).
+// Another host could still redeem what it was sent, whatever it answers.
+const TRUSTED_BASE = receiptKeysTrusted(BASE);
+for (const h of HELD.adopt()) holds.push({ id: h.id, usd: h.usd, until: h.until });
+UNREAD.sweep();
+/** A payment is out for the running call: one whose caller goes away is marked
+ *  lost at once, so any server repeats it, also while this one still waits. */
+const watchCaller = (row) => { if (row) whenCallerGone(() => { if (!row.closed) UNREAD.lost(row); }); return row; };
+/** The end of a row whose amount is counted (or still held, `counted` false): gone once the reply was written,
+ *  kept for the same call when it never reached the caller. */
+const endWithReply = (row, { counted = true } = {}) => { if (row) whenReplied((ok) => { if (ok) UNREAD.done(row); else if (counted) UNREAD.undelivered(row); else if (!row.closed) UNREAD.lost(row); }); };
+const canceledResult = () => ({ content: [{ type: "text", text: "This call was canceled before anything was paid." }], isError: true });
 const heldNow = () => { const now = Date.now(); let t = 0; for (const h of holds) if (h.until > now) t += h.usd; return t; };
 /** When a sent payload can no longer settle plus the clock slack: an EIP-3009
  *  validBefore or a Permit2 deadline, in seconds, never later than
@@ -661,7 +709,7 @@ function getPayFetch() {
     // for a payload about to be sent: from here the payment is outstanding.
     // The payload is kept, so a payment the seller took before a run that
     // failed can be sent once more as it was (never signed again).
-    client.onAfterPaymentCreation(async ({ paymentPayload } = {}) => { const e = signCtx.getStore(); if (e && e.signed) { e.sent = true; e.until = signedValidUntilMs(paymentPayload); e.payload = paymentPayload || null; if (!e.heldRow) e.heldRow = HELD.add(e.usd, e.until ?? Infinity); } });
+    client.onAfterPaymentCreation(async ({ paymentPayload } = {}) => { const e = signCtx.getStore(); if (e && e.signed) { e.sent = true; e.until = signedValidUntilMs(paymentPayload); e.payload = paymentPayload || null; if (!e.heldRow) e.heldRow = HELD.add(e.usd, e.until ?? Infinity); if (e.payload && e.openKey) { UNREAD.done(e.unread); e.unread = watchCaller(UNREAD.sent(e.openKey, { payload: e.payload, idem: e.idem, usd: e.usd, held: e.heldRow })); } } });
     if (AGENT_KEY) {
       const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
       const { privateKeyToAccount } = await import("viem/accounts");
@@ -1067,6 +1115,68 @@ async function notChargedAnswer(res) {
     return !!body && typeof body === "object" && body.charged === false;
   } catch { return false; }
 }
+/** Whether a trusted service's failed paid answer leaves the payment's outcome
+ *  open: a fault of its own that does not say, the first copy still running,
+ *  or a transfer that may still land. Read from a copy. */
+async function outcomeOpen(res) {
+  let b = null;
+  try { b = await jsonOf(res.clone()); } catch { b = null; }
+  const said = b && typeof b === "object" ? b : {};
+  if (said.charged === false) return false;
+  if (res.status === 402) return said.retry === "same-payment" || /^settlement-(?:unconfirmed|pending)$/.test(String(said.reason || ""));
+  if (res.status === 409) return said.reason !== "consumed";
+  return res.status >= 500;
+}
+/** A 409 that says this call was charged once and its answer is gone. */
+async function chargedBefore(res) {
+  if (res.status !== 409) return false;
+  try { const b = await jsonOf(res.clone()); return b?.charged === true && b?.reason === "consumed"; } catch { return false; }
+}
+/** Send the payment kept for this same call again: { res } when it is
+ *  answered, { out } when this call must end here (its outcome is still open,
+ *  or it was taken and its answer is gone), null when nothing is kept or the
+ *  payment can no longer pay, so a new one may be signed. */
+async function resendOpenPayment(tool, key, send) {
+  const open = UNREAD.find(key);
+  if (!open) return null;
+  const hold = holds.find((h) => h.id === open.held) || null;
+  const what = open.payload ? "payment" : "request";
+  const letGo = () => { if (hold) dropHold(hold); else if (open.held) HELD.remove(open.held); };
+  const spent = () => { const mine = UNREAD.done(open); letGo(); if (mine) addSpent(open.usd); };
+  const paid = open.payload ? await paymentHeaderFor(open.payload) : null;
+  const header = open.payload ? paid && { ...paid, ...(open.idem ? { "Idempotency-Key": open.idem } : {}) } : { Authorization: `Bearer ${CREDITS_KEY}`, "Idempotency-Key": open.idem };
+  if (!header) { UNREAD.done(open); return null; }
+  let res;
+  for (let again = false; ; again = true) {
+    try { res = await send(header); break; } catch (e) {
+      if (e instanceof AsyncJobPendingError) return { out: pendingJobResult(tool, e) };
+      if (!again && connectionBroke(e)) continue;
+      UNREAD.lost(open);
+      e.message = `${String(e.message).replace(/\.\s*$/, "")} (this was the ${what} an earlier try of this call already sent, sent again; nothing new was signed).${repeatNote(open)}`;
+      throw e;
+    }
+  }
+  if (res.ok) {
+    // Counted once and ended when this reply is written; kept if it never is.
+    whenReplied((ok) => { const mine = ok ? UNREAD.done(open) : UNREAD.undelivered(open); letGo(); if (mine) addSpent(open.usd); });
+    return { res };
+  }
+  const text = await bodyTextOf(res.clone()).catch(() => "");
+  let b = null;
+  try { b = JSON.parse(text); } catch { b = null; }
+  const failed = (note) => ({ out: { content: [{ type: "text", text: failureText(res.status, text) + note }], isError: true } });
+  if (b?.charged === true && b?.reason !== "consumed") { spent(); return failed(` The ${what} an earlier try of this call sent was taken before the call ran, so it counts as spent and is owed back. Nothing new was signed.`); }
+  if (res.status === 409 && b?.reason === "consumed") { spent(); return failed(b?.charged === true ? " Nothing new was signed; the one charge counts as spent." : " An earlier try of this call was paid for, its answer did not arrive, and it can no longer be fetched. Nothing new was signed; calling again pays again."); }
+  if (res.status !== 409 && res.status < 500 && !(await outcomeOpen(res))) {
+    UNREAD.done(open);
+    // A credits request answered with a refusal debited nothing, now or before.
+    if (!open.payload) letGo();
+    return res.status === 402 ? null : failed(" Nothing new was signed.");
+  }
+  // The first copy is still waiting here: its answer ends the row.
+  if (res.status === 409 && !open.lost) return failed(` The same call, sent before this one, is still waiting for its answer. This one sent its ${what} again, so nothing new was ${open.payload ? "signed" : "charged"}. Once that answer has been read, the same call is a new purchase.`);
+  return failed(` The ${what} an earlier try of this call sent was sent again, and the answer does not say how it ended.${repeatNote(open, { answered: true })}`);
+}
 /** The payment header that carries `payload` as it was signed, or null. */
 async function paymentHeaderFor(payload) {
   if (!payload || typeof payload !== "object") return null;
@@ -1296,7 +1406,10 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   // wait (async.preferWait), so the call waits on the connection instead.
   const asyncHeaders = shouldRequestAsync(tool.async, ASYNC_MODE) ? { Prefer: "respond-async" }
     : typeof tool.async?.preferWait === "string" && /^wait=\d+$/.test(tool.async.preferWait) ? { Prefer: tool.async.preferWait } : {};
-  const collect = (r) => awaitJob(r, { baseUrl: BASE, fetchImpl: ownFetch, timeoutMs: ASYNC_TIMEOUT_MS, onProgress, slug: tool.slug });
+  const job = (r) => awaitJob(r, { baseUrl: BASE, fetchImpl: ownFetch, timeoutMs: ASYNC_TIMEOUT_MS, onProgress, slug: tool.slug });
+  // Read to the end before the payment behind it counts as answered. A
+  // redirect is refused by the caller, unread.
+  const collect = async (r, opts) => (isRedirect(r) ? r : readWhole(await job(await readWhole(r)), opts));
 
   // A request that can carry a payment never follows a redirect: followed, it
   // would pay another origin's 402, or forward a signature already made to
@@ -1334,13 +1447,25 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   let pow = await freeInstead(tool, listUsdOf(tool));
   // Whether a signed payment left this process on this call.
   let paymentSent = false;
-  if (pow && CREDITS_ONLY) {
+  // The same call, whose payment was sent and whose answer never arrived.
+  const openKey = `${tool.slug}\n${JSON.stringify(args)}`;
+  const again = (HAS_WALLET || HAS_CREDITS) && UNREAD.find(openKey)
+    ? await resendOpenPayment(tool, openKey, async (header) => collect(await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...header } })))
+    : null;
+  if (again?.out) return again.out;
+  if (again) {
+    res = again.res;
+    paymentSent = true;
+    pow = null;
+  } else if (pow && CREDITS_ONLY) {
     // The free run is all this call tries: when proof-of-work cannot be solved
     // or is refused, the credits key is not sent in its place without a word.
     try { res = await powCall(); } catch (e) { return freeRunFailedResult(tool, e.message); }
     if (res.status === 402) return freeRunFailedResult(tool, "the service refused the proof-of-work");
   } else if (pow) {
     res = await powCall();
+  } else if (callerGone()) {
+    return canceledResult();
   } else if (!HAS_WALLET && HAS_CREDITS) {
     // Credits key: same budget guards as the wallet path, against the same
     // number - the credits gate holds and debits what the 402 quotes for THIS
@@ -1372,27 +1497,41 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     // this process an answer that never arrived (a dropped connection, a
     // timeout, a redirect) or a 5xx that does not say charged: false may
     // stand for a debit already made, so its amount is held.
+    const idem = `a402mcp2-${randomBytes(12).toString("hex")}`;
+    const unread = watchCaller(UNREAD.sent(openKey, { idem, usd: price, held: sentRow }));
+    const sendCredits = () => ownFetch(url, { ...paidInit, headers: { "Idempotency-Key": idem, ...init.headers, ...asyncHeaders, Authorization: `Bearer ${CREDITS_KEY}` } });
+    // Its outcome is not known: held, and kept for the same call made again.
+    let lost = false, counted = false;
+    const keep = () => { lost = true; UNREAD.lost(unread, { held: holdPayment(price).id }); };
     const heldText = ` The request carried this credits key and its outcome is unknown, so ${BUDGET === Infinity ? `$${price} is counted as possibly spent in this session` : `$${price} stays held against AGENT402_BUDGET for this session`} (and, across a restart, for up to a day). Your balance page shows what was debited: ${BASE}/credits/account.`;
     try {
-      let first;
-      try { first = await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, Authorization: `Bearer ${CREDITS_KEY}` } }); }
-      catch (e) { holdPayment(price); throw e; }
-      if (isRedirect(first)) {
-        holdPayment(price);
-        const out = redirectRefusal(first);
-        out.content[0].text += heldText;
-        return out;
-      }
-      try { res = await collect(first); }
-      catch (e) {
-        if (e instanceof AsyncJobPendingError) { addSpent(price); return pendingJobResult(tool, e); }
-        holdPayment(price);
-        throw e;
+      // Sent once more, under the same Idempotency-Key, when the connection
+      // breaks before the whole answer is in.
+      for (let again = false; ; again = true) {
+        try {
+          const r = await sendCredits();
+          if (isRedirect(r)) {
+            holdPayment(price);
+            const out = redirectRefusal(r);
+            out.content[0].text += heldText;
+            return out;
+          }
+          res = await collect(r, { strict: !again });
+          break;
+        } catch (e) {
+          if (e instanceof AsyncJobPendingError) { addSpent(price); counted = true; return pendingJobResult(tool, e); }
+          if (!again && connectionBroke(e)) continue;
+          keep();
+          e.message = `${String(e.message).replace(/\.\s*$/, "")}.${repeatNote(unread)} Your balance page shows what was debited: ${BASE}/credits/account.`;
+          throw e;
+        }
       }
       if (res.headers?.get?.("x-credits-balance")) { const left = Number(res.headers.get("x-credits-balance")); if (Number.isFinite(left)) creditsLeftUsd = left; }
-      if (res.ok) addSpent(price);
-      else if (res.status >= 500 && !(await notChargedAnswer(res))) { holdPayment(price); heldNote = heldText; }
+      // Charged for the first copy, whose answer was cut and cannot be sent again.
+      if (res.ok || await chargedBefore(res)) { addSpent(price); counted = res.ok; }
+      else if ((res.status >= 500 && !(await notChargedAnswer(res))) || (res.status === 409 && await outcomeOpen(res))) { keep(); heldNote = `${repeatNote(unread, { answered: true })} Your balance page shows what was debited: ${BASE}/credits/account.`; }
     } finally {
+      if (counted) endWithReply(unread); else if (!lost) UNREAD.done(unread);
       HELD.remove(sentRow);
       pendingSpend.delete(entry);
     }
@@ -1436,8 +1575,17 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     // Held from the check, with no await in between, until the outcome is
     // booked as spent or held (the finally below); the guard replaces `usd`
     // with the amount it lets the wallet sign.
-    const entry = { usd: price, signed: false, sent: false, refusal: null, payload: null };
+    const entry = { usd: price, signed: false, sent: false, refusal: null, payload: null, openKey, idem: `a402mcp2-${randomBytes(12).toString("hex")}` };
     pendingSpend.add(entry);
+    // The payment is out and its answer is not in: kept for the same call.
+    let lost = false, counted = false;
+    const keep = (hold, e) => { if (!entry.unread) return ""; lost = true; UNREAD.lost(entry.unread, { held: hold.id }); return repeatNote(entry.unread, { answered: !e }); };
+    // The same signed payment, sent again as it was; never strict, so what a
+    // second whole answer says is delivered.
+    const sendAgain = async (hintHeaders) => {
+      const header = await paymentHeaderFor(entry.payload);
+      return header ? collect(await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders, ...header } })) : null;
+    };
     // A refused sponsored payment's amount, committed while it is paid again
     // and held, once (holdRefused), on every way out until it expires unused.
     let refusedHold = null, refusedHeld = false;
@@ -1452,15 +1600,27 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       let hintHeaders = {};
       try {
         const payFetch = await getPayFetch();
-        hintHeaders = { ...(await walletHintHeaders(tool)), ...networkHintHeaders() };
-        const first = await signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
+        // The key makes the answer this call's alone: a payment is public once settled.
+        hintHeaders = { "Idempotency-Key": entry.idem, ...(await walletHintHeaders(tool)), ...networkHintHeaders() };
+        const pay = () => signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
+        // A paid request whose connection breaks before the whole answer is in
+        // is sent once more with the payment it carried.
+        const whole = async (send) => {
+          try { const r = await send(); return isRedirect(r) ? r : await collect(r, { strict: entry.sent }); } catch (e) {
+            if (e instanceof AsyncJobPendingError || !entry.sent || !entry.payload || !connectionBroke(e)) throw e;
+            const r = await sendAgain(hintHeaders);
+            if (!r) throw e;
+            return r;
+          }
+        };
+        const first = await whole(pay);
         if (isRedirect(first)) {
           // A signature already sent leaves that payment's outcome unknown, so
           // it is held against the session budget.
           if (entry.sent) holdPayment(entry.usd);
           return redirectRefusal(first);
         }
-        res = await collect(first);
+        res = first;
         // A sponsored permit refused for the allowance: a load-balanced public
         // RPC can answer a nonce or allowance from behind the latest block.
         // Only the default host (DEFAULT_ORIGIN, exact origin) is known to
@@ -1485,19 +1645,24 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
           if (typeof entry.releaseSponsored === "function") { const r = entry.releaseSponsored; entry.releaseSponsored = null; r(); }
           await uptoClient?.awaitFreshPermitRead?.(refused).catch(() => false);
           Object.assign(entry, { signed: false, sent: false, payload: null, until: undefined, refusal: null, retriedPermit: true, perCallUsedUsd: refusedHold.usd });
-          const again = await signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
+          const again = await whole(pay);
           if (isRedirect(again)) {
             if (entry.sent) holdPayment(entry.usd);
             holdRefused();
             return redirectRefusal(again);
           }
-          res = await collect(again);
+          res = again;
         }
       }
       catch (e) {
         // Once a payment was sent, any failure (a job still running, a dropped
         // connection) leaves its authorization redeemable, so it is held.
-        if (entry.sent) holdPayment(entry.usd);
+        if (entry.sent) {
+          const hold = holdPayment(entry.usd);
+          // The reply names the job; one that is never read leaves the call to repeat.
+          if (e instanceof AsyncJobPendingError && entry.unread) { lost = true; entry.unread.held = hold.id; endWithReply(entry.unread, { counted: false }); }
+          if (!(e instanceof AsyncJobPendingError)) e.message = `${String(e.message).replace(/\.\s*$/, "")}.${keep(hold, e)}`;
+        } else if (!entry.refusal && !entry.unpayable && !(e instanceof AsyncJobPendingError)) e.message = `${String(e.message).replace(/\.\s*$/, "")}. No payment was sent, so nothing was paid.`;
         // A refused first payment (the sponsored permit retry) is held as the
         // default host's failed answers are, until it expires unused.
         const firstHeld = holdRefused();
@@ -1514,11 +1679,11 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       let takenFirst = false, resent = false;
       if (entry.sent && res.status >= 400 && await settledFirstFailure(res)) {
         takenFirst = true;
-        const header = await paymentHeaderFor(entry.payload);
-        if (header) {
-          resent = true;
-          try { res = await collect(await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders, ...header } })); }
-          catch (e) { addSpent(entry.usd); if (e instanceof AsyncJobPendingError) return pendingJobResult(tool, e); throw e; }
+        try { const r = await sendAgain(hintHeaders); if (r) { resent = true; res = r; } }
+        catch (e) {
+          if (e instanceof AsyncJobPendingError) { addSpent(entry.usd); return pendingJobResult(tool, e); }
+          e.message = `${String(e.message).replace(/\.\s*$/, "")}.${keep(holdPayment(entry.usd), e)}`;
+          throw e;
         }
       }
       // A sent payment is spent when the server confirms settlement (payment
@@ -1526,6 +1691,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       // authorization with the seller, so it is held, never released.
       if (entry.sent && takenFirst) {
         addSpent(entry.usd);
+        counted = res.ok;
         if (!res.ok) heldNote = ` The payment of $${entry.usd} was taken before the call ran, so it counts as spent against AGENT402_BUDGET and is owed back, refunded after on-chain proof${resent ? "; the same payment, sent once more, failed too" : "; sending the same payment again runs the call at no further charge"}.`;
       } else if (entry.sent && firstCallGrant(res, url)) {
         // The default host served it under the first-call allowance: verified
@@ -1534,18 +1700,26 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         freeGrant = true;
         holdPayment(entry.usd, entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS);
       } else if (entry.sent) {
-        if (res.headers.get("payment-response") || res.headers.get("x-payment-response") || res.ok) addSpent(await bookedUsd(res, entry, url));
+        if (await chargedBefore(res)) addSpent(entry.usd);
+        else if (res.headers.get("payment-response") || res.headers.get("x-payment-response") || res.ok) { addSpent(await bookedUsd(res, entry, url)); counted = res.ok; }
+        else if (TRUSTED_BASE && !refusedHold && await notChargedAnswer(res)) heldNote = ` Nothing was charged: the x402 payment of $${entry.usd} sent with this request was not taken, and nothing is held for it.`;
         else if (res.status >= 400 && url.origin === DEFAULT_ORIGIN) {
           // The default host did not settle it: held until it expires unused.
           const until = entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS;
-          holdPayment(entry.usd, until);
-          heldNote = ` A payment of $${entry.usd} was sent with this request and ${new URL(DEFAULT_URL).host} does not settle a failed answer: it stays held against AGENT402_BUDGET until its authorization expires unused (${new Date(until).toISOString()}), then is released, never charged.`;
-        } else { holdPayment(entry.usd); heldNote = ` A payment of $${entry.usd} was sent with this request, so its outcome is unknown: it stays held against AGENT402_BUDGET for this session (and, across a restart, until its authorization can no longer settle).`; }
+          const hold = holdPayment(entry.usd, until);
+          const kept = await outcomeOpen(res) ? keep(hold) : "";
+          heldNote = ` A payment of $${entry.usd} was sent with this request and ${new URL(DEFAULT_URL).host} does not settle a failed answer: it stays held against AGENT402_BUDGET until its authorization expires unused (${new Date(until).toISOString()}), then is released, never charged.${kept ? kept.slice(kept.indexOf(" Repeating the same call")) : ""}`;
+        } else {
+          const hold = holdPayment(entry.usd);
+          heldNote = TRUSTED_BASE && await outcomeOpen(res) ? keep(hold) : "";
+          if (!heldNote) heldNote = ` A payment of $${entry.usd} was sent with this request, so its outcome is unknown: it stays held against AGENT402_BUDGET for this session (and, across a restart, until its authorization can no longer settle).`;
+        }
         if (entry.payload?.accepted?.scheme === "upto" && await permit2Refused(res)) heldNote += ` ${PERMIT2_NOTE}`;
       }
       firstNote = holdRefused();
       heldNote += firstNote;
     } finally {
+      if (counted && !lost) endWithReply(entry.unread); else if (!lost) UNREAD.done(entry.unread);
       // Held on any other way out (a throw after the second was sent).
       holdRefused();
       // Released only once its amount is booked as spent or held above.
@@ -1586,9 +1760,23 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     out._meta = { ...out._meta, [PAID_WITH_META_KEY]: { method: "proof-of-work", reason: pow.why } };
   }
   if (freeGrant && !out.isError) out.content = [...out.content, { type: "text", text: FIRST_CALL_LABEL }];
+  const receipt = signedReceiptOf(res);
+  if (receipt && !out.isError) {
+    out._meta = { ...out._meta, [RECEIPT_META_KEY]: receipt };
+    out.content = [...out.content, { type: "text", text: `Signed receipt: in this result's _meta["${RECEIPT_META_KEY}"]. Check it free: POST ${BASE}/api/receipts/verify with {"receipt": "<that value>"}.` }];
+  }
   // A served call paid on the second try: the refused first payment's hold.
   if (firstNote && !out.isError) out.content = [...out.content, { type: "text", text: firstNote.trim() }];
   return out;
+}
+
+// The signed receipt a paid answer carries (a compact JWS over the call, the
+// answer's digest, the price and the settlement), under the key the hosted
+// connector uses for it.
+const RECEIPT_META_KEY = "tools.agent402/receipt";
+function signedReceiptOf(res) {
+  const v = res?.ok ? res.headers?.get?.(OWN_RECEIPT_HEADER) : null;
+  return typeof v === "string" && v.length <= 8_000 && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(v.trim()) ? v.trim() : null;
 }
 
 /** What a sent payment that settled (or answered 2xx) is booked as: the
@@ -2215,12 +2403,13 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       title: "Resolve a task to the one best Agent402 tool",
       annotations: { title: "Resolve a task to the one best Agent402 tool", ...OPEN },
       description:
-        `Use when you have one task and want the single best tool for it, ready to call (free). Returns { task, results } with the top pick first: slug, price, inputSchema and a worked example. Run the pick with catalog.call. To compare several candidates use catalog.search${catalog.has("decide") ? "; for a job that needs several tools in order use decide.plan" : ""}.`,
+        `Use when you have one task and want the best tool for it, call-ready (free): price, input schema, worked example. Run it with catalog.call. To compare, use catalog.search${catalog.has("decide") ? "; for a job that needs several tools in order use decide.plan" : ""}. ${SEARCH_NOTICE}`,
       inputSchema: {
         type: "object",
         properties: {
           task: { type: "string", description: "What you want to do, e.g. \"search the web for x402 adoption\" or \"convert miles to km\"" },
           limit: { type: "number", description: "Max results (default 5)" },
+          record: { type: "boolean", description: "false: do not keep this search when nothing matches (default true)" },
         },
         required: ["task"],
       },
@@ -2276,7 +2465,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       name: META_MCP_NAMES.request_tool,
       title: "Request a tool Agent402 does not have",
       annotations: { title: "Request a tool Agent402 does not have", ...NET },
-      description: `Use when catalog.search and catalog.find found nothing that fits what you need (free). Reports a capability the 500+ tools do not cover. Requests are clustered by need, and frequent ones get built. Records demand only: it runs nothing. Same intake as POST /api/wish on the service; aggregate demand is public at /api/wishes.`,
+      description: `Use when catalog.search and catalog.find found nothing that fits what you need (free). Reports a capability the 500+ tools do not cover; frequent requests get built. It runs nothing. Same intake as POST /api/wish; totals are public at /api/wishes. ${REQUEST_NOTICE}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -2390,7 +2579,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
 // Answered without a catalog: this server's own reports, and the tools that
 // reach another seller or only record a request.
 const CATALOG_FREE_NAMES = new Set(["payment.info", "server.describe", "demand.request", "sellers.list", META_MCP_NAMES.list_top_sellers, PAY_MCP_NAMES.fetch, PAY_MCP_NAMES.receipts]);
-server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) => {
+server.setRequestHandler("tools/call", delivered(redacted(withCatalog(async (req, extra) => {
   const { name: rawName, arguments: args = {} } = req.params;
   const name = resolveListedName(rawName);
   const overBound = toolInputBoundRefusal(rawName, args);
@@ -2432,6 +2621,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       const url = new URL(`${BASE}/api/find`);
       url.searchParams.set("q", task);
       url.searchParams.set("k", String(limit));
+      if (args.record !== undefined && args.record !== null && args.record !== true) url.searchParams.set("record", String(args.record) || "false");
       const { res, attempts } = await fetchDiscovery(url);
       if (!res.ok) {
         return { content: [{ type: "text", text: `catalog.find failed against ${BASE}/api/find: ${discoveryFailure(url, res, attempts)}` }], isError: true };
@@ -2452,7 +2642,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       // hosted connector's). `matches` is its earlier name here: kept as a
       // deprecated alias in structuredContent, where a client may read it,
       // and left out of the text, so the model reads each match once.
-      const found = { task, results: matches, ...(body.packs?.length ? { workflows: body.packs } : {}), usage: "Run catalog.call with the chosen {slug, params}." };
+      const found = { task, results: matches, ...(body.packs?.length ? { workflows: body.packs } : {}), ...(typeof body.recorded === "boolean" ? { recorded: body.recorded } : {}), ...(typeof body.privacy === "string" ? { privacy: body.privacy } : {}), usage: "Run catalog.call with the chosen {slug, params}." };
       return { ...mcpJsonResult(found), structuredContent: { ...found, matches } };
     }
     if (name === "payment.info") {
@@ -2759,7 +2949,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
   } catch (err) {
     return { content: [{ type: "text", text: `Agent402 call failed: ${err.message}` }], isError: true };
   }
-})));
+}))));
 
 // ---------------------------------------------------------------------------
 try {
@@ -2808,7 +2998,7 @@ log(`catalog: ${catalog.size} tools from ${BASE}; ${curated.length} first-class,
   }
 }
 
-await server.connect(new StdioServerTransport());
+await server.connect(new DeliveringTransport());
 // When the client goes away, or on SIGINT or SIGTERM, open MPP session
 // channels are closed, so their unspent deposits return to the wallet
 // (bounded: at most 15 seconds); a signal then ends the process. A channel

@@ -177,7 +177,7 @@ export function validateInput(input, tierSlug) {
 
   const format = typeof input.format === "string" ? input.format.trim().toLowerCase() : "mp3";
   if (!FORMATS.has(format)) {
-    throw bad(`Unknown format "${format}". Supported: ${[...FORMATS].join(", ")}`);
+    throw bad(`Unknown format "${format}". Supported: ${[...(TIERS[tierSlug].provider === "openrouter" ? LITE_FORMATS : FORMATS)].join(", ")}`);
   }
   // A format this tier's upstream cannot serve is a self-explaining 400 naming
   // the tier that can, never a silent downgrade to mp3 (a documented default is

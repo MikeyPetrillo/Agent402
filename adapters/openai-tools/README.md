@@ -6,7 +6,7 @@ Works with the OpenAI API (`chat.completions`, the Responses API). Agent402 is n
 
 Formerly `agent402-openai-tools`: the same API under a new name. Change the dependency and the import specifier; nothing else changes.
 
-> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every paid endpoint answers both on the same 402; paid tools take a prepaid credits key bought by card, or a wallet: over x402 through an `@x402/fetch` fetch and its `x402Client`, or over MPP through an mppx client passed as `mppClient`.
+> **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every wallet-paid endpoint answers both on the same 402; paid tools take a prepaid credits key bought by card, or a wallet: over x402 through an `@x402/fetch` fetch and its `x402Client`, or over MPP through an mppx client passed as `mppClient`.
 
 - **Zero new infra.** Get back a ready-to-pass `tools` array for `chat.completions`, and `responsesTools` for the Responses API.
 - **Free tools need no wallet.** The compute-payable tools settle with a built-in proof-of-work (sub-second sha256 puzzle); the flagships in the default set and other paid tools take a credits key (bought by card) or a payment-wrapped `fetch`.
