@@ -108,13 +108,62 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  // 2.29.19 begin
+  {
+    date: "2026-12-28",
+    title: "Combine two credits balances, and purchases that finish after a restart",
+    items: [
+      "Credits: Two balances bought under the same email can be combined into one on the balance page: you pick the key to keep, read what will change, then confirm. The money and its payments move to the balance you keep, the other key stops working, and combining costs nothing. A refund still goes back to the payment methods that paid, each for its own unspent part.",
+      "Credits: Apps connected to a balance that was combined keep working and pay from the balance you kept, each up to its own daily cap. An email names both key ids.",
+      "Credits: A combine can be refused, for example while a call, a top-up, a dispute or a review is open, when a refund is recorded, or when the two balances were bought for different uses or are taxed differently. Nothing moves, and the answer says why.",
+      "Credits: The key of a combined balance says that its balance was combined and which key id holds the money, when it is used for a call, a refund or a revoke, and the balance page shows where the money went.",
+      "Credits: A purchase or top-up that is retried, or confirmed more than once, adds its credits once, is booked once and has its key emailed once. If the server stopped before the key email went out, one email says how to issue a new key from the balance page.",
+      "Credits: A payment confirmation that a restart interrupted is processed when it is sent again. Credits are added only after the payment itself was read and checked; when it cannot be read, nothing is decided and it is tried again.",
+      "Credits: The page that connects an app to a balance shows the balance in whole cents, never more than it holds.",
+      "Credits: On a server that sets `CREDITS_LAST_ANSWER=on`, a run left in the browser by another account is no longer named on the balance page or a tool's page.",
+      "Reports: A report bought by card whose making was cut off by a restart is picked up again within minutes and finished or refunded, also when its page was closed.",
+      "Index: The proven owner of a listing can read its activity on the listing's status page, or as JSON under `listingActivity`: over the last 30 days, how often it was shown in answers to searches, how often its page was opened and what was bought from it through us, and beside them how many wallets paid its address in our last reading of the chain. Only the owner is shown how often it was shown and opened; the wallet count comes from the public chain record. They are counts, not a forecast.",
+      "Index: A route whose price depends on the request is no longer shown at one price: the tool directory says \"from\" its lowest known price, or gives the last quote and says it varies. The JSON carries `priceVaries` and, when one is known, `priceFromUsd`, and `/openapi.json` describes both.",
+      "Index: A seller whose manifest gives no name is listed under the title of its own OpenAPI document, not its host name.",
+      "Index: A route a seller's own document names by its exact path keeps its own listing beside a templated route that also covers it, and a templated route's price no longer changes with the order its examples arrive in.",
+      "Index: An owner proof is read only at its own address on the seller's host. A site that moves http to https on the same host still passes.",
+      "Index: The agent demand report no longer files a request under a topic for a word other topics share, and a release that changes some of its searches keeps the reading of the others.",
+      "API: `/api/gateway-status` has `directorySaving`: ok, starting, stuck or off, for whether new and changed listings are reaching the tool directory.",
+      "Site: Most pages keep answering while a new version of the server starts or the server is busy. Before, some could answer 503 for a few minutes after a release. A page that waits on a slow reading goes out without that section and has it seconds later.",
+      "Site: A new guide, /guides/one-api-for-search-screenshots-pdf-ocr, gives the price per call of search, screenshots, PDF reading and OCR and the steps to a first call. /pay-per-call-api and /paid-mcp-tools start with paying by card and each has an FAQ. The homepage, /tools and /credits link all three.",
+      "Site: The homepage and /pricing say how paying works in plain words first, and /tools says \"lowest price\" where it said \"floor price\".",
+      "Site: On a phone, the choices and the trust line on /credits sit in even columns, so no row ends on one item alone.",
+      "Site: A tool page whose rules run long says them in fewer words, so it has room for a guide and its first related tools.",
+      "Site: The analytics choice strip closes with the Escape key and returns the keyboard to the button that opened it.",
+      "Agents: On a server that sets `HOME_MARKDOWN=on`, the homepage also answers as JSON or as plain text to a client whose `Accept` header prefers one of them to HTML. Each form is sent only while the CDN is seen to pass such a request uncached. Browsers get the same page as before.",
+      "Agents: `/.well-known/x402.json` has `payTo` and `services` at the top: a few routes, each with its method, path, price, network and receiving address, the same as the route's own 402 states.",
+      "Tools: When the place lookup does not answer, `trip-planner` says so and asks for the call to be sent again in a minute, where it used to say the place was not found.",
+      "Security: A request whose `Transfer-Encoding` is anything but `chunked` alone is refused with 400 and its connection is closed. Nothing sent behind a refused request on the same connection is run, and a chunked request over HTTP/1.0 is answered and its connection closed after it.",
+      "Security: The name a file answer gives itself is shown and saved without characters nobody can see, which could make one kind of file read as another.",
+      "Legal: /terms, dated 2026-12-29 where credits are sold, says that two balances you bought can be combined, how the combined balance is refunded, and that a disputed payment or a fraud warning then freezes the key you kept.",
+      "Privacy: /privacy says that opening a seller's page, or a search answer that names a seller, may add one to that seller's total for the day: the seller, the day and the number, never your search, your address or who you are.",
+      "Fix: The Robinhood Chain page reads its payments the same way as our other EVM chain pages.",
+      "Packages: agent402-mcp 0.25.1 says when a credits key was refused because its balance was combined into another one, with the key id that holds the money and where to issue a new key for it.",
+      "Packages: The READMEs of agent402-function-calling 0.6.5, agent402-messages-tools 0.6.5, agent402-function-tools 0.6.5, agent402-stream-tools 0.5.5, agent402-structured-tools 0.5.5, agent402-runner-tools 0.4.5 and agent402-dev-kit-tools 0.4.5 say that most tools can be paid by card with prepaid credits, or from a wallet.",
+      "Docs: The README states the licenses near its top: the server in the repository is AGPL-3.0-or-later, and the packages published on npm and PyPI are MIT.",
+    ],
+  },
+  {
+    date: "2026-12-28",
+    title: "The signup form does not tell whether an address is signed up",
+    shownWhen: () => newsletterOn(),
+    items: [
+      "Privacy: On a server that sets `NEWSLETTER=on`, an address entered again in the signup form gets the answer any other address gets and no further link, so the form does not tell whether an address is signed up.",
+    ],
+  },
+  // 2.29.19 end
   // 2.29.18 begin
   {
     date: "2026-12-28",
     title: "Large uploads no longer hold up other requests",
     items: [
       "API: A large audio or image upload is recognized as a repeat from its bytes, so it no longer holds up other requests while it is read.",
-      "Marketplace: The tool directory keeps up when many new sellers arrive at once: new ones are placed between the others, which move only when there is no room. Until now such a change could stop the directory's updates, and the agent demand report with them.",
+      "Index: The tool directory keeps up when many new sellers arrive at once: new ones are placed between the others, which normally stay where they are. Until now such a change could stop the directory's updates, and the agent demand report with them.",
     ],
   },
   // 2.29.18 end

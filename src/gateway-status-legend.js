@@ -103,6 +103,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   brokenListings: { status: ["ok", "widespread", "unknown"] },
   sellerEye: { status: ["ok", "attention", "idle", "off", "unknown"] },
   submissionSlots: { status: ["ok", "low", "full", "unknown"] },
+  directorySaving: { status: ["ok", "starting", "stuck", "off", "unknown"] },
   topBuyerFailures: { status: ["ok", "alert", "off", "unknown"] },
   onchainSqlBusy: { status: ["ok", "alert", "off", "unknown"] },
   robinhoodSettler: { status: ["ok", "relayer", "off", "unknown"] },
@@ -246,6 +247,11 @@ export const FIELD_WORD_LEGEND = Object.freeze({
     ok: "There is room for new sellers that register themselves.",
     low: "Few places are left for new sellers that register themselves; we review the limit.",
     full: "Every place for sellers that register themselves is taken, and new ones wait in line; we review the limit.",
+  }),
+  directorySaving: Object.freeze({
+    ok: "New and changed listings are being saved to the tool directory.",
+    starting: "The tool directory is being checked after a restart; pages answer meanwhile.",
+    stuck: "New and changed listings are not reaching the tool directory; we are looking at it.",
   }),
   creditsPurchases: Object.freeze({
     attention: "A top-up of a credits key paid from a wallet is waiting on a step we finish by hand, or a check it depends on could not be read; we review it.",

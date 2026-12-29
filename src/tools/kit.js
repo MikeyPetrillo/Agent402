@@ -1130,7 +1130,7 @@ const textTools = [
     price: "$0.001",
     description: "Convert text from one letter case to another. Targets: camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE, Title Case, lowercase and UPPERCASE.",
     tags: ["case", "camel", "snake", "kebab", "text"],
-    aliases: ["lowercase", "uppercase", "capitalize"],
+    aliases: ["lowercase", "uppercase", "capitalize", "capital-letters"],
     discovery: {
       bodyType: "json",
       input: { text: "hello world example", to: "camel" },

@@ -79,7 +79,7 @@ import { TEMPO_PAGE_PATH, tempoPageOffered } from "./tempo-page.js";
 import { ALERTS_PAGE_PATH, alertsPageOffered } from "./alerts-page.js";
 import { upstreamKeyLine, upstreamKeyBrief, upstreamKeyAnyTool } from "./upstream-key.js";
 import { slowRouteMarker } from "./slow-routes.js";
-import { creditsSalesEnabled, creditsKeyQualifier, noSignupSentence, creditsPayPhrase } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, creditsKeyQualifier, noSignupSentence, creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
 import { creditsPurchaseAgentSentence } from "./credits-purchase-copy.js";
 import { packCoverageLines } from "./credits-coverage.js";
 import { paysThirdParty } from "./third-party-routes.js";
@@ -756,7 +756,7 @@ function llmsFullBody(baseUrl, catalog) {
 ${taskTableBlock(catalog)}
 Base URL: ${baseUrl}
 
-**Open source and two-sided.** Agent402 is the open-source, self-hostable payment and trust layer for x402 and MPP (+ MCP server): 500+ ready tools for agents to buy (live web search + cited answers, browser rendering, PDFs, images, live financial / crypto / macro data, SEC EDGAR, wallet-keyed memory, a metered model gateway, finished reports), a neutral cross-seller index and on-chain leaderboard for the whole x402 ecosystem, and \`agent402-tollbooth\` for API sellers to charge AI crawlers per request. ${isHostedService(baseUrl) ? "Maintainer: Havok Holdings LLC. " : ""}Read every line and run it yourself: ${REPO_URL}
+**Open source and two-sided.** Agent402 is a hosted pay-per-call service with 500+ ready tools for agents to buy over HTTP or MCP (live web search + cited answers, browser rendering, PDFs, images, live financial / crypto / macro data, SEC EDGAR, wallet-keyed memory, a metered model gateway, finished reports), a neutral cross-seller index and on-chain leaderboard for the whole x402 ecosystem, and \`agent402-tollbooth\` for API sellers to charge AI crawlers per request. The server's code is open source (AGPL-3.0-or-later) and the published packages are MIT. ${isHostedService(baseUrl) ? "Maintainer: Havok Holdings LLC. " : ""}Read every line and run it yourself: ${REPO_URL}
 
 **Why pay here (${countWord(whyPointsPlain().length)} first-party differences, each proven on a live surface - full section: /docs#why).** ${whyPointsPlain().map((line, i) => `(${i + 1}) ${line}`).join(" ")} Metered usage pricing: \`POST /v1/metered/chat/completions\` quotes each request from its body; finished reports and monitors: /reports and /monitors; sourcing from other sellers: \`POST /api/route/execute\`; proof: /status and /revenue.
 
@@ -813,6 +813,8 @@ ${flatTiersLine()}
 - [/guides](${baseUrl}/guides): every guide by task - paying, verifying, selling, crawlers and the model gateway
 - [/guides/pay-for-an-api-without-signing-up](${baseUrl}/guides/pay-for-an-api-without-signing-up): how an agent pays for an API with no account or key - the 402 quote, the wallet signature, the receipt, and proof-of-work for the pure-CPU tools
 - [/guides/verify-signed-receipts](${baseUrl}/guides/verify-signed-receipts): checking a paid call - what a signed receipt names, where it arrives, and how to verify it offline or with one free call.
+- [/pay-per-call-api](${baseUrl}/pay-per-call-api): ${creditsSalesEnabled() ? "a pay-per-call API for AI agents paid by credit card, with no crypto wallet - three steps to a first call, what a call costs, and the wallet path" : "what a pay-per-call API is and how one call is paid"}
+- [/paid-mcp-tools](${baseUrl}/paid-mcp-tools): ${creditsConnectorOn() ? `our connector for Claude (remote MCP) with 500+ pay-per-call tools, paid by ${creditsPayShort({ noCrypto: true })} from credits under a daily cap - the address, the steps and what to ask` : "one MCP server with the whole catalog, paid per call"}
 - [/ai-chat](${baseUrl}/ai-chat): AI chat in the OpenAI and Anthropic formats, paid per call (model-backed); these routes alone as OpenAPI: ${baseUrl}/ai-chat/openapi.json
 - [/images-and-video](${baseUrl}/images-and-video): an image or a short video from a prompt, and image edits, paid per call (model-backed); these routes alone as OpenAPI: ${baseUrl}/images-and-video/openapi.json
 - [/markets](${baseUrl}/markets): blockchain data, paid per call: perpetual funding rates, stablecoin pegs and SQL over Base and Solana; these routes alone as OpenAPI: ${baseUrl}/markets/openapi.json
@@ -851,6 +853,7 @@ ${flatTiersLine()}
 - [/guides/sec-filings-api-for-ai-agents](${baseUrl}/guides/sec-filings-api-for-ai-agents): SEC filings API for AI agents, pay per call - latest 10-K, 10-Q and 8-K, XBRL financials, Form 4 insider trades and EDGAR full-text search, each route with its price
 - [/guides/crypto-price-api-for-ai-agents](${baseUrl}/guides/crypto-price-api-for-ai-agents): crypto price API for AI agents, pay per request - checked current prices by symbol, contract address or Solana mint, up to 25 coins a request
 - [/guides/web-scraping-api-for-ai-agents](${baseUrl}/guides/web-scraping-api-for-ai-agents): web scraping API for AI agents, pay per call - a page or PDF as markdown, JavaScript pages in a real browser, and site crawls
+- [/guides/one-api-for-search-screenshots-pdf-ocr](${baseUrl}/guides/one-api-for-search-screenshots-pdf-ocr): one API with hundreds of tools - web search, screenshots, PDF reading and OCR, each with its price per call
 - [/guides/add-paid-tools-to-mcp-client](${baseUrl}/guides/add-paid-tools-to-mcp-client): an MCP server with paid tools, pay per use - agent402-mcp from npm in Claude Code, Codex or Grok Build, paid from a wallet${creditsSalesEnabled() ? " or a credits key" : ""} under spend caps
 - [/guides/buying-at-volume](${baseUrl}/guides/buying-at-volume): buying in bursts - the per-address limits and their \`Retry-After\`, retries that never pay twice, async jobs, spend caps and the errors to handle
 - [/guides/weather-for-agents](${baseUrl}/guides/weather-for-agents): weather an agent can act on, one call per question - ensemble probabilities, degree days, solar and wind output, marine windows, river flood outlooks and site climate risk
@@ -1078,6 +1081,8 @@ export function llmsTxt(baseUrl, catalog) {
   // /llms-full.txt), so it keeps the task table and every npm package link
   // under its 15 KB budget.
   const LINK_ONLY = [
+    "- [/pay-per-call-api](",
+    "- [/paid-mcp-tools](",
     "- [/ai-chat](",
     "- [/markets](",
     "- [/images-and-video](",

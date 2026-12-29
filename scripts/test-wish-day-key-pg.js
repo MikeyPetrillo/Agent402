@@ -107,9 +107,10 @@ try {
   ok(out.removed === 3 && !/sharpen a knife|zzcontext/i.test(left) && /sharpen a pencil/i.test(left), `removal by wording deletes its lines, context and threshold mark from the stream and the file (${out.removed})`);
   const after = wish.getWishesAggregate();
   ok(after.totalWishes === before.totalWishes && after.distinctClusters === before.distinctClusters, "its counts stay under the keyed hash");
-  ok(wish.recordWish({ need: "sharpen a knife", source: "api", ip: "203.0.113.9" }).recorded === false, "sent again it is not kept");
+  ok(wish.recordWish({ need: "sharpen a knife", source: "api", ip: "203.0.113.9" }).recorded === true && wish.getWishesAggregate().totalWishes === after.totalWishes + 1, "sent again it is counted and answered as any other");
   wish.__testReset(); await wish.wishStoreReady(); await wish.wishFlush();
-  ok(wish.wordingMark("sharpen a knife") === "gone" && !/sharpen a knife/i.test(JSON.stringify(await stream()) + readFileSync(FILE, "utf8")), "still so after a restart");
+  ok(wish.wordingMark("sharpen a knife") === "gone" && !/sharpen a knife/i.test(JSON.stringify(await stream()) + readFileSync(FILE, "utf8")), "still so after a restart, and its words were not kept");
+  ok(wish.getWishesAggregate().totalWishes === after.totalWishes + 1, "the count is kept across the restart");
   await wish.markWording("sharpen a pencil", "ok");
   wish.__testReset(); await wish.wishStoreReady();
   await wish.rotateWishes({ now: now + 400 * DAY });

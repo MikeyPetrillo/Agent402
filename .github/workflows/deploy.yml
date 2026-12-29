@@ -1282,7 +1282,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (55 scripts, one process each)
+      - name: Offline suites (56 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
       - name: Offline suites (64 scripts, one process each)
@@ -1650,7 +1650,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (70 scripts, one process each)
+      - name: Offline suites (71 scripts, one process each)
         env:
           # scripts/test-package-registry-sync.js: an npm version this run publishes is pending, not owed.
           AGENT402_PUBLISH_RUN: ${{ needs.markers.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') }}
@@ -1780,7 +1780,7 @@ jobs:
         # through HTTP, which is where a buyer would feel the stall.
         run: node scripts/test-image-concurrency.js
 
-      - name: Offline suites (13 scripts, one process each)
+      - name: Offline suites (15 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b 1
 
       - name: Free tier makes no outbound calls (every compute-payable tool, instrumented)
@@ -2136,7 +2136,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (72 scripts, one process each)
+      - name: Offline suites (73 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2244,7 +2244,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (323 scripts, one process each)
+      - name: Offline suites (324 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -4853,11 +4853,14 @@ jobs:
     # about 75 minutes at their own bounds, so the job bound sits above them and
     # only ends a step that hangs outside its own limit.
     timeout-minutes: 120
-    # actions: read lets the worker step find the last successful deploy run
+    # actions: read lets the worker selector find the last successful deploy run
     # (its diff base); contents: read is the workflow default restated.
     permissions:
       contents: read
       actions: read
+    outputs:
+      # yes when the render worker's code changed: the render-worker job reads it.
+      render_worker: ${{ steps.worker-diff.outputs.run }}
     # F01: bind the production-mutating job to the protected GitHub environment.
     # The environment carries a deploy-branch policy and nobody reviews a run:
     # a run from a branch outside the policy cannot start this job, and a run
@@ -5577,15 +5580,16 @@ jobs:
       # The render/media worker (agent402-worker) is its own Railway service,
       # built from Dockerfile.worker by an upload of this checkout; nothing
       # else rebuilds it, so a merge that changes the worker's code reaches it
-      # only through this step. It runs when the pushed range touches a file
+      # only when this step says so. It says yes when the pushed range touches a file
       # scripts/worker-deploy-paths.js lists (the image inputs plus
       # worker/server.js's import closure). FAIL-OPEN: an unreadable diff or no
       # diff base redeploys. The diff base is the head of the last deploy run
       # on main that succeeded, not the push's `before`: a deploy that failed
-      # before this step never shipped its worker change, and a diff from its
+      # before this step (or whose upload failed) never shipped its worker change, and a diff from its
       # commit would leave the worker behind (worker-deploy-paths.js --base).
-      # The CLI is a pinned release binary checked
-      # against its published sha256 (no package install, no lifecycle scripts).
+      # The upload is a job of its own (render-worker, after this one), so a
+      # worker that did not upload fails the run and holds back nothing that
+      # waits only for the main app.
       - name: Decide whether the render worker's code changed
         id: worker-diff
         env:
@@ -5626,19 +5630,6 @@ jobs:
             echo "no successful deploy run to diff from - redeploying agent402-worker (fail-open)"
           fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
-
-      - name: Redeploy the render worker when its code changed
-        if: steps.worker-diff.outputs.run == 'yes'
-        env:
-          RAILWAY_CLI_VERSION: "5.63.1"
-          RAILWAY_CLI_SHA256: cbb559de44cd304cf9d6598a4ea77575035a0e6e3215370bb3b105b8f48235cc
-        run: |
-          set -euo pipefail
-          CLI_DIR=$(mktemp -d)
-          curl -fsSL --max-time 120 -o "$CLI_DIR/cli.tgz" "https://github.com/railwayapp/cli/releases/download/v${RAILWAY_CLI_VERSION}/railway-v${RAILWAY_CLI_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-          echo "$RAILWAY_CLI_SHA256  $CLI_DIR/cli.tgz" | sha256sum -c -
-          tar -xzf "$CLI_DIR/cli.tgz" -C "$CLI_DIR"
-          "$CLI_DIR/railway" up --service agent402-worker --environment production --project "$RAILWAY_PROJECT_ID" --ci
 
       # The decide service redeploys only when the pushed range touches a file
       # scripts/decide-deploy-paths.js lists (its image inputs, its import
@@ -5917,12 +5908,57 @@ jobs:
           set -e
           [ "$RB" = "0" ] || echo "::warning::A price-change buy did not complete (exit $RB): $SLUGS. Run bazaar-keepalive.yml with those slugs and stale_days=0."
 
-  # The GitHub release for package.json's version, cut from its CHANGELOG.md
-  # section once that version is live: only after a deploy from main
-  # succeeded, and only when no release of that version exists yet (a tag made
-  # by hand is released as it is). The job's token can write the tree's tags
-  # and releases and nothing else; it installs no packages
-  # (scripts/github-release.js imports node: only; scripts/test-github-release.js).
+  render-worker:
+    # The render/media worker's upload, once the main app is live and verified
+    # (the selector in the deploy job runs only then, and writes yes when the
+    # worker's code changed). No job needs this one: a failed upload fails the
+    # run, and the GitHub release, the registry and the listing jobs, which
+    # depend on the main app alone, go on. Because the run is then not a
+    # success, the next push still sees this worker change in its diff; and
+    # "Re-run failed jobs" runs this job alone.
+    needs: [deploy]
+    if: ${{ !cancelled() && needs.deploy.outputs.render_worker == 'yes' }}
+    runs-on: ubuntu-24.04
+    # Three tries of at most 20 minutes, and the waits between them.
+    timeout-minutes: 70
+    permissions:
+      contents: read
+    environment: "agent402 / production"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The CLI is a pinned release binary checked against its published
+      # sha256 (no package install, no lifecycle scripts, no repository code).
+      # The host sometimes answers an upload with "failed to fetch snapshot":
+      # it did not read back what was just sent, and nothing was built. That
+      # answer alone is tried again, three tries in all; a failed build or any
+      # other refusal ends the job at once.
+      - name: Upload the render worker
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          RAILWAY_CLI_VERSION: "5.63.1"
+          RAILWAY_CLI_SHA256: cbb559de44cd304cf9d6598a4ea77575035a0e6e3215370bb3b105b8f48235cc
+        run: |
+          set -euo pipefail
+          [ -n "$RAILWAY_API_TOKEN" ] && echo "::add-mask::$RAILWAY_API_TOKEN"
+          [ -n "$RAILWAY_PROJECT_ID" ] && echo "::add-mask::$RAILWAY_PROJECT_ID"
+          CLI_DIR=$(mktemp -d)
+          curl -fsSL --max-time 120 -o "$CLI_DIR/cli.tgz" "https://github.com/railwayapp/cli/releases/download/v${RAILWAY_CLI_VERSION}/railway-v${RAILWAY_CLI_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "$RAILWAY_CLI_SHA256  $CLI_DIR/cli.tgz" | sha256sum -c -
+          tar -xzf "$CLI_DIR/cli.tgz" -C "$CLI_DIR"
+          for i in 1 2 3; do
+            if timeout 1200 "$CLI_DIR/railway" up --service agent402-worker --environment production --project "$RAILWAY_PROJECT_ID" --ci 2>&1 | tee "$CLI_DIR/up.log"; then
+              echo "render worker uploaded (try $i)"; exit 0
+            fi
+            if [ "$i" = 3 ] || ! grep -qi 'failed to fetch snapshot' "$CLI_DIR/up.log"; then break; fi
+            echo "::warning::The host did not read back the render worker's upload (try $i of 3); trying again."
+            sleep $((i * 30))
+          done
+          echo "::error::The render worker was not updated (try $i): it keeps its earlier build. The main app is live and does not depend on this job. Re-run this job alone to upload the worker again."
+          exit 1
+
   publish-registry:
     # The MCP Registry release, after the deploy. The registry grants the name
     # tools.agent402/agent402 to whoever signs with the key whose public half
@@ -6147,6 +6183,12 @@ jobs:
           done
           echo "marked $marked earlier version(s): $MOVED"
 
+  # The GitHub release for package.json's version, cut from its CHANGELOG.md
+  # section once that version is live: only after a deploy from main
+  # succeeded, and only when no release of that version exists yet (a tag made
+  # by hand is released as it is). The job's token can write the tree's tags
+  # and releases and nothing else; it installs no packages
+  # (scripts/github-release.js imports node: only; scripts/test-github-release.js).
   github-release:
     needs: [deploy]
     if: >-

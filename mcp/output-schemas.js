@@ -572,7 +572,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj)) {
  * Hosted URL is parameterized; npm / Claude Code / Grok Build notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.25.0";
+export const AGENT402_MCP_VERSION = "0.25.1";
 /** What to do after changing the pinned version (the text src/mcp-flagship.js
  *  serves): an app's first start on a new version downloads it, which can
  *  outlast the app's start-up limit. */
@@ -660,12 +660,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.25.0"],
+          args: ["-y", "agent402-mcp@0.25.1"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.25.0",
+    npm: "npx -y agent402-mcp@0.25.1",
     warmCache: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version`,
     afterVersionChange: afterVersionChangeText(),
     // One command: the client configs, a wallet only when asked, a free proof call.

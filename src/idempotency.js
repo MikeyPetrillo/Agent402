@@ -764,6 +764,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     const cred = paymentHeaderOf(req) || tempoPullCredentialOf(req);
     if (!cred || typeof settledFirstCredit !== "function") return false;
     const { hit } = await readUnder(settledFirstCreditKeyOf(req, cred), settledFirstCreditKeyOf(req, cred, { asSent: true }));
+    if (live && hit) await readEarlierUploadDigest(req); // its record may name the upload as an earlier version did
     return Boolean(hit && typeof hit === "object" && hit[CREDIT] === 1 && hit.sig === unconfirmedSignatureOf(req, cred) && (!live || (!hit.spent && creditBodyMatches(hit.body, req) && keySent(hit, req))));
   });
   return async (req, res, go) => {

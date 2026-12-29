@@ -84,7 +84,7 @@ try {
   const form = await fetch(`${base}${path}`, { method: "POST", headers: { ...op, "Content-Type": "application/x-www-form-urlencoded" }, body: "action=remove&confirm=true&text=Walk+my+dog+at+noon" });
   ok(form.status === 200 && /Removed: 1 stored line/.test(await form.text()) && !(await board()).has("walk my dog at noon"), "the page's form removes a wording");
   const back = await j("/api/wish", { method: "POST", headers: json, body: JSON.stringify({ need: "walk my dog at noon" }) });
-  ok(back.status === 200 && back.body.recorded === false && !(await board()).has("walk my dog at noon"), "sent again it is not kept, and the answer says so");
+  ok(back.status === 200 && back.body.recorded === true && !(await board()).has("walk my dog at noon"), "sent again it is not kept, and the answer reads as any other does, so it does not say which words were removed");
   ok((await post({ action: "hold", text: "sharpen my kitchen knives" })).body?.done === true, "hold is stored");
   const xss = await (await fetch(`${base}${path}`, { method: "POST", headers: { ...op, "Content-Type": "application/x-www-form-urlencoded" }, body: "action=nope&text=%3Cscript%3Ealert(1)%3C/script%3E" })).text();
   ok(!xss.includes("<script>alert(1)"), "nothing sent is echoed as markup");

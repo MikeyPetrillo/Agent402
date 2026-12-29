@@ -198,8 +198,15 @@ export function tripStops(a) {
 // The first run of a tool keeps its own key; the next are numbered by stop or leg.
 const nth = (slug, i) => (i === 0 ? slug : `${slug}-${i + 1}`);
 const tripStep = (slug, i, mapInput) => ({ slug, ...(i ? { as: nth(slug, i) } : {}), mapInput });
+// The status each failed step of a chain answered, by its key, for a pack whose
+// words depend on why: a Symbol key, so no step's output is ever read as it.
+const STEP_FAILURES = Symbol("stepFailures");
+// True when the lookup of stop i failed on the source's side (a timeout, a 5xx
+// after the lookup's own second try), so nothing is known about the place.
+const tripLookupFailed = (p, i) => (p[STEP_FAILURES]?.get(nth("place-lookup", i)) ?? 0) >= 500;
 const tripPlace = (a, p, i) => {
   const hit = p[nth("place-lookup", i)]?.results?.[0];
+  if (!hit && tripLookupFailed(p, i)) throw Object.assign(new Error(`the place lookup did not answer for stop ${i + 1} ("${tripStops(a)[i].slice(0, 60)}"), so nothing is computed for it. The place itself was not checked: send the call again in a minute`), { statusCode: 424 });
   if (!hit) throw Object.assign(new Error(`stop ${i + 1} ("${tripStops(a)[i].slice(0, 60)}") was not found, so nothing is computed for it. Name a city or town, with its state or country`), { statusCode: 424 });
   return hit;
 };
@@ -249,7 +256,9 @@ function tripAnswer(a, p) {
     const date = local ? String(local).slice(0, 10) : arrivalUtc?.slice(0, 10) ?? null;
     const forecast = p[nth("weather-daily", i)]?.days?.find((d) => d.date === date) ?? null;
     return {
-      stop: i + 1, query, found: Boolean(hit),
+      // null: the lookup did not answer, so whether the place exists is not known.
+      stop: i + 1, query, found: hit ? true : tripLookupFailed(p, i) ? null : false,
+      ...(!hit && tripLookupFailed(p, i) ? { lookupNote: "The place lookup did not answer, so this stop was not checked. Send the call again in a minute." } : {}),
       ...(hit ? { name: hit.name, region: hit.region ?? null, country: hit.country ?? null, lat: hit.lat, lon: hit.lon, timezone: hit.timezone ?? null } : {}),
       arrivalUtc, arrivalLocal: local, businessDaysUntil: p[nth("business-days", i)]?.businessDays ?? null,
       weekend: date ? [0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay()) : null,
@@ -2376,7 +2385,7 @@ async function runPack(packSlug, args, ctx) {
   if (!config) {
     throw Object.assign(new Error(`Pack ${packSlug} has no steps configured on this server.`), { statusCode: 500 });
   }
-  const prior = {};
+  const prior = { [STEP_FAILURES]: new Map() };
   // A step may declare `as`: the key its result is stored under in `prior`
   // (and reported beside the slug in the envelope). It lets one tool run
   // several times in a pack - trend-analysis's three backtests, a benchmark
@@ -2517,7 +2526,11 @@ async function runPack(packSlug, args, ctx) {
     for (const group of plan) {
       const outs = await Promise.all(group.map(runStep));
       pushAll(steps, outs);
-      outs.forEach((out, i) => { if (!out.ok && !out.skipped) failedBefore.add(keyOf(group[i])); });
+      outs.forEach((out, i) => {
+        if (out.ok || out.skipped) return;
+        failedBefore.add(keyOf(group[i]));
+        prior[STEP_FAILURES].set(keyOf(group[i]), out.statusCode);
+      });
       // A required step that failed ends the chain: the pack is refused
       // below whatever the later steps answer, so none of them runs (no
       // fetch, no upstream call for an answer nobody gets).

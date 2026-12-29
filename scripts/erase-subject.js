@@ -151,7 +151,7 @@ const deleteWhere = (field) => (b) => {
 const nullEmail = (rec, at) => { rec.email = null; rec.erasedAt = at; rec.updatedAt = at; };
 // A credits key record also loses the buyer digests that stand for the
 // address and the card (src/credits.js BUYER DIGESTS); the balance is kept.
-const eraseCreditRec = (rec, at) => { nullEmail(rec, at); for (const k of ["emailKey", "emailDigest", "cardDigest", "cardFingerprint"]) delete rec[k]; };
+const eraseCreditRec = (rec, at) => { nullEmail(rec, at); for (const k of ["emailKey", "emailDigest", "cardDigest", "combinedCards", "cardFingerprint"]) delete rec[k]; };
 const nullEmails = (b) => {
   const at = new Date().toISOString();
   let n = 0;

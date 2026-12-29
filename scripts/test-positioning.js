@@ -51,10 +51,10 @@ ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "P
 
 // --- home page: the h1 and lede are the owner's three-sentence lead -------------------
 // (src/positioning.js LEAD_SENTENCES): the h1 is the first sentence's opening,
-// the lede its actions and the fresh-read sentence, and the supporting line the
-// pay sentence, card only while credits are on sale, then the catalog's size.
+// the lede its actions and the fresh-read sentence; then, before the pay doors, how
+// a call is paid in plain words (plainPayLine), and under them the pay sentence.
 {
-  const { LEAD_H1, LEAD_ACTIONS_LINE, LEAD_FRESH, LEAD_TITLE, payLine } = await import("../src/positioning.js");
+  const { LEAD_H1, LEAD_ACTIONS_LINE, LEAD_FRESH, LEAD_TITLE, payLine, plainPayLine } = await import("../src/positioning.js");
   const html = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { credits: false });
   const h1 = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || "";
   ok(pageText(h1).trim() === LEAD_H1, `home h1 is the lead's opening (got "${pageText(h1).trim()}")`);
@@ -62,15 +62,22 @@ ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "P
   const lede = pageText(stripInlineTags((html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
   ok(lede === `${LEAD_ACTIONS_LINE} ${LEAD_FRESH}`, `home hero lede is the rest of the lead, word for word ("${lede}")`);
   const support = pageText(stripInlineTags((html.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
-  ok(support === `${payLine({ cards: false, mpp: true })} ${SUPPORT_LINE}` && html.indexOf('class="hm-support"') > html.indexOf('class="hm-lede"'), `credits off: the pay sentence names the wallet alone, then the catalog's size ("${support}")`);
+  ok(support === `${payLine({ cards: false, mpp: true })}` && html.indexOf('class="hm-support"') > html.indexOf('class="hm-lede"'), `credits off: the pay sentence names the wallet alone ("${support}")`);
   const card = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { credits: true, connector: false });
   const cardSupport = pageText(stripInlineTags((card.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
-  ok(cardSupport === `${payLine({ cards: true, mpp: true })} ${SUPPORT_LINE}`, `credits on sale: the approved pay sentence ("${cardSupport}")`);
+  ok(cardSupport === `${payLine({ cards: true, mpp: true })}`, `credits on sale: the approved pay sentence ("${cardSupport}")`);
+  // The line above the pay doors is for a visitor who knows no protocol: it names none, card first while cards are on sale.
+  for (const [page, cards] of [[html, false], [card, true]]) {
+    const hero = page.slice(page.indexOf("<header"), page.indexOf("</header>"));
+    const upToDoors = pageText(stripInlineTags(hero.slice(0, hero.indexOf("hm-paydoors")))).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    ok(upToDoors.includes(plainPayLine({ cards })) && !/\b(x402|MPP|USDC|rails?|protocol|proof-of-work)\b/i.test(upToDoors) && hero.indexOf("over x402 and MPP") > hero.indexOf("hm-paydoors"), `${cards ? "credits on sale" : "credits off"}: no protocol is named before the pay doors, and both are under them`);
+  }
+  ok(/^500\+ ready tools, many of them free\. Pay for most of the others by card:/.test(plainPayLine({ cards: true })) && !/\bcards?\b|credits/i.test(plainPayLine({ cards: false })), "the plain line is card first, and offers no card while credits are not on sale");
   const noMpp = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false, credits: false });
   const noMppSupport = pageText(stripInlineTags((noMpp.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
   // The pay line's words stay unlinked (the hero holds few links); the page
   // still reaches the x402 walkthrough (/101) from its menus.
-  ok(!/MPP/.test(noMppSupport) && noMppSupport.replace(/\s+/g, " ") === `${payLine({ cards: false, mpp: false })} ${SUPPORT_LINE}` && /href="\/101"/.test(noMpp), `with MPP off the pay sentence offers x402 alone, and the page links /101 ("${noMppSupport}")`);
+  ok(!/MPP/.test(noMppSupport) && noMppSupport.replace(/\s+/g, " ") === `${payLine({ cards: false, mpp: false })}` && /href="\/101"/.test(noMpp), `with MPP off the pay sentence offers x402 alone, and the page links /101 ("${noMppSupport}")`);
   ok(!/\d+\+? (ready )?tools/.test(pageText(h1)) && !/\d+\+? (ready )?tools/.test((html.match(/<title>([^<]*)<\/title>/) || [])[1] || ""), "neither the h1 nor the title leads with a tool count");
   ok(((html.match(/<title>([^<]*)<\/title>/) || [])[1] || "") === LEAD_TITLE, "the home title is the lead's");
   ok((html.match(/<h1\b/g) || []).length === 1, "the home page has one h1");

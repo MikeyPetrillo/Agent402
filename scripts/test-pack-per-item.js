@@ -46,6 +46,14 @@ reset();
 const lost = await run("trip-planner", { stops: "New York NY; Nowhere, Atlantis; Chicago IL", startIso }, stubs);
 ok(asked.place[1] === "Nowhere, Atlantis" && lost.stops.length === 3 && lost.stops[1].found === false && lost.stops[0].forecast && asked.weather.length === 2, "semicolons keep a stop's own comma; a stop not found is said so, and the others are still forecast");
 ok(lost.legs.every((l) => l.km === null) && lost.total.km === null && lost.steps.some((s) => !s.ok && /stop 2 \("Nowhere, Atlantis"\) was not found/.test(s.error)), "a leg with an unknown end has no distance, never 0, and no total is made of it");
+// A lookup that did not answer says nothing about the place.
+const failing = (statusCode, message) => ({ ...stubs, "place-lookup": async (i) => { if (i.q === "Cleveland OH") throw Object.assign(new Error(message), { statusCode }); return stubs["place-lookup"](i); } });
+const slow = await run("trip-planner", { stops: "New York NY, Cleveland OH, Chicago IL", startIso }, failing(504, "The source did not answer in time"));
+const said = slow.steps.filter((s) => !s.ok).map((s) => s.error);
+ok(said.filter((x) => /the place lookup did not answer for stop 2 \("Cleveland OH"\)/.test(x)).length >= 3 && !said.some((x) => /not found|Name a city/.test(x)), `a stop whose lookup timed out is not called "not found" (${said[1]})`);
+ok(slow.stops[1].found === null && /did not answer/.test(slow.stops[1].lookupNote) && slow.stops[0].found === true && !("lookupNote" in slow.stops[0]) && lost.stops[1].found === false && !("lookupNote" in lost.stops[1]), "its row reads found: null with a note, and a place that matched nothing still reads false");
+const refused = await run("trip-planner", { stops: "New York NY, Cleveland OH, Chicago IL", startIso }, failing(400, '"q" must be a place name of at least 2 characters'));
+ok(refused.stops[1].found === false && refused.steps.some((s) => !s.ok && /was not found/.test(s.error)), "control: a name the lookup refuses is still the caller's to fix");
 const far = await run("trip-planner", { stops: "New York NY, Chicago IL", startIso: `${day(60)}T12:00:00Z` }, stubs);
 ok(far.stops.every((s) => s.forecast === null && /outside the 16-day forecast/.test(s.forecastNote)) && far.steps.filter((s) => s.slug === "weather-daily").every((s) => s.ok), "an arrival past the forecast says so and keeps the days there are");
 reset();

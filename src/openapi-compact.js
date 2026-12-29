@@ -23,6 +23,7 @@
 import { bazaarCapDescription } from "./payments.js";
 import { withoutUnreferencedComponents } from "./openapi-components.js";
 import { OPENAPI_FULL_PATH } from "./openapi-request.js";
+import { stepsDone } from "./build-steps.js";
 import { pushAll } from "./spread-safe.js";
 
 export { OPENAPI_FULL_PATH };
@@ -104,7 +105,9 @@ const preferParameter = (seconds) => ({ name: "Prefer", in: "header", descriptio
  * for every priced operation (src/pages.js openapiSpec `rows`); an operation
  * with no row (the free routes, some twenty) keeps all but its answers' schemas.
  */
-export function compactOpenapi(full, { baseUrl, rows, defaultBodyBytes = 102_400 }) {
+export function compactOpenapi(...args) { return stepsDone(compactOpenapiSteps(...args)); }
+/** The same document built a path at a time (src/build-steps.js). */
+export function* compactOpenapiSteps(full, { baseUrl, rows, defaultBodyBytes = 102_400 }) {
   const fullUrl = `${baseUrl}${OPENAPI_FULL_PATH}`;
   const networkLists = new Map(); // JSON -> name
   const offerLists = new Map(); // JSON -> name
@@ -165,7 +168,12 @@ export function compactOpenapi(full, { baseUrl, rows, defaultBodyBytes = 102_400
     return shortOp(query, { protocols: [...protocols.filter((p) => p.x402), ...protocols.filter((p) => p.mpp).slice(0, 1)], ...payment, ...(first ? { offers: [first] } : {}), rails });
   };
 
-  const paths = Object.fromEntries(Object.entries(full.paths).map(([path, item]) => [path, Object.fromEntries(Object.entries(item).map(([method, op]) => [method, compactOp(op)]))]));
+  const entries = [];
+  for (const [path, item] of Object.entries(full.paths)) {
+    yield;
+    entries.push([path, Object.fromEntries(Object.entries(item).map(([method, op]) => [method, compactOp(op)]))]);
+  }
+  const paths = Object.fromEntries(entries);
   const pay = Object.values(full.paths).flatMap((i) => Object.values(i)).find((o) => rows.has(o) && o["x-payment-info"])?.responses?.[402]?.description;
   const byName = (map) => Object.fromEntries([...map].map(([json, name]) => [name, JSON.parse(json)]));
   const { "x-skill-packs": _packs, ...top } = full; // served at /api/skill-packs.json

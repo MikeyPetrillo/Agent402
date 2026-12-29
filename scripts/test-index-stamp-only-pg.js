@@ -106,7 +106,7 @@ async function cycle() {
 
 try {
   await idx.warmStartIndexFromStateDb();
-  ok(idx.configureListingsStore({ excludeOrigin: "https://self.example" }), "the database-backed directory is on");
+  ok(idx.configureListingsStore({ excludeOrigin: "https://self.example", warmLoad: false }), "the database-backed directory is on");
   // Reads until a whole cycle stands on derivations it may reuse (the quote
   // probes ask a few routes per read, and a read whose probe wrote a row
   // derives in full once more).

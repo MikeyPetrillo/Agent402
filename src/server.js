@@ -9,9 +9,9 @@ import { railSummaryLines } from "./rail-summary.js";
 import { probePrograms, unmetRequirements, unavailableBySlug, unavailableRefusal, toolRequirementLines, toolRequirementsView } from "./tool-requirements.js";
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
-import { securityHeaders, answerClientError, addApiHeaderPrefix, refuseRepeatedHost } from "./security-headers.js";
+import { securityHeaders, answerClientError, addApiHeaderPrefix, refuseRepeatedHost, refuseTransferCodings, answerExpectation } from "./security-headers.js";
 import { moveStyleAttributes } from "./style-attributes.js";
-import { platformHostRedirect, wwwHostRedirect } from "./host-redirects.js";
+import { platformHostRedirect, wwwHostRedirect, requestHostName } from "./host-redirects.js";
 import { cdnStatusRemap } from "./cdn-status-remap.js";
 import { STYLE_OPEN } from "./style-hash.js";
 import { lastModifiedMiddleware } from "./last-modified.js";
@@ -75,8 +75,11 @@ import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-mon
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
 import { requestIdMiddleware } from "./request-id.js";
 import { answerContractOf, classifyAnswer, observeJsonAnswer } from "./answer-shape.js";
-import { createComputeBudget, createTokenBudget, createBudgetGrace, shouldShedFree, noteShed, shedStatus, shedResponse, resetShedCounters, shedVerdict, setShedPage, SHED_ERROR } from "./load-shed.js";
+import { createComputeBudget, createTokenBudget, createBudgetGrace, shouldShedFree, loopSaturated, noteShed, shedStatus, shedResponse, resetShedCounters, shedVerdict, setShedPage, SHED_ERROR } from "./load-shed.js";
 import { createDiscoverySnapshots } from "./discovery-snapshots.js";
+import { createKeptPages, pathsOfSitemap, markThin } from "./kept-pages.js";
+import { inHandWithin } from "./in-hand.js";
+import { isProductionEnv } from "./production-env.js";
 import { createBoundedMemo, SHED } from "./bounded-memo.js";
 import { createInFlightGauge, raceDeadline } from "./inflight-gauge.js";
 import { posthogProxyPathAllowed, posthogProxyTypeAllowed, noteRefusedPosthogPath } from "./posthog-proxy.js";
@@ -818,7 +821,7 @@ import { refundClickReady } from "./seller-ad-refund-click.js";
 import { sellerAdEmail, sellerAdRegisteredLine, sellerAdPayPhrase, vatRegisterAsked } from "./seller-ads-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
-import { isRouterCallSlug, recordRouterCall, routerCallStore, routerCallsReport, windowOf as routerCallsWindow, MAX_DAYS as ROUTER_CALLS_MAX_DAYS } from "./router-calls.js";
+import { isRouterCallSlug, recordRouterCall, recordRoutedLegs, routerCallStore, routerCallsReport, windowOf as routerCallsWindow, MAX_DAYS as ROUTER_CALLS_MAX_DAYS } from "./router-calls.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { sellerHint } from "./seller-lookup.js";
 import { reservedHostError } from "./reserved-hosts.js";
@@ -836,7 +839,7 @@ import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogR
 import { priceToMicroUsd, sellerRouteUrl, isUrlTemplateRoute, indexedRoutesAt } from "./x402-index.js";
 import { priceUsdOf } from "./price-usd.js";
 import { markPaymentRefusal } from "./refusal-mark.js";
-import { submissionSlotStatus, submissionSlotsStatus, NETWORK_VALUE_MAX } from "./x402-index.js";
+import { directorySavingStatus, submissionSlotStatus, submissionSlotsStatus, NETWORK_VALUE_MAX } from "./x402-index.js";
 import { sellerLoad, sellerLoadStatus, sendRouterProbe } from "./seller-load.js";
 import { openAtSeller } from "./router-probe.js";
 import { ROUTER_UA } from "./user-agents.js";
@@ -844,7 +847,9 @@ import { startRouterPool, routerPoolStatus } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious, warmLocalRouteStatics } from "./x402-index.js";
 import { readOriginMarker } from "./x402-index.js";
-import { createOwnerProof, createOwnerDetailRoute, OWNER_DETAIL_PATH, MARKER_READ_TIMEOUT_MS } from "./seller-owner-proof.js";
+import { createOwnerProof, createOwnerDetailRoute, createOwnerPageRoute, OWNER_DETAIL_PATH, MARKER_READ_TIMEOUT_MS } from "./seller-owner-proof.js";
+import { createListingActivity, payingWalletsOf } from "./listing-activity.js";
+import { activityJson, activityPointer } from "./listing-activity-copy.js";
 import { ecosystemMarket, allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerMovedTo, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, withHttpsScheme, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, listingInjectionFinding, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup, sellerDetailRange, sellerEyeOrigins, sellerEyeEvidence, backgroundSliceUntil, listingStateOf } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
@@ -1167,8 +1172,9 @@ import { WELL_KNOWN_SEARCH_PATH, wellKnownSearchBodyGate, wellKnownSearchHandler
 import { MODERATE_TOOLS } from "./tools/moderate-kit.js";
 import { CDP_TOOLS } from "./tools/cdp-kit.js";
 import { withoutUnreferencedComponents } from "./openapi-components.js";
-import { compactOpenapi, OPENAPI_FULL_PATH } from "./openapi-compact.js";
-import { toolPage, toolLine, openapiSpec, toolList, CATEGORIES, faqPage, categoryPage, relatedTools, setToolGuidesProvider } from "./pages.js";
+import { stepsDone, stepsInTurns, jsonSteps } from "./build-steps.js";
+import { compactOpenapiSteps, OPENAPI_FULL_PATH } from "./openapi-compact.js";
+import { toolPage, toolLine, openapiSpec, openapiSpecSteps, toolList, CATEGORIES, faqPage, categoryPage, relatedTools, setToolGuidesProvider } from "./pages.js";
 import { binaryTypesOf, isBinaryListing, listingMimeTypeOf, responseTypesOf } from "./tool-media-type.js";
 import { usedPaymentError } from "./used-payment.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
@@ -1209,7 +1215,7 @@ import { ledgerHomePage, socialCardText } from "./ledger-home.js";
 import { proofCell, homeProofFigures } from "./home-proof.js";
 import { ledgerCatalogPage } from "./ledger-catalog.js";
 import { ledgerPricingPage } from "./ledger-pricing.js";
-import { revenueSnapshot, foldRetiredDays, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
+import { revenueSnapshot, foldRetiredDays, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { stellarPage, stellarSellers } from "./stellar-page.js";
 import { algorandPage, algorandSellers } from "./algorand-page.js";
 import { CHAIN_PAGES, RETIRED_CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, SELLER_VIEW_ROBOTS, withSellerViewRobots, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
@@ -1236,7 +1242,7 @@ import { privacyRepresentativesStatus } from "./privacy-representatives.js";
 import { recordChildSafetyEvent, recordStepMinorsRefusal, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
-import { leased, stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema, withLease, stateDbPoolFigures, records, largeRowTimeoutMs } from "./state-db.js";
+import { leased, stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema, withLease, stateDbPoolFigures, records, largeRowTimeoutMs, ensureRecordsIndexes } from "./state-db.js";
 import { verifySubjectRequest, walletSubjectRun } from "./subject-wallet.js";
 import { markAiGenerated, AI_GENERATED_HEADER, withReportAiMark } from "./ai-generated.js";
 import { ledgerDeadLetterStatus, flushJournals } from "./ledger-mirror.js";
@@ -1263,8 +1269,8 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
-import { createCardReversalHooks } from "./card-reversal-hooks.js";
-import { sendUnreadReversalNotice } from "./unread-reversal-notice.js";
+import { claimPaidCredits, createCardReversalHooks, fulfillPaidReport } from "./card-reversal-hooks.js";
+import { sendFailingEventNotice, sendKeyMailGivenUpNotice, sendUnreadReversalNotice } from "./unread-reversal-notice.js";
 import { isOwnCreditsKey, isOwnCardEmail } from "./own-sales.js";
 import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, protectedSlugsAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, payerPaidUsd, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
@@ -3702,6 +3708,9 @@ app.use(awsOwnBuyIntake());
 // The marker strip and the key intake above read only their own headers by
 // name; the count reads rawHeaders after the key has left it.
 app.use(refuseRepeatedHost());
+// So does one whose Transfer-Encoding is not chunked alone; one with chunks over
+// HTTP/1.0 is served and its connection closed after it (refuseTransferCodings).
+app.use(refuseTransferCodings());
 // A 502 or 504 that leaves through the CDN is sent as 503 (src/cdn-status-remap.js):
 // the CDN replaces a 502 or 504 with its own page and passes a 503 through, so
 // the caller keeps our body and headers, with `originalStatus` saying which.
@@ -4030,6 +4039,26 @@ setStallContext(({ fromMs } = {}) => requestsDuring(fromMs, 3));
 // kept as they are served (the capture is mounted after the compressor) and
 // answered from while the gate below sheds, so reading how to buy is never shed.
 const DISCOVERY_SNAPSHOTS = createDiscoverySnapshots();
+// The site's own pages, read by the server itself from the moment it listens
+// (src/kept-pages.js) and answered from their copy while the loop is saturated.
+// A copy is sent only while the ads are as they were when it was read: the same
+// running ads with the same words, waiting ones, and the place for sale or not.
+const KEPT_PAGES = createKeptPages({ host: requestHostName({ headers: { host: CANONICAL_HOST } }), stateOf: () => JSON.stringify([sellerAds.listed(), sellerAds.soon(), sellerAdPlaceForSale(), sponsoredListingsEnabled()]) });
+// On a production boot, or with KEPT_PAGES=on; KEPT_PAGES=off turns it off. The
+// pages are the sitemap's, less the chain pages (each reads its own chain) and
+// /status (a copy would report an earlier state as now), with the ones that
+// wait on the index or a chain last.
+const KEPT_PAGES_LAST = ["/leaderboard", "/revenue", "/mpp-marketplace", "/marketplace", X402_STATS_PATH];
+const KEPT_PAGES_LATER = ["/marketplace/tools"]; // its first build reads every listed tool
+function startKeptPages() {
+  const word = String(process.env.KEPT_PAGES || "").trim().toLowerCase();
+  if (word === "off" || (word !== "on" && !isProductionEnv(process.env))) return;
+  const except = new Set(["/status", ...Object.keys(CHAIN_PAGES).map((k) => `/${k}`)]);
+  const paths = pathsOfSitemap(sitemapPages(BASE_URL, CATALOG), BASE_URL, except);
+  const list = [...paths.filter((p) => !KEPT_PAGES_LAST.includes(p)), ...KEPT_PAGES_LAST.filter((p) => paths.includes(p))].filter((p) => !KEPT_PAGES_LATER.includes(p));
+  const t0 = Date.now();
+  KEPT_PAGES.start({ port: () => loopbackPort, list, later: KEPT_PAGES_LATER, busy: loopSaturated }).then((n) => console.log(`[kept-pages] ${n} of ${list.length} pages kept in ${Date.now() - t0}ms`)).catch(() => {});
+}
 // Paid calls first (src/load-shed.js). When the event loop is lagging or too
 // many requests are in flight, anything unprotected is refused 503 before it
 // is parsed, so the thread stays free for payment verification and paid
@@ -4043,7 +4072,9 @@ app.use((req, res, next) => {
   const path = String(req.path || "/");
   if (path === "/health" || path === "/health/ready" || path.startsWith("/__operator") || path === "/api/stripe/webhook") return next();
   const why = shouldShedFree({ inFlight: inFlightCount() });
-  if (!why) return next();
+  // A saturated loop that sheds nothing yet (the boot's warm-up): a kept page
+  // is sent from its copy, which costs the thread less than rendering it.
+  if (!why) return loopSaturated() && KEPT_PAGES.serve(req, res, { sharedOnly: true }) ? undefined : next();
   // The MCP connector's paid replay (its marker header AND a local socket).
   if (isMcpLoopback(req)) return next();
   // Every priced route (either verb: the method alias serves POST on GET-only
@@ -4070,6 +4101,8 @@ app.use((req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD") { if (AWS_ROUTES && (path === AWS_JWKS_PATH || path === AWS_OPENAPI_PATH)) return next(); }
   // A discovery document is answered from its last good copy rather than shed.
   if (DISCOVERY_SNAPSHOTS.serve(req, res)) return;
+  // So is a page of the site.
+  if (KEPT_PAGES.serve(req, res)) return;
   // The catalog's dated changes, once built, are a filter over kept rows.
   if (req.method === "GET" && cp === CATALOG_CHANGES_PATH && catalogChangesReady()) return next();
   noteShed(why);
@@ -4743,8 +4776,8 @@ try {
     // then shows "claimed"); card reports start their generation (fulfill is
     // claim-guarded, so a later /r/ visit polls the same job). _credits and
     // _humanCheckout are wired below.
-    onPaymentSession: (session) => (session?.metadata?.seller_ad ? sellerAds.claim(session.id) : session?.metadata?.credits_pack && _credits ? _credits.claim(session.id)
-      : session?.metadata?.product && _humanCheckout ? _humanCheckout.fulfill(session.id, { fresh: true }) : null),
+    onPaymentSession: (session) => (session?.metadata?.seller_ad ? sellerAds.claim(session.id) : session?.metadata?.credits_pack && _credits ? claimPaidCredits(_credits, session.id)
+      : session?.metadata?.product && _humanCheckout ? fulfillPaidReport(_humanCheckout, session.id) : null),
     // A delayed payment that failed: a seller ad's order is open to be paid again.
     onPaymentSessionFailed: (session) => (session?.metadata?.seller_ad ? sellerAds.paymentFailed(session.id) : null),
     // A refunded or disputed payment marks its card sale in the ledger (the
@@ -4754,6 +4787,8 @@ try {
     ...createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits: () => _credits, sellerAds: () => sellerAds }),
     // A refund or dispute kept for a day because Stripe has not answered: one mail to the operator (src/unread-reversal-notice.js).
     onUnreadLong: sendUnreadReversalNotice,
+    // A payment event answered 503 for hours: one mail to the operator.
+    onEventFailing: sendFailingEventNotice,
     // A refund sent on request settles by its own status (src/credits.js settleRefund).
     // A refund made by hand carries no mark of ours: a seller ad knows it by its payment.
     // One of a card monitor in a wind-down that fails later is owed again (src/credits-winddown.js).
@@ -4904,6 +4939,21 @@ const sellerAds = createSellerAds({
 setSellerAdPlacesFull(() => sellerAds.board().full);
 // How many search and buy here, as the order page tells a seller (src/ad-audience.js): read by an hourly job, never on a request.
 const ledgerHeld = async () => { await salesLedgerReady(); if (!salesLedgerLoaded()) throw new Error("the sales ledger is not loaded"); };
+/** No other listed seller is on this one's host. */
+const aloneOnItsHost = (seller) => { const at = (o) => { try { return new URL(o).host.toLowerCase(); } catch { return ""; } }, host = at(seller); let n = 0; for (const [o] of sellerEntriesForReputation()) if (at(o) === host && ++n > 1) return false; return true; };
+// What a listing brings its seller (src/listing-activity.js): shown and opened as totals per seller and day, read by its owner alone.
+const listingActivity = createListingActivity({
+  sellerOfPath: (path) => { if (!path.startsWith(`${SELLER_STATUS_PATH}/`)) return null; let raw = ""; try { raw = decodeURIComponent(path.slice(SELLER_STATUS_PATH.length + 1)); } catch { return null; } return reputationKeyOf(sellerStatusQuery(raw)); },
+  routerRows: () => routerCallStore().rows(), isOurs: async (payer) => isOwnCreditsKey(payer) || ownWalletMatch(payer),
+  aloneOnHost: aloneOnItsHost,
+  wallets: (seller) => payingWalletsOf({ seller, aloneOnHost: aloneOnItsHost(seller), payTos: sellerDetail(seller)?.payTosByNetwork?.["eip155:8453"], snapshot: getLeaderboardSnapshot(), evidence: getLeaderboardWalletEvidence(), shared: (w) => sharedPayToStore().has(w) }),
+  viewsCounted: () => Boolean(process.env.POSTHOG_API_KEY),
+});
+/** One answer that may name outside sellers, sent to a caller that is not us (nor one that asked to keep no record). `asked`: the words or filters of the request. */
+function noteSellersShown(req, rows, asked) {
+  if (req.method === "HEAD" || isSyntheticRequest(req) || isDiscoveryLoopback(req) || recordOptOut(req.query?.record) || recordOptOut(req.body?.record) || (req.headers["x-operator-token"] !== undefined && operatorElevated(req))) return;
+  listingActivity.noteShown(rows, { asked, ua: req.headers["user-agent"], address: clientIp(req) });
+}
 const adAudience = createAdAudience({
   readSales: async (w) => { await ledgerHeld(); return outsideAudienceAsync(w); },
   salesSince: async () => { await ledgerHeld(); return firstSaleRecordedTs(); },
@@ -4960,10 +5010,14 @@ try {
     onReceipt: (r) => { void _creditsAccount?.sendReceipt(r); },
     onRefund: (n) => { void _creditsAccount?.sendRefundNotice(n); },
     onNewKey: (n) => { void _creditsAccount?.sendNewKeyNotice(n); },
+    onCombined: (n) => { void _creditsAccount?.sendCombinedNotice(n); },
     // A key its holder revokes ends the connector grants made from it
     // (src/mcp-oauth.js), and the sign-in record keeps the revocation.
     onRevoked: ({ keyId }) => { noteSignInEvent("credits-key-revoked", { subject: `key:${keyId}` }); return _mcpOAuth?.revokeForKey(keyId); },
     onSpendLimit: (n) => { void _creditsAccount?.sendSpendLimit(n); },
+    // A key mail the provider kept refusing: the operator is told, by key id only.
+    // True when sent, false when it was not (the event is sent again), null when this server sends no such mail.
+    onKeyMailGivenUp: (n) => sendKeyMailGivenUpNotice([n]),
     // The purchase email's six links, read when it is sent.
     startLinks: () => (FREE_MODE ? [] : startLinks(CATALOG, BASE_URL)),
     // Stripe-facing tags are keyed digests (never an email or an address).
@@ -5058,7 +5112,7 @@ function notePageViews(req, res) {
     if (!carriesEvents(req.method, req.params[0], body) || (from !== undefined && from !== "same-origin")) return;
     if (isSyntheticRequest(req) || isDiscoveryLoopback(req)) return;
     const caller = { ua: req.headers["user-agent"], address: clientIp(req), key: process.env.POSTHOG_API_KEY || "", baseUrl: BASE_URL };
-    responseOnce(res, "finish", () => { if (res.statusCode >= 200 && res.statusCode < 300) void adAudience.noteViews(body, caller); });
+    responseOnce(res, "finish", () => { if (res.statusCode >= 200 && res.statusCode < 300) { void adAudience.noteViews(body, caller); void listingActivity.noteViews(body, caller); } });
   } catch { /* a count never fails a relay */ }
 }
 
@@ -5190,6 +5244,7 @@ app.use(compression({
 // After the compressor: the discovery documents' plain bytes are kept for the
 // load gate above (src/discovery-snapshots.js).
 app.use(DISCOVERY_SNAPSHOTS.capture);
+app.use(KEPT_PAGES.capture);
 // Last-Modified on the pages dated by their own text (guides, posts,
 // articles, wiki docs, legal pages), from the date the sitemap gives them.
 app.use(lastModifiedMiddleware());
@@ -5902,6 +5957,8 @@ function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
   res.set(retirementHeaders(gone.retiredAt, repHref ? `${BASE_URL}${repHref}` : null));
   return res.status(410).type("html").send(ledgerShell({ title: `${what} retired - Agent402`, description: `${what} ${gone.slug} was retired on ${gone.retiredAt}`, canonical: null, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body }));
 }
+// A page sent without a section it will have soon: no cache holds it for long.
+const THIN_CACHE = "public, max-age=5";
 const htmlCache = (res, maxAge, swr) =>
   res.set("Cache-Control", `public, max-age=${maxAge}, stale-while-revalidate=${swr}`).type("html");
 // The home hero's first-party figures (src/home-proof.js). Every source is a
@@ -5934,10 +5991,10 @@ function homeProof() {
     }),
   };
 }
-// The homepage as markdown for a client that asks (src/home-markdown.js): off
-// unless HOME_MARKDOWN=on, and then only while the CDN is seen to pass it uncached.
-const homeMarkdownGate = homeMarkdownOn() ? createHomeMarkdownGate({ baseUrl: BASE_URL }) : null;
-if (homeMarkdownGate) app.get("/", homeMarkdownHandler({ baseUrl: BASE_URL, gate: homeMarkdownGate, mpp: () => mppMethodsSummary().enabled }));
+// The homepage as markdown, JSON or plain text for a client that asks (src/home-markdown.js):
+// off unless HOME_MARKDOWN=on, and each form only while the CDN is seen to pass it uncached.
+const homeFormGates = homeMarkdownOn() ? createHomeFormGates({ baseUrl: BASE_URL }) : null;
+if (homeFormGates) app.get("/", homeMarkdownHandler({ baseUrl: BASE_URL, gates: homeFormGates, mpp: () => mppMethodsSummary().enabled }));
 app.get("/", (req, res) => {
   const build = () => { const proof = homeProof(); return ledgerHomePage(BASE_URL, CATALOG, getStats({ wallet: WALLET_ADDRESS, walletName: WALLET_ENS, network: NETWORK, toolCount: Object.keys(CATALOG).length, baseUrl: BASE_URL, prices: TOOL_PRICES, offered: TOOL_PRICES }), getLeaderboardSnapshot(), SKILL_PACKS, { settledOnChain: proof.settled, external: proof.external, proof: proof.figures, chainsOffered: proof.chainsOffered, mpp: mppMethodsSummary().enabled }); };
   // While an ad runs, a browser asks for the page each time (sendAdPage), so the page itself is kept here as long as a browser kept it.
@@ -6596,6 +6653,12 @@ app.get("/api/gateway-status", async (req, res) => {
     // line and none is free), unknown before the stored list is read. One word
     // on every view; the counts are on /__operator/seller-registrations.json.
     submissionSlots: statusWord(submissionSlotsStatus),
+    // directorySaving reads stuck when sellers' listings are not reaching the
+    // stored tool directory (src/x402-index.js directorySavingStatus): the
+    // first pass after a restart is overdue, nothing lands, or many sellers
+    // are refused; ok, starting (that pass is running) or off otherwise. The
+    // word publicly; counts, times and the last error for the operator.
+    directorySaving: statusWord(directorySavingStatus, { full }),
     // topBuyerFailures reads alert while one of the top outside payers by
     // paid spend (TOP_BUYERS_COUNT over TOP_BUYERS_DAYS, from the sales
     // ledger) has TOP_BUYER_FAIL_MIN or more non-2xx final answers to
@@ -7496,11 +7559,9 @@ if (humanCheckoutEnabled()) {
     });
   } catch (e) { console.warn("[human-checkout] init failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); _humanCheckout = null; }
   if (_humanCheckout) {
-    // Abandoned claims from a previous process (deploy mid-generation) are
-    // re-driven shortly after boot - the buyer may have closed the tab.
-    const _sweep = setTimeout(() => { _humanCheckout.recoverAbandoned().catch(() => {}); }, 45_000);
-    _sweep.unref?.();
-    // Owed refunds paid by hand in the Stripe dashboard are read back and
+    // Abandoned claims from a previous process (a deploy mid-generation) are
+    // re-driven shortly after boot and every few minutes: the buyer may have
+    // closed the tab. Owed refunds paid by hand in the Stripe dashboard are read back and
     // recorded (leased, unref'd; src/card-refund-readback.js).
     _humanCheckout.start();
     app.get("/__operator/human-checkout.json", async (req, res) => {
@@ -8275,13 +8336,13 @@ function payToByRouteNow() {
   return out;
 }
 let MANIFEST = buildManifest();
+const X402_CATALOG = x402CatalogOf(CATALOG);
 onGatedRailOffered(() => { MANIFEST = buildManifest(); });
 // Ownership proofs (src/ownership-proofs.js): X402_OWNERSHIP_PROOFS, kept only
 // when each signature recovers to a receiving EVM address over this origin.
-// The OpenAPI document is built on first read; a proof verified after that
-// read rebuilds it.
+// A proof verified after the OpenAPI document was built builds it again.
 initOwnershipProofs({ baseUrl: BASE_URL, payTos: [WALLET_ADDRESS] })
-  .then((list) => { if (list.length) OPENAPI_CACHE = null; })
+  .then((list) => { if (list.length) openapiChanged(); })
   .catch(() => {});
 // The accept kinds each offered network's 402 carries, keyed by the short
 // network name: "exact" on every rail, "upto" where it is on (on the routes
@@ -8385,7 +8446,8 @@ const serveManifest = (_req, res) => {
     ? { payment: { ...MANIFEST.payment, x402: { ...MANIFEST.payment.x402, ...(kinds ? { acceptKinds: kinds } : {}), ...(gw ? { gatewayNanopayments: gw } : {}) } } }
     : {};
   const proofs = ownershipProofsServed();
-  const owned = proofs.length ? { ownershipProofs: proofs } : {};
+  // payTo and a few routes with method and path, off the live offer (src/manifest-services.js).
+  const owned = { ...manifestServices({ catalog: X402_CATALOG, baseUrl: BASE_URL, rails: paymentRailsLive() }), ...(proofs.length ? { ownershipProofs: proofs } : {}) };
   if (perf) res.json({ ...MANIFEST, ...owned, ...payment, ...settlement, performance24h: perf });
   else res.json({ ...MANIFEST, ...owned, ...payment, ...settlement });
 };
@@ -9102,7 +9164,10 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
 // hashed caller). /api/find is the control for the judged route answer.
 const withRouteAnswerNote = (req, res, source) => {
   const orig = res.json.bind(res);
-  res.json = (body) => { try { if (res.statusCode === 200) noteRouteAnswer(clientIp(req), body, Date.now(), { source, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a search */ } return orig(body); };
+  res.json = (body) => { try { if (res.statusCode === 200) noteRouteAnswer(clientIp(req), body, Date.now(), { source, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a search */ }
+    // The outside sellers this answer names, a cached answer's too: routes on /api/route, the sellers a find points at.
+    try { if (res.statusCode === 200) noteSellersShown(req, source === "route" ? body?.results : body?.relatedSellers, source === "route" ? req.query?.q ?? req.query?.task ?? req.query?.query ?? req.body?.q ?? req.body?.task ?? req.body?.query : body?.query); } catch { /* a count never breaks a search */ }
+    return orig(body); };
 };
 // Sponsored listings (src/sponsored-listing.js), off unless
 // SPONSORED_LISTINGS=on: one labeled ad row in its own `sponsored` array,
@@ -9276,7 +9341,7 @@ app.get(SEARCH_PATH, async (req, res) => {
   if (outside && req.method !== "HEAD" && !(req.headers["x-operator-token"] !== undefined && operatorElevated(req))) adAudience.note("search-page", { query: q, ua: req.headers["user-agent"], address: clientIp(req) });
   if (searchMatchedNothing(html)) {
     const others = await searchOthers(q);
-    if (others?.results?.length) html = searchPage(BASE_URL, { q, others });
+    if (others?.results?.length) { html = searchPage(BASE_URL, { q, others }); if (countsAsShown(req)) noteSellersShown(req, others.results, q); }
   }
   htmlCache(res, 60, 300);
   if (sellerAd) res.set("Cache-Control", AD_CACHE); // as sendAdPage: an ad that ended is gone from the next answer
@@ -9503,7 +9568,7 @@ async function warmNavChains() {
  * runs (a directory still loading is no-store). A page about one named seller (?seller=,
  * /marketplace/seller/) is never sent through here.
  */
-function sendAdPage(req, res, html, kind, { maxAge = 120, swr = 600, topic = null, network = null, cache = null } = {}) {
+function sendAdPage(req, res, html, kind, { maxAge = 120, swr = 600, topic = null, network = null, cache = null, thin = false } = {}) {
   let page = null, running = false, soon = false;
   const optOut = sponsoredOptOut(req.query?.sponsored);
   try {
@@ -9514,6 +9579,7 @@ function sendAdPage(req, res, html, kind, { maxAge = 120, swr = 600, topic = nul
     }
   } catch { page = null; /* an ad is an extra; the page is sent as it is */ }
   htmlCache(res, maxAge, swr);
+  if (thin) { res.set("Cache-Control", THIN_CACHE); markThin(res); }
   if (cache || running || soon) res.set("Cache-Control", cache || AD_CACHE);
   if (!page && !optOut) try { page = withHouseCard(html, kind, adSpaceForSale()); } catch { page = null; }
   return res.send(page || html);
@@ -9528,7 +9594,7 @@ const { stellarActivityByWallet, algorandActivityByWallet } = chainRailPages;
 // getAlgorandActivityFor EXACTLY in shape (10-min TTL, in-flight dedup,
 // address-shape validated, 500-entry size-capped sweep), one deviation: on a
 // failed refresh this keeps serving the LAST GOOD value instead of nulling
-// it out (these scanners lean on third-party APIs — Alchemy/Blockscout —
+// it out (these scanners lean on third-party APIs
 // that are flakier than Horizon/AlgoNode, so a single bad refresh shouldn't
 // blank out charts that were fine 10 minutes ago). A wallet that has never
 // scanned successfully still reads null → the template's honest
@@ -9602,7 +9668,6 @@ function paidScanAllowed() {
 async function scanActivity(chainKey, wallet, prior = null) {
   // Solana resumes from the prior scan's cursors and rows, as the EVM scan does.
   if (chainKey === "solana") return solanaActivity(wallet, { prior });
-  if (chainKey === "robinhood") return robinhoodActivity(wallet);
   if (chainKey === "base") {
     // Budget checked BEFORE the query, not after: the point is to not spend.
     // It is asked only when queries would be sent: an answer the SQL read
@@ -9655,7 +9720,7 @@ async function getActivityForChain(chainKey, wallet, { maxWaitMs = 0 } = {}) {
   // (src/evm-activity-store.js, the same bounded read) seeds the first scan,
   // which reads only the blocks after it, so a restart does not read the
   // wallet's window again; the first view is that resumed scan's answer.
-  if (chainKey !== "solana" && chainKey !== "robinhood" && !entry.storeRead) {
+  if (chainKey !== "solana" && !entry.storeRead) {
     entry.storeRead = (async () => {
       let timer;
       try {
@@ -9999,7 +10064,7 @@ const toolsPageFilters = (query) => ({
 });
 app.get("/marketplace/tools", async (req, res) => {
   const asked = toolsPageFilters(req.query), { page, search, category, source, network, price, sort } = asked;
-  const { html, movedTo, data, loaded, retryAfterSeconds } = await keptToolsPage(asked, async () => {
+  const { html, sellers, movedTo, data, loaded, retryAfterSeconds } = await keptToolsPage(asked, async () => {
     // A directory not built yet is built in slices while this request waits.
     const ourTools = ourToolsAsIndexRows();
     await indexRowsReady({ ourTools, excludeOrigin: BASE_URL });
@@ -10032,9 +10097,10 @@ app.get("/marketplace/tools", async (req, res) => {
     const ready = directoryReadiness();
     const loading = READY_TEST_DIRECTORY_COLD ? { ready: false, state: "warm-start", retryAfterSeconds: 5 } : ready.ready ? null : ready;
     const html = indexToolsPage(BASE_URL, { ...data, results }, categories, { search, category, source, network, price, sort, networks: directoryNetworkChoices(), page, loading });
-    return { html, data: { matched: data.matched, pricePending: Boolean(data.pricePending) }, loaded: !loading, retryAfterSeconds: loading?.retryAfterSeconds };
+    return { html, sellers: results.filter((t) => !t.ours).map((t) => ({ seller: t.seller })), data: { matched: data.matched, pricePending: Boolean(data.pricePending) }, loaded: !loading, retryAfterSeconds: loading?.retryAfterSeconds };
   });
   if (movedTo) return res.set("Cache-Control", "no-store").redirect(302, movedTo);
+  if (countsAsShown(req)) noteSellersShown(req, sellers, search || category || source || network || price);
   const place = { maxAge: 300, swr: 900, topic: marketTopic({ search, category }), network: network ? adNetworkOf(network) : null };
   // A search or filter that matched nothing has no listings to stand beside.
   const listed = data.matched > 0;
@@ -10074,6 +10140,7 @@ app.get("/api/index/tools", async (req, res) => {
   // The directory's own readiness: with the database-backed directory on, the
   // table is partial until its first full flush lands (directoryReadiness).
   const ready = directoryReadiness();
+  noteSellersShown(req, data.results, ["q", "search", "category", "network", "source", "price"].map((k) => req.query[k] || "").join(""));
   const shown = Array.isArray(data.results) ? data.results.length : 0;
   const more = data.offset + shown < data.matched;
   if (!ready.ready) res.set("Retry-After", String(ready.retryAfterSeconds));
@@ -10114,6 +10181,8 @@ function sellerStatusQuery(raw) {
   const q = bareSeller(String(raw || "").trim().slice(0, 512)).toLowerCase();
   return /^[a-z0-9]([a-z0-9.-]{0,252})(:\d{1,5})?(\/[a-z0-9._~%!$&'()*+,;=:@/-]{0,256})?$/.test(q) ? q : "";
 }
+/** A seller's status page; `activity` holds the owner's numbers only in the answer to the owner's form. */
+const sellerStatusHtml = (detail, activity = {}) => sellerStatusPage(BASE_URL, sellerRecordAsServed(detail), { networkName: networkDisplayName, chainName: chainDisplayName, activity, provenLevel: { minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS } });
 app.get(STATUS_WORDS_PATH, (_req, res) => htmlCache(res, 300, 900).send(memoSurface("sell:status-words", 300_000, () => statusWordsPage(BASE_URL, { provenLevel: { minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS } }))));
 app.get(SELLER_STATUS_PATH, (req, res) => {
   const q = sellerStatusQuery(typeof req.query.host === "string" ? req.query.host : "");
@@ -10147,7 +10216,7 @@ app.get(/^\/marketplace\/seller\/(.+)$/, (req, res) => {
   const now = Date.now(), version = indexCacheVersion();
   let hit = sellerStatusMemo.get(key);
   if (!hit || hit.version !== version || now - hit.at > SELLER_STATUS_MEMO_MS) {
-    hit = { at: now, version, html: sellerStatusPage(BASE_URL, sellerRecordAsServed(detail), { networkName: networkDisplayName, chainName: chainDisplayName, provenLevel: { minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS } }) };
+    hit = { at: now, version, html: sellerStatusHtml(detail) };
     sellerStatusMemo.delete(key);
     sellerStatusMemo.set(key, hit);
     if (sellerStatusMemo.size > SELLER_STATUS_MEMO_MAX) sellerStatusMemo.delete(sellerStatusMemo.keys().next().value);
@@ -10156,19 +10225,27 @@ app.get(/^\/marketplace\/seller\/(.+)$/, (req, res) => {
 });
 // Built across event-loop turns (labelling, the nav strip and the page itself
 // are each sliced) and served from the memo while the next one builds.
+const ECONOMY_WAIT_MS = 1000;
 async function buildMarketplacePage(all) {
   const snapshot = getIndexSnapshot();
   let leaderboardSnap = null;
   try { leaderboardSnap = getLeaderboardSnapshot(); } catch { /* directory still renders */ }
-  let economySnap = null;
-  try { economySnap = await x402EconomySnapshot(); } catch { /* strip omitted */ }
+  // The first reading after a boot is a chain scan of several seconds: the page
+  // goes out without that strip (`partial`: the memo and every cache keep it for
+  // seconds), and is built again.
+  const economy = await inHandWithin(x402EconomySnapshot(), ECONOMY_WAIT_MS);
   const labelled = await labelledSnapshotAsync(snapshot);
   await warmNavChains();
-  return marketPageAsync(null, BASE_URL, { snapshot: labelled, leaderboardSnap, economySnap, all, wallet: WALLET_ADDRESS, host: hostEntryFigures(), routerChains: spendChainsConfigured(), chainsOffered: offeredChainCount(), tempo: tempoEnabled() });
+  // Read here, together: a reading that landed since is on the page, and one
+  // that lands while the page renders is not, so that page is partial.
+  const { value: economySnap, late: partial } = economy;
+  const html = await marketPageAsync(null, BASE_URL, { snapshot: labelled, leaderboardSnap, economySnap, all, wallet: WALLET_ADDRESS, host: hostEntryFigures(), routerChains: spendChainsConfigured(), chainsOffered: offeredChainCount(), tempo: tempoEnabled() });
+  return { html, partial };
 }
 app.get("/marketplace", async (req, res) => {
   const all = req.query.all === "1";
-  sendAdPage(req, res, await memoSurfaceAsync(`market:all:${all}`, 60_000, () => buildMarketplacePage(all)), "marketplace");
+  const { html, partial } = await memoSurfaceAsync(`market:all:${all}`, 60_000, () => buildMarketplacePage(all));
+  sendAdPage(req, res, html, "marketplace", { thin: partial === true });
 });
 // The x402 ecosystem in figures (src/x402-stats-page.js): the index snapshot,
 // the category mix, the MPP index and the Solana and Tempo seller boards, all in memory, and the Base settlement
@@ -10176,9 +10253,21 @@ app.get("/marketplace", async (req, res) => {
 // The category mix reads the default limit, the one memo x402-market-pulse shares.
 // The other EVM rails' settlement counts come from src/evm-chain-boards.js.
 // GET /api/x402-stats serves the same figures as JSON (one memo for both).
+// The category mix sorts every listed tool, a minute or more on a server that
+// has just started: a visitor waits STATS_MARKET_WAIT_MS for it at most, then
+// gets the page with every other figure and that section marked as not in hand
+// (`partial`), kept for seconds until the mix lands. It is not asked for while
+// the index is still loading: a mix of the half that has loaded would be kept
+// as the whole for its 15 minutes.
+const STATS_MARKET_WAIT_MS = 500;
 async function x402StatsReadings() {
-  let market = null;
-  try { market = await ecosystemMarket(); } catch { /* the section says it is not in hand */ }
+  let market = null, partial = false;
+  if (!indexReadiness().ready) partial = true;
+  else {
+    const r = await inHandWithin(ecosystemMarket(), STATS_MARKET_WAIT_MS);
+    market = r.value;
+    partial = r.late;
+  }
   let mpp = null;
   try { mpp = mppIndexSnapshot(); } catch { /* same */ }
   let solana = null;
@@ -10186,14 +10275,18 @@ async function x402StatsReadings() {
   let tempo = null;
   try { tempo = mppLeaderboardSnapshot(); } catch { /* same */ }
   const evm = { enabled: evmChainBoardsEnabled(), snapshot: evmChainBoardsSnapshot() };
-  return { snapshot: getIndexSnapshot(), market, mpp, economy: economySnapshotCached(), solana, tempo, evm };
+  return { snapshot: getIndexSnapshot(), market, mpp, economy: economySnapshotCached(), solana, tempo, evm, partial };
 }
+// Built once for the page and once for the JSON; a partial one is rebuilt on
+// the memo's short clock and marked so no cache holds it for long.
+const statsCache = (res, partial) => res.set("Cache-Control", partial ? THIN_CACHE : "public, max-age=120, stale-while-revalidate=600");
 app.get(X402_STATS_PATH, async (_req, res) => {
-  htmlCache(res, 120, 600).send(await memoSurfaceAsync("x402-stats", 60_000, async () => x402StatsPage(BASE_URL, await x402StatsReadings())));
+  const { html, partial } = await memoSurfaceAsync("x402-stats", 60_000, async () => { const r = await x402StatsReadings(); return { html: x402StatsPage(BASE_URL, r), partial: r.partial }; });
+  statsCache(res, partial === true).type("html").send(html);
 });
 app.get("/api/x402-stats", async (_req, res) => {
-  const f = await memoSurfaceAsync("x402-stats-json", 60_000, async () => x402StatsFigures(await x402StatsReadings()));
-  res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
+  const f = await memoSurfaceAsync("x402-stats-json", 60_000, async () => { const r = await x402StatsReadings(); return { ...x402StatsFigures(r), ...(r.partial ? { partial: true } : {}) }; });
+  statsCache(res, f.partial === true);
   res.json({ spec: "x402-stats/1", window: "7d", ...f });
 });
 // The free tool pages (src/free-tool-pages.js): each runs a proof-of-work
@@ -10419,6 +10512,7 @@ app.get("/api/index", (req, res) => {
     return res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300").json({
       ...sellerRecordAsServed(detail),
       ...(moved ? { movedFrom: moved.from, movedNote: `${moved.from} permanently redirects to ${moved.to}, which lists its routes, so this is the record of ${moved.to}` } : {}),
+      listingActivity: activityPointer(detail.origin),
     });
   }
   // The full snapshot is ~1.4MB: every crawled origin with its health score,
@@ -10582,10 +10676,18 @@ app.get(ROUTER_BENCHMARKS_PATH, async (_req, res) => {
 // digest of the secret the caller presents. The same answer the paid
 // seller-reputation tool gives; anyone else reads it paid. Never cached.
 const ownerProof = createOwnerProof({ readMarker: (origin, path) => readOriginMarker(origin, path, { timeoutMs: MARKER_READ_TIMEOUT_MS }), isIndexed: (key) => Boolean(sellerEntryByKey(key)) });
+const ownerProofLimiter = createRateLimiter("reputation-owner", { perMin: 6, perHour: 60 }); // one count for the JSON and the status page's form
 app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
-  ownerProof, baseUrl: BASE_URL, limiter: createRateLimiter("reputation-owner", { perMin: 6, perHour: 60 }),
+  ownerProof, baseUrl: BASE_URL, limiter: ownerProofLimiter,
   resolveKey: (raw) => (isSelfSellerQuery(raw, BASE_URL) ? null : reputationKeyOf(raw)),
-  readiness: () => indexReadiness(), detail: (key) => ownerReputationDetail(key), markWarming, redact: redactSecrets,
+  readiness: () => indexReadiness(), detail: async (key) => ({ ...ownerReputationDetail(key), listingActivity: activityJson(await listingActivity.view(key)) }), markWarming, redact: redactSecrets,
+}));
+// The status page's own form: the same proof, and the page again with the owner's numbers in it.
+app.post(/^\/marketplace\/seller\/(.+)$/, express.urlencoded({ extended: false, limit: "4kb" }), createOwnerPageRoute({
+  ownerProof, limiter: ownerProofLimiter,
+  sellerOf: (req) => { let raw = ""; try { raw = decodeURIComponent(req.path.slice(SELLER_STATUS_PATH.length + 1)); } catch { return null; } const q = sellerStatusQuery(raw), key = q && !isSelfSellerQuery(q, BASE_URL) ? reputationKeyOf(q) : null; return key && sellerDetail(key) ? key : null; },
+  notHeld: (req, res) => res.redirect(303, req.path), // the page says why
+  render: async ({ key, proven, refused }) => sellerStatusHtml(sellerDetail(key), proven ? { view: await listingActivity.view(key) } : { refused }),
 }));
 // The free payee screen pay.fetch (agent402-mcp) reads before it signs a
 // payment from the user's own wallet to an outside seller (src/payee-screen.js).
@@ -11516,27 +11618,55 @@ app.get("/api/chain", chainIndex);
 // every fetch, which put its tail latency in seconds under indexer bursts
 // (measured 2026-09-22). An ETag lets an indexer that re-reads it hourly get
 // a 304 instead.
-// Built on the first read, not at this line: the payment offer the document
+// Built after the server listens, not at this line: the payment offer the document
 // describes (the Circle Gateway batched option per route) is decided by the
 // paywall further down, after a /supported read, and the first request
 // arrives only once the server listens.
-let OPENAPI_CACHE = null;
+let OPENAPI_CACHE = null, openapiOffer = 0, openapiBuilding = false;
+function* openapiDocumentSteps() {
+  const rows = new Map();
+  const full = yield* openapiSpecSteps(BASE_URL, CATALOG, { jsonBodyLimitOf, ownershipProofs: ownershipProofsServed(), rows });
+  const kept = function* (doc) {
+    const parts = [], hash = createHash("sha256");
+    yield* jsonSteps(doc, "paths", { each: (v) => ownStrings(v), take: (text) => { parts.push(text); hash.update(text); } });
+    return { json: parts.join(""), etag: `"${hash.digest("hex").slice(0, 32)}"` };
+  };
+  return { full: yield* kept(full), compact: yield* kept(yield* compactOpenapiSteps(full, { baseUrl: BASE_URL, rows, defaultBodyBytes: GLOBAL_JSON_BODY_BYTES })) };
+}
 const openapiDocuments = () => {
-  if (!OPENAPI_CACHE) {
-    const rows = new Map();
-    const full = openapiSpec(BASE_URL, CATALOG, { jsonBodyLimitOf, ownershipProofs: ownershipProofsServed(), rows });
-    const kept = (doc) => {
-      const json = JSON.stringify(ownStrings(doc));
-      return { json, etag: `"${createHash("sha256").update(json).digest("hex").slice(0, 32)}"` };
-    };
-    OPENAPI_CACHE = { full: kept(full), compact: kept(compactOpenapi(full, { baseUrl: BASE_URL, rows, defaultBodyBytes: GLOBAL_JSON_BODY_BYTES })) };
-  }
+  if (OPENAPI_CACHE) return OPENAPI_CACHE;
+  const at = performance.now();
+  OPENAPI_CACHE = stepsDone(openapiDocumentSteps());
+  console.log(`[openapi] built on a read in ${Math.round(performance.now() - at)} ms`);
   return OPENAPI_CACHE;
 };
+// Built ahead of the first read once the server listens, in short turns
+// (src/build-steps.js), so no reader waits for it. A read that comes first
+// builds it for itself, and an offer that changed meanwhile starts it again.
+const openapiAhead = contained("openapi-ahead", async () => {
+  if (openapiBuilding) return;
+  openapiBuilding = true;
+  try {
+    while (!OPENAPI_CACHE) {
+      const offer = openapiOffer;
+      const built = await stepsInTurns(openapiDocumentSteps(), { stop: () => OPENAPI_CACHE !== null || openapiOffer !== offer });
+      if (built.value && !OPENAPI_CACHE && openapiOffer === offer) {
+        OPENAPI_CACHE = built.value;
+        console.log(`[openapi] built ahead in ${built.turns} turns, the longest ${Math.round(built.longestMs)} ms`);
+      }
+    }
+  } finally { openapiBuilding = false; }
+});
+/** What the documents describe changed: they are built again. */
+function openapiChanged() {
+  OPENAPI_CACHE = null;
+  openapiOffer++;
+  if (listenedAt) openapiAhead();
+}
 // A rail dropped at boot on a failed /supported read rejoined the offer
 // (src/rail-recheck.js): the surfaces built once from the offer are built
 // again, so they name the networks the 402 now carries.
-onRailRestored(() => { MANIFEST = buildManifest(); OPENAPI_CACHE = null; navChainsMemo = { snapshot: null, board: null, value: null }; });
+onRailRestored(() => { MANIFEST = buildManifest(); openapiChanged(); navChainsMemo = { snapshot: null, board: null, value: null }; });
 // A subset of the document for an agent that needs one part of the catalog:
 // ?category=<key> (a catalog category, the operation tag) or ?tag=<word> (the
 // category or any of a tool's own tags). Only values the catalog uses are
@@ -11991,7 +12121,7 @@ const mcpMountOpts = {
   quietMiss: (req) => operatorElevated(req),
   // catalog.find, catalog.search and a resolved catalog.call answered on the
   // connector are counted with the HTTP routing surfaces (counts only).
-  onRoutingAnswer: (surface, caller) => { try { recordFreeRoutingAnswer(surface); if (surface !== "mcp-catalog-call") adAudience.note(surface, caller); } catch { /* a tally never fails a call */ } },
+  onRoutingAnswer: (surface, caller) => { try { recordFreeRoutingAnswer(surface); if (surface !== "mcp-catalog-call") adAudience.note(surface, caller); if (caller.sellers) listingActivity.noteShown(caller.sellers, { ...caller, asked: caller.query }); } catch { /* a tally never fails a call */ } },
   isOwnTraffic: (req) => isSyntheticRequest(req) || (req.headers["x-operator-token"] !== undefined && operatorElevated(req)),
   // One per answered catalog.find, by topic (src/search-counts.js); a call this machine made to itself is a check.
   onSearch: (req, task, matched) => { if (!isDiscoveryLoopback(req)) noteSearch(task, matched); },
@@ -12089,7 +12219,7 @@ mountA2a(app, CATALOG, {
   loopback: createMcpMppLoopback({ port: () => loopbackPort }),
   onServed: mcpMountOpts.onServed, onPaidCutoff: mcpMountOpts.onPaidCutoff, isOwnTraffic: mcpMountOpts.isOwnTraffic,
   onSearch: () => recordFreeRoutingAnswer("a2a-search"),
-  sharedBodies: sharedTaskBodies({ stateDbEnabled, stateDbSchema, stateQuery, records, largeRowTimeoutMs }),
+  sharedBodies: sharedTaskBodies({ stateDbEnabled, stateDbSchema, stateQuery, records, largeRowTimeoutMs, ensureRecordsIndexes }),
 });
 mountMcp(app, CATALOG, { ...mcpMountOpts, serverCardAliases: ["/.well-known/mcp/server-card.json"] });
 // ONE-PRODUCT MCP ENDPOINT (2026-09-10): /mcp/sec serves the SEC filings
@@ -14677,6 +14807,13 @@ app.use((req, res, next) => {
           if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(contained("router-call-book", book));
         } catch { /* the report never touches a payment */ }
       }
+      // What a settled plan run bought from outside sellers, for each seller's own count (src/router-calls.js recordLegs).
+      if (def.slug === "decide-execute" && !FREE_MODE && res.statusCode === 200 && req.__routerRun?.legs?.length && outcome.via !== "undelivered" && !isSyntheticRequest(req) && paidAndSettled(req, res, { settleReceipt })) {
+        whenTempoLedgerPayerKnown(req, "routed-legs", contained("routed-legs", async () => {
+          const payer = req.creditsSettled ? req.creditsKeyId : req.tempoSettled ? tempoLedgerPayer(req) : payerFromRequest(req) || payerFromPaymentResponse(settleReceipt);
+          if (payer && !isOwnCreditsKey(payer) && await ownWalletMatch(payer) === false) recordRoutedLegs(req.__routerRun.legs);
+        }));
+      }
       // A final 200 that settled on any rail (or a credits debit) trusts this
       // client address for the paid-quote window (src/paid-quote-trust.js).
       // Never in FREE_MODE, never for a free call: paidAndSettled reads the
@@ -15034,7 +15171,8 @@ import { registerSocialCards } from "./server/social-cards.js";
 import { registerToolPages } from "./server/tool-pages.js";
 import { toolMarkdownServer } from "./tool-markdown.js";
 import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "./markdown-negotiation.js";
-import { createHomeMarkdownGate, homeMarkdownHandler, homeMarkdownOn } from "./home-markdown.js";
+import { createHomeFormGates, homeMarkdownHandler, homeMarkdownOn } from "./home-markdown.js";
+import { manifestServices } from "./manifest-services.js";
 import { pageRenderCache } from "./page-render-cache.js";
 import { registerRailReports } from "./server/rail-reports.js";
 import { registerChainRailPages } from "./server/chain-rail-pages.js";
@@ -16780,6 +16918,7 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 void loadDiscoveryRefusals();
 // Searches by topic are folded into their store on a timer. Not awaited.
 startSearchCounts();
+listingActivity.start();
 void loadPeopleDelivery();
 // Payer records past 30 days are deleted on a timer (/privacy says so).
 setInterval(contained("people-delivery-prune", () => { prunePeopleDelivery().then((r) => { if (r?.ok === false) console.warn("[sor] people-delivery prune could not write its store; retried in an hour"); }).catch(() => {}); }), 3_600_000).unref();
@@ -16802,7 +16941,7 @@ const httpServer = app.listen(PORT, (listenError) => {
   if (listenError) { console.error(listenErrorText(listenError, PORT)); process.exit(1); }
   listenedAt = Date.now();
   noteListening(listenedAt);
-  homeMarkdownGate?.start();
+  homeFormGates?.start();
   // Every gate is mounted by now: a conformance document built earlier is dropped.
   resetConformanceCache();
   resetRefundTermsCache();
@@ -16813,6 +16952,7 @@ const httpServer = app.listen(PORT, (listenError) => {
   // the port the kernel assigned, not the 0 it asked with.
   const boundPort = httpServer.address()?.port ?? PORT;
   loopbackPort = boundPort;
+  startKeptPages();
   // The listed tools this server cannot run, and what each needs.
   for (const line of toolRequirementLines(TOOLS_UNMET)) console.log(line);
   // Every payment rail, on or off with the names of the settings that turn
@@ -16828,6 +16968,7 @@ const httpServer = app.listen(PORT, (listenError) => {
   warmFind(CATALOG);
   // The catalog is fixed now: its dated changes are built before any read.
   buildCatalogChangesAhead();
+  openapiAhead();
   // One keyed weather read a short while from now, so the openMeteo word
   // leaves its boot value without a buyer's call (src/tools/weather-kit.js).
   scheduleOpenMeteoBootRead({ freeMode: FREE_MODE });
@@ -16839,6 +16980,8 @@ const httpServer = app.listen(PORT, (listenError) => {
 // A request the parser refuses never reaches a middleware: its answer carries
 // the always-on security headers here (src/security-headers.js).
 httpServer.on("clientError", answerClientError);
+// Nor does one whose expectation the parser does not know.
+httpServer.on("checkExpectation", answerExpectation);
 httpServer.keepAliveTimeout = Number(process.env.HTTP_KEEPALIVE_TIMEOUT_MS) || 65_000;
 httpServer.headersTimeout = Number(process.env.HTTP_HEADERS_TIMEOUT_MS) || 70_000;
 httpServer.requestTimeout = httpRequestTimeoutMs();
@@ -16910,7 +17053,8 @@ else console.log(`[posthog] disabled (${posthogInit.reason || "unknown"})`);
 // The tool directory in the state database (INDEX_LISTINGS_STORE=pg; off by
 // default): configured before the warm start, so every origin it loads is
 // written as it lands and this server's own origin is never listed.
-if (configureListingsStore({ excludeOrigin: BASE_URL })) console.log("[index] tool directory served from the state database (INDEX_LISTINGS_STORE=pg)");
+const x402Crawl = crawlSwitch("X402_INDEX_CRAWL");
+if (configureListingsStore({ excludeOrigin: BASE_URL, warmLoad: x402Crawl.on })) console.log("[index] tool directory served from the state database (INDEX_LISTINGS_STORE=pg)");
 // The stock token swap reader (src/stock-swap-reader.js): its switch
 // STOCK_TOKEN_HISTORY_READER follows the crawl switch rules (on in a
 // production boot, off under CI), and it needs a lane that serves history.
@@ -16918,7 +17062,6 @@ startStockTokenHistory();
 // Our own rows' route statics, read in background slices before the first
 // query asks (warmLocalRouteStatics in src/x402-index.js).
 setImmediate(contained("local-route-statics-warm", () => { warmLocalRouteStatics(indexCtx()).catch(() => {}); }));
-const x402Crawl = crawlSwitch("X402_INDEX_CRAWL");
 if (!x402Crawl.on) {
   console.log(`[index] crawler off (${x402Crawl.reason})`);
   loadRemovedOrigins(); // the operator's removals load regardless, so a removal never saves over a list nobody read
@@ -17236,7 +17379,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSearchCounts(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushOperatorSignInWatch(), flushSignInRecord(), flushBlockingDomains(), flushCreditsKeyWatch(), flushCreditsOps(), flushSvmStructureCounts()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSearchCounts(), listingActivity.flush(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushOperatorSignInWatch(), flushSignInRecord(), flushBlockingDomains(), flushCreditsKeyWatch(), flushCreditsOps(), flushSvmStructureCounts()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });
@@ -17275,6 +17418,7 @@ function shutdown(signal, { code = 0, deadlineMs = DRAIN_DEADLINE_MS } = {}) {
   // lease still reads held; flushStateQueues waits on that write, bounded.
   try { boardSaveAtDrain = checkpointSolanaLeaderboard(); } catch { /* never blocks the drain */ }
   try { stopLeases(); } catch { /* never blocks the drain */ }
+  try { _humanCheckout?.stop(); } catch { /* never blocks the drain */ }
   // The crawl's parse thread ends now, so the exit never waits on a document
   // it is parsing; a document still to be parsed is parsed in place.
   try { stopCrawlParse(); } catch { /* never blocks the drain */ }

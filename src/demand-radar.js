@@ -33,7 +33,7 @@ import { RADAR_DEFAULT_LIMIT, RADAR_LISTS, RADAR_MAX_LIMIT, RADAR_SORTS, ignored
 import { MISSING_WRITTEN_ON, WHAT_IS_MISSING, missingLine } from "./demand-missing.js";
 import { SUPPLY_TTL_MS, TOPIC_SEARCHES, readSupply } from "./demand-supply.js";
 import { personalDetailsIn, wordingState } from "./demand-text.js";
-import { OTHER_TOPIC, TOPICS, sharesTopicWords, toolFits, topicOf, topicOfTool } from "./demand-topics.js";
+import { OTHER_TOPIC, TOPICS, isWorkedOut, restsOnLooseWords, sharesTopicWords, toolFits, topicOf, topicOfTool } from "./demand-topics.js";
 import { QUALIFY_MIN_CALLERS, QUALIFY_MIN_SPAN_MS, asksOf, clusterHash, clusterQualifies, getWishesAggregate, markWording, notDemandReason, refreshMarks, removeWording, separateCallers, wishRetentionDays, wordingEpoch, wordingMark, wordingOnBoard } from "./wish.js";
 
 export const RADAR_TTL_MS = 10 * 60_000;
@@ -244,7 +244,7 @@ export async function placeRequests(rows, { match = null, directory = null, paid
   const slice = makeSlicer();
   let looked = 0;
   for (const [i, row] of rows.filter((r) => !r.reason).entries()) {
-    row.list = null; row.closestTool = null; row.whyMissed = null; row.marketplace = null; row.alreadyPaidFor = []; row.tools = [];
+    row.list = null; row.closestTool = null; row.whyMissed = null; row.marketplace = null; row.alreadyPaidFor = []; row.tools = []; row.topicId = null;
     if (!match || i >= MATCH_MAX) continue;
     const key = clusterHash(row.text);
     let hits = matchKept.get(key);
@@ -266,8 +266,11 @@ export async function placeRequests(rows, { match = null, directory = null, paid
     // about something else, however many other words it shares: it does no part
     // of it, even when our search picks it. A general search or answer tool is
     // about anything, and one whose listing uses every word is not off the topic.
-    const about = (h) => sharesTopicWords(topic, row.wordings, h.listing);
-    const fits = (h) => topic === OTHER_TOPIC.id || h.anyWords === true || about(h) || toolFits(topic, `${String(h.slug).replace(/-/g, " ")} ${h.name || ""}`, h.listing);
+    // Nor does a general tool do any of a topic whose answer is worked out from
+    // what the caller sends: it looks things up, it counts no days.
+    const looksUp = (h) => h.anyWords === true && isWorkedOut(topic) && !restsOnLooseWords(topic, row.wordings);
+    const about = (h) => !looksUp(h) && sharesTopicWords(topic, row.wordings, h.listing);
+    const fits = (h) => topic === OTHER_TOPIC.id || (h.anyWords === true && !looksUp(h)) || about(h) || toolFits(topic, `${String(h.slug).replace(/-/g, " ")} ${h.name || ""}`, h.listing);
     const one = terms.length === 1 && hits.some((h) => h.answers !== undefined);
     const all = hits.map((h) => {
       const words = wordsMatched(terms, h.listing), named = h.answers === true && namedFor(terms, h.names);
@@ -283,6 +286,10 @@ export async function placeRequests(rows, { match = null, directory = null, paid
     const top = judged[0];
     const shares = (h) => h.words.matched > 0 || h.serves || (answered && h === answer);
     row.tools = judged.filter(shares).map((h) => ({ slug: h.slug, name: h.name, url: h.url, price: h.price, serves: h.serves, does: h.does || null }));
+    // A request that stands in its topic on loose words alone ("decode" a
+    // vehicle number) is about what the tool that does it is about; one a
+    // general tool takes is a thing to look up, not to work out.
+    if (top && restsOnLooseWords(topic, row.wordings) && (top.anyWords === true ? isWorkedOut(topic) && (top.serves || answered) : top.serves)) row.topicId = topicOfTool(`${String(top.slug).replace(/-/g, " ")} ${top.name || ""}`, top.listing);
     if (top) row.closestTool = { slug: top.slug, name: top.name, url: top.url, price: top.price, serves: top.serves, requestWords: top.words };
     if (row.closestTool?.serves) { row.list = "served"; row.whyMissed = whyMissed(row, top.words); }
     else {
@@ -346,7 +353,7 @@ export function placeTopics(rows, { asks, separate = asks, paid = null, tools = 
     };
   };
   const by = new Map();
-  for (const r of real) { const id = topicOf(r.wordings); if (!by.has(id)) by.set(id, []); by.get(id).push(r); }
+  for (const r of real) { const id = r.topicId || topicOf(r.wordings); if (!by.has(id)) by.set(id, []); by.get(id).push(r); }
   const out = [], rest = by.get(OTHER_TOPIC.id) || [];
   for (const t of TOPICS) {
     const list = by.get(t.id);
@@ -388,7 +395,7 @@ const NOT_CHECKED = Object.freeze({ state: "not checked" });
 /** Outside supply in one plain phrase. */
 function supplySays(o) {
   if (o.state === "none found") return "Our searches of outside listings found none for it.";
-  if (o.state === "not checked") return "Outside sellers are not checked.";
+  if (o.state === "not checked") return "Outside sellers are not checked for it.";
   if (o.state !== "offered") return "Some outside listings mention the words, but none is named for it, so we can't say if anyone sells it.";
   const range = o.lowestUsd === undefined ? "with no price we can read" : o.lowestUsd === o.highestUsd ? `at ${usd(o.lowestUsd)}` : `from ${usd(o.lowestUsd)} to ${usd(o.highestUsd)}`;
   return `${o.atLeast ? "At least " : ""}${s(o.sellers, "outside seller")} ${o.sellers === 1 ? "lists" : "list"} something named for it, ${range}.`;
@@ -429,10 +436,10 @@ function standsOut(build) {
 /** What one caller is, said once for every count of them (asksOf and separateCallers, src/wish.js). */
 const CALLERS_ARE = "Callers are counted per day, by internet address: one that asks on two days, or from two addresses, counts twice, and people behind one address count once. For what to build, a request less than an hour after the one before it for the same need adds no caller, whoever sent it.";
 /** When outside sellers were read, said once for every count of them. */
-function outsideNote({ supply, supplyAt: at, supplyLoading }) {
+function outsideNote({ supply, supplyAt: at, supplyLoading, supplyMissing = [] }) {
   if (!supply) return "Outside sellers are not checked: this server holds no index of them.";
   if (!at) return "Outside sellers are checked.";
-  return `Outside sellers were last read on ${textDateInWords(at)}.${supplyLoading ? " The index is loading again after a restart, so this is the last complete reading." : ""}`;
+  return `Outside sellers were last read on ${textDateInWords(at)}.${supplyLoading ? " The index is loading again after a restart, so this is the last " + (supplyMissing.length ? "" : "complete ") + "reading." : ""}${supplyMissing.length ? ` We changed what we search for since then, so these topics are not read yet: ${supplyMissing.join("; ")}.` : ""}`;
 }
 /** Which needs have no line on what they were, and why, said once. */
 function byHandNote(topics) {
@@ -467,7 +474,7 @@ function legendOf(agg, threshold) {
     topics: "In order of use to a seller: first the topics where we can say what is missing, then those with a request no tool here serves, then the rest. sort orders each group. With list=outside: the topics an outside listing is named for.",
     whatIsMissing: `Our own summary of what to build, written on ${MISSING_WRITTEN_ON} after reading the requests no tool here fully serves. It is not a caller's wording, and whatIsMissingCallers counts callers as summary.callersAre says for what to build. A topic without one: each need came from one caller, or summary.writtenByHand gives the reasons.`,
     closestTools: "Our tools for the topic. serves: requests it does in full. doesPart: requests it does in part; does says what it does, so the rest is what the asker still lacked. A tool about something else is not counted or named. Empty: no tool here comes close. The row for other requests names none.",
-    outsideSellers: "From the public index at /marketplace/tools, which holds sellers whose last read succeeded. offered: listings whose own name or path carries the words we search for. none found: no listing matches our searches. unclear: some mention them, none is named for them. not checked: this server holds no index. summary.outsideChecked says when it was read.",
+    outsideSellers: "From the public index at /marketplace/tools, which holds sellers whose last read succeeded. offered: listings whose own name or path carries the words we search for. none found: no listing matches our searches. unclear: some mention them, none is named for them. not checked: this server holds no index, or summary.outsideChecked names the topic as not read yet. summary.outsideChecked says when it was read.",
     marketplace: "For a request shown with its wording: outside listings whose text uses its words. null: not looked up yet.",
     signalType: "How it reached us. discoverability: two thirds or more were searches that found nothing. explicit-request: two thirds or more were sent as requests. mixed: neither.",
     qualified: `Asked often and widely enough that we consider building it: ${threshold || "enough"} signals or more from ${Number(agg?.qualifyMinCallers) || QUALIFY_MIN_CALLERS} callers or more, in two ways or over ${hours} hours or more.`,
@@ -590,7 +597,7 @@ export function radarAnswer(kept, input = {}) {
 let bound = {};
 let kept = null, building = null;
 /** The server's catalog search and seller directory (src/server.js), which this module cannot import. */
-export function bindDemandRadar(deps) { bound = deps || {}; kept = null; known = null; matchKept.clear(); supplyKept = null; supplyAt = 0; rowsKept = null; loadedKept = null; noIndex = false; }
+export function bindDemandRadar(deps) { bound = deps || {}; kept = null; known = null; matchKept.clear(); supplyKept = null; supplyAt = 0; rowsKept = null; loadingKept = null; noIndex = false; clearInterval(supplyTimer); supplyTimer = bound.sellers ? setInterval(() => { keepSupplyFresh(); }, SUPPLY_CHECK_MS * (1 + Math.random() / 2)) : null; supplyTimer?.unref?.(); }
 
 let known = null;
 /** Is this word one our own catalog uses? (Read once; without a catalog, none is.) */
@@ -718,14 +725,36 @@ async function readBoard() {
 // searches of a large index. The last complete reading is kept over a restart
 // (src/demand-supply-kept.js) and sold with its date; with none, the report is
 // refused, uncharged, until there is one (outsideReady).
-let supplyKept = null, supplyAt = 0, supplying = null, rowsKept = null, loadedKept = null, noIndex = false;
+// A release that changes some of its searches keeps the others' reading and
+// names the topics that wait for theirs.
+let supplyKept = null, supplyAt = 0, supplying = null, rowsKept = null, loadingKept = null, noIndex = false, supplyTimer = null;
+/** How often the reading's age is looked at (each server adds up to half again of
+ *  its own, so servers started together take turns: the later finds the first's), and the age at which it is read again with nobody asking. */
+const SUPPLY_CHECK_MS = 3_600_000, SUPPLY_REFRESH_MS = 86_400_000;
 const supplySearches = () => new Map([...Object.entries(TOPIC_SEARCHES).map(([id, q]) => [`topic:${id}`, q]), ...Object.entries(WHAT_IS_MISSING).map(([id, m]) => [`line:${id}`, m.sold])]);
-const loadSupply = () => (loadedKept ||= readKeptSupply(supplySearches()).then((k) => {
-  if (!k || supplyKept) return;
-  supplyKept = k.supply; supplyAt = k.at; rowsKept = k.rows;
-}));
+/** The topics whose searches changed since the kept reading. */
+const unreadTopics = () => (supplyKept ? [...new Set([...supplySearches().keys()].filter((k) => !supplyKept.has(k)).map((k) => TOPICS.find((t) => t.id === k.slice(k.indexOf(":") + 1))?.label ?? OTHER_TOPIC.label))] : []);
+/** Take the stored reading when it is newer than the one held. Nothing about a
+ *  read is remembered but the reading itself: one that failed, or found none,
+ *  is made again by the next caller. Resolves false when the read failed. */
+const loadSupply = ({ again = false } = {}) => {
+  if (supplyKept && !again) return Promise.resolve(true);
+  const mine = bound;
+  return (loadingKept ||= readKeptSupply(supplySearches()).then((k) => {
+    if (k && mine === bound && k.at > supplyAt) { supplyKept = k.supply; supplyAt = k.at; rowsKept = k.rows; }
+    return true;
+  }, (e) => { console.warn(`[demand-radar] the kept reading of outside sellers was not read (${kindOf(e)})`); return false; }).finally(() => { loadingKept = null; }));
+};
+/** The timer's turn: a reading a day old, or missing a topic, is taken from
+ *  another server's newer one or made again, so it never ages out unasked. */
+export async function keepSupplyFresh() {
+  const due = () => !supplyKept || Date.now() - supplyAt >= SUPPLY_REFRESH_MS || unreadTopics().length > 0;
+  if (!due() || !bound.directoryReady?.()) return;
+  await loadSupply({ again: true });
+  if (due()) await refreshSupply();
+}
 export function refreshSupply() {
-  if (!bound.sellers || !bound.directoryReady?.() || (supplyKept && Date.now() - supplyAt < SUPPLY_TTL_MS)) return supplying || Promise.resolve();
+  if (!bound.sellers || !bound.directoryReady?.() || (supplyKept && Date.now() - supplyAt < SUPPLY_TTL_MS && !unreadTopics().length)) return supplying || Promise.resolve();
   const read = async () => {
     const out = new Map(), searches = supplySearches(), mine = bound;
     for (const [key, q] of searches) {
@@ -749,13 +778,15 @@ export function refreshSupply() {
  *  server holds no index of them; refuses, uncharged, while neither is known. */
 async function outsideReady() {
   if (!bound.sellers) return;
-  await loadSupply();
-  if (supplyKept && Date.now() - supplyAt < SUPPLY_KEEP_MS) return;
+  const read = await loadSupply();
+  const usable = () => supplyKept && Date.now() - supplyAt < SUPPLY_KEEP_MS;
+  if (usable() && !(unreadTopics().length && bound.directoryReady?.())) return;
   const no = (why, minutes) => Object.assign(new Error(`${why}${notChargedHere()} Try again in ${minutes} minutes.`), { statusCode: 503, retryAfter: minutes * 60 });
+  if (!bound.directoryReady?.() && !read) throw no("This report also says what outside sellers offer, and our last reading of that could not be fetched.", 2);
   if (!bound.directoryReady?.()) throw no("This report also says what outside sellers offer, and their index is still loading after a restart, which can take up to 45 minutes.", 10);
   let timer;
   await Promise.race([refreshSupply(), new Promise((r) => { timer = setTimeout(r, WAIT_MS); })]).finally(() => clearTimeout(timer));
-  if (!noIndex && !(supplyKept && Date.now() - supplyAt < SUPPLY_KEEP_MS)) throw no("This report also says what outside sellers offer, and that part is still being read.", 2);
+  if (!noIndex && !usable()) throw no("This report also says what outside sellers offer, and that part is still being read.", 2);
 }
 function rebuild() {
   building ||= build().finally(() => { building = null; });
@@ -785,5 +816,5 @@ export async function readDemandRadar(input = {}) {
   }
   refreshSupply();
   if (kept.supply !== supplyKept) { kept.supply = supplyKept; kept.supplyAt = supplyAt; }
-  return radarAnswer({ ...kept, supplyLoading: !!bound.sellers && !bound.directoryReady?.() }, input);
+  return radarAnswer({ ...kept, supplyLoading: !!bound.sellers && !bound.directoryReady?.(), supplyMissing: unreadTopics() }, input);
 }

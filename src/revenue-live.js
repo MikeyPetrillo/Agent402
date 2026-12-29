@@ -1461,9 +1461,13 @@ export async function algorandActivity(wallet, { days = 30, maxPages = SCAN_MAX_
 // { when, usd, from } — or null when it can't be trusted (no positive USD
 // value). `value` arrives already decimal-normalized (Alchemy resolves the
 // ERC-20 decimals server-side); `metadata.blockTimestamp` is ISO.
-export function parseEvmTransfer(t) {
+export function parseEvmTransfer(t, decimals = 6) {
   if (!t) return null;
-  const usd = Number(t.value);
+  // `value` is null where the provider holds no metadata for the token (seen
+  // on newer chains); the atomic amount is still there. Reading that as zero
+  // would drop a real transfer.
+  const raw = t.value == null && /^0x[0-9a-f]+$/i.test(t.rawContract?.value || "") ? t.rawContract.value : null;
+  const usd = raw ? Number(unitsToUsd(BigInt(raw).toString(), decimals)) : Number(t.value);
   if (!Number.isFinite(usd) || usd <= 0) return null;
   const when = typeof t.metadata?.blockTimestamp === "string" ? t.metadata.blockTimestamp : null;
   const from = typeof t.from === "string" ? t.from.toLowerCase() : null;
@@ -1559,7 +1563,7 @@ export async function evmActivity(chainKey, wallet, { days = 30, maxPages = SCAN
       if (!transfers.length) { reachedEnd = true; break; }
       let stop = false;
       for (const t of transfers) {
-        const entry = parseEvmTransfer(t);
+        const entry = parseEvmTransfer(t, c.decimals ?? 6);
         if (!entry) continue;
         const ts = Date.parse(entry.when || "");
         if (Number.isFinite(ts) && ts < cutoff) { stop = true; reachedEnd = true; break; }
@@ -2017,86 +2021,6 @@ export async function solanaActivity(wallet, { days = 30, maxPages = SCAN_MAX_PA
   const out = solanaActivityView(wallet, st, { days });
   // The state the NEXT scan resumes from. Non-enumerable, as the EVM scan's is.
   Object.defineProperty(out, "__scanState", { enumerable: false, value: st });
-  return out;
-}
-
-// Parse one Blockscout (Etherscan-compatible) tokentx record into
-// { when, usd, from } for inbound USDG to `wallet` — or null when it's
-// outbound/to someone else. `value` is atomic units (6 decimals, verified
-// live against the real USDG contract 2026-07-11); `timeStamp` is unix
-// seconds.
-export function parseRobinhoodTransfer(t, wallet) {
-  if (!t || !wallet) return null;
-  const to = typeof t.to === "string" ? t.to.toLowerCase() : null;
-  if (to !== wallet.toLowerCase()) return null;
-  const raw = Number(t.value);
-  if (!Number.isFinite(raw) || raw <= 0) return null;
-  const ts = Number(t.timeStamp);
-  return {
-    when: Number.isFinite(ts) ? new Date(ts * 1000).toISOString() : null,
-    usd: Number((raw / 1e6).toFixed(6)),
-    from: typeof t.from === "string" ? t.from.toLowerCase() : null,
-  };
-}
-
-// Trailing-window activity scan for Robinhood Chain (USDG) via Blockscout's
-// Etherscan-compatible tokentx API — there is no Alchemy/RPC path for this
-// chain's activity (see evmActivity). One retry on failure: verified live
-// 2026-07-11 that this endpoint occasionally answers "Something went wrong"
-// for a perfectly valid wallet/contract pair and succeeds seconds later
-// (transient, not a real error). The honesty signal this function keys on is
-// `result` being an array vs. `null` — NOT the `status` field: "no transfers
-// found" is ALSO status "0" but carries a valid empty `result: []`, so
-// keying on `status` would misreport an empty wallet as a scan failure.
-//
-// HOST DECISION (2026-09-18 data-provider audit): Blockscout deprecated the
-// per-instance APIs on 2026-07-01 in favour of `api.blockscout.com/{chain_id}/
-// api/v2` with one key. Probed live that day for chain 4663: BOTH v2 paths
-// (`/4663/api/v2/addresses/<w>/token-transfers` and the Etherscan-compatible
-// `/4663/api?module=account&action=tokentx`) answer `402 {"error":"Proceed
-// with API key or make a X402 payment to continue"}` keyless, and the legacy
-// instance answered a Cloudflare challenge (403, HTML) from a residential IP -
-// which is why a non-JSON answer below is reported as `Blockscout HTTP <status>`
-// rather than thrown. The v2 move needs a Blockscout key (or paying their x402
-// gate from the spending wallet, which this free revenue read must not do), so
-// the legacy path STAYS and this note is the documentation; revisit when a
-// key is on Railway (`BLOCKSCOUT_API_KEY` would be the switch).
-export async function robinhoodActivity(wallet, { days = 30 } = {}) {
-  const c = EVM.robinhood;
-  const out = { rail: c.label, wallet: wallet || null, days, buckets: [], totals: { tx: 0, usd: 0, buyers: 0, internalTx: 0, internalUsd: 0 }, truncated: false, error: null };
-  if (!wallet) { out.error = "the receiving wallet is not configured on this server"; return out; }
-  const cutoff = Date.now() - days * 86_400_000;
-  const url = `https://robinhoodchain.blockscout.com/api?module=account&action=tokentx&address=${encodeURIComponent(wallet)}&contractaddress=${encodeURIComponent(c.token)}`;
-  const fetchOnce = async () => {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw new Error(`Blockscout HTTP ${res.status}`);
-    const data = await readJsonCapped(res, RPC_SCAN_MAX_BYTES, { background: true });
-    if (!Array.isArray(data?.result)) throw new Error(String(data?.message || "unexpected response shape").slice(0, 80));
-    return data.result;
-  };
-  let rows;
-  try {
-    try {
-      rows = await fetchOnce();
-    } catch {
-      rows = await fetchOnce(); // one retry — this endpoint flaps transiently
-    }
-  } catch (e) {
-    out.error = pubErr(e, 120);
-    return out;
-  }
-  const entries = [];
-  for (const t of rows) {
-    const entry = parseRobinhoodTransfer(t, wallet);
-    if (!entry) continue;
-    const ts = Date.parse(entry.when || "");
-    if (Number.isFinite(ts) && ts < cutoff) continue; // Blockscout order isn't guaranteed - filter, don't break
-    entry.internal = entry.from != null && OUR_EVM_WALLETS.has(entry.from);
-    entries.push(entry);
-  }
-  const bucketed = bucketStellarActivity(entries, { days });
-  out.buckets = bucketed.buckets;
-  out.totals = bucketed.totals;
   return out;
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "agent402-function-tools",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "Agent402 tools as FunctionTool instances, for use with LlamaIndex TS (Agentic Finance over x402 or MPP): one per tool of Agent402's 500+ pay-per-call tools, with payment handled by agent402-client. Formerly agent402-llamaindex.",
   "type": "module",
   "main": "index.js",

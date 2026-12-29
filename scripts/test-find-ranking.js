@@ -49,6 +49,12 @@ const TOP1 = [
   ["get all images from a web page", "page-images"],
   ["summarize a news article about renewable energy", "summarize"],
   ["summarize a web page url",      "summarize"],
+  // Several ways to ask for one tool ("capital letters" tied with password).
+  ["uppercase text",                "case"],
+  ["capital letters",               "case"],
+  ["text in capital letters",       "case"],
+  ["write in all caps",             "case"],
+  ["password with capital letters", "password"],
   ["summarize text",                "summarize"],
   ["summarize this pdf report",     "pdf-summarize"],
   ["summarize this pdf",            "pdf-summarize"],

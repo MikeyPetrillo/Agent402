@@ -155,7 +155,7 @@ export const ALLOWED = [
   { file: "src/referral-settle.js", calls: 0, values: 1, hosts: "REFERRAL_FACILITATOR_URL", why: "an injectable fetch for its suite; the facilitator the referral settings name" },
   { file: "src/request-timing.js", calls: 0, values: 3, hosts: "none of its own", why: "wraps globalThis.fetch to time outbound waits; adds no destination" },
   { file: "src/revenue-ledger.js", calls: 1, values: 0, hosts: "horizon.stellar.org", why: "reads the treasury's Stellar payments from Horizon (a constant or its setting)" },
-  { file: "src/revenue-live.js", calls: 4, values: 0, hosts: "the chains' RPC, explorer and Horizon hosts", why: "reads our own wallets' revenue from constant or configured hosts" },
+  { file: "src/revenue-live.js", calls: 3, values: 0, hosts: "the chains' RPC and Horizon hosts", why: "reads our own wallets' revenue from constant or configured hosts" },
   { file: "src/robinhood-outage.js", calls: 0, values: 1, hosts: "the Robinhood chain RPC", why: "an injectable fetch for its suite; reads the chain head" },
   { file: "src/sanctions-screen.js", calls: 0, values: 2, hosts: "api.tempo.xyz, the sanctions list host", why: "injectable fetches for its suite; reads constant hosts" },
   { file: "src/search-data.js", calls: 0, values: 1, hosts: "googleapis.com, bing.com", why: "an injectable fetch for its suite; reads the search consoles' APIs" },

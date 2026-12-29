@@ -202,7 +202,7 @@ if (CHILD) { process.stdout.write(`CONTROLS ${normalized(controls)}\n`); rmSync(
     ["export function entryDeclaresPerRequest(raw) {", "export function entryDeclaresPerRequest(raw) { return false;"],
     ["...(isObservedFree(t) ? { freeObserved: true } : {}), ...perRequestProjection(t) };", "...(isObservedFree(t) ? { freeObserved: true } : {}) };"],
     ["return isPricedPerRequest(t) ? { ...hint, pricing: PRICING_PER_REQUEST } : hint;", "return hint;"],
-    ["if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST || t.declaredPriceRangeUsd)) detail.pricingLegend = PER_REQUEST_LEGEND;", ""],
+    ["if (detail.tools.some((t) => t.priceVaries || t.declaredPriceRangeUsd)) detail.pricingLegend = PER_REQUEST_LEGEND;", ""],
   ];
   for (const [from, to] of cuts) {
     ok(src.includes(from), `the copy's cut applies: ${from.slice(0, 60)}`);

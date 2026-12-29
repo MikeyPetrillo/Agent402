@@ -63,9 +63,17 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
     AGENT402_MCP_REQ_DEADLINE_MS: "14000", // a paid call is waited for 11.5 s, and the run itself must end some seconds sooner
     AGENT402_MCP_REQ_PER_MIN: "99999", AGENT402_MCP_PAID_REQ_PER_MIN: "99999", ...(pg || {}),
   };
-  const boot = (extra = {}) => bootServer({ stores: "a2a-money", ipc: true, timeoutMs: 180_000, args: ["--import", "./scripts/lib/loopback-only-preload.js", "--import", "./scripts/lib/a2a-fault-preload.js"], env: { ...ENV, ...extra } });
+  const replies = []; // every paid route's own answer ({ status, charged }), as the server read it (the preload tells it)
+  const boot = async (extra = {}) => {
+    const up = await bootServer({ stores: "a2a-money", ipc: true, timeoutMs: 180_000, args: ["--import", "./scripts/lib/loopback-only-preload.js", "--import", "./scripts/lib/a2a-fault-preload.js"], env: { ...ENV, ...extra } });
+    up.child.on("message", (m) => { if (m?.reply) replies.push(m.reply); });
+    return up;
+  };
   let srv = null;
-  const inject = (faults) => new Promise((r) => { srv.child.once("message", r); srv.child.send({ faults }); });
+  const inject = (faults) => new Promise((r) => {
+    const { child } = srv, seen = (m) => { if (m?.faults) { child.off("message", seen); r(); } };
+    child.on("message", seen); child.send({ faults });
+  });
 
   let asks = 0;
   const rpc = async (method, params, { headers = {}, signal } = {}) => (await fetch(`${srv.url}/a2a`, { method: "POST", signal, headers: { "content-type": "application/json", "a2a-version": "1.0", "a2a-extensions": EXT, "x-forwarded-for": `198.51.100.${++asks % 250}`, ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json();
@@ -93,6 +101,7 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
     }
     const m0 = await R.count(), before = new Set((await refunds(TMP)).map((r) => r.evidence));
     await inject(faults);
+    const r0 = replies.length;
     const out = await Promise.all(calls.map(async (c) => {
       const ac = new AbortController();
       const p = send(unknown ? [c.call] : [R.part], { ...c.pay, ...(unknown ? {} : { taskId: c.id }), background, signal: ac.signal }).catch(() => null);
@@ -100,7 +109,7 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
       return p;
     }));
     const rows = async () => (await refunds(TMP)).filter((r) => !before.has(r.evidence));
-    return { rail, calls, out, tasks: out.map((r) => r?.result?.task), moved: async () => await R.count() - m0, rows, owed: async () => (await rows()).filter((r) => r.status === "owed").length };
+    return { rail, calls, out, replies: () => replies.slice(r0), tasks: out.map((r) => r?.result?.task), moved: async () => await R.count() - m0, rows, owed: async () => (await rows()).filter((r) => r.status === "owed").length };
   }
   const read = async (s) => Promise.all(s.calls.map(async (c) => (await rpc("GetTask", { id: c.id }, { headers: c.pay.headers })).result));
   /** The same payment (the wallet's), on the same call in a new message. */
@@ -118,6 +127,16 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
   // A credits key's hold is a write to that database: a call that comes once it is down is refused
   // before its run and never charged. How many of the six were charged:
   const takenOf = async (s, wallet) => { const n = await s.moved(); return wallet ? N : n > 0 && n <= N ? n : -1; };
+  /** Every call of the six that was not charged was refused: its route answered 503 with
+   *  charged:false, or this endpoint answered an error before it asked the route at all
+   *  (the task itself could not be read). A call that ran, or failed some other way, and
+   *  took nothing is neither. */
+  const refusedCalls = async (s, taken) => {
+    const at = () => ({ no: s.replies().filter((r) => r.status === 503 && r.charged === false).length, early: s.out.filter((o) => o?.error && /[Nn]othing[^.]*charged|not (?:been )?charged|before sending a paid call again/.test(o.error.message || "")).length });
+    await waitUntil(async () => at().no + at().early >= N - taken, { deadlineMs: 5000, stepMs: 100 });
+    const { no, early } = at(), seen = JSON.stringify(s.replies().map((r) => `${r.status}${r.charged === null ? "" : ` charged:${r.charged}`}`));
+    return { ok: no + early === N - taken && s.replies().length === N - early && s.replies().filter((r) => r.status < 400).length === taken, said: `${taken} charged, ${no} refused 503 uncharged, ${early} refused before the route; the route answered ${seen}` };
+  };
   /** The table for one rail. */
   async function table(rail) {
     const wallet = rail === "wallet", L = `[${rail}]`;
@@ -187,6 +206,8 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
     s = await six(rail, { dbDown: "reply" });
     await inject({});
     ok(await fair(s), `${L} the database is down at the write: ${given(s)} waiting callers have their answers, each charged once, none is owed, and one refused is told so (${await say(s)}; ${refused(s)})`);
+    let no = await refusedCalls(s, await s.moved());
+    ok(no.ok, `${L} ...and each one not charged was a refusal (${no.said})`);
     s = await six(rail, { dbDown: "reply" }, { background: true });
     await waitUntil(async () => (await read(s).catch(() => [])).every((t) => stateOf(t) === DONE), { deadlineMs: 10_000 });
     await inject({});
@@ -195,11 +216,15 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
     const ended = await waitUntil(async () => (await s.rows()).filter((r) => r.status === "void" && /written after all/.test(r.note)).length === kept6, { deadlineMs: 25_000, stepMs: 200 });
     const after = await read(s), back = after.filter((t, i) => answerOf(t) === s.calls[i].url).length === kept6 && after.filter((t) => stateOf(t) === DONE).length === kept6;
     ok(back && ended && await becomes(s, kept6, 0), `${L} the database is down when a background run ends: once it is back the answers are there, and the debt booked meanwhile has ended (${await say(s)}; ${JSON.stringify((await s.rows()).map((r) => [r.status, r.note]).slice(0, 2))})`);
+    no = await refusedCalls(s, kept6);
+    ok(no.ok, `${L} ...and each one not charged was a refusal (${no.said})`);
     s = await six(rail, { dbDown: "reply" }, { background: true });
     await sleep(1500);
     srv.child.kill("SIGKILL"); await waitUntil(() => srv.exited());
     srv = await boot();
     const taken = await takenOf(s, wallet);
+    no = await refusedCalls(s, taken);
+    ok(no.ok, `${L} the database is down as a background run ends: each one not charged was a refusal (${no.said})`);
     ok(await becomes(s, taken, taken), `${L} the database is down and the process is killed before the task is written: after the restart every one charged is owed (${await s.moved()} charged, ${await s.owed()} owed)`);
     if (wallet) {
       // The kept answers went with the process (no shared store here): the chain takes one payment once.
@@ -208,10 +233,14 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
     }
     s = await six(rail, { dbDown: "now" });
     ok(await s.moved() === 0 && await s.owed() === 0 && s.tasks.every((t) => stateOf(t) !== DONE), `${L} the database is down before the payment is taken: nothing runs and nothing is taken (${JSON.stringify(s.out[0]?.error?.message || stateOf(s.tasks[0]))})`);
+    no = await refusedCalls(s, 0);
+    ok(no.ok, `${L} ...and each one was a refusal (${no.said})`);
     await inject({});
     s = await six(rail, { dbDown: "handler" });
     await inject({});
     ok(await fair(s), `${L} the database is down as the tool answers: ${given(s)} answered, each charged once, none is owed, and one refused is told so (${await say(s)}; ${refused(s)})`);
+    no = await refusedCalls(s, await s.moved());
+    ok(no.ok, `${L} ...and each one not charged was a refusal (${no.said})`);
   }
   try {
     srv = await boot();
@@ -222,7 +251,14 @@ export async function runMoneyPaths({ ok, refunds, credits = null, pg = null }) 
       for (const [what, faults, o] of [["the paid answer's reply is lost", { lost: true }], ["the task cannot be written and nobody waits", { putThrows: true }, { background: true }], ["the database is down as the tool answers and nobody waits", { dbDown: "handler", putThrows: true }, { background: true }]]) {
         const s = await six("credits", faults, o);
         await sleep(1500); await inject({});
-        ok(await becomes(s, N, N), `[credits, receipts signed] ${what}: all six are owed (${await say(s)})`);
+        if (!faults.dbDown) { ok(await becomes(s, N, N), `[credits, receipts signed] ${what}: all six are owed (${await say(s)})`); continue; }
+        // The database goes down at the first tool to answer: a call whose hold had not been
+        // placed by then is refused 503 and never charged (as in the table above), so how many
+        // of the six were charged is read from what the route answered each of them.
+        await waitUntil(() => s.replies().length + s.out.filter((r) => r?.error).length >= N, { deadlineMs: 20_000, stepMs: 100 });
+        const taken = s.replies().filter((r) => r.status < 400).length;
+        const no = await refusedCalls(s, taken);
+        ok(taken > 0 && await becomes(s, taken, taken) && no.ok, `[credits, receipts signed] ${what}: every one charged is owed, and each one not charged was a refusal (${await say(s)}; ${no.said})`);
       }
     }
   } catch (e) { ok(false, `${e?.stack || e}\n${srv?.log?.().slice(-1500) || ""}`); } finally {

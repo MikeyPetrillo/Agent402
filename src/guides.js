@@ -225,6 +225,7 @@ const GUIDE_LINES = {
   "sec-filings-api-for-ai-agents": "Filings, XBRL financials and insider trades from EDGAR.",
   "crypto-price-api-for-ai-agents": "Checked coin and token prices, up to 25 a request.",
   "web-scraping-api-for-ai-agents": "Pages and PDFs as markdown, and whole-site crawls.",
+  "one-api-for-search-screenshots-pdf-ocr": "One key, with each price.",
   "add-paid-tools-to-mcp-client": "agent402-mcp from npm, paid per call under your caps.",
   "sell-your-api-over-x402": "Put a per-call USDC paywall in front of any HTTP endpoint and get discovered by agents.",
   "agent-to-agent-payments": "How one agent pays another's endpoint: the 402, the signed header, settlement and the receipt.",
@@ -236,7 +237,7 @@ const GUIDE_LINES = {
   "why-many-chains": "Why Agent402 settles on more chains than Base, chain by chain.",
   "x402-facilitators": "A facilitator's three endpoints, settlement timing, fallbacks, and running your own.",
   "self-host-x402-server": "Boot it free, take payment to your own wallet, add your own tool.",
-  "pay-with-coinbase-agentic-wallet": "The exact commands, the spend caps to set, and the two extensions honored (payment-identifier, bazaar).",
+  "pay-with-coinbase-agentic-wallet": "The exact commands and the spend caps to set.",
   "coinbase-business-get-paid-by-agents": "Price your API in USDC with agent402-tollbooth, settled into a Coinbase Business account.",
   "agent-hosts": "Models through an OpenAI-compatible base URL, tools through MCP, per host.",
   "openclaw-model-provider": CREDITS_ON ? "One config block points OpenClaw at the gateway, paid with a prepaid credits key or per call from a wallet." : "One config block points OpenClaw at the gateway, paid per call in USDC from a wallet over x402.",
@@ -247,10 +248,12 @@ const GUIDE_LINES = {
 // their MCP call, each read from the switches that sell a rail, so no guide
 // offers a way to pay this server does not take. A guide's `faq` renders as
 // its last section and as FAQPage JSON-LD from the same strings (guidePage).
-function buyerPayWaysMd() {
-  return `- **From a wallet, over x402.** The wallet holds ${RAILS_COUNT_MD_TOKEN} and signs the price the 402 names. Paying from a wallet needs no account and no API key.${mppOffered() ? `
-- **Over MPP.** The same 402 carries MPP \`WWW-Authenticate: Payment\` challenges, so an MPP client pays it instead.` : ""}${CREDITS_ON ? `
-- **By card, no crypto needed.** Buy [prepaid credits](/credits) by ${creditsPayPhrase({ noCrypto: true })} and send the key as \`Authorization: Bearer a402_...\`. Each paid call is debited at its list price only when it succeeds. Routes that buy from an outside seller, and wallet-scoped routes such as memory, take a wallet.` : ""}
+function buyerPayWaysMd({ cardFirst = false } = {}) {
+  const card = CREDITS_ON ? `
+- **By card, no crypto needed.** Buy [prepaid credits](/credits) by ${creditsPayPhrase({ noCrypto: true })} and send the key as \`Authorization: Bearer a402_...\`. Each paid call is debited at its list price only when it succeeds. Routes that buy from an outside seller, and wallet-scoped routes such as memory, take a wallet.` : "";
+  return `${cardFirst && card ? `${card.slice(1)}
+` : ""}- **From a wallet, over x402.** The wallet holds ${RAILS_COUNT_MD_TOKEN} and signs the price the 402 names. Paying from a wallet needs no account and no API key.${mppOffered() ? `
+- **Over MPP.** The same 402 carries MPP \`WWW-Authenticate: Payment\` challenges, so an MPP client pays it instead.` : ""}${cardFirst ? "" : card}
 
 On x402, a call that answers an error is not charged. ${SETTLE_FIRST_SENTENCE} [How to pay, rail by rail](/how-to-pay).`;
 }
@@ -2166,6 +2169,87 @@ ${buyerPayWaysMd()}
       { q: "How much does a scraping call cost?", a: "extract costs {{price:extract}} a call, render {{price:render}} and site-crawl {{price:site-crawl}} for up to 20 pages. Every price is in the 402 before anything is paid." },
       { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
       { q: "Is a failed call charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
+    slug: "one-api-for-search-screenshots-pdf-ocr",
+    metaDescription: `One API with hundreds of tools: web search, screenshots, PDF and OCR. Pay per call${CREDITS_ON ? " by card or from a wallet" : " from a wallet"}, most ${TYPICAL_PRICE_RANGE.text} each.`,
+    title: "One API with hundreds of tools: search, screenshots, PDF, OCR, pay per call",
+    seoTitle: "One API: search, screenshots, PDF, OCR, pay per call",
+    description:
+      "One address for web search, screenshots, PDF reading, OCR and hundreds more tools, each priced per call.",
+    md: () => `
+Agent402 is one API with 500+ tools, among them web search, screenshots, PDF
+reading and OCR, and you pay for each call on its own. Most tools cost
+${TYPICAL_PRICE_RANGE.text} per call, paid ${CREDITS_ON ? "by card with prepaid credits, or from a crypto wallet if you have one" : `from a crypto wallet over x402${mppOffered() ? " or MPP" : ""}`}.
+
+## What each job costs
+
+| Job | Tool | Price per call |
+| --- | --- | --- |
+| Search the web | [\`search\`](/tools/search) | {{price:search}} |
+| Search the news | [\`search-news\`](/tools/search-news) | {{price:search-news}} |
+| Get a written answer with its sources (model-backed) | [\`answer\`](/tools/answer) | {{price:answer}} |
+| Read a web page as markdown | [\`extract\`](/tools/extract) | {{price:extract}} |
+| Read a page built with JavaScript, in a real browser | [\`render\`](/tools/render) | {{price:render}} |
+| Take a screenshot of a page (PNG) | [\`screenshot\`](/tools/screenshot) | {{price:screenshot}} |
+| Get the text of a PDF | [\`pdf\`](/tools/pdf) | {{price:pdf}} |
+| Turn a PDF into markdown | [\`pdf-to-markdown\`](/tools/pdf-to-markdown) | {{price:pdf-to-markdown}} |
+| Read the text in an image (OCR) | [\`image-ocr\`](/tools/image-ocr) | {{price:image-ocr}} |
+
+The same API also has weather, exchange rates, company filings, barcodes,
+speech, image tools and more. [Browse all the tools](/tools) or read every price
+as data at [/api/pricing](/api/pricing).
+
+## Start in three steps
+
+${CREDITS_ON ? `1. [Buy credits](/credits): sign in with your email, choose a pack and pay by ${creditsPayShort({ noCrypto: true })}.
+2. Copy your key. It starts with \`a402_\`, is shown once after you pay and is
+   emailed to you.
+3. Send the same key with each paid call. It works for most paid tools; leave it
+   out for the free ones.` : `1. Set up a wallet that holds a few dollars of USDC: [how to pay](/how-to-pay).
+2. Call a tool. The first answer is HTTP 402 with the price and the ways to pay.
+3. Pay it from the wallet and send the same request again.`}
+
+Search the web, then save a screenshot of a page:
+
+\`\`\`bash
+${CREDITS_ON ? `curl "https://agent402.tools/api/search?q=ocean+tides" \\
+  -H "Authorization: Bearer a402_YOUR_KEY"
+
+curl "https://agent402.tools/api/screenshot?url=https://example.com" \\
+  -H "Authorization: Bearer a402_YOUR_KEY" -o page.png` : `curl -i "https://agent402.tools/api/screenshot?url=https://example.com"`}
+\`\`\`
+
+${CREDITS_ON ? `Read the text in an image:
+
+\`\`\`bash
+curl -X POST https://agent402.tools/api/image-ocr \\
+  -H "Authorization: Bearer a402_YOUR_KEY" \\
+  -H 'Content-Type: application/json' -d '{"url":"https://YOUR-SITE/receipt.png"}'
+\`\`\`
+
+` : ""}## Let the agent choose the tool
+
+Describe the job to \`/api/find\`, which costs nothing. It answers the tools that match,
+each with its price, its inputs and an example request:
+
+\`\`\`bash
+curl "https://agent402.tools/api/find?q=read+text+in+an+image"
+\`\`\`
+${creditsConnectorOn() ? `
+In Claude, [add the connector](/paid-mcp-tools) and ask in your own words.
+` : ""}
+## How to pay
+
+${buyerPayWaysMd({ cardFirst: true })}
+`,
+    faq: () => [
+      { q: "Is there one API for search, screenshots, PDF and OCR?", a: "Yes. Agent402 serves all four, and 500+ tools in all, from one address, and you can pay for all four the same way." },
+      { q: "How much does each call cost?", a: "A web search costs {{price:search}}, a screenshot {{price:screenshot}}, a PDF as text {{price:pdf}} and OCR on an image {{price:image-ocr}}. Every price is listed before you pay." },
+      { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
+      { q: "Do I need a separate key for each tool?", a: CREDITS_ON ? "No. One credits key pays for most paid tools. Memory and usage calls, and calls that buy from an outside seller, are paid from a crypto wallet." : "No. A wallet pays each call, so there is no key for any tool." },
+      { q: "Is a failed call charged?", a: CREDITS_ON ? "A credits key is debited only when the call succeeds. Paying from a wallet has its own rules, above." : buyerFailedAnswer() },
     ],
   },
   {

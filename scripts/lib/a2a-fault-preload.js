@@ -3,6 +3,7 @@
 // the http-check handler, the endpoint's loopback, a finished task's write and
 // the state database. The parent sets the faults over the IPC channel:
 //   child.send({ faults: { handlerMs: 1900 } })  -> { faults: "set" }
+// and is told each paid route's own answer as it arrives: { reply: { status, charged } }.
 //   handlerMs / status   the tool takes that long, or answers that status
 //   lost                 the route answered, and its reply never arrives
 //   unreadable           the route's answer throws as it is read
@@ -16,6 +17,7 @@
 import { registerHooks } from "node:module";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const tell = (m) => { try { process.send?.(m); } catch { /* the parent is gone */ } };
 let f = {}, down = false;
 const realNow = Date.now;
 Date.now = () => realNow() + (f.clockMs || 0);
@@ -31,6 +33,7 @@ globalThis.__a2aFaults = {
     const r = await real(o);
     const paid = Boolean(o.paymentSignature || o.credentialHeader);
     if (!paid) return r;
+    tell({ reply: { status: r.status, charged: r.json?.charged ?? null } });
     if (f.dbDown === "reply") down = true;
     if (f.slowReply) await sleep(f.slowReply);
     if (f.lost) throw new TypeError("fetch failed");

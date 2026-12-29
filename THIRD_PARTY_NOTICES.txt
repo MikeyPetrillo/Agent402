@@ -116,7 +116,7 @@ Packages: 545. Licenses: MIT 406, Apache-2.0 93, ISC 20, BSD-2-Clause 7, BSD-3-C
   @pdf-lib/standard-fonts@1.0.0  MIT
   @pdf-lib/upng@1.0.1  MIT
   @pgsql/types@18.0.0  MIT
-  @posthog/core@1.74.0  MIT
+  @posthog/core@1.74.1  MIT
   @posthog/types@1.430.2  MIT
   @redis/bloom@6.4.0  MIT
   @redis/client@6.4.0  MIT
@@ -405,7 +405,7 @@ Packages: 545. Licenses: MIT 406, Apache-2.0 93, ISC 20, BSD-2-Clause 7, BSD-3-C
   mppx@0.24.2  MIT
   ms@2.0.0  MIT
   ms@2.1.3  MIT
-  music-metadata@13.6.2  MIT
+  music-metadata@13.6.3  MIT
   nanoid@6.0.2  MIT
   negotiator@0.6.4  MIT
   negotiator@1.0.0  MIT
@@ -453,7 +453,7 @@ Packages: 545. Licenses: MIT 406, Apache-2.0 93, ISC 20, BSD-2-Clause 7, BSD-3-C
   postgres-bytea@1.0.1  MIT
   postgres-date@1.0.7  MIT
   postgres-interval@1.2.0  MIT
-  posthog-node@6.13.1  MIT
+  posthog-node@6.13.2  MIT
   pptxgenjs@4.0.1  MIT
   process@0.11.10  MIT
   process-nextick-args@2.0.1  MIT

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (13 scripts, one process each)
+# @step 1: Offline suites (15 scripts, one process each)
 # PoW solve roundtrip (paid-mode boot, honest solver unlocks /api/hash, replay rejected)
 t node scripts/test-pow-solve-roundtrip.js
 # Tool-page PoW snippets (paid-mode boot, every GET snippet sends its documented input and answers 200)
@@ -23,6 +23,10 @@ t node scripts/test-model-provider-paid.js
 t node scripts/test-bespoke-call-log.js
 # Large-body routes: no compressed body, no unpaid body over 100 KB read unless priced from it, one in-flight byte budget (boots paid-mode on port 0)
 t node scripts/test-large-body-gate.js
+# Ambiguous request framing (two lengths, a length beside chunked, odd transfer codings, bad chunks, bare LF, folded lines) is refused over a raw socket and leaves no second request to answer, and neither does an answer sent before its body is read (boots paid-mode on port 0)
+t node scripts/test-request-framing.js
+# A new server answers its own pages 200 while its index warms and while its event loop is held: from the kept copies, the stats page without the figure still being read (boots paid-mode on port 0)
+t node scripts/test-boot-pages.js
 # An unpaid request with an input the handler can only refuse reads its 400 before the 402; every route still answers an empty request and its own example the 402 (paid and free boots on port 0, stub facilitator)
 t node scripts/test-unpaid-input-check.js
 # Error answers in one shape: an unparseable body, an unknown credits key, an unread Authorization, a refused proof of work, an over-long query, an unknown value for a listed option (paid and free boots on port 0)

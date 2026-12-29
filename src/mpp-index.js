@@ -928,6 +928,7 @@ export async function pullMppIndexChanges(file = MPP_INDEX_CACHE_FILE) {
 }
 const MPP_PULL_INTERVAL_MS = Math.max(5_000, Number(process.env.MPP_INDEX_PULL_MS) || 60_000);
 let pullTimer = null;
+let firstRunTimer = null;
 
 export function loadPersistedMppIndexCache(file = MPP_INDEX_CACHE_FILE) {
   return timedSync("MPP index warm-start", file, () => _loadPersistedMppIndexCache(file));
@@ -960,13 +961,21 @@ function applyMppIndexCache(parsed) {
   } catch { return 0; }
 }
 
+// The first discovery and crawl wait until the seller index has warmed when a
+// stored copy already answers readers: both read many documents on the one
+// thread, and a deploy's first minutes are the index's. Without a stored copy
+// they start after a short look, as there is nothing to serve.
+const FIRST_RUN_LOOK_MS = 15_000;
+const FIRST_RUN_AFTER_WARM_MS = 5 * 60_000;
 export function startMppCrawler() {
   if (crawlerTimer) return;
   removalsKnown(); // starts the removal list's load when the x402 crawler has not
   loadSubmittedSeeds();
   const warmed = loadPersistedMppIndexCache();
   if (warmed) console.log(`[mpp-index] warm-started ${warmed} sellers from ${MPP_INDEX_CACHE_FILE}`);
-  Promise.all([discoverMppRegistry(), discoverMppScan()]).then(() => runMppCrawl()).then((r) => persistMppIndexCache(MPP_INDEX_CACHE_FILE, r)).catch(() => {});
+  const firstRun = () => { firstRunTimer = null; Promise.all([discoverMppRegistry(), discoverMppScan()]).then(() => runMppCrawl()).then((r) => persistMppIndexCache(MPP_INDEX_CACHE_FILE, r)).catch(() => {}); };
+  const later = (ms, fn) => { firstRunTimer = setTimeout(fn, ms); firstRunTimer.unref?.(); };
+  later(FIRST_RUN_LOOK_MS, () => (cache.size > 0 ? later(FIRST_RUN_AFTER_WARM_MS - FIRST_RUN_LOOK_MS, firstRun) : firstRun()));
   crawlerTimer = setInterval(() => { runMppCrawl().then((r) => persistMppIndexCache(MPP_INDEX_CACHE_FILE, r)).catch(() => {}); }, MPP_CRAWL_INTERVAL_MS);
   if (docFor(MPP_INDEX_CACHE_FILE).backend === "pg") {
     // The removal list is re-read first (the x402 crawler's pull may be off):
@@ -982,6 +991,7 @@ export function startMppCrawler() {
 
 /** Stop the crawler (used by tests to keep the process exitable). */
 export function stopMppCrawler() {
+  if (firstRunTimer) { clearTimeout(firstRunTimer); firstRunTimer = null; }
   if (crawlerTimer) { clearInterval(crawlerTimer); crawlerTimer = null; }
   if (discoveryTimer) { clearInterval(discoveryTimer); discoveryTimer = null; }
   if (pullTimer) { clearInterval(pullTimer); pullTimer = null; }

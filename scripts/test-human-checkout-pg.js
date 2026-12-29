@@ -276,6 +276,59 @@ try {
     await B.pruneFailures();
     ok(JSON.stringify(await row("_failures")) === "{}", "...and a window later the row holds nothing");
   }
+  // ---- (9) a server died making a report: the sweep's later turn picks it up ------
+  {
+    const T = `${sdb.stateDbSchema()}.records`, MIN = 60_000;
+    const put = (id, body) => sdb.stateQuery(`INSERT INTO ${T} (collection, id, body) VALUES ('human-checkout', $1, $2::jsonb) ON CONFLICT (collection, id) DO UPDATE SET body = ${T}.body || EXCLUDED.body`, [id, JSON.stringify(body)]);
+    const died = async (id, agoMs) => {
+      sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, amount_total: 200, customer_details: { email: `${id}@example.com` }, metadata: { product: "dossier", input: id } };
+      await put(id, { status: "generating", kind: "dossier", slug: "dossier", at: new Date(clock - agoMs).toISOString(), claimedAt: clock - agoMs, claimId: `dead-${id}`, takeovers: 0 });
+      await put("_inflight", { [id]: clock - agoMs });
+    };
+    const env = { RESEND_API_KEY: process.env.RESEND_API_KEY, EMAIL_FROM: process.env.EMAIL_FROM, ZEPTOMAIL_TOKEN: process.env.ZEPTOMAIL_TOKEN }, realFetch = globalThis.fetch;
+    Object.assign(process.env, { RESEND_API_KEY: "re_offline", EMAIL_FROM: "tools@example.com" }); delete process.env.ZEPTOMAIL_TOKEN;
+    const mails = [];
+    globalThis.fetch = async (_u, o) => { mails.push(JSON.parse(o.body)); return new Response("{}", { status: 200 }); };
+    const counts = (id, g0) => [genCalls - g0, sales.filter((x) => x.sessionId === id).length, mails.filter((m) => [m.to].flat().includes(`${id}@example.com`)).length].join();
+    try {
+      const C = mk(), D = mk();
+      await Promise.all([C.ready(), D.ready()]);
+      let g0 = genCalls;
+      await died("cs_died", 2 * MIN);
+      const young = await Promise.all([C.recoverAbandoned(), D.recoverAbandoned()]);
+      ok(young.flat().length === 0 && genCalls === g0 && (await row("_inflight")).cs_died > 0, "a claim 2 minutes old at boot is left alone, and stays listed");
+      clock += 8 * MIN + 1000;
+      const old = await Promise.all([C.recoverAbandoned(), D.recoverAbandoned()]);
+      const done = await settle(C, "cs_died"); await wait(150);
+      ok(done?.status === "done" && counts("cs_died", g0) === "1,1,1" && (await row("_inflight")).cs_died === undefined, `10 minutes old, two containers sweeping at once make one report, one sale and one email (${counts("cs_died", g0)}; ${JSON.stringify(old.map((r) => r.map((x) => x.result)))})`);
+      await Promise.all([C.recoverAbandoned(), D.recoverAbandoned()]); await wait(50);
+      ok(counts("cs_died", g0) === "1,1,1", "the turns after it do nothing more");
+      // One whose owner still beats is not taken, however old its claim.
+      g0 = genCalls;
+      await died("cs_beats", 30 * MIN); await put("cs_beats", { beatAt: clock - MIN });
+      await Promise.all([C.recoverAbandoned(), D.recoverAbandoned()]); await wait(50);
+      ok(genCalls === g0 && (await row("cs_beats")).status === "generating", "a claim 30 minutes old whose owner beat a minute ago is not taken over");
+      await put("_inflight", { cs_beats: clock + 60 * MIN });
+      // The timer itself, on both containers.
+      g0 = genCalls;
+      await died("cs_timer", 2 * MIN);
+      const turns = { recoverFirstMs: 20, recoverEveryMs: 60, firstMs: 3_600_000, intervalMs: 3_600_000, pendingIntervalMs: 3_600_000 };
+      C.start(turns); D.start(turns);
+      await wait(250);
+      const before = genCalls - g0;
+      clock += 8 * MIN + 1000;
+      const timed = await settle(D, "cs_timer"); await wait(200);
+      ok(before === 0 && timed?.status === "done" && counts("cs_timer", g0) === "1,1,1", `the first turns skip it and a later one picks it up, once (${before}; ${counts("cs_timer", g0)})`);
+      C.stop(); D.stop(); await wait(100);
+      g0 = genCalls;
+      await died("cs_stopped", 11 * MIN); await wait(250);
+      const refused = await C.recoverAbandoned();
+      ok(genCalls === g0 && refused.length === 0 && (await row("cs_stopped")).status === "generating", "after stop() no turn runs, and one under way takes nothing over");
+    } finally {
+      globalThis.fetch = realFetch;
+      for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
 } finally {
   await sdb.__dropStateSchema().catch(() => {});
   await sdb.closeStateDb();

@@ -210,7 +210,17 @@ const newer = (a, b) => (!a ? b : !b ? a : String(b.updatedAt || "") > String(a.
 /** A refund or dispute whose monitor could not be read is read again this often. */
 const REREAD_MS = 15 * 60_000;
 // How long a refund or dispute stays kept before the operator is told of it.
+// How long one delivery holds its event while it is worked on, how long a second one waits for it, and how long a finished one is remembered.
+export const EVENT_WORKING_MS = 10 * 60_000;
+const SENT_AGAIN_MS = 60_000; // an event younger than this is a first delivery, or one sent together with it
+export const EVENT_WAIT_MS = 4_000;
+const EVENT_DONE_MS = 86_400_000;
 export const UNREAD_TELL_MS = 24 * 3_600_000;
+// An event still answered 503 this long after its first failure is told to the operator, in at most one mail per FAILING_MAIL_GAP_MS.
+export const FAILING_TELL_MS = 3 * 3_600_000;
+export const FAILING_MAIL_GAP_MS = 6 * 3_600_000;
+const FAILING_KEEP_MS = 7 * 86_400_000; // Stripe stops sending an event again after three days
+const FAILING_MAX = 500;
 const TALLY_SUFFIX = ".webhooks.json";
 const emptyTally = () => ({ received: 0, verified: 0, rejected: 0, unconfigured: 0, byType: {}, lastAt: null, lastType: null, lastRejectAt: null, lastRejectReason: null, since: new Date().toISOString() });
 const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t, byType: t.byType || {} } : emptyTally());
@@ -225,12 +235,13 @@ const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t,
  *   while signing is off; called on invoice.paid with an amount paid, and the
  *   answer is kept on the record (`signedReceipts`, the newest last)
  */
-export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onPaymentSessionFailed = null, onChargeReversed, onChargeTotal = null, onRefundUnread = null, onUnreadLong = null, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
+export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onPaymentSessionFailed = null, onChargeReversed, onChargeTotal = null, onRefundUnread = null, onUnreadLong = null, onEventFailing = null, clock = Date.now, eventWorkingMs = EVENT_WORKING_MS, eventWaitMs = EVENT_WAIT_MS, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log: () => {} });
   const tallyDoc = createJsonDocument({ file: path + TALLY_SUFFIX, log: () => {} });
   // Refunds and disputes whose monitor could not be read yet (reversed below).
   const unreadDoc = createJsonDocument({ file: `${path}.unread.json`, log: () => {} });
+  const failingDoc = createJsonDocument({ file: `${path}.failing.json`, log: () => {} });
   const store = toMap(doc.loadSync(null));          // subId -> record
   const tally = shapeTally(tallyDoc.loadSync(null));
   // In the state database the first load is asynchronous: the maps fill when
@@ -772,9 +783,121 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     return Object.entries(all).map(([id, r]) => ({ id, payment: Object.values(r.events || {})[0]?.payment_intent || null, events: Object.keys(r.events || {}), since: r.since, lastTry: r.last, tries: r.tries, why: r.why }));
   }
 
+  // EVENTS THAT KEEP FAILING. Each delivery answered 503 is counted under its
+  // event id (since when, how often, its type; nothing of what it carries), in
+  // a document every server shares and in this process's memory, which stands
+  // in while the database is what fails. One failing for FAILING_TELL_MS is
+  // told to the operator once (onEventFailing), with every other that has.
+  // Marked before it is told, unmarked when the mail was not sent. A refund or
+  // dispute kept because Stripe has not answered is onUnreadLong's to tell.
+  let failingHere = {};
+  const failingRow = (a, b) => ({ type: a?.type || b?.type, since: Math.min(a?.since ?? Infinity, b?.since ?? Infinity), last: Math.max(a?.last || 0, b?.last || 0), tries: Math.max(a?.tries || 0, b?.tries || 0), ...(a?.toldAt || b?.toldAt ? { toldAt: Math.max(a?.toldAt || 0, b?.toldAt || 0) } : {}) });
+  async function noteFailing(id, event) {
+    if (!id) return;
+    const at = clock(), type = String(event.type || "unknown").slice(0, 64), obj = event.data?.object;
+    if (["charge.refunded", "charge.dispute.created", "charge.dispute.closed"].includes(type)) {
+      const row = (await unreadRows())?.[type === "charge.refunded" ? obj?.id : idOf(obj?.charge)];
+      if (row?.events?.[type]) return;
+    }
+    const count = (body) => {
+      const all = {};
+      for (const [k, r] of Object.entries(body)) if (isRec(r) && at - r.last < FAILING_KEEP_MS) all[k] = r;
+      const cur = all[id];
+      all[id] = { ...cur, type, since: cur?.since ?? at, last: at, tries: (cur?.tries || 0) + 1 };
+      for (const k of Object.keys(all).sort((a, b) => all[a].last - all[b].last).slice(0, Math.max(0, Object.keys(all).length - FAILING_MAX))) delete all[k];
+      let mine = {};
+      if (typeof onEventFailing === "function" && !Object.values(all).some((r) => at - (r.toldAt || -Infinity) < FAILING_MAIL_GAP_MS)) {
+        mine = Object.fromEntries(Object.entries(all).filter(([, r]) => !r.toldAt && r.last - r.since >= FAILING_TELL_MS));
+        for (const r of Object.values(mine)) r.toldAt = at;
+      }
+      return { all, mine };
+    };
+    let got = null;
+    const before = failingHere;
+    const r = await failingDoc.update((b) => {
+      const body = isRec(b) ? { ...b } : {};
+      // What only this process counted while the document could not be written.
+      for (const [k, x] of Object.entries(before)) body[k] = failingRow(body[k], x);
+      got = count(body);
+      return got.all;
+    }, { fallback: {} }).catch(() => null);
+    if (r?.ok) { for (const k of Object.keys(before)) if (failingHere[k] === before[k]) delete failingHere[k]; }
+    else { got = count(before); failingHere = got.all; }
+    const rows = Object.entries(got.mine).map(([event, x]) => ({ event, type: x.type, tries: x.tries, since: new Date(x.since).toISOString() }));
+    if (!rows.length) return;
+    console.error(`[stripe] ${rows.length} webhook event(s) still failing hours after the first delivery: ${rows.map((x) => `${x.event} (${x.type}, ${x.tries} tries)`).join(", ").slice(0, 600)}`);
+    if (await Promise.resolve(onEventFailing(rows)).catch(() => false) !== false) return;
+    const untell = (b) => { for (const { event } of rows) if (isRec(b?.[event]) && b[event].toldAt === at) delete b[event].toldAt; return b; };
+    if (r?.ok) await failingDoc.update((b) => untell(isRec(b) ? b : {}), { fallback: {} }).catch(() => {});
+    else untell(failingHere);
+  }
+  // The answer never waits long on the count: the database may be what fails.
+  async function countFailing(id, event) {
+    let timer = null;
+    await Promise.race([noteFailing(id, event).catch(() => {}), new Promise((r) => { timer = setTimeout(r, 3_000); timer.unref?.(); })]);
+    clearTimeout(timer);
+  }
+  // An event old enough to be one sent again: only such a one has its count taken off when it goes through.
+  const sentAgain = (event) => clock() - Number(event.created) * 1000 > SENT_AGAIN_MS;
+  // An event that went through is counted no longer. Only one sent again can be: a first delivery reads nothing.
+  async function noteDone(id, event) {
+    if (!id) return;
+    delete failingHere[id];
+    if (!sentAgain(event)) return;
+    const r = await failingDoc.read();
+    if (r?.ok && isRec(r.body) && r.body[id]) await failingDoc.update((b) => { if (!b?.[id]) return SKIP_UPDATE; delete b[id]; return b; }, { fallback: {} });
+  }
+
   // Signature-verified webhook. Never trusts an unverified body: without the
   // secret it refuses (401), and a bad signature 400s.
-  const seenEvents = new Map();
+  //
+  // ONE EVENT, ONE HANDLER. An id is held for EVENT_WORKING_MS while its
+  // handler runs, and remembered for a day only once it was finished, so a
+  // server that dies partway leaves an event that Stripe's next delivery
+  // applies. Kept in this process (seenEvents) and in the shared store: the
+  // counter's first claimant is the holder, and the flag's time says which it
+  // is (a day ahead: finished; inside twice EVENT_WORKING_MS: being worked on).
+  // A server of the earlier release writes the day's flag at the start.
+  const seenEvents = new Map(); // id -> { at, done }
+  async function takeEvent(id) {
+    const here = seenEvents.get(id);
+    if (here?.done && Date.now() - here.at < EVENT_DONE_MS) return { done: true };
+    if (here && !here.done && Date.now() - here.at < eventWorkingMs) return { busy: true };
+    // Held here before the first wait: a second delivery at the same moment must find it.
+    const mine = { at: Date.now(), done: false };
+    seenEvents.set(id, mine);
+    const leave = (r) => { if (seenEvents.get(id) === mine) seenEvents.delete(id); return r; };
+    // Across servers the claim is ONE atomic step on the shared store (a
+    // counter the first claimant takes to 1), never a read and then a write:
+    // two replicas reading "unseen" together would both apply the event.
+    // An unreadable store falls back to this process's memory alone.
+    const claim = await shared.counterAdd("stripe-event-claim", id, 1, eventWorkingMs).catch(() => null);
+    const flag = await shared.flagGet("stripe-event", id).catch(() => null);
+    const ahead = flag?.ok ? flag.until - Date.now() : 0;
+    if (ahead > 0 || (claim?.ok && claim.value > 1)) {
+      if (claim?.ok && claim.value === 1) await shared.counterClear("stripe-event-claim", id).catch(() => null);
+      return leave(ahead > 2 * eventWorkingMs ? { done: true } : { busy: true });
+    }
+    await shared.flagSet("stripe-event", id, Date.now() + eventWorkingMs).catch(() => null);
+    if (seenEvents.size > 5000) for (const [k, x] of seenEvents) { if (x !== mine && (x.done || Date.now() - x.at > eventWorkingMs)) seenEvents.delete(k); if (seenEvents.size <= 5000) break; }
+    return { mine };
+  }
+  /** Finished: remembered for a day. The counter runs out by itself; the flag answers from here on. */
+  async function finishEvent(id, mine) {
+    if (!mine) return;
+    clearTimeout(mine.stuck);
+    seenEvents.set(id, { at: Date.now(), done: true });
+    await shared.flagSet("stripe-event", id, Date.now() + EVENT_DONE_MS).catch(() => null);
+  }
+  /** Not finished: forgotten, unless its time ran out and another delivery may hold it by now. */
+  async function dropEvent(id, mine) {
+    if (!mine) return;
+    clearTimeout(mine.stuck);
+    if (seenEvents.get(id) === mine) seenEvents.delete(id);
+    if (Date.now() - mine.at >= eventWorkingMs) return;
+    await shared.flagSet("stripe-event", id, 0).catch(() => null);
+    await shared.counterClear("stripe-event-claim", id).catch(() => null);
+  }
   async function handleWebhook(rawBody, signature) {
     const secrets = webhookSecrets();
     const now = new Date().toISOString();
@@ -799,29 +922,30 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     // The ids are kept in the shared store as well, so a delivery another
     // server already applied is answered as a duplicate here too.
     const eventKey = event.id ? String(event.id).slice(0, 80) : null;
+    let mine = null;
     if (eventKey) {
-      if (seenEvents.has(eventKey)) return { received: true, type, duplicate: true };
-      // Remembered before the first wait: two endpoints (one per API version)
-      // deliver the same event id at the same moment, and the second one must
-      // find the first already here.
-      seenEvents.set(eventKey, Date.now());
-      // Across servers the claim is ONE atomic step on the shared store (a
-      // counter the first claimant takes to 1), never a read and then a write:
-      // two replicas reading "unseen" together would both apply the event.
-      // An unreadable store falls back to this process's memory alone.
-      const claim = await shared.counterAdd("stripe-event-claim", eventKey, 1, 86_400_000).catch(() => null);
-      if (claim?.ok && claim.value > 1) return { received: true, type, duplicate: true };
-      // The flag a server of the earlier release reads and writes (a deploy's
-      // overlap): honored, and still written for it.
-      const prior = await shared.flagGet("stripe-event", eventKey).catch(() => null);
-      if (prior?.ok && prior.until > Date.now()) { if (claim?.ok) await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); seenEvents.delete(eventKey); return { received: true, type, duplicate: true }; }
-      await shared.flagSet("stripe-event", eventKey, Date.now() + 86_400_000).catch(() => null);
-      if (seenEvents.size > 5000) for (const [k, t] of seenEvents) { if (Date.now() - t > 86_400_000 || seenEvents.size > 5000) seenEvents.delete(k); else break; }
+      // One that is being worked on now is waited for a moment (two endpoints,
+      // one per API version, deliver the same event together), and then asked
+      // for again: only an event that was finished is answered as a duplicate.
+      for (const until = Date.now() + eventWaitMs; ;) {
+        const got = await takeEvent(eventKey);
+        if (got.done) return { received: true, type, duplicate: true };
+        if (got.mine) { mine = got.mine; break; }
+        if (Date.now() >= until) {
+          // Counted only when the first delivery's success would take the count off again (noteDone).
+          if (sentAgain(event)) await countFailing(eventKey, event);
+          throw Object.assign(new Error("This event is being worked on; send it again later"), { statusCode: 503 });
+        }
+        await new Promise((r) => setTimeout(r, Math.min(250, eventWaitMs)));
+      }
+      // One whose handler never ends is counted as failing too.
+      mine.stuck = setTimeout(() => { void countFailing(eventKey, event); }, eventWorkingMs);
+      mine.stuck.unref?.();
     }
     let stored = true; // every record this event writes reached the database
-    // The id is remembered before handling (a concurrent delivery is a
-    // duplicate), and forgotten again on any throw, so the retry Stripe
-    // sends for an unacknowledged event is applied, never dropped.
+    // The id is held before handling (takeEvent), and forgotten again on any
+    // throw, so the retry Stripe sends for an unacknowledged event is applied,
+    // never dropped.
     try {
       switch (event.type) {
         case "checkout.session.completed": {
@@ -1016,18 +1140,22 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
         default: break; // ignore unrelated events
       }
     } catch (e) {
-      if (eventKey) { seenEvents.delete(eventKey); await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
+      await dropEvent(eventKey, mine);
+      await countFailing(eventKey, event);
       throw e;
     }
     if (!stored) {
       // Database mode: a record waits in the local journal (a backstop). The
       // event is not acknowledged until the record is in the database, so
       // Stripe delivers it again; its id is forgotten so that retry is applied.
-      if (eventKey) { seenEvents.delete(eventKey); await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
+      await dropEvent(eventKey, mine);
+      await countFailing(eventKey, event);
       const e = new Error("Webhook received; its record is not stored yet, retry later");
       e.statusCode = 503;
       throw e;
     }
+    await finishEvent(eventKey, mine);
+    await noteDone(eventKey, event).catch(() => {});
     return { received: true, type: event.type };
   }
 

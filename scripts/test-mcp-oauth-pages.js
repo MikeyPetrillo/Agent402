@@ -324,5 +324,14 @@ try {
   stripeStub.close(); mailSink.close();
 }
 
+// ---- a balance is never shown as more than it holds ----
+{
+  const { consentPage } = await import("../src/mcp-oauth-page.js");
+  const page = (balanceUsd) => consentPage("https://agent402.tools", { step: "choose", client: { name: "App", returnHost: "app.example" }, rid: "r", csrf: "c", email: "a@example.com", balances: [{ keyId: "abcdef123456", balanceUsd }] });
+  const shown = (n) => /name="keyId"[^>]*>[^<]*(\$[\d.]+)<\/label>/.exec(page(n))?.[1], cap = (n) => /name="capUsd"[^>]*value="([\d.]+)"/.exec(page(n))?.[1];
+  ok(shown(1.996) === "$1.99" && cap(1.996) === "1.99", `$1.996 reads $1.99, the cap it suggests too (${shown(1.996)}, ${cap(1.996)})`);
+  ok(shown(5) === "$5.00" && shown(0.29) === "$0.29" && shown(4.35) === "$4.35", `control: whole cents read as they are (${shown(5)}, ${shown(0.29)}, ${shown(4.35)})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

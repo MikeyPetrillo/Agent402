@@ -9,6 +9,14 @@ export const paidShareOf = (rec) => {
   // A starter balance (src/credits-starter.js) is promotional credit: none of it was paid for.
   if (rec?.starter) return 0;
   const pays = Array.isArray(rec?.payments) ? rec.payments : [];
+  // Two balances combined into one (src/credits-combine.js): their unspent
+  // credits count at what was paid for them then, a later top-up beside it.
+  const mix = Number(rec?.paidMix?.credit) > 0 ? rec.paidMix : null;
+  if (mix) {
+    const later = pays.filter((p) => p && p.usedMicro == null);
+    const all = Number(mix.credit) + later.reduce((a, p) => a + creditCentsOf(p) * 10_000, 0);
+    return Math.min(1, ((Number(mix.paid) || 0) + later.reduce((a, p) => a + (Number(p.cents) || 0) * 10_000, 0)) / all);
+  }
   if (!pays.some((p) => p && p.creditCents != null)) return null;
   const credit = pays.reduce((a, p) => a + creditCentsOf(p), 0);
   const paid = pays.reduce((a, p) => a + (Number(p.cents) || 0), 0);

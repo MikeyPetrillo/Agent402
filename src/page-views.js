@@ -5,7 +5,8 @@
 // there, after the relay has answered.
 //
 // What is kept is a number per UTC day (recordPageViews, src/stats.js). The
-// address of the page is read here to leave out owner and private pages, and
+// address of the page is read here to leave out owner and private pages (and, for a
+// seller's page, by src/listing-activity.js to add one to that seller's day), and
 // the caller's address only to hold one address to its share; neither is kept.
 import { gunzip } from "node:zlib";
 import { aiAgentFor } from "./ai-agents.js";
@@ -49,27 +50,29 @@ async function readBody(body) {
 }
 
 /**
- * How many countable page views a relayed body holds: events named $pageview,
- * sent with this site's own project key, for a page of this site that is not
- * left out. 0 for a body that cannot be read. Never throws.
+ * The paths of the countable page views a relayed body holds: events named
+ * $pageview, sent with this site's own project key, for a page of this site
+ * that is not left out. [] for a body that cannot be read. Never throws.
  */
-export async function pageViewsIn(body, { key, baseUrl }) {
+export async function viewedPathsIn(body, { key, baseUrl }) {
   try {
-    if (!key) return 0;
+    if (!key) return [];
     const host = new URL(baseUrl).host, doc = await readBody(body);
     const events = Array.isArray(doc) ? doc : Array.isArray(doc?.batch) ? doc.batch : Array.isArray(doc?.data) ? doc.data : [doc];
-    let n = 0;
+    const paths = [];
     for (const e of events) {
-      if (n >= VIEWS_PER_BODY) break;
+      if (paths.length >= VIEWS_PER_BODY) break;
       if (e?.event !== "$pageview") continue;
       const p = e.properties;
       if ((p?.token ?? e.api_key ?? doc.api_key ?? doc.token) !== key) continue;
       let at; try { at = new URL(p.$current_url); } catch { continue; }
-      if (at.host === host && !leftOut(at.pathname) && !leftOut(String(p.$pathname ?? "/"))) n++;
+      if (at.host === host && !leftOut(at.pathname) && !leftOut(String(p.$pathname ?? "/"))) paths.push(at.pathname);
     }
-    return n;
-  } catch { return 0; }
+    return paths;
+  } catch { return []; }
 }
+/** How many of them there are. */
+export const pageViewsIn = async (body, opts) => (await viewedPathsIn(body, opts)).length;
 
 const DAY_MS = 86_400_000;
 /** Days past its last one that a starting figure is still shown: our own count holds AUDIENCE_DAYS whole days 31 days after the day it began, so one that began up to four days after the figure ends takes over in time. */

@@ -6,7 +6,8 @@
 // a new control on the template takes links off hundreds of pages at once and
 // no page looks wrong. This counts them all and holds the totals, with the
 // wallet button on and off, credits, the connector sign-in, A2A and MPP on in
-// both. One floor for both: the button must not cost a page its links.
+// both. One floor for both: the button must not cost a page its links, and
+// every page links at least one related tool.
 //
 // Only what is shown at first counts against the budget. The button carries
 // some 110 words of payment steps that stay hidden until it is pressed, and
@@ -28,7 +29,10 @@ import { bootServer } from "./lib/boot-server.js";
 import { toolPageWords, toolProseWordList, TOOL_BODY_MAX, TOOL_LEAD_MAX } from "./lib/page-words.js";
 import { shownAtFirst } from "../src/pages.js";
 
-const FLOOR = { guidePages: 52, guideLinks: 57, relatedPages: 580, relatedLinks: 3310 };
+const FLOOR = { guidePages: 66, guideLinks: 71, relatedPages: 650, relatedLinks: 3640 };
+// The pages whose own rules fill the budget carry the button's few visible
+// words too, so a handful of them fit a link less with it: never more than this.
+const BUTTON_MAX_COST = { guidePages: 6, guideLinks: 6, relatedPages: 0, relatedLinks: 40 };
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
 const linksUnder = (html, title, dir) => {
@@ -83,13 +87,14 @@ for (const wallet of ["on", ""]) {
     const got = count(pages), low = short(got, floor);
     ok(low.length === 0, `${name}: ${got.guideLinks} guide links on ${got.guidePages} pages and ${got.relatedLinks} related tools on ${got.relatedPages}${low.length ? ` - under the floor: ${low.join(", ")}. Shorten the template's words (src/pages.js, src/credits-run.js, src/wallet-pay.js)` : ""}`);
     seenOf[wallet || "off"] = got;
+    // A page whose own rules run long says them shorter (`tighter`, src/pages.js) until related tools fit.
+    const bare = slugs.filter((_, i) => linksUnder(pages[i], "Related tools", "tools") === 0);
+    ok(bare.length === 0, `${name}: every tool page links a related tool (${bare.length} without${bare.length ? `: ${bare.slice(0, 8).join(", ")}` : ""})`);
     const over = pages.map((h, i) => [slugs[i], toolPageWords(h)]).filter(([, c]) => !c || c.body > TOOL_BODY_MAX || c.lead > TOOL_LEAD_MAX);
-    // A page whose own rules (its price, errors and refunds, with credits on sale)
-    // pass the budget by themselves gets no links; no page is taken past it by one.
-    const pushed = over.filter(([s, c]) => !c || c.lead > TOOL_LEAD_MAX || linksUnder(pages[slugs.indexOf(s)], "Related tools", "tools") + linksUnder(pages[slugs.indexOf(s)], "Guides that use this tool", "guides") > 0);
-    ok(pushed.length === 0, `${name}: the template and the budget tests count alike: no page is taken past ${TOOL_BODY_MAX} words by its links (${pushed.length}${pushed.length ? `: ${pushed.slice(0, 6).map(([s, c]) => `${s} ${c?.lead}/${c?.body}`).join(", ")}` : ""}; ${over.length} are past it with none)`);
+    ok(over.length === 0, `${name}: the template and the budget tests count alike: no page is taken past ${TOOL_BODY_MAX} words by its links (${over.length}${over.length ? `: ${over.slice(0, 6).map(([s, c]) => `${s} ${c?.lead}/${c?.body}`).join(", ")}` : ""})`);
   } finally { await srv.stop(); }
 }
-ok(short(seenOf.on, seenOf.off).length === 0, `the button costs no page a link (${short(seenOf.on, seenOf.off).join(", ") || "on = off"})`);
+const least = Object.fromEntries(Object.entries(seenOf.off).map(([k, v]) => [k, v - BUTTON_MAX_COST[k]]));
+ok(short(seenOf.on, least).length === 0, `the button costs no page its related tools and at most a few links in all (${short(seenOf.on, seenOf.off).join(", ") || "on = off"})`);
 console.log(`\ntest-tool-page-links: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

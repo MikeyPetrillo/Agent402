@@ -621,6 +621,27 @@ try {
         await ctx.close();
       }
       {
+        // One browser, two people, and the first did not sign out.
+        const { ctx, page } = await open("/tools/fx-rate", { s: await signIn("a@x.com") });
+        for (const path of ["/tools/fx-rate", "/tools/screenshot", "/tools/extract"]) {
+          await page.goto(`${U}${path}`);
+          await page.route("**/credits/account/run", async (route) => { await route.fetch(); await route.abort(); });
+          await page.locator("#run-with-credits .btn-primary").click(); await page.locator("#run-with-credits .cx-said", { hasText: "The connection dropped" }).waitFor(); await page.unroute("**/credits/account/run");
+        }
+        await page.evaluate(() => { const r = JSON.parse(localStorage.getItem("a402-run:last")); r.forEach((x) => { x.at -= 30_000; }); localStorage.setItem("a402-run:last", JSON.stringify(r)); });
+        const shownTo = async (p) => { await p.goto(`${U}/credits/account`); await p.locator(".st").waitFor(); await p.waitForTimeout(700); return p.evaluate(() => [...document.querySelectorAll(".cx-last, .cx-waiting")].filter((e) => !e.hidden).map((e) => e.innerText + [...e.querySelectorAll("a")].map((a) => a.href)).join(" ")); };
+        const NAMED = /currency|fx-rate|screenshot|extract/i;
+        await ctx.addCookies([{ name: ACCOUNT_COOKIE, value: await signIn("b@x.com"), domain: "127.0.0.1", path: "/credits/account", httpOnly: true, sameSite: "Strict" }]);
+        const sameTab = await shownTo(page), next = await ctx.newPage(), newTab = await shownTo(next);
+        ok(!NAMED.test(sameTab) && newTab === "", `the next person on a shared browser is not told which tools were run ("${sameTab}", new tab "${newTab}")`);
+        await next.goto(`${U}/tools/fx-rate`); await next.waitForTimeout(500);
+        ok(await next.locator(".cx-last:visible").count() === 0, "nor on a tool's own page");
+        await ctx.addCookies([{ name: ACCOUNT_COOKIE, value: await signIn("a@x.com"), domain: "127.0.0.1", path: "/credits/account", httpOnly: true, sameSite: "Strict" }]);
+        const back = await shownTo(next);
+        ok(NAMED.test(back) && /2 more answers not seen yet/.test(back), `and the first person, back, still finds every answer that waits ("${back}")`);
+        await ctx.close();
+      }
+      {
         // Two tabs: each reload shows its own.
         const { ctx, page } = await open("/tools/fx-rate", { s: await signIn("a@x.com") }), two = await ctx.newPage();
         const go = async (p, v) => { D["fx-rate"].out.rate = v; await p.locator('#run-with-credits [name="from"]').fill(v > 1 ? "GBP" : "USD"); await p.locator("#run-with-credits .btn-primary").click(); await p.locator("#run-with-credits .cx-out pre").first().waitFor(); };
@@ -815,6 +836,20 @@ ok(!seen.some((r) => r.url.includes(A.key) || r.body.includes(A.key) || r.cookie
   const line = home.indexOf("Tools your AI assistant can use, paid by card");
   ok(line > 0 && line < home.search(/x402|MPP|chain/), "the home page says what it is in plain words before any payment word");
   ok(/The demand report shows what agents ask for\./.test(home), "and names the demand report to builders");
+}
+// ---- the name a file is saved under
+{
+  // The page's own function, run as the browser runs it.
+  const js = readFileSync(new URL("../assets/js/credits-run.js", import.meta.url), "utf8");
+  const from = js.indexOf("  var UNSEEN = "), to = js.indexOf("  function words(");
+  const fileName = from > 0 && to > from ? new Function(`${js.slice(from, to)}\nreturn fileName;`)() : () => null;
+  const say = (n) => fileName({ filename: n });
+  const marks = [0x00, 0x1f, 0x7f, 0x85, 0xad, 0x34f, 0x61c, 0x115f, 0x180e, 0x200b, 0x200d, 0x200e, 0x202e, 0x2060, 0x2066, 0x2069, 0x3164, 0xfe0f, 0xfeff, 0xffa0, 0xe0041];
+  const kept = marks.filter((c) => say(`rep${String.fromCodePoint(c)}ort.pdf`) !== "report.pdf");
+  ok(kept.length === 0, `an invisible mark is taken out of a file's name (${kept.map((c) => c.toString(16)).join(", ") || "none left"})`);
+  ok(say(`invoice${String.fromCodePoint(0x202e)}fdp.exe`) === "invoicefdp.exe", "a mark that turns the text around cannot hide what kind of file it is");
+  ok(say("Q3 r\u00e9sum\u00e9 (final).docx") === "Q3 r\u00e9sum\u00e9 (final).docx" && say("\u58f2\u4e0a.xlsx") === "\u58f2\u4e0a.xlsx", "control: letters of any language, spaces and signs stay");
+  ok(say("a/b.pdf") === "" && say(`${String.fromCodePoint(0x200b)}.env`) === "" && say(String.fromCodePoint(0x200b)) === "" && say(7) === "", "a path, a hidden file, a name with nothing left and a name that is no text are not used");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

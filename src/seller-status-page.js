@@ -6,7 +6,9 @@
 // there, handed in as `record`), each status word with its meaning and what
 // the seller can do (src/seller-status-words.js), and how to ask for a
 // re-check, move or remove the listing. It shows nothing the public JSON does
-// not already expose, and no score, sample size or ranking rule. One level is
+// not already expose, except the listing's activity (src/listing-activity.js),
+// which it prints only in the answer to its owner's own form: never cached, and
+// the public page holds the form alone. No score, sample size or ranking rule. One level is
 // stated in words: the proven-seller level, beside a Base verdict of
 // settlement_required or settlement_self_funded and in the glossary's
 // settlement_required row, from the gate's own two values the server hands in
@@ -25,6 +27,8 @@ import { OWNER_CHOICE_PATH, OWNER_CHOICE_API } from "./owner-listing-choice.js";
 import { priceLabel } from "./index-tools-page.js";
 import { reprobeLabel } from "./crawl-cadence.js";
 import { sellerAdMention } from "./seller-ads-copy.js";
+import { OWNER_DETAIL_PATH, OWNER_PROOF_PATH, OWNER_PROOF_FIELD } from "./seller-owner-proof.js";
+import { ACTIVITY_TITLE, ACTIVITY_WHAT, ACTIVITY_OWNER_ONLY, ACTIVITY_LIMITS, ACTIVITY_LEFT_OUT, ACTIVITY_REFUSED, activityRows, activityWindowText } from "./listing-activity-copy.js";
 
 export { SELLER_STATUS_PATH, STATUS_WORDS_PATH, sellerStatusHref, bareSeller, sellerLookupForm };
 
@@ -52,6 +56,7 @@ const CSS = `
 .ss-kv th{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:400;color:var(--faint);width:34%}
 .ss-kv td{color:var(--ink);overflow-wrap:anywhere}
 .ss-kv tr:last-child th,.ss-kv tr:last-child td{border-bottom:0}
+.ss-kv+p{margin-top:var(--sp-4)}
 .ss-sub{display:block;color:var(--muted);font-size:var(--fs-sm);line-height:1.5;margin-top:var(--sp-1)}
 .ss-scroll{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
 .ss-table{width:100%;min-width:640px;border-collapse:collapse}
@@ -149,12 +154,35 @@ ${shown ? `<h2 id="why">If you expected to be listed</h2>
   });
 }
 
+/** The activity section: the owner's numbers when `view` holds them, else the form that asks for them. */
+function activitySection(baseUrl, host, { view = null, refused = null } = {}) {
+  if (view) {
+    return `<h2 id="activity">${esc(ACTIVITY_TITLE)}</h2>
+<p>${esc(activityWindowText(view))} ${esc(ACTIVITY_OWNER_ONLY)}</p>
+<table class="ss-kv"><caption class="ml-sr">${esc(ACTIVITY_TITLE)}</caption><tbody>${activityRows(view).map((r) => `<tr><th scope="row">${esc(r.label)}</th><td>${esc(r.value)}${r.note ? `<span class="ss-sub">${esc(r.note)}</span>` : ""}</td></tr>`).join("")}</tbody></table>
+<p>${esc(ACTIVITY_LIMITS)}</p>
+<p>${esc(ACTIVITY_LEFT_OUT)}</p>`;
+  }
+  const why = refused ? ACTIVITY_REFUSED[refused] || ACTIVITY_REFUSED.busy : "";
+  return `<h2 id="activity">${esc(ACTIVITY_TITLE)}</h2>
+<p>${esc(ACTIVITY_WHAT)} ${esc(ACTIVITY_OWNER_ONLY)}</p>
+<p>To read them, pick a secret and serve <code>{"${OWNER_PROOF_FIELD}":"&lt;its SHA-256, in hex&gt;"}</code> at <code>${OWNER_PROOF_PATH}</code> on this origin (<a href="/sell#own-reputation">the steps</a>). Then enter the secret here.</p>
+${why ? `<p id="activity-error" class="ss-state bad" role="alert">${esc(why)}</p>` : ""}
+<form class="ss-form" method="post" action="${esc(sellerStatusHref(host))}#activity">
+  <label for="ss-secret">Your secret</label>
+  <input id="ss-secret" class="ph-no-capture" type="password" name="secret" minlength="32" maxlength="200" autocomplete="off" required${why ? ` aria-invalid="true" aria-describedby="activity-error"` : ""}>
+  <button class="btn btn-secondary" type="submit">Show my numbers</button>
+</form>
+<p>As JSON: <code>GET ${esc(`${OWNER_DETAIL_PATH}?seller=${encodeURIComponent(host)}`)}</code> with the secret in the <code>X-Agent402-Owner-Proof</code> header, under <code>listingActivity</code>.</p>`;
+}
+
 /**
  * The page of a listed seller.
  * @param record  the GET /api/index?seller= answer for it (sellerRecordAsServed)
- * @param opts    { networkName: (caip2) => display name or null, chainName: (key) => display name }
+ * @param opts    { networkName: (caip2) => display name or null, chainName: (key) => display name,
+ *                  activity: { view, refused } for the answer to the owner's form, {} for the form alone, null for neither }
  */
-export function sellerStatusPage(baseUrl, record, { networkName = () => null, chainName = (k) => k, provenLevel = null } = {}) {
+export function sellerStatusPage(baseUrl, record, { networkName = () => null, chainName = (k) => k, provenLevel = null, activity = null } = {}) {
   const r = record || {};
   const host = hostOf(r.origin);
   const rep = r.reputation && typeof r.reputation === "object" ? r.reputation : null;
@@ -261,7 +289,7 @@ ${breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Marketplace", "/marketplace"], ["Listi
 <p class="ss-state ${replaced || !r.routable ? "bad" : "ok"}">${replaced ? "Replaced" : r.routable ? "Listed" : "Listed, last read failed"}</p>
 <p class="ss-lead">What the Agent402 index holds for this origin, from its own reads of public documents and 402s. The same data as JSON: <a href="${esc(jsonHref)}" rel="nofollow"><code>GET ${esc(jsonHref)}</code></a>.</p>
 <table class="ss-kv"><tbody>${kv.join("")}</tbody></table>
-
+${activity && !replaced ? activitySection(baseUrl, host, activity) : ""}
 ${errorRows.length || fallbackList ? `<h2 id="read">The last read</h2>
 ${wordTable(errorRows, "Listing readings for this origin")}
 ${fallbackList}` : ""}

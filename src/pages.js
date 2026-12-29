@@ -64,13 +64,14 @@ import { routerChoiceSentence, routingProofSentence } from "./routing-proof.js";
 import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, keyedReplayShort, KEYED_REPLAY_RULES_LABEL, KEYED_REPLAY_RULES_PATH } from "./idempotency-limits.js";
 import { mppFlagshipRows } from "./mpp-flagship.js";
 import { PRICED_BY_MODEL_NOTE } from "./tools/llm-gateway-kit.js";
-import { meteredTwinPath, meteredQuoteSentence, meteredRoutesInline, flatTiersLine, isMeteredChatSlug, meteredTimeoutSentence } from "./metered-lead.js";
+import { meteredTwinPath, meteredQuoteSentence, meteredRoutesInline, flatTiersLine, isMeteredChatSlug, meteredTimeoutSentence, meteredTimeoutShort } from "./metered-lead.js";
 import { PARAM_ALIASES, requiredFieldAliasesOf } from "./input-aliases.js";
 import { kalshiToolsEnabled } from "./kalshi-switch.js";
 import { UNIT_CATEGORIES } from "./tools/convert-gen.js";
 import { toolJudgeEnabled } from "./tool-judge.js";
 import { fromPriceLabel } from "./quoted-from.js";
 import { CARD_ART_VERSION } from "./brand-mark.js";
+import { stepsDone } from "./build-steps.js";
 import { SETTLE_FIRST_SENTENCE, settleFirstClause } from "./settle-first-copy.js";
 import { PUBLIC_REFUND_STATUSES } from "./refund-status-word.js";
 import { monitorSalesEnabled } from "./wind-down.js";
@@ -611,6 +612,9 @@ export const TOOL_LEAD_MAX_WORDS = 45;
  *  Details paragraph): scripts/test-tool-page-words.js holds every page to it,
  *  and the related tool and guide links are fitted inside it. */
 export const TOOL_BODY_MAX_WORDS = 250;
+/** The related tools every tool page has room for: a page whose own rules run
+ *  long says them shorter (the `tighter` list in toolPage) until these fit. */
+export const TOOL_RELATED_MIN = 3;
 const GUIDES_SLOT = "<!--tp-guides-->";
 const GUIDES_SLOT_END = "<!--tp-column-end-->";
 const RELATED_SLOT = "<!--tp-related-->";
@@ -744,6 +748,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
 
   // --- Errors and behavior: one line per fact, only facts that hold for this tool.
   const facts = [];
+  // [as written, shorter]: the sentences a page over its word budget says in
+  // fewer words, in the order they are tried, what the page or its links say
+  // elsewhere first. A charging rule is dropped only where the page states it in other words.
+  const tighter = [];
   const inputErrorBody = "<code>error</code>, <code>tool</code>, <code>expected</code>, <code>required</code> and <code>example</code>";
   if (isPack) {
     facts.push(`Arguments left out take the pack's defaults. The call succeeds when at least one step does; a run where every step fails is refused (400 when the input caused it, 502 otherwise).`);
@@ -803,7 +811,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   if (mpp && mppSessionRouteOffers(tool, priceUsdOf(tool)).length) facts.push(`MPP session: pay this tool from one deposit in a payment channel on Tempo, with a signed voucher per call and no transaction per call (<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}">how sessions work</a>). A call is counted against the channel only on ${SUCCESS_ANSWER}.`);
   if (tool.judgedChoice && toolJudgeEnabled()) facts.push(`A judgment model picks among the shortlisted tools; the chosen tool runs unchanged, so the answer is the tool's own.`);
   if (tool.quoteRange && tool.quoteFormula) facts.push(`The quote is ${e(tool.quoteFormula)}.`);
-  if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
+  if (isMeteredChatSlug(tool.slug)) {
+    facts.push(e(meteredTimeoutSentence()));
+    tighter.push([e(meteredTimeoutSentence()), e(meteredTimeoutShort())]);
+  }
   // The tier rule in one line (the whole note is on /api/pricing and /openapi.json).
   if (typeof tool.tierQuote === "function") facts.push(`A body naming another flat tier's model is quoted and served at that tier's price; the answer names it in <code>agent402_tier</code>.`);
   if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code> and an <code>Age</code> header (data age in seconds); a JSON answer keeps its original <code>fetchedAt</code> and adds <code>cached: true</code>.`);
@@ -817,7 +828,25 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // The replay cache holds an answer, a file included (src/idempotency-files.js),
   // up to IDEM_MAX_BODY_BYTES (past the inline bound, by reference on disk:
   // src/idempotency-large.js); a stream is never replayed.
-  facts.push(`An <code>Idempotency-Key</code> header replays the first 200 uncharged for 10 minutes to the same input and ${e(keyedReplayShort(computePayable, creditsPayHere))} (<a href="${KEYED_REPLAY_RULES_PATH}">${e(KEYED_REPLAY_RULES_LABEL)}</a>), up to ${e(IDEM_MAX_BODY_LABEL)}${String(tool.path).startsWith("/v1/") ? ", unless streamed" : ""}.${binaryTypesOf(tool) ? " This tool answers with a file, and a file is kept only for a call that carried a key: send one." : ""}`);
+  const fileReplay = " This tool answers with a file, and a file is kept only for a call that carried a key: send one.";
+  facts.push(`An <code>Idempotency-Key</code> header replays the first 200 uncharged for 10 minutes to the same input and ${e(keyedReplayShort(computePayable, creditsPayHere))} (<a href="${KEYED_REPLAY_RULES_PATH}">${e(KEYED_REPLAY_RULES_LABEL)}</a>), up to ${e(IDEM_MAX_BODY_LABEL)}${String(tool.path).startsWith("/v1/") ? ", unless streamed" : ""}.${binaryTypesOf(tool) ? fileReplay : ""}`);
+
+  const replayFull = facts[facts.length - 1];
+  tighter.push(
+    [" Only a call that succeeds comes off the balance.", ""],
+    ["These are a wallet's steps. ", ""],
+    ...(evmOnly && tool.longRunning && !hasOnly ? [[` over x402 with ${e(evmOne)}`, " over x402"]] : []),
+    [fileReplay, " A file is kept only for a call with a key: send one."],
+    [", from your AI app. No wallet needed.", ". No wallet needed."],
+    [`Buy prepaid credits by ${e(creditsPayPhrase())}</a> and send the key in this header.`, "Buy prepaid credits</a> and send the key in this header."],
+    // The rules in full are one link away.
+    [replayFull.replace(fileReplay, ""), `An <code>Idempotency-Key</code> header replays the first 200 uncharged for 10 minutes${String(tool.path).startsWith("/v1/") ? ", unless streamed" : ""} (<a href="${KEYED_REPLAY_RULES_PATH}">${e(KEYED_REPLAY_RULES_LABEL)}</a>).`],
+    ["Model-backed, with no free proof-of-work tier; the same", "Model-backed, with no free tier; the same"],
+    [`<p class="tp-sub">A 200 carries ${binaryPhrase}: the file itself.</p>`, `<p class="tp-sub">A 200 carries raw bytes, not JSON (${(binaryTypes || []).map((t) => `<code>${e(t)}</code>`).join(", ")}).</p>`],
+    [" with <code>X-Cache: hit</code> and an <code>Age</code> header (data age in seconds); a JSON answer keeps its original <code>fetchedAt</code> and adds <code>cached: true</code>.", " with <code>X-Cache: hit</code> and an <code>Age</code> header."],
+    ["\n  <p class=\"tp-sub\">By card there is nothing to sign.</p>", ""],
+    ["<li>A bodyless <code>GET</code> or <code>HEAD</code> returns the same 402 quote.</li>\n", ""],
+  );
 
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
@@ -837,10 +866,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   const relatedSection = (list) => (list.length ? `<h2 class="tp-h2">Related tools</h2>
   <ul class="tp-links">${list.map(relatedLink).join("")}</ul>` : "");
   const inPacks = SKILL_PACKS.filter((p) => (p.toolSlugs || []).includes(tool.slug));
-  const packsHtml = inPacks.length
-    ? `<h2 class="tp-h2">Part of these workflows</h2>
-  <ul class="tp-links">${inPacks.map((p) => `<li><a href="/skills/${e(p.slug)}">${e(p.title)}</a></li>`).join("")}</ul>`
-    : "";
+  const PACKS_SHORT = 4;
+  const packsList = (packs) => (packs.length ? `<h2 class="tp-h2">Part of these workflows</h2>
+  <ul class="tp-links">${packs.map((p) => `<li><a href="/skills/${e(p.slug)}">${e(p.title)}</a></li>`).join("")}</ul>` : "");
+  const packsHtml = packsList(inPacks);
 
   // The guides whose text names this tool's route or page: the worked
   // examples a reader of the tool can follow.
@@ -946,7 +975,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   const connectHtml = `<h2 class="tp-h2 tp-connect">In your AI app</h2>
   ${codeBlock(connectUrl, { name: "the connector address", style: "max-width:560px" })}
   ${codeBlock(`catalog.call ${mcpArgs}`, { name: "the MCP call" })}
-  <p class="tp-sub">${mcpNote}</p>`;
+  <p class="tp-sub">${cardPays && creditsConnectorOn() ? mcpNote.replace(/^Hosted connector/, '<a href="/paid-mcp-tools">Hosted connector</a>') : mcpNote}</p>`;
   // The lead is the first sentence, cut to the words the badge and the meta
   // row leave; a cut sentence is given whole under Details. The connector
   // address is the first section, so it counts in the body, not the lead.
@@ -1008,7 +1037,7 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
 
 ${cardPays ? `<h2 class="tp-h2">Paid call by card (curl)</h2>
   ${codeBlock(cardCurlExample(baseUrl, tool), { name: "the call paid by card" })}
-  <p class="tp-sub">${creditsRun || walletPay ? `Send your <a href="/credits">credits key</a> in this header.` : `<a href="/credits">Buy prepaid credits by ${e(creditsPayPhrase())}</a> and send the key in this header.`} Only a call that succeeds comes off the balance.</p>
+  <p class="tp-sub">${creditsRun || walletPay ? `Send your <a href="/credits">credits key</a> <a href="/pay-per-call-api">in this header</a>.` : `<a href="/credits">Buy prepaid credits by ${e(creditsPayPhrase())}</a> and <a href="/pay-per-call-api">send the key in this header</a>.`} Only a call that succeeds comes off the balance.</p>
 
   ` : ""}${creditsOnly ? "" : `<h2 class="tp-h2">Paid call ${cardPays ? "from a wallet " : ""}(JavaScript agent)</h2>
   ${codeBlock(`import { wrapFetchWithPayment } from "@x402/fetch";
@@ -1040,15 +1069,29 @@ ${TOOL_RUN_SCRIPT()}${creditsRunScript(creditsRun)}${walletPayScript(walletPay)}
   // built, and guides are added in order while the section still fits. Only what
   // is shown at first counts: words a control reveals later (the wallet button's
   // payment steps) cost a reader of the page nothing until they press it.
-  const column = bodyNoGuides.slice(0, bodyNoGuides.indexOf(GUIDES_SLOT_END));
-  const firstH2 = column.search(/<h2\b/);
-  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(shownAtFirst(column.slice(firstH2)).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ").replace(RELATED_SLOT, " ")
-    .replace(/<(pre|table|figure|nav|script|style|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+  const wordsOf = (html) => {
+    const column = html.slice(0, html.indexOf(GUIDES_SLOT_END));
+    const firstH2 = column.search(/<h2\b/);
+    return firstH2 < 0 ? 0 : proseWordCount(shownAtFirst(column.slice(firstH2)).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ").replace(RELATED_SLOT, " ")
+      .replace(/<(pre|table|figure|nav|script|style|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+  };
+  // The last of them: a tool many packs hold lists the first few.
+  if (inPacks.length > PACKS_SHORT) tighter.push([packsHtml, packsList(inPacks.slice(0, PACKS_SHORT))]);
+  let page = bodyNoGuides, bodyWords = wordsOf(page);
+  // A page with no room for its first guide and its related tools says its longest sentences
+  // shorter, one at a time, until the first few fit.
+  const wanted = proseWordCount(guideSection(inGuides.slice(0, 1))) + proseWordCount(relatedSection(related.slice(0, TOOL_RELATED_MIN)));
+  for (const [full, short] of tighter) {
+    if (bodyWords + wanted <= TOOL_BODY_MAX_WORDS) break;
+    if (!page.includes(full)) continue;
+    page = page.replace(full, () => short);
+    bodyWords = wordsOf(page);
+  }
   // One guide comes first (the worked example a page has few of), then the
   // related tools, then the other guides, each link only while the body still
-  // fits its budget (a page whose own rules run long lists fewer).
+  // fits its budget, and the first guide only where a related tool fits beside it.
   // scripts/test-tool-page-links.js holds the totals over every page.
-  const firstGuide = inGuides.slice(0, 1).filter((g) => bodyWords + proseWordCount(guideSection([g])) <= TOOL_BODY_MAX_WORDS);
+  const firstGuide = inGuides.slice(0, 1).filter((g) => bodyWords + proseWordCount(guideSection([g])) + proseWordCount(relatedSection(related.slice(0, 1))) <= TOOL_BODY_MAX_WORDS);
   const guideWords = proseWordCount(guideSection(firstGuide));
   const relatedFitting = [];
   for (const t of related) {
@@ -1061,7 +1104,7 @@ ${TOOL_RUN_SCRIPT()}${creditsRunScript(creditsRun)}${walletPayScript(walletPay)}
     if (bodyWords + relatedWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
     fitting.push(g);
   }
-  const body = bodyNoGuides.replace(GUIDES_SLOT, guideSection(fitting)).replace(RELATED_SLOT, relatedSection(relatedFitting)).replace(GUIDES_SLOT_END, "");
+  const body = page.replace(GUIDES_SLOT, guideSection(fitting)).replace(RELATED_SLOT, relatedSection(relatedFitting)).replace(GUIDES_SLOT_END, "");
 
   return ledgerShell({
     title,
@@ -1433,7 +1476,10 @@ const sellerCheckAnswer = (more = {}) => ({ type: "object", required: ["ok", "fe
   warnings: { type: "array", items: { type: "object", properties: { document: { type: "string" }, route: { type: "string" }, option: { type: "integer", description: "Which payment option of that route, from 1, when it has several." }, field: { type: "string" }, message: { type: "string" }, stops: { type: "boolean" }, confirm: { type: "boolean", description: "Fix it, or confirm that the route's own 402 has it." } } } },
   checks: { type: "object" }, error: { type: "string" }, notChecked: { type: "array", items: { type: "string" } }, ...more,
 } });
-export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [], originCatalog = catalog, rows = null } = {}) {
+export function openapiSpec(...args) { return stepsDone(openapiSpecSteps(...args)); }
+/** The same document built a tool at a time: a generator that pauses after each,
+ *  so a build ahead of its first reader gives the event loop back (src/build-steps.js). */
+export function* openapiSpecSteps(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [], originCatalog = catalog, rows = null } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1444,6 +1490,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
   const offerGateClause = mppOfferGateClauseIfOffered({ code: (x) => x });
   const offerGateSentence = mppOfferGateSentenceIfOffered({ code: (x) => x });
   for (const tool of toolList(catalog)) {
+    yield;
     const { method, path, discovery } = tool;
     // Every MPP offer the live 402 makes on this route, in the order it lists
     // them (tempo per currency, evm per chain, stripe) - read from the same
@@ -2083,6 +2130,8 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
             price: { type: ["string", "number", "null"], description: "The price as listed text; its format varies by seller. Kept for clients that already read it." },
             priceUsd: { type: "number", description: "The price in US dollars per call, as a number; 0 with priceKnown false when no price could be read." },
             priceKnown: { type: "boolean" },
+            priceVaries: { type: "boolean", description: "Present and true when the price depends on the request, so price is one of several." },
+            priceFromUsd: { type: "number", description: "With priceVaries: the lowest price known for the route, in US dollars." },
           } } },
         } } } } },
         404: { description: "The index holds no entry for this host: listed false, with state, stateNote and howToGetListed.", content: { "application/json": { schema: { type: "object", required: ["error", "seller", "listed"], properties: { error: { type: "string" }, seller: { type: "string" }, listed: { type: "boolean" }, state: { type: "string", enum: ["waiting-in-line", "being-read", "registered-not-listed", "discovered-not-listed", "testnet-only", "removed", "moved", "released", "not-listed"] }, stateNote: { type: "string" }, queued: { type: "boolean" }, place: { type: "integer" }, waiting: { type: "integer" }, howToGetListed: { type: "object" } } } } } },

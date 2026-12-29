@@ -137,6 +137,10 @@ function aliasInto(req, input, def) {
  *      (after the accepted input aliases are filled; null/undefined = absent);
  *    - the tool's own pure `validateInput(input)`, when it declares one, does
  *      not throw a 4xx.
+ *  A raw upload (a multipart body, kept as bytes) carries its fields inside the
+ *  bytes, so neither check can read them: a tool that takes one declares
+ *  `validateUpload(req)`, the checks its handler starts with, and its verdict
+ *  stands in place of both.
  *  Types, ranges and upstream facts stay the handler's call. A throw that is
  *  not a 4xx is ignored here and left to the handler, except with `anyThrow`
  *  (a batch): the handler starts with the same code, so an input that throws
@@ -153,13 +157,14 @@ export function preValidateInput(def, req, { anyThrow = false } = {}) {
   // marketplace copy of a route names no other tool of this server.
   const region = modelRefusal(def, input, { instead: !/^\/(?:ref|aws)(?:\/|$)/.test(String(req.path || "")) });
   if (region) return { status: region.status, body: { error: region.message, tool: def.slug, errorCode: "invalid_input", reason: "provider_region" } };
+  const upload = Buffer.isBuffer(req.body) && typeof def.validateUpload === "function";
   const schema = def.discovery?.inputSchema || {};
-  const required = Array.isArray(schema.required) ? schema.required : [];
+  const required = Array.isArray(schema.required) && !upload ? schema.required : [];
   const missing = required.filter((k) => input[k] === undefined || input[k] === null);
   let message = shapeRefusal(input, def)
     || (missing.length ? `Missing required parameter${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}` : null);
-  if (!message && typeof def.validateInput === "function") {
-    try { def.validateInput(input); }
+  if (!message && (upload || typeof def.validateInput === "function")) {
+    try { if (upload) def.validateUpload(req); else def.validateInput(input); }
     catch (e) {
       const s = Number(e?.statusCode);
       if ((s >= 400 && s < 500) || anyThrow) message = s >= 400 ? String(e?.message || "Invalid input") : "Invalid input: a value in it could not be read";

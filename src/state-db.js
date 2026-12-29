@@ -1290,6 +1290,36 @@ export async function stateStatementOutsideTx(text, { statementMs = 0 } = {}) {
   }
 }
 
+// ---- indexes over one collection's rows --------------------------------------
+/** Builds the missing ones of `indexes` ({ name, expr, where }) on the records
+ *  table, CONCURRENTLY (writes go on during the build), each statement outside
+ *  any transaction and never in the boot's schema setup; one container builds
+ *  at a time (the lease `name`), and an index a failed build left INVALID is
+ *  dropped and built again. */
+export async function ensureRecordsIndexes(name, indexes, { log = console.log } = {}) {
+  if (!stateDbEnabled()) return { ran: false, reason: "no-db" };
+  const schema = stateDbSchema();
+  return withLease(name, { ttlMs: 120_000, log }, async () => {
+    const found = new Map((await stateQuery(
+      `SELECT c.relname AS name, i.indisvalid AS valid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = ANY($2)`,
+      [schema, indexes.map((x) => x.name)],
+    )).rows.map((r) => [r.name, r.valid === true]));
+    const built = [], rebuilt = [];
+    for (const ix of indexes) {
+      if (found.get(ix.name) === true) continue;
+      if (found.has(ix.name)) {
+        await stateStatementOutsideTx(`DROP INDEX CONCURRENTLY IF EXISTS ${schema}.${ix.name}`);
+        rebuilt.push(ix.name);
+      }
+      const t0 = Date.now();
+      await stateStatementOutsideTx(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${ix.name} ON ${schema}.records ${ix.expr} WHERE ${ix.where}`);
+      built.push(ix.name);
+      log(`[state-db] index ${ix.name} built concurrently in ${Date.now() - t0} ms${rebuilt.includes(ix.name) ? " (an invalid one was dropped first)" : ""}`);
+    }
+    return { built, rebuilt };
+  });
+}
+
 // ---- one-time imports share a few slots ----------------------------------------
 // A first boot with the database on imports every store's file at once, and a
 // large import holds its pooled connection for as long as it takes to send.

@@ -61,9 +61,11 @@ export const fmtPrice = (p) => {
 };
 /** A row's price cell: its figure, "free" for a price of exactly zero or a
  *  route the seller marks free, "price not published" when none is held
- *  (src/tool-directory-price.js, the number the price filter and sort read). */
+ *  (src/tool-directory-price.js, the number the price filter and sort read).
+ *  A price that depends on the request is never shown as the price. */
 export function priceLabel(t) {
   const n = directoryPriceOf(t);
+  if (n > 0 && t.priceVaries) return t.priceFromUsd > 0 ? `from ${fmtPrice(t.priceFromUsd)}` : `varies, last quote ${fmtPrice(n)}`;
   return n > 0 ? fmtPrice(n) : n === 0 ? "free" : "price not published";
 }
 

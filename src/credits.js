@@ -43,7 +43,7 @@
 // previous build reads current balances.
 import { BAD_KEY_SLOW_DOWN } from "./wait-words.js";
 import { refusedByStripe, tooSoonToRepeat, liveRefundsOf, refundRow } from "./stripe-refused.js";
-import { maxOf, minOf } from "./spread-safe.js";
+import { maxOf, minOf, pushAll } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { chargeWaived } from "./charge-waiver.js";
 import { streamCapCutTakesNothing } from "./stream-cap-cut.js";
@@ -52,10 +52,11 @@ import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private
 import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
-import { sendEmail } from "./email.js";
+import { emailEnabled, sendEmail } from "./email.js";
+import { buildKeyOnPageEmail } from "./credits-key-notice.js";
 import { ownVoice } from "./own-copy.js";
 import { isHostedService } from "./operator-identity.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_PURCHASE_TERMS_DATE, creditsPurchaseTermsFloor, creditsPurchaseTermsCoveredAt, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, creditsCryptoOn, REFUSED_USDC_REFUND_PHRASE, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref, regionRefusedText } from "./credits-sales.js";
+import { creditsHoldersServed, creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_PURCHASE_TERMS_DATE, creditsPurchaseTermsFloor, creditsPurchaseTermsCoveredAt, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, creditsCryptoOn, REFUSED_USDC_REFUND_PHRASE, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref, regionRefusedText } from "./credits-sales.js";
 import { REPORT_TAX_CODE } from "./checkout-tax.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
@@ -73,6 +74,7 @@ import { salePathOf } from "./sale-path.js";
 import { buyerOriginOf } from "./buyer-origin.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord, creditActivityAt } from "./refund-dormancy.js";
+import { COMBINED, combineRecords, giveBackUsed, taxMismatch, unspentCapCents } from "./credits-combine.js";
 import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
 import { budgetEvidence } from "./sponsored-budget.js";
 import { screenAddresses } from "./sanctions-screen.js";
@@ -104,7 +106,7 @@ export const sanctionedRegionTreatment = (country, env = process.env) => {
   const c = String(country || "").toUpperCase();
   return BLOCKING_PROGRAM_COUNTRIES.has(c) ? "blocked" : blockedByChoice(c, null, choiceCountries(env && typeof env === "object" ? env : process.env)) ? "refused" : "rejected";
 };
-import { paymentProcessing } from "./checkout-processing.js";
+import { paymentProcessing, sessionMissing, sessionUnread } from "./checkout-processing.js";
 import { STARTER_NO_CASH_SENTENCE, starterOutText } from "./credits-starter.js";
 /** A starter balance (src/credits-starter.js issueStarter): promotional credit, never paid for. */
 export const isStarterRec = (rec) => Boolean(rec && rec.starter && typeof rec.starter === "object");
@@ -280,6 +282,8 @@ const billingOf = (session, buyer) => {
 };
 const DAY_MS = 86_400_000;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
+const KEY_MAIL_MS = 10 * 60_000; // a key mail not confirmed by then was lost with its server
+const KEY_MAIL_TRIES = 3; // the mail about a key is given up once the provider refused it this often
 const REVEAL_DIGEST_RE = /^[0-9a-f]{64}$/;
 const REVEAL_NONCE_RE = /^[A-Za-z0-9_-]{43}$/;
 const sameHex = (a, b) => typeof a === "string" && typeof b === "string" && secretEqual(a, b);
@@ -340,7 +344,7 @@ export function noteEvent(rec, ev, at = Date.now()) {
 // across it (src/credits-figures.js, which the copy stating it reads).
 import { LOW_BALANCE_MICRO, REVEAL_KEEP_MS, lowBalanceLineMicro } from "./credits-figures.js";
 import { responseOn } from "./response-events.js";
-import { MALFORMED_KEY_MESSAGE, CREDITS_NOT_CHARGED_SENTENCE, CREDITS_BALANCE_PAGE_PATH } from "./credits-key-intake.js";
+import { MALFORMED_KEY_MESSAGE, CREDITS_NOT_CHARGED_SENTENCE, CREDITS_BALANCE_PAGE_PATH, combinedKeyText } from "./credits-key-intake.js";
 import { noteCreditsOps } from "./credits-ops-counts.js";
 import { noteCreditsKeyUse } from "./credits-key-watch.js";
 import { isChargeableAnswer } from "./chargeable-answer.js";
@@ -578,6 +582,7 @@ export function reducedCreditRecord(rec, at, lastAt) {
     ...(rec.refundedMicro ? { refundedMicro: n(rec.refundedMicro) } : {}), calls: n(rec.calls),
     ...(rec.pack ? { pack: rec.pack } : {}),
     ...(rec.disabled ? { disabled: true, disabledReason: rec.disabledReason || "operator" } : {}),
+    ...(rec.combinedInto ? { combinedInto: rec.combinedInto } : {}),
     billing: b ? { country: b.country || null, ...(b.state ? { state: b.state } : {}) } : null,
     ...(rec.taxIdStatus ? { taxIdStatus: rec.taxIdStatus } : {}),
     ...(rec.taxAtSale === true ? { taxAtSale: true, taxCents: n(rec.taxCents) } : {}),
@@ -612,7 +617,7 @@ function servedWithoutRun(req, res) {
     || streamCapCutTakesNothing(req);
 }
 
-export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onRefund = null, onNewKey = null, onRevoked = null, onSpendLimit = null, onTaxVerified = null, startLinks = () => [], tagSecret = null, recordSanctions = recordSanctionsEvent, walletRefundOwed = null, purchaseTermsFloor = creditsPurchaseTermsFloor, purchaseTermsCoveredAt = creditsPurchaseTermsCoveredAt, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
+export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onRefund = null, onNewKey = null, onCombined = null, onRevoked = null, onSpendLimit = null, onTaxVerified = null, onKeyMailGivenUp = null, startLinks = () => [], tagSecret = null, recordSanctions = recordSanctionsEvent, walletRefundOwed = null, purchaseTermsFloor = creditsPurchaseTermsFloor, purchaseTermsCoveredAt = creditsPurchaseTermsCoveredAt, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
@@ -636,7 +641,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // `e` is a normalized email (emailKeyOf), `d` its digest.
   const recHasEmail = (rec, e, d = emailDigestOf(e)) => Boolean(e && rec) && ((typeof rec.emailDigest === "string" && rec.emailDigest === d) || recEmailKey(rec) === e);
   // `buyer` as buyerOf answers it: { cardFingerprint (raw, never stored), cardDigest }.
-  const recHasCard = (rec, buyer) => Boolean(rec && buyer?.cardDigest) && (rec.cardDigest === buyer.cardDigest || (typeof rec.cardFingerprint === "string" && rec.cardFingerprint !== "" && rec.cardFingerprint === buyer.cardFingerprint));
+  const recHasCard = (rec, buyer) => Boolean(rec && buyer?.cardDigest) && (rec.cardDigest === buyer.cardDigest || (Array.isArray(rec.combinedCards) && rec.combinedCards.includes(buyer.cardDigest)) || (typeof rec.cardFingerprint === "string" && rec.cardFingerprint !== "" && rec.cardFingerprint === buyer.cardFingerprint));
   // A PAYING WALLET (a top-up paid over MPP, src/credits-purchase.js): the
   // key's record keeps a keyed digest of the address on the payment it made
   // and on the reservation that precedes it, never the address (the purchase
@@ -709,7 +714,6 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const RT = () => `${stateDbSchema()}.records`;
   const pgGet = async (id) => (await stateQuery(`SELECT body FROM ${RT()} WHERE collection = $1 AND id = $2`, [COLL, id])).rows[0]?.body ?? null;
   const pgPutIfAbsent = async (id, body) => (await stateQuery(`INSERT INTO ${RT()} (collection, id, body) VALUES ($1, $2, $3::jsonb) ON CONFLICT (collection, id) DO NOTHING`, [COLL, id, JSON.stringify(body)])).rowCount === 1;
-  const pgDel = async (id) => { await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1 AND id = $2`, [COLL, id]); };
   // Every key row: the underscore in the prefix is literal.
   const pgKeys = async () => (await stateQuery(`SELECT id, body FROM ${RT()} WHERE collection = $1 AND id LIKE 'k\\_%' ESCAPE '\\' ORDER BY id`, [COLL])).rows.map((r) => ({ hash: r.id.slice(2), rec: r.body }));
   // Every key row without its history: the readers that walk every key (the
@@ -932,6 +936,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const r = await c.query(`SELECT body FROM ${RT()} WHERE collection = $1 AND id = $2 FOR UPDATE`, [COLL, recId(hash)]);
       const o = fn(r.rows[0]?.body ?? null);
       if (o.rec) await c.query(`UPDATE ${RT()} SET body = $3::jsonb, updated_at = now() WHERE collection = $1 AND id = $2`, [COLL, recId(hash), JSON.stringify(o.rec)]);
+      if (o.inTx) await o.inTx(c); // written with the record, or neither is
       return o;
     });
     if (out.rec) through(recPath(hash), out.rec);
@@ -947,11 +952,44 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // or release is retried (fileNowOrLater).
   const recLock = (hash) => `${recPath(hash)}.lock`;
   function lockedRecord(hash, fn) {
-    return withFileLockSync(recLock(hash), (stillHeld) => fn(readJson(recPath(hash)), (rec) => {
-      stillHeld();
-      privateWriteAtomic(recPath(hash), JSON.stringify(rec));
-      cache.set(hash, rec); idxPut(hash, rec);
-    }, stillHeld));
+    return withFileLockSync(recLock(hash), (stillHeld) => {
+      const write = (rec) => {
+        stillHeld();
+        privateWriteAtomic(recPath(hash), JSON.stringify(rec));
+        cache.set(hash, rec); idxPut(hash, rec);
+      };
+      return fn(finishCombine(readJson(recPath(hash)), write), write, stillHeld);
+    });
+  }
+  // A COMBINE IN TWO FILES (combineBalances on the file store). Both records'
+  // locks are held, and the writes are: the kept record marked `combineIn`
+  // (nothing moved), the moved record closed and carrying the kept record as
+  // it will be (`combineOut`; this one write is the combine), the kept record
+  // written, the copy dropped. A process that dies in between leaves the
+  // mark, and whoever next locks the kept record ends it here before it reads
+  // a balance: the moved record says whether the combine happened. So the
+  // money is on one of the two at every step, and never on both.
+  function finishCombine(rec, write) {
+    const mark = rec?.combineIn;
+    if (!mark) return rec;
+    // The moved record is found by its key id when it was given a new key since.
+    let from = readJson(recPath(mark.from));
+    if (!from && !existsSync(recPath(mark.from)) && mark.fromId) for (const f of keyFiles()) { const r = readJson(join(dir, f)); if (r?.keyId === mark.fromId) { from = r; break; } }
+    // A moved record that cannot be read decides nothing: fail closed.
+    if (!from) throw Object.assign(new Error("an unfinished combine cannot be read"), { code: "EINDEXLOCK" });
+    const next = from.combineOut?.id === mark.id ? from.combineOut.kept : { ...rec };
+    delete next.combineIn;
+    write(next);
+    return next;
+  }
+  function finishCombinesFile() {
+    for (const f of keyFiles()) {
+      const hash = f.slice(2, -5), rec = readJson(join(dir, f));
+      try {
+        if (rec?.combineIn) lockedRecord(hash, () => null);
+        else if (rec?.combineOut && !readJson(recPath(rec.combineOut.to))?.combineIn) mutateFile(hash, (r) => { if (!r?.combineOut) return { result: false }; delete r.combineOut; return { rec: r, result: true }; });
+      } catch (e) { log(`[credits] an unfinished combine is ended by the next use of its balance (${String(e?.message || e).slice(0, 80)})`); }
+    }
   }
   function mutateFile(hash, fn) {
     const out = lockedRecord(hash, (rec, write) => { const o = fn(rec); if (o.rec) write(o.rec); return o; });
@@ -969,7 +1007,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (n) log(`[credits] rewrote ${n} key record(s) with keyed buyer digests`);
     return n;
   }
-  if (!usePg) migrateBuyerDigestsFile();
+  if (!usePg) { finishCombinesFile(); finishCombinesFile(); migrateBuyerDigestsFile(); }
   const readRec = usePg ? async (hash) => { await readyP(); return pgGet(recId(hash)); } : load;
   const allKeys = usePg ? async () => { await readyP(); return pgKeys(); } : () => keyFiles().map((f) => ({ hash: f.slice(2, -5), rec: readJson(join(dir, f)) })).filter((x) => x.rec);
   const allKeysLite = usePg ? async () => { await readyP(); return pgKeysLite(); } : allKeys;
@@ -1097,6 +1135,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         for (const p of rec.payments) if (!isWalletPay(p) && Number(p.at) > at - windowMs && !(sessionId && p.session === sessionId)) n++;
         continue;
       }
+      if (rec.combinedInto) continue; // its payments are counted on the balance they moved to
       if (!(Date.parse(rec.createdAt) > at - windowMs)) continue;
       if (sessionId && Array.isArray(rec.sessions) && rec.sessions.includes(sessionId)) continue;
       n++;
@@ -1203,8 +1242,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
 
   // The answer for a session somebody already claimed: the key is never re-shown.
   // A top-up session answers what it added instead.
+  // A purchase whose balance was combined into another names its own key id
+  // and no amount: whoever holds only its link is not shown the kept balance.
   const claimedAnswer = (rec, sessionId = null) => {
-    const top = sessionId && Array.isArray(rec?.payments) ? rec.payments.find((p) => p.session === sessionId && p.kind === "topup") : null;
+    const paid = sessionId && Array.isArray(rec?.payments) ? rec.payments.find((p) => p.session === sessionId) : null;
+    const was = paid?.from || paid?.begunOn || null;
+    const top = paid?.kind === "topup" ? paid : null;
+    if (was) return { status: top ? "topped_up" : "claimed", keyId: was, combined: true, ...(top ? { addedUsd: creditCentsOf(top) / 100 } : {}), balanceUsd: null };
     if (top) return { status: "topped_up", keyId: rec.keyId, addedUsd: (Number(top.cents) || 0) / 100, balanceUsd: microToUsd(rec.balanceMicro) };
     return { status: "claimed", keyId: rec?.keyId || null, balanceUsd: rec ? microToUsd(rec.balanceMicro) : null };
   };
@@ -1231,7 +1275,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const refusedAnswer = (v) => { const a = refusedAnswerOf(v), o = refusalOutcome(v); return o === "blocked" ? { ...a, held: true } : o === "approval" ? { ...a, awaitingApproval: true } : a; };
   // Who bought: lowercased email and the card's fingerprint, whichever the
   // session carries, and how much of the payment Stripe has refunded already
-  // (cents). A read that fails leaves a field null; the other still matches.
+  // (cents). A payment that cannot be read throws (sessionUnread).
   // A payment made with something other than a card (stablecoins) has no card
   // fingerprint: the paying wallet's keyed digest stands in for it, so the
   // same checks match it; its country reads "" (no card issued anywhere).
@@ -1241,23 +1285,26 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function buyerOf(session, paymentIntent, { nothingPaid = false } = {}) {
     const email = emailKeyOf(session.customer_details?.email || session.customer_email);
     let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false, walletBlocked = false, listedWallet = null, chargeBilling = null;
+    if (!paymentIntent && !nothingPaid) throw sessionUnread({ code: "payment_not_named" });
     if (paymentIntent && stripe.paymentIntents?.retrieve) {
-      try {
-        const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
-        const wallet = walletOfCharge(pi?.latest_charge?.payment_method_details);
-        cardFingerprint = pi?.latest_charge?.payment_method_details?.card?.fingerprint || (wallet ? `wallet_${tagOf("wallet", wallet)}` : null);
-        // A listed wallet is carried to the claim's sanctions event only.
-        if (walletListed(wallet)) listedWallet = { address: wallet, network: String(pi?.latest_charge?.payment_method_details?.crypto?.network || "") || null, asset: String(pi?.latest_charge?.payment_method_details?.crypto?.token_currency || "") || null };
-        walletBlocked = walletBlockedHere(wallet);
-        // Where the card was issued ("" when the payment names none; null = unread).
-        const paidWith = pi?.latest_charge?.payment_method_details;
-        if (pi?.latest_charge) cardCountry = String(paidWith?.card?.country || paidWith?.link?.country || "").toUpperCase();
-        refundedCents = Math.max(0, Number(pi?.latest_charge?.amount_refunded) || 0);
-        flagged = chargeFlagged(pi?.latest_charge);
-        // The country and ZIP the payment itself carries: the location a sale
-        // is sourced to when the session collected none.
-        chargeBilling = billingOfAddress(pi?.latest_charge?.billing_details?.address);
-      } catch { /* the email still matches */ }
+      // The refund, wallet and sanctions checks all rest on this read: one
+      // that fails decides nothing, and the claim is made again.
+      let pi;
+      try { pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] }, { timeout: 8000, maxNetworkRetries: 1 }); } catch (e) { throw sessionUnread(e); }
+      if (!pi?.latest_charge || typeof pi.latest_charge !== "object") throw sessionUnread({ code: "charge_not_read" });
+      const wallet = walletOfCharge(pi?.latest_charge?.payment_method_details);
+      cardFingerprint = pi?.latest_charge?.payment_method_details?.card?.fingerprint || (wallet ? `wallet_${tagOf("wallet", wallet)}` : null);
+      // A listed wallet is carried to the claim's sanctions event only.
+      if (walletListed(wallet)) listedWallet = { address: wallet, network: String(pi?.latest_charge?.payment_method_details?.crypto?.network || "") || null, asset: String(pi?.latest_charge?.payment_method_details?.crypto?.token_currency || "") || null };
+      walletBlocked = walletBlockedHere(wallet);
+      // Where the card was issued ("" when the payment names none; null = unread).
+      const paidWith = pi?.latest_charge?.payment_method_details;
+      if (pi?.latest_charge) cardCountry = String(paidWith?.card?.country || paidWith?.link?.country || "").toUpperCase();
+      refundedCents = Math.max(0, Number(pi?.latest_charge?.amount_refunded) || 0);
+      flagged = chargeFlagged(pi?.latest_charge);
+      // The country and ZIP the payment itself carries: the location a sale
+      // is sourced to when the session collected none.
+      chargeBilling = billingOfAddress(pi?.latest_charge?.billing_details?.address);
     }
     const customer = typeof session.customer === "string" ? session.customer : session.customer?.id || null;
     return { email, cardFingerprint, cardDigest: cardDigestOf(cardFingerprint), cardCountry, customer, refundedCents, flagged, walletBlocked, listedWallet, chargeBilling };
@@ -1775,8 +1822,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // Claim-once on the database: the index row gains this session only when it
   // does not carry it yet (one conditional statement). Resolves the index
   // body when this call claimed it, null when another one did.
-  async function claimSessionPg(sessionId, hash) {
-    const r = await stateQuery(
+  // `c`: the transaction the claim belongs to (the record it names is written in the same one).
+  async function claimSessionPg(sessionId, hash, c = null) {
+    const r = await (c ? (q, v) => c.query(q, v) : stateQuery)(
       `INSERT INTO ${RT()} (collection, id, body) VALUES ($1, '_sessions', jsonb_build_object($2::text, $3::text))
        ON CONFLICT (collection, id) DO UPDATE SET body = ${RT()}.body || jsonb_build_object($2::text, $3::text), updated_at = now()
        WHERE NOT (${RT()}.body ? $2::text)
@@ -1814,8 +1862,21 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   // A warning recorded while this payment was being issued (the warning saw
   // no key yet, the claim saw no warning yet) freezes the key it now names.
+  // Never throws: the purchase stands, and its payment event asks again (warnedOnKey).
   async function warnedAfterIssue(paymentIntent) {
-    if (paymentIntent && await warnedPayment(paymentIntent)) await fraudWarning(paymentIntent).catch((e) => log(`[credits] fraud warning on ${paymentIntent} after issue not applied (${String(e?.message || e).slice(0, 80)}); Stripe delivers it again`));
+    try { if (paymentIntent && await warnedPayment(paymentIntent)) await fraudWarning(paymentIntent); }
+    catch (e) { log(`[credits] fraud warning on ${paymentIntent} after issue not applied (${String(e?.message || e).slice(0, 80)}); the payment's event asks again`); }
+  }
+  // The same check for a payment event, on the balance its session is on,
+  // whoever issued it and however often the event comes: a warning remembered
+  // and not on the balance yet is applied. One that cannot be read or applied
+  // throws, so the event is sent again.
+  async function warnedOnKey(keyId) {
+    const rec = (await liveKeyById(keyId))?.rec;
+    for (const pi of Array.isArray(rec?.paymentIntents) ? rec.paymentIntents : []) {
+      if ((Array.isArray(rec.fraudWarnings) ? rec.fraudWarnings : []).some((w) => w.pi === pi)) continue;
+      if (await warnedPayment(pi)) await fraudWarning(pi);
+    }
   }
 
   // ---- the one reveal of a key another claimer minted -----------------------
@@ -1914,23 +1975,64 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // Claim the key for a paid session: mints ONCE; later claims say "claimed".
   // `reveal`: the claimer's reveal nonce (the thanks page's cookie), which
   // alone opens a key another claimer minted first, once.
-  async function claim(sessionId, { reveal = null } = {}) {
+  // `event`: a payment event's claim (src/card-reversal-hooks.js), which throws
+  // when the warned check could not be made, also on a session claimed before.
+  async function claim(sessionId, { reveal = null, event = false } = {}) {
     const nd = typeof reveal === "string" && REVEAL_NONCE_RE.test(reveal) ? createHash("sha256").update(reveal).digest("hex") : null;
     const out = await claimOnce(sessionId, nd);
+    if (event && out?.keyId) await warnedOnKey(out.keyId);
+    if (event && out?.status === "claimed" && out.keyId && !out.combined) await keyMailCheck(out.keyId);
     if (nd && out?.status === "claimed" && out.keyId) {
       const key = await takeReveal(sessionId, nd).catch((e) => { log(`[credits] reveal read failed: ${String(e?.message || e).slice(0, 120)}`); return null; });
       if (key) return { status: "minted", key, keyId: out.keyId, balanceUsd: out.balanceUsd };
     }
     return out;
   }
+  // THE KEY MAIL. A record is written with `keyMailOwed` (the moment), taken off
+  // once the provider took the mail. A payment event that finds it still there
+  // waits for the mail being sent, asks to be sent again while it is young, and
+  // past KEY_MAIL_MS tells the buyer once how to get a key (credits-key-notice.js).
+  // A mail the provider refuses is counted (`keyMailRefused`) and given up at KEY_MAIL_TRIES.
+  const keyMailDone = (hash) => mutate(hash, (r) => { if (!r?.keyMailOwed) return { result: false }; delete r.keyMailOwed; return { rec: r, result: true }; });
+  async function keyMailCheck(keyId) {
+    const read = async () => { const hit = (await keysByKeyId(keyId))[0]; return hit?.rec?.keyMailOwed ? hit : null; };
+    let hit = await read();
+    for (let i = 0; hit && now() - hit.rec.keyMailOwed < KEY_MAIL_MS && i < 12; i++) { await sleepMs(250); hit = await read(); }
+    if (!hit) return;
+    if (now() - hit.rec.keyMailOwed < KEY_MAIL_MS) throw Object.assign(new Error("the key's mail is not known to have gone yet"), { statusCode: 503, retryEvent: true, code: "key_mail_pending" });
+    // Taken off first, so two deliveries tell it once; put back when it did not go.
+    const at = hit.rec.keyMailOwed;
+    if (!(await keyMailDone(hit.hash))) return;
+    const r = hit.rec;
+    // A key in use reached its buyer; one switched off is not offered, and a page that is not served is not linked.
+    if (r.disabled || Number(r.calls) > 0 || !r.email || !creditsHoldersServed()) return;
+    if (await sendEmail({ to: r.email, ...buildKeyOnPageEmail({ keyId, balanceUsd: microToUsd(r.balanceMicro), baseUrl }) }).catch(() => false)) { log(`[credits] key ${keyId}: its mail was never confirmed; its buyer was told how to get a key`); return; }
+    // Refused KEY_MAIL_TRIES times (an address that takes no mail): the mark stays off, so the
+    // event is answered and no later one mails. The balance and the key are as they were.
+    const refused = await mutate(hit.hash, (x) => {
+      if (!x || x.keyMailOwed) return { result: 0 };
+      const n = (Number(x.keyMailRefused) || 0) + 1;
+      return { rec: Object.assign(x, { keyMailRefused: n }, n < KEY_MAIL_TRIES ? { keyMailOwed: at } : {}), result: n };
+    });
+    if (refused >= KEY_MAIL_TRIES) {
+      // Given up only once the operator was told (true), or when this server sends no such
+      // mail (null): a notice that did not go puts the mark back, and the event is sent again.
+      const told = typeof onKeyMailGivenUp === "function" ? await Promise.resolve().then(() => onKeyMailGivenUp({ keyId, tries: refused })).catch(() => false) : null;
+      if (told !== false) { log(`[credits] key ${keyId}: the mail about its key was refused ${refused} times and is tried no more; the balance and the key are unchanged`); return; }
+      await mutate(hit.hash, (x) => (x && !x.keyMailOwed ? { rec: Object.assign(x, { keyMailOwed: at }), result: true } : { result: false }));
+    }
+    throw Object.assign(new Error("the mail about a key could not be sent"), { statusCode: 503, retryEvent: true, code: "key_mail_failed" });
+  }
   async function claimOnce(sessionId, nd) {
     if (typeof sessionId !== "string" || !SESSION_RE.test(sessionId)) return { status: "invalid" };
     if (usePg) await readyP();
     const idx = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
     if (isRefused(idx[sessionId])) return refusedAnswer(idx[sessionId]);
-    if (idx[sessionId]) return claimedAnswer(await readRec(idx[sessionId]), sessionId);
+    if (idx[sessionId]) return claimedAnswer(await liveRecOf(await readRec(idx[sessionId])), sessionId);
     let session;
-    try { session = await stripe.checkout.sessions.retrieve(sessionId); } catch { return { status: "not_found" }; }
+    // Only Stripe saying there is no such session is "not found": any other
+    // failed read decides nothing, and the claim is made again.
+    try { session = await stripe.checkout.sessions.retrieve(sessionId, {}, { timeout: 8000, maxNetworkRetries: 1 }); } catch (e) { if (sessionMissing(e)) return { status: "not_found" }; throw sessionUnread(e); }
     const packKey = session?.metadata?.credits_pack;
     const p = Object.hasOwn(CREDIT_PACKS, String(packKey)) ? CREDIT_PACKS[packKey] : null;
     // A session a promotion code took the whole price of completes with no
@@ -2022,15 +2124,26 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const taxIds = Array.isArray(session.customer_details?.tax_ids) ? session.customer_details.tax_ids.map((t) => ({ type: String(t?.type || ""), value: String(t?.value || "") })).filter((t) => t.value) : [];
     // Tax Stripe Tax computed and collected inside the price (CREDITS_PERSONAL_ALL).
     const taxCents = saleTaxCentsOf(session);
-    const rec = { keyId, balanceMicro: loadedMicro - refundedCreditMicro, loadedMicro, ...(refundedMicro ? { refundedMicro } : {}), spentMicro: 0, calls: 0, createdAt: new Date(now()).toISOString(), email, ...(emailDigestOf(email) ? { emailDigest: emailDigestOf(email) } : {}), ...(buyer.cardDigest ? { cardDigest: buyer.cardDigest } : {}), ...(buyer.customer ? { customer: buyer.customer } : {}), billing, consent, taxIds, ...(taxIdStatus ? { taxIdStatus } : {}), ...(taxCents ? { taxAtSale: true, taxCents, taxedMicro: loadedMicro - refundedCreditMicro } : {}), sessions: [sessionId], paymentIntents: paymentIntent ? [paymentIntent] : [], ...(pay ? { payments: [pay] } : {}), pack: packKey, lastUsedAt: null };
+    const rec = { keyId, balanceMicro: loadedMicro - refundedCreditMicro, loadedMicro, ...(refundedMicro ? { refundedMicro } : {}), spentMicro: 0, calls: 0, createdAt: new Date(now()).toISOString(), email, ...(emailDigestOf(email) ? { emailDigest: emailDigestOf(email) } : {}), ...(buyer.cardDigest ? { cardDigest: buyer.cardDigest } : {}), ...(buyer.customer ? { customer: buyer.customer } : {}), billing, consent, taxIds, ...(taxIdStatus ? { taxIdStatus } : {}), ...(taxCents ? { taxAtSale: true, taxCents, taxedMicro: loadedMicro - refundedCreditMicro } : {}), sessions: [sessionId], paymentIntents: paymentIntent ? [paymentIntent] : [], ...(pay ? { payments: [pay] } : {}), pack: packKey, ...(email && emailEnabled() ? { keyMailOwed: now() } : {}), lastUsedAt: null };
     note(rec, { k: "purchase", m: loadedMicro - refundedCreditMicro });
     if (usePg) {
-      // The record first (nobody holds its key yet), then the claim; a claim
-      // another container won in between leaves an orphan row, removed here.
-      await pgPutIfAbsent(recId(hash), rec);
-      const index = await claimSessionPg(sessionId, hash);
+      // The claim and its record in one transaction: a write that fails, or a
+      // claim another container won, leaves neither.
+      let index;
+      try {
+        index = await withStateTx(async (c) => {
+          const won = await claimSessionPg(sessionId, hash, c);
+          if (won) await c.query(`INSERT INTO ${RT()} (collection, id, body) VALUES ($1, $2, $3::jsonb)`, [COLL, recId(hash), JSON.stringify(rec)]);
+          return won;
+        });
+      } catch (e) {
+        // It may have landed with only the reply lost: the key exists nowhere
+        // but here, so the purchase goes on when the index names it.
+        const at = await pgGet("_sessions").catch(() => null);
+        if (at?.[sessionId] !== hash) throw e;
+        index = at;
+      }
       if (!index) {
-        await pgDel(recId(hash)).catch(() => {});
         const theirs = (await pgGet("_sessions")) || {};
         if (isRefused(theirs[sessionId])) return refusedAnswer(theirs[sessionId]);
         return claimedAnswer(theirs[sessionId] ? await pgGet(recId(theirs[sessionId])) : null);
@@ -2055,7 +2168,6 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // The sale is booked at what was paid (0 under a code that took it all).
     try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing, taxStatus: taxStatusOf(rec), source: cleanSaleSource(session.metadata?.source) }); } catch { /* accounting never breaks minting */ }
     noteCreditsOps("checkoutsCompleted");
-    await warnedAfterIssue(paymentIntent);
     if (email) {
       // The six ready examples (src/credits-start.js): a link opens one on the balance page and runs nothing.
       let links = [];
@@ -2064,9 +2176,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // Pasted into a terminal as it stands: the tool's own method, and nothing
       // a shell reads for itself (an unquoted ? in the address is a pattern to zsh).
       const firstCall = `curl -X POST ${baseUrl}/api/whois -H "Authorization: Bearer ${key}" -H "Content-Type: application/json" -d '{"domain":"example.com"}'`;
-      sendEmail({ to: email, subject: "Your Agent402 credits key",
+      const mailed = sendEmail({ to: email, subject: "Your Agent402 credits key",
         text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\n${claude ? `${claude}\n\n` : ""}Your key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\n${links.length ? `What do you want to get done? Each link opens a ready example with its price; nothing runs until you press the button.\n${links.map((l) => `${l.label}: ${l.url}`).join("\n")}\n\n` : ""}Use it on our paid tools (a few are paid from a crypto wallet instead: the memory and usage tools, and the ones that buy from an outside seller):\n${firstCall}\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to the payment method that paid: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled). ${PROMO_REFUND_SENTENCE}\nMore credits: add to this balance from your balance page and this key keeps working. Refund rules: ${baseUrl}/refunds#credits\n\n${creditsSalesEnabled() ? `Your balance, its history, top-ups and a new key if you lose this one: sign in with this email.\nCheck your balance any time at ${baseUrl}/credits/account\n` : ""}Questions or feedback? Write to ${CREDITS_HELP_EMAIL} with the subject "${creditsFeedbackSubject(keyId)}".\n\nAgent402`,
-        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2>${claude ? `<p style="font-size:15px"><strong>${claude.replace(`${baseUrl}/start#phone`, (u) => `<a href="${u}">${u}</a>`)}</strong></p>` : ""}<p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre>${links.length ? `<p><strong>What do you want to get done?</strong> Each link opens a ready example with its price; nothing runs until you press the button.</p><ul style="padding-left:20px;line-height:1.8">${links.map((l) => `<li><a href="${l.url}">${l.label}</a></li>`).join("")}</ul>` : ""}<p>Use it on our paid tools (a few are paid from a crypto wallet instead: the memory and usage tools, and the ones that buy from an outside seller):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">${firstCall}</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key). ${PROMO_REFUND_SENTENCE} · More credits: add to this balance from your balance page and this key keeps working · <a href="${baseUrl}/refunds#credits">Refund rules</a></p>${creditsSalesEnabled() ? `<p style="font-size:15px"><strong>Check your balance any time at <a href="${baseUrl}/credits/account">${baseUrl}/credits/account</a></strong></p>` : ""}<p style="color:#626970;font-size:13px">Questions or feedback? <a href="${creditsFeedbackHref(keyId)}">${CREDITS_HELP_EMAIL}</a></p></div>` }).catch(() => {}); // design-tokens: literal (email body)
+        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2>${claude ? `<p style="font-size:15px"><strong>${claude.replace(`${baseUrl}/start#phone`, (u) => `<a href="${u}">${u}</a>`)}</strong></p>` : ""}<p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre>${links.length ? `<p><strong>What do you want to get done?</strong> Each link opens a ready example with its price; nothing runs until you press the button.</p><ul style="padding-left:20px;line-height:1.8">${links.map((l) => `<li><a href="${l.url}">${l.label}</a></li>`).join("")}</ul>` : ""}<p>Use it on our paid tools (a few are paid from a crypto wallet instead: the memory and usage tools, and the ones that buy from an outside seller):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">${firstCall}</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key). ${PROMO_REFUND_SENTENCE} · More credits: add to this balance from your balance page and this key keeps working · <a href="${baseUrl}/refunds#credits">Refund rules</a></p>${creditsSalesEnabled() ? `<p style="font-size:15px"><strong>Check your balance any time at <a href="${baseUrl}/credits/account">${baseUrl}/credits/account</a></strong></p>` : ""}<p style="color:#626970;font-size:13px">Questions or feedback? <a href="${creditsFeedbackHref(keyId)}">${CREDITS_HELP_EMAIL}</a></p></div>` }); // design-tokens: literal (email body)
+      mailed.then((sent) => (sent === false ? null : keyMailDone(hash)), () => null).catch((e) => log(`[credits] key ${keyId}: its mail could not be noted as sent (${String(e?.code || e?.name || "error").slice(0, 40)})`));
     }
     receipt({ kind: "purchase", email, keyId, cents: paidCents, balanceMicro: rec.balanceMicro, paymentIntent, sessionId });
     log(`[credits] minted key ${keyId} ($${(p.cents / 100).toFixed(2)}) for session ${sessionId}`);
@@ -2074,11 +2187,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // browser: another claimer (the webhook) mints it, the key is sealed for
     // the thanks page, and this claimer is answered "claimed".
     const bound = String(session.metadata?.credits_reveal || "");
-    if (REVEAL_DIGEST_RE.test(bound) && !(nd && sameHex(nd, bound))) {
-      await keepReveal(sessionId, bound, key).catch((e) => log(`[credits] the key for session ${sessionId} could not be kept for its reveal (${String(e?.message || e).slice(0, 80)}); it was emailed`));
-      return { status: "claimed", keyId, balanceUsd: microToUsd(rec.balanceMicro) };
-    }
-    return { status: "minted", key, keyId, balanceUsd: microToUsd(rec.balanceMicro) };
+    const kept = REVEAL_DIGEST_RE.test(bound) && !(nd && sameHex(nd, bound));
+    if (kept) await keepReveal(sessionId, bound, key).catch((e) => log(`[credits] the key for session ${sessionId} could not be kept for its reveal (${String(e?.message || e).slice(0, 80)}); it was emailed`));
+    // Last: the key is mailed and kept by now, so a check that fails loses nothing.
+    await warnedAfterIssue(paymentIntent);
+    return kept ? { status: "claimed", keyId, balanceUsd: microToUsd(rec.balanceMicro) } : { status: "minted", key, keyId, balanceUsd: microToUsd(rec.balanceMicro) };
   }
   // Our own receipt for a purchase or a top-up (sales on, an email on file).
   function receipt(r) {
@@ -2102,10 +2215,36 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hit = (await keysByKeyId(keyId))[0];
     return hit ? hit.hash : null;
   }
+  // The balance a key id's money is on now: the key's own, or the one it was
+  // combined into (src/credits-combine.js), followed as often as it moved.
+  async function liveKeyById(keyId) {
+    let hit = (await keysByKeyId(String(keyId || "")))[0] || null;
+    for (let i = 0; hit?.rec?.combinedInto && i < 50; i++) hit = (await keysByKeyId(hit.rec.combinedInto.keyId))[0] || null;
+    return hit ? { hash: hit.hash, rec: hit.rec, keyId: hit.rec.keyId } : null;
+  }
+  // The live balance of a key id, changed under its lock by `fn(rec, keyId, hash)`.
+  // A record that was combined or given a new key between the lookup and the
+  // lock is looked up again; one that keeps moving throws (nothing changed).
+  // `none` answers a key id no record holds.
+  const balanceMoved = () => Object.assign(new Error("the balance moved while it was read; try again"), { statusCode: 503, retryEvent: true });
+  async function mutateLive(keyId, none, fn) {
+    for (let i = 0; i < 5; i++) {
+      const live = await liveKeyById(keyId);
+      if (!live) return none;
+      let moved = false;
+      const out = await mutate(live.hash, (rec) => { moved = !rec || rec.keyId !== live.keyId || Boolean(rec.combinedInto); return moved ? { result: null } : fn(rec, live.keyId, live.hash); });
+      if (!moved) return out;
+    }
+    throw balanceMoved();
+  }
+  const liveRecOf = async (rec) => (rec?.combinedInto ? (await liveKeyById(rec.keyId))?.rec || rec : rec);
   async function topUp({ session, sessionId, packKey, p, paymentIntent, buyer, keyId, account }) {
     const again = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
     if (isRefused(again[sessionId])) return refusedAnswer(again[sessionId]);
-    if (again[sessionId]) return claimedAnswer(await readRec(again[sessionId]), sessionId);
+    if (again[sessionId]) return claimedAnswer(await liveRecOf(await readRec(again[sessionId])), sessionId);
+    // The balance the checkout named. One combined into another since, also
+    // while the checks below run, is followed when the credit is written.
+    const begunOn = keyId;
     const country = billingOf(session, buyer)?.country || "";
     const hasTaxId = Array.isArray(session.customer_details?.tax_ids) && session.customer_details.tax_ids.some((t) => t?.value && (t.type === "eu_vat" || t.type === "gb_vat"));
     const paidCents = paidCentsOf(session, p.cents);
@@ -2124,8 +2263,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const markWithheld = async () => {
       if (!withheldAt || !account) return;
       try {
-        const h = await keyHashById(keyId);
-        if (h) await mutate(h, (rec) => { if (!rec || rec.keyId !== keyId || !recHasEmail(rec, emailKeyOf(account)) || rec.cryptoWithheld === withheldAt) return { result: null }; rec.cryptoWithheld = withheldAt; return { rec, result: null }; });
+        await mutateLive(begunOn, null, (rec) => { if (!recHasEmail(rec, emailKeyOf(account)) || rec.cryptoWithheld === withheldAt) return { result: null }; rec.cryptoWithheld = withheldAt; return { rec, result: null }; });
       } catch (e) { log(`[credits] session ${sessionId}: the region a refused top-up was billed in could not be left on key ${keyId} (${String(e?.message || e).slice(0, 80)}); the refusal goes on`); }
     };
     const refuse = async (prefix, why) => { await markWithheld(); return refuseAndRefund(sessionId, paymentIntent, prefix, why, null, { nothingPaid }); };
@@ -2150,17 +2288,24 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       }
       return refundedAnswer();
     }
-    const hash = await keyHashById(keyId);
+    let hash = null;
     const promo = promoCodeOf(session);
     const taxCents = saleTaxCentsOf(session);
     const agreed = (Array.isArray(session.custom_fields) ? session.custom_fields : []).some((f) => f?.key === "terms" && f?.dropdown?.value === "agreed");
     const agreedTerms = agreed && /^\d{4}-\d{2}-\d{2}$/.test(String(session.metadata?.terms || "")) ? String(session.metadata.terms) : null;
-    const entry = { pi: paymentIntent, cents: paidCents, ...(paidCents < p.cents ? { creditCents: p.cents } : {}), refundedCents: buyer.refundedCents, at: now(), kind: "topup", session: sessionId, pack: packKey, ...(paidCents < p.cents && promo ? { promo } : {}), ...(taxCents ? { taxCents } : {}) };
+    const entry = { pi: paymentIntent, cents: paidCents, ...(paidCents < p.cents ? { creditCents: p.cents } : {}), refundedCents: buyer.refundedCents, at: now(), kind: "topup", session: sessionId, pack: packKey,  ...(paidCents < p.cents && promo ? { promo } : {}), ...(taxCents ? { taxCents } : {}) };
     const addMicro = p.cents * 10_000 - creditMicroForMoney(entry, buyer.refundedCents);
     const us = usBuyer(session, buyer);
-    const out = hash ? await mutate(hash, (rec) => {
-      if (!rec || rec.keyId !== keyId) return { result: { why: "topup_target" } };
-      if (Array.isArray(rec.sessions) && rec.sessions.includes(sessionId)) return { result: { dup: true } };
+    // On the database the credit and the session's claim are one transaction
+    // (`inTx`): a claim that fails, or that another request won, credits
+    // nothing. `claimed`: this call won the claim, so the sale is its to book.
+    let claimed = null;
+    const claimIn = (at) => async (c) => { claimed = await claimSessionPg(sessionId, at, c); return claimed; };
+    const taken = Object.assign(new Error("the session was claimed by another request"), { code: "session_taken" });
+    const credit = () => mutateLive(begunOn, { why: "topup_target" }, (rec, liveId, at) => {
+      keyId = liveId; hash = at;
+      // Credited before and not claimed (the file store, or a build before the two were one write).
+      if (Array.isArray(rec.sessions) && rec.sessions.includes(sessionId)) return { result: { dup: true, email: rec.email, balanceMicro: rec.balanceMicro }, inTx: claimIn(at) };
       if (!account || !recHasEmail(rec, emailKeyOf(account)) || rec.disabled || (rec.refundRequest && !partialDone(rec.refundRequest)) || isStarterRec(rec)) return { result: { why: "topup_target" } };
       if (buyerUseOf(rec) === "personal" && us !== "yes") return { result: { why: us === "unread" ? "card_unread" : us === "region" ? "personal_region" : "personal_us_only" } };
       if ((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) + pendingMicroOf(rec) + p.cents * 10_000 > creditsBalanceMaxCents() * 10_000) return { result: { why: "balance_cap" } };
@@ -2175,7 +2320,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         const first = Array.isArray(rec.paymentIntents) ? rec.paymentIntents[0] || null : null;
         return [{ pi: first, cents: Math.round((Number(rec.loadedMicro) || 0) / 10_000), refundedCents: Math.round((Number(rec.refundedMicro) || 0) / 10_000), at: Date.parse(rec.createdAt) || 0, kind: "purchase", session: Array.isArray(rec.sessions) ? rec.sessions[0] || null : null }];
       })();
-      rec.payments = [...pays, entry];
+      rec.payments = [...pays, { ...entry, ...(liveId !== begunOn ? { begunOn } : {}) }];
       if (withheldAt) rec.cryptoWithheld = withheldAt;
       addPackLoaded(rec, p);
       rec.refundedMicro = rec.payments.reduce((a, x) => a + (Number(x.refundedCents) || 0) * 10_000, 0);
@@ -2194,25 +2339,32 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       rec.paymentIntents = [...(Array.isArray(rec.paymentIntents) ? rec.paymentIntents : []), ...(paymentIntent ? [paymentIntent] : [])];
       if ((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) >= lowLineOf(rec)) delete rec.lowNoticeAt;
       note(rec, { k: "topup", m: addMicro });
-      return { rec, result: { ok: true, email: rec.email, balanceMicro: rec.balanceMicro } };
-    }) : { why: "topup_target" };
+      return { rec, result: { ok: true, email: rec.email, balanceMicro: rec.balanceMicro }, inTx: async (c) => { if (!(await claimIn(at)(c))) throw taken; } };
+    });
+    let out;
+    try { out = await credit(); }
+    catch (e) {
+      if (!usePg) throw e;
+      const at = await pgGet("_sessions").catch(() => null);
+      if (e === taken) { if (!at) throw e; return isRefused(at[sessionId]) ? refusedAnswer(at[sessionId]) : claimedAnswer(at[sessionId] ? await liveRecOf(await readRec(at[sessionId])) : null, sessionId); }
+      // Landed with only the reply lost: this call's claim, so its sale is booked below.
+      const rec = claimed && hash && at?.[sessionId] === hash ? await readRec(hash) : null;
+      if (!rec) throw e;
+      claimed = at; out = { ok: true, email: rec.email, balanceMicro: rec.balanceMicro };
+    }
     if (out?.why === "card_unread") throw cardUnread();
     if (out?.why === "personal_us_only" || out?.why === "personal_region") { await markWithheld(); return refusePersonal(sessionId, paymentIntent, account, { nothingPaid }, out.why === "personal_region"); }
     if (out?.why) return refuse(out.why === "balance_cap" ? REFUSAL_KINDS.cap : REFUSAL_KINDS.topup, out.why);
-    if (usePg) {
-      const index = await claimSessionPg(sessionId, hash);
-      if (index) await throughIndex(index);
-    } else {
-      await claimSessionFile(sessionId, hash);
-    }
-    if (out?.dup) return claimedAnswer(await readRec(hash), sessionId);
+    if (usePg) { if (claimed) await throughIndex(claimed); }
+    else claimed = await claimSessionFile(sessionId, hash);
+    // Booked once: by the call whose claim landed, also when an earlier one credited it.
+    if (!claimed) return claimedAnswer(await readRec(hash), sessionId);
     try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing: billingOf(session, buyer), taxStatus: taxCents ? "collected" : taxStatusOf({ taxIdStatus }) }); } catch { /* accounting never breaks a top-up */ }
     noteCreditsOps("checkoutsCompleted");
-    await warnedAfterIssue(paymentIntent);
-    const rec = await readRec(hash);
     receipt({ kind: "topup", email: out.email, keyId, cents: paidCents, balanceMicro: out.balanceMicro, paymentIntent, sessionId });
     log(`[credits] topped up key ${keyId} ($${(p.cents / 100).toFixed(2)}) for session ${sessionId}`);
-    return claimedAnswer(rec, sessionId);
+    await warnedAfterIssue(paymentIntent);
+    return claimedAnswer(await readRec(hash), sessionId);
   }
 
   // A top-up checkout for a balance the signed-in buyer holds. The cap is
@@ -2230,6 +2382,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hash = await keyHashById(String(keyId || ""));
     const rec = hash ? await readRec(hash) : null;
     if (!rec || !account || !recHasEmail(rec, emailKeyOf(account))) throw Object.assign(new Error("No balance with that id is on this account."), { statusCode: 404, buyerSafe: true });
+    if (rec.combinedInto) throw bad(`This balance was combined into the balance with key id ${rec.combinedInto.keyId}. Add to that one.`);
     if (rec.disabled || (rec.refundRequest && !partialDone(rec.refundRequest))) throw bad("This balance is closed (refunded or switched off), so it cannot be topped up.");
     // Checked before any payment: a starter balance is promotional credit and never takes money.
     if (isStarterRec(rec)) throw bad(`A starter balance cannot be topped up. Buy credits as a new balance on this page. ${STARTER_NO_CASH_SENTENCE}`);
@@ -2281,6 +2434,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A key frozen while a payment that loaded it is questioned (a dispute or
     // a fraud warning, FROZEN) spends nothing, on a key or a connector grant.
     if (rec.disabled && FROZEN.has(rec.disabledReason)) return { result: { ok: false, reason: "frozen", balanceUsd: microToUsd(rec.balanceMicro) } };
+    if (rec.disabled && rec.disabledReason === COMBINED) return { result: { ok: false, reason: COMBINED, combinedInto: rec.combinedInto?.keyId || null } };
     if (rec.disabled) return { result: { ok: false, reason: "disabled", balanceUsd: microToUsd(rec.balanceMicro), ...(rec.disabledReason === "revoked" ? { revoked: true } : {}) } };
     // The holder's own limits (set on the balance page): a most per call, and
     // a most per UTC day counting what is spent and what is held.
@@ -2419,17 +2573,22 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // holds the key), under the grant's daily cap. Always a named hold, so the
   // settle or release finds the grant it counts against. Async on both backends.
   async function authorizeGrant(keyId, priceUsd, grant, runKey = null) {
-    const hash = await keyHashById(String(keyId || ""));
-    if (!hash) return { ok: false, reason: "unknown" };
     const need = usdToMicro(priceUsd);
-    const holdId = `${hash.slice(0, 12)}:${randomBytes(8).toString("hex")}`;
-    return mutate(hash, (rec) => (rec && rec.keyId === keyId ? authorizeOn(rec, hash, need, priceUsd, holdId, grant, runKey) : { result: { ok: false, reason: "unknown" } }));
+    // A grant bound to a balance combined into another pays from that one
+    // (its id stays, so a retry still finds its kept answer). A combine that
+    // lands between the lookup and the lock is followed by looking again.
+    for (let i = 0; ; i++) {
+      const live = await liveKeyById(keyId);
+      if (!live) return { ok: false, reason: "unknown" };
+      const { hash } = live;
+      const holdId = `${hash.slice(0, 12)}:${randomBytes(8).toString("hex")}`;
+      const a = await mutate(hash, (rec) => (rec && rec.keyId === live.keyId ? authorizeOn(rec, hash, need, priceUsd, holdId, grant, runKey) : { result: { ok: false, reason: "unknown" } }));
+      if (a.reason !== COMBINED || i >= 3) return a;
+    }
   }
   /** What a grant spent on its key today (USD), for the balance page. */
   async function grantSpentToday(keyId, grantId) {
-    const hash = await keyHashById(String(keyId || ""));
-    const rec = hash ? await readRec(hash) : null;
-    const g = rec?.grantDays?.[grantId];
+    const g = (await liveKeyById(keyId))?.rec?.grantDays?.[grantId];
     return g && g.d === utcDay(now()) ? microToUsd(Number(g.s) || 0) : 0;
   }
   /** What a signed-in connector app may read of its own account (the
@@ -2439,9 +2598,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
    *  (frozen, revoked or turned off), with no figure. Nothing else of the
    *  record leaves here. */
   async function grantAccount(keyId, grantId) {
-    const hash = await keyHashById(String(keyId || ""));
-    const rec = hash ? await readRec(hash) : null;
-    if (!rec || rec.keyId !== keyId) return null;
+    const rec = (await liveKeyById(keyId))?.rec;
+    if (!rec) return null;
     if (rec.disabled) return { unavailable: true };
     const day = utcDay(now());
     const g = rec.grantDays?.[grantId];
@@ -2453,7 +2611,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const idx = usePg ? (await readyP(), (await pgGet("_sessions")) || {}) : sessionsIdx();
     const hash = idx[sessionId];
     if (!hash || isRefused(hash)) return null;
-    const rec = await readRec(hash);
+    const rec = await liveRecOf(await readRec(hash));
     return rec?.email ? { keyId: rec.keyId, email: rec.email } : null;
   }
   // Final 200: the hold becomes spend. `chargeUsd` (the meter's actual x
@@ -2509,7 +2667,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return mutate(hash, (a) => chargeOn(a, priceUsd, slug));
   }
 
-  const balanceOf = (rec) => (rec ? { keyId: rec.keyId, ...(isStarterRec(rec) ? { starter: true, starterUsd: microToUsd(Number(rec.starter.micro) || 0), starterNote: STARTER_NO_CASH_SENTENCE } : {}), ...(buyerUseOf(rec) === "personal" ? { use: "personal" } : {}), balanceUsd: microToUsd(rec.balanceMicro), heldUsd: microToUsd(rec.heldMicro || 0), loadedUsd: microToUsd(rec.loadedMicro), spentUsd: microToUsd(rec.spentMicro), calls: rec.calls, createdAt: rec.createdAt, lastUsedAt: rec.lastUsedAt, disabled: !!rec.disabled, ...(rec.disabled && rec.disabledReason === "revoked" ? { revoked: true } : {}), ...(rec.limits && (rec.limits.dailyMicro || rec.limits.perCallMicro) ? { limits: { dailyUsd: microToUsd(rec.limits.dailyMicro || 0) || null, perCallUsd: microToUsd(rec.limits.perCallMicro || 0) || null } } : {}), ...(rec.refundRequest ? { refund: { state: rec.refundRequest.state === "done" ? "refunded" : "pending", amountUsd: (Number(rec.refundRequest.cents) || 0) / 100 } } : {}) } : null);
+  // What a combined balance's own key and page row say: where its money went.
+  const combinedIntoOf = (rec) => ({ keyId: rec.combinedInto.keyId, at: rec.combinedInto.at, movedUsd: microToUsd(rec.combinedInto.micro) });
+  const balanceOf = (rec) => (rec ? { keyId: rec.keyId, ...(isStarterRec(rec) ? { starter: true, starterUsd: microToUsd(Number(rec.starter.micro) || 0), starterNote: STARTER_NO_CASH_SENTENCE } : {}), ...(buyerUseOf(rec) === "personal" ? { use: "personal" } : {}), balanceUsd: microToUsd(rec.balanceMicro), heldUsd: microToUsd(rec.heldMicro || 0), loadedUsd: microToUsd(rec.loadedMicro), spentUsd: microToUsd(rec.spentMicro), calls: rec.calls, createdAt: rec.createdAt, lastUsedAt: rec.lastUsedAt, disabled: !!rec.disabled, ...(rec.disabled && rec.disabledReason === "revoked" ? { revoked: true } : {}), ...(rec.combinedInto ? { combinedInto: combinedIntoOf(rec) } : {}), ...(rec.limits && (rec.limits.dailyMicro || rec.limits.perCallMicro) ? { limits: { dailyUsd: microToUsd(rec.limits.dailyMicro || 0) || null, perCallUsd: microToUsd(rec.limits.perCallMicro || 0) || null } } : {}), ...(rec.refundRequest ? { refund: { state: rec.refundRequest.state === "done" ? "refunded" : "pending", amountUsd: (Number(rec.refundRequest.cents) || 0) / 100 } } : {}) } : null);
   function balance(keyString) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return answer(null);
     const rec = readRec(hashKey(keyString));
@@ -2592,7 +2752,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
    *  in the history and the sale on the books, as after any refund; the key's
    *  activity times are the owner's own and do not move. */
   async function repayDebt(keyId, { debt, usd, slug = null, write = false }) {
-    const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
+    const charged = String(keyId || "");
+    const micro = usdToMicro(usd), live = await liveKeyById(charged), hash = live?.hash || null;
+    keyId = live?.keyId || charged; // a balance combined since is repaid where its money went
     if (!debt || !(micro > 0)) return { refused: "that debt has no amount to repay" };
     const unknown = { result: { refused: "no key with that debt's key id" } };
     return hash ? mutate(hash, (rec) => {
@@ -2607,6 +2769,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!write) return { result: out(balanceMicro) };
       rec.balanceMicro = balanceMicro; rec.spentMicro = Math.max(0, (rec.spentMicro || 0) - micro);
       rec.repaid = { ...rec.repaid, [debt]: micro };
+      giveBackUsed(rec, micro, charged);
       if (Object.hasOwn(rec.byTool || {}, slug)) rec.byTool = { ...rec.byTool, [slug]: { ...rec.byTool[slug], m: Math.max(0, rec.byTool[slug].m - micro) } };
       note(rec, { k: "repaid", slug, m: micro });
       return { rec, result: out(balanceMicro) };
@@ -2743,9 +2906,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // The operator's switch. A disable records "operator" as the reason, which
   // no webhook path overrides or lifts: only this switch clears it.
   const operatorSwitch = (r, disabled) => { r.disabled = !!disabled; r.disabledReason = disabled ? "operator" : null; };
+  // A balance combined into another is switched where its money is; its own
+  // record stays closed.
   function setDisabled(keyId, disabled) {
-    if (usePg) return keysByKeyId(keyId).then((xs) => { const hit = xs[0]; return hit ? mutatePg(hit.hash, (r) => (r ? { rec: (operatorSwitch(r, disabled), r), result: true } : { result: false })) : false; });
-    for (const { hash, rec: r } of allKeys()) { if (r?.keyId === keyId) return mutateFile(hash, (x) => (x?.keyId === keyId ? { rec: (operatorSwitch(x, disabled), x), result: true } : { result: false })); }
+    if (usePg) return mutateLive(keyId, false, (r) => ({ rec: (operatorSwitch(r, disabled), r), result: true }));
+    const all = allKeys();
+    for (let i = 0, r; i < 50 && (r = all.find((x) => x.rec?.keyId === keyId)?.rec)?.combinedInto; i++) keyId = r.combinedInto.keyId;
+    for (const { hash, rec: r } of all) { if (r?.keyId === keyId) return mutateFile(hash, (x) => { if (x?.combinedInto) throw balanceMoved(); return x?.keyId === keyId ? { rec: (operatorSwitch(x, disabled), x), result: true } : { result: false }; }); }
     return false;
   }
 
@@ -2761,6 +2928,45 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // is recorded beside it, per payment (rec.disputes, below). Returns the
   // key id or null.
   const paidBy = (r, paymentIntent) => r && Array.isArray(r.paymentIntents) && r.paymentIntents.includes(paymentIntent);
+  // File store: a combine that stopped with the payment on neither record (its
+  // copy waits on the closed one, finishCombine) is ended here, so the event
+  // finds it without waiting for a restart. One that cannot be ended throws.
+  const paidRecordOf = (paymentIntent) => {
+    const look = () => allKeys().find((x) => paidBy(x.rec, paymentIntent)) || null;
+    const hit = look();
+    if (hit) return hit;
+    for (const x of allKeys()) if (x.rec.combineIn) lockedRecord(x.hash, () => null);
+    return look();
+  };
+  // The record a payment is on, changed under its lock by `run(rec, hash)`
+  // ({ rec?, result }); null when no key holds the payment. A payment moves
+  // with its balance (a new key, a combine): when it moved between the lookup
+  // and the lock it is looked up again, and one that cannot be pinned throws,
+  // so the event that asked is delivered again and never dropped.
+  // (retryEvent: the webhook leaves such an event unacknowledged,
+  // src/stripe-subscriptions.js.)
+  const PAYING_TRIES = 5;
+  let payingMisses = 0; // test seam: the next lookups find the payment moved
+  function onPaying(paymentIntent, run) {
+    let missed = false;
+    const locked = (hash) => (r) => { missed = payingMisses > 0 ? Boolean(payingMisses--) : !paidBy(r, paymentIntent); return missed ? { result: null } : run(r, hash); };
+    if (usePg) return (async () => {
+      for (let i = 0; i < PAYING_TRIES; i++) {
+        const hit = (await allKeys()).find((x) => paidBy(x.rec, paymentIntent));
+        if (!hit) return null;
+        const out = await mutatePg(hit.hash, locked(hit.hash));
+        if (!missed) return out;
+      }
+      throw balanceMoved();
+    })();
+    for (let i = 0; i < PAYING_TRIES; i++) {
+      const hit = paidRecordOf(paymentIntent);
+      if (!hit) return null;
+      const out = mutateFile(hit.hash, locked(hit.hash));
+      if (!missed) return out;
+    }
+    throw balanceMoved();
+  }
   // The record of one charged payment's refund total, kept per payment on a
   // key loaded more than once and as the key's total otherwise.
   function noteRefundedTo(rec, pi, targetCents) {
@@ -2886,10 +3092,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   const onKeyPaidBy = (paymentIntent, step) => {
     if (!paymentIntent) return answer(null);
-    const run = (r) => { const out = paidBy(r, paymentIntent) ? step(r) : null; return out ? { rec: r, result: out } : { result: null }; };
-    if (usePg) return allKeys().then((xs) => { const hit = xs.find((x) => paidBy(x.rec, paymentIntent)); return hit ? mutatePg(hit.hash, run) : null; });
-    for (const { hash, rec: r } of allKeys()) { if (paidBy(r, paymentIntent)) return mutateFile(hash, run); }
-    return null;
+    return onPaying(paymentIntent, (r) => { const out = step(r); return out ? { rec: r, result: out } : { result: null }; });
   };
   /** A refund of this payment was told of and its charge could not be read: the credit it names is kept from spending. Answers the key id or null. */
   function holdUnreadRefund(paymentIntent, { amountRefundedCents = null } = {}) {
@@ -2962,7 +3165,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // "wallet-listed": a wallet that paid into the key was found on the
   // sanctions list (freezeForListedWallet). It ranks with an operator's own
   // disable, so no other cause replaces it, and nothing here lifts it.
-  const CAUSE_RANK = { operator: 3, "wallet-listed": 3, "fraud-warning": 2, revoked: 2, refunded: 2, "refund-requested": 2, "refunded-winddown": 2, disputed: 1 };
+  // "combined": the money moved to another balance; nothing replaces or lifts it.
+  const CAUSE_RANK = { [COMBINED]: 4, operator: 3, "wallet-listed": 3, "fraud-warning": 2, revoked: 2, refunded: 2, "refund-requested": 2, "refunded-winddown": 2, disputed: 1 };
   // Of a charge's refunded total moving from `before` to `after` cents: the
   // cents a refund request on the key already took off the balance for that
   // payment. A request handed back to the balance took nothing.
@@ -3048,11 +3252,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       log(`[credits] key ${r.keyId} disabled (${reason}, ${paymentIntent}${r.disabledReason !== reason ? `; kept ${r.disabledReason}` : ""})`);
       return r.keyId;
     };
-    if (usePg) return allKeys().then((xs) => { const hit = xs.find((x) => paidBy(x.rec, paymentIntent)); return hit ? mutatePg(hit.hash, (r) => (paidBy(r, paymentIntent) ? { rec: r, result: clawback(r) } : { result: null })) : null; });
-    for (const { hash, rec: r } of allKeys()) {
-      if (paidBy(r, paymentIntent)) return mutateFile(hash, (x) => (paidBy(x, paymentIntent) ? { rec: x, result: clawback(x) } : { result: null }));
-    }
-    return null;
+    return onPaying(paymentIntent, (r) => ({ rec: r, result: clawback(r) }));
   }
 
   // DISPUTES, kept per payment (a charge carries at most one dispute):
@@ -3156,9 +3356,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // The key a payment loaded, its record changed under its lock by `decide`
   // ({ rec?, result }).
   function onPayingKey(paymentIntent, decide) {
-    if (usePg) return allKeys().then((xs) => { const hit = xs.find((x) => paidBy(x.rec, paymentIntent)); return hit ? mutatePg(hit.hash, (r) => (paidBy(r, paymentIntent) ? decide(r) : { result: null })) : null; });
-    for (const { hash, rec } of allKeys()) { if (paidBy(rec, paymentIntent)) return mutateFile(hash, (r) => (paidBy(r, paymentIntent) ? decide(r) : { result: null })); }
-    return null;
+    return onPaying(paymentIntent, decide);
   }
 
   // A dispute closed in our favor (won, or an inquiry closed without a
@@ -3328,8 +3526,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const had = Number(p.refundedCents) || 0;
       // A share a lost dispute returned to the card is never refunded again.
       const moneyLeft = Math.max(0, (Number(p.cents) || 0) - had - (Number(p.lostCents) || 0));
+      // What calls had spent of it before its balance was combined with
+      // another is never refunded (unspentCapCents; no cap otherwise).
+      const unspent = unspentCapCents(p);
       if (isWalletPay(p)) {
-        const share = Math.min(left, moneyLeft);
+        const share = Math.min(left, moneyLeft, unspent);
         // IF THE SERVICE STOPS, the unspent share a wallet paid for is repaid
         // too (/terms): never by this server, which sends no stablecoin. It
         // is planned as a part of its own, booked as owed in the refund
@@ -3339,7 +3540,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         left -= share; continue;
       }
       if (p.creditCents == null) {
-        const take = Math.min(left, moneyLeft);
+        const take = Math.min(left, moneyLeft, unspent);
         if (take > 0) { parts.push({ pi: p.pi || null, cents: take, targetCents: had + take, state: "pending" }); left -= take; }
         continue;
       }
@@ -3348,7 +3549,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // payment nothing was paid for takes its credits and refunds nothing.
       const paid = Number(p.cents) || 0, credit = creditCentsOf(p);
       const creditsLeft = paid > 0 ? Math.floor((moneyLeft * credit) / paid) : (had || Number(p.lostCents) ? 0 : credit);
-      const takeCredits = Math.min(left, creditsLeft);
+      const takeCredits = Math.min(left, creditsLeft, unspent);
       const money = paid > 0 && credit > 0 ? Math.min(moneyLeft, Math.ceil((takeCredits * paid) / credit)) : 0;
       if (money > 0) parts.push({ pi: p.pi || null, cents: money, targetCents: had + money, state: "pending" });
       left -= takeCredits;
@@ -3467,6 +3668,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const windDown = cause === "winddown";
     const start = await mutate(hash, (rec) => {
       if (!rec) return { result: { status: "unknown" } };
+      // Its money is on the balance it was combined into, and is refunded from there.
+      if (rec.combinedInto) return { result: windDown ? { status: "skipped", keyId: rec.keyId, reason: COMBINED } : { status: "combined", keyId: rec.keyId, combinedInto: rec.combinedInto.keyId } };
       // A starter balance is promotional credit: it is never refunded, and the key keeps working.
       if (isStarterRec(rec)) return { result: { status: "promotional", keyId: rec.keyId } };
       // A key frozen because a wallet that paid into it is on the sanctions
@@ -3985,19 +4188,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!keyId) {
       // One made by hand names no request: only its failure can matter here.
       if (st !== "failed" && st !== "canceled") return answer(null);
-      const undo = (rec) => { const did = paidBy(rec, pi) && rec.refundRequest ? handRefundFailed(rec, { pi, id, st }) : null; return did ? { rec, result: did === "noted" ? null : rec.keyId } : { result: null }; };
-      if (usePg) return allKeys().then((xs) => { const hit = xs.find((x) => paidBy(x.rec, pi)); return hit ? mutatePg(hit.hash, undo) : null; });
-      for (const { hash, rec } of allKeys()) { if (paidBy(rec, pi)) return mutateFile(hash, undo); }
-      return null;
+      return onPaying(pi, (rec) => { const did = rec.refundRequest ? handRefundFailed(rec, { pi, id, st }) : null; return did ? { rec, result: did === "noted" ? null : rec.keyId } : { result: null }; });
     }
     const step = (rec) => {
       if (!rec?.refundRequest || rec.keyId !== keyId || !paidBy(rec, pi)) return { result: null };
       const changed = applyRefundOn(rec, { keyId, pi, id, st });
       return changed ? { rec, result: changed === "noted" ? null : keyId } : { result: null };
     };
-    if (usePg) return keysByKeyId(keyId).then((xs) => { const hit = xs[0]; return hit ? mutatePg(hit.hash, step) : null; });
-    for (const { hash, rec } of allKeys()) { if (rec?.keyId === keyId) return mutateFile(hash, step); }
-    return null;
+    return onPaying(pi, step);
   }
 
   // On the database, a settle or release after the answer is a promise nobody
@@ -4190,9 +4388,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today. It resets at 00:00 UTC; raise the cap on your balance page to keep going now.`
         : a.reason === "frozen" ? "This credits balance is on hold while a payment that loaded it is reviewed, so it cannot pay for calls right now."
         : a.reason === "unknown" ? `Unknown credits key: no balance matches it. Check that the whole key was sent (it is shown once after a purchase and emailed)${creditsSalesEnabled() ? `, or sign in at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH} to issue a new key or buy credits` : ""}.` : a.reason === "disabled" ? "This credits key is disabled."
+        : a.reason === COMBINED ? combinedKeyText(a.combinedInto, baseUrl)
         : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
         : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.` : MALFORMED_KEY_MESSAGE;
-      return res.status(402).json({ error: `${said} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, balanceUsd: a.balanceUsd ?? null, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
+      return res.status(402).json({ error: `${said} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, balanceUsd: a.balanceUsd ?? null, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...(a.combinedInto ? { combinedInto: a.combinedInto } : {}), ...creditsTopupFields(baseUrl) });
     };
     const arm = (req, res, next, a, item, heldShared = false) => {
       if (!a.ok) {
@@ -4486,8 +4685,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
    *  (src/form-inbox.js) is sent only to this address. */
   async function emailOfKeyId(keyId) {
     if (typeof keyId !== "string" || !keyId) return null;
-    const rec = (await keysByKeyId(keyId))[0]?.rec;
-    return rec && rec.keyId === keyId && !rec.disabled && !closingRequest(rec) && typeof rec.email === "string" && rec.email ? rec.email : null;
+    const rec = (await liveKeyById(keyId))?.rec;
+    return rec && !rec.disabled && !closingRequest(rec) && typeof rec.email === "string" && rec.email ? rec.email : null;
   }
   /** The account email a key id was bought with, whatever the key's state
    *  (disabled, refunding), or null: for the operator ending that account's
@@ -4575,16 +4774,18 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const setReview = (hash, patch) => mutate(hash, (rec) => (rec?.fraudReview ? { rec: (rec.fraudReview = { ...rec.fraudReview, ...patch }, rec), result: true } : { result: null }));
   async function fraudWarning(paymentIntent, { warningId = null, caseType = null } = {}) {
     if (!paymentIntent) return { status: "unknown" };
-    let hit = (await allKeys()).find((x) => paidBy(x.rec, paymentIntent));
+    const look = async () => (usePg ? (await allKeys()).find((x) => paidBy(x.rec, paymentIntent)) : paidRecordOf(paymentIntent));
+    let hit = await look();
     if (!hit) {
       // No key yet: remember the payment (a later claim on it issues nothing),
       // then look again for a key minted meanwhile (the claim checks after it mints).
       await rememberWarned(paymentIntent, warningId);
-      hit = (await allKeys()).find((x) => paidBy(x.rec, paymentIntent));
+      hit = await look();
       if (!hit) { log(`[credits] fraud warning on ${paymentIntent} before any key; a claim on it is refused and refunded`); return { status: "unknown", remembered: true }; }
     }
-    const first = await mutate(hit.hash, (r) => {
-      if (!paidBy(r, paymentIntent)) return { result: null };
+    let at = hit.hash;
+    const first = await onPaying(paymentIntent, (r, hash) => {
+      at = hash;
       const seen = Array.isArray(r.fraudWarnings) ? r.fraudWarnings : [];
       if (!seen.some((w) => w.pi === paymentIntent)) r.fraudWarnings = [...seen, { pi: paymentIntent, at: new Date(now()).toISOString(), ...(warningId ? { id: String(warningId).slice(0, 64) } : {}) }].slice(-10);
       // A key already frozen by a dispute keeps that cause: the dispute's
@@ -4600,11 +4801,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const review = first.review;
     if (!review || review.state !== "owed" || review.pi !== paymentIntent) return { status: "frozen", keyId: first.keyId };
     if (cardCasePath(caseType) !== "automatic" || !efwAutoRefund()) return { status: "frozen", keyId: first.keyId, owed: true };
-    const rec = await readRec(hit.hash);
+    const rec = await readRec(at);
     if (!rec) return { status: "unknown" };
     if (inFlight(rec)) return { status: "in_flight", keyId: rec.keyId };
     const plan = refundPlan(rec);
-    if (plan.cents === 0) { await setReview(hit.hash, { state: "nothing", decidedAt: now() }); return { status: "nothing_to_refund", keyId: rec.keyId }; }
+    if (plan.cents === 0) { await setReview(at, { state: "nothing", decidedAt: now() }); return { status: "nothing_to_refund", keyId: rec.keyId }; }
     // Without review, only the warned payment's own card charge is ever refunded.
     if (plan.parts.some((p) => p.pi !== paymentIntent)) { log(`[credits] key ${rec.keyId}: fraud-warning refund spans other payments; owed for approval`); return { status: "frozen", keyId: rec.keyId, owed: true }; }
     // The day's automatic total, shared across servers.
@@ -4616,7 +4817,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return { status: "frozen", keyId: rec.keyId, owed: true };
     }
     let r;
-    try { r = await requestRefundOf(hit.hash); }
+    try { r = await requestRefundOf(at); }
     catch (e) { await shared.counterAdd("credits-efw-auto", day, -plan.cents, 2 * DAY_MS, { now: now() }); throw e; }
     if (r.status === "in_flight") { await shared.counterAdd("credits-efw-auto", day, -plan.cents, 2 * DAY_MS, { now: now() }); return r; }
     // Only a refund that was sent (refunded, or pending at the card network)
@@ -4627,13 +4828,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if ((r.status !== "refunded" && r.status !== "pending") || r.awaitingApproval === true) {
       await shared.counterAdd("credits-efw-auto", day, -plan.cents, 2 * DAY_MS, { now: now() });
       // Held as blocked property (a listed wallet): decided, nothing sent.
-      if (r.status === "blocked") { await setReview(hit.hash, { state: "blocked", decidedAt: now() }); return { ...r }; }
-      if (r.status === "disputed") await setReview(hit.hash, { state: "disputed" });
-      else if (r.status === "nothing_to_refund") await setReview(hit.hash, { state: "nothing", decidedAt: now() });
+      if (r.status === "blocked") { await setReview(at, { state: "blocked", decidedAt: now() }); return { ...r }; }
+      if (r.status === "disputed") await setReview(at, { state: "disputed" });
+      else if (r.status === "nothing_to_refund") await setReview(at, { state: "nothing", decidedAt: now() });
       log(`[credits] key ${rec.keyId}: fraud-warning refund not sent (${r.status}); ${r.status === "disputed" ? "the dispute decides it" : "owed for approval"}`);
       return { status: r.status, keyId: rec.keyId, ...(r.status === "nothing_to_refund" ? {} : { owed: true }) };
     }
-    await setReview(hit.hash, { state: "sent-on-warning", cents: plan.cents, decidedAt: now() });
+    await setReview(at, { state: "sent-on-warning", cents: plan.cents, decidedAt: now() });
     log(`[credits] key ${rec.keyId}: fraud-warning refund of $${(plan.cents / 100).toFixed(2)} sent to ${paymentIntent} (${r.status})`);
     return { ...r, auto: true };
   }
@@ -4683,16 +4884,21 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // A revoked key ends what was made from it (the connector's grants, through
   // onRevoked), on every revocation of it, so a hook that failed once is run
   // again by the next. A hook's failure never changes the answer.
+  const combinedIdsOf = (rec) => (Array.isArray(rec?.combinedFrom) ? rec.combinedFrom.map((c) => c.keyId) : []);
   const afterRevoke = async (keyId) => {
     if (!keyId || typeof onRevoked !== "function") return;
-    try { await onRevoked({ keyId }); } catch (e) { log(`[credits] key ${keyId} revoked, its grants were not ended: ${String(e?.message || e).slice(0, 160)}`); }
+    let ids = [keyId];
+    try { ids = [keyId, ...combinedIdsOf((await keysByKeyId(keyId))[0]?.rec)]; } catch { /* its own at least */ }
+    for (const id of ids) try { await onRevoked({ keyId: id }); } catch (e) { log(`[credits] key ${keyId} revoked, its grants were not ended: ${String(e?.message || e).slice(0, 160)}`); }
   };
   async function revokeByKey(keyString) {
     if (typeof keyString === "string" && KEY_RE.test(keyString)) {
       let revokedId = null, waiting = false;
       await mutate(hashKey(keyString), (r) => {
         revokedId = r && r.keyId ? r.keyId : null;
-        if (!r) return { result: null };
+        // A combined key stopped already, and the apps that paid from it pay
+        // from the kept balance: only that balance's key ends them.
+        if (!r || r.combinedInto) { revokedId = null; return { result: null }; }
         if (topupSettling(r)) { waiting = true; revokedId = null; return { rec: holdTopupsForRevoke(r), result: null }; }
         // Revocation is its own mark: a freeze with another cause (a refund,
         // a fraud warning) may name the key's state, never undo this.
@@ -4713,9 +4919,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function revokeFor(keyId, email) {
     const hit = await ownedRec(keyId, email);
     if (!hit) return { status: "unknown" };
-    let waiting = false;
-    await mutate(hit.hash, (r) => {
+    let waiting = false, into = hit.rec.combinedInto || null;
+    if (!into) await mutate(hit.hash, (r) => {
       if (!r || !recHasEmail(r, emailKeyOf(email))) return { result: null };
+      if (r.combinedInto) { into = r.combinedInto; return { result: null }; }
       if (topupSettling(r)) { waiting = true; return { rec: holdTopupsForRevoke(r), result: null }; }
       const first = !r.revokedAt;
       if (first) r.revokedAt = isoNow();
@@ -4723,6 +4930,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       disableFor(r, "revoked"); note(r, { k: "revoked" });
       return { rec: r, result: true };
     });
+    // Its key stopped already; the money and the apps are on the kept balance, whose key the holder revokes by its own id.
+    if (into) return { status: "combined", keyId, combinedInto: (await liveKeyById(keyId))?.keyId || into.keyId };
     if (waiting) return { status: "in_flight", keyId };
     await afterRevoke(keyId);
     return { status: "revoked", keyId };
@@ -4779,7 +4988,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const history = Array.isArray(rec.history) ? rec.history : [];
     const rows = history.slice(-n).reverse().map((h) => ({ at: new Date(Number(h.t) || 0).toISOString(), type: String(h.k || ""), tool: h.slug ?? null, amountUsd: microToUsd(Number(h.m) || 0) }));
     const holds = Object.values(rec.holds || {}).map((h) => ({ at: new Date(Number(h.at) || 0).toISOString(), type: "hold", tool: h?.s?.slug ?? null, amountUsd: microToUsd(Number(h.m) || 0) }));
-    const grants = typeof grantsOf === "function" ? await Promise.resolve(grantsOf(rec.keyId)).catch(() => []) : [];
+    const grants = [];
+    if (typeof grantsOf === "function" && !rec.combinedInto) for (const id of [rec.keyId, ...combinedIdsOf(rec)]) pushAll(grants, (await Promise.resolve(grantsOf(id)).catch(() => [])) || []);
     const apps = (Array.isArray(grants) ? grants : []).map((g) => {
       const d = grantDayOf(rec, g.id, t);
       const capMicro = usdToMicro(Number(g.capUsd) || 0);
@@ -4794,10 +5004,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   /** Turn the low-balance notice off (or on) for a balance; by key id. */
   async function setLowNotice(keyId, on) {
-    const hash = await keyHashById(String(keyId || ""));
-    if (!hash) return false;
-    return !!(await mutate(hash, (rec) => {
-      if (!rec || rec.keyId !== keyId) return { result: false };
+    const live = await liveKeyById(keyId);
+    if (!live) return false;
+    return !!(await mutate(live.hash, (rec) => {
+      if (!rec || rec.keyId !== live.keyId) return { result: false };
       if (on) delete rec.lowNoticeOff; else rec.lowNoticeOff = new Date(now()).toISOString();
       return { rec, result: true };
     }));
@@ -4814,9 +5024,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const next = hashKey(key);
     const move = (rec) => {
       if (!rec || rec.keyId !== keyId || !recHasEmail(rec, emailKeyOf(email))) return { status: "unknown" };
+      if (rec.combinedInto) return { status: "combined", into: rec.combinedInto.keyId };
       if (inFlight(rec)) return { status: "in_flight" };
       const out = { ...rec, rotatedAt: new Date(now()).toISOString() };
-      delete out.holds; delete out.settledHolds;
+      delete out.holds; delete out.settledHolds; delete out.keyMailOwed; delete out.keyMailRefused;
       note(out, { k: "key" });
       return { status: "ok", rec: out };
     };
@@ -4858,10 +5069,100 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         }).catch((e) => log(`[credits] key ${keyId}: the claim index could not follow the new key (${String(e?.message || e).slice(0, 80)})`));
       }
     }
-    if (r.status !== "ok") return { status: r.status };
+    if (r.status !== "ok") return r.status === "combined" ? r : { status: r.status };
     log(`[credits] key ${keyId}: a new key was issued from the balance page; the old key no longer works`);
     try { onNewKey?.({ keyId, email: r.rec.email }); } catch { /* a notice never breaks the move */ }
     return { status: "issued", key, keyId, balanceUsd: microToUsd(r.rec.balanceMicro) };
+  }
+  // COMBINE TWO BALANCES of one signed-in email (src/credits-combine.js):
+  // the money, payments and figures of `moveId` move to `keepId`, whose key,
+  // limits and settings stay; the other key stops. Both records are locked in
+  // one order (by hash) and written together, so a debit, a refund or a second
+  // combine lands wholly before it or wholly after. Asked again once done, it
+  // answers done and moves nothing. Nothing is a sale, a refund or a load: no
+  // accounting hook runs. `plan` answers what would happen and writes nothing.
+  // Answers { status: "combined" | "ready", ... } or the refusal's status.
+  const combineRefusal = (k, m, at) => {
+    if (k.disabled || m.disabled) return { status: "closed" };
+    if (isStarterRec(k) || isStarterRec(m)) return { status: "starter" };
+    if (inFlight(k) || inFlight(m)) return { status: "in_flight" };
+    if (topupsHeldOff(k) || topupsHeldOff(m)) return { status: "in_flight" };
+    // A finished refund that left wallet-bought credit on the kept balance is
+    // closed business; one on the balance that would close can still be told
+    // of by the payment provider under its own key id.
+    if ((k.refundRequest && !partialDone(k.refundRequest) && k.refundRequest.state !== "returned") || m.refundRequest) return { status: "refund" };
+    if ([k, m].some((r) => Object.keys(r.unreadRefunds || {}).length || handOwedOf(r).length)) return { status: "refund" };
+    if ([k, m].some((r) => disputeHolds(r) || r.fraudReview?.state === "owed" || r.fraudReview?.state === "disputed")) return { status: "disputed" };
+    if ([k, m].some((r) => outstandingCampaigns(r).length)) return { status: "campaign" };
+    if ([k, m].some((r) => creditListedForReport(r, at))) return { status: "listed" };
+    if (buyerUseOf(k) !== buyerUseOf(m)) return { status: "use" };
+    const tax = taxMismatch(k, m);
+    if (tax) return { status: "tax", why: tax };
+    const sum = n0(k.balanceMicro) + n0(m.balanceMicro), cap = creditsBalanceMaxCents() * 10_000;
+    if (sum > cap) return { status: "over_cap", sumUsd: microToUsd(sum), capUsd: cap / 1e6 };
+    return null;
+  };
+  const n0 = (v) => Number(v) || 0;
+  // Test seam: throws after the named file write, as a crash there would leave it.
+  let combineCrashAt = null;
+  async function combineBalances(keepId, moveId, email, { plan = false } = {}) {
+    const e = emailKeyOf(email);
+    if (keepId === moveId) return { status: "same" };
+    const [k0, m0] = [await ownedRec(keepId, email), await ownedRec(moveId, email)];
+    if (!k0 || !m0) return { status: "unknown" };
+    const done = (k, m) => ({ status: "combined", keepId, moveId, movedUsd: microToUsd(m.combinedInto.micro), balanceUsd: microToUsd(k.balanceMicro), finalUsd: microToUsd(walletFinalMicro(k)) });
+    // `k` and `m` as locked. Decided once, for both stores.
+    const decide = (k, m) => {
+      if (!k || !m || k.keyId !== keepId || m.keyId !== moveId || !recHasEmail(k, e) || !recHasEmail(m, e)) return { result: { status: "in_flight" } };
+      if (m.combinedInto?.keyId === keepId) return { result: { ...done(k, m), already: true } };
+      const at = now(), no = combineRefusal(k, m, at);
+      if (no) return { result: no };
+      const next = combineRecords(k, m, { at, paymentsOf, disputesOf, note });
+      if (n0(next.kept.balanceMicro) >= lowLineOf(next.kept)) delete next.kept.lowNoticeAt;
+      if (plan) return { result: { status: "ready", keepId, moveId, movedUsd: microToUsd(n0(m.balanceMicro)), balanceUsd: microToUsd(next.kept.balanceMicro), finalUsd: microToUsd(walletFinalMicro(next.kept)) } };
+      return { ...next, result: done(next.kept, next.moved) };
+    };
+    const sids = Array.isArray(m0.rec.sessions) ? m0.rec.sessions : [];
+    let out;
+    if (usePg) {
+      out = await withStateTx(async (c) => {
+        const at = {};
+        for (const hash of [k0.hash, m0.hash].sort()) at[hash] = (await c.query(`SELECT body FROM ${RT()} WHERE collection = $1 AND id = $2 FOR UPDATE`, [COLL, recId(hash)])).rows[0]?.body ?? null;
+        const d = decide(at[k0.hash], at[m0.hash]);
+        if (!d.kept) return d;
+        for (const [hash, rec] of [[k0.hash, d.kept], [m0.hash, d.moved]]) await c.query(`UPDATE ${RT()} SET body = $3::jsonb, updated_at = now() WHERE collection = $1 AND id = $2`, [COLL, recId(hash), JSON.stringify(rec)]);
+        for (const sid of at[m0.hash].sessions || []) await c.query(`UPDATE ${RT()} SET body = body || jsonb_build_object($2::text, $3::text), updated_at = now() WHERE collection = $1 AND id = '_sessions' AND body->>$2::text = $4`, [COLL, String(sid), k0.hash, m0.hash]);
+        return d;
+      });
+      // The closed record first: a mirror cut short never shows the money twice.
+      if (out.kept) { through(recPath(m0.hash), out.moved); through(recPath(k0.hash), out.kept); }
+    } else {
+      const [first, second] = [k0.hash, m0.hash].sort();
+      out = lockedRecord(first, (a, writeA) => lockedRecord(second, (b, writeB) => {
+        const keptFirst = first === k0.hash, [k, m] = keptFirst ? [a, b] : [b, a], [writeK, writeM] = keptFirst ? [writeA, writeB] : [writeB, writeA];
+        const d = decide(k, m);
+        if (!d.kept) return d;
+        const id = randomBytes(8).toString("hex");
+        const step = (name) => { if (combineCrashAt === name) { combineCrashAt = null; cache.clear(); throw new Error(`injected stop after ${name}`); } };
+        writeK({ ...k, combineIn: { id, from: m0.hash, fromId: moveId } }); step("marked");
+        try { writeM({ ...d.moved, combineOut: { id, to: k0.hash, kept: d.kept } }); } catch (err) { try { writeK(k); } catch { /* the mark is dropped by its next lock */ } throw err; }
+        step("moved");
+        writeK(d.kept); step("kept");
+        try { writeM(d.moved); } catch { /* the copy is dropped at the next start */ }
+        return d;
+      }));
+    }
+    if (!out.kept) return out.result;
+    if (!usePg && sids.length) {
+      await updateJsonIndex(SESSIONS, (idx) => {
+        let write = false;
+        for (const sid of sids) if (idx[sid] === m0.hash) { idx[sid] = k0.hash; write = true; }
+        return { write };
+      }).catch((err) => log(`[credits] key ${moveId}: the claim index could not follow its balance (${String(err?.message || err).slice(0, 80)}); it is read through the closed record`));
+    } else if (usePg && sids.length) await throughIndex(Object.fromEntries(sids.map((sid) => [sid, k0.hash])));
+    log(`[credits] key ${moveId}: its balance was combined into key ${keepId} from the balance page; the old key no longer works`);
+    try { onCombined?.({ keepId, moveId, email: out.kept.email, movedUsd: out.result.movedUsd, balanceUsd: out.result.balanceUsd, finalUsd: out.result.finalUsd }); } catch { /* a notice never undoes the move */ }
+    return out.result;
   }
   // A STARTER BALANCE (src/credits-starter.js): a new key of its own, bound to
   // the email, holding promotional credit only. The caller has decided the
@@ -4894,7 +5195,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // Whether a key id is switched off (any cause), read from the store by its
   // index: { found, disabled, reason }. The child-safety operator view reads it.
   async function keyDisabledById(keyId) {
-    const hit = (await keysByKeyId(keyId))[0];
+    const hit = await liveKeyById(keyId);
     return hit ? { found: true, disabled: hit.rec.disabled === true, reason: hit.rec.disabled ? hit.rec.disabledReason || null : null } : { found: false, disabled: false, reason: null };
   }
   // Whether a key id has spent anything (a debit landed on it), read from the
@@ -4902,7 +5203,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // counts only such keys (src/blocking-domains.js).
   async function keyHasSpent(keyId) {
     if (typeof keyId !== "string" || !keyId) return false;
-    const hit = (await keysByKeyId(keyId))[0];
+    const hit = await liveKeyById(keyId);
     return Boolean(hit && (Number(hit.rec?.spentMicro) || 0) > 0);
   }
   function balanceById(keyId) {
@@ -4997,6 +5298,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (isStarterRec(rec)) return closed("starter");
     if (rec.refundRequest && !partialDone(rec.refundRequest)) return closed("refund_requested");
     if (disputeHolds(rec) || (rec.disabled && rec.disabledReason === "disputed")) return closed("disputed");
+    if (rec.combinedInto) return purchaseRefusal(409, "topup_target", combinedKeyText(rec.combinedInto.keyId, baseUrl), { reason: COMBINED });
     if (rec.disabled) return closed(FROZEN.has(rec.disabledReason) ? "frozen" : "disabled");
     // A revoke of this key is waiting on a top-up already settling: no new one starts (REVOKE_HOLD_MS).
     if (topupsHeldOff(rec)) return closed("revoke_requested");
@@ -5101,10 +5403,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   /** Drop purchase `id`'s reservation (it reached an end with no credit). True when one was held. */
   async function releaseLoad(keyId, id) {
-    const hash = await keyHashById(String(keyId || ""));
-    if (!hash) return false;
-    return Boolean(await mutate(hash, (rec) => {
-      if (!rec || rec.keyId !== keyId || !Object.hasOwn(pendingLoadsOf(rec), id)) return { result: false };
+    return Boolean(await mutateLive(keyId, false, (rec) => {
+      if (!Object.hasOwn(pendingLoadsOf(rec), id)) return { result: false };
       const rest = { ...pendingLoadsOf(rec) }; delete rest[id];
       if (Object.keys(rest).length) rec.pendingLoads = rest; else delete rec.pendingLoads;
       return { rec, result: true };
@@ -5118,26 +5418,29 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
    * A key that can no longer take it (closed, frozen, disputed, refund asked
    * since) is answered { ok: false, why } with the reservation cleared, and
    * the caller books the payment as owed. The cap is not judged again: the
-   * reservation already held the room.
+   * reservation already held the room. A balance combined into another since
+   * is followed: the purchase may be on the kept one already (credited, and
+   * the caller stopped before it wrote so), and is credited there once.
    */
   async function loadPaid(keyId, { id, cents, pack, tx, token, wallet, terms, termsHash = null } = {}) {
-    const hash = await keyHashById(String(keyId || ""));
-    if (!hash) return { ok: false, why: "unknown_key" };
+    const asked = String(keyId || "");
     const payerDigest = walletDigestOf(wallet);
     if (typeof id !== "string" || !id || !(cents > 0) || !payerDigest || typeof tx !== "string" || !tx) return { ok: false, why: "bad_request" };
-    const out = await mutate(hash, (rec) => {
-      if (!rec || rec.keyId !== keyId) return { result: { ok: false, why: "unknown_key" } };
+    const out = await mutateLive(asked, { ok: false, why: "unknown_key" }, (rec, liveId) => {
+      keyId = liveId;
       if (Array.isArray(rec.sessions) && rec.sessions.includes(id)) return { result: { ok: true, dup: true, balanceMicro: Number(rec.balanceMicro) || 0, email: rec.email } };
       const rest = { ...pendingLoadsOf(rec) }; delete rest[id];
       const clear = () => { if (Object.keys(rest).length) rec.pendingLoads = rest; else delete rec.pendingLoads; };
       const closed = isStarterRec(rec) ? "starter" : rec.refundRequest && !partialDone(rec.refundRequest) ? "refund_requested" : disputeHolds(rec) ? "disputed" : rec.disabled ? rec.disabledReason || "disabled" : null;
       if (closed) { clear(); return { rec, result: { ok: false, why: closed } }; }
+      // The kept balance never reserved room for a purchase begun on the other.
+      if (liveId !== asked && !Object.hasOwn(pendingLoadsOf(rec), id) && (Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) + pendingMicroOf(rec) + cents * 10_000 > creditsBalanceMaxCents() * 10_000) return { result: { ok: false, why: "balance_cap" } };
       const pays = Array.isArray(rec.payments) && rec.payments.length ? rec.payments : (() => {
         const first = Array.isArray(rec.paymentIntents) ? rec.paymentIntents[0] || null : null;
         return [{ pi: first, cents: Math.round((Number(rec.loadedMicro) || 0) / 10_000), refundedCents: Math.round((Number(rec.refundedMicro) || 0) / 10_000), at: Date.parse(rec.createdAt) || 0, kind: "purchase", session: Array.isArray(rec.sessions) ? rec.sessions[0] || null : null }];
       })();
       const addMicro = cents * 10_000;
-      rec.payments = [...pays, { kind: "topup", rail: WALLET_PAY_RAIL, tx, payerDigest, token: token || null, cents, refundedCents: 0, at: now(), pack, session: id, terms: terms || null, ...(termsHash ? { termsHash } : {}) }];
+      rec.payments = [...pays, { kind: "topup", rail: WALLET_PAY_RAIL, tx, payerDigest, token: token || null, cents, refundedCents: 0, at: now(), pack, session: id, ...(liveId !== asked ? { begunOn: asked } : {}), terms: terms || null, ...(termsHash ? { termsHash } : {}) }];
       addPackLoaded(rec, { cents });
       // No tax is collected at this sale: the credits it loads are taxed at use (as topUp books a top-up with no tax).
       const leftBefore = (Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0);
@@ -5174,7 +5477,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const byToken = {}, bySession = {};
       for (const p of [...rec.payments].reverse()) {
         if (left <= 0) break;
-        const take = Math.min(left, Math.max(0, (Number(p.cents) || 0) - (Number(p.refundedCents) || 0) - (Number(p.lostCents) || 0)));
+        const take = Math.min(left, unspentCapCents(p), Math.max(0, (Number(p.cents) || 0) - (Number(p.refundedCents) || 0) - (Number(p.lostCents) || 0)));
         left -= take;
         if (isWalletPay(p) && take > 0) { unspentCents += take; const t = String(p.token || "unknown"); byToken[t] = (byToken[t] || 0) + take; if (p.session) bySession[p.session] = (bySession[p.session] || 0) + take; }
       }
@@ -5216,17 +5519,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }));
   }
   /** Freeze a key whose paying wallet was found on the sanctions list (the
-   *  re-screen): disabled under its own cause, its balance left as it is. */
+   *  re-screen): disabled under its own cause, its balance left as it is.
+   *  The balance the money is on now is the one frozen: a combined record
+   *  keeps its own reason. False when no key was frozen. */
   async function freezeForListedWallet(keyId) {
-    const hash = await keyHashById(String(keyId || ""));
-    if (!hash) return false;
-    return Boolean(await mutate(hash, (rec) => {
-      if (!rec || rec.keyId !== keyId) return { result: false };
+    return Boolean(await mutateLive(keyId, false, (rec) => {
       if (rec.disabled && rec.disabledReason === "wallet-listed") return { result: true };
       rec.disabled = true; rec.disabledReason = "wallet-listed";
       note(rec, { k: "frozen" });
       return { rec, result: true };
     }));
   }
-  return { holdUnreadRefund, releaseUnreadRefund, handRefundFell, handRefundsOwed, pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, accountEmailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, refusalsAwaitingApproval, approveRefusalRefund, refusalRefundPreview, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, refundApprovalsOwed, approveRefundRequest, refundApprovalPreview, settleRefund, noteBadKey, balancesForEmail, inboxHoldsKey, historyFor, spendView, requestRefundFor, issueNewKey, issueStarter, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeFundsWithdrawn, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, walletTopup: Object.freeze({ keyOf: purchaseKey, eligibility: purchaseEligibility, reserve: reserveLoad, release: releaseLoad, paid: loadPaid, fundedKeys: walletFundedKeys, freezeListed: freezeForListedWallet, digestOf: walletDigestOf, reservations: purchaseReservations, owedParts: walletOwedParts, closeOwed: closeWalletOwed }), _internals: { boughtInDayCents, refundPlan, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { holdUnreadRefund, releaseUnreadRefund, handRefundFell, handRefundsOwed, pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, accountEmailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, refusalsAwaitingApproval, approveRefusalRefund, refusalRefundPreview, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, refundApprovalsOwed, approveRefundRequest, refundApprovalPreview, settleRefund, noteBadKey, balancesForEmail, inboxHoldsKey, historyFor, spendView, requestRefundFor, issueNewKey, combineBalances, liveKeyId: async (keyId) => (await liveKeyById(keyId))?.keyId || null, _combineCrashAt: (step) => { combineCrashAt = step; }, issueStarter, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeFundsWithdrawn, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, walletTopup: Object.freeze({ keyOf: purchaseKey, eligibility: purchaseEligibility, reserve: reserveLoad, release: releaseLoad, paid: loadPaid, fundedKeys: walletFundedKeys, freezeListed: freezeForListedWallet, digestOf: walletDigestOf, reservations: purchaseReservations, owedParts: walletOwedParts, closeOwed: closeWalletOwed }), _internals: { missPayments: (n) => { payingMisses = Math.max(0, Number(n) || 0); }, boughtInDayCents, refundPlan, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

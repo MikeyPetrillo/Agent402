@@ -1083,10 +1083,19 @@ Auto-closes when the word reads ok or off.`,
     // Listings of many distinct origins broke while read inside the window
     // (brokenListings, src/x402-index.js): widespread pages, ok clears,
     // unknown does neither. Title matches heartbeat.yml's.
+    // The same issue carries listings that stopped reaching the stored tool
+    // directory (directorySaving, src/x402-index.js directorySavingStatus):
+    // stuck pages, starting (a restart's first pass) and unknown do neither,
+    // and the issue clears only when both words are well (off is well, and a
+    // build that has no directorySaving word reads ok for it).
     title: "Scheduled check needs review: seller-listings",
     closeAfterTwoOk: true,
-    verdict: ({ gateway: b }) => wordVerdict(b.brokenListings?.status, ["widespread"], ["ok"]),
-    body: () => "/api/gateway-status reports brokenListings.status=widespread: inside the last 15 minutes the seller listings of many distinct origins (past a floor and a share of the indexed origins) threw while they were read and were dropped, which one seller's bad data does not do; a code bug in how listings are read is emptying external routing while the process stays up. The origins and counts are on the operator endpoint, /__operator/perf.json (brokenListings, operator token). Auto-closes after two ok reads in a row.",
+    verdict: ({ gateway: b }) => {
+      const read = wordVerdict(b.brokenListings?.status, ["widespread"], ["ok"]);
+      const saved = wordVerdict(b.directorySaving === undefined ? "ok" : b.directorySaving?.status, ["stuck"], ["ok", "off"]);
+      return read === "bad" || saved === "bad" ? "bad" : read === "good" && saved === "good" ? "good" : "quiet";
+    },
+    body: () => "/api/gateway-status reports brokenListings.status=widespread: inside the last 15 minutes the seller listings of many distinct origins (past a floor and a share of the indexed origins) threw while they were read and were dropped, which one seller's bad data does not do; a code bug in how listings are read is emptying external routing while the process stays up. The origins and counts are on the operator endpoint, /__operator/perf.json (brokenListings, operator token). Or directorySaving.status=stuck: new and changed listings are not reaching the stored tool directory, so its pages age and the demand report may have to refuse; the reasons, counts and last error are in directorySaving on the operator view of /api/gateway-status. Auto-closes after two ok reads of both in a row.",
   },
   {
     // A seller's record differs from the documents the crawl holds for it,

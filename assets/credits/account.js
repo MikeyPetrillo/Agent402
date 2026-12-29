@@ -2,7 +2,7 @@
 // six-digit code on the same page; a pack chosen on /credits rides along and
 // its checkout opens as soon as the code signs in), and once signed in a new
 // purchase and the balances with their history, top-up, spending limits, CSV,
-// refund, new-key and revoke actions. Every
+// refund, new-key and revoke actions, and two balances combined into one. Every
 // value from the server is set as text, never as markup. The key is never put
 // in a URL: actions name the key id, and a new key arrives in a POST answer.
 // External file (site CSP drops inline script).
@@ -135,6 +135,7 @@
   // ---- signed in --------------------------------------------------------------
   function stateOf(b) {
     if (b.refund) return b.refund.state === "refunded" ? ["Refunded " + usd(b.refund.amountUsd), "off"] : ["Refund of " + usd(b.refund.amountUsd) + " in progress", "warn"];
+    if (b.combinedInto) return ["Combined", "off"];
     if (b.disabled) return [b.revoked ? "Key revoked" : "Switched off", "off"];
     return ["Active", "ok"];
   }
@@ -166,13 +167,13 @@
         ])]) : h("p", { text: "No calls yet." }),
       ]));
       var rows = (hist.holds || []).concat(hist.rows || []);
-      var NAMES = { charge: "Charge", purchase: "Purchase", starter: "Starter balance (promotional)", topup: "Top-up", refund: "Refund", hold: "Held for a call", key: "New key issued", revoked: "Key revoked", repaid: "Charge repaid" };
+      var NAMES = { charge: "Charge", purchase: "Purchase", starter: "Starter balance (promotional)", topup: "Top-up", refund: "Refund", hold: "Held for a call", key: "New key issued", revoked: "Key revoked", repaid: "Charge repaid", combine: "Moved in from another balance", "combined-out": "Moved to the balance you kept" };
       wrap.appendChild(h("div", { class: "acct-section" }, [
         h("h3", { text: "Activity" }),
         rows.length ? h("div", { class: "tablewrap" }, [h("table", { class: "acct-activity" }, [
           h("thead", null, [h("tr", null, [h("th", { text: "Date" }), h("th", { text: "What" }), h("th", { text: "Tool" }), h("th", { text: "Amount" })])]),
           h("tbody", null, rows.slice(0, 100).map(function (r) {
-            var sign = r.type === "charge" || r.type === "refund" || r.type === "hold" ? "-" : r.type === "key" || r.type === "revoked" ? "" : "+";
+            var sign = r.type === "charge" || r.type === "refund" || r.type === "hold" || r.type === "combined-out" ? "-" : r.type === "key" || r.type === "revoked" ? "" : "+";
             return h("tr", null, [h("td", { text: String(r.at).slice(0, 16).replace("T", " ") }), h("td", { text: NAMES[r.type] || r.type }), h("td", null, r.tool ? [toolCell(r.tool)] : []), h("td", { text: r.type === "key" || r.type === "revoked" ? "" : sign + usdFine(r.amountUsd) })]);
           })),
         ])]) : h("p", { text: "Nothing yet." }),
@@ -201,6 +202,8 @@
     var card = h("div", { class: "acct-card", "data-key": b.keyId });
     card.appendChild(h("div", { class: "acct-head" }, [h("h2", { class: "acct-name", text: balanceName(b) }), h("span", { class: "acct-state " + st[1], text: st[0] })]));
     card.appendChild(h("div", { class: "acct-amt", text: usdFine(b.balanceUsd) }));
+    // Its money, payments and totals are on the balance it was combined into; its own history stays here.
+    if (b.combinedInto) card.appendChild(h("p", { text: usdFine(b.combinedInto.movedUsd) + " moved on " + String(b.combinedInto.at).slice(0, 10) + " to the balance with key id " + b.combinedInto.keyId + ". This key no longer works. The history below stays here." }));
     // The balance in calls (src/credits-coverage.js callsLeft): by the tools this key used most, else the typical jobs.
     if (b.callsLeft && b.callsLeft.text) card.appendChild(h("p", { class: "acct-calls", text: b.callsLeft.text + "." }));
     card.appendChild(h("div", { class: "acct-meta" }, [
@@ -345,6 +348,72 @@
     }
     return card;
   }
+  // ---- combine two balances (shown with two or more open bought balances) ------
+  // Pick which key stays and which balance moves into it, read what changes,
+  // then confirm: the first press asks the server and moves nothing.
+  function combineBlock(balances) {
+    var mine = addable(balances);
+    if (mine.length < 2) return null;
+    var card = h("div", { class: "acct-card", id: "combine" });
+    function pick(id) { return h("select", { id: id }, mine.map(function (b) { return h("option", { value: b.keyId, text: leftName(b) }); })); }
+    function of(id) { return mine.filter(function (b) { return b.keyId === id; })[0]; }
+    var keep = pick("combine-keep"), move = pick("combine-move"), panel = h("div", { hidden: true });
+    keep.value = mine[0].keyId; move.value = mine[1].keyId;
+    // The same balance is never on both sides: the other list steps to the next one.
+    function apart(changed, other) { if (changed.value === other.value) other.value = mine.filter(function (b) { return b.keyId !== changed.value; })[0].keyId; panel.hidden = true; panel.textContent = ""; msg(card, ""); }
+    keep.addEventListener("change", function () { apart(keep, move); });
+    move.addEventListener("change", function () { apart(move, keep); });
+    var review = h("button", { class: "btn btn-secondary", type: "button", onclick: function () {
+      review.disabled = true; msg(card, "");
+      var pair = { keep: keep.value, move: move.value };
+      post("/combine", pair).then(function (j) {
+        review.disabled = false;
+        if (j.status === "ready" && keep.value === pair.keep && move.value === pair.move) { confirmPanel(j, pair); return; }
+        if (j.status === "combined") { done(j.message); return; }
+        if (j._status >= 400) msg(card, j.error || "These balances cannot be combined right now.", true);
+      }).catch(function () { review.disabled = false; msg(card, "The connection dropped. Nothing changed. Try again.", true); });
+    } }, ["Review"]);
+    function confirmPanel(j, pair) {
+      var k = of(pair.keep), m = of(pair.move), lim = k.limits || {};
+      var limits = [lim.dailyUsd != null ? usd(lim.dailyUsd) + " a day" : "", lim.perCallUsd != null ? usdFine(lim.perCallUsd) + " a call" : ""].filter(Boolean).join(" and ");
+      var title = h("h3", { tabindex: "-1", text: "Check before you combine" });
+      var go = h("button", { class: "btn btn-primary", type: "button", onclick: function () {
+        go.disabled = true; msg(card, "Combining...");
+        post("/combine", { keep: pair.keep, move: pair.move, confirm: true }).then(function (r) {
+          if (r.status === "combined") { done(r.message); return; }
+          go.disabled = false; msg(card, r.error || "These balances cannot be combined right now.", true);
+        }).catch(function () { go.disabled = false; msg(card, "The connection dropped, so we cannot say here whether the balances were combined. Reload this page to see; it is only ever done once.", true); });
+      } }, ["Combine them"]);
+      panel.textContent = "";
+      panel.appendChild(h("div", { class: "acct-section" }, [
+        title,
+        h("ul", null, [
+          h("li", { text: usdFine(j.movedUsd) + " moves to " + balanceName(k) + " (key id " + k.keyId + "), which will hold " + usdFine(j.balanceUsd) + "." }),
+          h("li", { text: "The key of " + balanceName(m) + " (key id " + m.keyId + ") stops working at once. Put the key you keep in anything that uses the old one." }),
+          h("li", { text: "Apps you connected with your email code keep working. Those that paid from the old balance now pay from the one you keep, each up to its own daily cap." }),
+          h("li", { text: (limits ? "The spending limits of the balance you keep stay: " + limits + "." : "The balance you keep has no spending limits.") + " Limits set on the other one end." }),
+          h("li", { text: (j.finalUsd > 0 ? usdFine(j.finalUsd) + " of the balance was bought from a wallet: that part is final and is not refunded on request. A refund of the rest" : "A refund") + " still goes back to the payment methods that paid, each for its own unspent part." }),
+          h("li", { text: "It is one balance from then on: if a payment on either one is disputed or reviewed, the whole balance waits until that is settled. If a payment is lost to a dispute, its full amount comes off this balance." }),
+          h("li", { text: "If someone else may have seen the key you keep, cancel and issue a new key for that balance first: whoever has that key can spend all of the combined money." }),
+          h("li", { text: "You cannot undo this. Combining costs nothing." }),
+        ]),
+        h("div", { class: "acct-row" }, [go, h("button", { class: "btn btn-secondary", type: "button", onclick: function () { panel.hidden = true; panel.textContent = ""; msg(card, ""); review.focus(); } }, ["Cancel"])]),
+      ]));
+      panel.hidden = false; bind(panel); title.focus();
+    }
+    card.appendChild(h("div", { class: "acct-section" }, [
+      h("h2", { text: "Combine balances" }),
+      h("p", { text: "Put the money of two balances on one key. You see what changes before anything moves." }),
+      h("div", { class: "acct-row" }, [
+        h("label", { for: "combine-keep" }, ["Keep this key", keep]),
+        h("label", { for: "combine-move" }, ["Move the money from", move]),
+        review,
+      ]),
+    ]));
+    card.appendChild(panel);
+    card.appendChild(h("div", { class: "acct-msg", "aria-live": "polite" }));
+    return card;
+  }
   // ---- connected apps (the connector sign-in; absent while it is off) ---------
   function when(v) { return v ? String(v).slice(0, 16).replace("T", " ") + " UTC" : "never"; }
   function connectedApps(wrap) {
@@ -448,7 +517,7 @@
       var note = h("p", { class: "acct-msg", "aria-live": "polite", text: "Adding your top-up..." });
       root.appendChild(note);
       fetch("/api/credits/claim?session=" + encodeURIComponent(topup)).then(function (r) { return r.json(); }).then(function (c) {
-        if (c.status === "topped_up") { justAdded = c.keyId || ""; pageNote = usd(c.addedUsd) + " added. Balance now " + usdFine(c.balanceUsd) + "."; note.textContent = pageNote; history.replaceState(null, "", location.pathname + (fromTool ? "?tool=" + encodeURIComponent(fromTool) : "")); load(); return; }
+        if (c.status === "topped_up") { justAdded = c.keyId || ""; pageNote = usd(c.addedUsd) + " added" + (c.combined ? " to the balance you combined this one into." : ". Balance now " + usdFine(c.balanceUsd) + "."); note.textContent = pageNote; history.replaceState(null, "", location.pathname + (fromTool ? "?tool=" + encodeURIComponent(fromTool) : "")); load(); return; }
         note.className = "acct-msg bad";
         note.textContent = topupNotAdded(c);
       }).catch(function () { note.className = "acct-msg bad"; note.textContent = topupNotAdded({}); });
@@ -482,6 +551,8 @@
     connectedApps(apps);
     var buy = buyBlock(s.packs || [], s.continuePack || "", s.useNote, allBalances);
     root.insertBefore(buy, s.continuePack ? apps : null);
+    var combine = combineBlock(allBalances);
+    if (combine) root.appendChild(combine);
     var list = h("div", { class: "acct-bal" });
     root.appendChild(list);
     if (!s.balances.length) list.appendChild(h("p", { class: "lede", text: "No balance is on this email yet." }));

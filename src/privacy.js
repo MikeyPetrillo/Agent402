@@ -46,6 +46,8 @@ import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { sponsoredPrivacyItem, withSponsoredDate } from "./sponsored-listing-copy.js";
 import { sellerAdsShown } from "./sponsored-switch.js";
 import { PAGE_VIEW_COUNT_PRIVACY } from "./ad-audience-copy.js";
+import { activityOn } from "./listing-activity.js";
+import { ACTIVITY_PRIVACY } from "./listing-activity-copy.js";
 import { newsletterPrivacyItem, newsletterCounterWords, newsletterRetentionSentence, addressFormsWords, newsletterMailProviderWords, newsletterConsentWords, withNewsletterDate } from "./newsletter-copy.js";
 import { formInboxPrivacyItem, formInboxRetentionSentence, withFormInboxDate } from "./form-inbox-copy.js";
 import { blockingDomainsPrivacyItem, withBlockingDomainsDate } from "./blocking-domains-copy.js";
@@ -228,7 +230,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-28.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-29.</p>
 <!--lg-top-->
 </section>
 
@@ -244,7 +246,7 @@ that name only. When that page belongs to an AI assistant on a fixed list of sit
 Google Analytics below) also note the assistant's name. It keeps nothing in your browser (no cookie, no storage, not even a per-visit id), so each
 page view stands alone; our server relays the
 events and forwards only their body and content type, so your IP address is not passed on to the
-analytics provider.${sellerAdsShown() ? ` ${PAGE_VIEW_COUNT_PRIVACY}` : ""} It keeps no session
+analytics provider.${sellerAdsShown() ? ` ${PAGE_VIEW_COUNT_PRIVACY}` : ""}${activityOn() ? ` ${ACTIVITY_PRIVACY}` : ""} It keeps no session
 replay: nothing you click, type or see on a page is recorded. Pages also run
 <b>Google Analytics</b> (advertising features off) to count visits, see how people find the site and count clicks that start a report or monitor checkout (the product name only, never what you type), and count the steps of the phone setup on /start (that a step was shown or a copy button was used, never what was copied). It sets two measurement cookies
 (<code>_ga</code> and <code>_ga_&lt;id&gt;</code>, the second named for our measurement id) and Google receives your IP address and browser details under

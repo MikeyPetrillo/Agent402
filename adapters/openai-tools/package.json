@@ -1,6 +1,6 @@
 {
   "name": "agent402-function-calling",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "Agent402 tools as function-calling tool definitions, for use with the OpenAI API (Agentic Finance over x402 or MPP): one per tool of Agent402's 500+ pay-per-call tools, with payment handled by agent402-client. Formerly agent402-openai-tools.",
   "type": "module",
   "main": "index.js",

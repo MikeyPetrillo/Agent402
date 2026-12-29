@@ -24,7 +24,7 @@ import { unspentRefundTrust } from "./credits-page.js";
 import { sellablePacks } from "./credits.js";
 import { OWN_SURFACE_SOURCES, creditsUrlFrom } from "./sale-source.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
-import { leadForSurface, FOLD_MARKER } from "./positioning.js";
+import { leadForSurface, plainPayLine, FOLD_MARKER } from "./positioning.js";
 import { awsPresence } from "./aws-presence.js";
 import { manyCallsOptions, firstCallLine, returningWalletLine } from "./buyer-offers-copy.js";
 const MONITOR_MONTHLY = reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "see /monitors";
@@ -173,7 +173,8 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-6);">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3h);">$ <code>GET /pricing</code></div>
     <h1 class="ml-h1-display">Pricing</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">${payHtml} A wallet settles micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and the free tools take a proof-of-work puzzle instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>${awsPresence() ? `
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">${esc(plainPayLine({ cards: credits }))}</p>
+    <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:var(--sp-3h) 0 0;">${payHtml} A wallet pays small amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and for a free tool the caller's computer solves a small puzzle (proof-of-work) instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>${awsPresence() ? `
     <p id="pricing-aws" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:var(--sp-3h) 0 0;">Agent402 tools are also sold in AWS Marketplace at the same per-call prices, paid on your AWS bill through Amazon Bedrock AgentCore Payments: <a href="${esc(awsPresence().guidePath)}" style="color:var(--ink);">setup guide</a>.</p>` : ""}
   </section>
   ${FOLD_MARKER}

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (72 scripts, one process each)
+# @step 1: Offline suites (73 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -99,6 +99,8 @@ t node scripts/test-payto-token-openapi.js
 # A path the seller's manifest took back leaves the index though a registry row or its OpenAPI carries it; failed, partial and empty reads withdraw nothing (offline)
 t node scripts/test-manifest-withdrawn-routes.js
 t node scripts/test-index-template-route-merge.js
+# A seller with no manifest name takes its API title; a route the manifest names keeps its own row beside a template; a price that varies by item says so (offline)
+t node scripts/test-index-named-route-title.js
 # One operation is one row: spellings of a template and a registry row beside the document's fold; offers on one endpoint stay apart (offline)
 t node scripts/test-one-operation-one-row.js
 # The seller's-eye check: each past seller report's record fails it, today's record from the same documents passes; the pass is sliced and pages on two checks in a row (offline)
@@ -537,7 +539,7 @@ t node scripts/test-edgar-period-pick.js
 t node scripts/test-13g-cover-fallback.js
 # S3 wire for backup and dataset snapshot: list not HEAD, per-segment path signed as sent, no content-length on a Buffer PUT (stubbed fetch, offline)
 t node scripts/test-backup-s3-wire.js
-# load-shed boot warm-up default is 60 s (offline)
+# load-shed boot warm-up default is five minutes (offline)
 t node scripts/test-load-shed-warmup.js
 # the discovery documents answer their last good copy while the load gate sheds, not a 503 (boots a FREE_MODE server)
 t node scripts/test-discovery-snapshots.js

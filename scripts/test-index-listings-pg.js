@@ -16,6 +16,7 @@ import { serverSource } from "./lib/server-source.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { oursMs, OURS_READING } from "./lib/ours-clock.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-index-listings-pg" });
 process.env.X402_INDEX_CRAWL = "off";
 delete process.env.INDEX_LISTINGS_STORE;
@@ -104,6 +105,7 @@ try {
   // ---- on: backfill, then every query answers the same ----------------------
   process.env.INDEX_LISTINGS_STORE = "pg";
   ok(x.directoryReadiness().state === "ready" && x.directoryReadiness().ready === true, "off: the directory reads ready once the index is ready");
+  x._setWarmLoaderForTest({ isLoaded: () => true });
   ok(x.configureListingsStore({ excludeOrigin: SELF, ourTools }) === true, "on: the store is configured");
   const store = x._listingsStoreForTest();
   // Until the first full flush (the backfill) lands, the table holds part of
@@ -326,6 +328,10 @@ try {
     warmLanded = true;
     ok(x.directoryReadiness().ready === false, "the load landed with an origin unwritten: still warm-start");
     ok(await waitFor(() => x.directoryReadiness().ready === true, 8000), "the last backfill write lands and the directory reads ready");
+    const passDoc = async () => (await sdb.stateQuery(`SELECT body FROM ${sdb.stateDbSchema()}.documents WHERE name = 'directory-pass'`)).rows[0]?.body;
+    let pass = null;
+    await waitUntil(async () => { x.directorySavingStatus(); pass = await passDoc(); return Boolean(pass?.passedAt); }, { stepMs: 50 });
+    ok(pass?.passedAt > Date.now() - 600_000 && pass.since === null && x.directorySavingStatus({ full: true }).lastPassAt !== null, `a completed pass is stored for the next process (${JSON.stringify(pass)})`);
     cache.set("https://warm-e.example", entryFor(5004));
     ok(x.directoryReadiness().ready === true, "after the warm load, a crawl change is not backfill: the directory stays ready");
     for (const o of [...warmOrigins, "https://warm-d.example", "https://warm-e.example"]) cache.delete(o);
@@ -609,7 +615,8 @@ try {
     const GOOD = ["https://good-one.example", "https://good-two.example"];
     const rowsOf = (o) => ({ sellerKey: o, sellerName: o, rows: [{ method: "POST", route: "/api/x", t: { route: "/api/x", name: "x" }, flat: { described: true, category: "web", networks: [] } }] });
     const logs = [];
-    const F = createListingsStore({
+    let time = 0;
+    const F = createListingsStore({ clock: () => time,
       rowsForOrigin: (o) => { if (o === BAD) throw new Error("write refused"); return rowsOf(o); },
       keyForOrigin: (o) => o,
       projectRow: (o, t) => ({ o, t }), collate: (a, b) => (a < b ? -1 : a > b ? 1 : 0), terms: (q) => [q], hayOf: () => "h", log: (m) => logs.push(m),
@@ -619,13 +626,13 @@ try {
     const first = await F.flush();
     const stored = async (o) => (await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${sdb.stateDbSchema()}.index_listing_origins WHERE origin = $1`, [o])).rows[0].n === 1;
     ok(first.written === 2 && first.failed === 1 && (await stored(GOOD[0])) && (await stored(GOOD[1])) && F.backfillPending() === 1, `the other origins are written while one fails (${JSON.stringify(first)}, ${F.backfillPending()} left)`);
-    for (let k = 1; k < BACKFILL_GIVE_UP_AFTER; k++) await F.flush();
+    for (let k = 1; k < BACKFILL_GIVE_UP_AFTER; k++) { time += 600_000; await F.flush(); }
     ok(F.backfillPending() === 0 && F.status().backfillGivenUp === 1 && F.pending() === 1 && F.status().failingOrigins === 1, `after ${BACKFILL_GIVE_UP_AFTER} failed writes in a row it no longer holds the backfill, and is still retried (${JSON.stringify(F.status())})`);
     // A line names the origin as a URL token; compare that token by equality.
     const namesBad = (m) => (String(m).match(/https?:\/\/[^\s)"',]+/g) || []).some((u) => u === BAD);
     const failLines = logs.filter(namesBad);
     ok(failLines.length === 2, `its failures log two lines, the first and the give-up (${failLines.length})`);
-    for (let k = 0; k < 5; k++) await F.flush();
+    for (let k = 0; k < 5; k++) { time += 600_000; await F.flush(); }
     ok(logs.filter(namesBad).length === 2, "later failed retries add no line");
   }
 
@@ -723,6 +730,290 @@ try {
     await store.flush();
   }
 
+  // ---- saving goes on whatever one seller or one container does -------------
+  // Two stores over one set of tables, each container's own; the rows are
+  // `data`'s. A statement hook counts, refuses or cuts what they send.
+  {
+    const { hookStatements } = await import("./lib/pg-statement-hook.js");
+    const { createListingsStore, BACKFILL_GIVE_UP_AFTER, FLUSH_FAILURES_MAX, MOVE_ROWS, SAVING_FIRST_PASS_MAX_MS, SAVING_IDLE_MAX_MS, SAVING_FAILING_ORIGINS_MAX } = await import("../src/index-listings-pg.js");
+    await x._listingsStoreForTest().flush();
+    const s = sdb.stateDbSchema(), pool = await sdb.stateDb();
+    const q = async (sql, p) => (await sdb.stateQuery(sql, p)).rows;
+    const coll = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    let data = {};
+    const listing = (o) => (data[o] ? { sellerKey: data[o].key, sellerName: data[o].key, rows: Array.from({ length: data[o].n }, (_, j) => ({ method: "POST", route: `/r${String(j).padStart(5, "0")}`, t: { o, j, v: data[o].v || 0 }, flat: { described: j % 2 === 0, category: "x", networks: [] } })) } : null);
+    let time = 0;
+    const mk = (over = {}) => createListingsStore({ clock: () => time, rowsForOrigin: listing, keyForOrigin: (o) => data[o]?.key || null, projectRow: (o, t) => ({ o, j: t.j }), collate: coll, terms: (v) => [v], hayOf: () => "h", log: () => {}, ...over });
+    const fresh = async () => { for (const t of ["index_listings", "index_listing_bodies", "index_listing_sellers", "index_listing_origins"]) await sdb.stateQuery(`DROP TABLE IF EXISTS ${s}.${t}`); data = {}; };
+    const add = (name, n = 1, key = name) => { const o = `https://${name}.example`; data[o] = { key, n }; return o; };
+    const mark = (st, list, opts) => { for (const o of list) st.markDirty(o, opts); };
+    const orders = async () => new Map((await q(`SELECT seller_key, ord FROM ${s}.index_listing_sellers`)).map((r) => [r.seller_key, Number(r.ord)]));
+    const held = async () => new Set((await q(`SELECT origin FROM ${s}.index_listing_origins`)).map((r) => r.origin));
+    // Every row under its seller's place, the places in the order of the names, no place twice, no place without rows.
+    const wrong = async () => {
+      const m = await orders(), names = [...m.keys()].sort(coll), out = [];
+      if (!names.every((k, i) => i === 0 || m.get(names[i - 1]) < m.get(k))) out.push("order");
+      if ((await q(`SELECT 1 FROM ${s}.index_listings l LEFT JOIN ${s}.index_listing_sellers k USING (seller_key) WHERE k.ord IS DISTINCT FROM l.seller_ord LIMIT 1`)).length) out.push("rows off");
+      if ((await q(`SELECT 1 FROM ${s}.index_listing_sellers k WHERE NOT EXISTS (SELECT 1 FROM ${s}.index_listings l WHERE l.seller_key = k.seller_key) LIMIT 1`)).length) out.push("empty place");
+      if ((await q(`SELECT 1 FROM ${s}.index_listings GROUP BY seller_key, described, rank HAVING count(*) > 1 LIMIT 1`)).length) out.push("rank twice");
+      return out.join(", ");
+    };
+    const closeGap = (a, b) => q(`UPDATE ${s}.index_listing_sellers SET ord = (SELECT ord FROM ${s}.index_listing_sellers WHERE seller_key = $1) WHERE seller_key = $2`, [a, b]);
+    const watched = async (around, fn) => { const unhook = hookStatements(pool, around); try { return await fn(); } finally { unhook(); } };
+    const name = (i) => `n${String(i).padStart(4, "0")}`;
+    const section = async (what, fn) => { try { await fresh(); await fn(); } catch (e) { ok(false, `${what}: ${String(e?.message || e).slice(0, 200)}`); } };
+
+    await section("a restart's first pass", async () => {
+      const all = Array.from({ length: 450 }, (_, i) => add(name(i), 1 + (i % 3)));
+      const A = mk(); mark(A, all); await A.flush();
+      for (const i of [7, 300]) data[all[i]].v = 1;
+      const B = mk(); await B.ensure(); mark(B, all, { backfill: true });
+      let sent = 0, opened = 0;
+      await watched(async (sql, v, run) => { sent++; if (/^BEGIN/i.test(sql)) opened++; return run(); }, () => B.flush());
+      ok(opened === 2 && sent <= 40 && B.backfillPending() === 0 && B.status().writes === 2 && B.status().skipped === 448, `450 marked origins of which 2 changed open 2 transactions (${opened}, ${sent} statements, ${B.status().writes} written)`);
+      // The peer writes the changed origin after the hashes were read: found equal inside the transaction.
+      data[all[9]].v = 2;
+      const C = mk(), D = mk(); await C.ensure(); await D.ensure(); mark(C, [all[9]]);
+      let raced = false;
+      await watched(async (sql, v, run) => { const r = await run(); if (!raced && /SELECT origin, hash/.test(sql)) { raced = true; await D.writeOrigin(all[9], listing(all[9])); } return r; }, () => C.flush());
+      ok(raced && D.status().writes === 1 && C.status().writes === 0 && C.status().skipped === 1 && C.pending() <= 1, `a peer's write between the read and the transaction is found there, not written twice (${C.status().writes} written)`);
+      // A crawl that changes an origin while its rows are being written is written by the next flush.
+      const E = mk(); await E.ensure(); data[all[11]].v = 3; mark(E, [all[11]]);
+      let changed = false;
+      await watched(async (sql, v, run) => { if (!changed && /INSERT INTO [^ ]*index_listing_bodies/.test(sql)) { changed = true; data[all[11]].v = 4; E.markDirty(all[11]); } return run(); }, () => E.flush());
+      await E.flush();
+      const [{ body }] = await q(`SELECT body FROM ${s}.index_listing_bodies WHERE origin = $1 LIMIT 1`, [all[11]]);
+      ok(changed && JSON.parse(body).t.v === 4, "a change that lands during its own write is written by the next flush");
+    });
+
+    await section("sellers the database refuses", async () => {
+      const A = mk(); await A.ensure();
+      const bad = Array.from({ length: 7 }, (_, i) => add(`bad-${i}`, 2)), good = Array.from({ length: 30 }, (_, i) => add(name(i)));
+      await q(`CREATE OR REPLACE FUNCTION ${s}.refuse() RETURNS trigger AS $$ BEGIN IF NEW.origin LIKE 'https://bad-%' THEN RAISE EXCEPTION 'refused by a rule' USING ERRCODE = '22000'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+      await q(`CREATE TRIGGER refuse_bad BEFORE INSERT OR UPDATE ON ${s}.index_listing_origins FOR EACH ROW EXECUTE FUNCTION ${s}.refuse()`);
+      mark(A, [...bad, ...good], { backfill: true });
+      const first = await A.flush();
+      ok((await held()).size === 30 && first.written === 30 && first.failed === 7, `seven sellers refused in a row stop none of the thirty marked after them (${(await held()).size} stored, ${first.failed} failed)`);
+      for (let k = 1; k < BACKFILL_GIVE_UP_AFTER; k++) { time += 600_000; await A.flush(); }
+      ok(A.backfillPending() === 0 && A.status().failingOrigins === 7, `each is tried again once its wait is over, so none holds the directory after ${BACKFILL_GIVE_UP_AFTER} (${A.backfillPending()} left)`);
+      await A.reconcile(() => true);
+      ok((await wrong()) === "", `the place a refused seller was given is dropped by the reconcile (${await wrong() || "all in place"})`);
+      // More refused sellers than one flush tries: the ones not tried yet go first in the next.
+      const many = Array.from({ length: FLUSH_FAILURES_MAX + 15 }, (_, i) => add(`bad-m${i}`)), late = Array.from({ length: 20 }, (_, i) => add(`late-${i}`));
+      mark(A, [...many, ...late]);
+      const a = await A.flush(), b = await A.flush();
+      ok(a.failed === FLUSH_FAILURES_MAX && a.brokeOff === true && [...(await held())].filter((o) => o.includes("late-")).length === 20, `past ${FLUSH_FAILURES_MAX} failed writes a flush ends, and the next takes the untried sellers first (${a.failed} failed, then ${b.written} written)`);
+    });
+
+    await section("a refused seller's own wait", async () => {
+      const tries = [], A = mk({ rowsForOrigin: (o) => { if (o.includes("bad")) { tries.push(time); throw new Error("cannot be read"); } return listing(o); } });
+      await A.ensure();
+      const bad = add("bad"), good = add("good");
+      time = 0; mark(A, [bad, good]);
+      for (; time <= 40 * 60_000; time += 10_000) { data[good].v = time; mark(A, [good]); await A.flush(); }
+      ok(tries.map((t) => t / 60_000).join() === "0,1,3,7,15,25,35", `a refused seller is tried after 1, 2, 4, 8 and then every 10 minutes, however often the others are written (minutes ${tries.map((t) => t / 60_000).join()})`);
+      ok(A.status().writes === 241 && A.dueInMs?.() > 60_000, `the others are written in every flush, and the next one waits for the refused seller alone (${A.status().writes} writes)`);
+    });
+
+    await section("a peer that holds the lock", async () => {
+      const A = mk(); await A.ensure();
+      const all = Array.from({ length: 5 }, (_, i) => add(name(i)));
+      mark(A, all); await A.flush(); // placed, so the only lock waits left are the writes' own
+      for (const o of all) data[o].v = 7;
+      mark(A, all, { backfill: true });
+      // The wait for the order lock runs out twice, then a connection drops: none of it says a word about a seller.
+      let waits = 0;
+      await watched(async (sql, v, run) => { if (/pg_advisory_xact_lock/.test(sql) && ++waits <= 3) throw Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }); return run(); }, () => A.flush());
+      ok(A.status().failingOrigins === 0 && A.status().failedWrites === 0 && A.backfillPending() > 0, `a lock wait that runs out is nobody's refusal (${A.status().failingOrigins} counted)`);
+      const next = await A.flush();
+      ok(A.backfillPending() === 0 && next.failed === 0, "and those sellers are written by the very next flush");
+      data[all[0]].v = 1; mark(A, [all[0]]);
+      let cut = false;
+      await watched(async (sql, v, run) => { if (!cut && /INSERT INTO [^ ]*index_listings /.test(sql)) { cut = true; throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" }); } return run(); }, () => A.flush());
+      ok(cut && A.status().failingOrigins === 0 && (await A.flush()).written === 1, "nor is a connection lost during its write");
+    });
+
+    await section("sellers whose writes run out of time", async () => {
+      const A = mk({ clock: Date.now }), B = mk({ clock: Date.now }); await A.ensure(); await B.ensure();
+      const slow = Array.from({ length: 3 }, (_, i) => add(`slow-${i}`)), good = Array.from({ length: 200 }, (_, i) => add(name(i)));
+      await q(`CREATE OR REPLACE FUNCTION ${s}.stall() RETURNS trigger AS $$ BEGIN IF NEW.origin LIKE 'https://slow-%' THEN PERFORM pg_sleep(30); END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+      await q(`CREATE TRIGGER stall_slow BEFORE INSERT ON ${s}.index_listings FOR EACH ROW EXECUTE FUNCTION ${s}.stall()`);
+      mark(A, slow); mark(B, good);
+      const t0 = performance.now();
+      let longest = 0;
+      const a = (async () => { while (performance.now() - t0 < 14_000) { const t = performance.now(); await A.flush(); longest = Math.max(longest, performance.now() - t); await new Promise((r) => setTimeout(r, 200)); } })();
+      let saved = 0;
+      while (performance.now() - t0 < 14_000 && saved < 200) saved += (await B.flush()).written;
+      await a;
+      ok(saved === 200 && B.status().failingOrigins === 0, `three sellers that run out of time on one container leave the other's 200 saved (${saved}, ${B.status().failingOrigins} counted against its own)`);
+      ok(A.status().failedWrites === 3 && longest < 12_000, `each held the lock once for about 3 s and then waits (${A.status().failedWrites} tries, ${Math.round(longest)} ms)`);
+    });
+
+    await section("the database away", async () => {
+      const A = mk(); await A.ensure();
+      const all = Array.from({ length: 120 }, (_, i) => add(name(i)));
+      mark(A, all, { backfill: true });
+      // Reads answer and every write is refused, as on a full disk or a read-only copy.
+      let tried = 0;
+      const refuse = async (sql, v, run) => { if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) { tried++; throw Object.assign(new Error("cannot execute in a read-only transaction"), { code: "25006" }); } return run(); };
+      const r = await watched(refuse, () => A.flush().catch((e) => ({ threw: e.message })));
+      ok(r.brokeOff === true && tried <= 6 && A.pending() >= 120 && A.backfillPending() === 120, `writes refused for everyone end the flush at once (${tried} writes tried, ${A.pending()} still marked)`);
+      const back = await A.flush();
+      ok(back.written === 120 && A.backfillPending() === 0 && (await wrong()) === "", `back again, everything is written (${back.written})`);
+      // The connection itself gone.
+      for (const o of all) data[o].v = 1;
+      mark(A, all);
+      let sent = 0;
+      const gone = await watched(async () => { sent++; throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }); }, () => A.flush().catch((e) => ({ threw: e.message })));
+      ok((gone.brokeOff === true || gone.threw) && sent <= 4 && A.pending() >= 120, `a connection that is gone ends it after ${sent} statements`);
+      ok((await A.flush()).written === 120, "and the next flush writes them all");
+    });
+
+    await section("a gap with no room", async () => {
+      const A = mk(), B = mk(); await A.ensure(); await B.ensure();
+      const all = Array.from({ length: 300 }, (_, i) => add(name(i), i === 150 ? MOVE_ROWS * 2 + 500 : 2));
+      mark(A, all); await A.flush();
+      const was = await orders();
+      await closeGap(name(149), name(150));
+      mark(A, [add(`${name(149)}a`, 2)]);
+      let most = 0, updates = 0;
+      await watched(async (sql, v, run) => { const r = await run(); if (/SET seller_ord/.test(sql)) { updates++; most = Math.max(most, r?.rowCount || 0); } return r; }, () => A.flush());
+      const now = await orders(), moved = [...was].filter(([k, v]) => now.get(k) !== v).length;
+      ok(now.has(`${name(149)}a`) && moved > 0 && moved <= 8 && A.status().renumbers === 1 && (await wrong()) === "", `only the sellers around the gap move (${moved} of ${was.size}; ${await wrong() || "all in place"})`);
+      ok(most > 0 && most <= MOVE_ROWS && updates >= 3, `a seller of ${MOVE_ROWS * 2 + 500} rows moves in statements of at most ${MOVE_ROWS} (${updates} statements, the largest ${most} rows)`);
+
+      // The process dies half way through the move: nothing of it is kept, and the next container places the seller.
+      await closeGap(`${name(149)}a`, name(150));
+      const held0 = JSON.stringify([...(await orders())].sort());
+      mark(A, [add(`${name(149)}b`, 2)]);
+      let cut = 0;
+      const crashed = await watched(async (sql, v, run) => { const r = await run(); if (/SET seller_ord/.test(sql) && ++cut === 2) throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "57P01" }); if (cut >= 2) throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "57P01" }); return r; }, () => A.flush().catch((e) => ({ threw: e.message })));
+      ok(cut >= 2 && JSON.stringify([...(await orders())].sort()) === held0 && (crashed.brokeOff || crashed.threw), "a move cut half way leaves the order and every row as they were");
+      mark(B, [`https://${name(149)}b.example`]); await B.flush();
+      ok((await orders()).has(`${name(149)}b`) && (await wrong()) === "", `another container then places the seller (${await wrong() || "all in place"})`);
+
+      // Both containers meet full gaps, new sellers, changes and removals at once.
+      for (const i of [20, 100, 200]) await closeGap(name(i), name(i + 1));
+      const forA = [20, 100, 200].flatMap((i) => [1, 2, 3].map((k) => add(`${name(i)}a${k}`, 3))), forB = [20, 100, 200].flatMap((i) => [1, 2, 3].map((k) => add(`${name(i)}b${k}`, 3)));
+      const shared = [19, 21, 22, 99, 101, 199, 201].map((i) => { data[all[i]].v = 5; return all[i]; });
+      const left = [30, 110, 210].map((i) => { delete data[all[i]]; return all[i]; });
+      mark(A, [...forA, ...shared, ...left]); mark(B, [...forB, ...[...shared].reverse(), ...left]);
+      const [ra, rb] = await Promise.all([A.flush(), B.flush()]);
+      const keys = await orders();
+      ok(ra.failed === 0 && rb.failed === 0 && (await wrong()) === "" && [...forA, ...forB].every((o) => keys.has(data[o].key)) && [30, 110, 210].every((i) => !keys.has(name(i))), `two containers at once leave one order and every row in it (${ra.failed + rb.failed} failed; ${await wrong() || "all in place"})`);
+    });
+
+    await section("a seller with no listings", async () => {
+      const A = mk(), B = mk(); await A.ensure(); await B.ensure();
+      const [one, two, three] = [add("one", 3, "group"), add("two", 3, "group"), add("three", 2)];
+      mark(A, [one, two, three]); await A.flush();
+      data[one].n = 0; mark(A, [one]); await A.flush();
+      ok((await orders()).has("group") && (await wrong()) === "" && (await q(`SELECT max(rank)::int AS r FROM ${s}.index_listings WHERE seller_key = 'group' AND described`))[0].r === 1, `an origin that lists nothing leaves its seller's other rows ranked from the first (${await wrong() || "all in place"})`);
+      data[two].key = "renamed"; mark(A, [two]); await A.flush();
+      ok(!(await orders()).has("group") && (await orders()).has("renamed"), "a seller whose last origin took another name keeps no place in the order");
+      delete data[three]; mark(A, [three]); await A.flush();
+      ok(!(await orders()).has("three"), "nor does a seller whose only origin is gone");
+      await q(`INSERT INTO ${s}.index_listing_sellers (seller_key, ord) SELECT 'left-' || g, -g FROM generate_series(1, 700) g`);
+      await A.reconcile(() => true);
+      ok((await orders()).size === 1 && (await wrong()) === "", `places an earlier build left behind are dropped by the reconcile (${(await orders()).size} left)`);
+      const back = add("three", 2); mark(B, [back]); await B.flush();
+      ok((await orders()).has("three") && (await wrong()) === "", "and a container that still remembers the place gives the seller a new one when it returns");
+    });
+
+    await section("the saving word", async () => {
+      const A = mk(); await A.ensure();
+      const min = 60_000, t0 = Date.now(), word = (at, warmAt = t0) => A.savingStatus({ warmAt, now: at });
+      const all = [add("aa"), add("bb")];
+      ok(word(t0).status === "ok" && word(t0, null).status === "starting", "nothing to write reads ok; before the warm load has landed it reads starting");
+      mark(A, all, { backfill: true });
+      ok(word(t0 + 22 * min).status === "starting", "a first pass of 22 minutes, a normal restart, reads starting");
+      const late = word(t0 + SAVING_FIRST_PASS_MAX_MS);
+      ok(late.status === "stuck" && late.reasons.includes("first-pass-not-landed") && late.pending === 2 && late.backfillLeft === 2, `a first pass not landed ${SAVING_FIRST_PASS_MAX_MS / min} minutes after the warm load reads stuck (${late.reasons.join()})`);
+      const down = async (sql, v, run) => { if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) throw Object.assign(new Error("no space left on device"), { code: "53100" }); return run(); };
+      await watched(down, () => A.flush().catch(() => {}));
+      const failing = word(Date.now() + SAVING_IDLE_MAX_MS);
+      ok(failing.status === "stuck" && failing.reasons.includes("flushes-fail") && /no space left/.test(failing.lastError) && failing.lastLandedAt === null, `flushes that landed nothing for ${SAVING_IDLE_MAX_MS / min} minutes read stuck, with the last error for the operator (${failing.reasons.join()}; ${failing.lastError})`);
+      await A.flush();
+      const well = word(Date.now());
+      ok(well.status === "ok" && well.pending === 0 && well.backfillLeft === 0 && well.lastLandedAt !== null, "once they land it reads ok");
+      mark(A, [all[0]]);
+      ok(word(Date.now() + SAVING_IDLE_MAX_MS - min).status === "ok" && word(Date.now() + SAVING_IDLE_MAX_MS).reasons.join() === "nothing-lands", "a write that waits with nothing landing reads stuck, and not before");
+      await A.flush();
+      // Restarts: a process's own clocks begin again, the stored one does not.
+      const C = mk(); await C.ensure();
+      const start = (min0, over = {}) => C.savingStatus({ warmAt: null, bootAt: t0, now: t0 + min0 * min, startingSince: t0, ...over });
+      ok(start(89).status === "starting" && start(90).reasons.join() === "warm-load-not-landed", "a warm load that never lands reads stuck after 90 minutes, a slow one does not");
+      ok(start(20, { startingSince: t0 - 115 * min }).status === "starting" && start(20, { startingSince: t0 - 160 * min }).reasons.join() === "starting-over-restarts", "two deploys in a row do not read stuck; three hours of starting over restarts do");
+      ok(A.savingStatus({ warmAt: t0, bootAt: t0, now: Date.now(), startingSince: t0 - 600 * min }).status === "ok", "control: a process whose pass is complete reads ok whatever the others do");
+      {
+        const { createPassClock } = await import("../src/directory-pass-clock.js");
+        let at = t0; const boot = () => createPassClock({ now: () => at });
+        const first = boot(); await first.starting();
+        for (let k = 0; k < 9; k++) { at += 20 * min; const again = boot(); await again.starting(); }
+        const loop = boot(); await loop.starting();
+        ok(loop.since() === t0 && C.savingStatus({ warmAt: null, bootAt: at, now: at, startingSince: loop.since() }).status === "stuck", `a restart every 20 minutes keeps the first start, so the loop pages after ${(at - t0) / min} minutes`);
+        await loop.completed();
+        ok(loop.since() === null, "a process whose pass is complete counts no more");
+        at += 10 * min; const after = boot(); await after.starting();
+        ok(after.since() === at && after.passedAt() === at - 10 * min, "a completed pass ends the count, and its time is kept");
+        at += 7 * 1440 * min; const later = boot(); await later.starting();
+        ok(later.since() === at, "a process stopped before its pass was over is not the start of a loop a week later");
+      }
+      // Refused sellers: one never pages, many do.
+      const bad = Array.from({ length: SAVING_FAILING_ORIGINS_MAX }, (_, i) => add(`bad-${i}`));
+      const B = createListingsStore({ clock: () => time, rowsForOrigin: (o) => { if (o.includes("bad-")) throw new Error("cannot be read"); return listing(o); }, projectRow: (o, t) => t, collate: coll, terms: (v) => [v], hayOf: () => "h", log: () => {} });
+      await B.ensure(); mark(B, bad.slice(1));
+      for (let k = 0; k < BACKFILL_GIVE_UP_AFTER; k++) { time += 600_000; await B.flush(); }
+      ok(B.savingStatus({ warmAt: t0, now: Date.now() + 600 * min }).status !== "stuck" || !B.savingStatus({ warmAt: t0 }).reasons.includes("origins-refused"), `${bad.length - 1} refused sellers are not a stuck directory`);
+      mark(B, bad.slice(0, 1));
+      for (let k = 0; k < BACKFILL_GIVE_UP_AFTER; k++) { time += 600_000; await B.flush(); }
+      ok(B.savingStatus({ warmAt: t0 }).reasons.join() === "origins-refused", `${bad.length} are`);
+      const pub = x.directorySavingStatus(), full = x.directorySavingStatus({ full: true });
+      ok(Object.keys(pub).join() === "status" && ["ok", "starting"].includes(pub.status) && ["pending", "backfillLeft", "lastLandedAt", "failingOrigins", "lastError"].every((k) => k in full), `the public word carries nothing else, the operator's its counts (${JSON.stringify(pub)})`);
+      const was = process.env.INDEX_LISTINGS_STORE; process.env.INDEX_LISTINGS_STORE = "";
+      ok(x.directorySavingStatus({ full: true }).status === "off", "off where the directory is not kept in the database");
+      process.env.INDEX_LISTINGS_STORE = was;
+    });
+  }
+
+  // ---- the real server's boot: the directory is configured, then the load --
+  // A restart loop is stored as 4 hours old and the index table is locked, so
+  // the boot's warm load cannot land: nothing may say a pass was completed.
+  // Outside hosts are refused by the preload, and no crawl is due.
+  {
+    const { bootServer } = await import("./lib/boot-server.js"), { ownStoreEnv } = await import("./lib/own-stores.js");
+    const s = sdb.stateDbSchema(), pool = await sdb.stateDb(), since = Date.now() - 4 * 3_600_000;
+    const stored = async () => (await sdb.stateQuery(`SELECT body FROM ${s}.documents WHERE name = 'directory-pass'`)).rows[0]?.body;
+    const until = async (fn, ms) => { const end = Date.now() + ms; let v; while (!(v = await fn().catch(() => null)) && Date.now() < end) await new Promise((r) => setTimeout(r, 250)); return v; };
+    await sdb.stateQuery(`DELETE FROM ${s}.documents WHERE name = 'directory-pass'`);
+    await sdb.stateQuery(`INSERT INTO ${s}.documents (name, body) VALUES ('directory-pass', $1::jsonb)`, [JSON.stringify({ passedAt: null, since, seenAt: Date.now() - 60_000 })]);
+    const lock = await pool.connect();
+    let srv = null;
+    try {
+      await lock.query("BEGIN"); await lock.query("SET LOCAL idle_in_transaction_session_timeout = 0"); await lock.query(`LOCK TABLE ${s}.records IN ACCESS EXCLUSIVE MODE`);
+      srv = await bootServer({
+        stores: false, readyPath: null, timeoutMs: 60_000, args: ["--import", "./scripts/lib/crawl-egress-preload.js"],
+        env: {
+          ...ownStoreEnv("listings-boot"), STATE_DATABASE_URL: process.env.STATE_DATABASE_URL, STATE_DB_SCHEMA: s, INDEX_LISTINGS_STORE: "pg",
+          FREE_MODE: "true", X402_INDEX_CRAWL: "on", INDEX_FIRST_CRAWL_DELAY_MS: "3600000", MPP_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", REDIS_URL: "",
+          AGENT402_OPERATOR_TOKEN: "op-test-token-listings", STATE_STORE_RETRY_MS: "500", STATE_STORE_RETRY_MAX_MS: "1000",
+        },
+      });
+      const saving = async () => (await (await fetch(`${srv.url}/api/gateway-status`, { headers: { "x-operator-token": "op-test-token-listings" }, signal: AbortSignal.timeout(8000) })).json()).directorySaving;
+      const seen = await until(async () => { const d = await saving(); return d?.status === "stuck" ? d : null; }, 25_000);
+      const last = seen || await saving().catch((e) => ({ error: String(e?.message || e) }));
+      ok(last?.reasons?.join() === "starting-over-restarts" && last.warmLoadedAt === null, `booted with the index table locked, a 4-hour restart loop reads stuck and its load not landed (${JSON.stringify(last)})`);
+      const kept = await stored();
+      ok(kept?.since === since && kept.passedAt === null && kept.seenAt > Date.now() - 60_000, `and the stored start of the loop stands (${JSON.stringify(kept)})`);
+      await lock.query("ROLLBACK");
+      const done = await until(async () => { const d = await saving(); return d?.status === "ok" && d.lastPassAt ? d : null; }, 25_000);
+      ok(done?.lastPassAt && done.warmLoadedAt && (await stored())?.since === null, `once the table answers, the load lands, the pass is stored and the word is ok (${JSON.stringify(done || await saving().catch(() => null))})`);
+    } finally {
+      await lock.query("ROLLBACK").catch(() => {}); lock.release();
+      await srv?.stop();
+    }
+  }
+
   // ---- a failing flush backs off: doubling, 1 s to 60 s, a line per step ----
   {
     const warn = console.warn; const lines = [];
@@ -731,6 +1022,8 @@ try {
       const seen = [];
       for (let k = 0; k < 12; k++) { x._noteListingsFlushForTest(false, "failed: database away"); seen.push(x._listingsRetryMsForTest()); }
       ok(seen.slice(0, 7).join() === "1000,2000,4000,8000,16000,32000,60000" && seen.slice(7).every((v) => v === 60_000), `the retry delay doubles to a minute (${seen.join()})`);
+      const { flushWentWell } = await import("../src/index-listings-pg.js");
+      ok(flushWentWell({ written: 5, failed: 2, brokeOff: false }) && flushWentWell({ written: 0, failed: 0 }) && flushWentWell({ written: 0, failed: 1, brokeOff: false }) && !flushWentWell({ written: 5, failed: 1, brokeOff: true }), "a refused seller delays no flush: it waits on its own; one that was cut short is tried later each time");
       ok(lines.length === 7, `twelve failed flushes log one line per step of the delay (${lines.length})`);
       x._noteListingsFlushForTest(true);
       ok(x._listingsRetryMsForTest() === 0, "a flush that writes resets the delay");

@@ -15,7 +15,6 @@
 import { NEWSLETTER_PATH, NEWSLETTER_SENT_TEXT, NEWSLETTER_QUEUED_TEXT, NEWSLETTER_LATER_TEXT, newsletterFormHtml, newsletterScript, newsletterSender } from "./newsletter-form.js";
 import { meantEmail } from "./email-typo.js";
 import { limiterKey, wideNetworkKey } from "./rate-limit.js";
-import { minOf } from "./spread-safe.js";
 
 const DAY_MS = 86_400_000;
 
@@ -28,19 +27,25 @@ const DAY_MS = 86_400_000;
  *  different answer would tell a colleague that the address was signed up. */
 export const SIGNUPS_PER_NETWORK = 5;
 export const SIGNUPS_PER_NETWORK_MAX = 25;
-/** Counts the different mailboxes one network signed up in the last 24 hours, in memory only. */
+/** Counts the signups one network sent in the last 24 hours, in memory only. A
+ *  repeat counts as one more: a counter that knew an address again would answer
+ *  it otherwise past the day's most, and so tell that it was signed up here. */
 export function createNetworkDay({ perDay = SIGNUPS_PER_NETWORK, maxDay = SIGNUPS_PER_NETWORK_MAX, now = () => Date.now(), maxNetworks = 20_000 } = {}) {
-  const nets = new Map(); // network -> Map(mailbox digest -> time)
+  const nets = new Map(); // network -> the times of its signups, oldest first
   const keyOf = (ip) => { const k = limiterKey(ip); return k.includes("::/64") ? wideNetworkKey(ip) : k; };
-  const live = (k, t) => { const m = nets.get(k); if (m) { for (const [d, at] of m) if (t - at >= DAY_MS) m.delete(d); if (!m.size) nets.delete(k); } return nets.get(k); };
+  const live = (k, t) => { const m = nets.get(k); if (m) { while (m.length && t - m[0] >= DAY_MS) m.shift(); if (!m.length) nets.delete(k); } return nets.get(k); };
   setInterval(() => { const t = now(); for (const k of [...nets.keys()]) live(k, t); }, 3_600_000).unref();
   return {
-    /** A mailbox this network already signed up today is not another signup. */
-    check(ip, digest) { const t = now(), m = live(keyOf(ip), t); if (!m || m.has(digest) || m.size < maxDay) return { limited: false, late: Boolean(m) && !m.has(digest) && m.size >= perDay, busy: Boolean(m) && m.size >= perDay }; return { limited: true, retryAfterSeconds: Math.max(1, Math.ceil((minOf(m.values()) + DAY_MS - t) / 1000)) }; },
-    note(ip, digest) {
+    /** The same for every address: only the network is asked about. */
+    check(ip) {
+      const t = now(), m = live(keyOf(ip), t), n = m ? m.length : 0;
+      if (n >= maxDay) return { limited: true, retryAfterSeconds: Math.max(1, Math.ceil((m[0] + DAY_MS - t) / 1000)) };
+      return { limited: false, late: n >= perDay };
+    },
+    note(ip) {
       const k = keyOf(ip), t = now(); let m = live(k, t);
-      if (!m) { if (nets.size >= maxNetworks) nets.delete(nets.keys().next().value); nets.set(k, (m = new Map())); }
-      if (!m.has(digest)) m.set(digest, t);
+      if (!m) { if (nets.size >= maxNetworks) nets.delete(nets.keys().next().value); nets.set(k, (m = [])); }
+      if (m.length < maxDay) m.push(t);
     },
     size: () => nets.size,
   };
@@ -62,13 +67,14 @@ export function mountNewsletterRoutes(app, { newsletter, express, clientIp, same
     const email = str(b.email), meant = str(b.typed) === email ? "" : meantEmail(email);
     if (meant) return { status: 400, typed: email, error: `Did you mean ${meant}? Correct the address, or press Sign up again if it is right as you typed it.` };
     const box = mailboxDigest(email);
-    const net = networkDay.check(clientIp(req), box);
+    const net = networkDay.check(clientIp(req));
     if (limitedWithRetryAfter(res, net)) return { status: 429, error: "Too many signups from this network today. Please try again tomorrow." };
-    if (mailboxLimiter.check(`m:${box}`).limited) return { status: 200, message: NEWSLETTER_SENT_TEXT };
+    // An address entered again and again gets no more links and reads the answer any other would.
+    const heldBack = mailboxLimiter.check(`m:${box}`).limited;
     try {
-      const { queued, waits } = await newsletter.signup({ email, source: str(b.source), late: net.late });
-      networkDay.note(clientIp(req), box);
-      return { status: 200, message: net.busy && waits ? NEWSLETTER_LATER_TEXT : queued ? NEWSLETTER_QUEUED_TEXT : NEWSLETTER_SENT_TEXT };
+      const { queued, waits } = await newsletter.signup({ email, source: str(b.source), late: net.late, heldBack });
+      networkDay.note(clientIp(req));
+      return { status: 200, message: net.late && waits ? NEWSLETTER_LATER_TEXT : queued ? NEWSLETTER_QUEUED_TEXT : NEWSLETTER_SENT_TEXT };
     }
     catch (e) {
       if (e?.buyerSafe) return { status: e.statusCode, error: e.message };

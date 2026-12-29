@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (55 scripts, one process each)
+# @step 1: Offline suites (56 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -48,6 +48,8 @@ t node scripts/test-seller-lookup.js
 t node scripts/test-openapi-coverage.js
 # /openapi.json stays under its byte limit and says what /openapi-full.json says on every operation: price, networks, MPP offers, inputs (boots paid mode, offline)
 t node scripts/test-openapi-compact.js
+# /openapi.json is built ahead of its first reader, in short turns after the server listens (booted)
+t node scripts/test-openapi-ahead.js
 # /openapi-full.json schemas: every operation's request and answer schema present, compiling under 2020-12, examples valid, GET tools declare every input (boots free-mode)
 t node scripts/test-openapi-schemas.js
 # agent402-mcp's pre-payment required-field check refuses no published example and no served corpus case; a required field sent under an accepted name counts (boots free-mode)

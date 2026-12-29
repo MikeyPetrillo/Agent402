@@ -24,7 +24,7 @@ export const DISCOVERY_SNAPSHOT_PATHS = new Set([
   "/llms-full.txt",
   "/api/pricing",
 ]);
-const KEEP_HEADERS = ["content-type", "cache-control", "etag", "access-control-allow-origin", "access-control-expose-headers", "link"];
+const KEEP_HEADERS = ["content-type", "cache-control", "etag", "access-control-allow-origin", "access-control-expose-headers", "link", "vary"];
 const MAX_BYTES = 16 * 1024 * 1024;
 
 function maxAgeFromEnv(env = process.env) {
@@ -34,15 +34,16 @@ function maxAgeFromEnv(env = process.env) {
 
 const hasQuery = (req) => String(req.originalUrl || req.url || "").includes("?");
 
-export function createDiscoverySnapshots({ maxAgeMs = maxAgeFromEnv(), maxBytes = MAX_BYTES, now = Date.now, paths = DISCOVERY_SNAPSHOT_PATHS } = {}) {
+export function createDiscoverySnapshots({ maxAgeMs = maxAgeFromEnv(), maxBytes = MAX_BYTES, now = Date.now, paths = DISCOVERY_SNAPSHOT_PATHS, keepHeaders = KEEP_HEADERS } = {}) {
   const kept = new Map(); // path -> { body, headers, at }
   let served = 0;
+  let wanted = null; // a caller's own rule for which 200s are kept (src/kept-pages.js)
 
   /** Keep a document's plain bytes and the headers worth replaying. */
   function keep(path, body, headers = {}) {
     if (!paths.has(path) || !Buffer.isBuffer(body) || body.length > maxBytes) return;
     const h = {};
-    for (const k of KEEP_HEADERS) {
+    for (const k of keepHeaders) {
       const v = headers[k];
       if (v !== undefined && v !== null && v !== "") h[k] = Array.isArray(v) ? v.join(", ") : String(v);
     }
@@ -65,10 +66,13 @@ export function createDiscoverySnapshots({ maxAgeMs = maxAgeFromEnv(), maxBytes 
     res.write = function (chunk, enc, cb) { add(chunk, enc); return write.call(this, chunk, enc, cb); };
     res.end = function (chunk, enc, cb) {
       add(chunk, enc);
+      // The head is written inside this call, where the page policy gets its
+      // style hashes and the compressor its Vary: the headers are read after it.
+      const out = end.call(this, chunk, enc, cb);
       if (!over && res.statusCode === 200) {
-        try { keep(req.path, Buffer.concat(chunks), res.getHeaders()); } catch { /* the answer goes out regardless */ }
+        try { if (!wanted || wanted(req.path, res)) keep(req.path, Buffer.concat(chunks), res.getHeaders()); } catch { /* the answer has gone out regardless */ }
       }
-      return end.call(this, chunk, enc, cb);
+      return out;
     };
     next();
   }
@@ -96,5 +100,5 @@ export function createDiscoverySnapshots({ maxAgeMs = maxAgeFromEnv(), maxBytes 
     return { kept: kept.size, served, maxAgeMs };
   }
 
-  return { capture, serve, keep, status };
+  return { capture, serve, keep, status, keepOnly: (fn) => { wanted = fn; } };
 }

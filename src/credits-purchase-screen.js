@@ -80,7 +80,7 @@ export function createPurchaseScreen({
  * from the list's publication date. Nothing is credited, repaid or moved by
  * it. Answers { screened, hits, events }.
  *   rows()            credited purchase rows ({ id, keyId, payer, payers, tx, tokenLabel })
- *   fundedKeys()      src/credits.js walletTopup.fundedKeys ({ keyId, bySession: { purchase id: unspent cents } })
+ *   fundedKeys({ fresh })  (fresh: read again, never a kept copy) src/credits.js walletTopup.fundedKeys ({ keyId, bySession: { purchase id: unspent cents } })
  *   freeze(keyId), recordSanctions(ev), mark(id, patch)
  */
 export async function rescreenWalletFundedKeys({ rows, screen, fundedKeys, freeze, recordSanctions, mark = async () => {}, log = console.warn, now = () => Date.now() } = {}) {
@@ -88,6 +88,10 @@ export async function rescreenWalletFundedKeys({ rows, screen, fundedKeys, freez
   if (first.verdict === "unavailable") return { screened: 0, hits: 0, events: 0, skipped: "lists unavailable" };
   const credited = await rows();
   let hits = 0, screened = 0, events = 0;
+  // The key a purchase's credit is on now (a balance can be combined into
+  // another since: src/credits-combine.js), else the one it was bought on.
+  const holderOf = (keys, row) => keys.find((k) => Object.hasOwn(k.bySession || {}, row.id) || (Array.isArray(k.sessions) && k.sessions.includes(row.id)))?.keyId || row.keyId;
+  let funded = null;
   // key and listed address -> the rows that wallet paid on that key
   const groups = new Map();
   for (const row of credited) {
@@ -97,17 +101,21 @@ export async function rescreenWalletFundedKeys({ rows, screen, fundedKeys, freez
     if (v.verdict !== "listed") continue;
     hits++;
     const address = v.address || row.payer;
-    const k = `${row.keyId}|${address}`;
-    const g = groups.get(k) || { keyId: row.keyId, address, publishDate: v.publishDate || null, rows: [] };
+    funded ||= await fundedKeys();
+    const keyId = holderOf(funded, row);
+    const k = `${keyId}|${address}`;
+    const g = groups.get(k) || { keyId, address, publishDate: v.publishDate || null, rows: [] };
     g.rows.push(row);
     groups.set(k, g);
   }
   if (!groups.size) return { screened, hits, events };
-  const funded = await fundedKeys();
   for (const g of groups.values()) {
-    try { await freeze(g.keyId); } catch (e) { log(`[credits-purchase] re-screen: key ${g.keyId} could not be frozen (${String(e?.message || e).slice(0, 80)}); tried again at the next refresh`); continue; }
-    const key = funded.find((k) => k.keyId === g.keyId) || null;
-    const cents = g.rows.reduce((a, r) => a + (Number(key?.bySession?.[r.id]) || 0), 0);
+    try { if (await freeze(g.keyId) === false) throw new Error("no key was frozen"); } catch (e) { log(`[credits-purchase] re-screen: key ${g.keyId} could not be frozen (${String(e?.message || e).slice(0, 80)}); tried again at the next refresh`); continue; }
+    // Read after the freeze, when the credit can no longer move or be spent
+    // by a new call: each purchase's unspent share, on whichever key holds it.
+    let cents;
+    try { const keys = await fundedKeys({ fresh: true }); cents = g.rows.reduce((a, r) => a + keys.reduce((n, k) => n + (Number(k.bySession?.[r.id]) || 0), 0), 0); }
+    catch (e) { log(`[credits-purchase] re-screen: the credit on key ${g.keyId} could not be read (${String(e?.message || e).slice(0, 80)}); it is frozen, and recorded at the next refresh`); continue; }
     try {
       await recordSanctions({ kind: "blocked-credit", address: g.address, rail: "mpp-tempo", network: "tempo", amountUsd: cents / 100, asset: g.rows[0].tokenLabel || null, route: "/api/credits/purchases", listPublishDate: g.publishDate, via: "credits-purchase-rescreen", paymentRef: g.rows[0].tx, dueFrom: Date.parse(String(g.publishDate || "")) || null, detail: `credits purchase${g.rows.length > 1 ? "s" : ""} ${g.rows.map((r) => r.id).join(", ").slice(0, 300)}: the paying wallet was listed after the credit; key ${g.keyId} frozen, the unspent credit its payments fund is held` });
       events++;

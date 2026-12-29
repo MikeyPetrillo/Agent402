@@ -1,18 +1,25 @@
 #!/usr/bin/env node
-// Four guides written in the words buyers search with: an SEC filings API, a
+// Five guides written in the words buyers search with: an SEC filings API, a
 // crypto price API and a web scraping API for AI agents, each paid per call,
-// and adding paid tools to an MCP client. Each answers 200 with its own
+// one API for search, screenshots, PDF and OCR, and adding paid tools to an
+// MCP client. Each answers 200 with its own
 // canonical, is listed on /guides, in the sitemap and in /llms-full.txt,
 // leads with a short answer, quotes only catalog prices (and the right one
 // for each route it names), carries FAQPage JSON-LD whose every question and
 // answer is on the page as shown, and is linked from the tool pages it names.
 // Every curl it prints runs against this server and answers 200 (FREE_MODE
-// serves the call without the payment step). A second boot with credits on
+// serves the call without the payment step; a tool that draws a page in a
+// browser is sent to a render worker this suite stands in for, as the unit
+// lanes install no Chromium). A second boot with credits on
 // sale holds the card wording to that switch, and /credits says plainly that
-// card credits need no crypto.
+// card credits need no crypto. That boot also reads the two landing pages that
+// answer the card and connector-for-Claude questions (/pay-per-call-api,
+// /paid-mcp-tools): the answer, the price range and the card in the first two
+// sentences, only catalog prices, and a FAQ that is the visible text.
 //
 //   node scripts/test-buyer-question-guides.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { createServer } from "node:http";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
@@ -39,10 +46,18 @@ const GUIDES = {
   "sec-filings-api-for-ai-agents": { words: /SEC filings API for AI agents, pay per call/, routes: ["edgar-filings", "edgar-company-facts", "edgar-search", "edgar-insider-trades"] },
   "crypto-price-api-for-ai-agents": { words: /Crypto price API for AI agents, pay per request/, routes: ["crypto-price", "coin-price-by-contract", "sol-price"] },
   "web-scraping-api-for-ai-agents": { words: /Web scraping API for AI agents, pay per call/, routes: ["extract", "render", "site-crawl", "pdf-to-markdown"] },
+  "one-api-for-search-screenshots-pdf-ocr": { words: /One API(?: with hundreds of tools)?: search, screenshots, PDF, OCR, pay per call/, routes: ["search", "screenshot", "pdf", "pdf-to-markdown", "image-ocr", "extract", "render", "answer"] },
   "add-paid-tools-to-mcp-client": { words: /Add paid tools to your MCP client, pay per use/, routes: ["edgar-filings"] },
 };
 const ENV = { FREE_MODE: "true", BASE_URL: SITE, X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0" };
 const CREDITS_ON = { CREDITS_SALES: "on", MCP_OAUTH: "on", CREDITS_GUARDS_FILE: join(ROOT, "docs/example-credits-guards.json"), CREDITS_GUARDS_JSON: "" };
+
+// path -> the buyer's words its title and h1 carry, and what only the card path says.
+const LANDINGS = {
+  "/pay-per-call-api": { title: /Pay-per-call API for AI agents by credit card/, h1: /Pay-per-call API for AI agents, by credit card/, card: /by credit card, with no crypto wallet/, tool: "extract" },
+  "/paid-mcp-tools": { title: /Connector for Claude with pay-per-call tools/, h1: /Connector for Claude with pay-per-call tools/, card: /paid by card from prepaid credits/, tool: "render" },
+};
+const mainOf = (html) => (html.match(/<main\b[\s\S]*?<\/main>/i) || [html])[0];
 
 /** The FAQPage on a page: [{ q, a }], or null. */
 function faqOf(html) {
@@ -54,7 +69,23 @@ function faqOf(html) {
 }
 
 {
-  const srv = await bootServer({ stores: "buyer-question-guides", env: ENV });
+  // The render worker (src/worker-client.js): it takes the job a guide's curl
+  // sends to a browser tool and answers a PNG, and counts what it was asked.
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const drawn = [];
+  const worker = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => { raw += d; });
+    req.on("end", () => {
+      let job = null; try { job = JSON.parse(raw); } catch { /* answered below */ }
+      drawn.push(`${req.method} ${req.url} ${job?.slug} ${job?.input?.url}`);
+      const known = req.method === "POST" && req.url === "/call" && job?.slug === "screenshot";
+      res.writeHead(known ? 200 : 500, { "content-type": "application/json" });
+      res.end(JSON.stringify(known ? { __binary: PNG, contentType: "image/png" } : { error: `no stand-in for ${job?.slug}` }));
+    });
+  });
+  await new Promise((r) => worker.listen(0, "127.0.0.1", r));
+  const srv = await bootServer({ stores: "buyer-question-guides", env: { ...ENV, RENDER_WORKER_URL: `http://127.0.0.1:${worker.address().port}`, RENDER_WORKER_TOKEN: "buyer-question-guides-worker-token" } });
   const get = async (p) => { const r = await fetch(`${srv.url}${p}`, { redirect: "manual" }); return { status: r.status, text: await r.text() }; };
   try {
     const pricing = JSON.parse((await get("/api/pricing")).text);
@@ -98,6 +129,8 @@ function faqOf(html) {
         const body = (cmd.match(/-d '([^']*)'/) || [])[1];
         const res = await fetch(url.replace(SITE, srv.url), { method, headers: body ? { "Content-Type": "application/json" } : {}, body });
         ok(res.status === 200, `${path}: its curl runs (${method} ${new URL(url).pathname} -> ${res.status})`);
+        // A screenshot is the worker's picture of the page the curl named.
+        if (new URL(url).pathname === "/api/screenshot") ok(/^image\/png/.test(res.headers.get("content-type") || "") && drawn.includes(`POST /call screenshot ${new URL(url).searchParams.get("url")}`), `${path}: ...and the screenshot it asks for is a PNG of the page it names (${res.headers.get("content-type")}; ${drawn.join(", ")})`);
       }
       ok(curls.length >= (slug === "add-paid-tools-to-mcp-client" ? 0 : 1), `${path} prints a curl example (${curls.length})`);
       // A tool page it names links back to it.
@@ -118,9 +151,18 @@ function faqOf(html) {
       const prose = proseOf((await get("/guides/sec-filings-api-for-ai-agents")).text);
       ok(/Agent402 is not affiliated with or endorsed by the SEC\./.test(prose), "the SEC guide carries the non-affiliation line");
     }
+    for (const p of Object.keys(LANDINGS)) {
+      const html = (await get(p)).text;
+      ok(!/credit card|by card|\/mcp\/credits/i.test(flat(mainOf(html))) && !faqOf(html), `credits off: ${p} offers no card and no card FAQ`);
+    }
+    for (const p of [...Object.keys(LANDINGS), "/guides/one-api-for-search-screenshots-pdf-ocr"]) {
+      ok(sitemaps.includes(`<loc>${SITE}${p}</loc>`) && llmsFull.includes(`${SITE}${p})`) && (p.startsWith("/guides/") || (await get("/llms.txt")).text.includes(`](${p})`)), `${p} is in the sitemap and /llms-full.txt${p.startsWith("/guides/") ? "" : ", and in /llms.txt"}`);
+      for (const from of ["/", "/tools"]) ok(mainOf((await get(from)).text).includes(`href="${p}"`), `${from} links ${p}`);
+    }
     ok((await get("/paid-mcp-tools")).text.includes('href="/guides/add-paid-tools-to-mcp-client"'), "/paid-mcp-tools links the MCP guide");
   } finally {
     await srv.stop();
+    worker.closeAllConnections?.(); await new Promise((r) => worker.close(r));
   }
 }
 
@@ -137,6 +179,21 @@ function faqOf(html) {
       ok(faq.every(({ q, a }) => prose.includes(q) && prose.includes(a)), `credits on: /guides/${slug} FAQ JSON-LD matches the visible text`);
       ok(/outside seller/.test(prose), `credits on: /guides/${slug} says routes that buy from an outside seller take a wallet`);
     }
+    const { TYPICAL_PRICE_RANGE } = await import("../src/typical-price-range.js");
+    const pricing = JSON.parse(await get("/api/pricing"));
+    const listed = new Map(pricing.endpoints.map((e) => [e.slug, e.price]));
+    const creditsHtml = await get("/credits");
+    for (const [p, want] of Object.entries(LANDINGS)) {
+      const html = await get(p), text = flat(mainOf(html)), faq = faqOf(html) || [];
+      const lead = flat((html.match(/<p class="(?:[^"]* )?sl-lead">([\s\S]*?)<\/p>/) || [])[1] || "");
+      ok(want.title.test(titleOf(html)) && want.h1.test(h1Of(html)) && titleOf(html).length <= 60, `credits on: ${p} carries the buyer's words in its title and h1 ("${titleOf(html)}")`);
+      ok(want.card.test(lead) && lead.includes(TYPICAL_PRICE_RANGE.text) && (lead.match(/[.](?:\s|$)/g) || []).length === 2, `credits on: ${p} gives the answer, the price range and the card in two sentences`);
+      ok(faq.length >= 5 && faq.every((e) => e.ok && text.includes(e.q) && text.includes(e.a)), `credits on: ${p} FAQ JSON-LD is the visible text (${faq.length})`);
+      ok(html.includes(`href="/tools/${want.tool}"`) && text.includes(listed.get(want.tool)), `credits on: ${p} links ${want.tool} at its catalog price`);
+      ok(!text.includes("\u2014") && !/\b(?:guaranteed|secure)\b/i.test(text), `credits on: ${p} has no em dash and no promise`);
+      ok(mainOf(creditsHtml).includes(`href="${p}"`) && (await get("/tools/render")).includes(`href="${p}"`), `credits on: /credits and /tools/render link ${p}`);
+    }
+    ok(mainOf(creditsHtml).includes('href="/guides/one-api-for-search-screenshots-pdf-ocr"'), "credits on: /credits links the one-API guide");
     const credits = await get("/credits");
     const answer = flat((credits.match(/<p class="[^"]*cr-answer"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "");
     ok(/^Pay-per-call tools for AI agents, paid by credit card with no crypto needed\.$/.test(answer) && credits.indexOf("cr-answer") < credits.indexOf('class="lede"'), `credits on: /credits says plainly, above the lede, that card credits need no crypto ("${answer}")`);

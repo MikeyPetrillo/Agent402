@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1425 variables in 135 groups.
+1428 variables in 135 groups.
 
 ## Contents
 
@@ -1507,7 +1507,7 @@ holds it.
 | --- | --- | --- | --- |
 | `SHED_INFLIGHT` | Requests in flight at which load shedding starts. |  | `src/load-shed.js` |
 | `SHED_LAG_MS` | Event-loop lag at which load shedding starts, in milliseconds. |  | `src/load-shed.js` |
-| `SHED_LAG_WARMUP_MS` | Shed lag warmup, in milliseconds. | `60000` | `src/load-shed.js` |
+| `SHED_LAG_WARMUP_MS` | How long after process start event-loop lag alone sheds no free request, in milliseconds (a backlog still sheds); five minutes by default. |  | `src/load-shed.js` |
 | `SHED_WARMUP_LAG_INFLIGHT` | Shed warmup lag inflight. |  | `src/load-shed.js` |
 
 ## SIWE
@@ -2013,7 +2013,7 @@ holds it.
 | `HEAP_SAMPLING` | Heap sampling. |  | `src/boot-profile.js` |
 | `HEIC_DECODE` | on decodes HEIC (HEVC-coded) photos for the image tools, image-ocr, barcode-decode and images-to-pdf, when the optional decoder package (libheif-js) is installed; unset or any other value runs no HEVC decoder and a HEIC photo sent to them answers 415 (image-exif reads HEIC EXIF either way). |  | `src/heic-switch.js` |
 | `HL_STALE_MAX_MS` | Hl stale maximum, in milliseconds. |  | `src/tools/hyperliquid-shared.js` |
-| `HOME_MARKDOWN` | `on` answers GET / as markdown to a client whose Accept prefers it, while the CDN is seen to pass such a request uncached (src/home-markdown.js); off by default. |  | `src/home-markdown.js` |
+| `HOME_MARKDOWN` | `on` answers GET / as markdown, JSON or plain text to a client whose Accept prefers it, each while the CDN is seen to pass such a request uncached (src/home-markdown.js); off by default. |  | `src/home-markdown.js` |
 | `HOST_FIGURES_TTL_MS` | Host figures lifetime, in milliseconds. |  | `src/server.js` |
 | `HUNTER_API_KEY` | Hunter API key (a credential, set on the host). |  | `src/tool-requirements.js`, `src/tools/b2b-enrich-kit.js` |
 | `IMAGE_LINK_TIMEOUT_MS` | Image link timeout, in milliseconds. | `45000` | `src/tools/llm-images-fast-kit.js` |
@@ -2021,11 +2021,14 @@ holds it.
 | `JEV_DAILY_MAX_TOKENS` | Jev daily maximum tokens. |  | `src/tool-judge.js` |
 | `JEV_MODEL` | Jev model. | `jev-1.16.0` | `src/jev-model.js` |
 | `KALSHI_TOOLS` | on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503. |  | `src/kalshi-switch.js`, `src/tool-requirements.js` |
+| `KEPT_PAGES` | `on` or `off`: the server reads its own public pages and answers from the copies while its event loop is saturated; on by default in a production boot. |  | `src/server.js` |
 | `L402` | on offers L402 (an invoice and a macaroon in WWW-Authenticate) on the routes Lightning pays, over the same wallet and invoice table; anything else: off. |  | `src/lightning-config.js` |
 | `LARGE_BODY_INFLIGHT_MAX_MB` | Large body inflight maximum MB. |  | `src/large-body-gate.js` |
 | `LEASE_RELEASE_RETRY_MS` | Lease release retry, in milliseconds. |  | `src/state-db.js` |
 | `LINK_IDENTITY_IP_PER_DAY` | First-call allowance grants per client address per UTC day for claims that carry a verified Link agent attestation token. | `10` | `src/link-identity.js` |
 | `LINK_IDENTITY_PERK` | Set to on to let a verified Link agent attestation token (Authorization: PrivateToken) claim the first-call allowance under its own per-address daily count, each token used once (off by default; while off the header is not read or moved and no surface mentions it). |  | `src/link-identity.js` |
+| `LISTING_ACTIVITY` | off stops counting how often each outside seller is shown and its page opened; unset, they are counted as totals per seller and day, for the seller's proven owner to read. |  | `src/listing-activity.js` |
+| `LISTING_ACTIVITY_FILE` | File for the seller activity totals (seller, day and two numbers only), without a state database. | `/data/listing-activity.json` | `src/listing-activity.js` |
 | `LIVE_QUOTE_PROBES_PER_CRAWL` | Unpriced seller routes read for their 402 price, per seller per crawl. | `15` | `src/x402-index.js` |
 | `LIVE_QUOTE_PROBES_PER_CYCLE` | Unpriced seller routes read for their 402 price, across all sellers per crawl cycle. | `10000` | `src/x402-index.js` |
 | `LOAD_SHED` | off disables load shedding of free routes under event-loop pressure. |  | `src/load-shed.js` |

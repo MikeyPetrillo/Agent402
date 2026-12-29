@@ -1,6 +1,8 @@
 // Pins the load-shed boot warm-up default: with SHED_LAG_WARMUP_MS unset, a
 // saturated loop with few requests waiting (boot work) does not shed free
-// traffic until 60 s after the module loaded, and does from 60 s on. Inside
+// traffic until five minutes after the module loaded, and does from then on.
+// (It was 60 s, most of which a deploy's readiness hold used up before the first
+// visitor came: scripts/test-boot-pages.js.) Inside
 // the warm-up a saturated loop with a backlog (a flood: a quarter of the
 // in-flight ceiling, 100 by default) still sheds. The module's start time is bracketed by
 // reading the clock on both sides of its import.
@@ -19,10 +21,10 @@ const { shouldShedFree } = await import("../src/load-shed.js");
 const after = Date.now();
 const saturated = { inFlight: 0, lagMs: 5000, lateTicks: 4 };
 
-ok(shouldShedFree({ ...saturated, now: before + 59_000 }) === null, "59 s after boot: lag does not shed");
+ok(shouldShedFree({ ...saturated, now: before + 299_000 }) === null, "299 s after boot: lag does not shed");
 ok(shouldShedFree({ ...saturated, now: before + 30_000 }) === null, "30 s after boot: lag does not shed");
-ok(shouldShedFree({ ...saturated, now: after + 60_000 }) === "lag", "60 s after boot: a saturated loop sheds");
-ok(shouldShedFree({ ...saturated, now: after + 61_000 }) === "lag", "61 s after boot: a saturated loop sheds");
+ok(shouldShedFree({ ...saturated, now: after + 300_000 }) === "lag", "300 s after boot: a saturated loop sheds");
+ok(shouldShedFree({ ...saturated, now: after + 301_000 }) === "lag", "301 s after boot: a saturated loop sheds");
 ok(shouldShedFree({ inFlight: 10_000, lagMs: 0, lateTicks: 0, now: before }) === "inflight", "the in-flight ceiling applies from the start");
 ok(shouldShedFree({ ...saturated, inFlight: 100, now: before + 1_000 }) === "lag", "1 s after boot: a saturated loop with 100 requests in flight (a flood) sheds");
 ok(shouldShedFree({ ...saturated, inFlight: 100, now: before + 30_000 }) === "lag", "30 s after boot: a saturated loop with 100 requests in flight sheds");

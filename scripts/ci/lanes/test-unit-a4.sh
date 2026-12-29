@@ -438,7 +438,7 @@ t node scripts/test-tempo-sponsor-fee-token.js
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (70 scripts, one process each)
+# @step 4: Offline suites (71 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -459,6 +459,8 @@ t node scripts/test-sell-page.js
 t node scripts/test-seller-status-words.js
 # Seller status page, the tool directory's filters, sort, paging and price labels, and the ad sale line (offline, boots a server over a made-up index)
 t node scripts/test-seller-status-page.js
+# What a listing brings its seller: what is counted and left out, what is stored, batching, restart, purchases, wallets, the words, who can read it (offline, boots a server over a made-up index)
+t node scripts/test-listing-activity.js
 # Marketplace index page tests (offline, fixture snapshot)
 t node scripts/test-marketplace-index-page.js
 # Router alias-collapse tests (redirect aliases, subset guard, Sybil slots — offline)
