@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // The weekly scoreboard, read from a running server and from outside it.
 //
-//   AGENT402_OPERATOR_TOKEN=... node scripts/scoreboard.js [--out file.json] [--no-listing] [--no-markdown]
+//   OPERATOR_TOKEN_SCOREBOARD=... node scripts/scoreboard.js [--out file.json] [--no-listing] [--no-markdown]
+//
+// The token is the scoreboard actor's (docs/operator-actors.md), else the
+// shared AGENT402_OPERATOR_TOKEN; never printed.
 //
 // Reads, against TARGET_URL (default https://agent402.tools):
 //   /__operator/scoreboard.json  operators, repeat share, organic dollars per
@@ -22,6 +25,7 @@ import { writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { operatorTokenFor } from "./lib/operator-token.js";
 import { buildQueries, ourRoutes, isOurs, getJson, SEARCH_URL, SEARCH_LIMIT, PAUSE_MS } from "./bazaar-rank-monitor.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -123,8 +127,8 @@ function arg(name) { const i = process.argv.indexOf(name); return i > 0 ? proces
 async function main() {
   const target = (process.env.TARGET_URL || "https://agent402.tools").replace(/\/+$/, "");
   const host = new URL(target).hostname;
-  const token = process.env.AGENT402_OPERATOR_TOKEN || process.env.OPERATOR_TOKEN || "";
-  if (!token) { console.error("scoreboard: set AGENT402_OPERATOR_TOKEN"); process.exit(2); }
+  const token = operatorTokenFor("scoreboard") || process.env.OPERATOR_TOKEN || "";
+  if (!token) { console.error("scoreboard: set OPERATOR_TOKEN_SCOREBOARD"); process.exit(2); }
   const r = await fetch(`${target}/__operator/scoreboard.json`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
   if (!r.ok) { console.error(`scoreboard: operator route answered ${r.status}`); process.exit(1); }
   const sb = await r.json();

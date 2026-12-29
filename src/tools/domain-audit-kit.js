@@ -28,6 +28,7 @@ import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 import { relaysStrangersText } from "./provenance.js";
+import { innerTool } from "../inner-tool.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 export const DOMAIN_AUDIT_MODELS = [...REPORT_SYNTH_MODELS];
@@ -52,7 +53,7 @@ const allTools = () => (_all ||= [...KIT, ...NETWORK_TOOLS, ...NETWORK_TOOLS2]);
 function H(slug) {
   const t = allTools().find((x) => x.slug === slug);
   if (!t) throw bad(`domain-audit: missing dependency '${slug}'`, 500);
-  return t.handler;
+  return innerTool(t);
 }
 // The DMARC facts separate what the record SAYS from what applies by default,
 // so the report never presents a default (sp, aspf, adkim, fo, ri) as a

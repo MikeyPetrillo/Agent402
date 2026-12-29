@@ -208,6 +208,62 @@ for (const [label, opts] of [
   ok(init[1].ui_host === "https://us.posthog.com" && Object.keys(init[1]).every((k) => typeof init[1][k] !== "string" || ["api_host", "ui_host", "persistence"].includes(k)), "the library config carries no string read from the island");
 }
 
+// --- PostHog error events and page titles ------------------------------------
+{
+  const { BEARER_PAGE_PATH, QUERY_BEARER_PAGE_PATH } = await import("../src/bearer-paths.js");
+  // One source for both lists: the loader's copies are the server's, character for character.
+  ok(PH.includes(`var BEARER_PATH = ${String(BEARER_PAGE_PATH)};`) && PH.includes(`var QUERY_BEARER_PATH = ${String(QUERY_BEARER_PAGE_PATH)};`), "the loader's bearer and query-credential path lists are the server's (src/bearer-paths.js)");
+  const sendOn = async (url) => posthogInit(await run(page({ url, stored: "granted", ga: false })))[1].before_send;
+  // An error event as the library's exception capture builds it.
+  const errorEvent = (pageUrl, message, files) => ({
+    event: "$exception",
+    properties: {
+      $current_url: pageUrl,
+      $exception_list: [{ type: "SyntaxError", value: message, mechanism: { handled: false, synthetic: false }, stacktrace: { type: "raw", frames: files.map((filename, i) => ({ filename, function: "render", lineno: 10 + i, colno: 4, in_app: true, platform: "web:javascript" })) } }],
+      $exception_message: message, $exception_type: "SyntaxError", $exception_level: "error",
+      $exception_personURL: "https://us.posthog.com/project/phc_test/person/anon?from=x",
+      title: "a page title",
+    },
+  });
+  // A bearer page, in any case, and the two pages whose query is a credential: no error event at all.
+  for (const url of ["https://agent402.tools/answers/ans_secret1", "https://agent402.tools/R/cs_secret2?k=v", "https://agent402.tools/monitors/manage/tok_secret3", "https://agent402.tools/credits/account?session_id=cs_secret4", "https://agent402.tools/oauth/consent?state=st_secret5", "https://agent402.tools/__operator/x"]) {
+    const send = await sendOn(url);
+    ok(send(errorEvent(url, `Failed to load ${url}`, [url, "https://agent402.tools/js/answer-share.js"])) === null, `an error on ${new URL(url).pathname.replace(/secret\d/, 'x')} is dropped before it is sent`);
+    // A page view from the same page: no title, and no token in what is left.
+    const pv = send({ event: "$pageview", properties: { $current_url: url, $pathname: new URL(url).pathname, title: "what is the dose of metformin - shared answer", $title: "t", $page_title: "t", $browser: "Chrome" }, $set: { title: "t" }, $set_once: { $initial_title: "t" } });
+    ok(pv !== null && !("title" in pv.properties) && !("$title" in pv.properties) && !("$page_title" in pv.properties) && !("title" in pv.$set) && !("$initial_title" in pv.$set_once) && pv.properties.$browser === "Chrome", `a page view on ${new URL(url).pathname.replace(/secret\d/, 'x')} carries no title`);
+    ok(!/secret|metformin/.test(JSON.stringify(pv)), "and no token, query value or asked question");
+    ok(send({ event: "$pageleave", properties: { title: "t" } }).properties.title === undefined && send({ event: "$web_vitals", properties: { title: "t" } }).properties.title === undefined, "nor does any other event from that page");
+  }
+  // A public page: the error is sent, cleaned.
+  const pub = "https://agent402.tools/monitors?target=metformin&utm_source=mail#top";
+  const send = await sendOn(pub);
+  const long = "x".repeat(400);
+  const msg = `Unexpected token 'h', "hello metformin wor"... is not valid JSON at https://agent402.tools/api/find?q=metformin&utm_medium=m#frag (see /r/cs_secret6?k=1) ${long}`;
+  const out = send(errorEvent(pub, msg, ["https://agent402.tools/js/monitors.js?v=abc123#x", "https://agent402.tools/monitors?target=metformin", "https://agent402.tools/answers/ans_secret7", "/digest/dg_secret8?t=1", "chrome-extension://abcdef/inject.js?token=secret9", "<anonymous>"]));
+  ok(out !== null && out.event === "$exception", "an error on a public page is sent");
+  const p = out.properties, x = p.$exception_list[0];
+  ok(x.value.startsWith("Unexpected token [quoted], [quoted]... is not valid JSON at https://agent402.tools/api/find?utm_medium=m (see /r/[redacted]) xxx"), `the message loses its quoted text, its query string and fragment, and a bearer token (${x.value.slice(0, 120)})`);
+  ok(x.value.length === 200 && p.$exception_message.length === 200 && p.$exception_message === x.value, "the message is cut at 200 characters, in both fields that carry it");
+  ok(JSON.stringify(x.stacktrace.frames.map((f) => f.filename)) === JSON.stringify(["https://agent402.tools/js/monitors.js", "https://agent402.tools/monitors", "https://agent402.tools/answers/[redacted]", "/digest/[redacted]", "chrome-extension://abcdef/inject.js", "<anonymous>"]), `every frame's file name is cleaned as $current_url is (${x.stacktrace.frames.map((f) => f.filename).join(' ')})`);
+  ok(x.stacktrace.frames[0].lineno === 10 && x.stacktrace.frames[0].function === "render" && x.type === "SyntaxError" && x.mechanism.handled === false && p.$exception_level === "error", "the type, the function names and the line numbers stay, so the error can still be found");
+  ok(p.$current_url === "https://agent402.tools/monitors?utm_source=mail" && p.$exception_personURL === "https://us.posthog.com/project/phc_test/person/anon", "the URL properties are cleaned as before");
+  ok(!/secret|metformin|hello|[?&](?!utm_)[a-z_]+=|#/.test(JSON.stringify(out)), `no token, typed subject, quoted input, query value or fragment is left anywhere in the event`);
+  ok(p.title === "a page title", "control: a public page keeps its title");
+  // Quotes of every kind, an opening quote with no end, and an apostrophe that is no quote.
+  const m = (value) => send({ event: "$exception", properties: { $exception_list: [{ type: "Error", value }] } }).properties.$exception_list[0].value;
+  ok(m("can't read 'secretA' of `secretB` or \u201csecretC\u201d or \u2018secretD\u2019") === "can't read [quoted] of [quoted] or [quoted] or [quoted]", `single, back, and curly quotes are removed; an apostrophe in a word is kept (${m("can't read 'secretA'")})`);
+  ok(m('bad value "secretE with no end') === "bad value [quoted]" && m("bad value 'secretF with no end") === "bad value [quoted]", "an opening quote with no end takes the rest of the message");
+  ok(m("x is undefined") === "x is undefined" && m("") === "", "control: a message with no quote and no address is unchanged");
+  ok(send({ event: "$exception", properties: { $exception_message: 'Failed "secretG" at https://agent402.tools/m/mn_secretH?x=1' } }).properties.$exception_message === "Failed [quoted] at https://agent402.tools/m/[redacted]", "the older message field alone is cleaned too");
+  // Anything nested deeper than the library sends is removed, never passed through unread.
+  let deep = "https://agent402.tools/r/cs_secretI"; for (let i = 0; i < 12; i++) deep = { d: deep };
+  ok(!JSON.stringify(send({ event: "$exception", properties: { $exception_list: [{ type: "Error", value: "v", extra: deep }] } })).includes("secretI"), "a text nested past the depth read is not sent");
+  // Withdrawn consent and the opaque-error rule still come first; other events are not rewritten.
+  const other = send({ event: "$pageview", properties: { note: 'he said "hi" at https://agent402.tools/x?y=1', value: "'q'" } }).properties;
+  ok(other.note === 'he said "hi" at https://agent402.tools/x?y=1' && other.value === "'q'", "control: only $exception events have their texts rewritten");
+}
+
 // --- PostHog switches: booleans built by the loader, off unless exactly set ---
 {
   const cfgOf = async (phCfg, url) => posthogInit(await run(page({ stored: "granted", ga: false, phCfg, ...(url ? { url } : {}) })))?.[1];

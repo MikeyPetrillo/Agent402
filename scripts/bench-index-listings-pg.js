@@ -2,18 +2,21 @@
 // CI: it takes minutes and a few hundred MB). About 13,000 sellers and 280,000
 // rows go through the store a server runs (src/x402-index.js), then:
 //   fill      write origins --from..--to (run it in slices)
-//   restart   every origin marked as after a restart, --changed of them changed
+//   restart   every origin marked as after a restart, --changed of them changed;
+//             --reorder 1 hands every tool back with its keys in the order a
+//             JSONB column returns them (shorter first, then by bytes), as the
+//             index is loaded after a restart
 //   gap       a new seller where its two neighbors leave no room
 //   spread    every seller placed anew, the widest move there is
 //   status    what the tables hold
-// Usage: STATE_DATABASE_URL=... STATE_DB_SCHEMA=bench node scripts/bench-index-listings-pg.js <phase> [--from 0] [--to 13000] [--changed 0] [--rtt 0]
+// Usage: STATE_DATABASE_URL=... STATE_DB_SCHEMA=bench node scripts/bench-index-listings-pg.js <phase> [--from 0] [--to 13000] [--changed 0] [--reorder 0] [--rtt 0]
 // --rtt adds that many ms to every statement, for a database that is not on
 // this machine. The schema is the caller's to drop.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? Number(process.argv[i + 1]) : d; };
-const phase = process.argv[2] || "status", SELLERS = 13_000, from = arg("from", 0), to = Math.min(SELLERS, arg("to", SELLERS)), changed = arg("changed", 0), rtt = arg("rtt", 0);
+const phase = process.argv[2] || "status", SELLERS = 13_000, from = arg("from", 0), to = Math.min(SELLERS, arg("to", SELLERS)), changed = arg("changed", 0), rtt = arg("rtt", 0), reorder = arg("reorder", 0) === 1;
 if (!process.env.STATE_DATABASE_URL || !process.env.STATE_DB_SCHEMA) { console.error("set STATE_DATABASE_URL and STATE_DB_SCHEMA"); process.exit(1); }
 const DIR = mkdtempSync(join(tmpdir(), "listings-bench-"));
 Object.assign(process.env, { X402_INDEX_CRAWL: "off", INDEX_CACHE_FILE: join(DIR, "c.json"), INDEX_CACHE_NDJSON_FILE: join(DIR, "c.ndjson"), REMOVED_ORIGINS_FILE: join(DIR, "r.json"), STATS_FILE: join(DIR, "s.json"), INDEX_LISTINGS_STORE: "pg" });
@@ -24,7 +27,9 @@ const cache = x._cacheForTests(), S = sdb.stateDbSchema();
 const rowsOf = (i) => (i % 1000 === 500 ? 5000 : i % 40 === 0 ? 150 : 5 + (i % 17));
 const words = ["weather", "stock", "news", "price", "image", "search", "token", "translate", "ocr", "hash"];
 const nameOf = (i) => `${words[(i * 7) % 10]} seller ${String((i * 7919) % SELLERS).padStart(5, "0")}`;
-const entry = (i, extra = "") => ({
+const stored = (t) => Object.fromEntries(Object.entries(t).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1)));
+const entry = (i, extra = "") => { const e = entryOf(i, extra); return reorder && phase === "restart" ? { ...e, tools: e.tools.map(stored) } : e; };
+const entryOf = (i, extra = "") => ({
   manifest: { name: nameOf(i), slimmed: true }, fetchedAt: 1_700_000_000_000, error: null, history: [1, 1, 1],
   tools: Array.from({ length: rowsOf(i) }, (_, j) => ({ route: `/api/${words[j % 10]}/${j}`, method: j % 7 === 3 ? "GET" : "POST", name: `${words[j % 10]} ${words[(i + j) % 10]} ${j}`,
     description: `${words[(i + j) % 10]} ${words[(j * 3) % 10]} for ${words[i % 10]} lookups by agents${extra}`, category: "data", tags: [words[j % 10]], price: 0.001 * (1 + (j % 3)), networks: ["eip155:8453"] })),

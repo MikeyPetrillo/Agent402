@@ -1743,7 +1743,9 @@ function posthogSnippet(baseUrl) {
     // Session replay is off everywhere: the counter records page views and
     // web vitals only, never what was clicked, typed or shown. The loader
     // (assets/js/posthog-loader.js) also turns it off on bearer paths, a
-    // second layer should this ever change.
+    // second layer should this ever change. The counter loads on bearer
+    // pages too; there the loader sends no error event and no page title,
+    // and on every other page it cleans an error's message and file names.
     disable_session_recording: true,
     disable_surveys: true,
   };

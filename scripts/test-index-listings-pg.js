@@ -677,7 +677,8 @@ try {
     // 40% of the one turn the unsliced flush took, at least 25 ms.
     const BOUND = Math.max(Number(process.env.LISTINGS_GAP_MS || 25), 0.4 * wholeTurnMs);
     ok(worst < BOUND, `the flush that writes the 5,000-row seller never holds the loop past ${Math.round(BOUND)} ms (worst ${Math.round(worst)} ms over ${flushMs} ms; the whole build and hash were one ${Math.round(wholeTurnMs)} ms turn; read as ${OURS_READING})`);
-    const want = createHash("sha256").update(JSON.stringify([whole.sellerKey, whole.sellerName, whole.rows.map((r) => [r.method, r.route, r.t, r.ours ? r.flat : null])])).digest("hex").slice(0, 32);
+    const { canonicalJson } = await import("../src/index-listings-pg.js");
+    const want = "k1:" + createHash("sha256").update(`[${JSON.stringify(whole.sellerKey)},${JSON.stringify(whole.sellerName)},[${whole.rows.map((r) => canonicalJson([r.method, r.route, r.t, r.ours ? r.flat : null])).join(",")}]]`).digest("hex").slice(0, 32);
     const got = (await sdb.stateQuery(`SELECT hash, n_rows FROM ${sdb.stateDbSchema()}.index_listing_origins WHERE origin = $1`, [BIG5])).rows[0];
     ok(got?.hash === want && got?.n_rows === 5000, `the stored hash is the one-pass hash (${got?.hash === want}, ${got?.n_rows} rows)`);
     const stored = (await sdb.stateQuery(`SELECT l.pos, l.hay, l.method, l.route, b.body FROM ${sdb.stateDbSchema()}.index_listings l JOIN ${sdb.stateDbSchema()}.index_listing_bodies b USING (origin, pos) WHERE l.origin = $1 ORDER BY l.pos`, [BIG5])).rows;
@@ -735,13 +736,13 @@ try {
   // `data`'s. A statement hook counts, refuses or cuts what they send.
   {
     const { hookStatements } = await import("./lib/pg-statement-hook.js");
-    const { createListingsStore, BACKFILL_GIVE_UP_AFTER, FLUSH_FAILURES_MAX, MOVE_ROWS, SAVING_FIRST_PASS_MAX_MS, SAVING_IDLE_MAX_MS, SAVING_FAILING_ORIGINS_MAX } = await import("../src/index-listings-pg.js");
+    const { createListingsStore, canonicalJson, BACKFILL_GIVE_UP_AFTER, FLUSH_FAILURES_MAX, MOVE_ROWS, SAVING_FIRST_PASS_MAX_MS, SAVING_IDLE_MAX_MS, SAVING_FAILING_ORIGINS_MAX } = await import("../src/index-listings-pg.js");
     await x._listingsStoreForTest().flush();
     const s = sdb.stateDbSchema(), pool = await sdb.stateDb();
     const q = async (sql, p) => (await sdb.stateQuery(sql, p)).rows;
     const coll = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
     let data = {};
-    const listing = (o) => (data[o] ? { sellerKey: data[o].key, sellerName: data[o].key, rows: Array.from({ length: data[o].n }, (_, j) => ({ method: "POST", route: `/r${String(j).padStart(5, "0")}`, t: { o, j, v: data[o].v || 0 }, flat: { described: j % 2 === 0, category: "x", networks: [] } })) } : null);
+    const listing = (o) => (data[o] ? { sellerKey: data[o].key, sellerName: data[o].key, rows: Array.from({ length: data[o].n }, (_, j) => ({ method: "POST", route: `/r${String(j).padStart(5, "0")}`, t: data[o].flip ? { v: data[o].v || 0, j, o } : { o, j, v: data[o].v || 0 }, flat: { described: j % 2 === 0, category: "x", networks: [] } })) } : null);
     let time = 0;
     const mk = (over = {}) => createListingsStore({ clock: () => time, rowsForOrigin: listing, keyForOrigin: (o) => data[o]?.key || null, projectRow: (o, t) => ({ o, j: t.j }), collate: coll, terms: (v) => [v], hayOf: () => "h", log: () => {}, ...over });
     const fresh = async () => { for (const t of ["index_listings", "index_listing_bodies", "index_listing_sellers", "index_listing_origins"]) await sdb.stateQuery(`DROP TABLE IF EXISTS ${s}.${t}`); data = {}; };
@@ -918,6 +919,90 @@ try {
       ok((await orders()).size === 1 && (await wrong()) === "", `places an earlier build left behind are dropped by the reconcile (${(await orders()).size} left)`);
       const back = add("three", 2); mark(B, [back]); await B.flush();
       ok((await orders()).has("three") && (await wrong()) === "", "and a container that still remembers the place gives the seller a new one when it returns");
+    });
+
+    await section("three sellers whose writes always fail", async () => {
+      const A = mk(); await A.ensure();
+      const bad = Array.from({ length: 3 }, (_, i) => add(`bad-${i}`, 2)), good = Array.from({ length: 40 }, (_, i) => add(name(i)));
+      await q(`CREATE OR REPLACE FUNCTION ${s}.refuse() RETURNS trigger AS $$ BEGIN IF NEW.origin LIKE 'https://bad-%' THEN RAISE EXCEPTION 'refused by a rule' USING ERRCODE = '22000'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+      await q(`CREATE TRIGGER refuse_bad BEFORE INSERT OR UPDATE ON ${s}.index_listing_origins FOR EACH ROW EXECUTE FUNCTION ${s}.refuse()`);
+      time = 0; mark(A, [...bad, ...good]);
+      const first = await A.flush();
+      ok(first.written === 40 && first.failed === 3 && first.brokeOff === false && (await held()).size === 40, `the forty marked after them land in the same flush, which reaches its end (${first.written} written, ${first.failed} failed)`);
+      // Later changes are written with the three still failing: they are taken last and only when their wait is over.
+      const order = [];
+      for (let round = 1; round <= 3; round++) {
+        time += 600_000;
+        for (const o of good.slice(0, 5)) data[o].v = round;
+        mark(A, good.slice(0, 5));
+        const r = await watched(async (sql, v, run) => { if (/index_listing_origins \(origin, hash/.test(sql)) order.push(String(v[0]).includes("bad-") ? "bad" : "good"); return run(); }, () => A.flush());
+        ok(r.written === 5 && r.failed === 3, `round ${round}: the five changed sellers are written and the three are tried again (${r.written} written, ${r.failed} failed)`);
+      }
+      ok(order.join().replaceAll("good,good,good,good,good,bad,bad,bad", "x") === "x,x,x", `in every flush the failing sellers come after the others (${order.slice(0, 8).join()})`);
+      ok(A.status().failedWrites === 12 && A.status().failingOrigins === 3 && A.pending() >= 3, `each was tried four times and is still marked (${A.status().failedWrites} tries)`);
+      await q(`DROP TRIGGER refuse_bad ON ${s}.index_listing_origins`);
+      time += 600_000;
+      const last = await A.flush();
+      ok(last.written === 3 && A.status().failingOrigins === 0 && (await held()).size === 43 && (await wrong()) === "", `and once the database takes them they land (${last.written})`);
+    });
+
+    await section("the same rows in another key order", async () => {
+      ok(canonicalJson({ b: 1, a: [{ d: 1, c: { z: 1, y: 2 } }, 2], ["__proto__"]: 3 }) === canonicalJson(JSON.parse('{"__proto__":3,"a":[{"c":{"y":2,"z":1},"d":1},2],"b":1}')) && canonicalJson([2, 1]) !== canonicalJson([1, 2]) && canonicalJson({ a: 1 }) === '{"a":1}',
+        "one text for an object whatever order its keys are in, at every depth; an array keeps its order");
+      const all = Array.from({ length: 300 }, (_, i) => add(name(i), i === 5 ? 0 : 1 + (i % 3)));
+      const A = mk(); mark(A, all); await A.flush();
+      // After a restart the index is loaded from JSONB columns, which hand every object back with its keys reordered.
+      for (const o of all) data[o].flip = true;
+      const B = mk(); await B.ensure(); mark(B, all, { backfill: true });
+      let opened = 0, sent = 0;
+      await watched(async (sql, v, run) => { sent++; if (/^BEGIN/i.test(sql)) opened++; return run(); }, () => B.flush());
+      ok(opened === 0 && sent <= 12 && B.status().writes === 0 && B.status().skipped === 300 && B.backfillPending() === 0, `300 sellers whose objects came back with their keys reordered are all found equal (${opened} transactions, ${sent} statements, ${B.status().writes} written)`);
+
+      // What an earlier build stored: a hash of the text in the order its process held, here the crawl's.
+      const earlier = (o) => { const l = { ...listing(o) }; return createHash("sha256").update(JSON.stringify([l.sellerKey, l.sellerName, l.rows.map((r) => [r.method, r.route, r.t, null])])).digest("hex").slice(0, 32); };
+      for (const o of all) { data[o].flip = false; await q(`UPDATE ${s}.index_listing_origins SET hash = $2 WHERE origin = $1`, [o, earlier(o)]); data[o].flip = true; }
+      await q(`UPDATE ${s}.index_listing_origins SET serve_version = 0 WHERE origin = $1`, [all[8]]);
+      data[all[7]].v = 9; // one seller changed for real
+      const before = new Map((await q(`SELECT origin, written_at::text AS at FROM ${s}.index_listing_origins`)).map((r) => [r.origin, r.at]));
+      const C = mk(); await C.ensure(); mark(C, all, { backfill: true });
+      opened = 0; let read = 0, most = 0;
+      const r1 = await watched(async (sql, v, run) => { if (/^BEGIN/i.test(sql)) opened++; const r = await run(); if (/JOIN [^ ]*index_listing_bodies/.test(sql)) { read++; most = Math.max(most, r?.rows?.length || 0); } return r; }, () => C.flush());
+      const after = await q(`SELECT origin, hash, written_at::text AS at, serve_version FROM ${s}.index_listing_origins`);
+      ok(opened === 2 && C.status().writes === 2 && r1.written === 300 && r1.rewritten === 1 && C.status().adopted === 299 && C.backfillPending() === 0 && r1.failed === 0, `a first pass over an earlier build's hashes writes only the seller that changed, and the one older serve rules wrote keeps its version for the rewrite that follows (${opened} transactions, ${C.status().writes} written, ${C.status().adopted} hashes replaced)`);
+      ok(after.every((r) => r.hash.startsWith("k1:")) && after.filter((r) => r.at !== before.get(r.origin)).map((r) => r.origin).sort().join() === [all[7], all[8]].sort().join(), "every stored hash is the new one, and no other seller's rows were touched");
+      ok(read >= 1 && most <= 2000, `the stored rows are read back ${read} times, at most ${most} rows a statement`);
+      ok(JSON.parse((await q(`SELECT body FROM ${s}.index_listing_bodies WHERE origin = $1 AND pos = 0`, [all[7]]))[0].body).t.v === 9, "and the changed seller's rows are the new ones");
+      const D = mk(); await D.ensure(); mark(D, all, { backfill: true });
+      opened = 0; read = 0;
+      await watched(async (sql, v, run) => { if (/^BEGIN/i.test(sql)) opened++; if (/JOIN [^ ]*index_listing_bodies/.test(sql)) read++; return run(); }, () => D.flush());
+      ok(opened === 0 && read === 0 && D.status().skipped + D.status().versionDeferred === 300, `the next restart compares hashes alone (${opened} transactions, ${read} reads of stored rows)`);
+      // A peer writes a seller between the comparison and the replacement: its hash is left to it.
+      data[all[20]].flip = false; await q(`UPDATE ${s}.index_listing_origins SET hash = $2 WHERE origin = $1`, [all[20], earlier(all[20])]); data[all[20]].flip = true;
+      const E = mk(); await E.ensure(); mark(E, [all[20]]);
+      let raced = false;
+      await watched(async (sql, v, run) => { if (!raced && /SET hash = u\.h/.test(sql)) { raced = true; await q(`UPDATE ${s}.index_listing_origins SET hash = 'a peer wrote this' WHERE origin = $1`, [all[20]]); } return run(); }, () => E.flush());
+      ok(raced && E.status().adopted === 0 && E.status().writes === 1, `a hash a peer changed meanwhile is not replaced: the seller is compared again and written (${E.status().writes} written)`);
+    });
+
+    await section("a large seller's write", async () => {
+      const A = mk(); await A.ensure();
+      const n = MOVE_ROWS * 2 + 500, big = add("big", n), small = add("small", 3);
+      mark(A, [big, small]);
+      let inserts = 0, most = 0, ranked = 0;
+      const sized = async (sql, v, run) => { const r = await run(); if (/INSERT INTO [^ ]*index_listing(s|_bodies) /.test(sql)) { inserts++; most = Math.max(most, r?.rowCount || 0); } if (/SET rank/.test(sql)) { ranked++; most = Math.max(most, r?.rowCount || 0); } return r; };
+      await watched(sized, () => A.flush());
+      const rows = await q(`SELECT pos, rank, described FROM ${s}.index_listings WHERE origin = $1 ORDER BY pos`, [big]);
+      ok(rows.length === n && inserts >= 6 && most <= MOVE_ROWS && (await q(`SELECT count(*)::int AS n FROM ${s}.index_listing_bodies WHERE origin = $1`, [big]))[0].n === n, `a seller of ${n} rows is written in statements of at most ${MOVE_ROWS} rows (${inserts} inserts, the largest ${most})`);
+      ok(ranked === 0 && rows.every((r) => r.rank === (r.pos - (r.pos % 2)) / 2) && (await wrong()) === "", `its rows are written with their rank, not ranked by a second write of each (${ranked} rank statements; ${await wrong() || "all in place"})`);
+      // A second origin under the same seller: the group is ranked again, in statements of the same size.
+      const twin = add("big-twin", 700, "big"); mark(A, [twin]);
+      inserts = 0; most = 0; ranked = 0;
+      await watched(sized, () => A.flush());
+      const top = await q(`SELECT origin, pos FROM ${s}.index_listings WHERE seller_key = 'big' AND described ORDER BY rank LIMIT 4`);
+      ok(ranked >= 3 && most <= MOVE_ROWS && (await wrong()) === "" && top.map((r) => `${r.origin === big ? "b" : "t"}${r.pos}`).join() === "b0,t0,b2,t2", `a second origin under the same seller ranks the group again, ${MOVE_ROWS} rows a statement at most (${ranked} statements, the largest ${most}; ${top.map((r) => r.pos).join()})`);
+      // The seller written again alone (its twin gone) keeps the ranks its rows are written with.
+      delete data[twin]; data[big].v = 2; mark(A, [twin, big]); await A.flush();
+      ok((await wrong()) === "" && (await q(`SELECT max(rank)::int AS r FROM ${s}.index_listings WHERE origin = $1 AND described`, [big]))[0].r === Math.ceil(n / 2) - 1, `and alone again, it is ranked from the first (${await wrong() || "all in place"})`);
     });
 
     await section("the saving word", async () => {

@@ -55,9 +55,14 @@
   // campaign (utm_*) parameters, as the GA loader does, and without its
   // fragment: a query string elsewhere can carry a session id, a signed link
   // or a subject someone typed (a monitor link's ?target=). A bearer path
-  // (every section of src/bearer-paths.js: report, answer, alert, follow-up,
+  // (every section of BEARER_PAGE_PATH in src/bearer-paths.js: report, answer, alert, follow-up,
   // manage and digest links) keeps its section and redacts the rest.
   var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|newsletter(?=\/)|monitors\/manage|monitors\/thanks|sell\/manage|digest|__operator)(\/|$)/i;
+  // The pages whose query string carries a credential (QUERY_BEARER_PAGE_PATH
+  // in src/bearer-paths.js, kept identical by scripts/test-analytics-privacy.js).
+  var QUERY_BEARER_PATH = /^\/(credits\/account|oauth\/consent)(\/|$)/i;
+  // A page whose own address is a credential, by its path or by its query.
+  function privatePage() { return BEARER_PATH.test(location.pathname) || QUERY_BEARER_PATH.test(location.pathname); }
   var URL_KEY = /(url|referrer|pathname)$/i;
   function clean(v) {
     if (typeof v !== "string" || !v) return v;
@@ -84,6 +89,53 @@
       }
     });
   }
+  // An error event carries addresses outside the URL properties: in its
+  // message and in the file name of every stack frame. Each address inside a
+  // text is cleaned as a URL property is (no query string but utm_*, no
+  // fragment, a bearer path cut to its section); an address of another scheme
+  // loses its query string and fragment.
+  var URL_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>()\[\]{}]+/gi;
+  var PATH_IN_TEXT = /(^|[\s"'`(=,@])(\/[A-Za-z0-9_~%.-][^\s"'`<>()\[\]{}]*)/g;
+  function cleanText(v) {
+    if (typeof v !== "string" || !v) return v;
+    return v.replace(URL_IN_TEXT, function (m) { return /^https?:\/\//i.test(m) ? clean(m) : m.replace(/[?#][\s\S]*$/, ""); })
+      .replace(PATH_IN_TEXT, function (m, pre, p) { return pre + clean(p); });
+  }
+  // An error's message can repeat what the page was given (a value that would
+  // not parse, a name that was typed), and it does so in quotes: quoted text
+  // is removed, an opening quote with no end takes the rest of the message
+  // with it, and the message is cut at MESSAGE_MAX characters. An apostrophe
+  // inside a word is no quote.
+  var MESSAGE_MAX = 200;
+  var MESSAGE_KEY = /^(value|type|\$exception_message|\$exception_type)$/;
+  function cleanMessage(v) {
+    if (typeof v !== "string" || !v) return v;
+    var s = v.replace(/"[^"]*"|`[^`]*`|\u201c[^\u201d]*\u201d|\u2018[^\u2019]*\u2019|(^|[^A-Za-z0-9])'[^']*'/g, function (m, pre) { return (pre || "") + "[quoted]"; })
+      .replace(/["`\u201c\u2018][\s\S]*$/, "[quoted]")
+      .replace(/(^|[^A-Za-z0-9])'[\s\S]*$/, function (m, pre) { return pre + "[quoted]"; });
+    s = cleanText(s);
+    return s.length > MESSAGE_MAX ? s.slice(0, MESSAGE_MAX) : s;
+  }
+  // Every text under an error event's $exception properties, at any depth the
+  // library nests it ($exception_list[].stacktrace.frames[].filename is four
+  // levels down); anything nested deeper than the library sends is removed.
+  function scrubExceptionValue(v, key, depth) {
+    if (typeof v === "string") return MESSAGE_KEY.test(key) ? cleanMessage(v) : cleanText(v);
+    if (!v || typeof v !== "object") return v;
+    if (depth > 8) return null;
+    var isList = Object.prototype.toString.call(v) === "[object Array]";
+    Object.keys(v).forEach(function (k) { v[k] = scrubExceptionValue(v[k], isList ? key : k, depth + 1); });
+    return v;
+  }
+  function scrubException(props) {
+    Object.keys(props).forEach(function (k) { if (k.indexOf("$exception") === 0) props[k] = scrubExceptionValue(props[k], k, 0); });
+  }
+  // A page's title can be what someone asked (a shared answer is titled with
+  // its question), so no event sent from a private page carries one.
+  function dropTitles(obj) {
+    if (!obj || typeof obj !== "object") return;
+    Object.keys(obj).forEach(function (k) { if (/title$/i.test(k)) delete obj[k]; });
+  }
   // An error a browser reports as "Script error." came from a script of
   // another origin (a browser extension, a host the page does not load with
   // CORS): the browser withholds its message, file and line, so the event
@@ -104,7 +156,15 @@
   cfg.before_send = function (event) {
     if (withdrawn) return null;
     if (opaqueScriptError(event)) return null;
-    if (event) { scrub(event.properties, 0); scrub(event.$set, 0); scrub(event.$set_once, 0); }
+    if (!event) return event;
+    var priv = privatePage();
+    // No error event from a private page: its message and stack name the page.
+    if (event.event === "$exception") {
+      if (priv) return null;
+      if (event.properties && typeof event.properties === "object") scrubException(event.properties);
+    }
+    if (priv) { dropTitles(event.properties); dropTitles(event.$set); dropTitles(event.$set_once); }
+    scrub(event.properties, 0); scrub(event.$set, 0); scrub(event.$set_once, 0);
     return event;
   };
   // No session replay on a page whose URL is a bearer link or a checkout

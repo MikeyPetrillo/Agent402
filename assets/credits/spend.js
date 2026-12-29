@@ -76,6 +76,8 @@
         ["Daily limit", t.dailyLimitUsd == null ? "None set" : usd(t.dailyLimitUsd)],
         t.dailyLimitUsd == null ? null : ["Left today", usd(t.leftTodayUsd)],
         ["Per-call limit", t.perCallLimitUsd == null ? "None set" : usd(t.perCallLimitUsd)],
+        ["Ask me above", v.askAboveUsd == null ? "None set" : held(v.askAboveUsd)],
+        ["May not buy", Array.isArray(v.mayNotBuy) && v.mayNotBuy.length ? v.mayNotBuy.join(", ") : "None set"],
         ["Resets", resets ? resets + " (00:00 UTC)" : "00:00 UTC"],
       ]),
     ]));

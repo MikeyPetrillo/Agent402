@@ -63,7 +63,9 @@ Loaded when a sign-in, signed-agent, payer or PostHog file is read.
   line); a tool 5xx that is an expected refusal (`isExpectedRefusal`: attribution `upstream` or
   `upstream-access`, or a throw marked `expectedRefusal: true` under one of our own ceilings) is not sent.
   In the browser, an opaque cross-origin "Script error." (no file or line) is dropped in the PostHog
-  loader's `before_send`, and the Google tag loads with `crossorigin="anonymous"`. Every event is an allowlist (`*_FIELDS`), pinned by `scripts/test-posthog-observability.js`;
+  loader's `before_send`; so is every `$exception` from a bearer page, `/credits/account` or `/oauth/consent`, whose
+  events also carry no page title; elsewhere an error's message and frame file names are cleaned as `$current_url` is,
+  quoted text is removed and the message is cut at 200 characters (`scripts/test-analytics-privacy.js`); and the Google tag loads with `crossorigin="anonymous"`. Every event is an allowlist (`*_FIELDS`), pinned by `scripts/test-posthog-observability.js`;
   a new field goes in the allowlist and the privacy page in the same change. Bounded: one 256-entry
   queue, `POSTHOG_AI_SAMPLE` / `POSTHOG_EXCEPTION_SAMPLE` (default 1), `POSTHOG_AI_HOURLY_MAX` (3000),
   `POSTHOG_EXCEPTION_HOURLY_MAX` (120), one exception per fingerprint per 10 minutes.

@@ -158,8 +158,8 @@ sessions and the skill packs built on them. When you use them:</p>
   robots.txt, and we do not fetch a path it disallows for our fetch token; such a call answers 403. In a browser
   session the same check runs before every page the session opens, by a goto, a click or a submitted form.
   The tools that read only a status or metadata do not read robots.txt first: ${ROBOTS_UNGATED_READS}.</li>
-  <li><b>What we keep:</b> fetched content is returned to you and not stored, except that a paid answer is
-  kept for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes so that the same payment sent again gets the same answer, and the
+  <li><b>What we keep:</b> fetched content is returned to you and not stored, except that a paid answer may be
+  kept for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes so that the same payment sent again gets the same answer (a file only when the call carried an <code>Idempotency-Key</code> or payment identifier), and the
   result of a call you run as an async job or an MCP task is kept for ${taskRetentionPublic().keptFor}${a2aTermsClause()} so you can fetch it.</li>
 </ul>
 `;
@@ -183,7 +183,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <div class="tm-wrap ml-col">
 <section>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-27.</p>
+<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-30.</p>
 <!--lg-top-->
 </section>
 

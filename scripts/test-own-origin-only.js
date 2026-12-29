@@ -72,6 +72,9 @@ ok(ownOriginOnlyKey("/API/Onramp-Link/") === "/api/onramp-link", "a path is judg
     "src/tools/llm-gemini-kit.js": "the chat tier", "src/tools/pdf-summarize-kit.js": "the chat tier", "src/tools/recall-report-kit.js": "fixed legs", "src/tools/redact-chat-kit.js": "the chat tier",
     "src/tools/signal-feed-kit.js": "fixed legs", "src/tools/summarize-kit.js": "the chat tier", "src/tools/token-brief-kit.js": "fixed legs", "src/tools/token-risk-kit.js": "fixed legs",
     "src/tools/weather-report-kit.js": "fixed legs",
+    "src/tools/ticker-pack-kit.js": "fixed legs", "src/tools/linkedin-article-kit.js": "fixed legs", "src/tools/video-join-kit.js": "the voice tier",
+    // The wrapper itself: it runs the definition its caller hands it, and every caller is a file named here.
+    "src/inner-tool.js": "the wrapper; its callers are the files above",
     // Not a tool definition's handler.
     "src/payments.js": "a facilitator note's handler label",
   };
@@ -83,12 +86,23 @@ ok(ownOriginOnlyKey("/API/Onramp-Link/") === "/api/onramp-link", "a path is judg
   for (const f of files) {
     const src = readFileSync(f, "utf8");
     const code = src.split("\n").filter((l) => !/^\s*(\/\/|\*)/.test(l));
-    if (code.some((l) => /\.handler(?![\w$])/.test(l) && !/typeof\s+[\w.?]*\.handler/.test(l))) invokers.set(relative(ROOT, f), src);
+    // A handler is run by reading `.handler`, or through innerTool (src/inner-tool.js),
+    // the one wrapper every in-process run of another tool goes through: a file
+    // that calls it runs a tool's handler as surely as one that reads the field.
+    if (code.some((l) => (/\.handler(?![\w$])/.test(l) && !/typeof\s+[\w.?]*\.handler/.test(l)) || (/(?<![\w$.])innerTool\(/.test(l) && !/^\s*export function innerTool\(/.test(l)))) invokers.set(relative(ROOT, f), src);
   }
   const unnamed = [...invokers.keys()].filter((f) => !Object.hasOwn(CALLER_CHOSEN, f) && !Object.hasOwn(OTHER, f));
   ok(unnamed.length === 0, `every file that runs a tool's handler is named (${unnamed.join(", ") || "none unnamed"})`);
   const unguarded = Object.keys(CALLER_CHOSEN).filter((f) => !MARK.test(invokers.get(f) || ""));
   ok(unguarded.length === 0, `every path that runs a caller's slug reads the own-origin mark (${unguarded.join(", ") || "all read it"})`);
+  // The three that run a caller's slug through innerTool read the mark on the
+  // definition before the line that runs it, in the same file.
+  const before = (f, mark, run) => { const t = invokers.get(f) || ""; const m = t.search(mark), r = t.search(run); return m >= 0 && r >= 0 && m < r; };
+  ok(before("src/tools/batch-kit.js", /const ownOrigin = ownOriginOnlyRefusalOf\(def\);\n\s*if \(ownOrigin\) return ownOrigin;/, /innerTool\(def\)\(/)
+    && before("src/tools/route-execute.js", /const d = dispatchable\(def\);\n\s*if \(!d\.ok\) throw bad\(/, /innerTool\(def\)\(params\)/)
+    && /if \(ownOriginOnlyRefusalOf\(def\)\) return \{ ok: false/.test(invokers.get("src/tools/route-execute.js") || "")
+    && before("src/tools/decide-kit.js", /!dispatchable\(def\)\.ok \? dispatchable\(def\)\.why/, /innerTool\(def\)\(toolParams\)/),
+    "the batch, the router and a plan read the own-origin mark before the wrapper runs a caller's slug");
   const stale = [...Object.keys(CALLER_CHOSEN), ...Object.keys(OTHER)].filter((f) => !invokers.has(f));
   ok(stale.length === 0, `every named file still runs a handler (${stale.join(", ") || "none stale"})`);
   const { batchRefusalOf } = await import("../src/tools/batch-kit.js");

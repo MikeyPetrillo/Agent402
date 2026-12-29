@@ -513,7 +513,10 @@ mpp-reconcile.json; paid-canary POST /api/status/probe; ref-check GET referral-r
 refund-backfill POST refunds/backfill; refund-monitor GET refunds.json; refund GET refunds.json,
 POST refunds/update, sanctions-events, lightning/refund-send; solana-refund-send GET refunds.json,
 POST refunds/update; spend settle-via, POST seller-verification; wish-issues and wish-reports GET
-wishes.json (paths under /__operator unless shown). The shared token works until
+wishes.json (paths under /__operator unless shown). Five more actors are held by hand, not by a
+workflow (buyer-acknowledge, operator-read, scoreboard, tweet-image, x402scan-seed), and
+`scripts/operator-legacy-check.js` counts recorded uses of the shared token; both are in
+`docs/operator-actors.md`. The shared token works until
 `OPERATOR_LEGACY_TOKEN=off` (`operatorLegacyToken` on the operator view). The console signs in
 with a passkey (`src/operator-passkeys.js`, `src/webauthn.js`, node:crypto only): once one is
 registered no token opens a browser session (header automation unchanged); enrollment needs

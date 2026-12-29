@@ -569,16 +569,22 @@ ok(scrubText("calculate time zone differences across continents") === "calculate
 // --- a word that belongs to other trades too files no tool, and moves a request to its tool's topic ---
 {
   const { topicOfTool, toolFits } = await import("../src/demand-topics.js");
-  const kits = (await Promise.all(["gov-kit", "kit", "contract-kit", "weather-energy-kit", "company-registry-kit"].map((k) => import(`../src/tools/${k}.js`)))).flatMap((m) => Object.values(m).filter(Array.isArray).flat()).filter((t) => t?.slug && t.description);
+  const kits = (await Promise.all(["gov-kit", "kit", "contract-kit", "weather-energy-kit", "company-registry-kit", "derivatives-kit"].map((k) => import(`../src/tools/${k}.js`)))).flatMap((m) => Object.values(m).filter(Array.isArray).flat()).filter((t) => t?.slug && t.description);
   const memory = { slug: "memory-grant", name: "Memory grant", tags: ["memory", "grant", "sharing", "coordination", "multi-agent", "acl"], description: "Share your namespace with another wallet so different agents can coordinate through it. Grant read or readwrite access to a grantee wallet." };
   const web = { slug: "search", name: "Web search", tags: ["web search", "web-search", "search"], description: "Live web search: ranked results with url, description, age and publishedAt date. Use when an agent needs fresh web pages on a topic." };
   const tool = (slug) => (slug === "memory-grant" ? memory : slug === "search" ? web : kits.find((t) => t.slug === slug));
   const nameOf = (t) => `${t.slug.replace(/-/g, " ")} ${t.name}`, listingOf = (t) => `${nameOf(t)} ${(t.tags || []).join(" ")} ${t.description}`;
   const filed = (slug) => topicOfTool(nameOf(tool(slug)), listingOf(tool(slug)));
-  const want = { "vin-decode": "other", "memory-grant": "other", search: "web-search", "calldata-decode": "wallets-chains", "solar-forecast": "weather", "company-registry": "public-records", base64: "encoding", "url-code": "encoding", hash: "hashing", "date-diff": "dates", "jwt-decode": "sign-in-tokens", regex: "code", "user-agent": "other" };
+  const want = { "vin-decode": "other", "memory-grant": "other", search: "web-search", "calldata-decode": "wallets-chains", "solar-forecast": "weather", "company-registry": "public-records", base64: "encoding", "url-code": "encoding", hash: "hashing", "date-diff": "dates", "jwt-decode": "sign-in-tokens", regex: "code", "user-agent": "other", "perp-funding": "crypto-prices", "perp-basis": "crypto-prices", "perp-markets": "crypto-prices", "perp-open-interest": "crypto-prices" };
   const got = Object.fromEntries(Object.keys(want).map((slug) => [slug, tool(slug) ? filed(slug) : "no such tool"]));
   ok(JSON.stringify(got) === JSON.stringify(want), `a tool is filed by a word that says its topic, never by one like "decode" or "grant" alone (${Object.keys(want).filter((k) => got[k] !== want[k]).map((k) => `${k}: ${got[k]}`).join(", ") || "all as named"})`);
   ok(!toolFits("encoding", nameOf(tool("vin-decode")), listingOf(tool("vin-decode"))) && toolFits("encoding", nameOf(tool("base64")), listingOf(tool("base64"))), "nor does a loose word alone make a tool fit a request's topic");
+  // The report's own section, from the same listings: sibling tools stand under one heading.
+  const { soldByTopic: sold } = await import("../src/demand-radar.js");
+  const perps = kits.filter((t) => /^perp-/.test(t.slug)), sells = ["vin-decode", "memory-grant", "search", "base64", "company-registry"].map(tool);
+  const under = Object.fromEntries(sold([...perps, ...sells].map((t) => ({ slug: t.slug, sales: 1, buyers: 1, priorSales: 0 })), [...perps, ...sells]).map((r) => [r.slug, r.topic]));
+  ok(perps.length >= 7 && perps.every((t) => under[t.slug] === "Crypto prices and indicators"), `every perp tool that sold stands under one heading, perp-basis beside perp-funding (${perps.filter((t) => under[t.slug] !== "Crypto prices and indicators").map((t) => `${t.slug}: ${under[t.slug]}`).join(", ") || `${perps.length} together`})`);
+  ok(under["vin-decode"] === "Other tools" && under["memory-grant"] === "Other tools" && under.search === "Web search and news" && under.base64 === "Encoding and decoding" && under["company-registry"] === "Public records and registries", `and in that section a vehicle decoder is not under encoding, nor a memory grant under public records, while the tools that belong there are (${JSON.stringify(under)})`);
   const place = async (text, slug, over = {}) => {
     const t = tool(slug), hit = { slug, name: t.name, url: "u", price: "$0.01", strong: false, does: "Does it.", listing: listingOf(t), names: listingOf(t), answers: true, ranked: true, anyWords: slug === "search", ...over };
     const g = await groupRequests([cl(text, 2, {}, { callers: 2 })], { now: NOW }); bindDemandRadar({}); await placeRequests(g.rows, { match: () => [hit] });

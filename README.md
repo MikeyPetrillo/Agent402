@@ -45,7 +45,7 @@ Start with the weather: current conditions anywhere, and a risk brief that ranks
 
 Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent402.tools) · [Why pay here](https://agent402.tools/docs#why) · [Receipts](https://agent402.tools/proof) · [Status](https://agent402.tools/status) · [Security](https://agent402.tools/security) · [Company](https://agent402.tools/company)
 
-**Try it in 30 seconds:** `npx -y agent402-mcp@0.25.1 init` (sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode), `claude mcp add agent402 -- npx -y agent402-mcp@0.25.1`, or paste `https://agent402.tools/mcp` into any MCP client. The free tier needs no wallet, and paid tools take a credits key bought by card or a wallet. Verified setup blocks for Grok Build, VS Code, Windsurf, Cline, Roo Code, Codex CLI, Gemini CLI, Continue, ElizaOS, Paperclip, HarnessRouter and AgentCore: [agent402.tools/guides/agent-hosts](https://agent402.tools/guides/agent-hosts) (shortlinks `agent402.sh/<host>`, e.g. `agent402.sh/cursor`).
+**Try it in 30 seconds:** `npx -y agent402-mcp@0.25.2 init` (sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode), `claude mcp add agent402 -- npx -y agent402-mcp@0.25.2`, or paste `https://agent402.tools/mcp` into any MCP client. The free tier needs no wallet, and paid tools take a credits key bought by card or a wallet. Verified setup blocks for Grok Build, VS Code, Windsurf, Cline, Roo Code, Codex CLI, Gemini CLI, Continue, ElizaOS, Paperclip, HarnessRouter and AgentCore: [agent402.tools/guides/agent-hosts](https://agent402.tools/guides/agent-hosts) (shortlinks `agent402.sh/<host>`, e.g. `agent402.sh/cursor`).
 
 **Who pays:** people pay per call by card from a prepaid credits key, in Claude through the `/mcp/credits` connector ([/credits](https://agent402.tools/credits) has the current terms); agents pay per call from a wallet (from $0.001; models quoted per request, an upto payment settling actual usage plus the per-request fixed part the quote carries); people buy finished reports ($2 to $5) and monitors ($5 a month) by card; sites charge crawlers with the tollbooth.
 
@@ -204,24 +204,24 @@ On the plain `/mcp` address the pure-CPU tools run free, and a paid tool is paya
 **2. One command - run the MCP server locally** (the pure-CPU tools work with no key; it pays the tiny proof-of-work for you):
 
 ```bash
-npx -y agent402-mcp@0.25.1 init   # sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode, then makes one free check call
+npx -y agent402-mcp@0.25.2 init   # sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode, then makes one free check call
 ```
 
 `init` shows each config change before it makes it (`--yes` skips the questions), backs up any file it edits, and makes a new spending wallet on your computer only with `--wallet` or when you answer yes at the terminal. Or add it by hand:
 
 ```bash
 # Claude Code
-claude mcp add agent402 -- npx -y agent402-mcp@0.25.1
+claude mcp add agent402 -- npx -y agent402-mcp@0.25.2
 # Codex
-codex mcp add agent402 -- npx -y agent402-mcp@0.25.1
-# Claude Code with paid tools by card: a402_YOUR_KEY stands for a credits key from agent402.tools/credits (a wallet instead: npx -y agent402-mcp@0.25.1 setup)
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.25.1
+codex mcp add agent402 -- npx -y agent402-mcp@0.25.2
+# Claude Code with paid tools by card: a402_YOUR_KEY stands for a credits key from agent402.tools/credits (a wallet instead: npx -y agent402-mcp@0.25.2 setup)
+claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.25.2
 ```
 
 OpenCode, in `~/.config/opencode/opencode.json`:
 
 ```json
-{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.25.1"], "enabled": true } } }
+{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.25.2"], "enabled": true } } }
 ```
 
 **3. Clone and host the whole thing** (all 500+ tools as an HTTP API + MCP, free mode, no payments; Node.js 24.24.0 or later, the `engines` field in `package.json`):

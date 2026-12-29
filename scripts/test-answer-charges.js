@@ -246,26 +246,39 @@ const COMPOSERS = {
   "src/tools/pdf-summarize-kit.js": { n: 1, fixedSum: "the PDF read plus the v1-chat tier" },
   "src/tools/summarize-kit.js": { n: 2, fixedSum: "its own list price: the page read plus the v1-chat tier" },
   "src/tools/image-describe-kit.js": { n: 2, ownsCharge: /setActualCharge\(out, usd\(out\.answered\), req, \{ credits: true \}\)/ }, // charges the pictures it answered
-  "src/tools/dub-kit.js": { n: 1, fixedSum: "the translate tier plus the speech tier's quote (speech reports a figure only under METERED_MEDIA)" },
+  // Reports and a join sold at one list price over several legs, run through innerTool. A research,
+  // dossier or insider leg sets no figure and folds its spend into the run (accountAs); an image leg
+  // sets one only when its own charge was lowered, a speech leg only under METERED_MEDIA: carried
+  // alone, either would settle the buyer at that one leg's price.
+  "src/tools/linkedin-article-kit.js": { n: 2, fixedSum: "its own list price over the research run, the draft and the images" },
+  "src/tools/ticker-pack-kit.js": { n: 2, fixedSum: "its own list price over the dossier, the insider report and its own probes" },
+  "src/tools/video-join-kit.js": { n: 2, fixedSum: "the join's own work plus the voiceover tier's flat price" },
+  "src/tools/dub-kit.js": { n: 2, fixedSum: "the translate tier plus the speech tier's quote (speech reports a figure only under METERED_MEDIA)" },
   // The batch route runs one fixed-price tool per input and is priced up front
   // as that list price times the inputs (less the batch discount on a large
   // call, BATCH_DISCOUNT_BPS); a tool priced per request, metered or
   // model-backed is refused before it runs (src/tools/batch-kit.js), so no leg
   // reports a figure and the answer carries none.
   "src/tools/batch-kit.js": { n: 1, fixedSum: "the named tool's list price times the inputs, less any batch discount" },
-  // Two reads: the step runner, and withPackExtras, which wraps the room-types
+  // Three reads: the step runner (a catalog step and an inline one, each through innerTool), and withPackExtras, which wraps the room-types
   // pack's own handler (the same pack, its answer returned as it is) to refuse
   // a multi-page body; the batch route prices its own pages (room-types-multi.js).
-  "src/tools/skill-runner.js": { n: 2, fixedSum: "a pack's generated price over its steps (scripts/pack-prices.js)" },
+  "src/tools/skill-runner.js": { n: 3, fixedSum: "a pack's generated price over its steps (scripts/pack-prices.js)" },
 };
 {
   const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
   // A handler read: `x.handler(` or `x.handler` taken as a value, never a
   // `typeof` test or an assignment to it.
   const READ = /(?<!typeof\s+[\w$.?[\]]*)\.handler\b(?=\s*(?:\(|[;,)\]}]|$))/gm;
+  // The same run through innerTool (src/inner-tool.js), the wrapper every
+  // in-process run of another tool goes through: `innerTool(def)` and
+  // `innerTool(def, fn)` run a tool's handler as surely as a `.handler` read.
+  const INNER = /(?<![\w$.])innerTool\(/g;
   const reads = {};
   for (const f of files.filter((p) => p.startsWith("src/tools/"))) {
-    const n = (strip(readFileSync(join(root, f), "utf8")).match(READ) || []).length;
+    if (f === "src/tools/inner-tool.js") continue;
+    const text = strip(readFileSync(join(root, f), "utf8"));
+    const n = (text.match(READ) || []).length + (text.match(INNER) || []).length;
     if (n) reads[f] = n;
   }
   const unread = Object.entries(reads).filter(([f, n]) => (COMPOSERS[f]?.n || 0) < n);

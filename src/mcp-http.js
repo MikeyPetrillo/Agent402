@@ -253,7 +253,7 @@ import {
 import { maxHeaderSize } from "node:http";
 import { mcpX402Entries, mcpX402PathOf, MCP_X402_PREFIX, isFixedPriceDef } from "./mcp-x402-routes.js";
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
-import { IDEM_INLINE_MAX_BYTES, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE } from "./idempotency-limits.js";
+import { IDEM_INLINE_MAX_BYTES, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, KEYED_REPLAY_RULES_PATH } from "./idempotency-limits.js";
 import { keptAnswerBytes } from "./idempotency.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, loopbackCallAccepted, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
@@ -268,8 +268,29 @@ const creditsKeyInHeaders = (headers) => {
 };
 /** What a credits key sent here is told: no key is read, and what reads one. */
 const creditsKeyNotRead = (baseUrl) => `A credits key came with this request. Keys are not read at this address, so it paid for nothing and nothing was taken from it. To use it: run the agent402-mcp npm server with AGENT402_CREDITS_KEY set to it, or call the tool over HTTP with it as Authorization: Bearer${creditsConnectorOn() ? `. To pay from the same balance in an app with no key, connect ${baseUrl}${CREDITS_CONNECTOR_PATH} and sign in with the email it was bought with` : ""}.`;
+/** Where a tool call on the connector carries its idempotency key, and where a
+ *  result says an Idempotency-Key HEADER came with the request and was not read. */
+export const IDEMPOTENCY_KEY_META = "org.agent402/idempotency-key";
+export const IDEMPOTENCY_HEADER_META = "org.agent402/idempotency-key-header";
+/** What a paid call sent with an Idempotency-Key header is told. The header
+ *  belongs to the HTTP request, which one connection's client sends with every
+ *  call and which a batch shares between calls, so it names no one call and is
+ *  not read here; the call's own _meta key is. */
+export const idempotencyHeaderNotRead = (baseUrl = "") => `An Idempotency-Key header came with this request. Tool calls here do not read that header, so a repeat of this call can be charged again. To get the first answer back instead, put a key of its own in the call's _meta["${IDEMPOTENCY_KEY_META}"] and repeat it with the same key and input within 10 minutes. The full rule: ${baseUrl}${KEYED_REPLAY_RULES_PATH}`;
 /** A caller's idempotency key as a header carries it (trimmed), or undefined when nothing is left. */
-export const keyAsHeader = (v) => (typeof v === "string" || typeof v === "number" ? String(v).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "") || undefined : undefined);
+// Read from both ends, one pass: the value can be a request header filled to
+// the server's limit (the Idempotency-Key header a paid call is told was not
+// read), and a pattern that looks for a run of blanks at the end starts over
+// at every blank inside it (scripts/test-redos-request-headers.js).
+const isKeyBlank = (c) => c === 9 || c === 10 || c === 13 || c === 32;
+export const keyAsHeader = (v) => {
+  if (typeof v !== "string" && typeof v !== "number") return undefined;
+  const s = String(v);
+  let from = 0, to = s.length;
+  while (from < to && isKeyBlank(s.charCodeAt(from))) from++;
+  while (to > from && isKeyBlank(s.charCodeAt(to - 1))) to--;
+  return s.slice(from, to) || undefined;
+};
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
@@ -1671,7 +1692,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       let notifyEmailArg;
       if (Object.hasOwn(params, NOTIFY_EMAIL_FIELD)) { const { [NOTIFY_EMAIL_FIELD]: e, ...rest } = params; notifyEmailArg = e; params = rest; }
       const startedAt = Date.now();
-      const idempotencyKey = meta?.["org.agent402/idempotency-key"];
+      const idempotencyKey = meta?.[IDEMPOTENCY_KEY_META];
 
       // The composites, plus every route that runs as a job over HTTP
       // (src/slow-routes.js: the slow ones and the async-capable ones).
@@ -1757,7 +1778,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const startedAt = Date.now();
       // As the route reads it from the header: surrounding white space is not
       // part of a header's value, and an empty one is no key.
-      const idempotencyKey = keyAsHeader(reqParams?._meta?.["org.agent402/idempotency-key"]);
+      const idempotencyKey = keyAsHeader(reqParams?._meta?.[IDEMPOTENCY_KEY_META]);
       if (isLongCall(def)) {
         // Outlasts this connector's wait: a job with a link (src/credits-jobs.js),
         // and a task for a client that takes one.
@@ -1881,7 +1902,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           || { content: [{ type: "text", text: `Agent402 (${def.slug}): ${read.message} - not charged.` }], isError: true };
       }
       const paymentSignature = paymentSignatureHeader(read.payment);
-      const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
+      const idempotencyKey = reqParams?._meta?.[IDEMPOTENCY_KEY_META];
       let r;
       const callId = openLoopbackCall(tookPayment);
       try {
@@ -2323,6 +2344,25 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const withKeyNotice = (out) => {
       if (!keySent || out?.isError !== true || !Array.isArray(out.content)) return out;
       return { ...out, content: [...out.content, { type: "text", text: creditsKeyNotRead(baseUrl) }] };
+    };
+    // An Idempotency-Key header on the request is not read for a tool call
+    // (the call's own _meta key is). A paid call that came with the header and
+    // no key of its own says so in its result, so no caller takes a repeat for
+    // protected: one more text block after the answer's own, and a _meta
+    // field for a client that reads fields. The call itself is never refused
+    // or changed for it, and a fault here leaves the result as it was.
+    const idempotencyHeaderSent = keyAsHeader(Array.isArray(reqHeaders?.["idempotency-key"]) ? reqHeaders["idempotency-key"][0] : reqHeaders?.["idempotency-key"]) !== undefined;
+    const withIdempotencyHeaderNotice = (reqParams, out) => {
+      try {
+        if (!idempotencyHeaderSent || !out || typeof out !== "object" || Array.isArray(out)) return out;
+        if (keyAsHeader(reqParams?._meta?.[IDEMPOTENCY_KEY_META]) !== undefined) return out;
+        const meta = out._meta && typeof out._meta === "object" && !Array.isArray(out._meta) ? out._meta : {};
+        return {
+          ...out,
+          ...(Array.isArray(out.content) ? { content: [...out.content, { type: "text", text: idempotencyHeaderNotRead(baseUrl) }] } : {}),
+          _meta: { ...meta, [IDEMPOTENCY_HEADER_META]: { applied: false, useMeta: IDEMPOTENCY_KEY_META } },
+        };
+      } catch { return out; }
     };
     // Whether a tool matched each catalog.find, for the count by topic once it is answered (onSearch).
     const matchedOf = new WeakMap();
@@ -2903,12 +2943,12 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // the free-tier limiter: a buyer who pays is never refused for rate.
         const x402Read = x402Loopback && !credentialHeaderFromMeta(req.params?._meta) ? readPaymentFromMeta(req.params?._meta) : null;
         if (x402Read && (!x402Read.ok || x402Read.payment)) {
-          return await payOverX402(entry, req.params, args, isNamed, ip, signal, x402Read, tookPayment);
+          return withIdempotencyHeaderNotice(req.params, await payOverX402(entry, req.params, args, isNamed, ip, signal, x402Read, tookPayment));
         }
         if (!entry.free && grant && !credentialHeaderFromMeta(req.params?._meta)) {
           // Signed in through the connector sign-in: paid from the grant's
           // credits balance, under its daily cap, by the credits gate.
-          return await payOverCredits(entry, req.params, args, isNamed, ip, signal, grant, ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META], tookPayment);
+          return withIdempotencyHeaderNotice(req.params, await payOverCredits(entry, req.params, args, isNamed, ip, signal, grant, ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META], tookPayment));
         }
         if (!entry.free) {
           // Native MPP (2026-08-19): with the MPP gates mounted, a paid tool is
@@ -2921,10 +2961,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // No MPP gates: the x402 offer alone, when this boot has a paywall.
             // A long call gets the text alone (its HTTP route, as a job).
             const offer = isLongCall(entry.def) ? null : await x402Offer(x402TargetOf(entry.def, isNamed), paidParamsOf(args, isNamed), ip, signal);
-            return (offer && buildPaymentRequiredResult(offer, { lead: walletRequiredLead(entry.def), message: walletRequiredText(entry.def, { x402: true }), outputSchema: listedOutputSchemaOf(entry.def, isNamed) }))
-              || { content: [{ type: "text", text: walletRequiredText(entry.def) }], isError: true };
+            return withIdempotencyHeaderNotice(req.params, (offer && buildPaymentRequiredResult(offer, { lead: walletRequiredLead(entry.def), message: walletRequiredText(entry.def, { x402: true }), outputSchema: listedOutputSchemaOf(entry.def, isNamed) }))
+              || { content: [{ type: "text", text: walletRequiredText(entry.def) }], isError: true });
           }
-          return await payOverMpp(entry, req.params, args, isNamed, ip, signal, ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META], tookPayment);
+          return withIdempotencyHeaderNotice(req.params, await payOverMpp(entry, req.params, args, isNamed, ip, signal, ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META], tookPayment));
         }
         // A free (proof-of-work) tool is served from a message over the
         // global 100 KB parser's limit only when it declares largeInput (it

@@ -344,6 +344,7 @@ try {
     ok(later.join() === "200,200" && triesAfter === 3 && mailsTo(b.email) === 0 && !rec.keyMailOwed && rec.keyMailRefused === 3, `later deliveries send nothing (${later}; ${triesAfter} tries; refused ${rec.keyMailRefused})`);
     ok(await total(b.email) === "20/on" && (await s.cr.balance(minted.key))?.balanceUsd === 20 && (await s.cr.keyDisabledById(minted.keyId)).disabled === false, `giving up changes no balance and the key still works (${await total(b.email)})`);
     ok(mine.length === 1 && ops.length === 1 && opsText.includes(minted.keyId) && !opsText.includes(b.email) && !/@example/.test(opsText.replace(/tools@example\.com/g, "")) && !opsText.includes(minted.key) && !/a402_[A-Za-z0-9_-]{20}/.test(opsText), `the operator is told once, by key id, with no address and no key (${mine.length} told, ${ops.length} mail)`);
+    ok(/was not accepted by the mail provider each time it was tried/.test(ops[0]?.text || "") && !/refused by the mail provider/.test(opsText), "and the mail says the provider did not accept it, which a send with no answer is too");
     globalThis.fetch = good;
     const issued = await s.cr.issueNewKey(minted.keyId, b.email), after = (await rowsOf(b.email))[0];
     ok(issued.status === "issued" && issued.key !== minted.key && after.keyMailRefused === undefined && await total(b.email) === "20/on" && (await s.cr.balance(issued.key))?.balanceUsd === 20, `a new key is still issued for it, and starts clean (${issued.status}; ${await total(b.email)})`);

@@ -36,6 +36,7 @@ import { markResaleCleared } from "../resale-terms.js";
 import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, tokenClaimViolations, quotedTokenLabel, tokenLabel } from "../token-claims.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
+import { innerTool } from "../inner-tool.js";
 export { probeDexPairs, privilegedFunctions };
 
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
@@ -65,7 +66,7 @@ const fmtUsdLoose = (v) => (v == null || !Number.isFinite(Number(v)) ? "unknown"
 function H(slug) {
   const t = CONTRACT_TOOLS.find((x) => x.slug === slug);
   if (!t) throw bad(`token-risk: missing dependency '${slug}'`, 500);
-  return t.handler;
+  return innerTool(t);
 }
 // `status` rides back because a caller has to tell "the source answered and
 // held nothing" (422) from "the source did not answer" (502/503/504, or no

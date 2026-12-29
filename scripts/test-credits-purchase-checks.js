@@ -211,6 +211,69 @@ paid("cs_flag", "credits-5", "pi_flag", "flag@x.com", { outcome: { type: F.outco
   ok(!nexted && res.statusCode === 402 && res.body.reason === "over_call_limit" && /balance page/.test(res.body.error), "the gate answers the limit with where to change it");
 }
 
+// ---- the holder's "May not buy" rule: tool categories a key may not buy ---------------------
+{
+  const { creditsCategories, creditsCategoryOf } = await import("../src/credits-categories.js");
+  const LABELS = { web: { label: "Web and documents" }, ai: { label: "AI and compute" }, memory: { label: "Agent memory" }, empty: { label: "Nothing in it" } };
+  const CAT = {
+    "POST /api/extract": { slug: "extract", category: "web", price: "$0.001" },
+    "POST /api/image-gen": { slug: "image-gen", category: "ai", price: "$0.03" },
+    "POST /api/memory-set": { slug: "memory-set", category: "memory", price: "$0.001", identityBound: true },
+    "POST /api/odd": { slug: "odd", price: "$0.001" },
+    "POST /api/gone": undefined,
+  };
+  ok(JSON.stringify(creditsCategories(CAT, LABELS)) === JSON.stringify([{ id: "web", label: "Web and documents" }, { id: "ai", label: "AI and compute" }]), "the categories offered are the catalog's own that hold a tool a credits key pays for");
+  ok(creditsCategoryOf(CAT["POST /api/image-gen"], LABELS).categoryLabel === "AI and compute" && JSON.stringify(creditsCategoryOf(CAT["POST /api/odd"], LABELS)) === "{}", "the gate reads a tool's category and its label, and nothing for a tool with none");
+  const priceFor = (m, p) => { const d = CAT[`${m} ${p}`]; return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug, ...creditsCategoryOf(d, LABELS) } : null; };
+  const g = cr.gate(priceFor);
+  const call = (key, path) => { const res = fakeRes(); let nexted = false; g({ method: "POST", path, ip: "10.0.0.2", headers: { authorization: `Bearer ${key}` } }, res, () => { nexted = true; }); return { res, nexted }; };
+  paid("cs_cat", "credits-10", "pi_cat", "cat@x.com");
+  const C = await cr.claim("cs_cat");
+  // No rule: every category is bought, as before.
+  const free1 = cr.authorize(C.key, 0.03, null, "ai");
+  ok(free1.ok && cr.balance(C.key).limits === undefined, "a key with no rule buys a tool of any category and shows no limits");
+  cr.release(free1.hash, free1.heldMicro, free1.holdId ?? null);
+  const set = await cr.setLimits(C.keyId, "cat@x.com", { blockedCategories: ["ai", "ai", "Not A Key", 7] });
+  ok(set.status === "set" && JSON.stringify(set.limits.blockedCategories) === '["ai"]' && set.limits.dailyUsd === null && set.limits.perCallUsd === null, "the rule is saved as category keys, each once");
+  ok(JSON.stringify(cr.balance(C.key).limits) === JSON.stringify({ dailyUsd: null, perCallUsd: null, blockedCategories: ["ai"] }), "the rule shows on the balance beside the limits");
+  ok((await cr.setLimits(C.keyId, "someone@else.com", { blockedCategories: [] })).status === "unknown" && cr.balance(C.key).limits.blockedCategories.length === 1, "only the balance's own account changes the rule");
+  const before = cr.balance(C.key);
+  const no = cr.authorize(C.key, 0.03, null, "ai");
+  ok(!no.ok && no.reason === "category_blocked" && no.category === "ai" && cr.balance(C.key).balanceUsd === before.balanceUsd && cr.balance(C.key).heldUsd === 0, "a tool in a blocked category is refused, nothing held");
+  const yes = cr.authorize(C.key, 0.001, null, "web");
+  ok(yes.ok, "a tool in another category is bought");
+  cr.release(yes.hash, yes.heldMicro, yes.holdId ?? null);
+  const none = cr.authorize(C.key, 0.001);
+  ok(none.ok, "a route with no category is not read against the rule");
+  cr.release(none.hash, none.heldMicro, none.holdId ?? null);
+  // The gate, on a presented key.
+  const blocked = call(C.key, "/api/image-gen");
+  ok(!blocked.nexted && blocked.res.statusCode === 402 && blocked.res.body.reason === "category_blocked" && blocked.res.body.charged === false && blocked.res.body.category === "ai" && blocked.res.headers["X-Credits-Error"] === "category_blocked", "the gate refuses a blocked category with a 402, as it does the per-call limit");
+  ok(blocked.res.body.error === 'This tool is in the topic "AI and compute", which the "May not buy" list on this balance blocks. Change the list on the balance page. Nothing was charged for this call.' && !/wallet/i.test(blocked.res.body.error), `the refusal names the rule, the category and where to change it (${blocked.res.body.error})`);
+  ok(cr.balance(C.key).balanceUsd === before.balanceUsd && cr.balance(C.key).heldUsd === 0 && cr.balance(C.key).calls === before.calls, "and takes nothing from the balance");
+  const allowed = call(C.key, "/api/extract");
+  ok(allowed.nexted && allowed.res.statusCode === 200, "the gate lets a tool of another category through");
+  allowed.res.statusCode = 500; allowed.res.emit("finish");
+  // The rule and the limits are saved together; a save that names no rule keeps it.
+  const both = await cr.setLimits(C.keyId, "cat@x.com", { perCallUsd: 1 });
+  ok(JSON.stringify(both.limits.blockedCategories) === '["ai"]' && both.limits.perCallUsd === 1 && !cr.authorize(C.key, 0.03, null, "ai").ok, "a save of the limits alone keeps the rule");
+  const cleared = await cr.setLimits(C.keyId, "cat@x.com", { perCallUsd: 1, blockedCategories: [] });
+  const open = cr.authorize(C.key, 0.03, null, "ai");
+  ok(cleared.limits.blockedCategories === undefined && open.ok && call(C.key, "/api/image-gen").nexted, "an empty list clears the rule, and the category is bought again");
+  // A connector grant spends the same key under the same rule.
+  await cr.setLimits(C.keyId, "cat@x.com", { blockedCategories: ["web"] });
+  const viaGrant = await cr.authorizeGrant(C.keyId, 0.001, { id: "g-cat", capUsd: 5 }, null, "web");
+  const grantOk = await cr.authorizeGrant(C.keyId, 0.03, { id: "g-cat", capUsd: 5 }, null, "ai");
+  ok(!viaGrant.ok && viaGrant.reason === "category_blocked" && grantOk.ok, "a connector grant is held to the key's rule");
+  const gg = cr.gate(priceFor, { grantOf: () => ({ id: "g-cat", keyId: C.keyId, capUsd: 5 }) });
+  const gres = fakeRes(); let gnext = false;
+  await gg({ method: "POST", path: "/api/extract", ip: "10.0.0.2", headers: {} }, gres, () => { gnext = true; });
+  await new Promise((r) => setImmediate(r));
+  ok(!gnext && gres.statusCode === 402 && gres.body.reason === "category_blocked" && gres.body.charged === false && !("balanceUsd" in gres.body) && /in the topic "Web and documents", which the "May not buy" list on this balance blocks/.test(gres.body.error) && gres.body.categoryLabel === "Web and documents", `the gate refuses a grant's call the same way, naming no balance (${gres.body?.error})`);
+  const { REPLAYABLE_REFUSALS } = await import("../src/credits-refusal.js");
+  ok(REPLAYABLE_REFUSALS.includes("category_blocked") && REPLAYABLE_REFUSALS.includes("over_call_limit"), "an answer already paid for is still read under the rule, as under a limit");
+}
+
 // ---- revoking a key by presenting it -------------------------------------------------------
 {
   paid("cs_rv", "credits-5", "pi_rv", "rv@x.com");

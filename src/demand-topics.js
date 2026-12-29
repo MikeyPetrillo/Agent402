@@ -12,7 +12,7 @@ const t = (id, label, own, loose = null, extra = {}) => ({ id, label, own: words
 // looks things up on the web does no part of it.
 const WORKED = { worked: true };
 export const TOPICS = Object.freeze([
-  t("crypto-prices", "Crypto prices and indicators", "(?:bitcoin|btc|ethereum|eth|sol|solana|crypto\\w*|coin|token)[ -](?:prices?|markets?)|coins?|ohlcv?|candles?|rsi|ema|macd|moving averages?|order ?books?|funding rates?", "bitcoin|btc|ethereum|eth|crypto\\w*|liquidity"),
+  t("crypto-prices", "Crypto prices and indicators", "(?:bitcoin|btc|ethereum|eth|sol|solana|crypto\\w*|coin|token)[ -](?:prices?|markets?)|coins?|ohlcv?|candles?|rsi|ema|macd|moving averages?|order ?books?|funding rates?|perps?|perpetuals?", "bitcoin|btc|ethereum|eth|crypto\\w*|liquidity"),
   t("stocks-filings", "Stocks, funds and company filings", "stocks?|etf|sec filings?|filings|insider|earnings|dividends?|10-k|13f|edgar|company financials|financial statements?", "shares?|ticker|equit(?:y|ies)|portfolio"),
   t("economic-data", "Economic statistics", "cpi|inflation|unemployment|gdp|bls|labor statistics|macro series|interest rates?|treasury|lns\\d+|cusr\\w+"),
   t("forecasts-markets", "Forecasts and prediction markets", "kalshi|polymarket|prediction[ -]markets?|falsifier|betting|exponential smoothing|holt(?:-winters)?|backtest\\w*|forecast (?:accuracy|errors?|eval\\w*)", "odds|forecast(?:s|ing)?"),

@@ -108,7 +108,14 @@ ${ledgerFooterCompact()}
  * @param {()=>boolean} d.salesOn   creditsSalesEnabled
  * @param {string} d.baseUrl
  */
-export function mountCreditsSpend(app, { credits, grantsForKey = null, salesOn, baseUrl, log = console.log }) {
+export function mountCreditsSpend(app, { credits, grantsForKey = null, salesOn, baseUrl, categories = () => [], log = console.log }) {
+  // The key's "May not buy" list by the labels the balance page ticks (src/credits-categories.js).
+  const mayNotBuyOf = (view) => {
+    const blocked = view?.balance?.limits?.blockedCategories;
+    if (!Array.isArray(blocked) || !blocked.length) return [];
+    const labels = new Map(categories().map((c) => [c.id, c.label]));
+    return blocked.map((id) => String(labels.get(id) || id));
+  };
   // Served only while credits are on sale (CREDITS_SALES, read per request):
   // otherwise each path falls through as if it did not exist (a 404), as the
   // changelog and /privacy say.
@@ -144,6 +151,6 @@ export function mountCreditsSpend(app, { credits, grantsForKey = null, salesOn, 
       credits.noteBadKey(req.ip);
       return res.status(401).json({ error: "Unknown credits key." });
     }
-    res.json({ ...view, ...(salesOn() ? { manage: `${baseUrl}${ACCOUNT_PATH}` } : {}) });
+    res.json({ ...view, mayNotBuy: mayNotBuyOf(view), askAboveUsd: Number(view?.balance?.limits?.askAboveUsd) > 0 ? Number(view.balance.limits.askAboveUsd) : null, ...(salesOn() ? { manage: `${baseUrl}${ACCOUNT_PATH}` } : {}) });
   });
 }

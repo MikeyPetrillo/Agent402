@@ -49,6 +49,7 @@ import { notChargedHere } from "../not-charged.js";
 import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, tokenClaimViolations, markdownText, markdownTokenLabel, quotedTokenLabel, tokenLabel } from "../token-claims.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { innerTool } from "../inner-tool.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 export const TOKEN_BRIEF_MODELS = [...REPORT_SYNTH_MODELS];
@@ -95,7 +96,7 @@ let _sol = null;
 function H(slug) {
   const t = (_sol ||= SOLANA_INTEL_TOOLS).find((x) => x.slug === slug);
   if (!t) throw bad(`token-brief: missing dependency '${slug}'`, 500);
-  return t.handler;
+  return innerTool(t);
 }
 
 /** A token price for prose: six significant digits, no float tail

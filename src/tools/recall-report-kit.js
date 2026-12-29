@@ -22,6 +22,7 @@ import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 import { relaysStrangersText } from "./provenance.js";
+import { innerTool } from "../inner-tool.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 export const RECALL_MODELS = [...REPORT_SYNTH_MODELS];
@@ -45,7 +46,7 @@ let _gov = null;
 function H(slug) {
   const t = (_gov ||= GOV_TOOLS).find((x) => x.slug === slug);
   if (!t) throw bad(`recall-report: missing dependency '${slug}'`, 500);
-  return t.handler;
+  return innerTool(t);
 }
 
 export function normRecallQuery(input) {

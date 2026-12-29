@@ -39,6 +39,7 @@ import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.j
 import { notChargedHere } from "../not-charged.js";
 import { quotedMaterial } from "../report-grounding.js";
 
+import { innerTool } from "../inner-tool.js";
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
@@ -66,8 +67,8 @@ const priceLabel = (tier) => `$${dubPriceUsd(tier).toFixed(3)}`;
 
 // The handlers the steps call. Both may be replaced by a test.
 const steps = {
-  translate: translateDef.handler,
-  speak: Object.fromEntries(Object.entries(DUB_TIERS).map(([tier, slug]) => [tier, makeTtsHandler(slug)])),
+  translate: innerTool(translateDef),
+  speak: Object.fromEntries(Object.entries(DUB_TIERS).map(([tier, slug]) => [tier, innerTool(ttsDefOf(tier), makeTtsHandler(slug))])),
 };
 export function __setStepsForTest(next) {
   if (next?.translate) steps.translate = next.translate;

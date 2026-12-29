@@ -396,7 +396,15 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   one answer for every key. Past the private table's failed-key bound (`badKey`, `src/credits-guards.js`)
   a client's further failed lookups are answered 429 for its window (one fixed shared counter per
   client, written no more once held; without the table nobody is held); a valid key is always served. Holders set per-key daily and per-call limits on the balance page
-  (`setLimits`). A key used again after `CREDITS_KEY_IDLE_DAYS` (30) without a use is counted for the
+  (`setLimits`), and beside them a "May not buy" rule: the catalog's own tool categories the key may not buy
+  (`rec.limits.blocked`, offered by `src/credits-categories.js`; none set, any tool). The gate reads the
+  route's category before any hold and answers a blocked one 402 `category_blocked`, uncharged, on a key,
+  a connector grant and a run from the balance page alike. "Ask me above" (`src/credits-approvals.js`,
+  `limits.askAboveMicro`): a call every other rule passes and priced above the amount is answered 402
+  `approval_required` with no hold; the request is one entry on the key's record (`rec.approvals`: a digest of
+  the route, query and body, the slug, the price, a short masked summary), the holder gets one email and
+  answers by a signed-in POST (`/credits/account/approvals`); the same call sent again uses the yes in the
+  write that places the hold. Bounds, lifetimes and what ends a request are in that file's header. A key used again after `CREDITS_KEY_IDLE_DAYS` (30) without a use is counted for the
   operator (`idleKeyReturns` on `/__operator/credits.json`, `src/credits-key-watch.js`): counts only, no
   call refused or changed. `CREDITS_KEY_NETWORK_WATCH=on` (off by default, and turned on only with the
   privacy page's sentence for it) also keeps, per key, at most four keyed digests of the networks it was
@@ -2042,8 +2050,15 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   the USDG leg's rules (`scripts/test-canary-cashcat.js`).
 - **Listing icon:** every 402 names `${BASE_URL}/favicon.png` (`BAZAAR_ICON_PATH`); a build before it has no such route, so a rollback serves the icon as a 404 until a build that has it deploys again: an icon fault is fixed forward.
 - `WALLET_PAY_BUTTON` (`on`; anything else off): "Pay with your wallet" on tool pages (`src/wallet-pay.js` draws it, `assets/js/wallet-pay.js`
-  runs it, `scripts/test-wallet-pay.js` drives it with a fake wallet). A browser wallet signs one EIP-3009 USDC transfer on Base for the
-  route's own 402 amount and the page sends the ordinary x402 request, so every gate applies as it does to an agent. It is offered only where
+  runs it, `scripts/test-wallet-pay.js` drives it with a fake wallet). A browser wallet signs one EIP-3009 USDC transfer for the
+  route's own 402 amount and the page sends the ordinary x402 request, so every gate applies as it does to an agent. One "Run it here" block
+  near the top of the page: where the credits form stands (`src/credits-run.js`) the wallet button joins its row and reads its fields
+  (`a402Form`), else the wallet's own form stands there. "Pay from" lists the route's rails in `WALLET_PAY_NETWORKS` (Base, Polygon,
+  Arbitrum One, Monad, Celo: an EIP-3009 `exact` accept settled the way Base's is, signed under the token's chain-read domain,
+  `src/evm-usdc-domain.js`) that the call's own 402 carries as a plain accept; never Robinhood Chain, Arc, Ink, BNB Chain, a Permit2, batched or
+  channel accept, or a network that is not EVM. Only a wallet with the EVM interface is listed. The balance is read through the wallet
+  on the network it is on (no other service is asked). The browser keeps the wallet's announced id, the network and the time of the last payment
+  (`a402-wallet-last`, 90 days) so the next payment starts on them and goes straight to the wallet's approval. It is offered only where
   a resend of the same payment replays the first answer (not identity-bound, no lasting effect, no outside seller), never on a tool whose run
   budget is past `CDN_SYNC_MAX_SECONDS` (the CDN window refuses its paid call unless it runs as a job) and never on one with an input named
   like a secret (`secretField`). The page never signs a second payment while one has no known outcome: the signed payment and its input stay in

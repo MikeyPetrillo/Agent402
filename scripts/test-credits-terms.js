@@ -87,7 +87,13 @@ ok(api.filter((k) => /top.?up|add|credit(?!s)|load(?!ed)/i.test(k)).join() === "
 ok(/const addPackLoaded = \(rec, p\) => \{\s*rec\.loadedMicro = /.test(src) && (src.match(/addPackLoaded\(rec, /g) || []).length === 2 && /if \(Array\.isArray\(rec\.sessions\) && rec\.sessions\.includes\(id\)\) return \{ result: \{ ok: true, dup: true/.test(src), "a card top-up and a wallet top-up raise loadedMicro through one write, the wallet one once per purchase id");
 
 // ---- no expiry -----------------------------------------------------------------
-ok(!/expir/i.test(src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "").replace(/never expire/g, "")), "nothing in credits.js expires a key or a balance");
+// An "Ask me above" request ends (src/credits-approvals.js): its end time is the
+// field `expiresAt` of the approval notice and of the 402 `approval_required`
+// answer. That is a request's life, not a key's or a balance's, so the field is
+// set aside on the lines that carry an approval, and only there.
+const approvalEndSetAside = (text) => text.split("\n").map((l) => (/approval/i.test(l) ? l.replace(/\bexpiresAt\b/g, "") : l)).join("\n");
+ok(approvalEndSetAside("x = { reason: \"approval_required\", expiresAt: ends };\nrec.expiresAt = 1;") === "x = { reason: \"approval_required\", : ends };\nrec.expiresAt = 1;", "control: an approval's end time is set aside, an expiry on any other line is still seen");
+ok(!/expir/i.test(approvalEndSetAside(src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")).replace(/never expire/g, "")), "nothing in credits.js expires a key or a balance");
 paid("cs_a", "credits-20", "pi_a", "a@x.com");
 const A = await cr.claim("cs_a");
 ok(A.status === "minted" && A.balanceUsd === 20, "a $20 key is minted");

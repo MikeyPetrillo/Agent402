@@ -317,6 +317,7 @@ t node scripts/test-decide-ledger-failures-pg.js
 t node scripts/test-credits-pg.js
 # Two credits balances combined into one on real Postgres: one transaction over both rows, a double press, opposite requests, a racing call, a write that fails half way
 t node scripts/test-credits-combine-pg.js
+t node scripts/test-credits-approvals-pg.js
 # A refund, dispute, fraud warning or paid top-up that lands while its balance is combined or given a new key reaches the balance the payment is on now (real Postgres)
 t node scripts/test-credits-moved-payment-pg.js
 # A refund, dispute or paid purchase whose credits write the database refuses is answered 503 by the real webhook handler and applied once when sent again

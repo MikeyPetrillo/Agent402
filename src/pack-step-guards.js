@@ -19,7 +19,12 @@ const PACKS = new Map(); // "skill-<pack>" -> { mode, slugs }
 export function registerPackSteps(packSteps) {
   for (const [pack, cfg] of Object.entries(packSteps || {})) {
     const slugs = [...new Set((cfg?.steps || []).map((s) => s?.slug).filter((s) => typeof s === "string" && s))];
-    PACKS.set(`skill-${pack}`, Object.freeze({ mode: cfg?.mode === "chain" ? "chain" : "parallel", slugs: Object.freeze(slugs) }));
+    // A tool the pack runs only for some inputs: every step that names it
+    // carries a `when`, or the pack lists it (`sometimes`) because it builds
+    // its steps from the call (`stepsFor`) and can build none for that tool.
+    const listed = new Set(Array.isArray(cfg?.sometimes) ? cfg.sometimes : []);
+    const always = new Set((cfg?.steps || []).filter((s) => typeof s?.when !== "function" && !listed.has(s?.slug)).map((s) => s?.slug));
+    PACKS.set(`skill-${pack}`, Object.freeze({ mode: cfg?.mode === "chain" ? "chain" : "parallel", slugs: Object.freeze(slugs), sometimes: Object.freeze(slugs.filter((s) => !always.has(s))) }));
   }
 }
 
@@ -28,7 +33,7 @@ export function packRouteSlugs() {
   return [...PACKS.keys()];
 }
 
-/** { mode, slugs } for a pack's catalog slug, else null. */
+/** { mode, slugs, sometimes } for a pack's catalog slug, else null. */
 export function packStepsOf(slug) {
   return (typeof slug === "string" && PACKS.get(slug)) || null;
 }

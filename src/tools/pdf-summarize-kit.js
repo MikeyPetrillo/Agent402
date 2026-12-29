@@ -20,6 +20,7 @@ import { LLM_GATEWAY_TOOLS, TIERS, reasoningProfile } from "./llm-gateway-kit.js
 import { modelHere } from "../provider-regions.js";
 import { quotedMaterial, sanitizeReportProse } from "../report-grounding.js";
 
+import { innerTool } from "../inner-tool.js";
 // The Unicode replacement character (U+FFFD) that Buffer#toString("utf8")
 // silently emits when a byte-boundary truncation splits a multi-byte
 // character - built from a numeric code point rather than typed literally,
@@ -35,7 +36,8 @@ function need(input, field) {
   return v;
 }
 
-const chatHandler = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat")?.handler;
+const chatDef = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat");
+const chatHandler = chatDef ? innerTool(chatDef) : null;
 if (!chatHandler) throw new Error("pdf-summarize-kit: v1-chat tool missing from LLM_GATEWAY_TOOLS - was it renamed?");
 
 /** The fixed instruction ahead of a document both summarize tools send: the

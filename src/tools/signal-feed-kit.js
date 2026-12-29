@@ -29,6 +29,7 @@ import { ceilingLeftMs, CEILING_TIMER_SLACK_MS } from "../run-ceiling.js";
 import { BUNDLE_DISCOUNT, BUNDLE_FLOOR_USD, unitPartsUsd, usdText } from "../bundle-pricing.js";
 import { notChargedHere, runAsStep, withoutChargeClaim } from "../not-charged.js";
 
+import { innerTool } from "../inner-tool.js";
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const round = (v, d = 4) => (Number.isFinite(v) ? Number(v.toFixed(d)) : null);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -61,7 +62,7 @@ async function runLeg(slug, input, ctx) {
     try {
       // A leg is a step of this answer: its refusal makes no charge claim of
       // its own; the call's refusal makes it once (src/not-charged.js).
-      return await runAsStep(() => legBySlug.get(slug).handler(input, ctx));
+      return await runAsStep(() => innerTool(legBySlug.get(slug))(input, ctx));
     } catch (e) {
       const throttled = isThrottled(e);
       if (e?.ceilingCut === true) throw e;

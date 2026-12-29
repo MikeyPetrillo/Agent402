@@ -102,8 +102,9 @@ Last exercised: (date, route, from build, to build, minutes until `/health` name
 
 1. The page is a mail to the security mailbox, never a public issue. Read `unexpected` and the rows on
    `/__operator/access-record.json`: which credential, when, from which country, what it wrote.
-2. Not you: give that credential a new value (an actor's digest in `OPERATOR_ACTOR_TOKENS`, or
-   `AGENT402_OPERATOR_TOKEN`) and redeploy. The old token and every browser session it opened end
+2. Not you: give that credential a new value (an actor's digest in `OPERATOR_ACTOR_TOKENS`; the
+   shared `AGENT402_OPERATOR_TOKEN` only while `OPERATOR_LEGACY_TOKEN` is not `off`, and once it is
+   `off` the shared token opens nothing) and redeploy. The old token and every browser session it opened end
    when the new build serves. A passkey is removed on `/__operator/passkeys`, which ends its
    sessions at once.
 3. Set the matching Actions secret in the same step, or the workflows page next.
@@ -160,7 +161,7 @@ no open alarm issue means healthy. A page means:
 | Page | First reads |
 | --- | --- |
 | Production down | `/health`, the host's deployment logs, the last merge |
-| A status word on `/api/gateway-status` (every word has a pager) | The word's rule in `.claude/rules/ops.md`; the operator view of the same surface with the operator token |
+| A status word on `/api/gateway-status` (every word has a pager) | The word's rule in `.claude/rules/ops.md`; the operator view of the same surface, read with an actor token whose rules list it (`operator-read`, `docs/operator-actors.md`) |
 | Refunds owed (`refundsOwed=owed`) | The refund section below |
 | A wallet or signer below its low-water mark | Fund it from the operator's treasury process; the page closes on the next read above the mark |
 | Bazaar listing invalid or a route missing | `node scripts/bazaar-validate.js` (read-only); `bazaar-presence.yml` buys a missing route once within its cap |
@@ -238,7 +239,7 @@ neither runs in CI and neither runs by itself unless switched on.
   pages. The retention period is kept by those lifecycle rules, never by a delete from the server.
 - The public `backup` word also reads `unproven` in production when no vault is configured
   (`BACKUP_VAULT_S3_*` unset on the server) or when the vault's copy or restore drill is not
-  current. The operator view (`GET /api/gateway-status` with the operator token, under `backup`, and
+  current. The operator view (`GET /api/gateway-status` with the `operator-read` actor's token, under `backup`, and
   `GET /__operator/backup.json`) shows whether the vault is configured (`vault.configured`), when
   the last backup succeeded and its size (`lastSuccess`, `lastRunBytes`, `storedBytes`), and the last
   restore drill's date, night and result (`vault.lastDrill`, `vault.lastDrillPassAt`).

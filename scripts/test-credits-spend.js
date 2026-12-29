@@ -86,7 +86,7 @@ ok((await oa.grantsForKey(A.keyId)).map((g) => g.id).join() === GRANT.id && (awa
 let salesOn = true;
 const app = express();
 app.set("trust proxy", false);
-mountCreditsSpend(app, { credits: cr, grantsForKey, salesOn: () => salesOn, baseUrl: "https://agent402.tools", log: () => {} });
+mountCreditsSpend(app, { credits: cr, grantsForKey, salesOn: () => salesOn, baseUrl: "https://agent402.tools", categories: () => [{ id: "ai", label: "AI and compute" }, { id: "web", label: "Web and documents" }], log: () => {} });
 const srv = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
 const U = `http://127.0.0.1:${srv.address().port}`;
 const get = async (path, key, headers = {}) => { const r = await fetch(U + path, { headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...headers } }); const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {} return { status: r.status, headers: r.headers, text, json }; };
@@ -172,6 +172,21 @@ ok(rb.json.today.dailyLimitUsd === null && rb.json.today.leftTodayUsd === null &
   ok(rc.status === 200 && rc.json.today.spentUsd === 0 && rc.json.balance.spentUsd === 2 && rc.json.today.leftTodayUsd === null, "key C: a spend made yesterday is not today's (its day record is from another UTC day)");
 }
 ok(grantsSeen.every((k) => [A.keyId, Bk.keyId, C.keyId].includes(k)) && grantsSeen.length === 3, "the grant lookup is asked only for the key id presented");
+{
+  // The "May not buy" list is read by its labels, and "None set" without one.
+  ok(JSON.stringify(rb.json.mayNotBuy) === "[]" && rb.json.askAboveUsd === null, "key B: no May not buy list reads empty, and no Ask me above amount reads null");
+  await cr.setLimits(A.keyId, "alice@example.com", { dailyUsd: 5, perCallUsd: 2, blockedCategories: ["web", "ai"] });
+  const rl = await get(SPEND_API, A.key);
+  ok(JSON.stringify(rl.json.mayNotBuy) === '["Web and documents","AI and compute"]' && rl.json.today.dailyLimitUsd === 5, `key A: its May not buy list is answered by label (${JSON.stringify(rl.json.mayNotBuy)})`);
+  await cr.setLimits(A.keyId, "alice@example.com", { dailyUsd: 5, perCallUsd: 2, blockedCategories: [], askAboveUsd: 0.0125 });
+  const ra = await get(SPEND_API, A.key);
+  ok(ra.json.askAboveUsd === 0.0125 && JSON.stringify(ra.json.mayNotBuy) === "[]", `key A: its Ask me above amount is answered (${ra.json.askAboveUsd})`);
+  await cr.setLimits(A.keyId, "alice@example.com", { dailyUsd: 5, perCallUsd: 2, blockedCategories: [], askAboveUsd: null });
+  ok((await get(SPEND_API, A.key)).json.askAboveUsd === null, "and reads null again once cleared");
+  const js = readFileSync(new URL("../assets/credits/spend.js", import.meta.url), "utf8");
+  ok(/\["May not buy", Array\.isArray\(v\.mayNotBuy\) && v\.mayNotBuy\.length \? v\.mayNotBuy\.join\(", "\) : "None set"\]/.test(js), "the page draws the list beside the limits");
+  ok(/\["Per-call limit", [^\n]*\],\n\s*\["Ask me above", v\.askAboveUsd == null \? "None set" : held\(v\.askAboveUsd\)\],\n\s*\["May not buy"/.test(js), "and the Ask me above amount beside them, \"None set\" when empty");
+}
 // (5) the newest entries only, and a note that there are more
 for (let i = 0; i < SPEND_ROWS + 5; i++) spend(Bk.key, 0.01, "bob-only-tool");
 const rb2 = await get(SPEND_API, Bk.key);

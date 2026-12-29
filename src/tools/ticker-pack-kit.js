@@ -49,12 +49,13 @@ import { resolveCompany, eftsSearch, edgarGetJson, fetchXmlText, edgarUserAgent 
 import { parse13fInformationTable, nextInfoTableBlock, prefixedElement } from "./edgar-xml.js";
 import { secPaced } from "./sec-rate.js";
 import { mapLimit } from "./map-limit.js";
-import { makeDossierHandler, DOSSIER_TIERS } from "./dossier-kit.js";
-import { makeInsiderHandler, INSIDER_TIERS, probeInsiderFilings } from "./insider-flow-kit.js";
+import { makeDossierHandler, DOSSIER_TIERS, DOSSIER_TOOLS } from "./dossier-kit.js";
+import { makeInsiderHandler, INSIDER_TIERS, INSIDER_TOOLS, probeInsiderFilings } from "./insider-flow-kit.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { innerTool } from "../inner-tool.js";
 // Exported so the live-catalog guard can check the id is still upstream.
 export const TICKER_PACK_MODELS = [...REPORT_SYNTH_MODELS];
 
@@ -565,8 +566,9 @@ function defaultDeps() {
     probeInsiderFilings,
     probeHolders,
     probe13G,
-    runDossier: makeDossierHandler("dossier"),
-    runInsider: makeInsiderHandler("insider-report"),
+    // Each is that tool to the "May not buy" list (src/inner-tool.js).
+    runDossier: innerTool(DOSSIER_TOOLS.find((t) => t.slug === "dossier"), makeDossierHandler("dossier")),
+    runInsider: innerTool(INSIDER_TOOLS.find((t) => t.slug === "insider-report"), makeInsiderHandler("insider-report")),
     synthesize: async (body, timeoutMs, user) => reportChat(body, timeoutMs, user),
     now: () => Date.now(),
   };

@@ -12,6 +12,8 @@
   var API = root.getAttribute("data-api") || "/credits/account";
   // The packs on sale now, as the server rendered them on the page.
   var PACKS = (function () { try { var v = JSON.parse(root.getAttribute("data-packs") || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } })();
+  // The tool categories a key may be kept from buying, as the server rendered them (src/credits-categories.js).
+  var CATEGORIES = (function () { try { var v = JSON.parse(root.getAttribute("data-categories") || "[]"); return Array.isArray(v) ? v.filter(function (c) { return c && typeof c.id === "string" && typeof c.label === "string"; }) : []; } catch (e) { return []; } })();
   function listedPack(id) { for (var i = 0; i < PACKS.length; i++) if (PACKS[i] && PACKS[i].id === id && isFinite(PACKS[i].usd)) return PACKS[i]; return null; }
   function h(tag, attrs, kids) {
     var el = document.createElement(tag);
@@ -196,7 +198,9 @@
         } }, ["Refund the unspent balance"])]),
       ]);
   }
-  function balanceCard(b, packs, lowNoticeUsd) {
+  function balanceCard(b, packs, lowNoticeUsd, askTimes) {
+    // How long an "Ask me above" request waits and how long a yes lasts, in minutes, as session.json states them.
+    var askWait = askTimes && askTimes.wait, askUse = askTimes && askTimes.use;
     var st = stateOf(b);
     var open = !b.disabled && !b.refund;
     var card = h("div", { class: "acct-card", "data-key": b.keyId });
@@ -228,6 +232,38 @@
     actions.appendChild(h("a", { class: "btn btn-secondary", href: API + "/history.csv?key=" + encodeURIComponent(b.keyId), download: "agent402-credits-" + b.keyId + ".csv" }, ["Download CSV"]));
     card.appendChild(actions);
     card.appendChild(h("div", { class: "acct-msg", "aria-live": "polite" }));
+    // Calls priced above the "Ask me above" amount that wait for a yes
+    // (src/credits-approvals.js). The input is drawn as text, as the server read it.
+    var waiting = open && Array.isArray(b.approvals) ? b.approvals : [];
+    if (waiting.length) {
+      var hhmm = function (v) { return String(v || "").slice(11, 16) + " UTC"; };
+      card.appendChild(h("div", { class: "acct-section acct-waiting" }, [
+        h("h3", { text: "Waiting for you" }),
+        h("p", { text: "These credits calls cost more than your \"Ask me above\" amount, so they were not run and the key was not charged. Approving does not run a call: the same call has to be sent again within " + askUse + " minutes, and it is charged only if it succeeds." }),
+      ].concat(waiting.map(function (a) {
+        var decide = function (decision) { return function (e) {
+          var row = e.currentTarget.parentNode, btns = row.querySelectorAll("button");
+          for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+          post("/approvals", { key: b.keyId, id: a.id, decision: decision }).then(function (j) {
+            if (j._status === 200) { done(j.message); return; }
+            if (j.status === "gone") { done(j.error); return; }
+            for (var k = 0; k < btns.length; k++) btns[k].disabled = false;
+            msg(card, j.error || "Could not save your answer. Reload this page to see if the call still waits.", true);
+          }).catch(function () { for (var k = 0; k < btns.length; k++) btns[k].disabled = false; msg(card, "The connection dropped, so your answer may not be saved. Reload this page to see.", true); });
+        }; };
+        return h("div", { class: "acct-ask", "data-approval": a.id }, [
+          h("p", { class: "acct-ask-what", text: a.tool + ": up to " + usdFine(a.priceUsd) + ", asked " + hhmm(a.askedAt) }),
+          h("p", { class: "acct-ask-input", text: "Input: " + a.input }),
+          a.state === "approved"
+            ? h("p", { text: "Approved. Send the same call again by " + hhmm(a.endsAt) + " to run it once." })
+            : h("div", { class: "acct-row" }, [
+              h("button", { class: "btn btn-primary", type: "button", onclick: decide("approve") }, ["Approve"]),
+              h("button", { class: "btn btn-secondary", type: "button", onclick: decide("decline") }, ["Decline"]),
+              h("span", { class: "acct-ask-ends", text: "Answer by " + hhmm(a.endsAt) }),
+            ]),
+        ]);
+      }))));
+    }
     if (open) {
       var keyBox = h("div");
       card.appendChild(h("div", { class: "acct-section" }, [
@@ -248,15 +284,30 @@
       var lim = b.limits || {};
       var daily = h("input", { type: "number", min: "0", step: "0.01", inputmode: "decimal", id: "daily-" + b.keyId, value: lim.dailyUsd != null ? String(lim.dailyUsd) : "", placeholder: "No limit" });
       var perCall = h("input", { type: "number", min: "0", step: "0.001", inputmode: "decimal", id: "call-" + b.keyId, value: lim.perCallUsd != null ? String(lim.perCallUsd) : "", placeholder: "No limit" });
+      var askAbove = h("input", { type: "number", min: "0", step: "0.001", inputmode: "decimal", id: "ask-" + b.keyId, value: lim.askAboveUsd != null ? String(lim.askAboveUsd) : "", placeholder: "Never ask" });
+      // The "May not buy" rule: one box per category, none ticked for any tool.
+      var blockedNow = Array.isArray(lim.blockedCategories) ? lim.blockedCategories : [];
+      var boxes = CATEGORIES.map(function (c) { return { id: c.id, box: h("input", { type: "checkbox", checked: blockedNow.indexOf(c.id) >= 0 ? true : null }), label: c.label }; });
+      var blockedValue = function () { return boxes.filter(function (x) { return x.box.checked; }).map(function (x) { return x.id; }); };
       card.appendChild(h("div", { class: "acct-section" }, [
         h("h3", { text: "Spending limits" }),
         h("p", { text: "Set the most this key may spend in a day (UTC) and on one call. A credits call past either limit is refused and the key is not charged. Leave a field empty for no limit." }),
-        h("div", { class: "acct-row" }, [
+        h("p", { text: "Ask me above: a credits call that costs more than this amount is not run until you approve it. We email you, and it waits here under \"Waiting for you\" for " + askWait + " minutes. After you approve, the same call has to be sent again within " + askUse + " minutes. Leave it empty to never be asked." }),
+        h("div", { class: "acct-row acct-limits" }, [
           h("label", { for: "daily-" + b.keyId }, ["Per day (USD)", daily]),
           h("label", { for: "call-" + b.keyId }, ["Per call (USD)", perCall]),
+          h("label", { for: "ask-" + b.keyId }, ["Ask me above (USD)", askAbove]),
+        ]),
+        boxes.length ? h("fieldset", { class: "acct-block" }, [
+          h("legend", { text: "May not buy" }),
+          h("p", {}, ["Tick a topic to stop this key from buying the tools listed under it on ", h("a", { href: "/tools", text: "the tools page" }), ", where topics are called categories. Some tools also count under a second topic, and a tick on either one stops them. A tool that uses other tools or their data for one payment is stopped too when one of them is in a ticked topic. A stopped credits call is refused and the key is not charged. These are topics of tools, not ways to pay."]),
+        ].concat(boxes.map(function (x) { return h("label", { class: "acct-check" }, [x.box, x.label]); }))) : null,
+        h("div", { class: "acct-row" }, [
           h("button", { class: "btn btn-secondary", type: "button", onclick: function (e) {
             var btn = e.currentTarget; btn.disabled = true;
-            post("/limits", { key: b.keyId, dailyUsd: daily.value === "" ? null : Number(daily.value), perCallUsd: perCall.value === "" ? null : Number(perCall.value) }).then(function (j) {
+            var body = { key: b.keyId, dailyUsd: daily.value === "" ? null : Number(daily.value), perCallUsd: perCall.value === "" ? null : Number(perCall.value), askAboveUsd: askAbove.value === "" ? null : Number(askAbove.value) };
+            if (boxes.length) body.blockedCategories = blockedValue();
+            post("/limits", body).then(function (j) {
               btn.disabled = false; msg(card, j._status === 200 ? "Limits saved." : j.error || "Could not save the limits.", j._status !== 200);
             }).catch(function () { btn.disabled = false; msg(card, "The connection dropped, so the limits may not be saved. Press Save limits again.", true); });
           } }, ["Save limits"]),
@@ -375,7 +426,8 @@
     } }, ["Review"]);
     function confirmPanel(j, pair) {
       var k = of(pair.keep), m = of(pair.move), lim = k.limits || {};
-      var limits = [lim.dailyUsd != null ? usd(lim.dailyUsd) + " a day" : "", lim.perCallUsd != null ? usdFine(lim.perCallUsd) + " a call" : ""].filter(Boolean).join(" and ");
+      var limits = [lim.dailyUsd != null ? usd(lim.dailyUsd) + " a day" : "", lim.perCallUsd != null ? usdFine(lim.perCallUsd) + " a call" : "", lim.askAboveUsd != null ? "an \"Ask me above\" amount of " + usdFine(lim.askAboveUsd) : "", Array.isArray(lim.blockedCategories) && lim.blockedCategories.length ? "its May not buy list of tool topics" : ""].filter(Boolean);
+      limits = limits.length > 2 ? limits.slice(0, -1).join(", ") + " and " + limits[limits.length - 1] : limits.join(" and ");
       var title = h("h3", { tabindex: "-1", text: "Check before you combine" });
       var go = h("button", { class: "btn btn-primary", type: "button", onclick: function () {
         go.disabled = true; msg(card, "Combining...");
@@ -391,7 +443,7 @@
           h("li", { text: usdFine(j.movedUsd) + " moves to " + balanceName(k) + " (key id " + k.keyId + "), which will hold " + usdFine(j.balanceUsd) + "." }),
           h("li", { text: "The key of " + balanceName(m) + " (key id " + m.keyId + ") stops working at once. Put the key you keep in anything that uses the old one." }),
           h("li", { text: "Apps you connected with your email code keep working. Those that paid from the old balance now pay from the one you keep, each up to its own daily cap." }),
-          h("li", { text: (limits ? "The spending limits of the balance you keep stay: " + limits + "." : "The balance you keep has no spending limits.") + " Limits set on the other one end." }),
+          h("li", { text: (limits ? "The limits of the balance you keep stay: " + limits + "." : "The balance you keep has no limits.") + " Limits and the May not buy list set on the other one end, and calls waiting for your approval on either balance end too." }),
           h("li", { text: (j.finalUsd > 0 ? usdFine(j.finalUsd) + " of the balance was bought from a wallet: that part is final and is not refunded on request. A refund of the rest" : "A refund") + " still goes back to the payment methods that paid, each for its own unspent part." }),
           h("li", { text: "It is one balance from then on: if a payment on either one is disputed or reviewed, the whole balance waits until that is settled. If a payment is lost to a dispute, its full amount comes off this balance." }),
           h("li", { text: "If someone else may have seen the key you keep, cancel and issue a new key for that balance first: whoever has that key can spend all of the combined money." }),
@@ -539,9 +591,9 @@
           if (!b || !old) return;
           allBalances = t.balances;
           glance.replaceWith(glance = balanceGlance(allBalances));
-          old.replaceWith(balanceCard(b, t.packs || [], t.lowNoticeUsd));
+          old.replaceWith(balanceCard(b, t.packs || [], t.lowNoticeUsd, { wait: t.approvalWaitMinutes, use: t.approvalUseMinutes }));
           // The same amount wherever the page names it.
-          Array.prototype.forEach.call(document.querySelectorAll("#buy-to option"), function (o) { if (o.value === b.keyId) o.textContent = leftName(b); });
+          Array.prototype.forEach.call(document.querySelectorAll("#buy-to option, #combine-keep option, #combine-move option"), function (o) { if (o.value === b.keyId) o.textContent = leftName(b); });
           bind(root);
         }).catch(function () {});
       } });
@@ -556,7 +608,7 @@
     var list = h("div", { class: "acct-bal" });
     root.appendChild(list);
     if (!s.balances.length) list.appendChild(h("p", { class: "lede", text: "No balance is on this email yet." }));
-    s.balances.forEach(function (b) { list.appendChild(balanceCard(b, s.packs || [], s.lowNoticeUsd)); });
+    s.balances.forEach(function (b) { list.appendChild(balanceCard(b, s.packs || [], s.lowNoticeUsd, { wait: s.approvalWaitMinutes, use: s.approvalUseMinutes })); });
     root.appendChild(h("p", { class: "note", text: "Each balance holds at most " + usd(s.capUsd) + ". Credits never expire and carry no fees. " + (s.inactiveNote || "") }));
     bind(root);
     // The answer to the press just made, where the amount it changed is.

@@ -148,6 +148,10 @@ export function scriptPage(baseUrl, catalog = null) {
   const errors = table(["what happened", "answer", "what it carries", "your money"], [
     error("No balance", "402", `${code('reason: "insufficient"')}, with ${code("balanceUsd")} and ${code("priceUsd")}`, "Nothing is debited."),
     error("Over a limit set on the key", "402", `${code("over_call_limit")} or ${code("over_daily_limit")}, with ${code("limitUsd")}`, "Nothing is debited."),
+    error("A topic the key may not buy", "402", `${code("category_blocked")}, with ${code("category")}`, "Nothing is debited."),
+    error("Above the key's \"Ask me above\" amount", "402", `${code("approval_required")}, with ${code("approvalId")}, ${code("expiresAt")} and ${code("retryAfterSeconds")}: send the same call again within 10 minutes of the holder approving it`, "Nothing is debited."),
+    error("The holder declined the call", "402", `${code("approval_denied")}: send it again only if the holder asks for it`, "Nothing is debited."),
+    error("The holder cannot be asked right now", "402", `${code("approval_unavailable")}: send the call again later`, "Nothing is debited."),
     error("Over your own cap", "no request", `${code("SpendingLimitError")} from the SDK, with ${code("limit")} and ${code("priceUsd")}`, "Nothing is signed or sent."),
     error("Payment refused", "402", `${code("reason")} and ${code("retry")}, which says what helps`, `${link("/x402-test", "Payment check")} explains each reason.`),
     error("Wrong input", "400", `${code("expected")}, ${code("required")} and ${code("howToCall")}, a request that works`, "Not charged on x402 and credits."),

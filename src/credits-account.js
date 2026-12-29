@@ -40,6 +40,8 @@
 // No key is needed to manage a balance and no key is ever put in a URL: the
 // page acts on the key id, and a new key is answered once in a POST response.
 import { balanceName } from "./credits-balance-name.js";
+import { CREDITS_NOT_CHARGED_SENTENCE } from "./credits-key-intake.js";
+import { APPROVAL_PENDING_MS, APPROVAL_USE_MS, APPROVAL_ASKS_PER_DAY } from "./credits-approvals.js";
 import { slowDownText } from "./wait-words.js";
 import { mailboxKey, stripInvisible } from "./mailbox-key.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -125,6 +127,8 @@ const mailFine = (t) => `<p style="color:#626970;font-size:12px;margin-top:26px"
 const mailLink = (url, label) => `<a href="${escapeHtml(url)}" style="color:#0F5E43">${escapeHtml(label)}</a>`;
 // design-tokens: literal-end
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
+// Cents, and the fractions of a cent a price can hold (up to four places), as the balance page writes them: $0.003, never $0.00.
+const usdFine = (n) => `$${(Math.round(Number(n || 0) * 1e4) / 1e4).toFixed(4).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
 
 export function buildSignInEmail({ code, link }) {
   const subject = "Your Agent402 credits sign-in code";
@@ -176,6 +180,22 @@ export function buildSpendLimitEmail({ keyId, limitUsd, accountUrl, unsubscribeU
   const why = "We send this at most once a day per balance. You can turn off these notices with the link below; receipts and sign-in links still arrive.";
   const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${mailP(mailLink(accountUrl, "Your balance page"))}${mailFine(`${escapeHtml(why)} ${mailLink(unsubscribeUrl, "Stop these emails")}`)}`);
   const text = `${subject}\n\n${lead}\n\nYour balance page: ${accountUrl}\n\n${why}\nStop these emails: ${unsubscribeUrl}\n\nAgent402`;
+  return { subject, html, text };
+}
+
+/** One call waits for the holder's yes ("Ask me above", src/credits-approvals.js).
+ *  The email names the tool and the price, never the call's input: that is
+ *  read on the balance page, signed in. Its link opens the page and decides nothing. */
+export function buildApprovalAskEmail({ keyId, slug, priceUsd, askAboveUsd, expiresAt, accountUrl }) {
+  const until = `${String(expiresAt || "").slice(11, 16)} UTC`;
+  const pendingMin = Math.round(APPROVAL_PENDING_MS / 60_000), useMin = Math.round(APPROVAL_USE_MS / 60_000);
+  const subject = "A call on your Agent402 credits is waiting for your approval";
+  // Credits are prepaid and nothing tops a balance up by itself, so a call that runs never reaches the card.
+  const lead = `A call to the tool ${slug} on key ${keyId} costs up to ${usdFine(priceUsd)}, above the ${usdFine(askAboveUsd)} "Ask me above" amount you set on this balance. It was not run. ${CREDITS_NOT_CHARGED_SENTENCE} This is not a bill: if you approve it and it runs, it is paid from credits already on this balance, and your card is not charged.`;
+  const how = `To approve or decline it, sign in to your balance page and look under "Waiting for you". The link below only opens that page. Answer by ${until}, ${pendingMin} minutes after the call was made. If you approve, the same call has to be sent again within ${useMin} minutes to run.`;
+  const why = `We send one email for each call that waits, at most ${APPROVAL_ASKS_PER_DAY} a day for a balance. To stop them, clear the "Ask me above" amount on your balance page. If you do not recognize this call, decline it and issue a new key on your balance page.`;
+  const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${mailP(escapeHtml(how))}${mailP(mailLink(accountUrl, "Your balance page"))}${mailFine(escapeHtml(why))}`);
+  const text = `${subject}\n\n${lead}\n\n${how}\n\nYour balance page: ${accountUrl}\n\n${why}\n\nAgent402`;
   return { subject, html, text };
 }
 
@@ -597,6 +617,11 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mail
     const m = buildSpendLimitEmail({ keyId, limitUsd, accountUrl, unsubscribeUrl: unsub });
     return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text, headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }).catch(() => false);
   }
+  function sendApprovalAsk({ keyId, email, slug, priceUsd, askAboveUsd, expiresAt }) {
+    if (!email || !secret) return Promise.resolve(false);
+    const m = buildApprovalAskEmail({ keyId, slug, priceUsd, askAboveUsd, expiresAt, accountUrl });
+    return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
+  }
   function sendReceipt(r) {
     if (!r?.email) return Promise.resolve(false);
     const m = buildReceiptEmail({ ...r, accountUrl, termsUrl: `${baseUrl}/terms`, termsVersion: termsVersion() });
@@ -620,7 +645,7 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mail
     return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
   }
 
-  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, sessionSource, clearPack, signedInWithin, signOut, endSessionsFor, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendRefundNotice, sendNewKeyNotice, sendCombinedNotice, enabled: () => Boolean(secret) };
+  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, sessionSource, clearPack, signedInWithin, signOut, endSessionsFor, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, sendApprovalAsk, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendRefundNotice, sendNewKeyNotice, sendCombinedNotice, enabled: () => Boolean(secret) };
 }
 
 // ---- HTTP ---------------------------------------------------------------------
@@ -654,7 +679,7 @@ export function historyCsv(h) {
  * A purchase (buy, top-up) also needs `buyOn()`: while the service winds
  * down the page keeps serving the balances it holds and sells nothing.
  */
-export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, start = null, startLimiter = null, connectorOn = () => false, toolOf = () => null, log = console.log }) {
+export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, start = null, startLimiter = null, connectorOn = () => false, toolOf = () => null, categories = () => [], log = console.log }) {
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
   const cookieAt = (path, v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${path}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
@@ -852,7 +877,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const list = packs();
     const continuePack = chosen && list.some((p) => p.id === chosen) ? chosen : null;
     const balances = await credits.balancesForEmail(email);
-    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use${creditsPersonalAllOn() ? "" : " (US only)"}. ${personalUseNote()}` } : {}), balances: balances.map(({ usedMost, ...b }) => ({ ...b, ...((c) => (c ? { callsLeft: c } : {}))(b.disabled || b.refund ? null : safeCallsLeft(b.balanceUsd, usedMost)), feedback: { email: CREDITS_HELP_EMAIL, href: creditsFeedbackHref(b.keyId) } })), balancePage: `${baseUrl}${ACCOUNT_PATH}`, packs: list, payPhrase: creditsPayPhrase(), capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
+    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use${creditsPersonalAllOn() ? "" : " (US only)"}. ${personalUseNote()}` } : {}), balances: balances.map(({ usedMost, ...b }) => ({ ...b, ...((c) => (c ? { callsLeft: c } : {}))(b.disabled || b.refund ? null : safeCallsLeft(b.balanceUsd, usedMost)), feedback: { email: CREDITS_HELP_EMAIL, href: creditsFeedbackHref(b.keyId) } })), balancePage: `${baseUrl}${ACCOUNT_PATH}`, packs: list, payPhrase: creditsPayPhrase(), capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), approvalWaitMinutes: Math.round(APPROVAL_PENDING_MS / 60_000), approvalUseMinutes: Math.round(APPROVAL_USE_MS / 60_000), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
   });
   app.get(`${ACCOUNT_PATH}/history.json`, async (req, res, next) => {
     if (!salesOn()) return next();
@@ -931,11 +956,37 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (limited(req, res)) return;
     const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
     const dailyUsd = num(req.body?.dailyUsd), perCallUsd = num(req.body?.perCallUsd);
-    if ([dailyUsd, perCallUsd].some((v) => v !== null && !(Number.isFinite(v) && v >= 0))) return res.status(400).json({ error: "A limit is a number of dollars, zero or more; leave it empty for no limit." });
+    // "Ask me above": left out of the request, the amount stays as it is.
+    const asked = req.body?.askAboveUsd !== undefined, askAboveUsd = num(req.body?.askAboveUsd);
+    if ([dailyUsd, perCallUsd, askAboveUsd].some((v) => v !== null && !(Number.isFinite(v) && v >= 0))) return res.status(400).json({ error: "A limit is a number of dollars, zero or more; leave it empty for no limit." });
+    // The "May not buy" rule: a list of the catalog's own category keys
+    // (`categories`, src/credits-categories.js). Left out, the rule stays as it is.
+    const blocked = req.body?.blockedCategories;
+    if (blocked !== undefined && blocked !== null) {
+      const known = new Set(categories().map((c) => c.id));
+      if (!Array.isArray(blocked) || blocked.length > 200 || blocked.some((c) => typeof c !== "string" || !known.has(c))) return res.status(400).json({ error: "A topic in the May not buy list is not one this page offers. Nothing was saved; reload the page and choose again." });
+    }
     const id = keyIdOf(req.body?.key);
-    const r = id ? await credits.setLimits(id, email, { dailyUsd, perCallUsd }) : { status: "unknown" };
+    const r = id ? await credits.setLimits(id, email, { dailyUsd, perCallUsd, ...(Array.isArray(blocked) ? { blockedCategories: blocked } : {}), ...(asked ? { askAboveUsd } : {}) }) : { status: "unknown" };
     if (r.status !== "set") return res.status(404).json({ error: "No balance with that id is on this account." });
     res.json(r);
+  });
+  // "Ask me above": the holder approves or declines one call that waits. A
+  // signed-in POST from the balance page only: no GET decides anything.
+  app.post(`${ACCOUNT_PATH}/approvals`, async (req, res, next) => {
+    if (!salesOn()) return next();
+    noStore(res);
+    if (refuseCross(req, res)) return;
+    const email = await who(req, res);
+    if (!email) return;
+    if (limited(req, res)) return;
+    const decision = req.body?.decision;
+    if (decision !== "approve" && decision !== "decline") return res.status(400).json({ error: "Choose Approve or Decline on the balance page. Nothing changed." });
+    const id = keyIdOf(req.body?.key);
+    const r = id ? await credits.decideApproval(id, email, String(req.body?.id || ""), decision === "approve") : { status: "unknown" };
+    if (r.status === "unknown") return res.status(404).json({ error: "No balance with that id is on this account." });
+    if (r.status === "gone") return res.status(409).json({ status: "gone", error: "This request is no longer waiting: it ended, or it was answered already. Nothing changed." });
+    res.json({ ...r, message: r.status === "approved" ? `Approved. Send the same call again within ${Math.round(APPROVAL_USE_MS / 60_000)} minutes to run it.` : "Declined. This call was not run and the key was not charged for it. If it is sent again later, you may be asked again." });
   });
   // Revoke a balance's key: it stops working at once; nothing is spent.
   app.post(`${ACCOUNT_PATH}/revoke`, async (req, res, next) => {

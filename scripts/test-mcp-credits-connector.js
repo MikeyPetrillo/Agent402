@@ -157,7 +157,7 @@ creditsJobs.mount(app);
 mountMcp(app, CATALOG, { creditsJobs, baseUrl: BASE, isComputePayable: (d) => d.slug === "base64", creditsLoopback, creditsAccountOf: (g) => credits.grantAccount(g.keyId, g.id), x402Loopback: null, mppLoopback: createMcpMppLoopback({ port }), taskStore: createTaskStore({ dir: join(TMP, "tasks"), log: () => {} }) });
 app.use(credits.gate((m, p) => {
   const d = CATALOG[`${m} ${p}`];
-  return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug } : null;
+  return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug, category: d.category, categoryLabel: "Test bench" } : null;
 }, { settleBeforeEnd: () => receiptsOn, grantOf: loop.loopbackGrantOf, onCharge: loop.noteGrantCharge, onHold: loop.noteGrantHold, voidedOf: loop.grantCallVoided, runKeyOf: loop.loopbackRunKeyOf }));
 // As the server's: an answer whose charge was booked as owed is served once its debt is void.
 app.use(createIdempotency({ isCatalogRoute: (req) => Boolean(CATALOG[`${req.method} ${req.path}`]), onReplay: async (_req, { charged }) => { if (charged?.tx) voided.push(charged.tx); } }));
@@ -213,6 +213,36 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   ok(f.isError && /not charged/.test(last(f)) && !/Charged \$/.test(JSON.stringify(f)), "a failed call keeps its not-charged text");
   const free = await call("base64", { text: "hi" });
   ok(!free.isError && !/charged|credits/i.test(JSON.stringify(free)), "a free tool says nothing about money");
+  // The holder's "May not buy" rule (src/credits.js authorizeOn): a tool in a
+  // category it names is refused before any hold, and says where to change it.
+  await credits.setLimits(K.keyId, "a@x.com", { blockedCategories: ["test"] });
+  const b0 = bal(), runs0 = runs;
+  const blocked = await call("paid-json", { q: "hello" });
+  const refusal = texts(blocked).join(" ");
+  ok(blocked.isError && refusal.includes('This tool is in the topic "Test bench", which the "May not buy" list on this balance blocks. Change the list on the balance page.') && /Nothing was charged/.test(refusal) && !/Charged \$/.test(refusal) && !/wallet/i.test(refusal), `a tool in a category the balance may not buy is refused in the call (${refusal.slice(0, 260)})`);
+  ok(near(b0, bal()) && near(credits.balance(K.key).heldUsd, 0) && runs === runs0, "nothing is held or charged, and the tool never runs");
+  await credits.setLimits(K.keyId, "a@x.com", { blockedCategories: ["other"] });
+  const allowed = await call("paid-json", { q: "hello" });
+  ok(!allowed.isError && near(b0 - bal(), 0.03), "a rule on another category leaves it bought as before");
+  await credits.setLimits(K.keyId, "a@x.com", { blockedCategories: [] });
+  ok(credits.balance(K.key).limits === undefined && !(await call("paid-json", { q: "hello" })).isError, "and with the rule cleared the balance is as it was");
+  // "Ask me above" (src/credits-approvals.js) through the connector: refused in
+  // the call with nothing held, then the same call runs once on the holder's yes.
+  await credits.setLimits(K.keyId, "a@x.com", { askAboveUsd: 0.01 });
+  const b1 = bal(), runs1 = runs;
+  const waits = await call("paid-json", { q: "ask first" });
+  const waitText = texts(waits).join(" ");
+  const pending = (await credits.balancesForEmail("a@x.com")).find((x) => x.keyId === K.keyId).approvals;
+  ok(waits.isError && waitText.includes('This call costs up to $0.03, above the $0.01 "Ask me above" amount set on this balance, so it was not run and waits for the holder of the balance to approve it on the balance page. Once approved, send the same call again within 10 minutes.') && /Nothing was charged/.test(waitText) && !/Charged \$/.test(waitText) && !/wallet/i.test(waitText) && near(b1, bal()) && near(credits.balance(K.key).heldUsd, 0) && runs === runs1, `a call above the "Ask me above" amount is refused in the call, nothing held, the tool not run (${waitText.slice(0, 260)})`);
+  ok(pending.length === 1 && pending[0].tool === "paid-json" && pending[0].priceUsd === 0.03 && pending[0].state === "waiting" && /q: "ask first"/.test(pending[0].input), `it waits on the balance with its tool, price and input (${JSON.stringify(pending[0])})`);
+  ok((await call("paid-json", { q: "ask first" })).isError && (await credits.balancesForEmail("a@x.com")).find((x) => x.keyId === K.keyId).approvals.length === 1 && runs === runs1, "the app's same call again is the same request");
+  await credits.decideApproval(K.keyId, "a@x.com", pending[0].id, true);
+  const notThis = await call("paid-json", { q: "something else" });
+  const yes = await call("paid-json", { q: "ask first" });
+  const once = await call("paid-json", { q: "ask first" });
+  ok(notThis.isError && !yes.isError && once.isError && runs === runs1 + 1 && near(b1 - bal(), 0.03) && /^Charged \$0\.03 from your credits\./.test(last(yes)), "approved, the same call runs once and is charged once; another input and a second sending are asked about");
+  await credits.setLimits(K.keyId, "a@x.com", { askAboveUsd: null });
+  ok(credits.balance(K.key).limits === undefined && !(await call("paid-json", { q: "ask first" })).isError, "and with the amount cleared the balance is as it was");
   const list = await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/list", params: {} }) })).json();
   const { default: Ajv } = await import("ajv");
   const schemaOf = (n) => list.result.tools.find((t) => t.name === n)?.outputSchema;
@@ -429,6 +459,35 @@ async function leave(slug, params, afterMs, headers = {}) {
   try { z = await call("slow-video", { prompt: "i" }, { meta }); } finally { jobStore.get = realGet; jobStore.getMeta = realMeta; }
   ok(gets === 0 && metas >= 1, `a repeat reads the prior job's state without its result (${metas} state reads, ${gets} whole reads)`);
   ok(runs === n + 1 && near(before - bal(), 0.25) && linkOf(x) && [linkOf(y), linkOf(z)].every((l) => l === linkOf(x)) && /already made with the same idempotency key/.test(texts(z)[0]), "a repeated long call is handed the same link, charged once");
+  // An Idempotency-Key HEADER is not this call's key: the call runs and is
+  // charged each time, and each answer says so after its own text (the charge
+  // line stays where it was), with the tool's own structuredContent unchanged.
+  {
+    const { IDEMPOTENCY_HEADER_META, idempotencyHeaderNotRead } = await import("../src/mcp-http.js");
+    const headers = { "idempotency-key": "hdr-1" };
+    const b0 = bal(), n0 = runs;
+    const plainAnswer = await call("paid-json", { q: "hdr" });
+    const h1 = await call("paid-json", { q: "hdr" }, { headers });
+    const h2 = await call("paid-json", { q: "hdr" }, { headers });
+    const notice = texts(h1).at(-1);
+    ok(runs === n0 + 3 && near(b0 - bal(), 0.09), `a header alone replays nothing: each call runs and is charged (${runs - n0} runs)`);
+    ok(/^An Idempotency-Key header came with this request\. Tool calls here do not read that header, so a repeat of this call can be charged again\./.test(notice) && notice === idempotencyHeaderNotRead(BASE) && notice.includes('_meta["org.agent402/idempotency-key"]') && texts(h2).at(-1) === notice, `and each answer says the header was not read and names the _meta key ("${notice.slice(0, 60)}")`);
+    ok(!h1.isError && /^Charged \$0\.03/.test(texts(h1).at(-2)) && texts(h1).length === texts(plainAnswer).length + 1 && JSON.stringify(h1.structuredContent) === JSON.stringify(plainAnswer.structuredContent), "the notice is one more text block after the charge line; the tool's answer is unchanged");
+    ok(h1._meta?.[IDEMPOTENCY_HEADER_META]?.applied === false && plainAnswer._meta?.[IDEMPOTENCY_HEADER_META] === undefined && !JSON.stringify(plainAnswer).includes("Idempotency-Key header"), "a _meta field says the same; a call sent with no header carries neither");
+    const km = { "org.agent402/idempotency-key": "k-with-header" };
+    const n1 = runs;
+    const k1 = await call("paid-json", { q: "hdr-keyed" }, { headers, meta: km });
+    const k2 = await call("paid-json", { q: "hdr-keyed" }, { headers, meta: km });
+    await sleep(100);
+    ok(runs === n1 + 1 && last(k2) === "Nothing was charged." && /^Charged/.test(last(k1)) && k1._meta?.[IDEMPOTENCY_HEADER_META] === undefined, "with a _meta key of its own the call is replayed as before and nothing is added");
+    // A task handle has no content of its own (the wire shows an empty list): it carries the _meta field alone.
+    const taskRes = await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer t", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "slow-report", params: {} }, _meta: CAPS } }) })).json();
+    const th = taskRes.result;
+    ok(th?.resultType === "task" && (th.content || []).length === 0 && th._meta?.[IDEMPOTENCY_HEADER_META]?.applied === false && !JSON.stringify(th).includes("Idempotency-Key header came"), `a task handle sent with the header gets the _meta field and no text block (${JSON.stringify(th?._meta)})`);
+    await waitUntil(async () => (await rpc("tasks/get", { taskId: th.taskId, _meta: CAPS })).status !== "working", { stepMs: 100 });
+    const freeRead = await call("x", {}, { name: "credits.balance", headers });
+    ok(!freeRead.isError && freeRead._meta?.[IDEMPOTENCY_HEADER_META] === undefined && !JSON.stringify(freeRead).includes("Idempotency-Key header"), "a free tool sent with the header says nothing of it");
+  }
   // The first caller leaves while a repeat is being handed the same link: the run goes on.
   const k2 = { meta: { "org.agent402/idempotency-key": "k-2" } };
   before = bal(); n = runs;

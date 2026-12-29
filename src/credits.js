@@ -64,7 +64,7 @@ import { limiterKey } from "./rate-limit.js";
 import { chargeCancelledForClientGone, clientGoneBeforeFirstByte, markSettleSent } from "./hangup-settlement.js";
 import { meteredUsdOf } from "./gateway-meter.js";
 import { envPositive } from "./env-num.js";
-import { stateDbEnabled, stateDbSchema, stateQuery, withStateTx, importOnce, imports, trackStoreReady, stateStatementOutsideTx, withLease } from "./state-db.js";
+import { stateDbEnabled, stateDbSchema, stateQuery, withStateTx, importOnce, imports, trackStoreReady, stateStatementOutsideTx, withLease, leases } from "./state-db.js";
 import { getSharedRedisClient } from "./shared-limit.js";
 import { sharedLimitsEnabled } from "./shared-limits.js";
 import { retryingLoad } from "./store-retry.js";
@@ -350,6 +350,9 @@ import { noteCreditsKeyUse } from "./credits-key-watch.js";
 import { isChargeableAnswer } from "./chargeable-answer.js";
 import { cardCasePath } from "./card-case.js";
 import { setCreditsRefusalAside } from "./credits-refusal.js";
+import { runWithTicked } from "./inner-tool.js";
+import { creditsAlsoCountsUnder } from "./credits-also-counts.js";
+import { approvalRequestOf, approvedFor, requestApprovalOn, decideApprovalOn, approvalsShown, liveApprovals, hasEndedApprovals, APPROVAL_ID_RE, APPROVAL_RETRY_SECONDS, APPROVAL_PENDING_MS, APPROVAL_USE_MS } from "./credits-approvals.js";
 export { REVEAL_KEEP_MS };
 // How often expired reveals are deleted even when nothing reads them. A
 // sealed key lapses one interval before REVEAL_KEEP_MS, so the sweep has
@@ -524,6 +527,12 @@ const pruneGrantDays = (days, day) => Object.fromEntries(Object.entries(days || 
 export const microToUsd = (m) => Math.round(Number(m) / 100) / 10000; // 4 dp
 // The next 00:00 UTC after `t`: when a daily limit and a grant's daily cap reset.
 export const nextUtcMidnight = (t) => { const d = new Date(t); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString(); };
+// The tool categories a key may not buy (the holder's "May not buy" rule,
+// kept beside its limits as rec.limits.blocked): at most BLOCKED_CATEGORIES_MAX
+// category keys, each once. No rule is an empty list.
+export const BLOCKED_CATEGORIES_MAX = 64;
+const cleanBlocked = (list) => [...new Set((Array.isArray(list) ? list : []).filter((c) => typeof c === "string" && /^[a-z0-9][a-z0-9-]{0,59}$/.test(c)))].slice(0, BLOCKED_CATEGORIES_MAX);
+const blockedOf = (rec) => cleanBlocked(rec?.limits?.blocked);
 // A key's current UTC day as its holder sees it: what was spent today, what is
 // held for calls still running, the holder's own limits, what the daily limit
 // leaves and when it resets. Read from the same fields the gate checks
@@ -617,7 +626,7 @@ function servedWithoutRun(req, res) {
     || streamCapCutTakesNothing(req);
 }
 
-export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onRefund = null, onNewKey = null, onCombined = null, onRevoked = null, onSpendLimit = null, onTaxVerified = null, onKeyMailGivenUp = null, startLinks = () => [], tagSecret = null, recordSanctions = recordSanctionsEvent, walletRefundOwed = null, purchaseTermsFloor = creditsPurchaseTermsFloor, purchaseTermsCoveredAt = creditsPurchaseTermsCoveredAt, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
+export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onRefund = null, onNewKey = null, onCombined = null, onRevoked = null, onSpendLimit = null, onApprovalAsk = null, onTaxVerified = null, onKeyMailGivenUp = null, startLinks = () => [], tagSecret = null, recordSanctions = recordSanctionsEvent, walletRefundOwed = null, purchaseTermsFloor = creditsPurchaseTermsFloor, purchaseTermsCoveredAt = creditsPurchaseTermsCoveredAt, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
@@ -1769,11 +1778,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   // One buyer's purchases are decided one at a time, so two claims cannot
   // both pass the daily limit on the same total: in this process by a chain
-  // per buyer key, and across servers by a short Redis lock per email and per
-  // card (SET NX PX, released by token, expiring after BUYER_LOCK_MS so a
-  // crashed holder frees it). No database connection is held while a claim
-  // runs, and the card refund happens outside any transaction. Without the
-  // shared store the in-process chain still serializes this server.
+  // on every key of the buyer (the email, the card, the paying wallet: two
+  // purchases that share any one of them take turns), and across servers by
+  // a short lock per key that expires after BUYER_LOCK_MS so a crashed holder
+  // frees it: a Redis lock (SET NX PX, released by token) where the shared
+  // store is on, and on the database store a lease row per key
+  // (src/state-db.js leases, one owner per claim), so servers that share
+  // only the database take turns too. No database connection is held while
+  // a claim runs, and the card refund happens outside any transaction.
   const BUYER_LOCK_MS = 30_000;
   const buyerChains = new Map();
   const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1806,18 +1818,51 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       try { await c.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", { keys: [name], arguments: [token] }); } catch { /* it expires */ }
     }
   }
+  // The database store's lock: one lease row per key, owned by this claim alone.
+  async function dbBuyerLock(keys) {
+    if (!usePg || !keys.length) return null;
+    const owner = `buyer:${randomBytes(12).toString("hex")}`;
+    const held = [];
+    const deadline = Date.now() + BUYER_LOCK_MS + 5_000;
+    try {
+      for (const k of keys) {
+        const name = `credits-buyer:${k}`;
+        for (;;) {
+          if (await leases.acquire(name, { owner, ttlMs: BUYER_LOCK_MS })) { held.push(name); break; }
+          if (Date.now() > deadline) throw new Error("buyer lock wait exceeded");
+          await sleepMs(25);
+        }
+      }
+    } catch (e) {
+      await releaseDb(held, owner);
+      log(`[credits] buyer lock on the database unavailable (${String(e?.message || e).slice(0, 80)}); deciding on this server's order`);
+      return null;
+    }
+    return { held, owner };
+  }
+  async function releaseDb(held, owner) {
+    for (const name of held) { try { await leases.release(name, { owner }); } catch { /* it expires */ } }
+  }
   async function withBuyerLock(buyer, fn) {
-    // Lock names carry the buyer's digests, never an email or a fingerprint.
-    const keys = [buyer.email && `e:${emailDigestOf(buyer.email)}`, buyer.cardDigest && `c:${buyer.cardDigest}`].filter(Boolean).sort();
+    // Lock names carry the buyer's digests, never an email, a fingerprint or an address.
+    const keys = [buyer.email && `e:${emailDigestOf(buyer.email)}`, buyer.cardDigest && `c:${buyer.cardDigest}`, typeof buyer.walletDigest === "string" && buyer.walletDigest && `w:${buyer.walletDigest}`].filter(Boolean).sort();
     const run = async () => {
       const lock = await sharedBuyerLock(keys);
-      try { return await fn(); } finally { if (lock) await releaseShared(lock.c, lock.held, lock.token); }
+      let db = null;
+      try {
+        db = await dbBuyerLock(keys);
+        return await fn();
+      } finally {
+        if (db) await releaseDb(db.held, db.owner);
+        if (lock) await releaseShared(lock.c, lock.held, lock.token);
+      }
     };
-    const k0 = keys[0] || "anon";
-    const prev = buyerChains.get(k0) || Promise.resolve();
-    const next = prev.catch(() => {}).then(run);
-    buyerChains.set(k0, next);
-    try { return await next; } finally { if (buyerChains.get(k0) === next) buyerChains.delete(k0); }
+    // After the latest claim on each of the buyer's keys, and the one every later claim on any of them waits for.
+    const names = keys.length ? keys : ["anon"];
+    const prev = Promise.all(names.map((k) => (buyerChains.get(k) || Promise.resolve()).catch(() => {})));
+    const next = prev.then(run);
+    for (const k of names) buyerChains.set(k, next);
+    try { return await next; } finally { for (const k of names) if (buyerChains.get(k) === next) buyerChains.delete(k); }
   }
   // Claim-once on the database: the index row gains this session only when it
   // does not carry it yet (one conditional statement). Resolves the index
@@ -2429,7 +2474,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // `grant` (a connector grant, src/mcp-oauth.js): { id, capUsd }. Its day's
   // spend and holds live on the key's own record (rec.grantDays), so the cap
   // is checked and held under the same lock as the balance, on every replica.
-  function authorizeOn(rec, hash, need, priceUsd, holdId = null, grant = null, runKey = null) {
+  function authorizeOn(rec, hash, need, priceUsd, holdId = null, grant = null, runKey = null, category = null, askDigest = null) {
     if (!rec) return { result: { ok: false, reason: "unknown" } };
     // A key frozen while a payment that loaded it is questioned (a dispute or
     // a fraud warning, FROZEN) spends nothing, on a key or a connector grant.
@@ -2439,6 +2484,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // The holder's own limits (set on the balance page): a most per call, and
     // a most per UTC day counting what is spent and what is held.
     const lim = rec.limits || {};
+    // The holder's "May not buy" rule: a tool in a category it names is
+    // refused before any hold, whatever it costs. No rule, or a route with no
+    // category, is not read.
+    // `category` is every topic the call buys: the tool's own and those of
+    // each tool it runs (src/credits-categories.js creditsTopicsOf).
+    const bought = Array.isArray(category) ? category : category ? [category] : [];
+    const barred = Array.isArray(lim.blocked) ? bought.find((c) => lim.blocked.includes(c)) : undefined;
+    if (barred) return { result: { ok: false, reason: "category_blocked", balanceUsd: microToUsd(rec.balanceMicro), priceUsd, category: barred } };
     if (Number(lim.perCallMicro) > 0 && need > Number(lim.perCallMicro)) return { result: { ok: false, reason: "over_call_limit", balanceUsd: microToUsd(rec.balanceMicro), priceUsd, limitUsd: microToUsd(lim.perCallMicro) } };
     if (Number(lim.dailyMicro) > 0 && daySpentMicro(rec) + (Number(rec.heldMicro) || 0) + need > Number(lim.dailyMicro)) {
       const today = dayOf(now());
@@ -2456,12 +2509,33 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       g = prev && prev.d === day ? { ...prev } : { d: day, s: 0, h: 0 };
       const capMicro = usdToMicro(grant.capUsd);
       if ((Number(g.s) || 0) + (Number(g.h) || 0) + need > capMicro) return { result: { ok: false, reason: "daily_cap", balanceUsd: microToUsd(rec.balanceMicro), priceUsd, capUsd: microToUsd(capMicro), spentTodayUsd: microToUsd(Number(g.s) || 0) } };
+    }
+    // "Ask me above" (src/credits-approvals.js), read last: a call every other
+    // rule lets through and priced above the holder's amount runs only on a
+    // yes given to this very call (its digest) at this price or more. With
+    // none, nothing is held and nothing is written: the gate asks the holder.
+    // The yes is used up below, in the write that places the hold, so two
+    // sendings of the call cannot both run on it.
+    const askAbove = Number(lim.askAboveMicro) || 0;
+    let approvalUsed = null;
+    if (askAbove > 0 && need > askAbove) {
+      // The request's digest is worked out here and nowhere earlier: only a
+      // known key with an amount set, on a call above it, pays for reading the input.
+      approvalUsed = approvedFor(rec, typeof askDigest === "function" ? askDigest() : askDigest, need, now());
+      if (!approvalUsed) return { result: { ok: false, reason: "approval_required", hash, balanceUsd: microToUsd(rec.balanceMicro), priceUsd, limitUsd: microToUsd(askAbove) } };
+    }
+    if (rec.approvals) {
+      const left = { ...liveApprovals(rec.approvals, now()) };
+      if (approvalUsed) delete left[approvalUsed];
+      if (Object.keys(left).length) rec.approvals = left; else delete rec.approvals;
+    }
+    if (grant) {
       g.h = (Number(g.h) || 0) + need;
-      rec.grantDays = { ...pruneGrantDays(rec.grantDays, day), [grant.id]: g };
+      rec.grantDays = { ...pruneGrantDays(rec.grantDays, utcDay(now())), [grant.id]: g };
     }
     rec.balanceMicro -= need; rec.heldMicro = (rec.heldMicro || 0) + need;
     if (holdId) rec.holds = { ...(rec.holds || {}), [holdId]: { m: need, at: now(), ...(g ? { g: grant.id, gd: g.d } : {}), ...(runKey ? { r: runKey } : {}) } };
-    return { rec, result: { ok: true, hash, keyId: rec.keyId, ...(buyerUseOf(rec) === "personal" ? { personal: true } : {}), ...(isStarterRec(rec) ? { starter: true } : {}), heldMicro: need, balanceUsd: microToUsd(rec.balanceMicro), priceUsd, ...(holdId ? { holdId } : {}), usedBefore: rec.lastUsedAt || rec.createdAt || null } };
+    return { rec, result: { ok: true, hash, keyId: rec.keyId, ...(buyerUseOf(rec) === "personal" ? { personal: true } : {}), ...(isStarterRec(rec) ? { starter: true } : {}), heldMicro: need, balanceUsd: microToUsd(rec.balanceMicro), priceUsd, ...(holdId ? { holdId } : {}), ...(approvalUsed ? { approvalUsed } : {}), ...(Array.isArray(lim.blocked) && lim.blocked.length ? { ticked: [...lim.blocked] } : {}), usedBefore: rec.lastUsedAt || rec.createdAt || null } };
   }
   // A grant hold ends: what it held leaves the grant's day, and what the
   // debit took (if any) is that day's spend. A hold from a day already over
@@ -2562,17 +2636,17 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // hold, every call passed the balance check and only floor(balance/price)
   // debits landed - the rest were served free). settle() converts the hold to
   // spend on a final 200; release() returns it on any other outcome.
-  function authorize(keyString, priceUsd, runKey = null) {
+  function authorize(keyString, priceUsd, runKey = null, category = null, askDigest = null) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return answer({ ok: false, reason: "malformed" });
     const hash = hashKey(keyString);
     const need = usdToMicro(priceUsd);
     const holdId = usePg ? `${hash.slice(0, 12)}:${randomBytes(8).toString("hex")}` : null;
-    return mutate(hash, (rec) => authorizeOn(rec, hash, need, priceUsd, holdId, null, runKey));
+    return mutate(hash, (rec) => authorizeOn(rec, hash, need, priceUsd, holdId, null, runKey, category, askDigest));
   }
   // A connector grant's hold (src/mcp-oauth.js): by key id (a grant never
   // holds the key), under the grant's daily cap. Always a named hold, so the
   // settle or release finds the grant it counts against. Async on both backends.
-  async function authorizeGrant(keyId, priceUsd, grant, runKey = null) {
+  async function authorizeGrant(keyId, priceUsd, grant, runKey = null, category = null, askDigest = null) {
     const need = usdToMicro(priceUsd);
     // A grant bound to a balance combined into another pays from that one
     // (its id stays, so a retry still finds its kept answer). A combine that
@@ -2582,7 +2656,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!live) return { ok: false, reason: "unknown" };
       const { hash } = live;
       const holdId = `${hash.slice(0, 12)}:${randomBytes(8).toString("hex")}`;
-      const a = await mutate(hash, (rec) => (rec && rec.keyId === live.keyId ? authorizeOn(rec, hash, need, priceUsd, holdId, grant, runKey) : { result: { ok: false, reason: "unknown" } }));
+      const a = await mutate(hash, (rec) => (rec && rec.keyId === live.keyId ? authorizeOn(rec, hash, need, priceUsd, holdId, grant, runKey, category, askDigest) : { result: { ok: false, reason: "unknown" } }));
       if (a.reason !== COMBINED || i >= 3) return a;
     }
   }
@@ -2669,7 +2743,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
 
   // What a combined balance's own key and page row say: where its money went.
   const combinedIntoOf = (rec) => ({ keyId: rec.combinedInto.keyId, at: rec.combinedInto.at, movedUsd: microToUsd(rec.combinedInto.micro) });
-  const balanceOf = (rec) => (rec ? { keyId: rec.keyId, ...(isStarterRec(rec) ? { starter: true, starterUsd: microToUsd(Number(rec.starter.micro) || 0), starterNote: STARTER_NO_CASH_SENTENCE } : {}), ...(buyerUseOf(rec) === "personal" ? { use: "personal" } : {}), balanceUsd: microToUsd(rec.balanceMicro), heldUsd: microToUsd(rec.heldMicro || 0), loadedUsd: microToUsd(rec.loadedMicro), spentUsd: microToUsd(rec.spentMicro), calls: rec.calls, createdAt: rec.createdAt, lastUsedAt: rec.lastUsedAt, disabled: !!rec.disabled, ...(rec.disabled && rec.disabledReason === "revoked" ? { revoked: true } : {}), ...(rec.combinedInto ? { combinedInto: combinedIntoOf(rec) } : {}), ...(rec.limits && (rec.limits.dailyMicro || rec.limits.perCallMicro) ? { limits: { dailyUsd: microToUsd(rec.limits.dailyMicro || 0) || null, perCallUsd: microToUsd(rec.limits.perCallMicro || 0) || null } } : {}), ...(rec.refundRequest ? { refund: { state: rec.refundRequest.state === "done" ? "refunded" : "pending", amountUsd: (Number(rec.refundRequest.cents) || 0) / 100 } } : {}) } : null);
+  const balanceOf = (rec) => (rec ? { keyId: rec.keyId, ...(isStarterRec(rec) ? { starter: true, starterUsd: microToUsd(Number(rec.starter.micro) || 0), starterNote: STARTER_NO_CASH_SENTENCE } : {}), ...(buyerUseOf(rec) === "personal" ? { use: "personal" } : {}), balanceUsd: microToUsd(rec.balanceMicro), heldUsd: microToUsd(rec.heldMicro || 0), loadedUsd: microToUsd(rec.loadedMicro), spentUsd: microToUsd(rec.spentMicro), calls: rec.calls, createdAt: rec.createdAt, lastUsedAt: rec.lastUsedAt, disabled: !!rec.disabled, ...(rec.disabled && rec.disabledReason === "revoked" ? { revoked: true } : {}), ...(rec.combinedInto ? { combinedInto: combinedIntoOf(rec) } : {}), ...(rec.limits && (rec.limits.dailyMicro || rec.limits.perCallMicro || blockedOf(rec).length || Number(rec.limits.askAboveMicro) > 0) ? { limits: { dailyUsd: microToUsd(rec.limits.dailyMicro || 0) || null, perCallUsd: microToUsd(rec.limits.perCallMicro || 0) || null, ...(blockedOf(rec).length ? { blockedCategories: blockedOf(rec) } : {}), ...(Number(rec.limits.askAboveMicro) > 0 ? { askAboveUsd: microToUsd(rec.limits.askAboveMicro) } : {}) } } : {}), ...(rec.refundRequest ? { refund: { state: rec.refundRequest.state === "done" ? "refunded" : "pending", amountUsd: (Number(rec.refundRequest.cents) || 0) / 100 } } : {}) } : null);
   function balance(keyString) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return answer(null);
     const rec = readRec(hashKey(keyString));
@@ -4355,12 +4429,64 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         res.status(402).json({ error: "Prepaid credits are spent only on Agent402's own services. This route buys from an outside seller with our wallet and is sold for a wallet payment only (x402, or MPP on a chain).", reason: "third-party-purchase", charged: false });
         return { done: true };
       }
+      // What a yes of the holder's would bind of this request ("Ask me above").
+      // Read on first use (authorizeOn, askHolder), never for a call that is not above an amount set.
+      let ask;
+      Object.defineProperty(item, "ask", { configurable: true, enumerable: false, get() { if (ask === undefined) ask = approvalRequestOf(req, item); return ask; } });
       return { key, grant, item, runKey: runKeyOf?.(req) || null };
     };
     // After the hold: the refusal, or the settle-on-finish wiring.
     const dropPaymentHeaders = (req) => { for (const h of ["payment-signature", "x-payment", "payment-identifier", "x-pow-solution"]) { if (req.headers && h in req.headers) delete req.headers[h]; } };
     // The refusal of a hold that was not placed, sent.
+    // The holder's "May not buy" rule refused this call (authorizeOn).
+    // The topics a call buys, as the hold reads them, and the one a refusal names:
+    // the tool's own, or that of a tool it runs (a pack's step, a bundle's leg).
+    const topicsOf = (item) => (Array.isArray(item.categories) && item.categories.length ? item.categories.map((c) => c.id) : item.category || null);
+    const topicOf = (item, id) => (Array.isArray(item.categories) ? item.categories.find((c) => c.id === id) : null) || { id, label: id === item.category ? item.categoryLabel || id : id };
+    const blockedText = (item, id) => {
+      const t = topicOf(item, id || item.category);
+      return t.tool
+        ? t.also
+          ? `This tool ${t.optional ? "can use" : "uses"} ${t.tool} or its data, which for the "May not buy" list also counts as "${t.label}", a topic this balance blocks. Change the list on the balance page.`
+          : `This tool ${t.optional ? "can use" : "uses"} ${t.tool} or its data, which is in the topic "${t.label}", and the "May not buy" list on this balance blocks that topic. Change the list on the balance page.`
+        : t.also
+          ? `For the "May not buy" list, this tool also counts as "${t.label}", a topic this balance blocks. Change the list on the balance page.`
+          : `This tool is in the topic "${t.label}", which the "May not buy" list on this balance blocks. Change the list on the balance page.`;
+    };
+    const blockedFields = (item, id) => { const t = topicOf(item, id); return { category: id, categoryLabel: t.label, ...(t.also ? { categoryAlso: true } : {}), ...(t.tool ? { blockedTool: t.tool, ...(t.optional ? { blockedToolOptional: true } : {}) } : {}) }; };
+    // "Ask me above": the call is priced above the holder's amount and no yes
+    // covers it. The holder is asked here (one entry on the key's record, one
+    // email), or the call already waits, was declined, or cannot be asked
+    // about; each is a 402 with nothing held and nothing charged.
+    const askHolder = async (req, res, a, item) => {
+      const need = usdToMicro(item.priceUsd);
+      let r;
+      try {
+        r = await mutate(a.hash, (rec) => {
+          const o = requestApprovalOn(rec, { digest: item.ask?.digest || null, slug: item.slug || req.path, needMicro: need, summary: item.ask?.summary || "" }, now());
+          const n = o.notify && onApprovalAsk && rec?.email ? { ...o.notify, keyId: rec.keyId, email: rec.email } : null;
+          return { ...(o.rec ? { rec: o.rec } : {}), result: o.result, ...(n ? { after: () => { try { onApprovalAsk({ keyId: n.keyId, email: n.email, approvalId: n.approvalId, slug: n.slug, priceUsd: microToUsd(n.priceMicro), askedAt: new Date(n.askedAt).toISOString(), expiresAt: new Date(n.expiresAt).toISOString(), askAboveUsd: microToUsd(n.askAboveMicro) }); } catch { /* a notice never breaks a call */ } } } : {}) };
+        });
+      } catch (e) {
+        log(`[credits] approval request failed: ${String(e?.message || e).slice(0, 120)}`);
+        return holdUnavailable(res);
+      }
+      // The price is the most the call can take: the hold. A metered tool or one
+      // quoted per request is charged what it used, never more than this.
+      const price = `up to $${item.priceUsd}`;
+      const amount = `the $${a.limitUsd} "Ask me above" amount set on this balance`;
+      const ends = r.exp ? new Date(r.exp).toISOString() : null;
+      const [reason, said] = r.state === "pending" ? ["approval_required", `This call costs ${price}, above ${amount}, so it was not run and waits for the holder of the balance to approve it on the balance page. Once approved, send the same call again within ${Math.round(APPROVAL_USE_MS / 60_000)} minutes. The request ends at ${ends}.`]
+        : r.state === "approved" ? ["approval_required", `This call was approved on the balance page. Send the same call again now to run it; the approval ends at ${ends}.`]
+        : r.state === "denied" ? ["approval_denied", "This call was declined on the balance page, so it was not run. Do not send it again unless the holder of the balance asks for it."]
+        : ["approval_unavailable", `This call costs ${price}, above ${amount}, and the holder cannot be asked right now, so it was not run. Send it again later, or change the amount on the balance page.`];
+      res.setHeader("X-Credits-Error", reason);
+      if (reason === "approval_required") res.setHeader("Retry-After", String(r.state === "approved" ? 1 : APPROVAL_RETRY_SECONDS));
+      return res.status(402).json({ error: `${said} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason, charged: false, ...(grantOf?.(req) ? {} : { balanceUsd: a.balanceUsd ?? null }), priceUsd: item.priceUsd, limitUsd: a.limitUsd,
+        ...(reason === "approval_required" ? { approvalId: r.id, approvalState: r.state === "approved" ? "approved" : "waiting", expiresAt: ends, retryAfterSeconds: r.state === "approved" ? 1 : APPROVAL_RETRY_SECONDS, retry: r.state === "approved" ? "Send the same call again now, unchanged." : "Send the same call again, unchanged, within 10 minutes of its approval on the balance page.", approveAt: `${baseUrl}${CREDITS_BALANCE_PAGE_PATH}` } : {}) });
+    };
     const refuseHold = (req, res, a, item, heldShared) => {
+      if (a.reason === "approval_required") return askHolder(req, res, a, item).catch(() => { try { holdUnavailable(res); } catch { /* the answer already left */ } });
       if (a.reason === "daily_cap") noteCreditsOps("dailyCapRefusals");
       // Only a failed lookup is slowed; a key that works is never refused here.
       // A connector grant names its key by id from the connector itself, never
@@ -4381,8 +4507,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           : a.reason === "disabled" ? "This credits balance is disabled."
           : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
           : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.`
+          : a.reason === "category_blocked" ? blockedText(item, a.category)
           : "This credits balance cannot pay for calls right now.";
-        return res.status(402).json({ error: `${told} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
+        return res.status(402).json({ error: `${told} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "category_blocked" ? blockedFields(item, a.category) : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
       }
       const said = a.reason === "insufficient" ? (a.starter ? starterOutText(item.priceUsd, baseUrl) : `Insufficient credits: this call costs $${item.priceUsd} and the key holds $${a.balanceUsd}.${creditsSalesEnabled() ? ` Add credits to this balance in one step at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH}.` : ""}`)
         : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today. It resets at 00:00 UTC; raise the cap on your balance page to keep going now.`
@@ -4390,8 +4517,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         : a.reason === "unknown" ? `Unknown credits key: no balance matches it. Check that the whole key was sent (it is shown once after a purchase and emailed)${creditsSalesEnabled() ? `, or sign in at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH} to issue a new key or buy credits` : ""}.` : a.reason === "disabled" ? "This credits key is disabled."
         : a.reason === COMBINED ? combinedKeyText(a.combinedInto, baseUrl)
         : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
-        : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.` : MALFORMED_KEY_MESSAGE;
-      return res.status(402).json({ error: `${said} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, balanceUsd: a.balanceUsd ?? null, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...(a.combinedInto ? { combinedInto: a.combinedInto } : {}), ...creditsTopupFields(baseUrl) });
+        : a.reason === "over_daily_limit" ? `This call would pass the $${a.limitUsd} daily limit set on this balance. It resets at 00:00 UTC; change it from the balance page.`
+        : a.reason === "category_blocked" ? blockedText(item, a.category) : MALFORMED_KEY_MESSAGE;
+      return res.status(402).json({ error: `${said} ${CREDITS_NOT_CHARGED_SENTENCE}`, reason: a.reason, charged: false, balanceUsd: a.balanceUsd ?? null, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "category_blocked" ? blockedFields(item, a.category) : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...(a.combinedInto ? { combinedInto: a.combinedInto } : {}), ...creditsTopupFields(baseUrl) });
     };
     const arm = (req, res, next, a, item, heldShared = false) => {
       if (!a.ok) {
@@ -4415,6 +4543,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!grantOf?.(req)) noteCreditsKeyUse({ keyId: a.keyId, ip: req.ip, lastUsedAt: a.usedBefore });
       // A starter balance pays (src/credits-starter.js): the call is counted apart and never booked as a sale (server.js).
       if (a.starter === true) req.creditsStarter = true;
+      // This run used up the holder's yes ("Ask me above"): a failed answer says so (server.js unpaidRefusalField).
+      if (a.approvalUsed) req.creditsApprovalUsed = true;
       if (a.holdId && usePg) { liveHolds.add(a.holdId); keepHoldFresh(a.hash, a.holdId); }
       res.setHeader("X-Credits-Balance", String(a.balanceUsd));
       // The balance above has this call's hold taken out. The header is written
@@ -4446,7 +4576,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // The two outcomes of the hold. On the files they answer at once; on the
       // database they are scheduled (and retried), and the charged amount is
       // recorded when the debit lands.
+      // The net under the "May not buy" list (src/inner-tool.js): a run in
+      // which an inner tool in a ticked topic was stopped is never debited,
+      // whatever status its answer ends with.
+      const net = {};
       const settleHold = (chargeUsd = null) => {
+        if (net.blocked) { releaseHold(); return; }
         if (!usePg) { fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId, buyerOrigin), charged); return; }
         // What it takes, for a debt read before it lands (a connector that got no
         // answer). `creditsCharged` stays the mark of a debit that has landed.
@@ -4486,7 +4621,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         // for a stream whose usage frame came after the headers, on the
         // request (gateway-meter.js); the debit is that, never more than the hold.
         const metered = meteredUsdOf(req, res);
-        if (isChargeableAnswer(res.statusCode) && !cacheHit) settleHold(Number.isFinite(metered) && metered > 0 ? metered : null);
+        if (isChargeableAnswer(res.statusCode) && !cacheHit && !net.blocked) settleHold(Number.isFinite(metered) && metered > 0 ? metered : null);
         else releaseHold();
       };
       responseOn(res, "finish", decideFinal);
@@ -4518,7 +4653,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const decideGone = () => {
         if (done) return; done = true;
         const cacheHit = takesNothing(req, res);
-        if (!isChargeableAnswer(res.statusCode) || cacheHit || chargeCancelledForClientGone(req)) { releaseHold(); return; }
+        if (!isChargeableAnswer(res.statusCode) || cacheHit || net.blocked || chargeCancelledForClientGone(req)) { releaseHold(); return; }
         // The debit leaves from here (a buyer already gone records nothing).
         markSettleSent(req);
         if (usePg) {
@@ -4541,7 +4676,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       res.end = function creditsAwareEnd(...args) {
         // Debit first, then end: a settled 200 whose answer is still being
         // written, while signed receipts are served.
-        if (!goneEarly && !goneAfterHeaders && !done && isChargeableAnswer(res.statusCode) && !takesNothing(req, res) && (settleBeforeEnd?.() === true || grantOf?.(req))) {
+        if (!goneEarly && !goneAfterHeaders && !done && !net.blocked && isChargeableAnswer(res.statusCode) && !takesNothing(req, res) && (settleBeforeEnd?.() === true || grantOf?.(req))) {
           done = true;
           const metered = meteredUsdOf(req, res);
           const chargeUsd = Number.isFinite(metered) && metered > 0 ? metered : null;
@@ -4633,14 +4768,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // The one place every credits-paid run starts: a personal-use balance,
       // and a starter balance (whose use nobody stated), reach Gemini models
       // only through Google Cloud.
-      return a.personal || a.starter ? runGoogleCloudOnly(next) : next();
+      // A balance with topics ticked runs inside the net; any other call is untouched.
+      return runWithTicked({ outer: item.slug, ticked: a.ticked, state: net, log, alsoOf: creditsAlsoCountsUnder }, () => (a.personal || a.starter ? runGoogleCloudOnly(next) : next()));
     };
     // No hold could be placed: nothing is charged and nothing is served.
     const holdUnavailable = (res) => {
       res.setHeader("X-Credits-Error", "unavailable");
       return res.status(503).json({ error: "Prepaid credits are unavailable right now; nothing was charged. Retry shortly.", reason: "unavailable", charged: false });
     };
-    const hold = (b) => (b.grant ? authorizeGrant(b.grant.keyId, b.item.priceUsd, { id: b.grant.id, capUsd: b.grant.capUsd }, b.runKey) : authorize(b.key, b.item.priceUsd, b.runKey));
+    const hold = (b) => (b.grant ? authorizeGrant(b.grant.keyId, b.item.priceUsd, { id: b.grant.id, capUsd: b.grant.capUsd }, b.runKey, topicsOf(b.item), () => b.item.ask?.digest || null) : authorize(b.key, b.item.priceUsd, b.runKey, topicsOf(b.item), () => b.item.ask?.digest || null));
     if (!usePg) {
       return (req, res, next) => {
         const b = begin(req, res);
@@ -4649,7 +4785,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (!b.grant) {
           let a;
           // A key file whose lock cannot be taken places no hold: nothing is charged or served.
-          try { a = authorize(b.key, b.item.priceUsd); }
+          try { a = authorize(b.key, b.item.priceUsd, null, topicsOf(b.item), () => b.item.ask?.digest || null); }
           catch (e) { log(`[credits] hold failed: ${String(e?.message || e).slice(0, 120)}`); return holdUnavailable(res); }
           return arm(req, res, next, a, b.item);
         }
@@ -4740,7 +4876,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const e = emailKeyOf(email);
     if (!e) return [];
     return (await keysByEmail(e))
-      .map(({ rec }) => ({ ...balanceOf(rec), usedMost: usedMostOf(rec), roomUsd: rec.disabled || (rec.refundRequest && !partialDone(rec.refundRequest)) || isStarterRec(rec) ? 0 : capRoomUsd(rec), lowNotice: !rec.lowNoticeOff, lowNoticeUsd: microToUsd(lowLineOf(rec)), disabledReason: rec.disabled ? rec.disabledReason || "operator" : null }))
+      .map(({ rec }) => ({ ...balanceOf(rec), ...(rec.approvals && !rec.disabled ? { approvals: approvalsShown(rec, now(), microToUsd) } : {}), usedMost: usedMostOf(rec), roomUsd: rec.disabled || (rec.refundRequest && !partialDone(rec.refundRequest)) || isStarterRec(rec) ? 0 : capRoomUsd(rec), lowNotice: !rec.lowNoticeOff, lowNoticeUsd: microToUsd(lowLineOf(rec)), disabledReason: rec.disabled ? rec.disabledReason || "operator" : null }))
       .sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt)));
   }
   // ---- the holder's controls and the freezes ------------------------------------
@@ -4906,6 +5042,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (first) r.revokedAt = isoNow();
         if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return first ? { rec: r, result: true } : { result: null };
         disableFor(r, "revoked");
+        delete r.approvals; // a revoked key runs nothing a yes was given for
         note(r, { k: "revoked" });
         log(`[credits] key ${r.keyId} revoked by key`);
         return { rec: r, result: true };
@@ -4927,7 +5064,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const first = !r.revokedAt;
       if (first) r.revokedAt = isoNow();
       if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return first ? { rec: r, result: true } : { result: null };
-      disableFor(r, "revoked"); note(r, { k: "revoked" });
+      disableFor(r, "revoked"); delete r.approvals; note(r, { k: "revoked" });
       return { rec: r, result: true };
     });
     // Its key stopped already; the money and the apps are on the kept balance, whose key the holder revokes by its own id.
@@ -4937,18 +5074,59 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return { status: "revoked", keyId };
   }
   /** The holder's limits on one balance: a most per UTC day and a most per
-   *  call, in USD (0 or null clears one). Answers the limits as set. */
-  async function setLimits(keyId, email, { dailyUsd = null, perCallUsd = null } = {}) {
+   *  call, in USD (0 or null clears one), and the tool categories the key may
+   *  not buy (`blockedCategories`: a list replaces the rule, an empty one
+   *  clears it, and a call that names none leaves it as it was). The caller
+   *  has checked each category against the catalog's own. Answers the limits as set. */
+  async function setLimits(keyId, email, { dailyUsd = null, perCallUsd = null, blockedCategories = undefined, askAboveUsd = undefined } = {}) {
     const hit = await ownedRec(keyId, email);
     if (!hit) return { status: "unknown" };
     const toMicro = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.min(usdToMicro(n), creditsBalanceMaxCents() * 10_000) : 0; };
     const limits = { dailyMicro: toMicro(dailyUsd), perCallMicro: toMicro(perCallUsd) };
-    await mutate(hit.hash, (r) => {
+    const named = Array.isArray(blockedCategories) ? cleanBlocked(blockedCategories) : null;
+    const blocked = await mutate(hit.hash, (r) => {
       if (!r || !recHasEmail(r, emailKeyOf(email))) return { result: null };
-      r.limits = limits;
-      return { rec: r, result: true };
+      const keep = named || blockedOf(r);
+      // "Ask me above" (src/credits-approvals.js): left out, it stays as it is;
+      // a changed amount ends every request asked under the old one.
+      const was = Number(r.limits?.askAboveMicro) || 0;
+      const ask = askAboveUsd === undefined ? was : toMicro(askAboveUsd);
+      if (ask !== was) delete r.approvals;
+      r.limits = { ...limits, ...(keep.length ? { blocked: keep } : {}), ...(ask > 0 ? { askAboveMicro: ask } : {}) };
+      return { rec: r, result: { keep, ask } };
     });
-    return { status: "set", keyId, limits: { dailyUsd: microToUsd(limits.dailyMicro) || null, perCallUsd: microToUsd(limits.perCallMicro) || null } };
+    return { status: "set", keyId, limits: { dailyUsd: microToUsd(limits.dailyMicro) || null, perCallUsd: microToUsd(limits.perCallMicro) || null, ...(blocked?.keep?.length ? { blockedCategories: blocked.keep } : {}), ...(blocked?.ask > 0 ? { askAboveUsd: microToUsd(blocked.ask) } : {}) } };
+  }
+  /** The holder's answer to a call that waits ("Ask me above"): approve or
+   *  decline one request on a balance of their own. { status }: approved (with
+   *  `useBy`), denied, gone (ended, answered already, or asked under another
+   *  amount or key) or unknown (no such balance on this account). */
+  async function decideApproval(keyId, email, approvalId, approve) {
+    const hit = await ownedRec(keyId, email);
+    if (!hit || !APPROVAL_ID_RE.test(String(approvalId || ""))) return { status: hit ? "gone" : "unknown" };
+    const r = await mutate(hit.hash, (rec) => {
+      if (!rec || !recHasEmail(rec, emailKeyOf(email))) return { result: { status: "unknown" } };
+      return decideApprovalOn(rec, approvalId, approve === true, now());
+    });
+    return r.status === "approved" ? { status: "approved", keyId, approvalId, useBy: new Date(r.useBy).toISOString() } : { ...r, keyId, approvalId };
+  }
+  /** Ended approval entries dropped from every record that holds one (the daily retention pass). */
+  // `keys`: a read of every record the caller already holds (the retention
+  // pass), so one read serves both; each change is made on the record as it
+  // is then, under its lock.
+  async function pruneApprovals({ now: t = now(), keys = null } = {}) {
+    let pruned = 0;
+    for (const { hash, rec } of keys || await allKeys()) {
+      if (!hasEndedApprovals(rec, t)) continue;
+      const did = await mutate(hash, (r) => {
+        if (!hasEndedApprovals(r, t)) return { result: false };
+        const left = liveApprovals(r.approvals, t);
+        if (Object.keys(left).length) r.approvals = left; else delete r.approvals;
+        return { rec: r, result: true };
+      });
+      if (did) pruned++;
+    }
+    return { pruned };
   }
 
   async function ownedRec(keyId, email) {
@@ -5028,6 +5206,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (inFlight(rec)) return { status: "in_flight" };
       const out = { ...rec, rotatedAt: new Date(now()).toISOString() };
       delete out.holds; delete out.settledHolds; delete out.keyMailOwed; delete out.keyMailRefused;
+      delete out.approvals; // asked under the old key: none carries over to the new one
       note(out, { k: "key" });
       return { status: "ok", rec: out };
     };
@@ -5118,6 +5297,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const at = now(), no = combineRefusal(k, m, at);
       if (no) return { result: no };
       const next = combineRecords(k, m, { at, paymentsOf, disputesOf, note });
+      // Requests that wait for a yes end with a combine, on both balances.
+      if (!plan) { delete next.kept.approvals; delete next.moved.approvals; }
       if (n0(next.kept.balanceMicro) >= lowLineOf(next.kept)) delete next.kept.lowNoticeAt;
       if (plan) return { result: { status: "ready", keepId, moveId, movedUsd: microToUsd(n0(m.balanceMicro)), balanceUsd: microToUsd(next.kept.balanceMicro), finalUsd: microToUsd(walletFinalMicro(next.kept)) } };
       return { ...next, result: done(next.kept, next.moved) };
@@ -5256,7 +5437,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   /** The retention pass: { due, reduced, removed } (`apply: false` counts only). */
   async function pruneRetention({ now: t = now(), apply = true } = {}) {
     let due = 0, reduced = 0, removed = 0;
-    for (const { hash, rec } of await allKeys()) {
+    // One read of the records serves the approvals prune and the retention verdicts.
+    const keys = await allKeys();
+    if (apply) await pruneApprovals({ now: t, keys }).catch((e) => log(`[credits] approval prune failed: ${String(e?.message || e).slice(0, 120)}`));
+    for (const { hash, rec } of keys) {
       if (!retentionVerdict(rec, t)) continue;
       due++;
       if (!apply) continue;
@@ -5530,5 +5714,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return { rec, result: true };
     }));
   }
-  return { holdUnreadRefund, releaseUnreadRefund, handRefundFell, handRefundsOwed, pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, accountEmailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, refusalsAwaitingApproval, approveRefusalRefund, refusalRefundPreview, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, refundApprovalsOwed, approveRefundRequest, refundApprovalPreview, settleRefund, noteBadKey, balancesForEmail, inboxHoldsKey, historyFor, spendView, requestRefundFor, issueNewKey, combineBalances, liveKeyId: async (keyId) => (await liveKeyById(keyId))?.keyId || null, _combineCrashAt: (step) => { combineCrashAt = step; }, issueStarter, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeFundsWithdrawn, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, walletTopup: Object.freeze({ keyOf: purchaseKey, eligibility: purchaseEligibility, reserve: reserveLoad, release: releaseLoad, paid: loadPaid, fundedKeys: walletFundedKeys, freezeListed: freezeForListedWallet, digestOf: walletDigestOf, reservations: purchaseReservations, owedParts: walletOwedParts, closeOwed: closeWalletOwed }), _internals: { missPayments: (n) => { payingMisses = Math.max(0, Number(n) || 0); }, boughtInDayCents, refundPlan, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { decideApproval, pruneApprovals, holdUnreadRefund, releaseUnreadRefund, handRefundFell, handRefundsOwed, pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, accountEmailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, refusalsAwaitingApproval, approveRefusalRefund, refusalRefundPreview, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, refundApprovalsOwed, approveRefundRequest, refundApprovalPreview, settleRefund, noteBadKey, balancesForEmail, inboxHoldsKey, historyFor, spendView, requestRefundFor, issueNewKey, combineBalances, liveKeyId: async (keyId) => (await liveKeyById(keyId))?.keyId || null, _combineCrashAt: (step) => { combineCrashAt = step; }, issueStarter, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeFundsWithdrawn, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, walletTopup: Object.freeze({ keyOf: purchaseKey, eligibility: purchaseEligibility, reserve: reserveLoad, release: releaseLoad, paid: loadPaid, fundedKeys: walletFundedKeys, freezeListed: freezeForListedWallet, digestOf: walletDigestOf, reservations: purchaseReservations, owedParts: walletOwedParts, closeOwed: closeWalletOwed }), _internals: { missPayments: (n) => { payingMisses = Math.max(0, Number(n) || 0); }, boughtInDayCents, refundPlan, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

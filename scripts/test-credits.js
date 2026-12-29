@@ -485,6 +485,16 @@ ok(nexted, "gate: a $19 call on a $19.997 key is authorized (balance >= price)")
   // Many sessions at once never pass the limit.
   const many = await Promise.all([3, 4, 5, 6].map((i) => buy(`cs_r${i + 10}`)));
   ok(many.filter((x) => x.status === "minted").length === 0 && many.every((x) => x.status === "over_limit"), "race: concurrent purchases past the limit are all refused");
+  // Claims made at the same moment that share only one thing (the email on six
+  // cards, then one card under six emails) are decided one at a time: $250 a
+  // day holds two $100 packs, never three.
+  for (const [name, who] of [["one email on six cards", (i) => ({ email: "race-e@x.com", card: `fp_race_e${i}` })], ["one card under six emails", (i) => ({ email: `race-c${i}@x.com`, card: "fp_race_c" })]]) {
+    const r0 = refunds.length;
+    const out = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => buy(`cs_rs_${name.slice(4, 5)}${i}`, who(i))));
+    const minted = out.filter((x) => x.status === "minted").length;
+    ok(minted === 2 && out.every((x) => x.status === "minted" || x.status === "over_limit") && refunds.length - r0 === 4, `race: six purchases at once with ${name} issue two packs and refund four (${out.map((x) => x.status).join(", ")})`);
+  }
+  ok((await buy("cs_rs_alone", { email: "alone@x.com", card: "fp_alone" })).status === "minted", "race: a single purchase by another buyer is issued as before");
   // A refund that fails is recorded, answered truthfully and listed to refund by hand.
   const failing = lstripe.refunds.create;
   lstripe.refunds.create = async () => { throw new Error("card closed"); };

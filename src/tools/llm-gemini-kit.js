@@ -35,6 +35,7 @@ import {
 } from "./llm-gateway-kit.js";
 import { keepAnswerCharges } from "../answer-charges.js";
 
+import { innerTool } from "../inner-tool.js";
 /** Tier slug -> the fixed catalog path for that tier's Gemini route.
  *  The Google-shaped URL (/v1beta/models/<model>:generateContent) is an ALIAS
  *  that rewrites onto these before any gate, the same way the Anthropic SDK
@@ -344,7 +345,7 @@ export function makeGeminiHandler(tierSlug) {
     // same status and the same words they would on the chat route.
     let data;
     try {
-      data = await chatTool.handler(chat, req);
+      data = await innerTool(chatTool)(chat, req);
     } catch (e) {
       // Same status, same reasoning, but any chat path in the words is
       // re-pointed at this wire (see repointToGeminiWire).

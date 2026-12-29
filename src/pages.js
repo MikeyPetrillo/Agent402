@@ -55,7 +55,7 @@ import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
 import { creditsSalesEnabled, creditsPayPhrase, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH, creditsApiPurchaseOn, CREDITS_PURCHASE_PATH, creditsTermsVersion } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
-import { walletPayHtml, walletPayScript, WALLET_PAY_CSS } from "./wallet-pay.js";
+import { walletPayHtml, walletPayScript, WALLET_PAY_CSS, WALLET_PAY_CARD_LINE, WALLET_PAY_CARD_LINE_SHORT, WALLET_PAY_ASK, WALLET_PAY_ASK_SHORT } from "./wallet-pay.js";
 import { creditsRunHtml, creditsRunScript, CREDITS_RUN_CSS } from "./credits-run.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel, LISTING_STALE_AFTER_MS } from "./crawl-cadence.js";
@@ -642,7 +642,11 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // "Run it here" on credits opens the page; the wallet's control is then the
   // second way, so it does not repeat the card's words.
   const creditsRun = creditsRunHtml(tool, { isFree: computePayable, sales: byCard });
-  const walletPay = creditsOnly ? "" : walletPayHtml(tool, { computePayable, byCard: byCard && !creditsRun, price: priceWords(tool).short });
+  // One "Run it here" block near the top: where the credits form stands, the
+  // wallet button joins it (one set of inputs, the card button first); where
+  // it does not, the wallet form stands in the same place.
+  const walletPay = creditsOnly ? "" : walletPayHtml(tool, { computePayable, byCard: byCard && !creditsRun, price: priceWords(tool).short, embed: Boolean(creditsRun) });
+  const runHere = creditsRun && walletPay ? creditsRun.replace(/<\/section>\s*$/, () => `${walletPay}\n</section>`) : creditsRun || walletPay;
   const e = ledgerEsc;
   const title = toolTitle(tool);
   const canonical = `${baseUrl}/tools/${tool.slug}`;
@@ -994,7 +998,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   <h1 class="tp-h1" title="${e(tool.name)}">${e(tool.name)}</h1>
   ${badgeHtml}
   <p class="tp-lead">${e(leadShown)}</p>
-  ${metaHtml}${creditsRun ? `\n  ${creditsRun}` : ""}
+  ${metaHtml}${runHere ? `\n  ${runHere}` : ""}
   ${connectHtml}
   ${FOLD_MARKER}
 
@@ -1020,7 +1024,7 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
 
   <h2 class="tp-h2">Example request</h2>
   ${codeBlock(curlExample(baseUrl, tool), { name: "the request" })}
-  ${toolRunHtml(tool, { computePayable })}${walletPay ? `\n  ${walletPay}` : ""}
+  ${toolRunHtml(tool, { computePayable })}
 
   ${creditsOnly ? "" : `<h2 class="tp-h2">Watch a call get paid</h2>
   ${paidCallFigure({ method: tool.method, path: tool.path, price: pw.short, chains: x402RailsFor(tool).length === 1 ? railsOrFor(tool) : x402RailsFor(tool).length })}${cardPays && !(walletPay && !creditsRun) ? `
@@ -1075,6 +1079,9 @@ ${TOOL_RUN_SCRIPT()}${creditsRunScript(creditsRun)}${walletPayScript(walletPay)}
     return firstH2 < 0 ? 0 : proseWordCount(shownAtFirst(column.slice(firstH2)).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ").replace(RELATED_SLOT, " ")
       .replace(/<(pre|table|figure|nav|script|style|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
   };
+  // The wallet's own form names its inputs in a heading: where that costs a page
+  // its links, the heading and then the card line are said shorter.
+  if (walletPay && !creditsRun) tighter.push([WALLET_PAY_ASK, WALLET_PAY_ASK_SHORT], [WALLET_PAY_CARD_LINE, WALLET_PAY_CARD_LINE_SHORT]);
   // The last of them: a tool many packs hold lists the first few.
   if (inPacks.length > PACKS_SHORT) tighter.push([packsHtml, packsList(inPacks.slice(0, PACKS_SHORT))]);
   let page = bodyNoGuides, bodyWords = wordsOf(page);
