@@ -602,6 +602,8 @@ export function noteRouterRun(req, patch) {
     if (patch.kind === "external") {
       next.attempts = (Number(cur.attempts) || 0) + 1;
       next.spentUsd = (Number(cur.spentUsd) || 0) + (Number(patch.spentUsd) || 0);
+      // Each seller bought from and delivered: a decide run has several.
+      if (patch.delivered === true && patch.sellerPaid === true) next.legs = [...(cur.legs || []), { seller: patch.seller, chain: patch.chain }].slice(0, 50);
     }
     req.__routerRun = next;
   } catch { /* a note never changes a payment */ }

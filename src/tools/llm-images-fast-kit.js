@@ -1565,6 +1565,7 @@ export const IMAGES_FAST_TOOLS = [
       listingOmitsInputs: IMAGE_TIER_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit"].chain[0].model) },
     },
+    validateUpload: (req) => { validateImageTierRequest(editInputFromMultipart(req) || {}, "v1-images-edit"); },
     handler: (input, req) => imageTierHandler("v1-images-edit", editInputFromMultipart(req) || input, req),
   },
   {
@@ -1595,6 +1596,7 @@ export const IMAGES_FAST_TOOLS = [
       listingOmitsInputs: IMAGE_TIER_LISTING_OMITS,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit-pro"].chain[0].model) },
     },
+    validateUpload: (req) => { validateImageTierRequest(editInputFromMultipart(req) || {}, "v1-images-edit-pro"); },
     handler: (input, req) => imageTierHandler("v1-images-edit-pro", editInputFromMultipart(req) || input, req),
   },
   {

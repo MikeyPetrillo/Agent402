@@ -265,6 +265,22 @@ try {
     assert.equal(j({}), "quiet");
   });
 
+  // directorySaving (src/x402-index.js) pages under the same issue as
+  // brokenListings: stuck pages; starting (a restart's first pass) and unknown
+  // do neither; the issue clears only when both words are well.
+  await check("directorySaving=stuck pages under the seller-listings issue; starting does nothing; the issue clears only when both words are well", async () => {
+    const ISSUE = "A scheduled check reported a result that needs review.";
+    const { judge } = await import("../workers/status-probe/src/index.js");
+    for (const [listings, saving, verdict] of [["ok", "stuck", "bad"], ["unknown", "stuck", "bad"], ["widespread", "ok", "bad"], ["ok", "ok", "good"], ["ok", "off", "good"], ["ok", null, "good"], ["ok", "starting", "quiet"], ["ok", "unknown", "quiet"], ["unknown", "ok", "quiet"]]) {
+      const gw = { brokenListings: { status: listings }, ...(saving ? { directorySaving: { status: saving } } : {}) }, said = JSON.stringify(gw);
+      assert.equal(judge({ gateway: gw })[BL_TITLE], verdict, `the Worker judges ${said} ${verdict}`);
+      const fresh = await run({ gateway: gw, script: blStep.run });
+      assert.deepEqual(created(fresh.calls).map((c) => c.title), verdict === "bad" ? [BL_TITLE] : [], said);
+      const marked = await run({ gateway: gw, open: BL_TITLE, body: `${ISSUE}\n\nFirst ok read at x; closes on the next ok read.`, script: blStep.run });
+      assert.equal(closed(marked.calls).length, verdict === "good" ? 1 : 0, `only a second reading with both words well closes (${said})`);
+    }
+  });
+
   // Slots for sellers that register themselves (src/x402-index.js): low and
   // full page, ok closes, unknown and absent do neither.
   const SS_TITLE = "Scheduled check needs review: submission-slots";

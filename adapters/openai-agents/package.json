@@ -1,6 +1,6 @@
 {
   "name": "agent402-runner-tools",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Agent402 tools for use with the OpenAI Agents SDK (Agentic Finance over x402 or MPP): Agent402's 500+ pay-per-call tools and skill packs as agent tools, through four meta-tools (find/route/call/about). Formerly agent402-openai-agents.",
   "type": "module",
   "main": "index.js",

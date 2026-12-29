@@ -314,6 +314,19 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   and traffic classes never read it paid, `paidShareOf`/`cashValueMicroOf` are 0, a refund answers
   `promotional`, wind-down, dormancy, top-up and campaign funding skip or refuse it, and the operator status
   counts it apart from `outstandingUsd`. A new money reader of credits records checks `isStarterRec`.
+- **Combined balances** (`src/credits-combine.js`, `credits.combineBalances(keepId, moveId, email, { plan })`,
+  `POST /credits/account/combine`): the payments, balance, figures, disputes and app-day totals of one bought
+  balance move to another of the same email. One transaction over both rows, locked by hash order; on the file
+  store a mark, the closed record carrying the kept one (that write is the combine), then the kept record, ended
+  by the next lock of it (`finishCombine`). It books nothing. Each payment keeps `usedMicro` (spent before), and
+  every walk that shares a balance over payments caps by it (`unspentCapCents`); `paidMix` holds the paid share.
+  The moved record stays `disabledReason: "combined"` with `combinedInto`: a reader of a record by key id that
+  acts on money or apps goes through `liveKeyById`, never `keyHashById`. A write by key id uses `mutateLive`, one by
+  payment `onPaying`: a combine or a new key can move the record between the lookup and the lock, so both look
+  again, and throw with `retryEvent` when it will not hold still (the webhook is sent again, never dropped). Refused, with nothing moved: a hold, a
+  reservation, a refund, an open dispute or review, a running campaign, a starter balance, another use or tax
+  place, a sum over the cap. A dispute lost or a dashboard refund on any payment then draws on the whole
+  balance, as on a topped-up one. The old key's refusal (`combined`) is replayable.
 - **Stripe webhook events to subscribe** (the endpoint's event list in the Stripe dashboard; an event
   not subscribed never arrives): `checkout.session.completed`, `checkout.session.async_payment_succeeded` (a delayed payment
   method's success: the same issue-once claim), `checkout.session.async_payment_failed`, `payment_intent.payment_failed`,

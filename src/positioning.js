@@ -75,6 +75,15 @@ export function plainLine({ cards = creditsSalesEnabled() } = {}) {
   return cards ? "Tools your AI assistant can use, paid by card." : "Tools your AI assistant can use, paid one use at a time.";
 }
 
+/** How a call is paid, for a visitor who has never heard of a wire: the line
+ *  above the home hero's two pay doors. Card first while credits are on sale. The
+ *  approved pay sentence (payLine), with the wires' names, is under the doors. */
+export function plainPayLine({ cards = creditsSalesEnabled() } = {}) {
+  return cards
+    ? "500+ ready tools, many of them free. Pay for most of the others by card: you buy credits, and each use takes its price from them. An agent with its own crypto wallet can pay from that instead."
+    : "500+ ready tools, many of them free. The others are paid one use at a time, from your agent's own crypto wallet.";
+}
+
 /** The lead's first sentence: what Agent402 lets an AI do. */
 export const LEAD_WHAT = "Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time.";
 /** The lead's second sentence: live data is read when asked (scoped: a pure-CPU tool reads no source). */

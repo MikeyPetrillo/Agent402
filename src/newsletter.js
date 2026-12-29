@@ -204,8 +204,8 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
   const inLine = (x) => x.status === "pending" && Number.isFinite(x.want);
   const dropExpired = (s, t) => { let n = 0; for (const [id, x] of Object.entries(s.subs)) if (expired(x, t)) { delete s.subs[id]; n++; } return n; };
 
-  /** Checks the address, then answers; the list is read and mail sent afterwards. */
-  async function signup({ email, source = "", late = false } = {}) {
+  /** Checks the address, then answers; the list is read and mail sent afterwards. `heldBack`: only the answer. */
+  async function signup({ email, source = "", late = false, heldBack = false } = {}) {
     if (!enabled()) throw bad("The newsletter is not available on this server.", 503);
     const em = String(email ?? "").trim().toLowerCase();
     if (em.length > 254 || !EMAIL_RE.test(em) || /[\u0000-\u0020\u007f]/.test(em)) throw bad("Enter a valid email address.");
@@ -214,7 +214,7 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     asksSeen = s.asks;
     // A later signup waits while no more than half the burst is free (slot).
     const waits = queued || s.asks.n < Math.floor(confirmBurst(confirmMax()) / 2);
-    track(process_(em, NEWSLETTER_SOURCES.includes(source) ? source : "page", late === true).catch((e) => log(`[newsletter] a signup was not finished: ${e?.statusCode === 503 ? "store unavailable" : "error"}`)));
+    if (!heldBack) track(process_(em, NEWSLETTER_SOURCES.includes(source) ? source : "page", late === true).catch((e) => log(`[newsletter] a signup was not finished: ${e?.statusCode === 503 ? "store unavailable" : "error"}`)));
     return { ok: true, queued, waits };
   }
   /** Counts one signup against a copy of the confirm cap that every signup

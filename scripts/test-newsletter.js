@@ -185,14 +185,13 @@ try {
   // ---- signups from one network
   {
     let t = 0; const n = createNetworkDay({ now: () => t, maxNetworks: 3, perDay: 3, maxDay: 5 });
-    for (const d of ["a", "b", "c"]) { ok(!n.check("203.0.113.9", d).limited, `one network's signup ${d} is taken`); n.note("203.0.113.9", d); }
-    for (const d of ["d", "e"]) { const c = n.check("203.0.113.9", d); ok(!c.limited && c.late, `an office's signup ${d} is taken too, behind the others`); n.note("203.0.113.9", d); }
-    ok(!n.check("203.0.113.9", "a").late && n.check("203.0.113.9", "a").busy && n.check("203.0.113.9", "zz").limited, "a repeat is not put back, and the answer's words do not follow the address");
-    ok(n.check("203.0.113.9", "f").limited && n.check("203.0.113.9", "f").retryAfterSeconds === 86400 && !n.check("203.0.113.9", "a").limited && !n.check("203.0.113.10", "f").limited, "past the day's ceiling the next mailbox that day is not; a repeat of one is, and so is another network");
-    for (const d of ["a", "b", "c"]) n.note(`2001:db8:1:${d}::1`, d);
-    ok(n.check("2001:db8:1:ffff::9", "d").late, "addresses rotated inside an IPv6 /48 are one network");
-    t = DAY; ok(!n.check("203.0.113.9", "d").limited, "a day later there is room again");
-    for (let i = 0; i < 9; i++) n.note(`198.51.100.${i}`, "x"); ok(n.size() <= 3, "the counters have a ceiling");
+    for (const d of [1, 2, 3]) { const c = n.check("203.0.113.9"); ok(!c.limited && !c.late, `one network's signup ${d} is taken`); n.note("203.0.113.9"); }
+    for (const d of [4, 5]) { const c = n.check("203.0.113.9"); ok(!c.limited && c.late, `an office's signup ${d} is taken too, behind the others`); n.note("203.0.113.9"); }
+    ok(n.check("203.0.113.9").limited && n.check("203.0.113.9").retryAfterSeconds === 86400 && !n.check("203.0.113.10").limited, "past the day's ceiling the next signup that day is not, and another network's is");
+    for (let i = 0; i < 3; i++) n.note(`2001:db8:1:${i}::1`);
+    ok(n.check("2001:db8:1:ffff::9").late, "addresses rotated inside an IPv6 /48 are one network");
+    t = DAY; ok(!n.check("203.0.113.9").limited, "a day later there is room again");
+    for (let i = 0; i < 9; i++) n.note(`198.51.100.${i}`); ok(n.size() <= 3, "the counters have a ceiling");
   }
   // ---- a network's later signups wait behind everyone else's
   {
@@ -219,7 +218,20 @@ try {
       ok((await say("elsewhere@example.com", "2")).message !== NEWSLETTER_LATER_TEXT, "another network is not told about this one");
       for (let i = 10; i < 60; i++) await say(`bomb${i}@example.com`);
       ok((await say("one-more@example.com")).status === 429 && x.mail.filter((m) => m.to !== "elsewhere@example.com").length <= confirmBurst(30), `one network still cannot spend the day's links (${x.mail.length} sent)`);
+      // Two networks send the same number of signups; one of them signed "known" up. Every answer after that is the same.
+      const walk = async (ip, probe) => { const said = []; for (let i = 0; i < 23; i++) said.push(await say(`n${ip}-${i}@example.com`, ip)); for (const e of ["known@example.com", probe, `last-${ip}@example.com`, probe, `new-${ip}@example.com`]) said.push(await say(e, ip)); return said.map((r) => JSON.stringify(r)); };
+      const knows = await walk("31", "known@example.com"), other = await walk("32", "stranger@example.com");
+      ok(knows.join() === other.join() && /"status":429/.test(knows.at(-1)) && knows.at(-2) === knows.at(-1), `about 25 signups in, one network's answers do not tell whether an address signed up (${knows.slice(-5).map((r) => JSON.parse(r).status)} and ${other.slice(-5).map((r) => JSON.parse(r).status)})`);
     } finally { srv.close(); srv.closeAllConnections?.(); }
+  }
+  // ---- an address entered too often reads what any other does while links wait
+  {
+    const x = make({ confirmCap: 30 });
+    for (let i = 0; i < 40; i++) await x.nl.signup({ email: `many${i}@example.com` });
+    await x.nl.idle(); const n = x.subs().length;
+    const held = await x.nl.signup({ email: "again@example.com", heldBack: true }); await x.nl.idle();
+    const fresh = await x.nl.signup({ email: "again2@example.com" }); await x.nl.idle();
+    ok(JSON.stringify(held) === JSON.stringify(fresh) && held.queued === true && x.subs().length === n + 1, "one held back for its mailbox gets the same answer, and only the other is stored");
   }
   // ---- the answer names a wait only while there is one, and never follows the address
   {

@@ -66,6 +66,31 @@ try {
 
   const berlin = await visit({ timezoneId: "Europe/Berlin" });
   ok(berlin.strip && berlin.state === "pending" && berlin.regionReads.length === 0, `control: a Berlin time zone is asked without a region read (strip ${berlin.strip}, reads ${berlin.regionReads.length})`);
+
+  // The footer's "analytics choices" by keyboard, and by touch on a phone.
+  for (const [name, view] of [["keyboard", { viewport: { width: 1280, height: 800 } }], ["phone", { viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true }]]) {
+    const ctx = await browser.newContext({ timezoneId: "America/New_York", extraHTTPHeaders: { "cf-ipcountry": "US" }, ...view });
+    const page = await ctx.newPage();
+    await page.route("**/*", (route) => new URL(route.request().url()).origin === srv.url ? route.continue() : route.abort());
+    await page.goto(`${srv.url}/privacy`, { waitUntil: "load" });
+    const choices = page.locator("[data-analytics-choices]"), bar = page.locator('[aria-label="Analytics choice"]');
+    await choices.waitFor({ state: "visible", timeout: 15_000 });
+    const onChoices = () => page.evaluate(() => document.activeElement.hasAttribute("data-analytics-choices"));
+    const openIt = async () => { if (name === "phone") await choices.tap(); else { await choices.focus(); await page.keyboard.press("Enter"); } };
+    await openIt();
+    const box = await bar.boundingBox();
+    ok(box.x >= 0 && box.x + box.width <= view.viewport.width && box.y + box.height <= view.viewport.height && await page.evaluate(() => document.activeElement.dataset.consent === "denied"), `${name}: the choices open inside the screen with "No thanks" focused`);
+    if (name === "phone") {
+      const small = await bar.locator("button").evaluateAll((all) => all.filter((b) => b.getBoundingClientRect().height < 44).length);
+      ok((await choices.boundingBox()).height >= 44 && small === 0, "phone: every button is at least 44px tall");
+    }
+    await page.keyboard.press("Enter");
+    ok(await page.evaluate(() => window.a402Consent.state()) === "denied" && await bar.count() === 0 && await onChoices(), `${name}: "No thanks" is kept and focus returns to the footer button`);
+    await openIt();
+    await page.keyboard.press("Escape");
+    ok(await bar.count() === 0 && await onChoices() && await page.evaluate(() => window.a402Consent.state()) === "denied", `${name}: Escape closes the reopened choices and changes nothing`);
+    await ctx.close();
+  }
 } catch (e) {
   failed++;
   console.error(`FAIL - ${e.stack || e.message}`);

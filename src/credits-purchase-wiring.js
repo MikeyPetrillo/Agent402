@@ -156,7 +156,7 @@ export function createCreditsPurchaseService({ credits, replayGuard, verifyOrigi
    */
   async function rescreen() {
     let funded = null;
-    const keys = async () => (funded ||= await credits.walletTopup.fundedKeys());
+    const keys = async ({ fresh = false } = {}) => (funded = (!fresh && funded) || await credits.walletTopup.fundedKeys());
     return rescreenWalletFundedKeys({
       rows: async () => {
         const ids = [...new Set((await keys()).flatMap((k) => Object.entries(k.bySession || {}).filter(([, cents]) => cents > 0).map(([id]) => id)))];

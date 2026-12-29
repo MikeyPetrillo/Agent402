@@ -135,6 +135,20 @@ async function sweep(B, label) {
   ok(checked >= 400, `${label}: ${checked} routes answered an unpaid 402 (${accepts} accepts, ${algoAccepts} on Algorand)`);
   ok(algoAccepts > 0, `${label}: the Algorand rail is in the offer, so its payee is checked too`);
   ok(mismatches.length === 0, `${label}: every accept's payTo equals the manifest's declared payee for its route and network${mismatches.length ? `\n    ${mismatches.slice(0, 12).join("\n    ")}` : ""}`);
+  // The top-level payTo and services (src/manifest-services.js), held to each route's live 402.
+  const services = manifest.services || [];
+  ok(services.length >= 5 && services.length <= 12 && JSON.stringify({ payTo: manifest.payTo, services }).length < 4096, `${label}: the manifest declares a few services, in under 4 KB (${services.length})`);
+  const off = [];
+  for (const s of services) {
+    const r = await fetch(`${B}${s.path}`, { method: s.method, headers: { "content-type": "application/json" }, body: s.method === "GET" ? undefined : "{}" });
+    await r.arrayBuffer();
+    const header = r.headers.get("payment-required");
+    const first = header && JSON.parse(Buffer.from(header, "base64").toString("utf8")).accepts.find((a) => a.scheme === "exact");
+    const listed = endpoints.find((e) => e.path === s.path && e.method === s.method);
+    if (r.status !== 402 || !first || first.payTo !== s.payTo || first.network !== s.network || Number(first.amount) !== Math.round(Number(s.price.slice(1)) * 1e6) || !listed || !manifest.resources.includes(s.resource) || s.payTo !== manifest.payTo) off.push(`${s.method} ${s.path} ${r.status} ${JSON.stringify(first || null).slice(0, 160)}`);
+  }
+  ok(services.length > 0 && off.length === 0, `${label}: each service's method, path, price, network and payTo are its live 402's${off.length ? `: ${off.join(" | ")}` : ""}`);
+  ok(manifest.payTo === TREASURY && manifest.payTo === x402.payTo && manifest.resources.every((u) => typeof u === "string") && !("facilitator" in manifest), `${label}: payTo at the top is the receiving wallet, and resources stays a list of addresses`);
   return { manifest, x402, byRoute, seen, origin, endpoints };
 }
 

@@ -5,10 +5,12 @@
 // STATE_DATABASE_URL in the caller's shell is dropped before the module loads
 // (with it set, the store would be the database row, read asynchronously).
 import "./lib/file-mode.js";
-import { rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { chargesAsTold } from "./lib/stripe-charges.js";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 const { createStripeSubscriptions, MONITOR_PRODUCTS } = await import("../src/stripe-subscriptions.js");
 
 const STORE = join("/tmp", `test-subs-${process.pid}.json`);
@@ -480,7 +482,7 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
         ok(got.join() === ",,,true" && out.length === 1, `left to itself, only a server whose BASE_URL is our own site mails the operator (${got.map(String)}; ${out.length} sent)`);
         // And the server hands the webhook that notice, so the day-old rows reach it.
         const server = serverSource();
-        ok(/import \{ sendUnreadReversalNotice \} from "\.\/unread-reversal-notice\.js";/.test(server) && /createStripeSubscriptions\(\{[^]{0,6000}?\bonUnreadLong: sendUnreadReversalNotice,/.test(server), "the server gives the webhook the operator notice for rows kept over a day");
+        ok(/import \{ [^}]*\bsendUnreadReversalNotice\b[^}]* \} from "\.\/unread-reversal-notice\.js";/.test(server) && /createStripeSubscriptions\(\{[^]{0,6000}?\bonUnreadLong: sendUnreadReversalNotice,/.test(server), "the server gives the webhook the operator notice for rows kept over a day");
       }
       // Two events of one charge at once: the second waits for the first, so the older reading is never applied last.
       {
@@ -546,5 +548,74 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
 }
 
 try { rmSync(STORE); } catch { /* ignore */ }
+// --- an event that keeps failing is told to the operator, once
+{
+  const { failingEventMail, sendFailingEventNotice } = await import("../src/unread-reversal-notice.js");
+  const prev = process.env.STRIPE_WEBHOOK_SECRET; process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+  const at0 = Date.parse("2026-12-01T00:00:00Z"), H = 3_600_000, failDir = mkdtempSync(join(tmpdir(), "stripe-failing-")), quiet = console.error; console.error = () => {};
+  let t = at0, bad = true, sends = true; const told = [], broken = new Set();
+  const open = () => createStripeSubscriptions({ stripe: { webhooks: { constructEvent: (b) => JSON.parse(b) } }, baseUrl: "https://agent402.tools", storePath: join(failDir, "subs.json"), clock: () => t,
+    onPaymentSession: async (s) => { if (bad || broken.has(s.id)) throw Object.assign(new Error("away for buyer@example.com"), { retryEvent: true }); }, onEventFailing: async (rows) => { told.push(rows); return sends; } });
+  let a = open(), b = open();
+  const send = (subs, id) => subs.handleWebhook(JSON.stringify({ id, type: "checkout.session.completed", created: at0 / 1000, data: { object: { id: `cs_${id}`, mode: "payment", customer_details: { email: "buyer@example.com" } } } }), "x").then(() => 200, (e) => e.statusCode);
+  const at = async (hours, subs, ...ids) => { t = at0 + hours * H; const out = []; for (const id of ids) out.push(await send(subs, id)); return out.join(); };
+  await at(0, a, "evt_a", "evt_b", "evt_ok"); await at(0.5, b, "evt_a", "evt_b"); await at(2.5, a, "evt_a");
+  ok(told.length === 0, "nothing is told in the first hours");
+  bad = false; ok(await at(2.6, b, "evt_ok") === "200", "one that goes through is answered 200"); bad = true;
+  sends = false; await at(3, a, "evt_a"); sends = true;
+  ok(told.length === 1 && told[0].length === 1 && told[0][0].event === "evt_a" && told[0][0].tries === 4, `three hours on it is told, counted over both servers (${JSON.stringify(told[0])})`);
+  const third = await at(3.1, b, "evt_a", "evt_a", "evt_b");
+  ok(third === "503,503,503" && told.length === 2, "a mail that was not sent is tried again at the next failure, and not after it was");
+  await at(8, a, "evt_a", "evt_b"); ok(told.length === 2, "one mail in six hours at most");
+  await at(10, b, "evt_a"); ok(told.length === 3 && told[2].map((x) => x.event).join() === "evt_b", `the other is told in the next mail, and the first never again (${JSON.stringify(told[2]?.map((x) => x.event))})`);
+  await at(30, a, "evt_a", "evt_b", "evt_ok"); ok(told.length === 3, "each is told once, and one that went through starts over");
+  // The document itself cannot be written: this process counts and tells.
+  const f = join(failDir, "subs.json.failing.json"); rmSync(f, { force: true }); mkdirSync(f);
+  a = open(); await at(40, a, "evt_c"); await at(44, a, "evt_c"); await at(51, a, "evt_c");
+  ok(told.length === 4 && told[3][0].event === "evt_c" && told[3][0].tries === 2, `with its store away it is told all the same, once (${told.length}, ${JSON.stringify(told[3])})`);
+  const sent = [], rows = told.flat(), mail = failingEventMail(rows);
+  ok(!/@example|buyer|cs_/.test(JSON.stringify(rows) + mail.text + mail.html) && /evt_a: checkout\.session\.completed, 4 tries since 2026-12-01 00:00 UTC/.test(mail.text), "the mail names Stripe's event ids and types, no buyer");
+  ok(await sendFailingEventNotice(rows, { ours: () => true, mails: () => true, send: async (m) => { sent.push(m); return true; } }) === true && sent[0].subject === mail.subject && await sendFailingEventNotice(rows, { ours: () => false }) === null, "it goes by the operator's mail, from our own site only");
+  ok(/onEventFailing: sendFailingEventNotice,/.test(serverSource()), "server.js wires it");
+  console.error = quiet; rmSync(failDir, { recursive: true, force: true });
+  if (prev === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prev;
+}
+// --- a repeat that arrives while the first delivery is still worked on leaves no row behind
+{
+  const prev = process.env.STRIPE_WEBHOOK_SECRET; process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+  const at0 = Date.parse("2026-12-01T00:00:00Z"), busyDir = mkdtempSync(join(tmpdir(), "stripe-busy-")), quiet = console.error; console.error = () => {};
+  const until = (f) => waitUntil(f, { deadlineMs: 20_000, stepMs: 10 });
+  const scene = (name, more = {}) => {
+    const storePath = join(busyDir, `${name}.json`), st = { runs: 0, free: null };
+    const gate = new Promise((r) => { st.free = r; });
+    const subs = createStripeSubscriptions({ stripe: { webhooks: { constructEvent: (b) => JSON.parse(b) } }, baseUrl: "https://agent402.tools", storePath, clock: () => at0, eventWaitMs: 40,
+      onPaymentSession: async () => { st.runs++; await gate; }, ...more });
+    const send = (ageMs) => subs.handleWebhook(JSON.stringify({ id: `evt_${name}`, type: "checkout.session.completed", created: (at0 - ageMs) / 1000, data: { object: { id: `cs_${name}`, mode: "payment" } } }), "x").then(() => 200, (e) => e.statusCode);
+    const rows = () => { try { return Object.keys(JSON.parse(readFileSync(`${storePath}.failing.json`, "utf8"))).length; } catch { return 0; } };
+    return { st, send, rows };
+  };
+  {
+    const { st, send, rows } = scene("fresh"), first = send(0);
+    await until(() => st.runs === 1);
+    ok(await send(0) === 503 && rows() === 0, "a repeat of a fresh event is asked for again, and not counted");
+    st.free(); ok(await first === 200 && rows() === 0 && st.runs === 1, `the first goes through, its handler ran once and no row is left (${rows()} rows, ${st.runs} runs)`);
+  }
+  {
+    const { st, send, rows } = scene("old"), first = send(300_000);
+    await until(() => st.runs === 1);
+    ok(await send(300_000) === 503 && rows() === 1, `a repeat of a five-minute-old event is counted while the first is worked on (${rows()})`);
+    st.free(); ok(await first === 200 && rows() === 0 && st.runs === 1, `and its row is taken off when the first goes through (${rows()} rows)`);
+  }
+  {
+    const { st, send, rows } = scene("never"); void send(300_000);
+    await until(() => st.runs === 1);
+    ok(await send(300_000) === 503 && await send(300_000) === 503 && rows() === 1 && st.runs === 1, `an old event whose handler never ends stays counted (${rows()} rows)`);
+    const stuck = scene("stuck", { eventWorkingMs: 120 }); void stuck.send(0);
+    ok(await until(() => stuck.rows() === 1), "and a fresh one whose handler never ends is still counted once it has been held too long");
+  }
+  console.error = quiet; rmSync(busyDir, { recursive: true, force: true });
+  if (prev === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prev;
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -45,18 +45,22 @@ const wiki = readdirSync(join(ROOT, "wiki")).filter((f) => f.endsWith(".md")).ma
 // call: the pages are read from the booted server, the typed markdown from the
 // tree, and each must carry meteredTimeoutSentence() word for word. A surface
 // that words the advice another way (the lead-in without the sentence) fails.
+// A tool page short of room says the rule in its derived one-line form
+// (meteredTimeoutShort, swapped in by toolPage's `tighter` list in
+// src/pages.js), so a tool page may carry either, and nothing else.
 {
-  const { meteredTimeoutSentence, METERED_WIRES } = await import("../src/metered-lead.js");
-  const sentence = meteredTimeoutSentence();
+  const { meteredTimeoutSentence, meteredTimeoutShort, METERED_WIRES } = await import("../src/metered-lead.js");
+  const sentence = meteredTimeoutSentence(), short = meteredTimeoutShort();
   const LEAD = "Set a client timeout of at least";
   ok(sentence.startsWith(LEAD) && sentence.length > 120, "the derived sentence opens with the lead-in the surfaces are searched for");
+  ok(short.startsWith(LEAD) && short !== sentence && !sentence.includes(short) && !short.includes(sentence), "the derived one-line form opens with the same lead-in and is counted apart from the sentence");
   // Page text with its markup left out, in one pass; whitespace runs are one space.
   const flat = (t) => { let out = "", inTag = false; for (const ch of t) { if (inTag) { if (ch === ">") inTag = false; } else if (ch === "<") inTag = true; else out += ch; } return out.replace(/\s+/g, " "); };
   const count = (hay, needle) => hay.split(needle).length - 1;
-  const check = (label, text) => {
+  const check = (label, text, { shortToo = false } = {}) => {
     const body = flat(text);
-    const whole = count(body, sentence), leads = count(body, LEAD);
-    ok(whole >= 1 && leads === whole, `${label} carries the derived metered client-timeout sentence, and only that wording (${whole} whole, ${leads} lead-ins)`);
+    const whole = count(body, sentence) + (shortToo ? count(body, short) : 0), leads = count(body, LEAD);
+    ok(whole >= 1 && leads === whole, `${label} carries the derived metered client-timeout sentence${shortToo ? " (or its derived one-line form)" : ""}, and only that wording (${whole} whole, ${leads} lead-ins)`);
   };
   const pages = [
     ...METERED_WIRES.map((w) => `/tools/${w.slug}`),
@@ -67,7 +71,7 @@ const wiki = readdirSync(join(ROOT, "wiki")).filter((f) => f.endsWith(".md")).ma
     const r = await fetch(`${TARGET}${path}`);
     const html = await r.text();
     ok(r.status === 200, `${path} answers 200 (${r.status})`);
-    check(path, html.replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&"));
+    check(path, html.replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&"), { shortToo: path.startsWith("/tools/") });
   }
   // The README's gateway section, which carried the sentence, lives on wiki/LLM-Gateway.md.
   for (const f of ["wiki/Buying-at-Volume.md", "wiki/LLM-Gateway.md"]) check(f, readFileSync(join(ROOT, f), "utf8"));

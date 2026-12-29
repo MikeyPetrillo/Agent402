@@ -1,8 +1,9 @@
 # agent402-structured-tools
 
-[Agent402](https://agent402.tools) tools for use with LangChain.js. Agent402 is the open-source
-x402 + MCP server with 500+ pay-per-call web tools (browser, web search,
-OCR, PDFs, durable memory, pure-CPU utilities) **and** the cross-seller
+[Agent402](https://agent402.tools) tools for use with LangChain.js. Agent402 is a hosted service with 500+ pay-per-call web tools
+(browser, web search,
+OCR, PDFs, durable memory, pure-CPU utilities), most payable by card with prepaid credits, or from a wallet over x402 and MPP,
+**and** the cross-seller
 [Smart Order Router](https://agent402.tools/marketplace) that ranks tools across
 the x402 sellers Agent402 indexes. `agent402Tools()` resolves to an array of the four meta tools, with no `execute` beside it. In `agent402-function-calling`, `agent402-messages-tools`, `agent402-function-tools` and `agent402-agent-loop-tools` a function of the same name resolves to an object, `{ tools, execute, client }`, with one tool per catalog tool; [the package table](https://github.com/MikeyPetrillo/Agent402/blob/main/client/README.md#which-package-for-which-framework) lists every package and what it gives.
 

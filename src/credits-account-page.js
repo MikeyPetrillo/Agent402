@@ -34,6 +34,7 @@ export const ACCOUNT_CSS = `
   .acct-section h3{font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-1);color:var(--ink)}
   .acct-section h2,.acct-name{font-weight:700;font-size:var(--fs-lg);line-height:1.3;margin:0 0 var(--sp-1);color:var(--ink)}
   .acct-section p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:var(--sp-1) 0 0;max-width:var(--measure)}
+  .acct-section ul{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:var(--sp-2) 0 0;padding-left:var(--sp-5);max-width:var(--measure)}
   .acct-key{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);overflow-wrap:anywhere;user-select:all;margin:var(--sp-3) 0 0}
   .acct-now{margin:0 0 var(--sp-4h)}.acct-now[hidden]{display:none}
   .acct-now p{margin:0}
@@ -74,7 +75,7 @@ export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", st
   ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your balance", ACCOUNT_PATH]])}
   <header class="page-head">
     <h1>Your credits balance</h1>
-    <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>${backToToolHtml(tool)}
+    <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, combine two into one, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>${backToToolHtml(tool)}
   </header>
   <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-pay="${esc(String(payPhrase || "card").replace(" (USDC)", ""))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
   ${startTemplate(start)}

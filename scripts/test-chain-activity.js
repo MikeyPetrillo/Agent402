@@ -9,10 +9,10 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import {
   parseEvmTransfer, evmActivity,
   parseSolanaTransfer, solanaActivity,
-  parseRobinhoodTransfer, robinhoodActivity,
 } from "../src/revenue-live.js";
+import { spawnSync } from "node:child_process";
+import { serverSource } from "./lib/server-source.js";
 import { marketPage } from "../src/market-page.js";
-import { urlMatches } from "./lib/url-host.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -53,17 +53,9 @@ const outTxn = { blockTime: 1783780428, meta: { preTokenBalances: [bal(OWNER, 5)
 ok(parseSolanaTransfer(outTxn, OWNER) === null, "parseSolanaTransfer: outgoing delta rejected");
 ok(parseSolanaTransfer(null, OWNER) === null, "parseSolanaTransfer: null tx rejected");
 
-// --- parseRobinhoodTransfer (Blockscout tokentx record, shape verified live
-//     2026-07-11 against the real USDG contract on Robinhood Chain) --------
-const WALLET_RH = "0xabf4fabd7c416fb67202e5f9002389fc75e2a9d0";
-const rhTransfer = { value: "1000", timeStamp: "1783780431", from: "0xfeda7403aabe9a492ed70e810b396d8548a4a022", to: WALLET_RH.toUpperCase(), tokenSymbol: "USDG", tokenDecimal: "6" };
-e = parseRobinhoodTransfer(rhTransfer, WALLET_RH);
-ok(e && e.usd === 0.001 && e.from === "0xfeda7403aabe9a492ed70e810b396d8548a4a022" && e.when === "2026-07-11T14:33:51.000Z",
-  "parseRobinhoodTransfer: atomic value /1e6, timeStamp, from decoded (to matched case-insensitively)");
-ok(parseRobinhoodTransfer({ ...rhTransfer, to: "0x0000000000000000000000000000000000dead" }, WALLET_RH) === null,
-  "parseRobinhoodTransfer: transfer to a different address rejected");
-ok(parseRobinhoodTransfer({ ...rhTransfer, value: "0" }, WALLET_RH) === null, "parseRobinhoodTransfer: zero value rejected");
-ok(parseRobinhoodTransfer(null, WALLET_RH) === null, "parseRobinhoodTransfer: null record rejected");
+// A token the provider holds no metadata for carries a null value and its atomic amount.
+ok(parseEvmTransfer({ ...evmTransfer, value: null, rawContract: { value: "0x3e8" } }).usd === 0.001 && parseEvmTransfer({ ...evmTransfer, value: null, rawContract: { value: "0x38d7ea4c68000" } }, 18).usd === 0.001 && parseEvmTransfer({ ...evmTransfer, value: null }) === null,
+  "parseEvmTransfer: a null value is read from the atomic amount, in the token's decimals");
 
 // --- Unavailable shape: no data source, no network attempted --------------
 // evmActivity: no ALCHEMY_API_KEY (ambient env in this sandbox/CI has none set).
@@ -75,27 +67,38 @@ ok(a.error === "unsupported chain" && a.buckets.length === 0, "evmActivity: unsu
 a = await evmActivity("base", null);
 ok(a.error != null && a.buckets.length === 0, "evmActivity: no wallet -> unavailable shape");
 
-// solanaActivity / robinhoodActivity: no wallet -> unavailable, no network attempted.
+// solanaActivity: no wallet -> unavailable, no network attempted.
 a = await solanaActivity(null);
 ok(a.error === "the Solana receiving wallet is not configured on this server" && a.buckets.length === 0 && a.totals.tx === 0,
   "solanaActivity: no wallet -> unavailable shape, no throw");
-a = await robinhoodActivity(null);
-ok(a.error === "the receiving wallet is not configured on this server" && a.buckets.length === 0 && a.totals.tx === 0,
-  "robinhoodActivity: no wallet -> unavailable shape, no throw");
-// Host decision pinned (2026-09-18): Blockscout's per-instance API stays the
-// source until a key is on Railway (api.blockscout.com/4663 answers 402 keyless,
-// probed that day), and an edge challenge (the 403 HTML the legacy host served
-// a residential probe) is reported as the honest unavailable shape, not thrown
-// and never read as "no transfers".
+
+// Robinhood Chain is read as every other EVM chain page is: USDG transfers from
+// the keyed RPC, never the explorer, which answers automated reads with a 403.
+// In a child: the RPC list takes the key when the module loads.
 {
-  const realFetch = globalThis.fetch;
-  const seen = [];
-  globalThis.fetch = async (url) => { seen.push(String(url)); return { ok: false, status: 403, headers: { get: () => "text/html" }, json: async () => { throw new Error("html"); }, text: async () => "<html>Just a moment...</html>" }; };
-  a = await robinhoodActivity("0xabf4fabd7c416fb67202e5f9002389fc75e2a9d0");
-  ok(a.error === "Blockscout HTTP 403" && a.buckets.length === 0 && a.totals.tx === 0, `robinhoodActivity: an edge 403 page -> error named, empty buckets, no throw (got ${a.error})`);
-  ok(seen.length === 2 && seen.every((u) => urlMatches(u, "robinhoodchain.blockscout.com", "/api") && new URL(u).searchParams.get("module") === "account" && new URL(u).searchParams.get("action") === "tokentx"), `robinhoodActivity: legacy per-instance host, one retry (${seen.length} calls)`);
-  ok(!seen.some((u) => new URL(u).hostname === "api.blockscout.com"), "robinhoodActivity: the keyless read never asks api.blockscout.com (402 without a key)");
-  globalThis.fetch = realFetch;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    const asked = [];
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(String(url)); const q = init?.body ? JSON.parse(init.body) : null;
+      asked.push({ host: u.hostname, method: q?.method, p: q?.params?.[0] });
+      if (u.hostname !== "robinhood-mainnet.g.alchemy.com") return new Response("<html>Just a moment...</html>", { status: 403 });
+      const at = (h) => new Date(Date.now() - h * 3600_000).toISOString();
+      return Response.json({ jsonrpc: "2.0", id: q.id, result: { transfers: [
+        { value: null, rawContract: { value: "0x7d0" }, from: "0x00000000000000000000000000000000000000aa", uniqueId: "b", blockNum: "0x20", metadata: { blockTimestamp: at(1) } },
+        { value: 0.001, from: "0x00000000000000000000000000000000000000bb", uniqueId: "a", blockNum: "0x10", metadata: { blockTimestamp: at(30) } },
+      ] } });
+    };
+    const { evmActivity } = await import("./src/revenue-live.js");
+    const a = await evmActivity("robinhood", ${JSON.stringify("0xabf4fabd7c416fb67202e5f9002389fc75e2a9d0")});
+    console.log("OUT" + JSON.stringify({ a, asked }));
+    process.exit(0);
+  `], { cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 30_000, env: { ...process.env, ALCHEMY_API_KEY: "k" } });
+  const { a: rh, asked } = JSON.parse((child.stdout.match(/^OUT(.*)$/m) || [])[1] || "{}");
+  ok(rh?.error === null && rh.totals.tx === 2 && Math.abs(rh.totals.usd - 0.003) < 1e-9 && rh.totals.buyers === 2 && rh.buckets.length === 30, `evmActivity("robinhood"): the window's USDG transfers are counted (${JSON.stringify(rh?.totals || child.stderr.slice(-300))})`);
+  ok(asked?.length === 1 && asked[0].method === "alchemy_getAssetTransfers" && asked[0].p.contractAddresses[0].toLowerCase() === "0x5fc5360d0400a0fd4f2af552add042d716f1d168", "one read of the chain, for USDG alone");
+  const server = serverSource();
+  const scan = server.slice(server.indexOf("async function scanActivity("), server.indexOf("async function getActivityForChain("));
+  ok(scan.includes("return evmActivity(chainKey, wallet, { prior })") && !/robinhood|blockscout/i.test(scan) && !/chainKey !== "robinhood"/.test(server), "the Robinhood Chain page's chart takes that scan, with its kept state, like the other EVM pages");
 }
 
 // --- Market-page render: fixture non-null activity shows the cards --------

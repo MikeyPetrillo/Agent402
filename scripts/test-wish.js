@@ -11,7 +11,7 @@ import {
   recordWish, getWishesAggregate, WISH_THRESHOLD,
   clusterQualifies, QUALIFY_MIN_SPAN_MS, QUALIFY_MIN_CALLERS, WISH_SERVED_MIN_SCORE, annotateServed, annotateServedAsync,
   __testSetFilePath, __testSetLineCap, __testState, __testReset, WISH_STALE_DAYS,
-  rotateWishes, wishRetentionDays, WISH_RETENTION_DEFAULT_DAYS, clusterHash, needShape,
+  rotateWishes, removeWording, wordingMark, wishRetentionDays, WISH_RETENTION_DEFAULT_DAYS, clusterHash, needShape,
 } from "../src/wish.js";
 import { oursMs, OURS_READING } from "./lib/ours-clock.js";
 
@@ -503,6 +503,30 @@ for (const f of tmpFiles) {
   ok(r3.removed === 3 && roll3.clusters[clusterHash("secret old need")].count === 6 && roll3.clusters[clusterHash("split need")].count === 2, `a later rotation adds to the rollup (${r3.removed} removed)`);
   ok(getWishesAggregate().totalWishes === pubBefore.totalWishes + 1, "totals still hold after the second rotation");
   ok(wishRetentionDays({ WISH_RETENTION_DAYS: "30" }) === 30 && wishRetentionDays({ WISH_RETENTION_DAYS: "-1" }) === 180 && wishRetentionDays({}) === 180, "WISH_RETENTION_DAYS sets the window; junk reads as the default");
+}
+
+// --- a removed wording: every answer and every public count reads as for words never sent ---
+{
+  const file = freshFile("removed-oracle");
+  const gone = "sort my zzprivate papers", never = "sort my yyother papers";
+  recordWish({ need: "keep this one", source: "api", ip: "10.8.0.1" });
+  await removeWording(gone);
+  const walk = (need, ip) => {
+    const said = [];
+    const send = (r) => { let a; const was = getWishesAggregate(); try { a = recordWish({ need, ...r }); } catch (e) { a = `${e.statusCode} ${e.message}`; } const is = getWishesAggregate(); said.push(JSON.stringify([a, is.totalWishes - was.totalWishes, is.distinctClusters - was.distinctClusters])); };
+    send({ source: "find-miss", ip }); send({ source: "find-miss", ip }); send({ source: "mcp", ip });
+    for (let i = 0; i < 11; i++) send({ source: "api", ip });
+    return said;
+  };
+  const a = walk(gone, "10.8.1.1"), b = walk(never, "10.8.1.2");
+  ok(a.join() === b.join() && /429/.test(a.at(-1)) && /"recorded":true/.test(a[0]) && /duplicate/.test(a[1]), `a removed wording cannot be told from a new one (${a.length} answers; ${a.find((x, i) => x !== b[i]) || "all alike"})`);
+  ok(!readFileSync(file, "utf8").includes("zzprivate") && readFileSync(file, "utf8").includes("yyother"), "its words are not stored again");
+  const total = getWishesAggregate().totalWishes;
+  __testSetFilePath(file);
+  ok(getWishesAggregate().totalWishes === total && wordingMark(gone) === "gone", "the count is the same after a restart");
+  await rotateWishes({ now: Date.now() + 400 * 86_400_000 });
+  __testSetFilePath(file);
+  ok(getWishesAggregate().totalWishes === total && !/"again"|zzprivate|yyother/.test(readFileSync(file, "utf8")), "...and after its lines have aged out into the totals");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

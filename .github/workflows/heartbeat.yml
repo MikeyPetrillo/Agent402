@@ -2512,8 +2512,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.brokenListings.status // "unknown"' 2>/dev/null || echo unknown)
-          echo "brokenListings: $WORD"
+          # Two words, one issue: listings that cannot be read
+          # (brokenListings=widespread) and listings that no longer reach the
+          # stored tool directory (directorySaving=stuck, src/x402-index.js;
+          # its counts are on the operator view of the same address). Either
+          # pages; the issue clears only when both are well (off is well, and
+          # a build with no directorySaving word reads ok for it); starting (a
+          # restart's first pass) and unknown do neither.
+          DOC=$(curl -s --max-time 15 "$PROD/api/gateway-status" || true)
+          LISTINGS=$(printf '%s' "$DOC" | jq -r '.brokenListings.status // "unknown"' 2>/dev/null || echo unknown)
+          SAVING=$(printf '%s' "$DOC" | jq -r '.directorySaving.status // (if has("directorySaving") then "unknown" else "ok" end)' 2>/dev/null || echo unknown)
+          echo "brokenListings: $LISTINGS directorySaving: $SAVING"
+          case "$LISTINGS:$SAVING" in
+            widespread:*|*:stuck) WORD=widespread ;;
+            ok:ok|ok:off) WORD=ok ;;
+            *) WORD=unknown ;;
+          esac
           TITLE="Scheduled check needs review: seller-listings"
           # The mark counts only on its own line after a blank line, where
           # the status Worker writes and reads it.

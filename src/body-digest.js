@@ -92,21 +92,36 @@ export function bodyDigestAsSentOf(req) {
 export const EARLIER_UPLOADS_MS = 25 * 3600_000;
 const SLICE_BYTES = 256 * 1024;
 const DECIMAL = Array.from({ length: 256 }, (_, i) => Buffer.from(`,${i}`));
-/** Works out a raw upload's earlier digest, a slice a turn, for
- *  bodyDigestAsSentOf to give. Nothing to do for any other body. */
-export async function readEarlierUploadDigest(req, { uptimeMs = process.uptime() * 1000 } = {}) {
-  const body = req.body;
-  if (!Buffer.isBuffer(body) || !body.length || uptimeMs > EARLIER_UPLOADS_MS) return;
-  const memo = digestsOf(req);
-  if (memo.asSent) return;
+const nextTurn = () => new Promise((r) => setImmediate(r));
+// One upload at a time: many sent together cost a turn one slice, not one each.
+const earlier = new WeakMap(); // the upload -> its digest, on its way or done
+let inLine = 0, line = Promise.resolve();
+function earlierDigestOf(body) {
+  let digest = earlier.get(body);
+  if (digest) return digest;
+  const wait = inLine++ > 0;
+  digest = line.then(async () => { if (wait) await nextTurn(); return digestAsJson(body); }).finally(() => { inLine--; });
+  line = digest.catch(() => {});
+  earlier.set(body, digest);
+  return digest;
+}
+async function digestAsJson(body) {
   const h = createHash("sha256").update('{"type":"Buffer","data":[');
   const out = Buffer.allocUnsafe(Math.min(body.length, SLICE_BYTES) * 4);
   for (let from = 0; from < body.length; from += SLICE_BYTES) {
-    if (from) await new Promise((r) => setImmediate(r));
+    if (from) await nextTurn();
     const end = Math.min(body.length, from + SLICE_BYTES);
     let n = 0;
     for (let i = from; i < end; i++) { const d = DECIMAL[body[i]]; for (let k = i ? 0 : 1; k < d.length; k++) out[n++] = d[k]; }
     h.update(out.subarray(0, n));
   }
-  memo.asSent = h.update("]}").digest("hex");
+  return h.update("]}").digest("hex");
+}
+/** Works out a raw upload's earlier digest, a slice a turn and one upload at a
+ *  time, for bodyDigestAsSentOf to give. Nothing to do for any other body. */
+export async function readEarlierUploadDigest(req, { uptimeMs = process.uptime() * 1000 } = {}) {
+  const body = req.body;
+  if (!Buffer.isBuffer(body) || !body.length || uptimeMs > EARLIER_UPLOADS_MS) return;
+  const memo = digestsOf(req);
+  memo.asSent ??= await earlierDigestOf(body);
 }

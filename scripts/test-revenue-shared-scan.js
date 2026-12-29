@@ -212,7 +212,7 @@ const pages = ["ledger-leaderboard.js", "what-is-x402.js", "pages.js", "tools/x4
 ok(pages.every((f) => /leaderboardCadence\(\)/.test(src(f)) && !TYPED_HOURLY.test(src(f))), "every leaderboard surface says the cadence from the constant, none says hourly");
 // The home page links to /leaderboard and shows no board, so it states no
 // cadence; it must never type one either.
-ok(!TYPED_HOURLY.test(src("ledger-home.js")) && /href="\/leaderboard"/.test(src("ledger-home.js")), "the home page links to /leaderboard and types no cadence");
+ok(!TYPED_HOURLY.test(src("ledger-home.js")) && /"\/leaderboard"/.test(src("ledger-chrome.js")), "the home page types no cadence, and the menu it carries links /leaderboard");
 const { ledgerLeaderboardPage } = await import("../src/ledger-leaderboard.js");
 let html = "";
 try { html = String(await ledgerLeaderboardPage({ snapshot: { rows: [], totalSellers: 0, asOf: new Date(clock).toISOString(), windowLabel: "7d" } }) || ""); } catch { html = ""; }

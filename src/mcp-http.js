@@ -2313,7 +2313,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     // counted per surface (onRoutingAnswer, src/stats.js): a result that is
     // not an error, and for catalog.call only a call whose slug resolved to a
     // catalog tool. Counts only: the query, the User-Agent and the address say
-    // whether a search is counted (src/ad-audience.js) and are not kept.
+    // whether a search is counted (src/ad-audience.js) and are not kept. The
+    // outside sellers the answer named go with it (src/listing-activity.js).
     const ROUTING_SURFACES = { "catalog.find": "mcp-catalog-find", "catalog.search": "mcp-catalog-search", "catalog.call": "mcp-catalog-call" };
     // A credits key sent to this address (a bearer, or any other header) pays
     // for nothing here. An answer that asks for payment says so and names what
@@ -2330,7 +2331,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       try {
         const name = resolveListedName(req.params?.name);
         const surface = Object.hasOwn(ROUTING_SURFACES, name) ? ROUTING_SURFACES[name] : null;
-        if (surface && !ownTraffic && out && !out.isError && (name !== "catalog.call" || callTargetOf(name, req.params?.arguments || {}).entry)) onRoutingAnswer(surface, { query: req.params?.arguments?.query ?? req.params?.arguments?.task, ua: reqHeaders["user-agent"], address: ip });
+        if (surface && !ownTraffic && out && !out.isError && (name !== "catalog.call" || callTargetOf(name, req.params?.arguments || {}).entry)) onRoutingAnswer(surface, { query: req.params?.arguments?.query ?? req.params?.arguments?.task, ua: reqHeaders["user-agent"], address: ip, ...(recordOptOut(req.params?.arguments?.record) ? {} : { sellers: out.structuredContent?.relatedSellers }) });
         if (name === "catalog.find" && matchedOf.has(req) && !ownTraffic && out && !out.isError && !recordOptOut(req.params?.arguments?.record)) onSearch(String(req.params.arguments?.task ?? req.params.arguments?.query ?? ""), matchedOf.get(req));
       } catch { /* a tally never fails a call */ }
       return out;

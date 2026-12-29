@@ -91,9 +91,16 @@
   // `current` (reopened from "analytics choices"): the stored answer is
   // marked (aria-pressed), nothing is written until a button is pressed, and
   // Close leaves the stored choice as it was.
-  function strip(current) {
+  // Closing it returns the keyboard to the button that opened it.
+  function strip(current, opener) {
     if (open || !names()) return;
     var bar = document.createElement("div");
+    function shut() {
+      var held = bar.contains(document.activeElement);
+      bar.remove();
+      open = null;
+      if (held && opener) opener.focus();
+    }
     bar.setAttribute("role", "region");
     bar.setAttribute("aria-label", "Analytics choice");
     bar.setAttribute("aria-live", "polite");
@@ -119,8 +126,7 @@
       }
       b.addEventListener("click", function () {
         store.set(KEY, value);
-        bar.remove();
-        open = null;
+        shut();
         if (value === "granted") grant(); else deny();
       });
       return b;
@@ -134,8 +140,9 @@
       close.textContent = "Close";
       close.setAttribute("data-consent-close", "");
       close.style.cssText = "font:500 var(--fs-sm) Geist,system-ui,sans-serif;border-radius:var(--radius);padding:var(--sp-2) var(--sp-3h);cursor:pointer;border:0;background:transparent;color:inherit;text-decoration:underline;";
-      close.addEventListener("click", function () { bar.remove(); open = null; });
+      close.addEventListener("click", shut);
       bar.appendChild(close);
+      bar.addEventListener("keydown", function (e) { if (e.key === "Escape") shut(); });
     }
     document.body.appendChild(bar);
     open = bar;
@@ -177,7 +184,7 @@
     for (var i = 0; i < links.length; i++) {
       links[i].addEventListener("click", function () {
         // The stored choice stays until a button is pressed.
-        strip(store.get(KEY));
+        strip(store.get(KEY), this);
         var first = open && open.querySelector("button");
         if (first) first.focus();
       });

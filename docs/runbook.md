@@ -60,6 +60,11 @@ the drill below.
      A) or the revert's commit (route B);
    - `curl -s https://agent402.tools/api/gateway-status | jq .` reads its normal words;
    - an unpaid `POST /api/extract` answers 402;
+   - combined credits balances (records with `combinedFrom`), when the previous build does not know them
+     (no `src/credits-combine.js`): the balances themselves read right, but that build ignores how much of
+     each payment was spent before the combine. Check every refund it makes on a combined balance by hand
+     against each payment's unspent part, and expect apps connected to a moved balance to stop paying until
+     the newer build is back;
    - no new alarm issue after two runs of the status Worker (10 minutes), and the next heartbeat
      run is green.
 6. Write the date below.

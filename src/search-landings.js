@@ -1,7 +1,9 @@
 // Three landing pages for the questions people search before they find this
-// server: what a pay-per-call API is (/pay-per-call-api), how to give an MCP
-// client paid tools (/paid-mcp-tools), and how the ways to give an agent tools
-// compare (/compare). Each one is short, first-party and links to the page
+// server: a pay-per-call API an AI agent pays for by credit card
+// (/pay-per-call-api), our connector for Claude (remote MCP) with pay-per-call tools
+// (/paid-mcp-tools), and how the ways to give an agent tools compare
+// (/compare). The first two lead with the card while credits are on sale, and
+// carry a FAQ whose JSON-LD is the visible text. Each one is short, first-party and links to the page
 // that goes deep; every price, count and payment wire is read from the same
 // sources the 402 and the catalog read, never typed here. A fourth,
 // /insider-trades-api, answers the searches for SEC Form 4 insider trades by
@@ -22,8 +24,11 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, codeBlock, HOME
 import { articleDates } from "./page-dates.js";
 import { toolList } from "./pages.js";
 import { payLineHtml } from "./positioning.js";
-import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence } from "./credits-sales.js";
-import { cardConnect, CARD_CONNECT_HEADING } from "./card-connect-steps.js";
+import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence, creditsUsePhrase, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { sellablePacks } from "./credits.js";
+import { dollarRange } from "./credits-page.js";
+import { cardConnect, CARD_CONNECT_HEADING, CREDITS_NOT_PAID_TEXT } from "./card-connect-steps.js";
+import { START_FREE_PLAN_NOTE, START_TEAM_NOTE } from "./start-page.js";
 import { isComputePayable } from "./pow.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { RAILS_OR } from "./rails.js";
@@ -43,6 +48,8 @@ import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
 
 export const INSIDER_TRADES_PATH = "/insider-trades-api";
 export const CRYPTO_HISTORY_STATS_PATH = "/crypto-history-stats-api";
+/** The guide for one API with hundreds of tools (src/guides.js). */
+export const ONE_API_GUIDE_PATH = "/guides/one-api-for-search-screenshots-pdf-ocr";
 export const CLAUDE_FILINGS_PATH = "/sec-filings-and-crypto-stats-for-claude";
 export const SEARCH_LANDING_PATHS = ["/pay-per-call-api", "/paid-mcp-tools", "/compare", INSIDER_TRADES_PATH, CRYPTO_HISTORY_STATS_PATH, CLAUDE_FILINGS_PATH];
 
@@ -52,6 +59,7 @@ const CSS = `
 .sl-wrap h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-6) 0 var(--sp-3)}
 .sl-wrap p,.sl-wrap li{color:var(--muted);font-size:var(--fs-base);line-height:1.65;max-width:var(--measure)}
 .sl-wrap p{margin:0 0 var(--sp-3h)}
+.sl-wrap h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-base);margin:var(--sp-4) 0 var(--sp-1)}
 .sl-wrap li{margin:0 0 var(--sp-2)}
 .sl-wrap ol,.sl-wrap ul{padding-left:var(--sp-5);margin:0 0 var(--sp-3h)}
 .sl-wrap a:not(.btn){color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
@@ -86,45 +94,102 @@ const CSS = `
 const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style: "margin:0 0 var(--sp-3h)" });
 const links = (pairs) => `<ul class="sl-links">${pairs.map(([href, label]) => `<li><a href="${esc(href)}">${esc(label)}</a></li>`).join("")}</ul>`;
 
-function page(baseUrl, { path, title, description, h1, crumb, body }) {
+/** A page's FAQ: the visible questions and answers. page() writes the FAQPage
+ *  JSON-LD from the same strings, so the markup never says what the page does not. */
+const faqHtml = (faq) => `<h2 id="faq">FAQ</h2>
+${faq.map(({ q, a }) => `<h3>${esc(q)}</h3>
+<p>${esc(a)}</p>`).join("\n")}`;
+
+function page(baseUrl, { path, title, description, h1, crumb, body, faq = [] }) {
   const canonical = `${baseUrl}${path}`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, [crumb, path]]);
   const dates = articleDates(path);
   const articleLd = { "@context": "https://schema.org", "@type": "TechArticle", headline: h1, description, url: canonical, author: siteOrgRef(baseUrl), publisher: siteOrgRef(baseUrl) };
+  const faqLd = faq.length ? [{ "@context": "https://schema.org", "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: faq.map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) }] : [];
   return ledgerShell({
     title, description, canonical, baseUrl, activePath: "__none__", extraCss: CSS,
-    jsonLd: [articleLd, crumbs.ld], article: dates,
+    jsonLd: [articleLd, crumbs.ld, ...faqLd], article: dates,
     body: `<div class="sl-wrap ml-col">${crumbs.nav}<h1 class="ml-h1-display">${esc(h1)}</h1>${body}</div>${ledgerFooterCompact()}`,
   });
 }
 
 const freeToolCount = (catalog) => toolList(catalog).filter(isComputePayable).length;
 
-/** /pay-per-call-api: what a pay-per-call API is and how one call is paid. */
-export function payPerCallApiPage(baseUrl, catalog, { mpp = mppOffered() } = {}) {
+/** /pay-per-call-api: a pay-per-call API an agent pays for by credit card, and
+ *  how a wallet pays one call. Credits off, the page is the wallet's alone. */
+export function payPerCallApiPage(baseUrl, catalog, { mpp = mppOffered(), card = creditsSalesEnabled() } = {}) {
   const free = freeToolCount(catalog);
   const wires = mpp ? "x402 and MPP" : "x402";
   const receipt = receiptsServed() ? "a signed receipt" : "the settlement receipt";
-  const body = `
-<p class="sl-lead">A pay-per-call API prices each request on its own and takes payment with it. ${noSignupSentence("No account, no API key and no monthly plan.")} The agent reads the price, pays it and gets the answer.</p>
-<h2>How one call is paid</h2>
+  const costs = `<p>Most tools cost ${esc(TYPICAL_PRICE_RANGE.text)} per call, and every price is listed on the tool's page and in <a href="/api/pricing">/api/pricing</a> before you pay.${free ? ` ${free} pure-CPU tool${free === 1 ? " is" : "s are"} also free through proof-of-work: the agent solves a small puzzle instead of paying.` : ""}</p>`;
+  const extract = card ? defOf(catalog, "extract") : null;
+  const read = extract ? routeParts(extract) : null;
+  const creditsOnly = Object.values(catalog).some((d) => d?.creditsOnly === true);
+  const packs = card ? dollarRange(Object.values(sellablePacks())) : "";
+  const cardBody = card ? `
+<p class="sl-lead">Agent402 is a pay-per-call API for AI agents that you pay for by credit card, with no crypto wallet to set up. Most of its 500+ tools cost ${esc(TYPICAL_PRICE_RANGE.text)} per call, taken from prepaid credits you buy in packs of ${esc(packs)}.</p>
+<p>You do not need a monthly plan. You buy credits once, get a key, and your agent sends the key with each request. A call comes off the balance only when it succeeds.</p>
+<h2 id="card">Make a first call by card</h2>
 <ol>
+  <li><a href="/credits">Buy credits</a>: sign in with your email, choose a pack and pay by card.</li>
+  <li>Copy your key. It starts with <code>a402_</code>, is shown once after you pay and is emailed to you. Keep it secret: whoever holds it can spend the balance.</li>
+  <li>Send the key with a call, from any language that can make a web request.${read ? ` This one reads a web page and costs ${esc(extract.price)}:` : ""}</li>
+</ol>
+${read ? `${pre(`curl -X ${read.method} ${baseUrl}${read.path} \\
+  -H 'Authorization: Bearer a402_YOUR_KEY' \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'`)}
+<p>The answer is JSON with the page's title, word count and text as markdown. Its <code>X-Credits-Balance</code> header says what is left on the key. More on this tool: <a href="/tools/extract">extract</a>.</p>` : ""}
+${creditsConnectorOn() ? `<p>Using Claude? <a href="/paid-mcp-tools">Add the connector</a> and sign in with your email, with no key to copy.</p>` : ""}
+<h2>Let the agent find the tool</h2>
+<p>Describe the job to <code>/api/find</code>, which is free. It answers the tools that match, each with its price, its inputs and an example request.</p>
+${pre(`curl "${baseUrl}/api/find?q=read+a+pdf"`)}
+<h2>What a call costs</h2>
+${costs}
+<p>Sending your credits key to one of the free tools pays its list price, so leave the key out of those calls.</p>
+<h2>Card or crypto wallet</h2>
+<div style="overflow-x:auto"><table class="sl-table"><thead><tr><th scope="col"></th><th scope="col">Card</th><th scope="col">Crypto wallet</th></tr></thead><tbody>
+<tr><td>What you need</td><td data-col="Card">An email address and a card</td><td data-col="Crypto wallet">A wallet that holds a stablecoin such as USDC</td></tr>
+<tr><td>What the agent sends</td><td data-col="Card">Your credits key</td><td data-col="Crypto wallet">A payment signed by the wallet</td></tr>
+<tr><td>Where the money comes from</td><td data-col="Card">The credits balance you bought</td><td data-col="Crypto wallet">The wallet, one call at a time</td></tr>
+<tr><td>What it does not pay for</td><td data-col="Card">Memory and usage calls, and calls that buy from an outside seller</td><td data-col="Crypto wallet">${creditsOnly ? "The few tools sold for credits only" : "None of the per-call tools listed today"}</td></tr>
+</tbody></table></div>` : "";
+  const faq = card ? [
+    { q: "Can an AI agent pay for an API with a credit card?", a: "Yes. You buy prepaid credits by card, and the agent sends the credits key with each call. The agent never handles the card." },
+    { q: "Do I need crypto?", a: `Not for most paid tools: credits bought by card pay for them. ${CREDITS_NOT_PAID_TEXT}` },
+    { q: "Is there a subscription?", a: "Not for these tools. You buy a pack, and each successful call comes off the balance at its list price." },
+    { q: "Am I charged when a call fails?", a: "A credits key is debited only when the call succeeds." },
+    { q: "Can I limit what the agent spends?", a: "Yes. A key spends only the balance you bought, and on your balance page you can set a limit per call and per day." },
+    { q: "Who can buy credits?", a: `Credits are sold ${creditsUsePhrase()}. The credits page has the current terms.` },
+  ] : [];
+  const body = `
+${card ? "" : `<p class="sl-lead">A pay-per-call API prices each request on its own and takes payment with it. ${noSignupSentence("No account, no API key and no monthly plan.")} The agent reads the price, pays it and gets the answer.</p>`}
+<h2${card ? ' id="wallet"' : ""}>${card ? "Pay from a crypto wallet instead" : "How one call is paid"}</h2>
+${card ? "<p>An agent that already holds a wallet can pay each call itself, with no credits key.</p>\n" : ""}<ol>
   <li>The agent calls a route and gets HTTP 402 with the price and the ways to pay.</li>
-  <li>It ${creditsSalesEnabled() ? "sends a prepaid credits key bought by card, or pays" : "pays"} from its own wallet${mpp ? " over x402 or with an MPP credential" : " over x402"} and sends the call again.</li>
+  <li>It pays from its own wallet${mpp ? " over x402 or with an MPP credential" : " over x402"} and sends the call again.</li>
   <li>The server settles the payment and answers with the result and ${receipt}.</li>
 </ol>
 <p>On x402, a call that answers an error is not charged. ${esc(SETTLE_FIRST_SENTENCE)}</p>
-<h2>What a call costs</h2>
-<p>Most tools cost ${esc(TYPICAL_PRICE_RANGE.text)} per call, and every price is listed on the tool's page and in <a href="/api/pricing">/api/pricing</a> before you pay.${free ? ` ${free} pure-CPU tool${free === 1 ? " is" : "s are"} also free through proof-of-work: the agent solves a small puzzle instead of paying.` : ""}</p>
+${card ? "" : `<h2>What a call costs</h2>
+${costs}
 <h2>Ways to pay</h2>
-<ul>
-  ${creditsSalesEnabled() ? `<li>Card: <a href="/credits">buy prepaid credits</a> and send the key with each call; there is no wallet to set up.</li>` : ""}
+`}<ul>
   <li>x402: ${esc(RAILS_OR)}. ${esc(BASE_NO_GAS_SENTENCE)}</li>
   ${mpp ? `<li>MPP: the same routes answer an MPP Payment challenge; see <a href="/what-is-mpp">MPP on Agent402</a>.</li>` : ""}
   <li>Proof-of-work for the pure-CPU tools, with no wallet.</li>
 </ul>
-<h2>Start</h2>
-${links([["/start", "First call"], ["/learn/pay-per-call-api", "The headers, step by step"], ["/tools", "Browse tools"], ["/paid-mcp-tools", "Paid MCP tools"], ["/compare", "Compare"]])}`;
+${faq.length ? `${faqHtml(faq)}
+` : ""}<h2>${card ? "More" : "Start"}</h2>
+${links([...(card ? [["/credits", "Buy credits"]] : []), ["/start", "First call"], ["/learn/pay-per-call-api", "The headers, step by step"], ["/tools", "Browse tools"], ["/paid-mcp-tools", card ? "Our connector for Claude" : "Paid MCP tools"], [ONE_API_GUIDE_PATH, "One API, 500+ tools"], ["/compare", "Compare"]])}`;
+  if (card) return page(baseUrl, {
+    path: "/pay-per-call-api",
+    title: "Pay-per-call API for AI agents by credit card | Agent402",
+    description: `A pay-per-call API for AI agents, paid by credit card with no crypto wallet: 500+ tools, most ${TYPICAL_PRICE_RANGE.text} a call. Three steps to a first call.`,
+    h1: "Pay-per-call API for AI agents, by credit card",
+    crumb: "Pay-per-call API",
+    body: cardBody + body,
+    faq,
+  });
   return page(baseUrl, {
     path: "/pay-per-call-api",
     title: "Pay-per-call APIs for AI agents | Agent402",
@@ -135,7 +200,9 @@ ${links([["/start", "First call"], ["/learn/pay-per-call-api", "The headers, ste
   });
 }
 
-/** /paid-mcp-tools: one MCP server, the whole catalog, paid per call. */
+/** /paid-mcp-tools: our connector for Claude (a remote MCP server) with the whole
+ *  catalog, paid per call. The address stays; the card path's words are the
+ *  connector's. */
 export function paidMcpToolsPage(baseUrl, catalog, { wires = connectorWires(), connector = creditsConnectorOn() } = {}) {
   const slugs = new Set(toolList(catalog).map((t) => t.slug));
   const named = Object.entries(FLAGSHIP_MCP_NAMES).filter(([slug]) => slugs.has(slug)).map(([, name]) => name);
@@ -150,29 +217,57 @@ ${CLAUDE_CODE_ADD_COMMAND}`)}
 <p>${c("catalog.search")}, ${c("catalog.find")} and ${c("catalog.call")} reach every tool by task or slug, and ${c("payment.info")} says how to pay.${named.length ? ` Common tools also have their own names: ${named.length > 1 ? `${named.slice(0, -1).map(c).join(", ")} and ${c(named[named.length - 1])}` : c(named[0])}.` : ""}</p>`;
   const catalogLine = `One MCP server gives an agent the whole Agent402 catalog: search it, read a tool's price and input schema, and call it. Pure-CPU tools are free through proof-of-work. For the rest: ${payLineHtml({ mpp: mppOffered() }).replace(/^Pay/, "pay")}`;
   const more = `<h2>More</h2>
-${links([["/guides/add-paid-tools-to-mcp-client", "Add paid tools to your MCP client"], ["/integrations/mcp", "MCP package"], ["/docs/MCP-Connector", "Connector docs"], ["/how-to-pay", "How to pay"], ["/pay-per-call-api", "Pay-per-call APIs"], ["/compare", "Compare"]])}`;
+${links([["/guides/add-paid-tools-to-mcp-client", "Add paid tools to your MCP client"], ["/integrations/mcp", "MCP package"], ["/docs/MCP-Connector", "Connector docs"], ["/how-to-pay", "How to pay"], ["/pay-per-call-api", connector ? "Pay-per-call API by card" : "Pay-per-call APIs"], [ONE_API_GUIDE_PATH, "One API, 500+ tools"], ["/compare", "Compare"]])}`;
   // The card path leads while it is offered; the wallet path follows it.
   if (connector) {
     const card = cardConnect(baseUrl);
+    // What to ask, the tool that answers it and its catalog price: the
+    // connector's own names (FLAGSHIP_MCP_NAMES), only for tools this boot serves.
+    const askRow = (slug, ask) => {
+      const d = defOf(catalog, slug);
+      return d ? `<tr><td>${esc(ask)}</td><td data-col="Tool"><a href="/tools/${esc(slug)}">${c(FLAGSHIP_MCP_NAMES[slug])}</a></td><td data-col="Price">${esc(d.price)}</td></tr>` : "";
+    };
+    const asks = [
+      askRow("render", "Open this page and tell me what it says"),
+      askRow("pdf-to-markdown", "Read the PDF at this link"),
+      askRow("weather-current", "What is the weather in Lisbon right now?"),
+      askRow("us-macro-series", "Show US unemployment for the past year"),
+      askRow("transcribe", "Turn the recording at this link into text (model-backed)"),
+    ].join("");
+    const faq = [
+      { q: "What is the connector's address?", a: `${baseUrl}${CREDITS_CONNECTOR_PATH} to pay by card from credits. ${baseUrl}/mcp is for an app that pays from its own crypto wallet, with no sign-in.` },
+      { q: "What is a remote MCP connector?", a: "MCP is the standard an AI app uses to reach outside tools. Remote means the tools run on our server, so you add an address and install nothing." },
+      { q: "Do I need a crypto wallet?", a: `Not for most paid tools: they are paid from credits you buy by card. ${CREDITS_NOT_PAID_TEXT}` },
+      { q: "Can I limit what Claude spends?", a: "Yes. You set a daily cap when you connect, and calls are paid only from the balance you bought." },
+      { q: "Am I charged when a call fails?", a: "Credits are debited only when the call succeeds." },
+      { q: "Does it work on Claude's Free plan?", a: `Yes. ${START_FREE_PLAN_NOTE} ${START_TEAM_NOTE}` },
+    ];
     return page(baseUrl, {
       path: "/paid-mcp-tools",
-      title: "Paid MCP server: 500+ tools, pay per use by card | Agent402",
-      description: "A paid MCP server with 500+ tools: add one address to your AI app, buy credits by card and pay only for calls that succeed. Most paid tools need no crypto wallet.",
-      h1: "Paid MCP server with 500+ tools, pay per use",
-      crumb: "Paid MCP tools",
+      title: "Connector for Claude with pay-per-call tools | Agent402",
+      description: `Add a remote MCP connector to Claude for 500+ pay-per-call tools. Pay by card, most ${TYPICAL_PRICE_RANGE.text} a call, with a daily cap you set. No install.`,
+      h1: "Connector for Claude with pay-per-call tools",
+      crumb: "Connector for Claude",
+      faq,
       body: `
-<p class="sl-lead">Agent402 is a paid MCP server: add one address to your AI app, buy credits by card, and pay only for calls that succeed. Most paid tools need no crypto wallet. Memory and usage calls, and calls that buy from an outside seller, do.</p>
+<p class="sl-lead">Agent402 is a remote MCP connector that gives Claude 500+ pay-per-call tools: live web pages, PDFs, weather, economic data and more. Most tools cost ${esc(TYPICAL_PRICE_RANGE.text)} per call, paid by card from prepaid credits, and most need no crypto wallet.</p>
 <p>${card.button}</p>
+<p>You add one address and install nothing. It also works in other apps that connect to a remote MCP server.</p>
 <p>${catalogLine}</p>
 <h2 id="card">${esc(CARD_CONNECT_HEADING)}</h2>
 ${card.steps}
 ${card.address}
+<h2>What to ask, and what it costs</h2>
+<p>Ask in your own words. Claude picks the tool, and an answer paid from credits ends with what the call cost.</p>
+<div style="overflow-x:auto"><table class="sl-table"><thead><tr><th scope="col">Ask Claude</th><th scope="col">Tool</th><th scope="col">Price per call</th></tr></thead><tbody>${asks}</tbody></table></div>
+<p>Every other tool is reached by describing the job. Prices are on <a href="/tools">the tools page</a>.</p>
 <h2>Another app, paid by card</h2>
 ${card.otherApps}
 ${sees}
 <h2 id="wallet">Pay from a wallet instead</h2>
 <p>The hosted connector for a wallet client is ${c(`${baseUrl}/mcp`)}, with no sign-in. ${payText}</p>
 ${localServer}
+${faqHtml(faq)}
 ${more}
 ${card.notice}`,
     });

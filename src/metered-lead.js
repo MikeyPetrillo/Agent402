@@ -46,6 +46,11 @@ export function meteredTimeoutSentence() {
   return `Set a client timeout of at least ${meteredClientTimeoutSeconds()} s: the answer is generated and the payment settled before the response is sent, a few seconds on most calls, and a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund).`;
 }
 
+/** The same rule in one line, for a tool page short of room. */
+export function meteredTimeoutShort() {
+  return `Set a client timeout of at least ${meteredClientTimeoutSeconds()} s: a client that disconnects after the payment settles is charged without the answer (recorded as owed and reviewed for a refund).`;
+}
+
 /** The three routes as one inline list. */
 export function meteredRoutesInline() {
   return METERED_WIRES.map((w) => `\`POST ${w.path}\``).join(", ");

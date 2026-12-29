@@ -197,7 +197,7 @@ ${TOOL_PREVIEW_CSS}`;
     <div class="cat-stats">
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">tools</div></div>
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;color:var(--ok);">${fmtNum(freeCount)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">free tools</div></div>
-      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;"><span style="color:var(--accent);">$</span>${esc(floorLabel)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">floor price</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;"><span style="color:var(--accent);">$</span>${esc(floorLabel)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">lowest price</div></div>
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${catData.length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">categories</div></div>
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">0</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">api keys needed</div></div>
     </div>
@@ -264,6 +264,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
         <a class="btn btn-secondary on-panel" href="/playground">Try the playground</a>
         <a class="btn btn-secondary on-panel" href="/skills">Bigger jobs → skill packs</a>
       </div>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--on-panel-muted);margin:var(--sp-4) 0 0;">Guides: <a href="/guides/one-api-for-search-screenshots-pdf-ocr" style="color:var(--on-panel);">search, screenshots, PDF and OCR from one API</a>, <a href="/pay-per-call-api" style="color:var(--on-panel);">${cards ? "pay per call by card" : "pay-per-call APIs"}</a>, <a href="/paid-mcp-tools" style="color:var(--on-panel);">${cards && cardCredits ? "our connector for Claude" : "paid MCP tools"}</a>.</p>
     </div>
   </div>
 </section>

@@ -14,6 +14,7 @@ import { BEARER_PAGE_PATH, beaconRefusedPath } from "./bearer-paths.js";
 import { cdnRumOn, cdnRumServedTo } from "./cdn-rum.js";
 import { isHostedService } from "./operator-identity.js";
 import { hashMarkedStyles, withStyleSources } from "./style-hash.js";
+import { responseOnce } from "./response-events.js";
 
 const DOCUMENT_HEADERS_SKIP = /^\/(api|v1|mcp)(\/|$)/;
 // Path prefixes a deployment adds to the JSON API class at boot (the referral
@@ -180,6 +181,7 @@ const PARSER_BODY = Object.freeze({
   HPE_HEADER_OVERFLOW: { error: "request-header-fields-too-large", hint: "The request line and headers together are over this server's limit. Send long input in a JSON body with POST, not in the query string." },
   HPE_CHUNK_EXTENSIONS_OVERFLOW: { error: "payload-too-large", hint: "The chunk extensions of this request are over the limit. Send the body without chunk extensions." },
   ERR_HTTP_REQUEST_TIMEOUT: { error: "request-timeout", hint: "The request did not finish arriving in time. Send it again." },
+  "transfer-coding": { error: "unsupported-transfer-encoding", hint: "Send the body with a Content-Length, or over HTTP/1.1 with Transfer-Encoding: chunked and no other coding." },
 });
 const PARSER_BODY_DEFAULT = Object.freeze({ error: "bad-request", hint: "The request could not be read as HTTP. Check the request line and the header names and values." });
 /** The JSON body of a parser refusal, as text. */
@@ -212,16 +214,76 @@ export function hostFieldCount(rawHeaders) {
   for (let i = 0; i < rawHeaders.length; i += 2) if (typeof rawHeaders[i] === "string" && rawHeaders[i].length === 4 && rawHeaders[i].toLowerCase() === "host") n++;
   return n;
 }
+// Connections that run nothing more, each with the refusal every later request
+// on it gets: one of the checks below refused a request there, or served one
+// whose connection must close after it. `Connection: close` alone does not stop
+// what follows: the parser may already have read the next request from the same
+// bytes, and it would run with its answer thrown away. Each later request is
+// answered, never dropped in silence: Node stops reading a connection once
+// enough answers wait on it, and with none it reads for as long as the sender
+// sends, however long an earlier call there takes.
+const closingSockets = new WeakMap(); // socket -> { by: the request, why }
+const REFUSALS = {
+  host: ["text/plain; charset=utf-8", () => "Bad Request: more than one Host header\n"],
+  coding: ["application/json; charset=utf-8", () => clientErrorBody("transfer-coding")],
+};
+/** Why this request is refused before anything reads it, or null. */
+function framingRefusal(req) {
+  const closing = req.socket && closingSockets.get(req.socket);
+  if (closing && closing.by !== req) return closing.why;
+  if (hostFieldCount(req.rawHeaders) > 1) return "host";
+  const coding = req.headers["transfer-encoding"];
+  return coding === undefined || coding.toLowerCase() === "chunked" ? null : "coding";
+}
+function refuse(req, res, why) {
+  if (req.socket && !closingSockets.has(req.socket)) closingSockets.set(req.socket, { by: req, why });
+  const [type, body] = REFUSALS[why];
+  for (const [name, value] of ALWAYS_HEADERS) res.setHeader(name, value);
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Connection", "close");
+  res.statusCode = 400;
+  res.setHeader("Content-Type", type);
+  res.end(body());
+}
 export function refuseRepeatedHost() {
   return (req, res, next) => {
-    if (hostFieldCount(req.rawHeaders) <= 1) return next();
-    for (const [name, value] of ALWAYS_HEADERS) res.setHeader(name, value);
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Connection", "close");
-    res.statusCode = 400;
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.end("Bad Request: more than one Host header\n");
+    const why = framingRefusal(req);
+    return why === null ? next() : refuse(req, res, why);
   };
+}
+// A Transfer-Encoding other than chunked alone is refused with 400. Node's
+// parser accepts any codings listed before a final chunked ("x, chunked") and
+// decodes only the chunks, so such a body was never readable here, and a proxy
+// that reads the list another way could end the request at another byte.
+//
+// Chunks over HTTP/1.0 are served, as a hop in front of this server may speak
+// that version for a buyer. RFC 9112 section 6.1 has a server take the framing
+// of such a message as faulty and close the connection after processing it: a
+// hop that knows no chunks may hold the body's bytes for another request. So
+// the connection closes once the answer is sent, whatever Connection header the
+// route or the client asked for, and nothing sent behind the request runs.
+export function refuseTransferCodings() {
+  return (req, res, next) => {
+    const why = framingRefusal(req);
+    if (why !== null) return refuse(req, res, why);
+    if (req.headers["transfer-encoding"] !== undefined && req.httpVersion === "1.0" && req.socket) {
+      const { socket } = req;
+      closingSockets.set(socket, { by: req, why: "coding" });
+      res.shouldKeepAlive = false;
+      responseOnce(res, "finish", () => socket.destroySoon());
+    }
+    next();
+  };
+}
+// Node answers a request with an expectation it does not know ("Expect: x")
+// 417 itself, before any middleware, and keeps the connection. The checks above
+// run here first; a sound request gets the same 417.
+// Attach with httpServer.on("checkExpectation", answerExpectation).
+export function answerExpectation(req, res) {
+  const why = framingRefusal(req);
+  if (why !== null) return refuse(req, res, why);
+  res.writeHead(417);
+  res.end();
 }
 export function securityHeaders() {
   return (req, res, next) => {

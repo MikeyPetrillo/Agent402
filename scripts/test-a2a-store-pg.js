@@ -14,7 +14,7 @@ const { schema } = requireTestPg({ label: "test-a2a-store-pg" });
 const sdb = await import("../src/state-db.js");
 const { stageStateTable } = await import("../src/backup.js");
 const DIR = mkdtempSync(join(tmpdir(), "a2a-store-"));
-const { createA2aStore, sharedTaskBodies, newTaskId, newContextId, WAITING, WORKING } = await import("../src/a2a-store.js");
+const { createA2aStore, sharedTaskBodies, newTaskId, newContextId, WAITING, WORKING, A2A_SWEEP_SQL, A2A_INDEXES } = await import("../src/a2a-store.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -84,6 +84,27 @@ try {
   const lost = rec({ expiresAt: Date.now() - 1 }), live = rec({ expiresAt: Date.now() + 60_000 });
   await bodies.put(lost); await bodies.put(live); await bodies.sweep();
   ok((await rows(lost.id)).length === 0 && (await rows(live.id)).length === 1, "a row whose replica is gone is deleted once its time is up, and a live one stays");
+  // The sweep reads the expired rows by an index, not every task.
+  {
+    const s = sdb.stateDbSchema(), ix = A2A_INDEXES[0].name, now = Date.now();
+    await sdb.stateQuery(`INSERT INTO ${s}.records (collection, id, body)
+      SELECT 'a2a-tasks', md5(g::text) || md5((g + 1)::text), jsonb_build_object('state', 'x', 'expiresAt', $1::bigint + CASE WHEN g <= 5 THEN -1000 ELSE 600000 + g END, 'pad', repeat('p', 200)) FROM generate_series(1, 5000) g`, [now]);
+    const plan = async () => {
+      await sdb.stateQuery(`ANALYZE ${s}.records`);
+      return (await sdb.stateQuery(`EXPLAIN ${A2A_SWEEP_SQL(`${s}.records`)}`, [now])).rows.map((r) => r["QUERY PLAN"]).join(" | ");
+    };
+    const before = await plan();
+    ok(!before.includes(ix), `control: with no index the sweep reads the collection (${before})`);
+    // A build that failed leaves an invalid index; the store's own sweep repairs it.
+    await sdb.stateStatementOutsideTx(`CREATE UNIQUE INDEX CONCURRENTLY ${ix} ON ${s}.records ((body->>'state')) WHERE collection = 'a2a-tasks'`).catch(() => {});
+    await one.sweepShared();
+    const with_ = await plan();
+    ok(with_.includes(ix), `the sweep's own statement reads the index (${with_})`);
+    const n = async () => Number((await sdb.stateQuery(`SELECT count(*) AS n FROM ${s}.records WHERE collection = 'a2a-tasks' AND body->>'state' = 'x'`)).rows[0].n);
+    ok(await n() === 4995, `the expired rows are gone and every live one stays (${await n()} of 5000)`);
+    const again = await sharedTaskBodies(sdb).ensureIndexes({ log: () => {} });
+    ok(again.ran === true && again.result.built.length === 0, `a second build finds it there (${JSON.stringify(again)})`);
+  }
 } catch (e) { ok(false, e?.stack || String(e)); }
 one.stop(); two.stop();
 await sdb.__dropStateSchema(); await sdb.closeStateDb();

@@ -35,7 +35,7 @@ import { REPO_URL } from "./repo-link.js";
 import { powCostPhrase } from "./pow.js";
 import { METERED_WIRES, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
 import { awsPresence } from "./aws-presence.js";
-import { SUPPORT_LINE, NEW_HERE_HREF, NEW_HERE_LABEL, LEAD_H1, LEAD_TITLE, LEAD_ACTIONS_LINE, LEAD_ACTION_LINKS, LEAD_FRESH, leadForSurface, payLine, plainLine, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR, FOLD_MARKER } from "./positioning.js";
+import { NEW_HERE_HREF, NEW_HERE_LABEL, LEAD_H1, LEAD_TITLE, LEAD_ACTIONS_LINE, LEAD_ACTION_LINKS, LEAD_FRESH, leadForSurface, payLine, plainLine, plainPayLine, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed } from "./receipt-signing.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { STYLE_OPEN } from "./style-hash.js";
@@ -203,7 +203,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
   const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
             <h2 class="hm-paydoor-h">${esc(PAY_BY_CARD_DOOR)}</h2>
-            <p>${esc(lead.connector ? lead.connectorLine : "Prepaid credits pay most paid tools with no wallet.")}</p>
+            <p>${esc(lead.connector ? lead.connectorLine : "No wallet needed.")}</p>
             <div class="hm-paydoor-act"><a data-a402-door="card" class="btn btn-primary" id="hm-card-path" href="/credits">Buy credits</a><a ${doorLink} href="/start${lead.connector ? "#apps" : ""}">Add to your agent</a></div>
           </div>` : "";
   const walletDoorHtml = `<div class="hm-card hm-paydoor" id="hm-pay-wallet">
@@ -372,11 +372,12 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${LEAD_H1.split(/(?<=\.) /).map((x) => `<span class="hm-h1-s">${esc(x)}</span>`).join(" ")}</h1>
         <p id="hm-plain" style="margin:0;font-size:var(--fs-xl);line-height:1.4;font-weight:500;color:var(--ink);text-wrap:wrap;">${esc(plainLine({ cards: credits }))}</p>
         <p class="hm-lede" id="hm-lead" style="margin:0;">${leadHtml}</p>
-        <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:wrap;">${payHtml} ${esc(SUPPORT_LINE)}</p>
+        <p id="hm-pay-plain" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:wrap;">${esc(plainPayLine({ cards: credits }))}</p>
         <div class="hm-paydoors ml-grid ml-grid-2">
           ${cardDoorHtml}
           ${walletDoorHtml}
-        </div>${settleNoteHtml}${aws ? `
+        </div>
+        <p class="hm-support" style="margin:0;font-size:var(--fs-sm);line-height:1.5;color:var(--muted);">${payHtml}</p>${settleNoteHtml}${aws ? `
         <p id="hm-pay-aws" style="margin:-12px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--muted);">Or pay <a href="${esc(aws.guidePath)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">on your AWS bill</a> through AWS Marketplace.</p>` : ""}
         <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:var(--sp-2) var(--sp-4h);align-items:center;">
           ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:var(--sp-2);white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}
@@ -417,12 +418,12 @@ ${FOLD_MARKER}
     <div class="hm-obsidian hm-door hm-door-agents on-panel">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);">For agents</div>
       <h2 class="hm-h2" style="color:var(--on-panel);">Find a tool, pay per call, get JSON.</h2>
-      <p><strong>One free call</strong> finds the tool for any task. ${credits ? "Pay by card with <strong>prepaid credits</strong>, or in" : "Pay per request in"} <strong>${esc(RAILS_SHORT)}</strong>${mpp || isHostedService(baseUrl) ? `, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}` : ""}.${lightning ? ` ${lightning.home(panelLink)}` : ""}${credits ? "" : " <strong>No API key.</strong>"}</p>
+      <p><strong>One free call</strong> finds <a href="/guides/one-api-for-search-screenshots-pdf-ocr" ${panelLink}>the tool for any task</a>. ${credits ? "<a href=\"/pay-per-call-api\" " + panelLink + ">Pay by card</a> with <strong>prepaid credits</strong>, or in" : "<a href=\"/pay-per-call-api\" " + panelLink + ">Pay per request</a> in"} <strong>${esc(RAILS_SHORT)}</strong>${mpp || isHostedService(baseUrl) ? `, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}` : ""}.${lightning ? ` ${lightning.home(panelLink)}` : ""}${credits ? "" : " <strong>No API key.</strong>"}</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># find the tool for a task: its input schema and its price (free)
 </span>curl "${esc(baseUrl)}/api/find?q=whois+lookup"
 <span style="color:var(--on-panel-faint);"># or connect any MCP client to
 </span>${esc(baseUrl)}/mcp`, { label: "terminal", name: "the first call", html: true, wrap: true })}
-      <p>Machines read <a href="/llms.txt" ${panelLink}>llms.txt</a>, <a href="/openapi.json" ${panelLink}>openapi.json</a> and <a href="/.well-known/x402" ${panelLink}>.well-known/x402</a>; every host's setup is in <a href="/guides/agent-hosts" ${panelLink}>the host guide</a>.</p>
+      <p>Machines read <a href="/llms.txt" ${panelLink}>llms.txt</a>, <a href="/openapi.json" ${panelLink}>openapi.json</a> and <a href="/.well-known/x402" ${panelLink}>.well-known/x402</a>. Set up <a href="/paid-mcp-tools" ${panelLink}>${creditsConnectorOn() ? "our connector for Claude" : "paid MCP tools"}</a> or <a href="/guides/agent-hosts" ${panelLink}>any host</a>.</p>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.08);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);">
         <a href="/tools/v1-chat-metered" ${rowStyle}><span>POST /v1/metered/chat/completions</span><span ${priceStyle}>from ${esc(slugPrice(tools, "v1-chat-metered"))}</span></a>
         <a href="/api/find?q=whois" ${rowStyle}><span>GET /api/find?q=</span><span ${priceStyle}>free</span></a>
@@ -432,7 +433,7 @@ ${FOLD_MARKER}
         <a href="/pricing" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);text-decoration:none;color:var(--on-panel-soft);"><span>GET /api/&lt;tool&gt;</span><span ${priceStyle}>from $${esc(String(minPriceUsd(catalog)))}</span></a>
         ${decideLive() ? decideRowHtml() : ""}
       </div>
-      <p><strong>Pure-CPU tools are free:</strong> your machine solves a short proof-of-work instead of paying (${esc(powCostPhrase())}).</p>
+      <p><strong>Pure-CPU tools are free:</strong> your machine solves a short proof-of-work instead of paying.</p>
       <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/playground">Try them in the playground</a><a class="btn btn-secondary btn-sm" href="/docs">Read the docs</a></div>
     </div>
     <div class="hm-door-side">
@@ -470,14 +471,14 @@ ${paidAssemblySection({ credits, receipts })}
 <section id="sell" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <h2 class="hm-h2">Sell to agents.</h2>
   ${sectionMeta(["free listing", "nothing deducted", "buyer wallet → your wallet"], "margin:var(--sp-2) 0 var(--sp-3h);")}
-  <p class="hm-lede ml-measure" style="margin:0 0 var(--sp-4h);text-wrap:wrap;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send you agents; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or charge AI crawlers per page with agent402-tollbooth. The <a href="/leaderboard" style="color:var(--ink);">leaderboard</a> ranks sellers by settled volume.${tools.some((t) => t.slug === "demand-radar") ? ` The <a id="hm-demand" href="/tools/demand-radar" style="color:var(--ink);">demand report</a> shows what agents ask for.` : ""}</p>
+  <p class="hm-lede ml-measure" style="margin:0 0 var(--sp-4h);text-wrap:wrap;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send you agents; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or charge AI crawlers per page with agent402-tollbooth.${tools.some((t) => t.slug === "demand-radar") ? ` The <a id="hm-demand" href="/tools/demand-radar" style="color:var(--ink);">demand report</a> shows what agents ask for.` : ""}</p>
   <div><a class="btn btn-secondary" href="/sell">List your API</a></div>
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
   <h2 class="hm-h2" style="margin:0 0 var(--sp-5);">Questions.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
-  <p style="font-size:var(--fs-base);color:var(--muted);margin:var(--sp-4h) 0 0;">More on <a href="/faq" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/faq</a>, and what agentic finance means on <a href="/agentic-finance" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/agentic-finance</a>.</p>
+  <p style="font-size:var(--fs-base);color:var(--muted);margin:var(--sp-4h) 0 0;">More on <a href="/faq" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/faq</a> and <a href="/agentic-finance" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/agentic-finance</a>.</p>
   ${STYLE_OPEN}section details > summary::-webkit-details-marker{display:none;} section details[open] .ml-faq-mark{transform:rotate(45deg);} .ml-faq-mark{transition:transform var(--dur-fast) ease;display:inline-block;}</style>
 </section>
 

@@ -39,10 +39,19 @@ export const newTaskId = (contextId) => prefixOf(contextId) + randomBytes(16).to
 
 const intEnv = (name, dflt) => { const n = Math.floor(Number(process.env[name])); return Number.isFinite(n) && n > 0 ? n : dflt; };
 
+/** The sweep's statement and the index it reads: the rows of this collection by
+ *  the time they expire, so a sweep reads the expired rows and no result of a
+ *  live one. The collection is written into the statement, so the planner can
+ *  match the index's predicate. */
+export const A2A_SWEEP_SQL = (t) => `DELETE FROM ${t} WHERE collection = 'a2a-tasks' AND (body->>'expiresAt')::numeric < $1::numeric`;
+export const A2A_INDEXES = Object.freeze([
+  { name: "a2a_tasks_expiry_idx", expr: "(((body->>'expiresAt')::numeric))", where: "collection = 'a2a-tasks'" },
+]);
+
 /** The shared database behind the store (src/state-db.js), or null. */
 export function sharedTaskBodies(sdb) {
   if (!sdb?.stateDbEnabled?.()) return null;
-  const { stateQuery, stateDbSchema, records, largeRowTimeoutMs } = sdb;
+  const { stateQuery, stateDbSchema, records, largeRowTimeoutMs, ensureRecordsIndexes } = sdb;
   const table = () => `${stateDbSchema()}.records`;
   return {
     get: (id) => records.get(COLLECTION, id),
@@ -86,8 +95,10 @@ export function sharedTaskBodies(sdb) {
       return r.rows.map((x) => x.body);
     },
     async sweep() {
-      await stateQuery(`DELETE FROM ${table()} WHERE collection = $1 AND (body->>'expiresAt')::numeric < $2`, [COLLECTION, Date.now()], { idempotent: true });
+      await stateQuery(A2A_SWEEP_SQL(table()), [Date.now()], { idempotent: true });
     },
+    /** Builds the sweep's index when it is missing. The sweep is right without it, and slower. */
+    async ensureIndexes(opts) { return ensureRecordsIndexes ? ensureRecordsIndexes("a2a-indexes", A2A_INDEXES, opts) : null; },
   };
 }
 
@@ -337,7 +348,16 @@ export function createA2aStore({
 
   // Runs with the switch off too, so the last tasks of a server that turned
   // the endpoint off still leave the database.
-  const timer = setInterval(() => { sweep(); if (shared) shared.sweep().catch(() => {}); }, SWEEP_MS);
+  // The index is built in the background with the first sweep, minutes after the
+  // boot, and tried again at each one until the build went through or it was there.
+  let indexed = !shared?.ensureIndexes;
+  const sweepShared = async () => {
+    if (!indexed) {
+      try { indexed = (await shared.ensureIndexes({ log })).ran === true; } catch (e) { log(`[a2a] index build failed (the sweep runs without it): ${String(e?.message || e).slice(0, 160)}`); }
+    }
+    await shared.sweep();
+  };
+  const timer = setInterval(() => { sweep(); if (shared) sweepShared().catch(() => {}); }, SWEEP_MS);
   timer.unref?.();
-  return { admit, pin, put, get, leaveWaiting, list, sentAs, lateWrite, drop, ttlMs, sweep, figures: () => ({ tasks: index.size, bytes: total, bodies: bodies.size, held, reserved: reserved.size }), stop: () => { stopped = true; clearInterval(timer); } };
+  return { admit, pin, put, get, leaveWaiting, list, sentAs, lateWrite, drop, ttlMs, sweep, sweepShared, figures: () => ({ tasks: index.size, bytes: total, bodies: bodies.size, held, reserved: reserved.size }), stop: () => { stopped = true; clearInterval(timer); } };
 }

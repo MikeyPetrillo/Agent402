@@ -122,7 +122,7 @@ export const USDC_REFUND_SENTENCE = "A purchase or top-up paid in USDC is refund
 /** POST /api/credits/refund's answer for a refund request's outcome (src/credits.js
  *  requestRefund): its HTTP status and body. Every status the request can
  *  answer is mapped; anything else is a 500. */
-const KEY_REFUND_HTTP = Object.freeze({ refunded: 200, nothing_to_refund: 200, promotional: 200, wallet_final: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 401, malformed: 401 });
+const KEY_REFUND_HTTP = Object.freeze({ refunded: 200, nothing_to_refund: 200, promotional: 200, wallet_final: 200, pending: 202, in_flight: 409, combined: 409, disputed: 409, blocked: 403, unknown: 401, malformed: 401 });
 /** What a refund answer says of the share of a balance bought from a wallet. */
 export const walletFinalStays = (usd) => `$${Number(usd || 0).toFixed(2)} of this key's balance was bought from a wallet and is final, so it stays on the key and the key keeps working.`;
 export function keyRefundAnswer(r) {
@@ -139,6 +139,7 @@ export function keyRefundAnswer(r) {
     in_flight: () => "A call on this key is still running; send the request again when it ends. Nothing moved.",
     disputed: () => "The payment that bought this key is under a dispute, so the dispute settles what goes back to the card; no refund can be requested with the key while it is open.",
     blocked: () => REFUND_HELD_SENTENCE,
+    combined: () => `This key's balance was combined into the balance with key id ${r.combinedInto}. Ask for the refund with that balance's key or from the balance page. Nothing was refunded.`,
     unknown: () => "Unknown credits key.",
     malformed: () => MALFORMED_KEY_MESSAGE,
   }[r?.status];
@@ -267,7 +268,7 @@ export const creditsBalanceMaxCents = () => {
 // and this one (never a day after today, UTC), and a credits checkout records
 // that printed date as the terms version the buyer accepted. With sales off
 // the pages keep their own dates.
-export const CREDITS_SALES_TERMS_DATE = "2026-12-27";
+export const CREDITS_SALES_TERMS_DATE = "2026-12-29";
 export function creditsLegalDate(own, today = new Date().toISOString().slice(0, 10)) {
   if (!creditsSalesEnabled()) return own;
   return CREDITS_SALES_TERMS_DATE > own && CREDITS_SALES_TERMS_DATE <= today ? CREDITS_SALES_TERMS_DATE : own;

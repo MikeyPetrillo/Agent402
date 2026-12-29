@@ -63,6 +63,17 @@ ok((await proof.verify(A, SECRET_A)).ok === true, "the owner of A proves A");
 ok((await proof.verify(B, SECRET_A)).ok === false, "A's secret is no proof for B");
 ok((await proof.verify(B, SECRET_B)).ok === true, "B's own secret proves B (a list of digests is read)");
 ok((await proof.verify(GONE, SECRET_A)).ok === false, "a marker served from another host is no proof");
+// One host, several sellers: the marker counts only at the well-known path itself.
+{
+  const S = "https://shared.example", P = `${S}/a`, H = "http://plain.example";
+  const at = async (key, finalUrl) => (await createOwnerProof({ readMarker: (o, p) => readOriginMarker(o, p, { fetchImpl: async () => ({ ok: true, status: 200, url: finalUrl, text: async () => JSON.stringify({ reputationProof: digestOf(SECRET_A) }) }) }), isIndexed: () => true, now: () => clock }).verify(key, SECRET_A)).ok;
+  ok(await at(S, `${S}${OWNER_PROOF_PATH}`) === true && await at(P, `${P}${OWNER_PROOF_PATH}`) === true, "control: a root and a path seller each prove themselves at their own path");
+  ok(await at(S, `${P}${OWNER_PROOF_PATH}`) === false && await at(S, `${P}/x.json`) === false, "a root redirected into another seller's folder is not proven by that folder");
+  ok(await at(P, `${P}/b${OWNER_PROOF_PATH}`) === false && await at(P, `${S}${OWNER_PROOF_PATH}`) === false, "nor a path seller by a seller under it, or by the root");
+  ok(await at(S, `${S}${OWNER_PROOF_PATH}/`) === true && await at(P, `${P}${OWNER_PROOF_PATH}/`) === true, "a trailing slash on the same path is the same file");
+  ok(await at(H, `https://plain.example${OWNER_PROOF_PATH}`) === true && await at(H, `https://plain.example${OWNER_PROOF_PATH}/`) === true, "a site that moves http to https on its own host proves itself");
+  ok(await at(H, `https://plain.example/a${OWNER_PROOF_PATH}`) === false && await at(H, `https://plain.example:8443${OWNER_PROOF_PATH}`) === false && await at(S, `http://shared.example${OWNER_PROOF_PATH}`) === false && await at(H, `https://other.example${OWNER_PROOF_PATH}`) === false, "that move excuses no folder, port, downgrade or other host");
+}
 reads.length = 0;
 ok((await proof.verify("https://unlisted.example", SECRET_A)).reason === "not-indexed" && reads.length === 0, "a seller the index does not hold is never read");
 ok((await proof.verify(A, "")).reason === "malformed" && reads.length === 0, "no secret: refused, nothing read");

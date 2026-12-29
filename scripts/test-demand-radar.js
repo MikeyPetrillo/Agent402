@@ -297,12 +297,12 @@ ok(scrubText("calculate time zone differences across continents") === "calculate
     ok(removed.status === 200 && removed.body.removed === 2 && removed.body.similar.includes("translate the menu freshword to french"), `removal by wording alone deletes its lines and names close wordings still kept (${JSON.stringify(removed.body)})`);
     ok(!readFileSync(file, "utf8").includes(gone) && !(await texts()).includes(gone) && !wish.wordingOnBoard(gone) && !JSON.stringify(wordingList()).includes(gone), "the text is gone from the file, the board, the report and the operator's list");
     ok(after.totalWishes === before.totalWishes && after.distinctClusters === before.distinctClusters, "its counts stay, under the keyed hash");
-    ok(wish.recordWish({ need: gone, source: "api", ip: "10.9.0.1" }).recorded === false && !wish.wordingOnBoard(gone) && !readFileSync(file, "utf8").includes(gone), "sent again, it is not kept");
+    ok(wish.recordWish({ need: gone, source: "api", ip: "10.9.0.1" }).recorded === true && !wish.wordingOnBoard(gone) && !readFileSync(file, "utf8").includes(gone), "sent again, its words are not kept, and the answer does not say so");
     ok((await decideWording({ action: "approve", text: gone })).status !== 200 && (await decideWording({ action: "hold", text: gone })).status === 409, "removal is final");
     await wish.rotateWishes({ now: Date.now() + 400 * DAY });
     wish.__testSetFilePath(file);
-    ok(wish.recordWish({ need: gone, source: "api", ip: "10.9.0.2" }).recorded === false, "still so after a restart and after every line has aged out");
-    ok((await decideWording({ action: "remove", text: "some words nobody sent", confirm: true })).body.removed === 0 && wish.recordWish({ need: "some words nobody sent", source: "api", ip: "10.9.0.3" }).recorded === false, "a wording not on the board can be kept off it too");
+    ok(wish.recordWish({ need: gone, source: "api", ip: "10.9.0.2" }).recorded === true && !wish.wordingOnBoard(gone) && !readFileSync(file, "utf8").includes(gone), "still so after a restart and after every line has aged out");
+    ok((await decideWording({ action: "remove", text: "some words nobody sent", confirm: true })).body.removed === 0 && wish.recordWish({ need: "some words nobody sent", source: "api", ip: "10.9.0.3" }).recorded === true && !wish.wordingOnBoard("some words nobody sent") && !readFileSync(file, "utf8").includes("some words nobody sent"), "a wording not on the board can be kept off it too");
     store();
     wish.__testSetFilePath(file);
   }
@@ -529,7 +529,7 @@ ok(scrubText("calculate time zone differences across continents") === "calculate
   ok(full.whatToBuild.map((x) => x.topic).join() === "e,b,c,d", `what to build: callers with the unmet need, then the latest request, then whether anybody sells it; a topic with no line is not there (${full.whatToBuild.map((x) => x.topic)})`);
   const [e, b, c, d] = full.whatToBuild;
   ok(Object.keys(full)[0] === "whatToBuild" && b.why === "3 callers, counted per day, needed it in 180 days, last on 2026-07-14. Our searches of outside listings found none for it." && b.callers === 3 && !("separateCallers" in b), `it comes first, each with a plain reason (${b.why})`);
-  ok(/2 outside sellers list something named for it, from \$0\.01 to \$0\.5\./.test(c.why) && /are not checked\./.test(e.why) && e.outsideSellers.state === "not checked" && /seller-tool, 7 sales to 3 known buyers/.test(d.why) && !("ourSalesInTopicLast30Days" in b), "outside prices and our own sales nearby are said when known, and never a zero");
+  ok(/2 outside sellers list something named for it, from \$0\.01 to \$0\.5\./.test(c.why) && /are not checked for it\./.test(e.why) && e.outsideSellers.state === "not checked" && /seller-tool, 7 sales to 3 known buyers/.test(d.why) && !("ourSalesInTopicLast30Days" in b), "outside prices and our own sales nearby are said when known, and never a zero");
   ok(/^Nothing stands out yet\. The best supported need \(e\) had 4 callers, counted per day,/.test(full.summary.whatStandsOut), `weak demand is called weak (${full.summary.whatStandsOut})`);
   ok(/^Stands out: b\./.test(radarAnswer({ ...kept, supply, topics: [topic("b", 9, 2, 1, 0, 2, need(5, NOW, 1))] }).summary.whatStandsOut) && /^Nothing stands out yet: no unmet need/.test(summary.whatStandsOut), "control: five callers, one of them lately, and nobody selling it does stand out");
   ok(/^Nothing stands out/.test(radarAnswer({ ...kept, topics: [topic("b", 9, 2, 1, 0, 2, need(5, NOW, 1))] }).summary.whatStandsOut), "the same need, before outside sellers are checked, does not");
@@ -564,6 +564,37 @@ ok(scrubText("calculate time zone differences across continents") === "calculate
   ok(general.row.list === "close" && general.topic.closestTools[0].slug === "answer-any" && !("otherTopic" in general.topic.closestTools[0]), "a general search or answer tool our search picks does a part, and is named wherever it is counted");
   const out = radarAnswer({ ...(await board([cl(text, 2, {}, { callers: 2 })])), topics: [on.topic] });
   ok(out.topics[0].closestTools[0].does === "Measures a room." && !("sales" in out.topics[0].closestTools[0]) && !("serves" in out.topics[0].closestTools[0]), "a partly serving tool says what it does; no sales and no zero");
+}
+
+// --- a word that belongs to other trades too files no tool, and moves a request to its tool's topic ---
+{
+  const { topicOfTool, toolFits } = await import("../src/demand-topics.js");
+  const kits = (await Promise.all(["gov-kit", "kit", "contract-kit", "weather-energy-kit", "company-registry-kit"].map((k) => import(`../src/tools/${k}.js`)))).flatMap((m) => Object.values(m).filter(Array.isArray).flat()).filter((t) => t?.slug && t.description);
+  const memory = { slug: "memory-grant", name: "Memory grant", tags: ["memory", "grant", "sharing", "coordination", "multi-agent", "acl"], description: "Share your namespace with another wallet so different agents can coordinate through it. Grant read or readwrite access to a grantee wallet." };
+  const web = { slug: "search", name: "Web search", tags: ["web search", "web-search", "search"], description: "Live web search: ranked results with url, description, age and publishedAt date. Use when an agent needs fresh web pages on a topic." };
+  const tool = (slug) => (slug === "memory-grant" ? memory : slug === "search" ? web : kits.find((t) => t.slug === slug));
+  const nameOf = (t) => `${t.slug.replace(/-/g, " ")} ${t.name}`, listingOf = (t) => `${nameOf(t)} ${(t.tags || []).join(" ")} ${t.description}`;
+  const filed = (slug) => topicOfTool(nameOf(tool(slug)), listingOf(tool(slug)));
+  const want = { "vin-decode": "other", "memory-grant": "other", search: "web-search", "calldata-decode": "wallets-chains", "solar-forecast": "weather", "company-registry": "public-records", base64: "encoding", "url-code": "encoding", hash: "hashing", "date-diff": "dates", "jwt-decode": "sign-in-tokens", regex: "code", "user-agent": "other" };
+  const got = Object.fromEntries(Object.keys(want).map((slug) => [slug, tool(slug) ? filed(slug) : "no such tool"]));
+  ok(JSON.stringify(got) === JSON.stringify(want), `a tool is filed by a word that says its topic, never by one like "decode" or "grant" alone (${Object.keys(want).filter((k) => got[k] !== want[k]).map((k) => `${k}: ${got[k]}`).join(", ") || "all as named"})`);
+  ok(!toolFits("encoding", nameOf(tool("vin-decode")), listingOf(tool("vin-decode"))) && toolFits("encoding", nameOf(tool("base64")), listingOf(tool("base64"))), "nor does a loose word alone make a tool fit a request's topic");
+  const place = async (text, slug, over = {}) => {
+    const t = tool(slug), hit = { slug, name: t.name, url: "u", price: "$0.01", strong: false, does: "Does it.", listing: listingOf(t), names: listingOf(t), answers: true, ranked: true, anyWords: slug === "search", ...over };
+    const g = await groupRequests([cl(text, 2, {}, { callers: 2 })], { now: NOW }); bindDemandRadar({}); await placeRequests(g.rows, { match: () => [hit] });
+    const topic = placeTopics(g.rows, { asks: () => ({ count: 2, callers: 2, first: NOW, last: NOW, last30: 0, prev30: 0 }), now: NOW })[0];
+    return { id: topic.id, list: g.rows[0].list, closest: topic.closestTools.map((c) => c.slug).join() };
+  };
+  const vin = await place("decode vehicle vin", "vin-decode");
+  ok(vin.id === "other" && vin.list === "served", `a request to decode a vehicle number is counted where the tool that does it belongs, not under encoding (${JSON.stringify(vin)})`);
+  const enc = await place("decode base64 string", "base64");
+  ok(enc.id === "encoding" && enc.closest === "base64", `control: one that names an encoding stays there (${JSON.stringify(enc)})`);
+  const days = await place("business days between two dates", "search");
+  ok(days.id === "dates" && days.list === "gaps" && days.closest === "", `web search does no part of counting days, so it is not the closest tool for dates (${JSON.stringify(days)})`);
+  const meeting = await place("central bank meeting schedule", "search");
+  ok(meeting.id === "web-search" && meeting.closest === "search", `a schedule to look up is counted under web search, with web search as its tool (${JSON.stringify(meeting)})`);
+  const work = await place("find warehouse jobs berlin", "search");
+  ok(work.id === "jobs" && work.closest === "search", `control: a topic whose answers are looked up keeps the general tool that finds them (${JSON.stringify(work)})`);
 }
 
 // --- outside supply -----------------------------------------------------------------------------
@@ -602,7 +633,7 @@ ok(scrubText("calculate time zone differences across continents") === "calculate
   const cold = await buy();
   ok(cold.statusCode === 503 && cold.retryAfter === 600 && /still loading after a restart/.test(cold.message) && /Try again in 10 minutes/.test(cold.message) && asked === 0, `with the index loading and no earlier reading it is refused, saying when to come back (${cold.message})`);
   ready = true;
-  const first = await buy(), says = (a) => a.summary.outsideChecked;
+  const first = await buy(), says = (a) => a?.summary?.outsideChecked ?? "";
   ok(first.summary?.marketplaceChecked === true && /^Outside sellers were last read on \d/.test(says(first)) && !/not checked/.test(JSON.stringify([first.whatToBuild, first.topics])), `the first report after the index is in waits for the reading, and its two statements agree (${says(first)})`);
   await refreshSupply();
   const stored = read(file, "utf8");
@@ -613,8 +644,40 @@ ok(scrubText("calculate time zone differences across continents") === "calculate
   const body = JSON.parse(stored);
   writeFileSync(file, JSON.stringify({ ...body, at: Date.now() - 8 * 86_400_000 })); start();
   ok((await buy()).statusCode === 503, "a reading over a week old is not");
-  writeFileSync(file, JSON.stringify({ ...body, sets: { ...body.sets, "line:encoding": { ...body.sets["line:encoding"], q: "other" } } })); start();
-  ok((await buy()).statusCode === 503, "nor one made with other searches than this build's");
+  const changed = (keys) => JSON.stringify({ ...body, sets: Object.fromEntries(Object.entries(body.sets).map(([k, v]) => [k, keys(k) ? { ...v, q: "other" } : v])) });
+  writeFileSync(file, changed((k) => !k.startsWith("line:"))); start();
+  ok((await buy()).statusCode === 503, "nor one made with other searches than this build's for more than half of them");
+  // A release that changed one topic's searches: the rest of the reading stands, and the answer names what is not read.
+  writeFileSync(file, changed((k) => k === "topic:tables")); start();
+  const part = await buy();
+  ok(part.summary?.marketplaceChecked === true && /topics are not read yet: Spreadsheets and tables\.$/.test(says(part)) && !/complete reading/.test(says(part)) && asked === 0, `one changed search leaves the rest of the reading on sale, with its topic named as not read (${says(part)})`);
+  ok(/summary\.outsideChecked names the topic as not read yet/.test(part.legend?.outsideSellers || ""), "and the legend says what not checked means then");
+  ready = true;
+  const whole = await buy();
+  ok(asked > 0 && !/not read yet/.test(says(whole)), `once the index is in, the changed searches are read before the next sale (${says(whole)})`);
+  await refreshSupply();
+  // The stored reading cannot be fetched at the first try (the database down at boot).
+  ready = false; asked = 0; writeFileSync(file, "{ cut"); start();
+  const unread = await buy();
+  ok(unread.statusCode === 503 && unread.retryAfter === 120 && /could not be fetched/.test(unread.message), `a reading that could not be fetched is not called missing (${unread.message})`);
+  writeFileSync(file, stored);
+  ok((await buy()).summary?.marketplaceChecked === true, "and the next buyer is served from it, with no restart and the index still loading");
+  // Servers started together do not look at the reading's age at the same moments.
+  const real = globalThis.setInterval, every = [];
+  globalThis.setInterval = (fn, ms) => { every.push(ms); return real(() => {}, 1e9); };
+  try { for (let k = 0; k < 8; k++) bindDemandRadar(deps); } finally { globalThis.setInterval = real; }
+  ok(new Set(every).size === 8 && every.every((ms) => ms >= 3_600_000 && ms <= 5_400_000), `each server's timer has its own length, 60 to 90 minutes (${every.map((ms) => Math.round(ms / 60_000)).join()})`);
+  // Nobody asks for days: the timer's turn keeps it fresh.
+  const { keepSupplyFresh } = await import("../src/demand-radar.js"), old = (days, over = {}) => JSON.stringify({ ...body, ...over, at: Date.now() - days * 86_400_000 }), at = () => JSON.parse(read(file, "utf8")).at;
+  writeFileSync(file, old(6)); start(); await buy(); asked = 0;
+  await keepSupplyFresh?.();
+  ok(asked === 0 && at() < Date.now() - 5 * 86_400_000, "control: with the index loading the timer reads nothing");
+  ready = true; await keepSupplyFresh?.();
+  ok(asked > 0 && at() > Date.now() - 60_000, "a reading over a day old is made again with nobody asking, and stored");
+  asked = 0; await keepSupplyFresh?.();
+  ok(asked === 0, "one that is not is left alone");
+  writeFileSync(file, old(3)); start(); ready = false; await buy(); writeFileSync(file, old(0)); ready = true; asked = 0; await keepSupplyFresh?.();
+  ok(asked === 0, "and one another server has made since is taken, not made twice");
   rmSync(file); ready = true; __resetKeptSupply(); bindDemandRadar({ ...deps, sellers: async () => null });
   const none = await buy();
   ok(none.summary?.marketplaceChecked === false && /holds no index/.test(says(none)) && !/last read/.test(says(none)), `a server with no index at all says so and answers (${says(none)})`);

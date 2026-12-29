@@ -424,6 +424,16 @@ export function createCreditsStart({ catalog, baseUrl, loopback, balanceOf = asy
     }
     return r;
   }
+  /** Which of these presses ran on this account's balances: their ids alone, no answer read. */
+  async function mine({ keyIds, presses: asked }) {
+    if (!remember() || !Array.isArray(asked)) return [];
+    const list = asked.slice(0, 12).filter((p) => PRESS_ID_RE.test(String(p?.press || "")));
+    const own = await Promise.all(list.map(async (p) => {
+      for (const keyId of keyIds) if ((await Promise.resolve(presses.get(refOf(keyId, p.press))).catch(() => null))?.slug === String(p.slug || "")) return p.press;
+      return null;
+    }));
+    return own.filter(Boolean);
+  }
   /** What became of a press: its answer again, "working", or what is known. Never runs or charges. */
   async function again({ keyIds, pressId, slug, signal = null }) {
     const none = refuse(404, "That run is not known here.", { unknown: true });
@@ -551,5 +561,5 @@ export function createCreditsStart({ catalog, baseUrl, loopback, balanceOf = asy
     return { status: 200, body: { answer, ...(await paid(keyId, took)) } };
     });
   }
-  return { choices, run, tools, runTool, again };
+  return { choices, run, tools, runTool, again, mine };
 }

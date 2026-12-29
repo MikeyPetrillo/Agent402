@@ -45,7 +45,14 @@ Loaded when an index, discovery, router or buyer file is read.
   seeds past the cap with `POST /__operator/index/seed`. `submissionSlots` on `/api/gateway-status`
   (`submissionSlotsStatus`) reads ok, low (free slots under 10% of the cap), full (origins wait in line
   and no slot is free) or unknown (the stored list is not read yet), one word on every view; low and full
-  page: raise `INDEX_MAX_SUBMITTED_SEEDS`, after a look at the process's memory. A registration naming one of our own
+  page: raise `INDEX_MAX_SUBMITTED_SEEDS`, after a look at the process's memory. `directorySaving`
+  (`directorySavingStatus`, the stored tool directory of `src/index-listings-pg.js`) reads ok, starting (the first
+  pass after a restart), stuck or off; stuck pages under the seller-listings issue: that pass has not landed 45 minutes after the warm load, a write
+  has waited 30 minutes with nothing landing, no flush landed anything for 30 minutes, 25 origins are refused three
+  times in a row, the warm load has not landed 90 minutes after boot, or starting has gone on for 3 hours over restarts
+  with no pass completed (`src/directory-pass-clock.js`, kept in the state store). The operator view carries the reasons, counts and last error. A refused origin is tried last, on
+  its own wait (1 to 10 minutes), and never ends a flush while the database takes writes; a lock wait that ran out or a
+  lost connection is no refusal; `scripts/bench-index-listings-pg.js` times the store at its real size by hand. A registration naming one of our own
   hosts (the base URL, a www or trailing-dot twin, our Railway domain, or a host listed in
   `SELF_SELLER_HOSTS`) is refused, and no buyer ever pays one of our own wallets
   (`src/own-wallets.js`, checked by route-execute and again by each buyer before it signs).

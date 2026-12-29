@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (323 scripts, one process each)
+# @step 1: Offline suites (324 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -141,6 +141,8 @@ t node scripts/test-credits-promo.js
 t node scripts/test-credits-usdc-refunds.js
 # A refund retry racing its own refund.failed never records the older refund over a newer one; a success settles once.
 t node scripts/test-credits-refund-race.js
+# Two credits balances combined into one: the money once after a stop at any write, each payment refunded its own part, the old key, connected apps, the route and the page form
+t node scripts/test-credits-combine.js
 t node scripts/test-refund-event-orders.js
 # A credits top-up paid from a wallet (off by default): whole cents, one purchase per Idempotency-Key, a challenge that pays only its own purchase, every refusal before money moves, credit only after the chain's proof, one outcome per transfer; the HTTP shape (offline)
 t node scripts/test-credits-purchase.js
@@ -778,7 +780,7 @@ t node scripts/test-image-ffmpeg.js
 t node scripts/test-limiter-replicas.js
 # Every test script is wired into CI (no orphaned suites)
 t node scripts/test-ci-coverage.js
-# EVM/Solana/Robinhood activity scan tests (offline, fixture Alchemy/RPC/Blockscout records)
+# EVM/Solana activity scan tests (offline, fixture Alchemy/RPC records)
 t node scripts/test-chain-activity.js
 # Compression-kit tests (gzip, gunzip, brotli, compress-compare — pure CPU, zip-bomb guard)
 t node scripts/test-compression-kit.js

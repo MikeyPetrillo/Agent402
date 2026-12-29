@@ -1,6 +1,7 @@
 // What each paid router call did (route-execute and its tiers), for the
 // operator's report at /__operator/router-calls.json. Operator only; no public
-// surface reads it, and no figure here is buyer evidence (router purchases
+// surface reads it but a seller's own count of its purchases, answered to its
+// proven owner (src/listing-activity.js), and no figure here is buyer evidence (router purchases
 // never count: src/paid-rails.js, src/router-purchases.js).
 //
 // One row per router call that reached its handler, written when the call's
@@ -13,6 +14,9 @@
 // spending wallet signed, whether it delivered and took payment), or nothing
 // was bought. Never the buyer's request body, task text or the seller's
 // answer.
+//
+// A decide-execute run's outside purchases are rows of the same store
+// (recordLegs), with no payer and outside this report.
 //
 // Kept append-only, so a write costs the rows it adds and never the rows
 // already stored: lines of the state database's log_lines stream
@@ -93,6 +97,8 @@ export function rowOf({ at = Date.now(), slug, status, charged = false, priceUsd
     ...(run?.peopleDataRefused === "rule" || run?.peopleDataRefused === "judge" || run?.peopleDataRefused === "delivery" ? { peopleDataRefused: run.peopleDataRefused } : {}),
     ...(external ? {
       seller: hostOf(run.seller) || str(run.seller, 120),
+      // The index's own name for it: a host may hold several path sellers (src/listing-activity.js reads it).
+      sellerKey: str(run.seller, 300),
       chain: str(run.chain, 60),
       spentUsd: num(run.spentUsd) ?? 0,
       delivered: run.delivered === true,
@@ -101,6 +107,16 @@ export function rowOf({ at = Date.now(), slug, status, charged = false, priceUsd
     } : {}),
   };
 }
+
+// The outside purchases of a decide-execute run, one row each. The operator's
+// report reads router calls alone (routerCallsReport drops these): they say
+// only that this seller's answer was bought and sold on (src/listing-activity.js).
+const LEG_SLUG = "decide-execute";
+/** One settled run's delivered purchase from `seller`. No payer is kept: `outsideBuyer` is settled by the caller. Pure. */
+export const legRowOf = ({ at = Date.now(), seller, chain = null }) => ({
+  at: Number(at) || Date.now(), slug: LEG_SLUG, leg: true, charged: true, internal: false, outsideBuyer: true,
+  seller: hostOf(seller) || str(seller, 120), sellerKey: str(seller, 300), chain: str(chain, 60), delivered: true, sellerPaid: true,
+});
 
 /** `0x1234…abcd`: a payer as the operator views show one, never whole. */
 export function truncatePayer(p) {
@@ -122,7 +138,7 @@ export function windowOf({ days = DEFAULT_DAYS, now = Date.now() } = {}) {
  *  false or null (the wallet lists unreadable: that payer reads "unknown").
  *  Pure over the rows given. */
 export function routerCallsReport(rows, { fromMs, toMs, days }, isOurs = () => false) {
-  const inWindow = (Array.isArray(rows) ? rows : []).filter((r) => r && r.at >= fromMs && r.at < toMs).sort((a, b) => b.at - a.at);
+  const inWindow = (Array.isArray(rows) ? rows : []).filter((r) => r && !r.leg && r.at >= fromMs && r.at < toMs).sort((a, b) => b.at - a.at);
   const byOutcome = Object.fromEntries(OUTCOMES.map((o) => [o, { calls: 0, chargedUsd: 0, spentUsd: 0 }]));
   const bySeller = {};
   const byPayer = { ours: 0, outside: 0, unknown: 0 };
@@ -292,7 +308,15 @@ export function createRouterCallStore({ file = null, now = Date.now, log = null,
   function record(input) {
     try {
       const row = rowOf({ at: now(), ...input });
-      if (!row.slug || !isRouterCallSlug(row.slug)) return false;
+      return Boolean(row.slug) && isRouterCallSlug(row.slug) && keep(row);
+    } catch { return false; }
+  }
+  /** Record the outside purchases ([{ seller, chain }]) of one settled decide-execute run. Never throws. */
+  function recordLegs(legs) {
+    try { for (const l of legs) keep(legRowOf({ at: now(), ...l })); return true; } catch { return false; }
+  }
+  function keep(row) {
+    try {
       if (backend === "memory") {
         memory.push(row);
         if (memory.length > MAX_ROWS * 1.25) memory = prunedList(memory, now());
@@ -328,7 +352,7 @@ export function createRouterCallStore({ file = null, now = Date.now, log = null,
     return stored.concat(pending);
   }
   const stop = () => { if (pruneTimer) clearInterval(pruneTimer); pruneTimer = null; if (saveTimer) clearTimeout(saveTimer); saveTimer = null; };
-  return { record, rows, flush, prune, stop, backend, stats: () => ({ ...stats, pending: pending.length, retryMs }) };
+  return { record, recordLegs, rows, flush, prune, stop, backend, stats: () => ({ ...stats, pending: pending.length, retryMs }) };
 }
 
 let instance = null;
@@ -336,6 +360,10 @@ let instance = null;
 export function routerCallStore() {
   if (!instance) instance = createRouterCallStore({ file: process.env.ROUTER_CALLS_FILE || "/data/router-calls.ndjson", log: (m) => console.warn(m) });
   return instance;
+}
+/** Record a settled decide-execute run's outside purchases; best effort, never throws. */
+export function recordRoutedLegs(legs) {
+  try { return routerCallStore().recordLegs(legs); } catch { return false; }
 }
 /** Record one finished router call; best effort, never throws. */
 export function recordRouterCall(input) {

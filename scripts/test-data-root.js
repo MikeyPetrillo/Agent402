@@ -89,7 +89,10 @@ const none = () => [];
     const db = new Database(process.argv[1]); db.pragma("journal_mode = WAL");
     db.exec("CREATE TABLE IF NOT EXISTS pow_used (challenge TEXT PRIMARY KEY, exp INTEGER NOT NULL)");
     const s = db.prepare("INSERT OR IGNORE INTO pow_used VALUES (?, ?)"); for (let i = 0; i < 200; i++) s.run("c" + i, 1);
-    process.stdout.write("ready\\n"); setInterval(() => {}, 1000);`;
+    // The timer reads db, as a server's store module does: a handle nothing
+    // refers to is closed by the garbage collector, and the last close
+    // checkpoints and removes the -wal, so nothing was held open any more.
+    process.stdout.write("ready\\n"); setInterval(() => { if (!db.open) process.exit(1); }, 1000);`;
   const opener = `
     const { default: Database } = await import("better-sqlite3");
     try { const db = new Database(process.argv[1]); db.pragma("journal_mode = WAL"); db.exec("CREATE TABLE IF NOT EXISTS pow_used (challenge TEXT PRIMARY KEY, exp INTEGER NOT NULL)"); process.stdout.write("opened"); }
@@ -101,6 +104,7 @@ const none = () => [];
   try {
     await new Promise((res, rej) => { child.stdout.once("data", res); child.once("exit", () => rej(new Error("the holder exited"))); setTimeout(() => rej(new Error("the holder never opened")), 20_000).unref(); });
     ok(open(file) === "opened", "control: a second process opens a store another holds open");
+    ok(existsSync(`${file}-wal`), "control: the first process still holds the store (its -wal is there)");
     rmSync(file); // what a temp cleaner does: the database goes, its -wal and -shm stay
     const got = open(file);
     ok(got === "SQLITE_IOERR_SHORT_READ", `with the database file removed under a running server, the next opener of that path fails its first read (${got})`);

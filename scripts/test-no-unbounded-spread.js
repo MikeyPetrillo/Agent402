@@ -28,6 +28,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 export const ALLOW = {
   "src/integration-pages.js|.push|(await toolMessages(msg))": "sample code printed on a page: one message per tool call of one model turn",
   "src/quickstart.js|.push|(await toolMessages(message))": "sample code printed on a page: one message per tool call of one model turn",
+  "src/pages.js|.push|(evmOnly && tool.longRunning && !hasOnly ? [[` over x402 wit": "a conditional written in place that yields one pair or none",
   "tollbooth/features.test.js|Math.max|g.stats().agents.unmatched.map((r) => r.userAgent.length)": "the unmatched list is capped by the tollbooth (a few dozen rows)",
   "tollbooth/settings.js|Math.max|rows.map((s) => s.env.length)": "one row per setting in the package's own table (a few dozen)",
   "mcp/test.js|Math.max|fixed": "one number per catalog tool (500+ tools, far under the limit)",

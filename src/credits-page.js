@@ -100,6 +100,11 @@ export const CREDITS_CSS = `
   .cr-canceled{margin:var(--sp-4h) 0 0;padding:var(--sp-3) var(--sp-4);border:1px solid var(--hairline);border-left:3px solid var(--accent);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);line-height:1.5}
   .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:var(--sp-4h) 0 0}
   .cr-check a{overflow-wrap:anywhere}
+  /* Rows wrap in even columns, so no row ends on one item alone. */
+  @media (max-width:959px){.trust{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;row-gap:var(--sp-1)}}
+  @media (max-width:899px){.cr-opts{display:grid;grid-template-columns:repeat(3,auto);justify-content:start}}
+  @media (max-width:519px){.cr-opts{grid-template-columns:repeat(2,auto)}.trust,.cr-opts.cr-pace{grid-template-columns:auto}}
+  @media (max-width:359px){.cr-opts{grid-template-columns:auto}}
   @media (max-width:600px){.trust{gap:var(--sp-1) var(--sp-4)}.cr-claude{padding:var(--sp-4) var(--sp-4)}.cr-claude .btn{width:100%;justify-content:center}.cr-claude>div{flex-basis:100%}.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:var(--sp-3h)}.cr-cov{grid-column:1/-1;grid-row:2}}
 `;
 
@@ -152,7 +157,7 @@ ${cameFrom ? `      <input type="hidden" name="tool" value="${esc(cameFrom.slug)
         <div class="cr-opts">${jobs.map((j) => `<label class="cr-opt"><input type="checkbox" name="jobs" value="${esc(j.id)}"${pick.jobs.includes(j.id) ? " checked" : ""}> ${esc(j.label)}</label>`).join("")}</div>
       </fieldset>
       <fieldset><legend>Pace</legend>
-        <div class="cr-opts">${PACES.map((x) => `<label class="cr-opt"><input type="radio" name="pace" value="${esc(x.id)}"${(pick.pace || DEFAULT_PACE) === x.id ? " checked" : ""}> ${esc(x.label)}</label>`).join("")}</div>
+        <div class="cr-opts cr-pace">${PACES.map((x) => `<label class="cr-opt"><input type="radio" name="pace" value="${esc(x.id)}"${(pick.pace || DEFAULT_PACE) === x.id ? " checked" : ""}> ${esc(x.label)}</label>`).join("")}</div>
       </fieldset>
       <button class="btn btn-secondary" type="submit">Recommend a pack</button>
     </form>
@@ -208,7 +213,7 @@ ${cameFrom ? `      <input type="hidden" name="tool" value="${esc(cameFrom.slug)
   </section>` : ""}${picker}
   <section id="developers">
     ${salesEnabled ? `<h2 class="cr-dev-h">For developers</h2>` : ""}
-    <p class="note">${salesEnabled ? 'Your key is shown once after paying and emailed to you. It pays from your own code with one header · ' : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · refund with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""}${salesEnabled ? ' · an agent that holds a crypto wallet can pay per call with no key (<a href="/how-to-pay">how to pay</a>)' : " · agents with a wallet pay per call over x402 / MPP"}</p>
+    <p class="note">${salesEnabled ? 'Your key is shown once after paying and emailed to you. It pays from your own code with one header · ' : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · refund with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> · <a href="/credits/spend">see a key\'s spend, limits and activity</a> · guides: <a href="/pay-per-call-api">a first call by card</a>, <a href="/paid-mcp-tools">our connector for Claude</a>, <a href="/guides/one-api-for-search-screenshots-pdf-ocr">search, screenshots, PDF and OCR</a>' : ""}${salesEnabled ? ' · an agent that holds a crypto wallet can pay per call with no key (<a href="/how-to-pay">how to pay</a>)' : " · agents with a wallet pay per call over x402 / MPP"}</p>
     <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:var(--sp-5) var(--sp-6);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);margin-bottom:var(--sp-3);">How it works</div>
       <div class="ml-code ml-code-wrap" data-name="the calls" style="margin:0"><pre><span style="color:var(--on-panel-faint);"># a paid tool, any language - just the header</span>

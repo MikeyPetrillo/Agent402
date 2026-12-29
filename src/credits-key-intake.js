@@ -49,3 +49,5 @@ export function creditsKeyIntake() {
     next();
   };
 }
+/** What a key says once its balance was combined into another one (src/credits-combine.js). */
+export const combinedKeyText = (keyId, baseUrl = "") => `This key stopped working because its balance was combined into the balance with key id ${keyId || "shown on your balance page"}. The money is there. Use that balance's key, or sign in at ${baseUrl}${CREDITS_BALANCE_PAGE_PATH} to issue a new key for it.`;

@@ -50,6 +50,25 @@ export const MARKER_READ_TIMEOUT_MS = 4_000;
 /** What a seller does to read its detail free, in words (no figure). */
 export const OWNER_PROOF_HOW = `Pick a secret of at least 32 letters, digits or the marks . _ ~ -, serve {"${OWNER_PROOF_FIELD}":"<the SHA-256 of the secret, in hex>"} as JSON at ${OWNER_PROOF_PATH} on the seller's own origin (under its prefix for a path seller), then call GET ${OWNER_DETAIL_PATH}?seller=<origin> with the secret in the X-Agent402-Owner-Proof header.`;
 
+/**
+ * POST of the seller status page's own form: `secret` in the body, never in the
+ * address. `render({ key, proven, refused })` answers the page's HTML. The
+ * same proof, limiter and bounds as the route below; never cached.
+ */
+export function createOwnerPageRoute({ ownerProof, limiter, sellerOf, render, notHeld }) {
+  return async (req, res) => {
+    const key = sellerOf(req);
+    if (!key) return notHeld(req, res);
+    const answer = async (status, o) => { const html = await render({ key, ...o }); return res.set("Cache-Control", "private, no-store").status(status).type("html").send(html); };
+    if (limitedWithRetryAfter(res, limiter.check(req.ip || "?"))) return answer(429, { refused: "rate" });
+    const v = await ownerProof.verify(key, req.body?.secret, { caller: req.ip || "?" });
+    if (v.ok) return answer(200, { proven: true });
+    const busy = v.reason === "busy" || v.reason === "caller-busy";
+    if (busy) res.set("Retry-After", "5");
+    return answer(busy ? 503 : 403, { refused: busy ? "busy" : v.reason });
+  };
+}
+
 const BUSY = Symbol("busy");
 const CALLER_BUSY = Symbol("caller-busy");
 
@@ -129,7 +148,8 @@ export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now()
 
 /**
  * GET OWNER_DETAIL_PATH?seller=: the seller-reputation detail, free to a caller
- * whose secret's digest the seller's origin serves; 403 with the steps and the
+ * whose secret's digest the seller's origin serves (`detail(key)`, a value or a
+ * promise of one); 403 with the steps and the
  * paid route to anyone else. Never cached, varies on the proof header.
  */
 export function createOwnerDetailRoute({ ownerProof, baseUrl, limiter, resolveKey, readiness, detail, markWarming = (res) => res, redact = (t) => t }) {
@@ -156,7 +176,7 @@ export function createOwnerDetailRoute({ ownerProof, baseUrl, limiter, resolveKe
       });
     }
     try {
-      return res.json({ ...detail(key), ownerProof: { verified: true, via: "a marker the origin serves" } });
+      return res.json({ ...await detail(key), ownerProof: { verified: true, via: "a marker the origin serves" } });
     } catch (e) {
       const status = Number(e?.statusCode) || 500;
       if (e?.retryAfter) res.set("Retry-After", String(e.retryAfter));

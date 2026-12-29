@@ -1,6 +1,6 @@
 {
   "name": "agent402-stream-tools",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Agent402 tools for use with the AI SDK by Vercel (Agentic Finance over x402 or MPP): Agent402's 500+ pay-per-call tools and skill packs as streamText and generateText tools, through four meta-tools (find/route/call/about). Formerly agent402-ai-sdk.",
   "type": "module",
   "main": "index.js",

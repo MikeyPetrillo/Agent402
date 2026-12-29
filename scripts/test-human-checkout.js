@@ -717,7 +717,7 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   if (prevSecret === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prevSecret;
   try { rmSync(subsStore); } catch { /* ignore */ }
   const serverSrc = serverSource();
-  ok(/onPaymentSession: \(session\) => \([\s\S]{0,200}session\?\.metadata\?\.product && _humanCheckout \? _humanCheckout\.fulfill\(session\.id(, \{ fresh: true \})?\)/.test(serverSrc),
+  ok(/onPaymentSession: \(session\) => \([\s\S]{0,200}session\?\.metadata\?\.product && _humanCheckout \? fulfillPaidReport\(_humanCheckout, session\.id\)/.test(serverSrc),
     "server.js wires the webhook's payment-session hook to the report store's fulfill");
   // The dispute-closed hook hands every outcome to the credits store, which
   // lifts a key only on a win and takes a lost payment off the balance
@@ -738,24 +738,25 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   // owed card refund read-back (code, not a comment that names the call).
   // Offline here, so a run without Postgres checks it too.
   const serverCode = serverSrc.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
-  ok(/^\s*_humanCheckout\.start\(\);/m.test(serverCode), "src/server.js starts the owed card refund read-back (_humanCheckout.start())");
+  ok(/^\s*_humanCheckout\.start\(\);/m.test(serverCode), "src/server.js starts the abandoned-claim sweep and the owed card refund read-back (_humanCheckout.start())");
+  ok(/stopLeases\(\);[^\n]*\n\s*try \{ _humanCheckout\?\.stop\(\);/.test(serverCode), "and stops them when it shuts down");
 }
 
 // --- a delayed payment (bank debit, stablecoin): the checkout completes with
 // the payment still processing, then checkout.session.async_payment_succeeded
 // arrives seconds later. The first answer is "processing" (never cached as
 // unpaid), the page keeps polling, and the success event generates the
-// report at once, through the same wiring server.js uses ({ fresh: true }).
+// report at once, through the hook server.js uses (fulfillPaidReport).
 {
   const { createStripeSubscriptions } = await import("../src/stripe-subscriptions.js");
   sessions.cs_async = { id: "cs_async", object: "checkout.session", mode: "payment", status: "complete", payment_status: "unpaid", payment_intent: "pi_async", customer_details: { email: "async@example.com" }, metadata: { product: "dossier", input: "AMD" } };
   const hookStripe = { ...stripe, webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } } };
   const subsStore = join(ROOT, "subscriptions-async.json");
   const serverSrc = serverSource();
-  const wired = /_humanCheckout\.fulfill\(session\.id, \{ fresh: true \}\)/.test(serverSrc);
-  ok(wired, "server.js hands the webhook's payment session to fulfill with fresh: true");
+  const { fulfillPaidReport } = await import("../src/card-reversal-hooks.js");
+  ok(/fulfillPaidReport\(_humanCheckout, session\.id\)/.test(serverSrc) && /humanCheckout\.fulfill\(sessionId, \{ fresh: true \}\)/.test(String(fulfillPaidReport)), "server.js hands the webhook's payment session to fulfill with fresh: true");
   const subs = createStripeSubscriptions({ stripe: hookStripe, baseUrl: "https://agent402.tools", storePath: subsStore,
-    onPaymentSession: (session) => (session?.metadata?.product && hc ? hc.fulfill(session.id, wired ? { fresh: true } : {}) : null) });
+    onPaymentSession: (session) => (session?.metadata?.product && hc ? fulfillPaidReport(hc, session.id) : null) });
   const prevSecret = process.env.STRIPE_WEBHOOK_SECRET;
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
   const before = genCalls;

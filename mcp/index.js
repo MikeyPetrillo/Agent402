@@ -1015,6 +1015,7 @@ function creditsRefusalText(tool, body) {
     b.reason === "insufficient" ? [`the balance is too low for it`, buyMore]
     : b.reason === "unknown" || b.reason === "malformed" ? [`the service does not recognize ${CREDITS_KEY_NAME} (it may be mistyped or cut short, or it was revoked, refunded or replaced by a newer key)`, newKey]
     : b.reason === "disabled" ? [`this credits key is switched off`, `Sign in at ${balancePage} to see why; an unspent balance stays refundable there.`]
+    : b.reason === "combined" ? [`this credits key stopped working because its balance was combined into another one${/^[0-9a-f]{12}$/.test(String(b.combinedInto)) ? ` (key id ${b.combinedInto})` : ""}`, `The money is there: use that balance's key, or sign in at ${balancePage} to issue a new key for it.`]
     : b.reason === "frozen" ? [`the balance is on hold while a payment that loaded it is reviewed`, `It pays again once the review ends; ${balancePage} shows its state.`]
     : b.reason === "over_call_limit" ? [`it is above the per-call limit${b.limitUsd != null ? ` of $${b.limitUsd}` : ""} you set on this balance`, `Change the limit at ${balancePage}.`]
     : b.reason === "over_daily_limit" ? [`it would pass the daily limit${b.limitUsd != null ? ` of $${b.limitUsd}` : ""} you set on this balance`, `It resets at 00:00 UTC; change the limit at ${balancePage}.`]

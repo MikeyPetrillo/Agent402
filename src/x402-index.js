@@ -36,7 +36,8 @@ import { createGzip, createGunzip } from "node:zlib";
 import { StringDecoder } from "node:string_decoder";
 import { createDocumentCache } from "./json-document.js";
 import { shared, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
-import { createListingsStore, listingsStoreEnabled } from "./index-listings-pg.js";
+import { createPassClock } from "./directory-pass-clock.js";
+import { createListingsStore, flushWentWell, listingsStoreEnabled } from "./index-listings-pg.js";
 import { PAYWALL_REASONS } from "./paywall-reasons.js";
 import { directoryPriceFilter, directorySort, priceFilterKeeps, sortByPrice } from "./tool-directory-price.js";
 import { trackStoreReady, leased, stateDbEnabled, stateQuery, stateDbSchema, records, importOnce, pgJsonTextMayChange, largeRowTimeoutMs, isStatementTimeout, withStateTx } from "./state-db.js";
@@ -225,6 +226,7 @@ export async function refreshIndexSideStores() {
 export async function __sideStoresSettledForTest() { await Promise.all([...sideChains.values()].map((p) => p.catch(() => {}))); }
 import { timedSync } from "./boot-timing.js";
 import { esc } from "./ledger-chrome.js";
+import { OWNER_PROOF_PATH } from "./seller-owner-proof.js";
 import { safeFetch, probePublicUrl, OUR_EGRESS_CONNECT_CODES, resolvePublicAddresses } from "./tools/fetch-guard.js";
 import { wideNetworkKey } from "./rate-limit.js";
 import { readTextCapped } from "./capped-body.js";
@@ -3311,6 +3313,7 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noA
   const unread = () => { if (!offOrigin && !reached) noAnswer?.(); return null; };
   try {
     const url = `${String(origin).replace(/(?<!\/)\/+$/, "")}${path}`;
+    const ownerProof = path === OWNER_PROOF_PATH, onOrigin = (u) => sameOrigin(u, origin) || (ownerProof && httpsOfSameHost(u, origin));
     // SSRF: `origin` is caller-supplied, so this goes through safeFetch - the
     // guarded fetcher this file already imports and the rest of the codebase
     // uses for exactly this. It asserts the URL is public, pins the connection
@@ -3332,7 +3335,7 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noA
         headers: { accept: text ? "text/plain, */*;q=0.1" : "application/json" }, maxBytes: 4096, userAgent: CRAWLER_UA, ...(timeoutMs ? { timeoutMs } : {}),
         // A marker served from another origin is never a proof (below), so a
         // redirect that leaves this origin is not followed at all.
-        beforeRedirect: (next) => { if (!sameOrigin(next, origin)) { offOrigin = true; throw new Error("the marker redirects off its origin"); } },
+        beforeRedirect: (next) => { if (!onOrigin(next)) { offOrigin = true; throw new Error("the marker redirects off its origin"); } },
       }).catch((e) => { if (e?.upstreamStatus === 404 || e?.upstreamStatus === 410 || e?.statusCode === 413) reached = true; return null; });
     if (!res) return unread();
     reached = true;
@@ -3348,9 +3351,13 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noA
     // retired by whoever it redirects to. Same rule every domain-control check
     // uses (ACME http-01, site-verification files): the proof fetch may not be
     // satisfied off-host.
+    // The owner proof is served at its own path (a trailing slash aside): a
+    // redirect into a folder of the host may be another seller's. A site that
+    // moves http to https on its own host is still itself.
+    if (ownerProof && res.finalUrl && !(onOrigin(res.finalUrl) && new URL(res.finalUrl).pathname.replace(/\/$/, "") === new URL(url).pathname)) return null;
     // A path seller's marker must also come from under its own prefix: another
     // app on the same host is not the seller.
-    if (res.finalUrl && !(sellerPrefixOf(origin) ? isUnderSeller(res.finalUrl, origin) : sameOrigin(res.finalUrl, origin))) return null;
+    if (!ownerProof && res.finalUrl && !(sellerPrefixOf(origin) ? isUnderSeller(res.finalUrl, origin) : sameOrigin(res.finalUrl, origin))) return null;
     // The owner's choice file (`text`) at the root of a host speaks for every
     // seller on it, so it is served at the root: a redirect into a path on the
     // same host may be another seller's.
@@ -3361,6 +3368,9 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noA
   } catch { return unread(); }
 }
 
+const httpsOfSameHost = (u, origin) => {
+  try { const a = new URL(u), b = new URL(origin); return a.protocol === "https:" && b.protocol === "http:" && !a.port && !b.port && a.hostname === b.hostname; } catch { return false; }
+};
 const sameOrigin = (a, b) => {
   try { return new URL(a).origin.toLowerCase() === new URL(b).origin.toLowerCase(); } catch { return false; }
 };
@@ -4305,13 +4315,18 @@ function priceKnownProjection(t) {
  *  its shape. */
 function perRequestProjection(t) {
   const perRequest = isPricedPerRequest(t), range = t?.declaredPriceRange;
+  const sold = Array.isArray(t?.observedPriceRange) && !isPricedAboveZero(t.originDeclaredPrice) && t.observedPriceRange[0] > 0 ? t.observedPriceRange : null;
+  const ranges = [range, sold].filter((r) => Array.isArray(r) && r[0] > 0 && r[1] > r[0]);
   // A row listed at one price whose seller declares that a request can cost
   // more carries the range too ($0.02 a day is $7.30 a year); one whose range
   // is a single price does not.
-  if (!perRequest && !(Array.isArray(range) && range[1] > range[0])) return {};
+  if (!perRequest && !ranges.length) return {};
   const at = perRequest && t.quoteSource === "live-402" ? Number(t.quoteObservedAt) : NaN;
   return {
     ...(perRequest ? { pricing: PRICING_PER_REQUEST } : {}),
+    // `price` is not what every request costs; the lowest price known, when one is.
+    priceVaries: true,
+    ...(ranges.length ? { priceFromUsd: microUsdToPrice(Math.min(ranges[0][0], ranges.at(-1)[0])) } : {}),
     ...(Number.isFinite(at) && at > 0 ? { priceObservedAt: new Date(at).toISOString() } : {}),
     // The lowest and highest price the seller's own OpenAPI says a request can
     // cost. Shown, never read for ranking, routing or payment.
@@ -4325,7 +4340,7 @@ function executeViaOf(t) {
   if (!hint) return null;
   return isPricedPerRequest(t) ? { ...hint, pricing: PRICING_PER_REQUEST } : hint;
 }
-export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt. declaredPriceRangeUsd, when present, is the lowest and highest price the seller's own OpenAPI declares: the price depends on the request.";
+export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt. declaredPriceRangeUsd, when present, is the lowest and highest price the seller's own OpenAPI declares: the price depends on the request. priceVaries = price is not what every request costs; priceFromUsd, when present, is the lowest price the seller declares or a registry recorded for this route.";
 function isObservedFree(t, now = Date.now()) {
   const at = Number(t?.freeObservedAt || t?.quoteRetiredAt);
   return t?.quoteSource === "live-200" && Number.isFinite(at) && at > 0 && now - at < QUOTE_MAX_AGE_MS;
@@ -7038,13 +7053,15 @@ function templateRouteSlug(route) {
   return bare.split("/").join("-");
 }
 
-export function mergeOpenapiIntoBazaar(openapiTools = [], bazaarTools = [], { allRoutes = [] } = {}) {
-  return runSteps(mergeOpenapiIntoBazaarSteps(openapiTools, bazaarTools, { allRoutes }));
+export function mergeOpenapiIntoBazaar(openapiTools = [], bazaarTools = [], { allRoutes = [], ownRoutes = [] } = {}) {
+  return runSteps(mergeOpenapiIntoBazaarSteps(openapiTools, bazaarTools, { allRoutes, ownRoutes }));
 }
 // The same merge, one step per FALLBACK_STEP_ROWS registry rows, for the
 // crawl's lane (see crawlSeller). The rows are read only and every output row
 // is new, so a turn taken between two steps cannot change a row.
-function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { allRoutes = [] } = {}) {
+// `ownRoutes`: rows ({ route }) the seller's manifest names. A path a seller's
+// document names by itself is its own route, never an instance of a template.
+function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { allRoutes = [], ownRoutes = [] } = {}) {
   if (!openapiTools.length && !allRoutes.length) {
     const copies = new Array(bazaarTools.length);
     for (let i = 0; i < bazaarTools.length; i++) {
@@ -7079,7 +7096,20 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
   // instance of an operation the seller marks unpaid/deprecated still
   // collapses — to one representative row, since its settlements are real.
   const docTemplates = allRoutes.filter((r) => String(r.route).includes("{"));
-  const collapsedDocRows = new Map(); // "METHOD template" -> first surviving row
+  const namedAlone = new Set(); // paths a document names with no placeholder
+  if (templatedOps.length || docTemplates.length) for (const list of [ownRoutes, allRoutes, openapiTools]) for (const o of list) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    const path = String(o?.route || "").split("?")[0];
+    if (path && !path.includes("{")) namedAlone.add(path);
+  }
+  // The instance a template's row stands on: the highest price, then the first
+  // path in order, never the order the registry happened to send them in (an
+  // operation with no price of its own flipped between its instances' prices).
+  const standsFor = new Map(); // operation, or "METHOD template" -> { at, b }
+  const outranks = (b, held) => {
+    const p = priceToMicroUsd(b.price) ?? -1, h = priceToMicroUsd(held.price) ?? -1;
+    return p !== h ? p > h : String(b.route) < String(held.route);
+  };
   // Each candidate list indexed once (templateIndex), on first use.
   const indexes = new Map();
   const templateMatch = (b, candidates) => {
@@ -7175,19 +7205,32 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     if (b?.methodInferred) return byRoute.get(b.route);
     return exact.get(`${b?.method} ${b?.route}`);
   };
+  // What its instances were sold at, lowest and highest, stays on the row when
+  // they differ: its one `price` is then not what every item costs.
+  const standFor = (key, b, make) => {
+    const p = priceToMicroUsd(b.price);
+    let held = standsFor.get(key), first = null;
+    if (!held) { standsFor.set(key, (held = { at: merged.length, b, lo: p, hi: p })); first = make(); }
+    else if (outranks(b, held.b)) { held.b = b; merged[held.at] = make(); }
+    if (p > 0) { held.lo = held.lo > 0 ? Math.min(held.lo, p) : p; held.hi = Math.max(held.hi ?? 0, p); }
+    if (held.lo > 0 && held.hi > held.lo) merged[held.at].observedPriceRange = [held.lo, held.hi];
+    return first;
+  };
+  const merged = [];
   const mergeRow = (b) => {
     // A stated verb joins only on verb plus route; only a guessed verb may
     // join on the route by itself.
     const o = operationFor(b);
     if (o) { used.add(o); return enrich(b, o, b.route); }
-    // Per-instance collapse, indexed operations first: the first instance
-    // becomes the operation's row (templated route, registry payment truth);
-    // every further instance of the same operation is dropped.
+    if (namedAlone.has(String(b?.route || "").split("?")[0])) return withoutRegistryContracts(b);
+    // Per-instance collapse, indexed operations first: one instance (see
+    // outranks) becomes the operation's row (templated route, registry payment
+    // truth); every other instance of the same operation is dropped.
     const t = templateMatch(b, templatedOps);
     if (t) {
-      if (used.has(t)) return null;
+      if (used.has(t) && !standsFor.has(t)) return null; // the registry names the template itself
       used.add(t);
-      return enrich(b, t, t.route);
+      return standFor(t, b, () => enrich(b, t, t.route));
     }
     // Instances of operations the document declares but we do not index
     // (unannotated in an annotated doc, deprecated): real settlements, so
@@ -7195,17 +7238,15 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     // route so it reads as the operation rather than one UUID of it.
     const d = templateMatch(b, docTemplates);
     if (d) {
-      const key = `${d.method} ${d.route}`;
-      if (collapsedDocRows.has(key)) return null;
-      const row = withoutRegistryContracts(b);
-      row.route = d.route;
-      row.slug = templateRouteSlug(d.route);
-      collapsedDocRows.set(key, row);
-      return row;
+      return standFor(`${d.method} ${d.route}`, b, () => {
+        const row = withoutRegistryContracts(b);
+        row.route = d.route;
+        row.slug = templateRouteSlug(d.route);
+        return row;
+      });
     }
     return withoutRegistryContracts(b);
   };
-  const merged = [];
   for (let i = 0; i < bazaarTools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
     const row = mergeRow(bazaarTools[i]);
@@ -10577,18 +10618,18 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     const stepsPass = (name, rows, steps, whole) => (rows > FALLBACK_PASS_TURN_ROWS
       ? crawlWalkLaned(name, { origin: originUrl, doc: `${rows}-rows` }, steps())
       : manifestPass(whole));
-    tools = await stepsPass("merge", tools.length + registryRows.length,
-      () => mergeOpenapiIntoBazaarSteps(tools, registryRows, { allRoutes: openapiRoutes || [] }),
-      () => mergeOpenapiIntoBazaar(tools, registryRows, { allRoutes: openapiRoutes || [] }));
-    // The manifest is folded in LAST and by pathname, so it can only add
-    // endpoints nobody else reported or enrich ones already known. It can
-    // never add a second row for an endpoint we already list — see
-    // mergeManifestIntoTools for the 16 -> 30 regression that proved why.
     // The seller's published example requests, for this crawl's unpaid quote
     // probes only: a local Map, never on a row or the cache entry, dropped when
     // this crawl returns (src/probe-example.js). Manifest first, then OpenAPI.
     const probeExamples = new Map();
     const manifestAsWritten = await crawlManifestRows(manifest, originUrl, { examples: probeExamples }, manifestPass);
+    tools = await stepsPass("merge", tools.length + registryRows.length,
+      () => mergeOpenapiIntoBazaarSteps(tools, registryRows, { allRoutes: openapiRoutes || [], ownRoutes: manifestAsWritten }),
+      () => mergeOpenapiIntoBazaar(tools, registryRows, { allRoutes: openapiRoutes || [], ownRoutes: manifestAsWritten }));
+    // The manifest is folded in LAST and by pathname, so it can only add
+    // endpoints nobody else reported or enrich ones already known. It can
+    // never add a second row for an endpoint we already list — see
+    // mergeManifestIntoTools for the 16 -> 30 regression that proved why.
     // One route the two documents name with different placeholders takes the
     // OpenAPI's name here, before any pass meets it, so the merges, the quotes
     // carried forward and the probe schedule all read one route.
@@ -10669,14 +10710,14 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     laneSpan(passSpan, () => cache.set(originUrl, {
       // Derivation is done: the entry keeps the slim keys its readers use,
       // and the packed document for a 304.
-      manifest: slimManifestForMemory(manifest),
+      manifest: withApiTitle(slimManifestForMemory(manifest), openapiTitleOf(openapi) ?? (openapiHash === undefined ? prev?.openapiSummary?.title : null)),
       manifestBody,
       // Kept, packed, so a 304 on the next cycle has something to reuse.
       openapiPacked,
       leftOut,
       openapiSummary: openapiTools
         ? (openapiPathCount
-            ? { paths: openapiPathCount }
+            ? { paths: openapiPathCount, ...(openapiTitleOf(openapi) ? { title: openapiTitleOf(openapi) } : {}) }
             : (prev?.openapiSummary ?? null))
         : null,
       tools,
@@ -10944,7 +10985,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       tools = await runCrawlLaneAsync(underCap.fill([]), CRAWL_SLICE_MS, meter.slice);
     } else {
       meter.rows(listed);
-      const mergeSteps = mergeOpenapiIntoBazaarSteps(openapiTools, bazaarTools, { allRoutes });
+      const mergeSteps = mergeOpenapiIntoBazaarSteps(openapiTools, bazaarTools, { allRoutes, ownRoutes: (prev?.tools || []).filter((t) => t?.manifestListed === true) });
       const merged = laned ? await meter.lane("copy", mergeSteps) : meter.sync("copy", mergeSteps);
       const vouchSteps = dropUnvouchedNonProductRoutesSteps(merged, bazaarTools, (t) => t.route);
       tools = laned ? await meter.lane("vouch", vouchSteps) : meter.sync("vouch", vouchSteps);
@@ -12518,6 +12559,19 @@ function slimManifestForPersist(m) {
   }
   out.slimmed = true;
   return out;
+}
+// Titles a framework writes when the seller wrote none.
+const DEFAULT_API_TITLE = /^(?:fast\s?api|(?:my |the )?(?:open)?api(?: docs?| documentation| reference)?|swagger(?: ui)?|express api|untitled)$/i;
+/** The title the seller gave its own API (OpenAPI info.title), or null. */
+export function openapiTitleOf(openapi) {
+  const title = openapi?.info?.title;
+  const text = typeof title === "string" ? title.trim().slice(0, 200) : "";
+  return text && !DEFAULT_API_TITLE.test(text) ? text : null;
+}
+/** A manifest that names no seller takes the title of the seller's own API. */
+function withApiTitle(m, title) {
+  if (!title || !m || typeof m !== "object" || Array.isArray(m)) return m;
+  return typeof m.name === "string" && m.name.trim() ? m : { ...m, name: title };
 }
 /** The manifest a crawled entry keeps in memory: the persisted keys, with the
  *  description as the seller wrote it (the dossier's listing check reads it
@@ -15404,7 +15458,7 @@ function sellerDetailOf(origin, v, rows = null) {
     tools: detailRows(),
   };
   if (detail.tools.some((t) => t.sellerDocsUrl)) detail.sellerDocsUrlLegend = SELLER_DOCS_URL_LEGEND;
-  if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST || t.declaredPriceRangeUsd)) detail.pricingLegend = PER_REQUEST_LEGEND;
+  if (detail.tools.some((t) => t.priceVaries || t.declaredPriceRangeUsd)) detail.pricingLegend = PER_REQUEST_LEGEND;
   return detail;
 }
 
@@ -19312,9 +19366,24 @@ async function listingRowsForOriginSliced(origin, sliceMs = LISTINGS_ROWS_SLICE_
   noteTurn("index-listings-rows", at, performance.now() - t0);
   return r.value;
 }
+// Does this process load the stored index? The server configures the directory
+// BEFORE it starts that load, so no loader yet means not begun, never done.
+// Only a process that starts none (its crawler is off) has nothing to wait for.
+let listingsWarmExpected = true;
 /** The warm load is over: no warm start is folding rows, and the state
- *  database's warm load (when this process started one) has landed. */
-const listingsWarmSettled = () => !warmStartInProgress && (!warmLoader || warmLoader.isLoaded());
+ *  database's warm load has been started and has landed. */
+const listingsWarmSettled = () => !warmStartInProgress && (warmLoader ? warmLoader.isLoaded() : !listingsWarmExpected);
+// When the warm load was first seen landed (the first pass is timed from it).
+let listingsWarmAt = null;
+const noteListingsWarm = () => { if (listingsWarmAt === null && listingsWarmSettled()) listingsWarmAt = Date.now(); return listingsWarmAt; };
+// How long the directory has been starting, over restarts too: said every few
+// minutes until this process's first pass is complete.
+let listingsPassClock = null, listingsPassTimer = null;
+function noteListingsPass() {
+  if (!listingsPassClock) return;
+  if (noteListingsWarm() === null || listings.backfillPending() > 0) { void listingsPassClock.starting(); return; }
+  void listingsPassClock.completed();
+}
 // host -> the origins whose documents permanently redirect to it, kept as
 // entries are marked: their rows are listed or not by the state of THAT host's
 // entry (movedAway), so a change there marks them too.
@@ -19342,10 +19411,10 @@ function listingsChanged(origin) {
   listings.markDirty(origin, { backfill: !listingsWarmSettled() });
   scheduleListingsFlush();
 }
-// A flush that wrote nothing it tried (the database away, or one origin whose
-// write keeps failing) is retried after a doubling delay, 1 s to 60 s, reset
-// by a flush with no failure. The first failure is logged, then at most one
-// line per step of the delay.
+// A flush that ended early (the database away), or whose every write failed, is
+// retried after a doubling delay, 1 s to 60 s, reset by one that landed
+// something: a seller the database refuses never slows the others down. The
+// first failure is logged, then at most one line per step of the delay.
 const LISTINGS_RETRY_MIN_MS = 1_000;
 const LISTINGS_RETRY_MAX_MS = 60_000;
 let listingsRetryMs = 0;
@@ -19355,17 +19424,25 @@ function noteListingsFlush(ok, why = "") {
   if (step !== listingsRetryMs) console.warn(`[listings] flush ${why || "failed"}; next try in ${Math.round(step / 1000)} s`);
   listingsRetryMs = step;
 }
+let listingsFlushAt = 0;
 function scheduleListingsFlush(delayMs = listingsRetryMs || LISTINGS_FLUSH_MS) {
+  // A flush set for when a refused seller's wait is over comes sooner for a new change.
+  if (listingsFlushTimer && Date.now() + delayMs < listingsFlushAt) { clearTimeout(listingsFlushTimer); listingsFlushTimer = null; }
   if (!listingsFlushTimer) {
+    listingsFlushAt = Date.now() + delayMs;
     listingsFlushTimer = setTimeout(contained("index-listings-flush", () => {
       listingsFlushTimer = null;
       // Origins marked while a flush ran (or left by a failed write) wait for
       // the next one, scheduled here, so the backfill's tail never waits on a
       // later crawl change to be written.
       listings.flush()
-        .then((r) => noteListingsFlush(!(r && r.failed > 0), r && r.failed ? `left ${r.failed} write(s) unwritten` : ""),
+        .then((r) => noteListingsFlush(flushWentWell(r), r && r.failed ? `left ${r.failed} write(s) unwritten` : ""),
           (e) => noteListingsFlush(false, `failed: ${String(e?.message || e).slice(0, 120)}`))
-        .finally(() => { if (listings.pending() > 0) scheduleListingsFlush(); });
+        .finally(() => {
+          noteListingsPass();
+          const due = listings.dueInMs();
+          if (due !== null) scheduleListingsFlush(Math.max(due, listingsRetryMs || LISTINGS_FLUSH_MS));
+        });
     }), delayMs);
     listingsFlushTimer.unref?.();
   }
@@ -19379,20 +19456,18 @@ export function _noteListingsFlushForTest(ok, why) { noteListingsFlush(ok, why);
  * boot with the server's own origin, which is never listed; every origin
  * already cached is marked, so the first flush is the backfill (an origin
  * whose stored rows already match is a hash compare, not a write).
+ * `warmLoad: false` says this process never starts the warm load: it waits for
+ * none, and its passes say nothing about how long the directory is starting.
  */
-export function configureListingsStore({ excludeOrigin = "", ourTools = null } = {}) {
+export function configureListingsStore({ excludeOrigin = "", ourTools = null, warmLoad = true } = {}) {
   if (!listingsStoreEnabled()) return false;
+  listingsWarmExpected = warmLoad;
   listingsSelf = String(excludeOrigin || "").replace(/\/+$/, "").toLowerCase();
   if (!listings) {
     listings = createListingsStore({
       // Built in slices, each timed as an `index-listings-rows` turn: a stall
       // inside one names it (src/active-jobs.js).
       rowsForOrigin: (origin) => listingRowsForOriginSliced(origin),
-      keyForOrigin: (origin) => {
-        if (origin === listings?.oursOrigin) return listings.oursListing().sellerKey || null;
-        const v = cache.get(origin);
-        return v ? (servedSellerNameOn(v, v?.manifest?.name, origin) || origin) : null;
-      },
       // A stored row may carry the seller name an earlier build wrote (before
       // envelope-only): the visible name is read again from the origin, the
       // host we crawled, never from the stored body.
@@ -19405,6 +19480,12 @@ export function configureListingsStore({ excludeOrigin = "", ourTools = null } =
   if (Array.isArray(ourTools)) listings.setOurs(ourTools);
   for (const origin of cache.keys()) { noteRedirecter(origin); listings.markDirty(origin, { backfill: true }); }
   if (cache.size) scheduleListingsFlush();
+  if (warmLoad && !listingsPassClock) {
+    listingsPassClock = createPassClock();
+    listingsPassTimer = setInterval(contained("index-listings-pass", noteListingsPass), 60_000);
+    listingsPassTimer.unref?.();
+    noteListingsPass();
+  }
   if (!listingsReconcileTimer) {
     // Stored origins the cache no longer holds are removed: first a few
     // minutes after boot (the backfill has written by then), then hourly.
@@ -19448,6 +19529,17 @@ export function directoryReadiness() {
   if (!listingsOn() || !base.ready) return base;
   if (listingsWarmSettled() && listings.backfillPending() === 0) return base;
   return { ...base, ready: false, state: "warm-start", retryAfterSeconds: 5 };
+}
+/** /api/gateway-status `directorySaving`: ok; starting (the first pass after a
+ *  restart is still running); stuck (savingStatus, src/index-listings-pg.js:
+ *  the first pass is overdue, nothing lands, or many sellers are refused); off
+ *  where the directory is not kept in the database. The word publicly; counts,
+ *  times and the last error for the operator. */
+export function directorySavingStatus({ full = false } = {}) {
+  if (!listingsOn()) return { status: "off" };
+  noteListingsPass();
+  const s = listings.savingStatus({ warmAt: noteListingsWarm(), bootAt: listingsPassClock?.bootAt ?? null, startingSince: listingsPassClock?.since() ?? null });
+  return full ? { ...s, lastPassAt: listingsPassClock?.passedAt() ? new Date(listingsPassClock.passedAt()).toISOString() : null } : { status: s.status };
 }
 /** Test hooks. */
 export function _listingsStoreForTest() { return listings; }

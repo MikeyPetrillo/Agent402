@@ -74,11 +74,11 @@ ok(!b.over(2200), "the window rolls: a second later the budget is free again");
   ok(/discoveryCpuBudget\.over\(\) && !\(await discoveryBudgetGrace\.admit\(\)\)/.test(src), "the search path waits at the shared budget before it sheds");
 }
 ok(shouldShedFree({ inFlight: 0, lagMs: 0 }) === null, "a healthy server sheds nothing");
-ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 4, now: Date.now() + 120_000 }) === "lag", "a saturated event loop sheds free traffic (after the boot warm-up)");
+ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 4, now: Date.now() + 360_000 }) === "lag", "a saturated event loop sheds free traffic (after the boot warm-up)");
 ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 4 }) === null, "lag does not shed during the boot warm-up");
-ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 0, now: Date.now() + 120_000 }) === null, "one freeze that has ended (the next tick on time) sheds nothing: no 503s after a boot stall");
-ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 1, now: Date.now() + 120_000 }) === null, "the requests queued behind ONE stall are served, not shed (the stall tick itself is the only late one)");
-ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 2, now: Date.now() + 120_000 }) === null, "two late ticks are not saturation either");
+ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 0, now: Date.now() + 360_000 }) === null, "one freeze that has ended (the next tick on time) sheds nothing: no 503s after a boot stall");
+ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 1, now: Date.now() + 360_000 }) === null, "the requests queued behind ONE stall are served, not shed (the stall tick itself is the only late one)");
+ok(shouldShedFree({ inFlight: 0, lagMs: 5000, lateTicks: 2, now: Date.now() + 360_000 }) === null, "two late ticks are not saturation either");
 ok(shouldShedFree({ inFlight: 10_000, lagMs: 0 }) === "inflight", "too many requests in flight sheds free traffic");
 process.env.LOAD_SHED = "off"; ok(shouldShedFree({ inFlight: 10_000, lagMs: 5000, lateTicks: 4 }) === null, "LOAD_SHED=off disables it"); delete process.env.LOAD_SHED;
 

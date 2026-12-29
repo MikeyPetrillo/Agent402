@@ -222,7 +222,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
 - **Deploy selectors:** the render worker and `decide` redeploy from CI only when the pushed range
   touches their paths (`scripts/worker-deploy-paths.js`, `scripts/decide-deploy-paths.js`: image
   inputs, import closure, and for decide its export row format and kit); an unreadable or capped
-  diff, or a check that fails, redeploys.
+  diff, or a check that fails, redeploys. The render worker's upload is the job `render-worker`, after
+  `deploy`: it is tried again (three tries) only when the host answers "failed to fetch snapshot", its
+  failure fails the run, and no job waits on it; "Re-run failed jobs" uploads it again on its own.
 - **Release queue:** `deploy.yml` runs in two concurrency groups per branch. Pushes, pull requests
   and a dispatch with mode `deploy` or `publish` share `deploy-<ref>`; every other dispatch mode
   shares `deploy-dispatch-<ref>`, so a manual pass neither holds a merge's run nor replaces it
@@ -616,6 +618,17 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   headers, its ETag and an `Age` header, instead of a 503. A copy older than
   `DISCOVERY_SNAPSHOT_MAX_AGE_MS` (default one hour) or none since boot is shed as before. Counts
   on `/__operator/perf.json` (`discoverySnapshots`; `scripts/test-discovery-snapshots.js`).
+- **Pages while a new server warms:** the gate's lag rule waits `SHED_LAG_WARMUP_MS` (default five
+  minutes from process start; a backlog of `SHED_WARMUP_LAG_INFLIGHT` still sheds). From listen the
+  server reads its own sitemap pages over the loopback, one at a time, then every 10 minutes
+  (`src/kept-pages.js`; `KEPT_PAGES=on|off`, on by default in a production boot; chain pages, API
+  addresses and `/status` left out), and answers a GET or HEAD for HTML with no query from the copy
+  while the loop is saturated. Only its own reads are kept, so no copy holds a visitor's ad; a copy
+  is sent only on the canonical host and while the running ads are as they were when it was read; a
+  `no-store` page is not kept; a copy is at most an hour old. A page that waits on a slow reading
+  uses `inHandWithin` (`src/in-hand.js`) and goes out without it, `max-age=5`; its copy (`markThin`) is
+  read again every minute, on a saturated loop too, until it is whole. The first MPP discovery and crawl
+  wait 5 minutes when a stored copy is loaded (`scripts/test-boot-pages.js`).
 - **Search refusals:** `src/discovery-refusals.js` counts every search `/api/find` and `/api/route`
   turn away, per UTC day, by route and rule (`load-gate`, `client-rate`, `client-compute`,
   `shared-compute`, `inflight`, `deadline`) under a keyed, day-scoped digest of the limiter's client

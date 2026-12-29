@@ -207,6 +207,15 @@ export function buildNewKeyEmail({ keyId, accountUrl }) {
   const text = `${subject}\n\n${lead}\n\nYour balance page: ${accountUrl}\n\n${why}\n\nAgent402`;
   return { subject, html, text };
 }
+/** Two balances were combined on the page: which key stopped and which one holds the money. */
+export function buildCombinedEmail({ keepId, moveId, movedUsd, balanceUsd, finalUsd = 0, accountUrl }) {
+  const subject = "Two of your Agent402 credits balances were combined";
+  const lead = `The balance with key id ${moveId} ($${Number(movedUsd).toFixed(2)}) was combined into the balance with key id ${keepId}, which now holds $${Number(balanceUsd).toFixed(2)}. The key of ${moveId} no longer works; use the key of ${keepId}. Combining costs nothing. ${Number(finalUsd) > 0 ? `$${Number(finalUsd).toFixed(2)} of the balance was bought from a wallet: that part is final and is not refunded on request. A refund of the rest` : "A refund of the unspent balance"} still goes back to the payment methods that paid.`;
+  const why = "If that was not you, sign in to your balance page and issue a new key, then reply to this email.";
+  const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${mailP(mailLink(accountUrl, "Your balance page"))}${mailFine(escapeHtml(why))}`);
+  const text = `${subject}\n\n${lead}\n\nYour balance page: ${accountUrl}\n\n${why}\n\nAgent402`;
+  return { subject, html, text };
+}
 
 /**
  * @param {object} d
@@ -605,8 +614,13 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, mail
     const m = buildNewKeyEmail({ keyId, accountUrl });
     return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
   }
+  function sendCombinedNotice({ email, ...n }) {
+    if (!email) return Promise.resolve(false);
+    const m = buildCombinedEmail({ ...n, accountUrl });
+    return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
+  }
 
-  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, sessionSource, clearPack, signedInWithin, signOut, endSessionsFor, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendRefundNotice, sendNewKeyNotice, enabled: () => Boolean(secret) };
+  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, sessionSource, clearPack, signedInWithin, signOut, endSessionsFor, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendRefundNotice, sendNewKeyNotice, sendCombinedNotice, enabled: () => Boolean(secret) };
 }
 
 // ---- HTTP ---------------------------------------------------------------------
@@ -725,6 +739,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     responseOnce(res, "close", () => { if (res.writableFinished) noteDelivered(left.signal); left.abort(); });
     try {
       const keyIds = (await credits.balancesForEmail(email)).map((b) => b.keyId);
+      // Several at once: only which of them are this account's (the page names no other).
+      if (Array.isArray(req.body?.presses)) return res.json({ mine: await start.mine({ keyIds, presses: req.body.presses }) });
       const r = await start.again({ keyIds, pressId: req.body?.press, slug: String(req.body?.slug || ""), signal: left.signal });
       if (!res.writableEnded && !res.destroyed) res.status(r.status).json(r.body);
     } catch (e) {
@@ -932,6 +948,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const id = keyIdOf(req.body?.key);
     const r = id ? await credits.revokeFor(id, email) : { status: "unknown" };
     if (r.status === "in_flight") return res.status(409).set("Retry-After", "60").json({ error: "A top-up of this key is being confirmed. Nothing changed; revoke it again in a minute.", reason: "in_flight" });
+    if (r.status === "combined") return res.status(409).json({ status: "combined", combinedInto: r.combinedInto, error: `This key already stopped: its balance was combined into the balance with key id ${r.combinedInto}. Nothing changed. To stop that one, revoke its key.` });
     if (r.status !== "revoked") return res.status(404).json({ error: "No balance with that id is on this account." });
     res.json({ ...r, message: "The key is revoked and no longer works. The unspent balance stays refundable to the payment method that paid, from this page." });
   });
@@ -943,11 +960,12 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     promotional: () => `${STARTER_NO_CASH_SENTENCE} Nothing was refunded, and the balance keeps working.`,
     pending: (r) => (r.awaitingApproval === true ? refundAwaitingApprovalSentence(r) : `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded${r.finalUsd > 0 ? "" : " and the balance is closed"}, but the refund has not gone through yet. Ask again to retry; if it still cannot be sent, we refund it by hand.${r.finalUsd > 0 ? ` ${walletFinalStays(r.finalUsd)}` : ""}`),
     in_flight: () => "A call or a top-up on this balance is still being completed; ask again when it ends. Nothing moved.",
+    combined: (r) => `This balance was combined into the balance with key id ${r.combinedInto}; ask for the refund there. Nothing moved.`,
     disputed: () => "The payment for this balance is under a dispute, so the dispute settles what goes back to the card.",
     blocked: () => REFUND_HELD_SENTENCE,
     unknown: () => "No balance with that id is on this account.",
   };
-  const REFUND_HTTP = { refunded: 200, nothing_to_refund: 200, promotional: 200, wallet_final: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 404 };
+  const REFUND_HTTP = { refunded: 200, nothing_to_refund: 200, promotional: 200, wallet_final: 200, pending: 202, in_flight: 409, combined: 409, disputed: 409, blocked: 403, unknown: 404 };
   app.post(`${ACCOUNT_PATH}/refund`, async (req, res, next) => {
     if (!salesOn()) return next();
     noStore(res);
@@ -977,7 +995,50 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     try { r = id ? await credits.issueNewKey(id, email) : { status: "unknown" }; }
     catch (e) { log(`[credits-account] new key failed: ${String(e?.message || e).slice(0, 160)}`); return res.status(503).json({ status: "error", error: "Could not issue a new key right now; the current key still works. Retry shortly." }); }
     if (r.status === "issued") return res.json(r);
+    if (r.status === "combined") return res.status(409).json({ status: r.status, error: `This balance was combined into the balance with key id ${r.into}. Issue the new key there.` });
     res.status(r.status === "in_flight" ? 409 : 404).json({ status: r.status, error: r.status === "in_flight" ? "A call on this balance is still running; try again when it ends. The current key still works." : "No balance with that id is on this account." });
+  });
+  // COMBINE TWO BALANCES (src/credits.js combineBalances): `keep` is the key
+  // id that stays, `move` the one whose money moves into it. Without
+  // `confirm: true` it answers what would change and moves nothing. It stops
+  // a key, so it needs the fresh sign-in a new key does.
+  const COMBINE_KEPT = "Nothing changed and both keys still work.";
+  const COMBINE_SAID = {
+    same: () => "Pick two different balances.",
+    unknown: () => "No balance with that id is on this account.",
+    closed: () => "One of these balances is closed or on hold, so they cannot be combined. Nothing changed.",
+    starter: () => `A starter balance is a free trial, not credits you bought, so it cannot be combined. ${COMBINE_KEPT}`,
+    in_flight: () => `A call or a top-up on one of these balances is still being completed. ${COMBINE_KEPT} Try again in a minute.`,
+    refund: () => `A refund is recorded on one of these balances, so they cannot be combined this way. ${COMBINE_KEPT} If the refund is finished, try keeping the other balance.`,
+    disputed: () => `A payment on one of these balances is under review or in a dispute. ${COMBINE_KEPT} Try again once it is settled.`,
+    campaign: () => `One of these balances is paying for a sponsored listing that is still running. ${COMBINE_KEPT} Try again when it ends.`,
+    listed: () => `One of these balances has not been used for years and is listed for a state unclaimed-property report. ${COMBINE_KEPT} Write to us and we will sort it out.`,
+    use: () => `One of these balances was bought for personal use and the other for business use, so they stay separate. ${COMBINE_KEPT}`,
+    tax: (r) => (r.why === "tax_pending" ? `The tax number on these balances is not confirmed by the tax authority yet, so they stay separate for now. ${COMBINE_KEPT} Try again once it is confirmed.`
+      : r.why === "tax_id" ? `These balances have different tax numbers on record, so they stay separate for tax. ${COMBINE_KEPT}`
+        : `These balances were billed in different places, so they stay separate for tax. ${COMBINE_KEPT}`),
+    over_cap: (r) => `Together these balances hold $${r.sumUsd.toFixed(2)}, and one balance can hold at most $${r.capUsd.toFixed(2)}. ${COMBINE_KEPT}`,
+    ready: (r) => `$${r.movedUsd.toFixed(2)} will move, and the balance you keep will hold $${r.balanceUsd.toFixed(2)}.`,
+    combined: (r) => `$${r.movedUsd.toFixed(2)} moved. The balance you kept holds $${r.balanceUsd.toFixed(2)}, and the other key no longer works.`,
+  };
+  const COMBINE_HTTP = { ready: 200, combined: 200, same: 400, unknown: 404 };
+  app.post(`${ACCOUNT_PATH}/combine`, async (req, res, next) => {
+    if (!salesOn()) return next();
+    noStore(res);
+    if (refuseCross(req, res)) return;
+    const email = await who(req, res);
+    if (!email) return;
+    if (limited(req, res)) return;
+    const fresh = await account.signedInWithin(readCookie(req, ACCOUNT_COOKIE), NEW_KEY_FRESH_SIGN_IN_MS).catch(() => false);
+    if (!fresh) return res.status(403).json({ status: "sign_in_again", error: `Combining balances needs a fresh sign-in: sign in again with a new code, then combine them within ${NEW_KEY_FRESH_SIGN_IN_MS / 60_000} minutes. ${COMBINE_KEPT}`, signIn: `${ACCOUNT_PATH}` });
+    const keep = keyIdOf(req.body?.keep), move = keyIdOf(req.body?.move);
+    let r;
+    try { r = keep && move ? await credits.combineBalances(keep, move, email, { plan: req.body?.confirm !== true }) : { status: "unknown" }; }
+    catch (e) { log(`[credits-account] combine failed: ${String(e?.message || e).slice(0, 160)}`); return res.status(503).set("Retry-After", "10").json({ status: "error", error: "We could not confirm that the balances were combined. Your money is safe. Reload this page to see your balances, and send this again if both are still open: it is only ever done once." }); }
+    const said = (COMBINE_SAID[r.status] || COMBINE_SAID.closed)(r);
+    const http = COMBINE_HTTP[r.status] || 409;
+    if (r.status === "in_flight") res.set("Retry-After", "60");
+    res.status(http).json({ ...r, ...(http === 200 ? { message: said } : { error: said }) });
   });
   app.post(`${ACCOUNT_PATH}/low-notice`, async (req, res, next) => {
     if (!salesOn()) return next();

@@ -47,7 +47,7 @@ export const FIND_PHRASES = Object.freeze({
   "json-diff": "what changed between two api responses; compare two config objects; find fields that differ in two payloads; spot added and removed keys",
   "json-query": "get one nested field out of a payload; pluck a value from a big object; read items[0].name from a response",
   "slugify": "make a permalink from a title; turn a headline into a web address ending; remove accents and spaces for a filename",
-  "case": "change variable naming style; convert to camelcase; make all letters capital; turn column names into underscores; capitalize every word in a title",
+  "case": "change variable naming style; convert to camelcase; make all letters capital; text in capital letters; write it in all caps; turn column names into underscores; capitalize every word in a title",
   "text-stats": "how long will this take to read; word count of my essay; how many sentences and paragraphs; length of a blog post in minutes",
   "keywords": "what terms come up most in this document; find the main topics of a text; suggest tags for a post; most frequent words",
   "text-diff": "what changed between two drafts; compare two versions of a file; show added and removed lines; spot edits between documents",

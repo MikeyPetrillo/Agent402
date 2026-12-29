@@ -36,6 +36,8 @@ export const MINIMAL_FOOTER = `<footer style="border-top:1px solid var(--hairlin
 const pageHead = (title) => `<header class="page-head"><h1>${esc(title)}</h1></header>`;
 
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
+// What a balance holds, in whole cents and never more than it holds: $1.996 reads $1.99.
+const heldUsd = (n) => usd(Math.floor(Number(n || 0) * 100 + 1e-6) / 100);
 const ERR_ID = "oc-err";
 // The cap the form suggests: never more than the balance it would be spent from.
 const suggestedCap = (capUsd, balanceUsd) => Math.min(Number(capUsd), Math.floor(Number(balanceUsd || 0) * 100 + 1e-6) / 100 || Number(capUsd));
@@ -118,7 +120,7 @@ export function consentPage(baseUrl, v) {
       <form method="post" action="${OAUTH_CONSENT_PATH}">
         ${hidden(rid, csrf, "approve", false)}
         <div class="oc-pick" role="radiogroup" aria-label="Balance">
-          ${usable.map((b, i) => `<label><input type="radio" name="keyId" value="${esc(b.keyId)}"${i === 0 ? " checked" : ""}> ${esc(balanceName(b, usable))}: ${esc(usd(b.balanceUsd))}</label>`).join("")}
+          ${usable.map((b, i) => `<label><input type="radio" name="keyId" value="${esc(b.keyId)}"${i === 0 ? " checked" : ""}> ${esc(balanceName(b, usable))}: ${esc(heldUsd(b.balanceUsd))}</label>`).join("")}
         </div>
         <label class="flabel" for="oc-cap" style="margin-top:var(--sp-3h)">Daily spending cap (USD, UTC day)</label>
         <div class="field"><input id="oc-cap" name="capUsd" inputmode="decimal" value="${esc(suggestedCap(capUsd, usable[0].balanceUsd).toFixed(2))}" required${tie()}></div>

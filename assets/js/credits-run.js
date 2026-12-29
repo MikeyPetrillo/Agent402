@@ -100,13 +100,20 @@
     if (!slug && list.length > 1) waiting(host, before, list.slice(1));
     return one;
   }
-  function waiting(host, before, list) {
+  // Another person may have left runs in this browser: only this account's are named.
+  function waiting(host, before, all) {
+    fetch(API + "/again", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ presses: all.map(function (r) { return { press: r.press, slug: r.tool }; }) }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { var list = all.filter(function (r) { return j.mine && j.mine.indexOf(r.press) >= 0; }); if (list.length) say(list); })
+      .catch(function () {});
+    function say(list) {
     var tools = list.map(function (r) { return r.tool; }).filter(function (t, i, all) { return all.indexOf(t) === i; });
     var p = el("p", (list.length === 1 ? "1 more answer" : list.length + " more answers") + " not seen yet: ", "cx-waiting"), as = [];
     tools.forEach(function (t, i) { var a = link(nameOf(t), "/tools/" + encodeURIComponent(t) + "#run-with-credits"); as.push(a); if (i) p.appendChild(document.createTextNode(", ")); p.appendChild(a); });
     p.appendChild(document.createTextNode(list.length === 1 ? ". Open it to look." : ". Open each to look."));
-    host.insertBefore(p, before || null);
+    host.insertBefore(p, before && before.parentNode === host ? before : null);
     window.a402CreditsRun.tools(tools).then(function (names) { as.forEach(function (a, i) { a.textContent = nameOf(tools[i], names); }); }).catch(function () {});
+    }
   }
   function showRun(host, before, v, more, name) {
     var title = more ? "An earlier answer" : "Your last answer";
@@ -130,7 +137,8 @@
         }); })
         .then(function (j) {
           if (gone) return;
-          var tool = j.name || name || nameOf(v.tool), what = tool + ", " + new Date(v.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + ". ";
+          // The server names the tool of a run on this account; no other run is named.
+          var tool = j.name || name || "Your run", what = (j.name || name ? tool + ", " : "") + new Date(v.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + ". ";
           if (j._status === 200 && (j.answer || j.shown)) {
             h.textContent = title;
             said.className = "cx-said"; said.textContent = what + (j.chargedUsd != null ? money(j.chargedUsd) + " charged, once." : "");
@@ -140,6 +148,8 @@
           var unknown = j.unknown && !j.name;
           // Seen before and no longer held: nothing to tell.
           if (v.seen && j._status !== 429 && !j.working) { if (j._status < 500 && j._status !== 401 || j.name) pressOver(v.press); close(); return; }
+          // Not this account's, and not left by this tab: another person's, so nothing is said.
+          if (unknown && Date.now() - v.at >= 20000 && ownRuns(runs()).indexOf(v.press) < 0) { close(); return; }
           // Pressed a moment ago: it may still be on its way to us.
           if (unknown && Date.now() - v.at < 20000 && tries++ < 6) { setTimeout(ask, 4000); return; }
           box.hidden = false;
@@ -151,8 +161,8 @@
           }
           h.textContent = more ? "An earlier run" : "Your last run";
           said.className = "cx-said";
-          if (j._status === 401) { said.textContent = "Sign in to see the answer of the run you left. "; said.appendChild(link("Sign in", "/credits/account?tool=" + encodeURIComponent(v.tool))); return; }
-          if (unknown) { said.textContent = what + "We have no record of this run on this account, so it most likely never reached us. A charge would show on your balance."; told(); return; }
+          if (j._status === 401) { said.textContent = "Sign in to see the answer of the run you left. "; said.appendChild(link("Sign in", "/credits/account" + (name ? "?tool=" + encodeURIComponent(v.tool) : ""))); return; }
+          if (unknown) { said.textContent = what + "We have no record of this run on this account, so it most likely never reached us. A charge would show on your balance."; box.setAttribute("data-told", ""); return; } // not marked seen: it may be another person's
           said.textContent = what + (j.error || "It could not be read right now.");
           // Its own end, whatever it was, is told; a fault of ours is asked again next time.
           if (j._status < 500 || j.name) told();
@@ -216,9 +226,14 @@
     if (v.length > 2000 && /^[A-Za-z0-9+\/=]+$/.test(v)) return ["application/octet-stream", v];
     return null;
   }
-  // The name a file answer gives itself, as a plain file name.
+  // The name a file answer gives itself, as a plain file name. Marks nobody can
+  // see are taken out first (control characters, a soft hyphen, zero-width and
+  // text-direction marks, fillers, variation selectors, tag characters): one can
+  // make "receipt.exe" read as "receiptexe." or as another file's name.
+  var UNSEEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]|\udb40[\udc00-\udfff]/g;
   function fileName(o) {
     var n = o && (o.filename || o.fileName);
+    if (typeof n === "string") n = n.slice(0, 1000).replace(UNSEEN, "").trim();
     return typeof n === "string" && /^[^\/\\:*?"<>|\u0000-\u001f]{1,120}$/.test(n) && n.charAt(0) !== "." ? n : "";
   }
   function words(v, files, pad, depth, holder) {

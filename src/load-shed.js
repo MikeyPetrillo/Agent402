@@ -20,7 +20,7 @@
 // loopback replay, the Stripe webhook, every priced catalog route and the /v1
 // gateway, paid or unpaid - the unpaid 402 is the first step of a purchase.
 
-import { recentLagMs, lateTicksRecent } from "./loop-lag.js";
+import { recentLagMs, lateTicksRecent, BOOT_STALL_MS } from "./loop-lag.js";
 
 const BUDGET_WINDOW_MS = 1000;
 
@@ -144,13 +144,23 @@ export const FREE_SHED_COUNTERS = ["discoveryBudget", "discoveryInflight", "disc
 // sheds only while requests are also backed up (WARMUP_LAG_INFLIGHT in
 // flight): boot work saturates the loop with few requests waiting, a flood
 // saturates it with many. The in-flight ceiling applies from the start.
+// The warm-up is five minutes from process start, the time the loop monitor
+// also counts as a boot (src/loop-lag.js BOOT_STALL_MS). It was 60 s, and a
+// deploy's readiness holds traffic back for 40 to 50 s of that
+// (src/health-ready.js), so it ended seconds after the first visitor came while
+// the index warmed for minutes more, when pages that render in milliseconds
+// would still be refused.
 const STARTED_AT = Date.now();
-const LAG_WARMUP_MS = Number(process.env.SHED_LAG_WARMUP_MS ?? 60_000);
+const LAG_WARMUP_MS = Number(process.env.SHED_LAG_WARMUP_MS ?? BOOT_STALL_MS);
 const WARMUP_LAG_INFLIGHT = Number(process.env.SHED_WARMUP_LAG_INFLIGHT) || Math.max(1, Math.round(INFLIGHT_SHED / 4));
 const LATE_TICKS_TO_SHED = 3;
+/** Whether the event loop is held most of the time, whatever is shed for it. */
+export function loopSaturated({ lagMs = recentLagMs(), lateTicks = lateTicksRecent(LAG_SHED_MS / 2) } = {}) {
+  return lagMs >= LAG_SHED_MS && lateTicks >= LATE_TICKS_TO_SHED;
+}
 export function shouldShedFree({ inFlight = 0, lagMs = recentLagMs(), lateTicks = lateTicksRecent(LAG_SHED_MS / 2), now = Date.now() } = {}) {
   if (String(process.env.LOAD_SHED || "").toLowerCase() === "off") return null;
-  const saturated = lagMs >= LAG_SHED_MS && lateTicks >= LATE_TICKS_TO_SHED;
+  const saturated = loopSaturated({ lagMs, lateTicks });
   if (saturated && (now - STARTED_AT >= LAG_WARMUP_MS || inFlight >= WARMUP_LAG_INFLIGHT)) return "lag";
   if (inFlight >= INFLIGHT_SHED) return "inflight";
   return null;

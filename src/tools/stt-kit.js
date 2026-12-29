@@ -898,19 +898,28 @@ function makeHandler(tierSlug) {
  */
 export function makeMultipartHandler(tierSlug) {
   return async (_input, req) => {
-    const ct = req?.headers?.["content-type"] || "";
-    const body = req?.body;
-    if (!/^multipart\/form-data/i.test(String(ct)) || !Buffer.isBuffer(body)) {
-      throw bad(`This route takes OpenAI's transcription wire: multipart/form-data with a "file" part (and an optional "language"). To transcribe a URL instead, POST JSON {"url":"..."} to ${tierSlug === "transcribe-pro" ? "/api/transcribe-pro" : "/api/transcribe"}.`);
-    }
-    const { fields, file } = parseMultipartFile(body, ct);
-    if (!file) throw bad('multipart body has no "file" part');
-    const language = typeof fields.language === "string" && fields.language ? fields.language : undefined;
-    const format = formatFlag(fields.format);
-    const diarize = onDiarizeModel(tierSlug, diarizeFlag(fields.diarize) || format === "srt", null);
-    refuseUnservedFields(fields, req);
+    const { file, language, diarize, format } = readTranscriptionUpload(req, tierSlug);
     return withSrt(await transcribePrepared(await prepareAudioWithinCap(file.buf, file.filename, tierSlug, req, { diarize }), tierSlug, language, diarize, req), format);
   };
+}
+
+/** The upload a transcription wire call carries, read and checked: everything
+ *  the handler refuses before it decodes the audio. Pure and synchronous, so
+ *  a payment gate reads the same verdict ahead of its round trip
+ *  (`validateUpload`, src/handler-input.js preValidateInput). */
+function readTranscriptionUpload(req, tierSlug) {
+  const ct = req?.headers?.["content-type"] || "";
+  const body = req?.body;
+  if (!/^multipart\/form-data/i.test(String(ct)) || !Buffer.isBuffer(body)) {
+    throw bad(`This route takes OpenAI's transcription wire: multipart/form-data with a "file" part (and an optional "language"). To transcribe a URL instead, POST JSON {"url":"..."} to ${tierSlug === "transcribe-pro" ? "/api/transcribe-pro" : "/api/transcribe"}.`);
+  }
+  const { fields, file } = parseMultipartFile(body, ct);
+  if (!file) throw bad('multipart body has no "file" part');
+  const language = typeof fields.language === "string" && fields.language ? fields.language : undefined;
+  const format = formatFlag(fields.format);
+  const diarize = onDiarizeModel(tierSlug, diarizeFlag(fields.diarize) || format === "srt", null);
+  refuseUnservedFields(fields, req);
+  return { file, language, diarize, format };
 }
 
 // Listed after RETRY_NOTE on the upload wires: a 402 listing cut to its budget ends on a whole
@@ -1026,6 +1035,7 @@ export const STT_TOOLS_BASE = [
       inputSchema: { type: "object", required: ["file"], properties: { file: { type: "string", format: "binary", description: "The audio file, as a multipart part named `file`" }, language: { type: "string", description: "Optional ISO-639-1 hint" }, diarize: { type: "string", description: "\"true\" for speaker labels, word timestamps and language_confidence (the scribe-v2 model)" }, format: FORMAT_FIELD } },
       output: { example: { text: "Example transcript.", duration: 3.2, model: "gpt-transcribe" }, optional: OPTIONAL_OUTPUT },
     },
+    validateUpload: (req) => { readTranscriptionUpload(req, "transcribe"); },
     handler: makeMultipartHandler("transcribe"),
   },
   {
@@ -1045,6 +1055,7 @@ export const STT_TOOLS_BASE = [
       inputSchema: { type: "object", required: ["file"], properties: { file: { type: "string", format: "binary", description: "The audio file, as a multipart part named `file`" }, language: { type: "string", description: "Optional ISO-639-1 hint" }, diarize: { type: "string", description: "\"true\" for speaker labels, word timestamps and language_confidence (the scribe-v2 model)" }, format: FORMAT_FIELD } },
       output: { example: { text: "Example transcript.", duration: 420.5, model: "gpt-transcribe" }, optional: OPTIONAL_OUTPUT },
     },
+    validateUpload: (req) => { readTranscriptionUpload(req, "transcribe-pro"); },
     handler: makeMultipartHandler("transcribe-pro"),
   },
 ];

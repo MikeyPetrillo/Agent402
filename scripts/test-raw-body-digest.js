@@ -2,9 +2,10 @@
 // never listed as an object (one field per byte) or written out as JSON.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createHash } from "node:crypto";
+import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { bodyDigestOf, bodyDigestAsSentOf, bodyHasInput, canonicalJson, readEarlierUploadDigest, EARLIER_UPLOADS_MS } from "../src/body-digest.js";
-import { createIdempotency } from "../src/idempotency.js";
+import { createIdempotency, unconfirmedSignatureOf } from "../src/idempotency.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok - " + m); } else { fail++; console.log("FAIL - " + m); } };
 
@@ -30,6 +31,25 @@ try {
     const bytes = Buffer.from(Array.from({ length: n }, (_, i) => (i * 31 + n) & 255)), r = { body: bytes };
     await readEarlierUploadDigest(r);
     ok(bodyDigestAsSentOf(r) === createHash("sha256").update(JSON.stringify(bytes)).digest("hex") && bodyDigestOf(r) !== bodyDigestAsSentOf(r), `the earlier digest of ${n} byte(s) is the one 2.29.17 kept answers under`);
+  }
+  {
+    // Six uploads together: the slices read are counted by the turns between them.
+    const turns = [], real = globalThis.setImmediate;
+    let hashed = 0;
+    const big = Array.from({ length: 6 }, (_, k) => new Proxy(Buffer.alloc(4 * 262_144, 65 + k), { get(t, p) { if (typeof p === "string" && p !== "length" && Number(p) % 262_144 === 0) hashed++; const v = Reflect.get(t, p, t); return typeof v === "function" ? v.bind(t) : v; } }));
+    let on = true;
+    const tick = () => { turns.push(hashed); hashed = 0; if (on) real(tick); };
+    real(tick);
+    const all = big.map((body) => ({ body }));
+    await Promise.all(all.map((r) => readEarlierUploadDigest(r)));
+    on = false; turns.push(hashed);
+    ok(maxOf(turns) <= 2 && turns.reduce((a, b) => a + b, 0) === 24, `six uploads sent together are read one at a time (at most ${maxOf(turns)} slices between two turns, ${turns.reduce((a, b) => a + b, 0)} in all)`);
+    ok(new Set(all.map((r) => bodyDigestAsSentOf(r))).size === 6, "each has its own digest");
+    // The same upload read twice at once, and through a request that wraps it, is worked out once.
+    hashed = 0;
+    const r = { body: big[0] };
+    await Promise.all([readEarlierUploadDigest(r), readEarlierUploadDigest(Object.create(r))]);
+    ok(hashed === 0 && bodyDigestAsSentOf(r) === bodyDigestAsSentOf(all[0]), "an upload already read is not read again");
   }
   const late = { body: Buffer.from("late") };
   await readEarlierUploadDigest(late, { uptimeMs: EARLIER_UPLOADS_MS + 1 });
@@ -65,6 +85,17 @@ try {
   const missed = [...before].filter((k) => !now.has(k));
   ok(before.size > 0 && missed.length === 0, `an upload repeated across the update finds the answer kept before it (${before.size} record(s) looked for, ${missed.length} missed)`);
   ok([...before].some((k) => !other.has(k)), "another upload with the same key does not");
+
+  // The reader the other gates ask for a credit still owed (onCreditReader):
+  // one kept by 2.29.17 for an upload is found there too.
+  {
+    let owed = null;
+    const sig = unconfirmedSignatureOf(req, headers["payment-signature"]);
+    const credit = { __a402SettledFirstCredit: 1, sig, tx: "0xpaid", body: createHash("sha256").update(JSON.stringify(bytes)).digest("hex") };
+    createIdempotency({ store: { ...store, get: async () => credit }, isCatalogRoute: () => true, settledFirstCredit: () => null, onCreditReader: (read) => { owed = read; } });
+    ok(await owed({ ...req, body: Buffer.from(bytes) }, { live: true }) === true, "a credit kept for an upload before the update is found by the credit reader");
+    ok(await owed({ ...req, body: Buffer.from("--x\r\nanother file\r\n--x--") }, { live: true }) === false, "...and not for another upload");
+  }
 
   // While a deploy hands over, a copy still running on 2.29.17 and its retry
   // here (a fresh signature, the same payer and key) are one call, either way

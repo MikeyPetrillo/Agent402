@@ -71,7 +71,7 @@ const CALLS = {
   "src/payments.js": [F("the configured eip155:4663 RPC: the CASHCAT token code read at boot (eth_getCode), AbortSignal timeout"), F("Solana public RPC, boot-time check")],
   "src/pow.js": [S, S],
   "src/revenue-ledger.js": [F("Stellar Horizon")],
-  "src/revenue-live.js": [F("configured bases, walked"), F("configured RPC list"), F("Stellar Horizon"), F("chain explorer, fixed host")],
+  "src/revenue-live.js": [F("configured bases, walked"), F("configured RPC list"), F("Stellar Horizon")],
   "src/server.js": [
     I("seller-payability probe; the kit asserts the URL and sets redirect manual and the timeout", { t: "init" }),
     F("analytics proxy: fixed ingest and assets hosts, request path", { t: "init" }),

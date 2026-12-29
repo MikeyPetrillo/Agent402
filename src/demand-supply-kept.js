@@ -20,13 +20,18 @@ export async function keepSupply({ at, supply, searches, rows }) {
   const r = await docOf().update((b) => (Number(b?.at) > at ? SKIP_UPDATE : { at, sets, rows: Object.fromEntries(rows) }), { fallback: null });
   if (!r?.ok) console.warn("[demand-radar] the outside sellers reading was not stored; it is kept in memory");
 }
-/** The kept reading, or null: none, too old, or not one of every search this build makes. */
+/** The kept reading, or null: none, too old, or made with other searches than
+ *  this build's for more than half of them. A search this build changed since is
+ *  left out of `supply`, never answered with the old one's count. A read that
+ *  failed throws: it says nothing about whether a reading is kept. */
 export async function readKeptSupply(searches, now = Date.now()) {
-  let b = null;
-  try { const r = await docOf().read({ quiet: true }); b = r?.ok ? r.body : null; } catch { return null; }
+  const r = await docOf().read({ quiet: true });
+  if (!r?.ok) throw new Error("the kept reading was not read");
+  const b = r.body;
   if (!b || !(Number(b.at) > now - SUPPLY_KEEP_MS) || b.at > now + 60_000) return null;
   const supply = new Map();
-  for (const [k, q] of searches) { const s = b.sets?.[k]; if (!s?.o?.state || s.q !== searchKey(q)) return null; supply.set(k, s.o); }
+  for (const [k, q] of searches) { const s = b.sets?.[k]; if (s?.o?.state && s.q === searchKey(q)) supply.set(k, s.o); }
+  if (supply.size * 2 < searches.size) return null;
   return { at: b.at, supply, rows: new Map(Object.entries(b.rows || {}).filter(([, n]) => Number.isSafeInteger(n))) };
 }
 /** Test seam. */

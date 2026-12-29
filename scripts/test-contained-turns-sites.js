@@ -32,7 +32,6 @@ const ALLOW = [
   { file: "src/x402-index.js", arg: "crawlLanePump", reason: "hands the next waiting crawl slice its turn: a queue of this module's own resolvers; the slice itself runs as a promise continuation, whose throw is a rejection" },
   { file: "src/server.js", arg: "revenueTick", reason: "revenue snapshot of our own wallets, run through runAsJob with its rejection caught" },
   { file: "src/server.js", arg: "() => { _mppSubs.sweepStaleCanaries()", reason: "our own subscription canaries; an async sweep whose rejection is caught" },
-  { file: "src/server.js", arg: "() => { _humanCheckout.recoverAbandoned()", reason: "our own card checkout claims; async, rejection caught" },
   { file: "src/server.js", arg: "() => { const now = Date.now(); for (const [sid, s] of operatorSessions)", reason: "sweeps our own operator session map" },
   { file: "src/server.js", arg: "() => { try { resetShedCounters(); }", reason: "resets our own shed counters inside its own try" },
   { file: "src/server.js", arg: "() => { regLimiter.sweep(); }", reason: "sweeps our own registration limiter map" },

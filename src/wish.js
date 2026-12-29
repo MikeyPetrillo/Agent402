@@ -437,6 +437,22 @@ const forgetters = new Set();
 export function onWordingRemoved(fn) { forgetters.add(fn); }
 /** Is `kept` (a memo's key, maybe cut short) this removed wording? */
 export const isWording = (kept, key) => { const k = normalize(kept); return k === key || (k.length >= 200 && key.startsWith(k)); };
+// Requests for a removed wording since: hash -> { callers, sources }, counted
+// into the wording's rolled-up entry and stored as { type: "again", h, source,
+// ts, caller }, never the text.
+let again = new Map();
+const noCounts = () => ({ count: 0, firstSeen: 0, lastSeen: 0, sources: { api: 0, mcp: 0, "find-miss": 0 }, callerCount: 0, issueOpened: false });
+function countAgain(rec) {
+  if (!/^[0-9a-f]{24}$/.test(String(rec?.h))) return;
+  const src = ["api", "mcp", "find-miss"].includes(rec.source) ? rec.source : "api", ts = Number(rec.ts) || 0;
+  let seen = again.get(rec.h);
+  if (!seen) again.set(rec.h, (seen = { callers: new Set(), sources: { api: 0, mcp: 0, "find-miss": 0 } }));
+  const r = rolled.get(rec.h) || noCounts();
+  const fresh = typeof rec.caller === "string" && rec.caller && !seen.callers.has(rec.caller) && seen.callers.size < CALLERS_PER_CLUSTER_CAP;
+  if (fresh) seen.callers.add(rec.caller);
+  seen.sources[src]++;
+  rolled.set(rec.h, { ...r, count: r.count + 1, firstSeen: r.firstSeen || ts, lastSeen: Math.max(r.lastSeen || 0, ts), sources: { ...r.sources, [src]: (r.sources?.[src] || 0) + 1 }, callerCount: (Number(r.callerCount) || 0) + (fresh ? 1 : 0) });
+}
 const markLine = (key, state) => ({ type: "mark", h: clusterHash(key), state, ts: Date.now() });
 /** Record a decision (ok, hold or none). Throws when it cannot be stored: a
  *  decision that a restart forgets is not one. */
@@ -612,7 +628,7 @@ function rebuildFromFile() {
   clusters = new Map();
   marks = new Map();
   markEpoch++;
-  rolled = new Map();
+  rolled = new Map(); again = new Map();
   lineCount = 0;
   capReached = false;
   if (stateDbEnabled()) {
@@ -730,7 +746,7 @@ async function rebuildFromStateDb() {
   const total = await logLines.count(WISH_STREAM);
   rows.reverse();
   clusters = new Map();
-  rolled = new Map();
+  rolled = new Map(); again = new Map();
   // The rollup row is read on its own, so it counts even past the tail window.
   const ru = await stateQuery(`SELECT body FROM ${stateDbSchema()}.log_lines WHERE stream = $1 AND body->>'type' = 'rollup' ORDER BY id DESC LIMIT 1`, [WISH_STREAM]);
   if (ru.rows[0]) loadRollup(ru.rows[0].body);
@@ -745,6 +761,7 @@ async function rebuildFromStateDb() {
 }
 function loadRollup(rec) {
   rolled = new Map();
+  again = new Map();
   for (const [h, r] of Object.entries(rec?.clusters || {})) {
     if (!/^[0-9a-f]{24}$/.test(h) || !r || typeof r !== "object") continue;
     rolled.set(h, {
@@ -763,6 +780,7 @@ function applyLines(recs) {
       if (!rec || typeof rec !== "object") { if (rec) skipped++; continue; }
       if (rec.type === "rollup") { loadRollup(rec); continue; }
       if (rec.type === "mark") continue;
+      if (rec.type === "again") { countAgain(rec); continue; }
       if (rec.type === "threshold" && typeof rec.key === "string") {
         const c = clusters.get(rec.key);
         if (c) c.issueOpened = true;
@@ -864,9 +882,7 @@ export function recordWish({ need, context, source, ip: rawIp } = {}) {
     throw e;
   }
 
-  // Removed on request (removeWording): not kept again, whoever sends it.
-  if (wordingMark(key) === "gone") return { recorded: false, reason: "not recorded" };
-
+  const gone = wordingMark(key) === "gone", goneHash = gone ? clusterHash(key) : null;
   const exempt = src === "find-miss";
   if (!exempt) {
     const rl = checkRateLimit(ip);
@@ -891,10 +907,19 @@ export function recordWish({ need, context, source, ip: rawIp } = {}) {
   if (exempt && caller) {
     // One find-miss per caller per need per day. The same machine re-running
     // the same query is one signal, not sixty; it is still recorded once.
-    const existing = clusters.get(key);
+    const existing = gone ? again.get(goneHash) : clusters.get(key);
     if (existing && existing.callers instanceof Set && existing.callers.has(caller) && (existing.sources["find-miss"] || 0) > 0) {
       return { recorded: false, reason: "duplicate find-miss from this caller today" };
     }
+  }
+  // Removed on request (removeWording): its words are not kept again, whoever
+  // sends them. The request is counted under the keyed hash alone and answered
+  // as any other, so the answer does not say which words were removed.
+  if (gone) {
+    const rec = { type: "again", h: goneHash, source: src, ts: now, caller };
+    countAgain(rec);
+    appendLine(rec);
+    return { recorded: true };
   }
   const cluster = upsertCluster(key, src, now, caller);
   appendLine({ need: needTrimmed, context: contextTrimmed, source: src, ts: now, caller });
@@ -1077,16 +1102,17 @@ function foldIntoRollup(base, recs) {
       out[h] = { ...(out[h] || { count: 0, firstSeen: 0, lastSeen: 0, sources: { api: 0, mcp: 0, "find-miss": 0 }, callerCount: 0 }), issueOpened: true };
       continue;
     }
-    if (typeof rec.need !== "string") continue;
-    const key = normalize(rec.need);
-    if (!key) continue;
-    const h = clusterHash(key);
+    const counted = rec.type === "again" && /^[0-9a-f]{24}$/.test(String(rec.h));
+    if (!counted && typeof rec.need !== "string") continue;
+    const key = counted ? null : normalize(rec.need);
+    if (!counted && !key) continue;
+    const h = counted ? rec.h : clusterHash(key);
     const src = ["api", "mcp", "find-miss"].includes(rec.source) ? rec.source : "api";
     const ts = Number(rec.ts) || 0;
     const e = out[h] = { ...(out[h] || { count: 0, firstSeen: 0, lastSeen: 0, sources: { api: 0, mcp: 0, "find-miss": 0 }, callerCount: 0, issueOpened: false }) };
     e.sources = { ...e.sources, [src]: (e.sources?.[src] || 0) + 1 };
     e.count = (e.count || 0) + 1;
-    keys.set(h, key);
+    if (!counted) keys.set(h, key);
     if (ts && (!e.firstSeen || ts < e.firstSeen)) e.firstSeen = ts;
     if (ts > (e.lastSeen || 0)) e.lastSeen = ts;
     if (typeof rec.caller === "string" && rec.caller) {

@@ -524,7 +524,9 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const out = [];
     for (const [id, g] of Object.entries(b.grants)) {
       if (!grantOwnedBy(g, e) || g.revokedAt) continue;
-      out.push({ id, app: g.clientName, keyId: g.keyId, capUsd: g.capUsd, createdAt: g.createdAt, lastUsedAt: g.lastUsedAt || null, lastNetwork: g.lastNetwork || null, spentTodayUsd: await credits.grantSpentToday(g.keyId, id).catch(() => null) });
+      // A balance combined into another: the app pays from the one that was kept.
+      const keyId = (await Promise.resolve(credits.liveKeyId?.(g.keyId)).catch(() => null)) || g.keyId;
+      out.push({ id, app: g.clientName, keyId, capUsd: g.capUsd, createdAt: g.createdAt, lastUsedAt: g.lastUsedAt || null, lastNetwork: g.lastNetwork || null, spentTodayUsd: await credits.grantSpentToday(g.keyId, id).catch(() => null) });
     }
     return out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   }

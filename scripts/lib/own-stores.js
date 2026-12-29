@@ -47,6 +47,7 @@ export function ownStoreEnv(label = "server") {
     SELLER_REPUTATION_META_FILE: join(dir, "seller-reputation-meta.json"),
     DISCOVERY_REFUSALS_FILE: join(dir, "discovery-refusals.json"),
     SEARCH_COUNTS_FILE: join(dir, "search-counts.json"),
+    LISTING_ACTIVITY_FILE: join(dir, "listing-activity.json"),
     DEMAND_SUPPLY_FILE: join(dir, "demand-supply.json"),
     // The stock token swap bars (src/stock-swap-reader.js).
     STOCK_TOKEN_BARS_FILE: join(dir, "stock-token-swap-bars.json"),

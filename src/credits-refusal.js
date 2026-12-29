@@ -7,8 +7,10 @@
 // request either way, and it is never marked as paid.
 const refusals = new WeakMap(); // request -> () => sends the refusal
 
-/** The refusals a kept answer is looked up before: what is short is money. */
-export const REPLAYABLE_REFUSALS = Object.freeze(["insufficient", "daily_cap", "over_call_limit", "over_daily_limit"]);
+/** The refusals a kept answer is looked up before: what is short is money, or
+ *  the key's balance was combined into another ("combined"), so a call it paid
+ *  for just before still gives its answer to the same request. */
+export const REPLAYABLE_REFUSALS = Object.freeze(["combined", "insufficient", "daily_cap", "over_call_limit", "over_daily_limit"]);
 
 /** Set `refuse` aside for a request that names an Idempotency-Key. False: send it now. */
 export function setCreditsRefusalAside(req, reason, refuse) {

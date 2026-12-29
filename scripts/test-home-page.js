@@ -7,7 +7,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { stripTags } from "./lib/html-text.js";
 import { ledgerHomePage, cardPayClause, homeDescription, socialCardText } from "../src/ledger-home.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
-import { SUPPORT_LINE, FOR_YOU_LINE, FOR_YOU_SHORT, NEW_HERE_HREF, LEAD_H1, LEAD_ACTIONS_LINE, LEAD_FRESH, LEAD_TITLE, payLine, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR } from "../src/positioning.js";
+import { plainPayLine, FOR_YOU_LINE, FOR_YOU_SHORT, NEW_HERE_HREF, LEAD_H1, LEAD_ACTIONS_LINE, LEAD_FRESH, LEAD_TITLE, payLine, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR } from "../src/positioning.js";
 import { homeProofFigures } from "../src/home-proof.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -81,7 +81,7 @@ const catalog = {
   // 2026-11 trim: the seller section is two lines and one link; the register
   // form lives on /sell, the board on /leaderboard (linked, not repeated).
   ok(!/<input|<button|<pre/.test(sellSec), "the seller section carries no form or shell snippet (both live on /sell)");
-  ok(/href="\/leaderboard"/.test(sellSec) && !/Seller-One\.example|seller-two\.example|OTHER SELLERS/.test(html), "the home page links the seller board instead of rendering its rows");
+  ok(/href="\/leaderboard"/.test(html) && !/Seller-One\.example|seller-two\.example|OTHER SELLERS/.test(html), "the home page links the seller board (in its menu) instead of rendering its rows");
   // The free tier is two lines in the agents card, pointing at the playground
   // where the free tools run; the in-page demo and its shell snippet are gone.
   ok(/Pure-CPU tools are free:[\s\S]{0,400}<a class="btn btn-secondary btn-sm" href="\/playground"/.test(html) && !/id="hm-demo-/.test(html), "the free tier is stated in the agents card and links /playground");
@@ -170,10 +170,10 @@ const catalog = {
   ok(html.includes('<script src="/js/home-hero.js">'), "homepage behavior script is first-party");
   const heroText = stripTags(html.slice(html.indexOf("<header"), html.indexOf("<!--a402:fold-->")), "").replace(/&#39;/g, "'").replace(/\s+/g, " ");
   // The hero is the lead (src/positioning.js): the h1, the actions it names,
-  // the fresh-read sentence, then how a call is paid, with the catalog's size
-  // as the supporting line; the wallet door keeps the rail-scoped settle line.
-  const pay = payLine({ cards: false, mpp: true });
-  ok(heroText.trim().startsWith(LEAD_H1) && heroText.includes(LEAD_ACTIONS_LINE) && heroText.includes(LEAD_FRESH) && heroText.indexOf(pay) > heroText.indexOf(LEAD_FRESH) && heroText.indexOf(SUPPORT_LINE.replace(/\.$/, "")) > heroText.indexOf(pay) && heroText.indexOf("An x402 payment settles after a successful answer") > heroText.indexOf(pay) && !/plus [\d,]+ utilities/.test(html), "the hero states the lead, then how a call is paid, with the catalog's size as the supporting line and the rail-scoped settle line in the wallet door");
+  // the fresh-read sentence, then how a call is paid in plain words with
+  // the catalog's size, and the pay sentence under the doors; the wallet door keeps the rail-scoped settle line.
+  const pay = payLine({ cards: false, mpp: true }), plain = plainPayLine({ cards: false });
+  ok(heroText.trim().startsWith(LEAD_H1) && heroText.includes(LEAD_ACTIONS_LINE) && heroText.includes(LEAD_FRESH) && heroText.indexOf(pay) > heroText.indexOf(LEAD_FRESH) && heroText.indexOf(plain) > heroText.indexOf(LEAD_FRESH) && heroText.indexOf(plain) < heroText.indexOf(pay) && heroText.indexOf("An x402 payment settles after a successful answer") > heroText.indexOf(plain) && !/plus [\d,]+ utilities/.test(html), "the hero states the lead, then how a call is paid in plain words, the pay sentence under the doors, and the rail-scoped settle line in the wallet door");
   // A newcomer reads what it does for them first; the for-you lines on /start
   // still name no wire, coin, chain or protocol.
   const PAY_WORDS = /\b(x402|mpp|usdc|base|wallet|crypto|chain|on-?chain|stablecoins?|proof-of-work|mcp|tokens?)\b/i;

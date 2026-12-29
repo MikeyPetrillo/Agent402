@@ -899,6 +899,47 @@ async function withWarnings(fn) {
   server.close();
 }
 
+// Case O2: a raw upload (multipart, kept as bytes) is read by the tool's own
+// upload check, never refused for a field its bytes carry. The four routes that
+// take one, through the gate, with a real pull credential.
+{
+  const { preValidateInput } = await import("../src/handler-input.js");
+  const { STT_TOOLS } = await import("../src/tools/stt-kit.js");
+  const { IMAGES_FAST_TOOLS } = await import("../src/tools/llm-images-fast-kit.js");
+  const defs = [...STT_TOOLS, ...IMAGES_FAST_TOOLS].filter((t) => /^POST \/v1\/(?:pro\/)?(?:audio\/transcriptions|images\/edits)$/.test(t.route));
+  ok(defs.length === 4, `case O2: the four upload routes are read (${defs.map((d) => d.slug).join(", ")})`);
+  for (const def of defs) {
+    const isImage = /images/.test(def.route);
+    const field = isImage ? "image" : "file";
+    let validateCalls = 0, ran = 0;
+    const app = express();
+    app.use(express.raw({ type: "multipart/form-data", limit: "26mb" }));
+    app.use(express.json({ limit: "9mb" }));
+    app.use(createTempoGate({ ...GATE, preValidate: (req) => preValidateInput(def, req), validate: async () => { validateCalls++; return { ok: true, validation: {} }; }, broadcast: async () => ({ ok: true, receipt: { method: "tempo", status: "success", reference: "0x01", timestamp: new Date().toISOString() } }) }));
+    app.use(paywallStub);
+    app.post("/paid", (req, res) => { ran++; res.json({ bytes: Buffer.isBuffer(req.body) ? req.body.length : 0 }); });
+    const { server, url } = await listen(app);
+    const example = String(def.discovery.input.image || "");
+    const bytes = isImage ? Buffer.from(example.slice(example.indexOf(",") + 1), "base64") : Buffer.from("RIFF0000WAVEfmt ");
+    const send = async (fields, withFile = true) => {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      if (withFile) form.append(field, new Blob([bytes]), isImage ? "a.png" : "a.wav");
+      const { value } = await withWarnings(async () => { const r = await fetch(`${url}/paid`, { method: "POST", headers: { Authorization: buildTempoCredential() }, body: form }); return { status: r.status, body: await r.json() }; });
+      return value;
+    };
+    const base = isImage ? { prompt: "make it blue" } : { language: "en" };
+    const good = await send(base);
+    ok(good.status === 200 && ran === 1 && validateCalls === 1, `case O2: ${def.slug} takes an attached ${field} over Tempo (${good.status} ${good.body.error || ""})`);
+    const none = await send(base, false);
+    ok(none.status === 400 && /multipart body has no/.test(none.body.error) && none.body.charged === false && validateCalls === 1 && ran === 1, `case O2: ${def.slug} without its ${field} is refused before any relay call, uncharged (${none.status} ${none.body.error})`);
+    const wrong = await send(isImage ? {} : { diarize: "maybe" });
+    ok(wrong.status === 400 && (isImage ? /"prompt" is required/ : /"diarize" must be/).test(wrong.body.error) && wrong.body.charged === false && validateCalls === 1 && ran === 1, `case O2: ${def.slug} refuses a field its handler would refuse, before any relay call, uncharged (${wrong.status} ${wrong.body.error})`);
+    ok(preValidateInput(def, { body: {}, query: {}, headers: { "content-type": "application/json" } })?.status === 400, `case O2: ${def.slug} still names the missing fields of an empty JSON body`);
+    server.close();
+  }
+}
+
 // Case P: every refusal path leaves a line - binding, replay, malformed.
 {
   const app = express();
