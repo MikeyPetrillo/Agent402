@@ -63,6 +63,10 @@ try {
     // Reads the published sanctions list into our own store; a second container
     // refreshing it at the same time only downloads the same public file twice.
     "sanctions-screen-refresh",
+    // Deletes request-board rows that have ended, in our own store, inside one
+    // store change; a second container sweeping at the same time finds the
+    // same rows already gone. It mails, posts, charges and reports nothing.
+    "request-board-sweep",
     // Pre-reads end-of-day bars into the cache under its own daily call ceiling;
     // a second container warming at the same time reads the same bars twice.
     "databento-quote-warmer",

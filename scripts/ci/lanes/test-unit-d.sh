@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (326 scripts, one process each)
+# @step 1: Offline suites (327 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -94,6 +94,8 @@ t node scripts/test-paid-call-figure.js
 t node scripts/test-svg-charts.js
 # Header: Pricing, Company, Status as plain links, one primary action, every earlier destination still linked (offline)
 t node scripts/test-nav-primary.js
+# No pulsing status dot, frosted menu bar, hero glow canvas or accent-stripe note box (offline)
+t node scripts/test-no-generic-tells.js
 t node scripts/test-badge-contrast.js
 t node scripts/test-ga-snippet.js
 # GA key events: buy clicks and checkout starts reach GA with the product only (stub DOM, offline)

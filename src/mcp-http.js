@@ -78,6 +78,7 @@ import { directoryChargedByUse } from "./directory-price.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
 import { stripeEnabled } from "./mpp-stripe.js";
 import { findTools, findRelatedSellers, closeNames } from "./find.js";
+import { withFreePreviews, FREE_PREVIEW_NOTE } from "./seller-free-preview.js";
 import { notOfferedHint } from "./find-scope.js";
 import { searchSummary, searchCovers } from "./search-summary.js";
 import { buildPlanSketch } from "./plan-sketch.js";
@@ -92,6 +93,7 @@ import { withoutPaymentRequired } from "./payment-required-body.js";
 import { recordOptOut, recordedFields, requestNotice, searchNotice } from "./demand-notices.js";
 import { FIND_WEAK_SCORE, searchMatched } from "./search-counts.js";
 import { recordWish } from "./wish.js";
+import { BOARD_POST_TOOL, BOARD_MINE_TOOL, BOARD_DATA_LEAD, boardToolListing } from "./request-board-mcp.js";
 import { capturePostHogDiscovery, capturePostHogToolGone, toolGoneSourceOf } from "./posthog.js";
 import { retiredEntryForSlug } from "./retired-tools.js";
 import { rankBy as rankLeaderboard } from "./leaderboard.js";
@@ -757,7 +759,7 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
  *  (src/listing-text.js fencedSellerData); structuredContent is the object. */
 export const sellerDataResult = (raw) => { const obj = withSellerProvidedNote(raw); return mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`); };
 /** A search answer, fenced as above when its ad (src/seller-ads.js) quotes the seller who paid for it. */
-const withAdResult = (obj) => (obj.sponsored?.[0]?.sellerProvided ? sellerDataResult(obj) : mcpJsonResult(obj));
+const withAdResult = (obj) => (obj.sponsored?.[0]?.sellerProvided || obj.boardAnswers ? sellerDataResult(obj) : mcpJsonResult(obj));
 // The connector's CORS set (credential-free; see the note in mountMcp). Also
 // set by the server's error handler on an answer for a connector path that
 // never reached the mount (a body the JSON parser refused, a body too large),
@@ -775,7 +777,7 @@ export function setMcpCors(res) {
 /** A connector path: /mcp itself or below it (not /mcp-something). */
 export const isMcpPath = (path) => /^\/mcp(\/|$)/.test(String(path || ""));
 
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, needServedElsewhere = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null, onSearch = () => {} }) {
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, needServedElsewhere = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null, onSearch = () => {}, requestBoard = null }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -796,7 +798,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const keep = new Set(served.map((e) => e.slug));
     catalog = Object.fromEntries(Object.entries(catalog).filter(([, d]) => keep.has(d?.slug)));
     directoryServed = served.map((e) => ({ ...e, description: directoryDescription(e, e.def), inputSchema: directoryInputSchema(e, e.def) }));
-    mppLoopback = null; x402Loopback = null; sponsoredFor = null; decideFeedback = null; getLeaderboard = null; getMppLeaderboard = null; externalServes = null; needServedElsewhere = null;
+    mppLoopback = null; x402Loopback = null; sponsoredFor = null; decideFeedback = null; getLeaderboard = null; getMppLeaderboard = null; externalServes = null; needServedElsewhere = null; requestBoard = null;
     profile = {
       ...profile,
       serverName: DIRECTORY_SERVER_NAME,
@@ -810,6 +812,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // sellers.list is listed and answered only when the connector opts in (AGENT402_SHOW_ROUTER=1).
   const sellersListed = Boolean(getLeaderboard) && process.env.AGENT402_SHOW_ROUTER === "1";
   const scoped = profile?.metaTools === false;
+  // The request board's connector tools (src/request-board-routes.js): listed and answered only while REQUEST_BOARD is on and this mount was handed the board.
+  const boardMcp = () => { try { return typeof requestBoard === "function" && !scoped && !directory ? requestBoard() || null : null; } catch { return null; } };
   const HIDDEN_WHEN_SCOPED = new Set([META_MCP_NAMES.search_tools, META_MCP_NAMES.find_tool, META_MCP_NAMES.call_tool, META_MCP_NAMES.request_tool, META_MCP_NAMES.list_top_sellers]);
   const listable = (arr) => (scoped ? arr.filter((t) => !HIDDEN_WHEN_SCOPED.has(t.name)) : arr);
   // Live per-tool prices for the skill-pack a la carte comparison. Built once
@@ -1140,6 +1144,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   const answeredBeforeTarget = (name, args) => (scoped && HIDDEN_WHEN_SCOPED.has(name))
     || ["catalog.search", "catalog.find", "demand.request", "server.describe", "payment.info", ACCOUNT_MCP_NAMES.credits_balance].includes(name)
     || (name === "decide.feedback" && Boolean(decideFeedback))
+    || ((name === BOARD_POST_TOOL || name === BOARD_MINE_TOOL) && Boolean(boardMcp()))
     || (name === "sellers.list" && sellersListed);
 
   /** True when this call is replayed to a paywall with the payment in its
@@ -1323,6 +1328,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         },
         outputSchema: META_OUTPUT_SCHEMAS["demand.request"],
       },
+      ...(boardMcp() ? boardToolListing() : []),
       {
         // Dotted Smithery Naming (server.describe). Prior snake/digit names
         // remain CallTool aliases via resolveListedName.
@@ -2444,6 +2450,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             });
           }
           return withAdResult({
+            ...(boardMcp()?.field({ grant }) || {}),
             results,
             // THE CEILING HAS TO ANNOUNCE ITSELF, and on this surface most of
             // all: the consumer is an agent, which reads fields and not prose.
@@ -2493,6 +2500,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           try {
             const rel = findRelatedSellers(taskStr, routableSellerSummaries());
             if (rel.length) relatedSellers = rel.map((x) => ({ ...x, sellerInfo: `${baseUrl}/api/index?seller=${encodeURIComponent(x.host)}`, routeAcross: `${baseUrl}/api/route?q=${encodeURIComponent(taskStr)}&include=external` }));
+            // The seller's free preview link, as /api/find serves it (src/seller-free-preview.js): display only, added after the rows are chosen.
+            if (relatedSellers) relatedSellers = withFreePreviews(relatedSellers, { sellerOf: (r) => r?.origin || null });
           } catch { /* best-effort */ }
           const results = r.results.map((t) => ({
             slug: t.slug,
@@ -2597,6 +2606,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             });
           }
           return withAdResult({
+            ...(boardMcp()?.field({ grant }) || {}),
             task: r.query,
             results,
             // findTools already computes and publishes these on /api/find; this
@@ -2613,7 +2623,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             matched: r.matched,
             complete: r.complete,
             ...(r.packs?.length ? { workflows: r.packs, workflowsUsage: "One call: catalog.call { slug: 'skill-' + workflows[i].slug, params: { …promptArgs } } (or POST workflows[i].route) runs every step for the single price in workflows[i].price. To orchestrate the steps yourself instead: prompts/get { name: workflows[i].promptName, arguments: { …promptArgs } } - that bills each underlying tool separately." } : {}),
-            ...(relatedSellers ? { relatedSellers } : {}),
+            ...(relatedSellers ? { relatedSellers, ...(relatedSellers.some((x) => x.freePreview) ? { freePreviewNote: FREE_PREVIEW_NOTE } : {}) } : {}),
             ...(plan ? { plan } : {}),
             // The stated conversion direction and whether any tool serves it (src/find.js).
             ...(r.direction ? { direction: r.direction } : {}),
@@ -2631,6 +2641,19 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               description: rowSummary(describedFor(def.description, Boolean(grant))),
             })) || {}),
           });
+        }
+        if (name === "board.post" || name === "board.mine") {
+          // The request board: fixed fields in, a labeled answer out. Nothing a stranger wrote is returned outside the fence.
+          // With the board off (or on a scoped connector) the name falls through and is answered as any unknown tool.
+          const boardTools = boardMcp();
+          if (boardTools) {
+            try {
+              const out = name === "board.post" ? await boardTools.post(args, { grant, ip, headers: reqHeaders }) : await boardTools.mine(args, { grant, ip });
+              return mcpJsonResult(out, `${BOARD_DATA_LEAD}\n${fencedSellerData(out)}`);
+            } catch (err) {
+              return { content: [{ type: "text", text: mcpAnswerText(err) }], isError: true };
+            }
+          }
         }
         if (name === "demand.request") {
           // The other half of the wish loop: an explicit "I needed something

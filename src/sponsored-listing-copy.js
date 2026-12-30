@@ -11,7 +11,7 @@ import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
 import { sponsoredListingsEnabled, anyAdsShown, sellerAdsShown, sellerAdTextsServed, sellerAdsReadFirst, sellerAdUsdcTextsServed, sellerAdFreeTextsServed, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS } from "./sponsored-switch.js";
 import { legalSwitchDate } from "./legal-switch-days.js";
 import { CARD_REFUND_DAYS } from "./sponsored-budget.js";
-import { SELLER_ADS_TERMS_DATE, SELLER_AD_ABROAD_DATE, SELLER_AD_READ_FIRST_DATE, SELLER_AD_USDC_DATE, SELLER_AD_FREE_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsRunningSection, sellerAdsPrivacyItem, vatRegisterAsked, adsSaleLine } from "./seller-ads-copy.js";
+import { SELLER_ADS_TERMS_DATE, SELLER_AD_ABROAD_DATE, SELLER_AD_READ_FIRST_DATE, SELLER_AD_USDC_DATE, SELLER_AD_FREE_DATE, SELLER_AD_PRIVACY_ITEM_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsRunningSection, sellerAdsPrivacyItem, vatRegisterAsked, adsSaleLine } from "./seller-ads-copy.js";
 
 const YEARS_WORD = { 7: "seven" };
 
@@ -69,12 +69,14 @@ export function sponsoredPrivacyItem(env = process.env) {
   return `  <li><b>Offers from ads:</b> If you use an offer from an ad, we keep your wallet address with the tool and the offer you used for ${REDEMPTION_KEEP_MONTHS} months, so that wallet is not granted a second offer on that tool in that time and the sponsor's bill can be checked; then the record is deleted. To limit the offers one network can take in a day, we also count the offers used from each IP address (all addresses in one IPv6 /64 count as one), kept only as a keyed one-way digest and deleted within three days. Ads are chosen only from the words of your search; we do not use your wallet, location or history to choose them, and we never give a sponsor your search, wallet address, IP address or anything else about you: sponsors see daily totals only. For an advertiser we keep its legal name, country, website domain, VAT ID where one applies and the payment reference, as tax and accounting records, for ${YEARS_WORD[ADVERTISER_RECORD_KEEP_YEARS] || ADVERTISER_RECORD_KEEP_YEARS} years after its campaign ends; then they are deleted. Card data stays with the card processor.</li>\n${sellerAdsPrivacyItem(env)}`;
 }
 
+/** The same for /privacy alone: the day its ads item's own text was last written. No other page reads it. */
+const withPrivacyItemDate = (own, env, today) => legalSwitchDate(own, "SELLER_ADS", { on: sellerAdTextsServed(env), textDate: SELLER_AD_PRIVACY_ITEM_DATE, today });
 const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
 /** A rendered legal page with its "last updated" date moved to withAdDates. */
 export function withSponsoredDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
   // Switched off, only the page that still carries the item about held records (/privacy) keeps its date.
   const records = /Sellers who advertise their own service/.test(String(html));
-  return String(html).replace(DATE_LINE, (m, own) => { const d = withAdDates(own, env, today, records); return `last updated ${records ? withRegisterDate(withUsdcDate(d, env, today), env, today) : d}.`; });
+  return String(html).replace(DATE_LINE, (m, own) => { const d = withAdDates(own, env, today, records); return `last updated ${records ? withPrivacyItemDate(withRegisterDate(withUsdcDate(d, env, today), env, today), env, today) : d}.`; });
 }
 
 const CSS = `

@@ -1602,5 +1602,53 @@ if (process.env.REDIS_URL) {
   await b._gatewaySettleBreakerReset();
 }
 
+// REFUSALS, COUNTED: every call refused at a key's bound is counted for the
+// operator, with the part on the gateway's chat routes by slug. Counts and
+// catalog slugs only: nothing in the answer names the buyer.
+{
+  await b._gatewaySettleBreakerReset();
+  const SLUG_OF = { "/v1/chat/completions": "v1-chat", "/v1/nano/chat/completions": "v1-chat-nano", "/api/extract": "extract" };
+  b.setKeyCapRefusalSlugReader((req) => SLUG_OF[req.path] || null);
+  const zero = b.keyCapRefusalCounts();
+  ok(zero.total === 0 && zero.chat.total === 0 && zero.lastAt === null && Object.keys(zero.chat.bySlug).length === 0, "no refusal: every count is zero and no time is stated");
+  const WALLET = "0x1111111111111111111111111111111111111111", IP = "198.51.100.23";
+  for (let i = 0; i < 3; i++) b.recordGatewaySettleFailure(WALLET);
+  const refused = async (path, opts = {}) => {
+    const req = fakeReq({ from: WALLET, ip: IP });
+    req.path = path;
+    try { await b.gatewaySettleBreakerCheck(req, opts); return null; } catch (e) { return e; }
+  };
+  const e1 = await refused("/v1/chat/completions", { global: false });
+  const e2 = await refused("/v1/chat/completions");
+  const e3 = await refused("/v1/nano/chat/completions");
+  const e4 = await refused("/api/extract", { global: false });
+  ok([e1, e2, e3, e4].every((e) => e?.statusCode === 429), "control: each of the four calls was refused 429");
+  const c = b.keyCapRefusalCounts();
+  ok(c.total === 4 && c.byKind.wallet === 4 && c.chat.total === 3 && c.chat.byKind.wallet === 3, `four refusals counted, three on chat routes (${c.total}, ${c.chat.total})`);
+  ok(JSON.stringify(c.chat.bySlug) === JSON.stringify({ "v1-chat": 2, "v1-chat-nano": 1 }) && !("extract" in c.chat.bySlug), `the chat part is by slug, and another route is not in it (${JSON.stringify(c.chat.bySlug)})`);
+  ok(typeof c.lastAt === "string" && typeof c.chat.lastAt === "string", "the last refusal's time is stated");
+  // A served call is not counted.
+  const free = fakeReq({ from: "0x2222222222222222222222222222222222222222" });
+  free.path = "/v1/chat/completions";
+  await b.gatewaySettleBreakerCheck(free);
+  ok(b.keyCapRefusalCounts().total === 4, "a call that is served counts nothing");
+  // A reader that throws, or names no slug, leaves the total counted and the chat part alone.
+  b.setKeyCapRefusalSlugReader(() => { throw new Error("no catalog"); });
+  await refused("/v1/chat/completions");
+  b.setKeyCapRefusalSlugReader(() => "V1-CHAT not a slug");
+  await refused("/v1/chat/completions");
+  const d = b.keyCapRefusalCounts();
+  ok(d.total === 6 && d.chat.total === 3, `a slug that cannot be read counts in the total only (${d.total}, ${d.chat.total})`);
+  // Nothing identifying: no wallet, address, network or client address anywhere in either view.
+  const full = await b.gatewaySettleFailuresStatus({ full: true });
+  const text = JSON.stringify([d, full.keyCapRefusals, b.gatewaySettleBreakerStatus().keyCapRefusals]);
+  ok(full.keyCapRefusals?.total === 6 && full.keyCapRefusals.chat.total === 3, "the operator view of settleFailures carries the counts");
+  ok(!text.toLowerCase().includes(WALLET.slice(2, 12)) && !text.includes(IP) && !/0x[0-9a-f]{6}|eip155|@/i.test(text), "the counts name no wallet, network or client address");
+  ok(!("keyCapRefusals" in (await b.gatewaySettleFailuresStatus())), "the public word carries no count");
+  b.setKeyCapRefusalSlugReader(null);
+  await b._gatewaySettleBreakerReset();
+  ok(b.keyCapRefusalCounts().total === 0, "a reset clears the counts");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

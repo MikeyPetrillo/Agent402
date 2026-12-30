@@ -41,7 +41,7 @@ export function legalJumpList(bodyHtml) {
 }
 
 export const LEGAL_SUMMARY_CSS = `
-.lg-summary{border:1px solid var(--hairline);border-left:3px solid var(--accent);border-radius:var(--radius);background:var(--card);padding:var(--sp-4h) var(--sp-5);margin:0 0 var(--sp-4h)}
+.lg-summary{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:var(--sp-4h) var(--sp-5);margin:0 0 var(--sp-4h)}
 .lg-summary .lg-summary-h{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.2;letter-spacing:0;margin:0 0 var(--sp-2);color:var(--ink)}
 .lg-summary p{font-size:var(--fs-prose);line-height:1.6;color:var(--ink);margin:0}
 .lg-summary a{color:var(--accent)}

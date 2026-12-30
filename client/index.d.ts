@@ -690,6 +690,10 @@ export const OFFER_KEYS_PATH: string;
 /** The digest an offer lists for one accept (scheme, network, asset, payTo, amount). */
 export function offerAcceptDigest(accept: { scheme?: string; network?: string; asset?: string; payTo?: string; amount?: string; maxAmountRequired?: string }): string;
 /** Check a signed offer (a 402 body's `signedOffer`) against the published offer keys (fetched from baseUrl when `keys` is absent), and, when given, the method, resource, the accept about to be paid and the decoded PAYMENT-REQUIRED. */
+/** One inclusion proof of the receipt log: the `proof` of `POST /api/receipt-log/proof`. */
+export interface ReceiptLogProof { v: 1; day: string; index: number; siblings: string[] }
+/** Check a receipt and its place in the daily receipt log with no request to the server: the signature against `keys` you saved earlier (required; never fetched here), then the proof against the day's `root` you read from the chain or the repository entry. */
+export function verifyReceiptInclusion(receipt: string, opts: { keys: ReceiptKey[]; proof: ReceiptLogProof; root: string; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord; day?: string; root?: string }>;
 export function verifyOffer(offer: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; method?: string; resource?: string; accept?: object; paymentRequired?: object; now?: number; clockSkewSeconds?: number }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: OfferRecord; checks?: Record<string, boolean> }>;
 /** The tag of the server-sent comment line (`: agent402-receipt <receipt>`) that ends a settled streamed answer with its receipt. */
 export const RECEIPT_SSE_COMMENT: "agent402-receipt";

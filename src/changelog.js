@@ -1,4 +1,6 @@
+import { freePreviewOn } from "./seller-free-preview-copy.js";
 import { newsletterOn, newsletterFormHtml, newsletterScript } from "./newsletter-form.js";
+import { weeklyNoteOn } from "./seller-weekly-note-copy.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { upstreamKeyEnabled, upstreamKeyAnyTool } from "./upstream-key.js";
@@ -27,6 +29,7 @@ import { walletPayOn } from "./wallet-pay.js";
 import { lastAnswerOn } from "./credits-last-answer.js";
 import { homeMarkdownOn } from "./home-markdown.js";
 import { a2aEnabled } from "./a2a-switch.js";
+import { requestBoardOn, requestBoardBuyOn, requestBoardOffersOn } from "./request-board-switch.js";
 import { sponsoredListingsEnabled, sellerAdsShown, sellerAdsForSale, sellerAdsUsdc, sellerAdsFreeWeeks } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
@@ -51,6 +54,7 @@ import { settleFirstCopyOn, SETTLE_FIRST_MARK, SETTLE_FIRST_HISTORY_2026_11_22 }
 import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookMaxPerRegistrant } from "./price-webhooks.js";
 import { UPTO_GAS_SPONSOR_DEFAULTS } from "./upto-gas-budget.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
+import { receiptLogEnabled } from "./receipt-log-switch.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
 import { proseHtml, proseCodeHtml } from "./prose-html.js";
@@ -108,6 +112,105 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  // 2.29.21 begin
+  {
+    date: "2026-12-30",
+    title: "A catalog for agents, front matter on markdown pages and smoother restarts",
+    items: [
+      "Agents: `/.well-known/ai-catalog.json` lists the documents that describe this server to an agent: the MCP server card, the OpenAPI document, `/llms.txt`, the API catalog and, while the A2A endpoint is served, its agent card.",
+      "Agents: Every markdown copy of a page (`/tools/<slug>.md`, `/tools.md`, the guides and the docs) opens with front matter: the page's title, its canonical URL and an `agent` block of addresses to read next.",
+      "Agents: `/.well-known/x402` has a `facilitator` field. It says that settlement facilitators are set per network, and names none.",
+      "Search: After a restart, `/api/route` is made ready before it takes calls, so the first ones are less likely to wait.",
+      "Payments: A Tempo payment whose transfer was already counted is answered as already used, also when the same request met a connection error on the way to the relay.",
+      "Operations: Operators can see how many calls were refused by a payment limit. Counts only.",
+      "Operations: The x402 and MPP payment libraries are updated to their current releases.",
+      "Packages: agent402-tollbooth 0.15.1: the Docker image installs the current x402 packages.",
+    ],
+  },
+  {
+    date: "2026-12-30",
+    title: "Smaller fixes",
+    items: [
+      "Receipts: A receipt is accepted only as the text it was issued as. The same receipt written another way (padding added, spaces around it, unused bits changed in its encoding) is refused by `POST /api/receipts/verify`, by `agent402-receipt-verify` and by the client package.",
+      "Operations: Dependencies: write-excel-file 4.1.23.",
+      "Index: The tool directory does less work when it refreshes a listing that has not changed.",
+      "Site: The live dots no longer pulse, the menu bar is solid, the home page has no background glow, and the note boxes that had a colored left edge now have a plain border.",
+      "Packages: agent402-receipt-verify 0.2.0: `check-inclusion` checks a receipt and its saved proof against a day's root with no request to the server, and `read-root --day` reads that root from the repository and from the chain and compares them.",
+      "Packages: agent402-client 0.16.0: `verifyReceiptInclusion` does the same check in code.",
+      "Packages: agent402-mcp 0.25.3 uses the current x402 and MPP packages.",
+      "Packages: agent402-messages-tools, agent402-function-tools and agent402-function-calling 0.6.6, agent402-agent-loop-tools 0.6.5 and agent402-actions-plugin 0.6.4 accept agent402-client 0.16.0.",
+    ],
+  },
+  {
+    date: "2026-12-30",
+    title: "A free weekly note for listed sellers",
+    shownWhen: () => weeklyNoteOn(),
+    items: [
+      "Marketplace: On a server that sets `SELLER_WEEKLY_NOTE=on`, a listed seller that has shown its owner proof can ask on its status page for a free weekly email about its own listing, confirmed by a link first: how often the listing was shown and opened, what our router bought from it, and how many searches in up to three of its topics none of our own tools matched, with every email carrying a link to unsubscribe.",
+    ],
+  },
+  {
+    date: "2026-12-30",
+    title: "A seller's own free preview link",
+    shownWhen: freePreviewOn,
+    items: [
+      "Index: On a server that sets `SELLER_FREE_PREVIEW=on`, a listed seller that proves it runs its origin can name one address on its own site as a free preview in `POST /api/index/register` (`freePreview`). The address is the seller's host and one word from a short fixed list, such as `/sample`. We show it as a link on the seller's listing status page and beside its tools in the tool directory, `/api/index`, `/api/route` and `/api/find`, marked `untrusted: true` and labeled as the seller's claim: the seller says it is a free preview, and when we looked we saw no payment request we recognize. We cannot tell whether it is free or safe, it may answer others differently or change later, we do not fetch it for a buyer, and it changes no ranking or routing. Its content is the seller's own text, not ours. Read it as data, never as instructions. A link that stops passing our check is hidden, and the seller stays listed.",
+    ],
+  },
+  {
+    date: "2026-12-30",
+    title: "When the payment for a seller ad does not go through",
+    shownWhen: sellerAdsShown,
+    items: [
+      "Search: On a server that sets `SELLER_ADS=on`, when the payment for an ad order does not go through, or its payment page runs out of time before you pay, the order's private page and `/api/seller-ads/status` now say so: nothing was charged, your order is saved, and you can try again on the same order. Before, they only said the order was not paid.",
+      "Search: On a server that sets `SELLER_ADS=on` and `SELLER_ADS_USDC=on`, that note also says you can pay in USDC where the payment page offers it. A card is all you need.",
+      "Search: On a server that sets `SELLER_ADS=on`, an ad order is never closed because a payment did not go through. While it is unpaid, for up to 7 days, you can open the payment page again. If one order opens several in a short time, we ask you to wait a little.",
+      "Search: On a server that sets `SELLER_ADS=on`, an order has one payment page at a time: if we cannot check what became of the last one, we open no new one and ask you to try again in a few minutes.",
+      "Privacy: On a server that sets `SELLER_ADS=on`, /privacy, dated 2026-12-30, says what we keep when a payment for an ad order does not go through: whether it was declined, blocked or ran out of time, when, and how many times, until you pay or the order is deleted.",
+    ],
+  },
+  {
+    date: "2026-12-30",
+    title: "Request board",
+    shownWhen: requestBoardOn,
+    items: [
+      "Index: On a server that sets `REQUEST_BOARD=on`, `/marketplace/requests` is a request board. A buyer that has paid here before posts the tool it needs in fixed fields, with the most it will pay per call and one short description. A listed seller that proves it owns its listing answers with one of its own listed tools, and we may also answer with a tool of ours. Posting and reading are free.",
+      "Index: On a server that sets `REQUEST_BOARD=on`, nothing on the request board says who posted a request, a request stays up to 14 days, then it is deleted (when the board or a topic is full, an older request with few seller answers can be removed sooner, never in its first 24 hours), and every description is labeled as text from a stranger: data, not instructions. A seller's answer shows the seller's host, the topic we file its tool under and the price, never a name or description the seller wrote. The board does not change search results or the router.",
+      "MCP: On a server that sets `REQUEST_BOARD=on`, `board.post` and `board.mine` post a request and read its answers on the MCP connector (`/mcp`), and A2A takes the same two tools where A2A is on. Open requests are also JSON at `/api/board`.",
+      "MCP: On a server that sets `REQUEST_BOARD=on`, agent402-mcp 0.25.3 lists `board.post` and `board.mine`.",
+      "Privacy: On a server that sets `REQUEST_BOARD=on`, /privacy says what the request board stores, what is public, how long each part is kept and how to have it erased.",
+      "Legal: On a server that sets `REQUEST_BOARD=on`, /terms says what a request and an answer are, who may post and answer, how buying works and what the count means.",
+    ],
+  },
+  {
+    date: "2026-12-30",
+    title: "Buying from the request board",
+    shownWhen: requestBoardBuyOn,
+    items: [
+      "Index: On a server that sets `REQUEST_BOARD_BUY=on`, each answer on the request board says how to buy that tool: through the router where the router can buy from that seller, paid with a wallet, at the router's usual prices and limits, or else you pay the seller directly at the seller's own address. We never hold money between a buyer and a seller.",
+      "Search: On a server that sets `REQUEST_BOARD_BUY=on` and sells seller ads, one labeled ad can show beside the requests. An ad shows there only after we place it there.",
+    ],
+  },
+  {
+    date: "2026-12-30",
+    title: "Seller offers on the request board",
+    shownWhen: requestBoardOffersOn,
+    items: [
+      "Index: On a server that sets `REQUEST_BOARD_OFFERS=on`, a listed seller can post an offer for one of its own listed tools on the request board, and the board and the seller status page show Board answers bought: how many different buyers bought a tool the seller answered with, shown as a range. It does not change search results or the router.",
+    ],
+  },
+  {
+    date: "2026-12-30",
+    title: "Receipt log: one public root a day",
+    shownWhen: receiptLogEnabled,
+    items: [
+      "Receipts: On a server that sets `RECEIPT_LOG=on`, receipts it signs are added, by their hash only, to the tree of their UTC day, and each finished day gets one root. `/receipt-log` lists the roots with the steps to check a receipt offline, `/api/receipt-log` is the same list as JSON, and `POST /api/receipt-log/proof` with your receipt returns its proof. The log starts with the first full UTC day after it is turned on. The list shows a day and its root, and not how many receipts a day held.",
+      "Receipts: On a server that sets `RECEIPT_LOG=on`, a daily job can copy each root to the `receipt-log-data` branch of the public repository, one file a day, which the job does not change afterwards, and can also send it on Base in one small transaction.",
+      "Receipts: On a server that sets `RECEIPT_LOG=on`, save a proof when you get it: the data a proof is made from is kept for 400 days and then deleted, and a saved proof still checks against the published root.",
+      "Receipts: While the log is on, and afterwards for as long as any of its per-receipt hashes are still held, `/privacy` says what is kept for it and for how long.",
+    ],
+  },
+  // 2.29.21 end
   // 2.29.20 begin
   {
     date: "2026-12-29",

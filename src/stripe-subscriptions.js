@@ -33,6 +33,7 @@ import { assertReportSoldHere } from "./report-sale-region.js";
 import { createWithConsent, autoRenewField, START_NOW_FIELD, monitorRenewalStatement, consentRecordOf } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields, productTaxFields } from "./checkout-tax.js";
 import { cardCaseTypeOf } from "./card-case.js";
+import { creditsGuards } from "./credits-guards.js";
 
 // The monitoring products. Each subscribes to a `target` (a domain, a fund,
 // etc.) and re-runs a report kind on a cadence (src/monitor-scheduler.js).
@@ -135,6 +136,8 @@ export function subscriptionsEnabled() {
 // beside the first. While both deliver, STRIPE_WEBHOOK_SECRET_NEXT holds the
 // second endpoint's secret; once the first endpoint is disabled the second
 // secret moves into STRIPE_WEBHOOK_SECRET and the extra variable is unset.
+/** The mode this server's own key is of: true live, false test, null when the key does not say. */
+const ownLivemode = () => { const m = /^[sr]k_(live|test)_/.exec((process.env.STRIPE_SECRET_KEY || "").trim()); return m ? m[1] === "live" : null; };
 const webhookSecrets = () => [process.env.STRIPE_WEBHOOK_SECRET, process.env.STRIPE_WEBHOOK_SECRET_NEXT].map((s) => (s || "").trim()).filter(Boolean);
 
 const STORE_PATH = () => join(dataRoot(), "stripe-subscriptions.json");
@@ -235,7 +238,7 @@ const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t,
  *   while signing is off; called on invoice.paid with an amount paid, and the
  *   answer is kept on the record (`signedReceipts`, the newest last)
  */
-export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onPaymentSessionFailed = null, onChargeReversed, onChargeTotal = null, onRefundUnread = null, onUnreadLong = null, onEventFailing = null, clock = Date.now, eventWorkingMs = EVENT_WORKING_MS, eventWaitMs = EVENT_WAIT_MS, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
+export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onPaymentSessionFailed = null, onChargeReversed, onChargeTotal = null, onRefundUnread = null, onUnreadLong = null, onEventFailing = null, clock = Date.now, eventWorkingMs = EVENT_WORKING_MS, eventWaitMs = EVENT_WAIT_MS, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onPaymentTryFailed = null, onCheckoutExpired = null, onTaxIdUpdated = null, signPeriod = null }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log: () => {} });
   const tallyDoc = createJsonDocument({ file: path + TALLY_SUFFIX, log: () => {} });
@@ -898,6 +901,8 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     await shared.flagSet("stripe-event", id, 0).catch(() => null);
     await shared.counterClear("stripe-event-claim", id).catch(() => null);
   }
+  /** When the processor made an event, in ms: its own `created`, or now. */
+  const eventMs = (event) => (Number.isFinite(Number(event?.created)) && Number(event.created) > 0 ? Number(event.created) * 1000 : Date.now());
   async function handleWebhook(rawBody, signature) {
     const secrets = webhookSecrets();
     const now = new Date().toISOString();
@@ -913,6 +918,10 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     // secret (its length and last characters), and this answer goes to
     // whoever sent the request.
     if (!verified) { bump("rejected", { lastRejectAt: now, lastRejectReason: "bad-signature" }); const e = new Error("Webhook signature verification failed"); e.statusCode = 400; throw e; }
+    // A signed event of the other mode (a test endpoint's delivery on the live server, or the reverse), or one that
+    // names an account (a connected account's: this server has none), is not ours to apply. Fixed answers, as above.
+    const mode = ownLivemode(), wrong = typeof event.livemode === "boolean" && mode !== null && event.livemode !== mode ? "wrong-mode" : event.account != null && event.account !== "" ? "other-account" : null;
+    if (wrong) { bump("rejected", { lastRejectAt: now, lastRejectReason: wrong }); const e = new Error(wrong === "wrong-mode" ? "This event is of another mode than this server's" : "This event is for another account"); e.statusCode = 400; throw e; }
     const type = String(event.type || "unknown").slice(0, 64);
     if (Object.hasOwn(tally.byType, type) || Object.keys(tally.byType).length < MAX_TYPES) { tally.byType[type] = (tally.byType[type] || 0) + 1; if (TPG) delta.byType[type] = (delta.byType[type] || 0) + 1; }
     bump("verified", { lastAt: now, lastType: type });
@@ -986,6 +995,27 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           const s = event.data.object;
           console.warn(`[stripe] delayed checkout payment failed (${String(s?.mode || "unknown").slice(0, 16)}); nothing issued`);
           if (s?.mode === "payment" && typeof onPaymentSessionFailed === "function") { try { await onPaymentSessionFailed(s); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
+          break;
+        }
+        // A seller ad's card page ended unpaid. The hook is handed the order, the
+        // session's id and three times, and nothing else of the session.
+        case "checkout.session.expired": {
+          const s = event.data.object, order = s?.metadata?.seller_ad;
+          if (s?.mode === "payment" && typeof order === "string" && typeof onCheckoutExpired === "function") {
+            try { await onCheckoutExpired({ order, session: String(s.id || ""), openedAt: Number(s.created) * 1000, expiresAt: Number(s.expires_at) * 1000, at: eventMs(event) }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ }
+          }
+          break;
+        }
+        // A charge on a seller ad's payment failed. Only whether the processor's own
+        // check stopped it is read: the outcome's type, against the types the private
+        // table lists (src/credits-guards.js flagged.outcomeTypes; with no table it
+        // reads as declined). The attempt is counted from
+        // payment_intent.payment_failed below, which is sent for each of them.
+        case "charge.failed": {
+          const obj = event.data.object, order = obj?.metadata?.seller_ad;
+          if (typeof order === "string" && typeof onPaymentTryFailed === "function") {
+            try { await onPaymentTryFailed({ order, outcome: creditsGuards()?.flagged?.outcomeTypes.includes(String(obj?.outcome?.type)) ? "blocked" : "declined", counts: false, at: eventMs(event) }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ }
+          }
           break;
         }
         case "customer.subscription.created":
@@ -1113,6 +1143,13 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           if (obj?.metadata?.credits_pack && typeof onPaymentFailed === "function") {
             const card = obj?.last_payment_error?.payment_method?.card || null;
             try { await onPaymentFailed({ source: typeof obj.metadata.ref_source === "string" ? obj.metadata.ref_source : null, cardFingerprint: card?.fingerprint || null }); } catch { /* never fail the webhook on a hook */ }
+          }
+          // A seller ad's payment that did not go through: one attempt on its order.
+          // The hook is handed the order, a coarse word and the event's time: no
+          // error, code, card or holder of the payment leaves this handler.
+          const order = obj?.metadata?.seller_ad;
+          if (typeof order === "string" && typeof onPaymentTryFailed === "function") {
+            try { await onPaymentTryFailed({ order, outcome: "declined", counts: true, at: eventMs(event) }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ }
           }
           break;
         }

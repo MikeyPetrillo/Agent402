@@ -15,6 +15,8 @@ import { lowerSameLength } from "./text-fold.js";
 import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { awsPresence } from "./aws-presence.js";
 import { sellerAdsForSale, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH } from "./sponsored-switch.js";
+import { requestBoardOn, BOARD_PAGE_PATH } from "./request-board-switch.js";
+import { BOARD_NAV_LABEL, BOARD_NAV_NOTE } from "./request-board-copy.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
 import { STYLE_OPEN } from "./style-hash.js";
@@ -221,7 +223,7 @@ html { overflow-x: clip; }
    none stored, the OS dark preference, and toggled by the .ml-theme-toggle
    button. No CSS media query decides the theme, so the toggle always wins.
    Every page-level class that needs a theme-specific surface (milled card,
-   obsidian panel, primary button, nav glass, brand mark) goes through the
+   obsidian panel, primary button, nav, brand mark) goes through the
    tokens below - never a hardcoded hex - so both themes render every page. */
 :root[data-theme="dark"] {
   --accent: #34A877;
@@ -727,7 +729,7 @@ a { color: inherit; }
 .ml-gone-acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .ml-gone-more { margin-top: var(--sp-6); color: var(--faint); font-size: var(--fs-md); font-family: var(--font-mono); }
 .ml-gone-more a { color: var(--ink); }
-.mlc-nav { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); position: sticky; top: 0; z-index: 50; }
+.mlc-nav { border-bottom: 1px solid var(--hairline); background: var(--paper); position: sticky; top: 0; z-index: 50; }
 .mlc-navin { max-width: 1180px; margin: 0 auto; padding: var(--sp-3h) var(--sp-6); display: flex; align-items: center; gap: var(--sp-5); }
 .mlc-brand { display: flex; align-items: center; gap: var(--sp-3); text-decoration: none; color: var(--ink); }
 .mlc-brand-name { font-weight: 600; font-size: var(--fs-lg); letter-spacing: -.01em; }
@@ -794,9 +796,9 @@ ${newsletterOn() ? NEWSLETTER_CSS : ""}.ml-foot-marks { margin: var(--sp-3) 0 0;
 .ml-nav-link:hover { color: var(--ink); border-bottom-color: var(--dash); }
 .ml-nav-link-on { color: var(--ink); font-weight: 500; border-bottom-color: var(--ink); }
 .ml-nav-link-on:hover { border-bottom-color: var(--accent); }
-/* The Live link's dot: the accent, pulsing; still under reduced motion. */
+/* The Live link's dot: the accent, standing still. */
 .ml-nav-live { display: inline-flex; align-items: center; gap: var(--sp-1); }
-.ml-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: ml-pulse var(--dur-pulse) ease-in-out infinite; }
+.ml-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
 .ml-nav-glyph { display: inline-block; vertical-align: -2px; margin-right: var(--sp-0h); opacity: .8; }
 .ml-nav-link-on .ml-nav-glyph, .ml-nav-link:hover .ml-nav-glyph { opacity: 1; }
 .mlr-row { transition: background-color var(--dur-fast) ease; }
@@ -804,9 +806,6 @@ ${newsletterOn() ? NEWSLETTER_CSS : ""}.ml-foot-marks { margin: var(--sp-3) 0 0;
 .ml-chip { transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
 .ml-faq-mark { transition: transform var(--dur-fast) ease; display: inline-block; }
 @media (max-width: 600px) { .mlnav-g > .mlnav-dd { display: none !important; } }
-
-/* --- keyframes --- */
-@keyframes ml-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 
 /* --- responsive --- */
 @media (max-width: 900px) {
@@ -1013,17 +1012,9 @@ main:focus, main:focus-visible { outline: none !important; }
   summary { min-height: var(--tap-min); }
   button { min-width: var(--tap-min); }
 }
-/* Home hero color field (assets/js/hero-aura.js): a canvas behind the hero,
-   faded out toward the bottom so the hero meets the page ground without an
-   edge. Hidden until the script has drawn, so a browser without WebGL keeps
-   the plain ground. */
-.hm-aura { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity var(--dur-slow) ease; -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0) 45%, transparent 100%); mask-image: linear-gradient(to bottom, rgb(0 0 0) 45%, transparent 100%); }
-.hm-aura.is-on { opacity: .30; }
-:root[data-theme="dark"] .hm-aura.is-on { opacity: .42; }
 @media (prefers-reduced-motion: reduce) {
   .ml-stagger > * { opacity: 1; transform: none; animation: none; }
   .ml-nav-link, .ml-cta, .mlr-row, .ml-chip, .ml-faq-mark { transition: none !important; }
-  .ml-live-dot { animation: none; }
   .ml-cta:hover { transform: none; }
   .ml-reveal, .ml-reveal.ml-reveal-in { opacity: 1 !important; transform: none !important; transition: none !important; }
 }
@@ -1313,6 +1304,8 @@ function navPanels() {
       ["/leaderboard", "Leaderboard", "settled on-chain"],
       ["/revenue", "Transactions", "every settlement on our rails"],
       ["/marketplace/tools", "Tool directory", "ours + third-party", { sep: true }],
+      // Only while the request board is on (src/request-board-switch.js).
+      ...(requestBoardOn() ? [[BOARD_PAGE_PATH, BOARD_NAV_LABEL, BOARD_NAV_NOTE]] : []),
     ] }]], foot: ["/guides/smart-order-router", "Route a task to a proven seller"] },
     sell: { width: "mlc-w330", cols: [[{ label: "FOR API SELLERS - GET PAID PER CALL", rows: [
       ["/sell", "List your API", "free · health-ranked"],

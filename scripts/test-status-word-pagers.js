@@ -1029,6 +1029,8 @@ await rm(dir, { recursive: true, force: true });
     operatorSignIn: "paged, as operatorGuessing beside it, by a private mail to the operator (src/operator-sign-in-watch.js sendOperatorNotice): a public issue would tell whoever holds a stolen credential that it was noticed",
     operatorLegacyToken: "operator view only: a rollout reading (the shared operator token is still accepted beside per-actor tokens, src/operator-actors.js); the operator turns it off with OPERATOR_LEGACY_TOKEN=off, and no call or page is answered differently while it reads attention",
     sellerAdReview: "operator view only: a paid seller ad waits for a person's decision; the operator is mailed when it starts waiting, again before its wait ends, each day while a matched one waits past its wait (the word then reads overdue), and each day while a refund is owed (src/seller-ads.js)",
+    failedPaymentDrafts: "operator view only, a number inside sellerAdReview and never part of its word: unpaid seller-ad orders whose last payment did not go through in the last 3 days (src/seller-ads.js failedPayments). No money moved and no decision waits, so it pages nobody; the operator reads it on /__operator/seller-ads and at the daily ad check",
+    receiptLog: "paged by the daily publishing job, not by a status reader: scripts/receipt-log-publish-job.js reads this word on every run and fails when it reads behind, and .github/workflows/receipt-log-publish.yml opens the issue for a failed run (scripts/test-receipt-log-hardening.js); backlog means hashes wait in memory for the store, which the store's own word pages",
   };
   const server = serverSource();
   const start = server.indexOf('app.get("/api/gateway-status"');

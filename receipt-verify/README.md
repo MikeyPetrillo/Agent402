@@ -174,6 +174,76 @@ signed window is refused the same way. Where two accepts share a digest, a
 position by position; a single `accept` or a shortened list is held to the
 shortest window signed for that digest.
 
+## Check a receipt against the daily receipt log
+
+A server that runs a receipt log answers `GET /api/receipt-log` (a server
+that does not answers 404 there). When a paid answer comes with a signed
+receipt, the server adds its hash to that UTC day's log. A daily job publishes
+one short value for the day, the root: as a dated file on the
+`receipt-log-data` branch of the public repository and, for a day that has a
+chain record beside its file, in a transaction on Base. The root is made from
+the receipts it logged that day. A saved proof shows
+that your receipt was in the set behind that root. It does not show that the
+answer was right, or that no receipt was left out. You check it with no
+request to the server:
+
+1. Pin the keys once (`agent402-receipt-verify pin`), as above.
+2. After the receipt's UTC day is over, ask for its proof once and save the
+   answer beside the receipt: `POST /api/receipt-log/proof` with
+   `{ "receipt": "..." }`. Only the holder of a receipt can ask; the proof
+   names no other receipt and no buyer. The data a proof is made from is kept
+   for 400 days and then deleted, and a saved proof still checks against the
+   published root.
+3. Read the day's root yourself, from the repository, the chain, or both.
+4. Check both offline, on any later day.
+
+```bash
+# The root from the repository entry and, with --rpc and a chain record for
+# that day, from the chain too, through any node you choose. The command
+# fails when the two places name different roots.
+npx agent402-receipt-verify read-root --day 2026-12-28 --rpc https://your-node.example
+
+# The receipt, the saved proof and that root. Nothing is sent anywhere.
+npx agent402-receipt-verify check-inclusion "<receipt>" --proof proof.json --root <root>
+# or with the repository entry file in place of --root:
+npx agent402-receipt-verify check-inclusion "<receipt>" --proof proof.json --entry 2026-12-28.json
+```
+
+```js
+import { loadPin, verifyInclusion, readRoot } from "agent402-receipt-verify";
+
+const { root } = await readRoot({ day: "2026-12-28", rpcUrl });   // rpcUrl: a node you choose, optional
+const v = verifyInclusion(receipt, { keys: loadPin("agent402-receipt-keys.json"), proof, root });
+// { valid, reason, detail, day, root, carriedDays, receipt }
+```
+
+The daily job can be late, and after a long outage a day may not appear in
+the repository at all; `read-root` says so when the entry is not there. Its
+answer also says when a day has no chain record (`this day has no chain
+record`) or when that record could not be read (`the chain record answered
+<status>`). Nothing in
+the check depends on when in the day a root was published.
+
+**The receipt must be the text as issued.** The same receipt written another
+way (padding added, spaces around it, unused bits changed in its encoding) is
+refused with `not_a_compact_jws`.
+
+**Reading the root from the chain by hand.** The file `<day>.chain.json`
+beside a day's entry names the transaction and the sending address. Ask a
+node for the transaction (`eth_getTransactionByHash`): `from` and `to` must
+both be that address, and `input`, read as UTF-8 text, is
+`agent402-receipt-log:v1:<day>:<root>`. Ask for its receipt
+(`eth_getTransactionReceipt`): `status` must be `0x1` and it must be in a
+block. `readRootFromChain({ rpcUrl, tx, from })` does exactly this.
+
+**The rules a proof is checked by** (version 1, H = SHA-256): the leaf is
+`H(0x00 || "agent402-receipt-log/v1/leaf" || 0x00 || day || H(receipt))`; a
+proof is a place (`index`) and exactly 22 sibling hashes, bottom up; at step
+k the sibling goes on the left when bit k of the index is 1, and each step is
+`H(0x01 || left || right)`; the day root is
+`H(0x03 || "agent402-receipt-log/v1/day" || 0x00 || day || the last hash)`.
+Every proof has the same length, whatever the day held.
+
 ## Without the package
 
 `POST https://agent402.tools/api/receipts/verify` with `{ "receipt": "..." }`

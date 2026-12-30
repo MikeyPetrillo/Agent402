@@ -1,6 +1,6 @@
 {
   "name": "agent402-mcp",
-  "version": "0.25.2",
+  "version": "0.25.3",
   "mcpName": "tools.agent402/agent402",
   "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
   "homepage": "https://agent402.tools",
@@ -100,16 +100,16 @@
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
     "@solana/kit": "8.6.0",
-    "@x402/core": "2.34.0",
-    "@x402/evm": "2.34.0",
-    "@x402/fetch": "2.34.0",
-    "@x402/svm": "2.34.0",
-    "mppx": "0.24.2",
+    "@x402/core": "2.35.0",
+    "@x402/evm": "2.35.0",
+    "@x402/fetch": "2.35.0",
+    "@x402/svm": "2.35.0",
+    "mppx": "0.24.3",
     "viem": "2.58.10"
   },
   "overrides": {
     "qs": "6.16.1",
-    "ws": "8.23.1",
+    "ws": "8.23.4",
     "hono": "4.13.16",
     "fast-uri": "3.1.9",
     "body-parser": "2.4.0",

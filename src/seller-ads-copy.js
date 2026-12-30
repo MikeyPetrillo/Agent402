@@ -6,6 +6,7 @@
 // sellerAdsShown; one a past buyer or our records still need, sellerAdTextsServed.
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { chainNameOf } from "./verify-hint.js";
+import { NOT_CHARGED } from "./not-charged.js";
 import { AD_BUYERS, AD_TAX_CLOSED, AD_TAX_UNSETTLED, AD_OTHER_CLOSED, AD_USDC_WITHHELD, adAbroad, adCountryName, adTaxLines, adTaxNumber, readTaxNumber, AD_TAX_ABROAD, AD_TAX_JAPAN, taxLookupPage, TAX_LOOKUP_PAGES } from "./ad-countries.js";
 import { adNotes, unreadWords, noteSaid, adWordsDigest } from "./seller-ads-rules.js";
 import { euVatRegisterOn } from "./eu-vat-register.js";
@@ -26,6 +27,9 @@ export const SELLER_AD_READ_FIRST_DATE = "2026-12-28";
 export const SELLER_AD_USDC_DATE = "2026-12-28";
 /** The day the texts on a free week were written: the advertising terms, /privacy, /sponsored and /terms carry it while they say it, with the day SELLER_ADS_FREE_WEEKS last moved. */
 export const SELLER_AD_FREE_DATE = "2026-12-28";
+/** The day the /privacy item's own text was last written (what is kept of a payment that did not go through). /privacy ALONE carries it
+ *  (withSponsoredDate, src/sponsored-listing-copy.js): the advertising terms, /terms and /sponsored never read it, so a change to this item moves no other page's date and no order's terms date. */
+export const SELLER_AD_PRIVACY_ITEM_DATE = "2026-12-30";
 // src/sanctions-events.js keeps its rows at least this long (SANCTIONS_RETENTION_MIN_YEARS there; held equal by scripts/test-seller-ads.js).
 export const SANCTIONS_RETENTION_MIN_YEARS = 10;
 const YEARS = { 7: "seven" }[ADVERTISER_RECORD_KEEP_YEARS] || String(ADVERTISER_RECORD_KEEP_YEARS);
@@ -45,6 +49,22 @@ const namesOf = (codes, or = "and") => new Intl.ListFormat("en", { type: or === 
 export const SELLER_AD_USDC_WHERE = `The checkout can take USDC beside the card when you open it from the country your business is in. It takes a card only in New York, in ${namesOf(AD_USDC_WITHHELD, "or")}, or if we cannot tell which country or US state you open it from.`;
 /** How any refund of an ad is sent (approveRefund, src/seller-ads.js): the order page, the card page, the offer. */
 export const SELLER_AD_REFUND_LINE = "A person here approves each refund before it is sent.";
+// An unpaid order whose last payment did not go through (`payTry`, src/seller-ads.js): what its seller reads on the private
+// page and in the status answer. One sentence for a card the bank declined and for a payment the processor's check
+// stopped: which it was, and why, is never said to the seller.
+export const SELLER_AD_PAY_FAILED = `Your payment did not go through. ${NOT_CHARGED} This happens sometimes. If your bank shows a pending amount, it should drop off by itself, usually within a few days. Your order is saved, just as you left it.`;
+export const SELLER_AD_PAY_EXPIRED = `The payment page ran out of time before a payment went through. ${NOT_CHARGED} Your order is saved, just as you left it.`;
+export const SELLER_AD_PAY_AGAIN = `You can try again within ${SELLER_AD_DRAFT_KEEP_DAYS} days of placing your order, with the same card or another one. Press the button below. Once our checks pass and a place is free, the payment page opens for this same order.`;
+/** The other way to pay, named only while a checkout may offer it: the card first, and nothing more is needed. */
+export const SELLER_AD_PAY_OTHER_WAY = "A card is all you need to pay. If you would rather pay in USDC, the payment page offers it where it can.";
+/** The note of a payment that did not go through (`kind`: "failed" or "expired"), as the status answer carries it. */
+export const sellerAdPaymentNote = (kind, env = process.env) => ({ said: kind === "expired" ? SELLER_AD_PAY_EXPIRED : SELLER_AD_PAY_FAILED, tryAgain: SELLER_AD_PAY_AGAIN, ...(sellerAdsUsdc(env) ? { otherWay: SELLER_AD_PAY_OTHER_WAY } : {}), api: "POST /api/seller-ads/checkout with the same key opens the payment page for this order again, once the checks pass and a place is free" });
+/** The order's last payment page cannot be read at the processor: no new one is opened. Says nothing of a charge, which is what is not known. */
+export const SELLER_AD_CANT_CHECK = "Sorry, we can't check your last payment page right now, so we did not open a new one. Your order is saved. Please try again in a few minutes.";
+/** What /privacy says is kept of it (`payTry`), in the item below, before what becomes of an unpaid order. */
+const PRIVACY_PAY_TRY = "If a payment for your order does not go through, we keep whether it was declined, blocked or ran out of time, when, and how many times, until you pay or the order is deleted.";
+/** One order asked for more fresh payment pages than we open in a short time (`wait`: "40 seconds", `mailbox`: ours). */
+export const sellerAdPayWait = (wait, mailbox) => `You have tried to open the payment page for this order several times in a short time. ${NOT_CHARGED} Please wait ${wait}, then press the button again. If you can't wait, write to ${mailbox} and we will help you pay.`;
 /** What becomes of a USDC payment that goes back (approveRefund, src/seller-ads.js): the order page, the card page, the offer. */
 export const SELLER_AD_USDC_REFUND_LINE = "A refund of a payment made in USDC goes back in USDC to the wallet that paid, once we approve it.";
 /** The time the terms name for the refund of an ad we ended, in business days. */
@@ -257,7 +277,7 @@ export const vatRegisterAsked = (env = process.env, countries = SELLER_AD_COUNTR
 export function sellerAdsPrivacyItem(env = process.env, { countries = SELLER_AD_COUNTRIES } = {}) {
   if (!sellerAdTextsServed(env)) return "";
   const vat = vatAreaSold(countries), reg = vatRegisterAsked(env, countries);
-  return `  <li><b>Sellers who advertise their own service:</b> For an ad you order, we keep your business's legal name${vat ? ", its country and, where we ask for one, its tax or registration number" : " and country"}, your email, the site and address you advertise, your page for people if you give one, the ad's words, with those you propose and those it had before a change, when you accepted the terms, the record that proved you control the site, the results of our checks (a sanctions name check among them${reg ? ", and what the EU's VAT register answered" : ""}), the payment addresses your endpoint names and how many payments our public seller boards counted at them, the billing country and postal code of the card, and the payment and refund references.${sellerAdUsdcTextsServed(env) ? PRIVACY_USDC : ""} If a name or payment address matches a sanctions list, we also keep that match in our sanctions records for at least ${SANCTIONS_RETENTION_MIN_YEARS} years. While an unpaid checkout holds an ad place, we also keep a keyed one-way digest of the IP address that opened it, never the address, so that one address cannot hold them all. An order you do not pay for is deleted within ${SELLER_AD_DRAFT_KEEP_DAYS + 1} days. We delete our copy of your email ${SELLER_AD_EMAIL_KEEP_DAYS} days after your ad ends or, if a refund for it is still open then, once the refund is sent and we have emailed you about it. We delete the rest ${YEARS} years after the ad ends: those are tax and accounting records. ${reg ? "We send an EU business's VAT number and legal name to the European Commission's VAT register (VIES) to check them. " : ""}The card processor keeps the email with your payment, and the card data.${vat ? " For a business outside the United States, we also send the card processor the legal name and any tax number, so that its record of the payment shows a business buyer." : ""} We email you one report with the ad's counts when it has run its full time. We count how many times an ad was shown and its link opened, per day and by the place it was shown, and whether a browser, a known robot or another program opened the link, which we read from the name the program gives itself and do not keep. The same name decides whether the link leads to a page for people or to the address. We give the seller those numbers only, with the payment counts above: never a search, the wallet address of a payer, an IP address or anything else about the people and agents who saw it. The ad itself shows your business name, site, address and words.</li>\n${sellerAdFreeTextsServed(env) ? PRIVACY_FREE : ""}`;
+  return `  <li><b>Sellers who advertise their own service:</b> For an ad you order, we keep your business's legal name${vat ? ", its country and, where we ask for one, its tax or registration number" : " and country"}, your email, the site and address you advertise, your page for people if you give one, the ad's words, with those you propose and those it had before a change, when you accepted the terms, the record that proved you control the site, the results of our checks (a sanctions name check among them${reg ? ", and what the EU's VAT register answered" : ""}), the payment addresses your endpoint names and how many payments our public seller boards counted at them, the billing country and postal code of the card, and the payment and refund references.${sellerAdUsdcTextsServed(env) ? PRIVACY_USDC : ""} If a name or payment address matches a sanctions list, we also keep that match in our sanctions records for at least ${SANCTIONS_RETENTION_MIN_YEARS} years. While an unpaid checkout holds an ad place, we also keep a keyed one-way digest of the IP address that opened it, never the address, so that one address cannot hold them all. ${PRIVACY_PAY_TRY} An order you do not pay for is deleted within ${SELLER_AD_DRAFT_KEEP_DAYS + 1} days. We delete our copy of your email ${SELLER_AD_EMAIL_KEEP_DAYS} days after your ad ends or, if a refund for it is still open then, once the refund is sent and we have emailed you about it. We delete the rest ${YEARS} years after the ad ends: those are tax and accounting records. ${reg ? "We send an EU business's VAT number and legal name to the European Commission's VAT register (VIES) to check them. " : ""}The card processor keeps the email with your payment, and the card data.${vat ? " For a business outside the United States, we also send the card processor the legal name and any tax number, so that its record of the payment shows a business buyer." : ""} We email you one report with the ad's counts when it has run its full time. We count how many times an ad was shown and its link opened, per day and by the place it was shown, and whether a browser, a known robot or another program opened the link, which we read from the name the program gives itself and do not keep. The same name decides whether the link leads to a page for people or to the address. We give the seller those numbers only, with the payment counts above: never a search, the wallet address of a payer, an IP address or anything else about the people and agents who saw it. The ad itself shows your business name, site, address and words.</li>\n${sellerAdFreeTextsServed(env) ? PRIVACY_FREE : ""}`;
 }
 
 const USDC_TERMS = `  <li><b>Paying in USDC.</b> ${SELLER_AD_USDC_WHERE} You can always pay by card instead. You may not pay in USDC if your business is based in New York or in one of the countries just named. A person here also checks this when reading your ad, and an ad paid in USDC never starts before that. If your payment names a billing country other than the one you gave, the ad does not run. Where these terms say a payment is refunded to the card, a payment made in USDC is refunded in USDC to the wallet that paid, and the same times apply to sending it. No such refund is sent automatically: a person here approves each one first, and checks that wallet against the sanctions lists. The same rules apply if the payment page lets you pay in another US dollar stablecoin.</li>
@@ -304,8 +324,8 @@ export function sellerAdRefundItems(baseUrl, env = process.env) {
  */
 export function adCountLines(n) {
   const t = (k) => k.toLocaleString("en-US");
-  const parts = (split, names, unknown) => [...Object.entries(names).map(([k, label]) => `${label} ${t(split[k])}`), ...(split.unknown ? [`${unknown} ${t(split.unknown)}`] : [])].join(", ");
-  const places = { search: "search page (for people)", home: "homepage (for people)", market: "marketplace pages (for people)", api: "API (for agents)", mcp: "MCP connector (for agents)" };
+  const parts = (split, names, unknown) => [...Object.entries(names).filter(([k]) => k !== "board" || split[k]).map(([k, label]) => `${label} ${t(split[k])}`), ...(split.unknown ? [`${unknown} ${t(split.unknown)}`] : [])].join(", ");
+  const places = { search: "search page (for people)", home: "homepage (for people)", market: "marketplace pages (for people)", board: "request board (for people)", api: "API (for agents)", mcp: "MCP connector (for agents)" };
   const fromList = n.openedFrom?.list || 0;
   const rate = openRateOf(n), best = bestDayOf(n.days);
   return [
@@ -467,6 +487,7 @@ ${EDIT_FIELDS}
     <p id="sa-board"></p>
     <p id="sa-vat"></p>
     <p id="sa-tax-lines" class="sa-hint" hidden></p>
+    <p id="sa-paynote" class="sa-out" role="status" hidden></p>
     <div class="sa-row"><button class="btn btn-primary" type="button" id="sa-pay">Check and pay ${SELLER_AD_PRICE}</button></div>
     <div class="sa-out" id="sa-failures" role="status" aria-live="polite"></div>
   </div>

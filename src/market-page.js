@@ -10,6 +10,8 @@
 // seller, "unavailable" rather than zeros on a failed scan, truncation
 // floors, javascript: href neutralization, testnet exclusion, >12-seller
 // compact roster, per-seller activity switching via ?seller=.
+import { freePreviewFieldFor } from "./seller-free-preview.js";
+import { freePreviewLinkHtml } from "./seller-free-preview-copy.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
 import { moveStyleAttributes } from "./style-attributes.js";
@@ -857,6 +859,7 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
     ${note ? `<div style="padding:var(--sp-2) var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-bottom:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">discovery &middot; ${esc(note)}</div>` : ""}
     <div style="padding:var(--sp-2) var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;overflow-wrap:anywhere;">rolling ${esc(winLabel)} totals${capped ? " (scan capped - a floor)" : ""} &middot; payTo ${payTo ? esc(payTo) : `not advertised on ${esc(C.chainName)}`}${firstSeen ? ` &middot; first settlement in the ${esc(String(activity?.days || 30))}-day scan ${esc(firstSeen)}` : ""}${payTo ? ` &middot; <a href="${esc(C.explorerWalletUrl(payTo))}" rel="noopener" style="color:var(--accent-lit);text-decoration:none;">verify on ${esc(C.explorerUrl)} &rarr;</a>` : ""}</div>
     ${sellerReputationLineHtml(seller, host)}
+    ${((fp) => (fp ? `<div style="padding:var(--sp-2) var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">${freePreviewLinkHtml(fp, esc)}</div>` : ""))(freePreviewFieldFor(seller.origin))}
     ${seller.bazaar && (seller.bazaar.calls30d > 0 || seller.bazaar.payers30d > 0) ? `<div style="padding:var(--sp-2) var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">x402 Bazaar discovery listing, last 30 days (its measurement, not ours) &middot; ${Number(seller.bazaar.calls30d || 0).toLocaleString("en-US")} calls &middot; ${Number(seller.bazaar.payers30d || 0).toLocaleString("en-US")} distinct payers${seller.bazaar.lastCalledAt ? ` &middot; last call ${esc(String(seller.bazaar.lastCalledAt).slice(0, 10))}` : ""}</div>` : ""}
   </div>`;
 }

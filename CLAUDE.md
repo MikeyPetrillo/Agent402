@@ -40,6 +40,12 @@ LLC: credit the entity, never a personal name.
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
 - `src/receipt-post-quantum.js`: a second, post-quantum signature on the receipts this server keeps (off
   unless `RECEIPT_PQ_SIGNING_KEY`; never in a header; `.claude/rules/payments.md`).
+- `src/receipt-log.js` (`src/receipt-log-tree.js`, `-store.js`, `-publish.js`, `-chain.js`, `-page.js`, `-wiring.js`,
+  `-switch.js`, `-legal.js`): the receipt log, off unless `RECEIPT_LOG=on` (with a receipt key, never in FREE_MODE): every signed
+  receipt's hash joins its UTC day's tree and each finished day is sealed with one root, served at `/receipt-log`,
+  `/api/receipt-log` and, for a receipt's own proof, `POST /api/receipt-log/proof`. The server holds no key for it and
+  sends no transaction: the daily job `scripts/receipt-log-publish-job.js` (`.github/workflows/receipt-log-publish.yml`)
+  copies each root to the `receipt-log-data` branch and, with its own switch, to Base (`.claude/rules/payments.md`).
 - `src/rail-watch.js`: every routing facilitator's `/supported` read on a bounded schedule for the life of the process
   (`X402_RAIL_WATCH_MS`, default 600000, `off` disables; `X402_RAIL_WATCH_MAX_READS_PER_HOUR`, default 6): a configured
   rail one lists rejoins the offer (`restoreRail`), an offered rail none confirms leaves it (`dropRail`, `src/payments.js`),
@@ -78,7 +84,16 @@ LLC: credit the entity, never a personal name.
   serves the digest of its secret at `/.well-known/agent402-owner` reads its own paid detail free at
   `/api/reputation/owner` (`src/seller-owner-proof.js`, read like the succession markers).
   The same proof opens a listing's activity (`src/listing-activity.js`: shown, opened, bought through us, per seller and day; display only, never read by ranking or the router).
+  The request board (`src/request-board.js`, routes in `src/request-board-routes.js`, every word in `src/request-board-copy.js`) is off until `REQUEST_BOARD=on`; `REQUEST_BOARD_BUY` and `REQUEST_BOARD_OFFERS` each need it. Buyers that paid before post fixed fields, listed sellers answer with one of their own listed tools under the same owner proof. Display only: no ranking, router or reputation module may import it (`scripts/test-request-board-no-ranking.js`); posted text is a stranger's and is returned labeled as data; we hold no money between the two.
 - `src/seller-eye.js`: each seller's `?seller=` record against the documents the crawl holds (`sellerEyeEvidence`, no seller request), sliced on the shared turn; counts on `/__operator/seller-eye.json`, word `sellerEye` (`SELLER_EYE=off`, `SELLER_EYE_RULES_OFF`).
+- `src/seller-free-preview.js` (+ `-copy.js`: the switch, bounds and every word; `-scan.js`: what the check reads in a body, the whole body up to 64 KB with no regular expression, under a 50 ms budget): a seller's free preview link, off unless
+  `SELLER_FREE_PREVIEW=on`. A listed seller that presents its owner proof names one https address on its own host in
+  `POST /api/index/register` (`freePreview`: the host and exactly one word from a fixed list such as `/sample`, never free text; null removes it); it is checked through
+  the guarded probe (200, no payment request in status, headers or body, no redirect or refresh, plain UTF-8 content only (text, JSON,
+  markdown or HTML with no script, event handler, frame or form), 5 s, 64 KB, nothing kept), again when its listing is read again, and shown only as a
+  labeled link marked `untrusted: true` on the surfaces that show one seller's rows (`.claude/rules/index-router.md`).
+  Never fetched for a buyer, and no scan is complete, so every label says only that the seller says it is a free preview, that we saw no payment request we recognize when we looked, and that we cannot tell whether it is free or safe; a failing link, or one not passed for 3 days, is hidden and the seller stays listed. Display only: no ranking, router, reputation or level module imports it, and the field is added
+  to rows already ranked (`scripts/test-seller-free-preview.js`). Its store is one document (`SELLER_FREE_PREVIEW_FILE`).
 - `src/find.js` (`/api/find`, the one ranking every search surface reads: words joined with meaning, `src/find-meaning.js`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
@@ -184,6 +199,14 @@ LLC: credit the entity, never a personal name.
   per reader across restarts; routes in `src/newsletter-routes.js`, the form in `src/newsletter-form.js`, the weekly
   steps in `docs/runbook.md`). Switched off, /privacy describes the list until it is deleted, within 30 days. An issue
   never repeats a demand board request (`src/newsletter-requests.js` stops a copy). No receipt or other bought-item email carries a line about the newsletter.
+- `src/seller-weekly-note.js` (the weekly seller note, off unless `SELLER_WEEKLY_NOTE=on` and the newsletter's mail
+  settings are set: a listed seller that passed its owner proof asks on its status page, by a signed short-lived form,
+  for a free weekly email about its own listing; double opt-in, one address a listing, one note a week, unsubscribe
+  deletes at once, mail counted against the newsletter's caps (`sharedCaps`), stopped while the listing or the proof is
+  gone. A note holds the listing's own shown, opened and bought counts and, for at most three topics its listing sits
+  in, how many searches none of our own tools matched, as a range ("fewer than 10", "10 to 24"), never a number; never a search's words, a caller or another
+  topic. Display only. Words in `src/seller-weekly-note-copy.js`, routes in `src/seller-weekly-note-routes.js`,
+  `scripts/test-seller-weekly-note.js`).
 - `src/form-inbox.js` (hosted form inboxes: `form-inbox`, credits only, behind `FORM_INBOX`; credential-shaped
   fields refused and never stored, the bot-check secret sealed, a takedown and a records hold, retention enforced by
   a leased sweep; routes in `src/form-inbox-routes.js`, legal text in `src/form-inbox-copy.js`).
@@ -986,6 +1009,10 @@ read at boot: a floor above the list price raises the catalog price to it (then 
 price stands. The route's per-call usage record (`src/answer-usage.js`: counts only, never buyer content) is
 read on `/__operator/stats` (`upstreamCalls.brave.answerFloor`); it lives in the state store, or in
 `ANSWER_USAGE_FILE` on a build with no state database.
+`SELLER_FREE_PREVIEW=on` (`src/seller-free-preview-copy.js`; unset = off) lets a listed seller with its owner proof name one
+free address on its own host, shown as a labeled link after it passes its check; unset, naming a link is not read,
+no address is read or shown, and /sell, /llms.txt, /openapi.json and /crawler say nothing of it; links already held can still be removed by their owner, are deleted about 7 days later by the pass that keeps running, and keep the /privacy item printed until then (`src/seller-free-preview-legal.js`). `SELLER_FREE_PREVIEW_FILE` holds
+the links on a build with no state database.
 `BLOCKING_DOMAINS=on` (`src/blocking-domains.js`; unset = off) records the registrable domain and reason of each page
 a catalog tool's final answer marks blocked; the list is operator only (`GET /__operator/blocking-domains.json`, a 404
 without the token) and no public surface names it, since a caller chooses the page it asks for; off, nothing is recorded.
@@ -993,3 +1020,10 @@ without the token) and no public surface names it, since a caller chooses the pa
 (the salt from `BLOCKING_DOMAINS_SALT`, else the service's shared secret, rotated every 30 days) dropped once the
 count is met; `BLOCKING_DOMAINS_MAX_ENTRIES` (default 5000) bounds the store; `BLOCKING_DOMAINS_FILE` holds it on a
 build with no state database (`scripts/test-blocking-domains.js`).
+`RECEIPT_LOG=on` (`src/receipt-log-switch.js`; unset = off, and it needs `RECEIPT_SIGNING_KEY`) keeps the receipt log: unset, nothing
+is recorded, none of its routes exists and no page or document names it; turned on, the log starts with the next UTC day.
+`RECEIPT_LOG_CLOSE_GRACE_MINUTES` (default 15) is the wait after a UTC day ends before its tree is built,
+`RECEIPT_LOG_MAX_LEAVES_PER_DAY` (default 250,000) the most receipts one process adds to a day, and `RECEIPT_LOG_DB` the SQLite file on
+a build with no state database; a day's hashes are deleted after `RECEIPT_STORE_DAYS`, with its receipts. The on-chain copy of a root
+is not a server setting: it is the repository variable `RECEIPT_LOG_ONCHAIN=on` read by the daily job, off by default. The log's
+/privacy item prints while the switch is on, or off with hashes still held, under `RECEIPT_LOG_LEGAL_DATE` alone.

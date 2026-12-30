@@ -19,6 +19,11 @@
 //
 // A whole spend report (the audit-report tool's JSON answer) is checked in one
 // call (verifyReport, the `check-report` command) against the receipt keys.
+//
+// A receipt's place in the server's daily receipt log is checked the same way
+// (verifyInclusion, the `check-inclusion` command): the proof against the
+// day's root, which you read from the repository entry and the chain (readRoot, `read-root`)
+// or from the repository entry yourself.
 import { createHash, createPublicKey, verify as edVerify } from "node:crypto";
 import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -35,7 +40,7 @@ const KID_RE = /^[A-Za-z0-9._-]{1,32}$/;
 /** One sentence per verdict reason. */
 export const REASONS = Object.freeze({
   not_a_receipt: "The value is not a receipt string of a usable length.",
-  not_a_compact_jws: "The value is not a compact JWS: three base64url parts joined by dots.",
+  not_a_compact_jws: "The value is not a compact JWS as issued: three base64url parts joined by dots, with no padding, no spaces and nothing changed in how it is written.",
   unreadable: "The header or the payload does not decode as JSON.",
   unexpected_header: "The protected header is not an Agent402 receipt header (alg EdDSA, typ agent402-receipt+jws, a kid).",
   unexpected_record: "The payload is not an Agent402 receipt record of this version.",
@@ -119,8 +124,10 @@ export function verifyReceipt(receipt, { keys, body, bodySha256, request } = {})
   const out = (valid, reason, extra = {}) => ({ valid, reason, detail: reason ? REASONS[reason] : null, ...extra });
   const list = (Array.isArray(keys) ? keys : Array.isArray(keys?.keys) ? keys.keys : []).map(cleanKey).filter(Boolean);
   if (typeof receipt !== "string" || !receipt || receipt.length > MAX_RECEIPT_CHARS) return out(false, "not_a_receipt");
-  const parts = receipt.trim().split(".");
-  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p))) return out(false, "not_a_compact_jws");
+  // One receipt, one text: each part must be exactly what encoding its bytes
+  // gives (no padding, no unused bits set), with nothing around it.
+  const parts = receipt.split(".");
+  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p) || Buffer.from(p, "base64url").toString("base64url") !== p)) return out(false, "not_a_compact_jws");
   let head, record;
   try { head = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return out(false, "unreadable"); }
   if (!head || head.alg !== "EdDSA" || head.typ !== RECEIPT_TYP || typeof head.kid !== "string") return out(false, "unexpected_header");
@@ -457,6 +464,193 @@ function reportText(v) {
   ].join("\n");
 }
 
+// ---------------------------------------------------------------- receipt log
+// The server adds the hash of a receipt it signs to its UTC day's tree, and a
+// daily job publishes the day's root in two places: as a dated entry on a
+// branch of the public repository and, for a day that has a chain record
+// beside its entry, in a transaction. A receipt's holder asks once for its
+// inclusion proof, saves it, reads the day's root from either place, and
+// checks both here with no request to the server, on any later day. The
+// rules (version 1), H = SHA-256:
+//   receipt hash r = H(the receipt exactly as issued, as ASCII bytes)
+//   leaf     = H(0x00 || "agent402-receipt-log/v1/leaf" || 0x00 || day || r)
+//   node     = H(0x01 || left || right)
+//   proof    = a place (index) and exactly 22 sibling hashes, bottom up: at
+//              step k the sibling is on the left when bit k of the index is 1
+//   day root = H(0x03 || "agent402-receipt-log/v1/day" || 0x00 || day || the last hash)
+// `day` is ten ASCII bytes, YYYY-MM-DD (UTC). The published text is
+// `agent402-receipt-log:v1:<day>:<root as 64 hex characters>`. Every proof
+// has the same length; nothing here needs or shows how many receipts a day held.
+export const LOG_VERSION = 1;
+export const LOG_COMMITMENT_PREFIX = "agent402-receipt-log:v1";
+export const LOG_TREE_DEPTH = 22;
+/** Where the daily job writes entries: one file a day, plus `<day>.chain.json` for a day also sent on the chain. */
+export const DEFAULT_LOG_ENTRIES_URL = "https://raw.githubusercontent.com/MikeyPetrillo/Agent402/receipt-log-data/receipt-log";
+const LOG_HEX64_RE = /^[0-9a-f]{64}$/;
+
+/** One sentence per inclusion verdict reason (a receipt reason is in REASONS). */
+export const INCLUSION_REASONS = Object.freeze({
+  proof_unreadable: "The proof is not a receipt log proof: it needs a day, an index and 22 sibling hashes.",
+  proof_version: "The proof is of a version this package does not check.",
+  root_missing: "No root was given. Read the day's root from the repository entry or the chain and pass it in.",
+  root_unreadable: "The root given is not 64 hex characters, or the commitment text is not a receipt log commitment.",
+  commitment_mismatch: "The commitment is for another day than the proof, or for another root than the one given.",
+  root_mismatch: "The proof does not lead from this receipt to the root given.",
+  day_before_issue: "The proof is for a day before the receipt was issued.",
+});
+
+const logSha = (...parts) => { const h = createHash("sha256"); for (const p of parts) h.update(p); return h.digest(); };
+function isLogDay(day) {
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const t = Date.parse(`${day}T00:00:00.000Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === day;
+}
+/** Read a published commitment text: { day, root } or null. */
+export function parseCommitment(text) {
+  const m = /^agent402-receipt-log:v1:(\d{4}-\d{2}-\d{2}):([0-9a-f]{64})$/.exec(String(text ?? "").trim());
+  return m && isLogDay(m[1]) ? { day: m[1], root: m[2] } : null;
+}
+function proofProblem(proof) {
+  if (!proof || typeof proof !== "object" || Array.isArray(proof)) return "proof_unreadable";
+  if (proof.v !== LOG_VERSION) return "proof_version";
+  if (!isLogDay(proof.day) || !Number.isSafeInteger(proof.index) || proof.index < 0 || proof.index >= 2 ** LOG_TREE_DEPTH) return "proof_unreadable";
+  if (!Array.isArray(proof.siblings) || proof.siblings.length !== LOG_TREE_DEPTH || proof.siblings.some((x) => typeof x !== "string" || !LOG_HEX64_RE.test(x))) return "proof_unreadable";
+  return null;
+}
+/** The day root (hex) a proof leads to for a receipt, or null when the proof is not well formed. */
+export function inclusionRoot(receipt, proof) {
+  if (typeof receipt !== "string" || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(receipt) || proofProblem(proof)) return null;
+  const zero = Buffer.from([0]), one = Buffer.from([1]);
+  const day = Buffer.from(proof.day, "ascii");
+  let hash = logSha(zero, "agent402-receipt-log/v1/leaf", zero, day, logSha(Buffer.from(receipt, "ascii")));
+  for (let k = 0; k < LOG_TREE_DEPTH; k++) {
+    const sib = Buffer.from(proof.siblings[k], "hex");
+    hash = Math.floor(proof.index / 2 ** k) % 2 === 1 ? logSha(one, sib, hash) : logSha(one, hash, sib);
+  }
+  return logSha(Buffer.from([3]), "agent402-receipt-log/v1/day", zero, day, hash).toString("hex");
+}
+
+/**
+ * Check a receipt and its place in a day's tree, offline, on any day after
+ * the proof was saved: the signature against pinned keys (verifyReceipt,
+ * with its options), then the proof against the root you read yourself. Give
+ * `root` (64 hex characters) or `commitment` (the published text, whose day
+ * must match the proof). Nothing is asked of the server, and nothing here
+ * depends on the time of day a root was published.
+ * @returns {{valid:boolean, reason:string|null, detail:string|null, receipt:object, day?:string, root?:string, carriedDays?:number}}
+ */
+export function verifyInclusion(receipt, { keys, proof, root, commitment, body, bodySha256, request } = {}) {
+  const v = verifyReceipt(receipt, { keys, body, bodySha256, request });
+  const out = (valid, reason, extra = {}) => ({ valid, reason, detail: reason ? (INCLUSION_REASONS[reason] || REASONS[reason] || null) : null, receipt: v, ...extra });
+  if (!v.valid) return out(false, v.reason);
+  const shape = proofProblem(proof);
+  if (shape) return out(false, shape);
+  let want = null;
+  if (commitment != null) {
+    const c = parseCommitment(commitment);
+    if (!c) return out(false, "root_unreadable");
+    if (c.day !== proof.day) return out(false, "commitment_mismatch");
+    want = c.root;
+  }
+  if (root != null) {
+    const r = String(root).trim().toLowerCase().replace(/^0x/, "");
+    if (!LOG_HEX64_RE.test(r) || (want && want !== r)) return out(false, want ? "commitment_mismatch" : "root_unreadable");
+    want = r;
+  }
+  if (!want) return out(false, "root_missing");
+  const got = inclusionRoot(receipt, proof);
+  if (!got || got !== want) return out(false, "root_mismatch");
+  const issued = new Date(Date.parse(v.record.iat)).toISOString().slice(0, 10);
+  if (proof.day < issued) return out(false, "day_before_issue");
+  const carriedDays = Math.round((Date.parse(`${proof.day}T00:00:00Z`) - Date.parse(`${issued}T00:00:00Z`)) / 86_400_000);
+  return out(true, null, { day: proof.day, root: want, carriedDays });
+}
+
+/**
+ * Read a day's root from the chain, through any JSON-RPC node you choose
+ * (never this package's author's server). It asks the node for the
+ * transaction and its receipt and answers the commitment only when the
+ * transaction was sent by `from` to itself, carries a commitment as its data
+ * and succeeded in a block.
+ * @returns {Promise<{day:string,root:string,commitment:string,from:string,block:number,chainId:number|null}>}
+ */
+export async function readRootFromChain({ rpcUrl, tx, from, fetchImpl = globalThis.fetch } = {}) {
+  if (typeof rpcUrl !== "string" || !/^https?:\/\//.test(rpcUrl)) throw new Error("give the address of a JSON-RPC node (rpcUrl)");
+  if (!/^0x[0-9a-fA-F]{64}$/.test(String(tx))) throw new Error("give the transaction id (tx): 0x and 64 hex characters");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(from))) throw new Error("give the publishing address (from): 0x and 40 hex characters");
+  let id = 0;
+  const call = async (method, params) => {
+    const r = await fetchImpl(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });
+    if (!r.ok) throw new Error(`the node answered ${r.status}`);
+    const j = await r.json();
+    if (j?.error) throw new Error(`the node refused ${method}`);
+    return j?.result ?? null;
+  };
+  const t = await call("eth_getTransactionByHash", [tx]);
+  if (!t) throw new Error("the node knows no such transaction");
+  const same = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
+  if (!same(t.from, from)) throw new Error("the transaction was not sent by the publishing address");
+  if (!same(t.to, from)) throw new Error("the transaction is not the publishing address writing to itself");
+  const text = Buffer.from(String(t.input || "0x").replace(/^0x/, ""), "hex").toString("utf8");
+  const c = parseCommitment(text);
+  if (!c) throw new Error("the transaction's data is not a receipt log commitment");
+  const rc = await call("eth_getTransactionReceipt", [tx]);
+  if (!rc || rc.status !== "0x1" || !rc.blockNumber) throw new Error("the transaction is not in a block yet, or it failed");
+  let chainId = null;
+  try { chainId = Number.parseInt(await call("eth_chainId", []), 16); } catch { chainId = null; }
+  return { ...c, commitment: text.trim(), from: String(t.from), block: Number.parseInt(rc.blockNumber, 16), chainId: Number.isFinite(chainId) ? chainId : null };
+}
+// The caller's folder address without its trailing slashes. Counted from the
+// end, so a long run of slashes costs its length and no more.
+const noTrailingSlashes = (base) => {
+  const s = String(base);
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
+};
+const entryUrlOf = (base, day, suffix) => `${noTrailingSlashes(base)}/${day.slice(0, 4)}/${day}${suffix}`;
+/**
+ * Read a day's root from its repository entry (the file the daily job wrote
+ * on the data branch). `entriesUrl` is the folder the year folders are in.
+ * @returns {Promise<{day:string,root:string,commitment:string,url:string}>}
+ */
+export async function readRootFromRepository({ day, entriesUrl = DEFAULT_LOG_ENTRIES_URL, fetchImpl = globalThis.fetch } = {}) {
+  if (!isLogDay(day)) throw new Error("give a UTC day written YYYY-MM-DD");
+  const url = entryUrlOf(entriesUrl, day, ".json");
+  const r = await fetchImpl(url);
+  if (r.status === 404) throw new Error("the repository has no entry for that day yet (the daily job can be late)");
+  if (!r.ok) throw new Error(`the repository answered ${r.status}`);
+  const j = await r.json();
+  const c = parseCommitment(j?.commitment);
+  if (!c || c.day !== day || j.day !== day || j.root !== c.root) throw new Error("the repository entry is not a receipt log entry for that day");
+  return { day, root: c.root, commitment: String(j.commitment).trim(), url };
+}
+/**
+ * Read a day's root from both places it is published and compare them: the
+ * repository entry always, and the chain when the day has a chain record
+ * (`<day>.chain.json` beside the entry) and you give a node (`rpcUrl`).
+ * Throws when the two places name different roots. A day with no chain
+ * record, or no `rpcUrl`, answers `chain: null` with the reason.
+ * @returns {Promise<{day:string,root:string,commitment:string,repository:object,chain:object|null,chainNote:string|null}>}
+ */
+export async function readRoot({ day, rpcUrl, entriesUrl = DEFAULT_LOG_ENTRIES_URL, fetchImpl = globalThis.fetch } = {}) {
+  const repository = await readRootFromRepository({ day, entriesUrl, fetchImpl });
+  let chain = null, chainNote = null;
+  const r = await fetchImpl(entryUrlOf(entriesUrl, day, ".chain.json"));
+  if (r.status === 404) chainNote = "this day has no chain record";
+  else if (!r.ok) chainNote = `the chain record answered ${r.status}`;
+  else {
+    const rec = await r.json();
+    if (rec?.day !== day || !/^0x[0-9a-fA-F]{64}$/.test(String(rec?.transaction)) || !/^0x[0-9a-fA-F]{40}$/.test(String(rec?.from))) throw new Error("the chain record is not a receipt log chain record for that day");
+    if (!rpcUrl) chainNote = "give a JSON-RPC node (rpcUrl) to read the chain as well";
+    else {
+      chain = await readRootFromChain({ rpcUrl, tx: rec.transaction, from: rec.from, fetchImpl });
+      if (chain.day !== day || chain.root !== repository.root) throw new Error("the chain and the repository name different roots for that day");
+    }
+  }
+  return { day, root: repository.root, commitment: repository.commitment, repository, chain, chainNote };
+}
+
 // ---------------------------------------------------------------- CLI
 const USAGE = `Usage:
   agent402-receipt-verify pin [--keys-url <url>] [--out <file>]
@@ -469,6 +663,16 @@ const USAGE = `Usage:
   agent402-receipt-verify pin --keys-url ${DEFAULT_OFFER_KEYS_URL} --out agent402-offer-keys.json
   agent402-receipt-verify check-offer <offer> [--keys <file>] [--method <METHOD>] [--resource <url>]
       Check a signed offer (a 402 body's signedOffer) offline against pinned offer keys (default file: agent402-offer-keys.json).
+  agent402-receipt-verify check-inclusion <receipt> --proof <file> (--root <hex> | --commitment <text> | --entry <file>) [--keys <file>]
+      Check a receipt and its place in a day of the receipt log, offline: the signature against the pinned keys, then the proof
+      (the saved answer of POST /api/receipt-log/proof) against the day's root you read from the repository entry or the chain.
+      A saved proof needs nothing from the server, on any later day.
+      Exit 0 valid, 1 invalid, 2 usage.
+  agent402-receipt-verify read-root --day <YYYY-MM-DD> [--rpc <url>] [--entries-url <url>]
+      Read a day's root from the repository entry and, with --rpc and a chain record for that day, from the chain too,
+      and check that both name the same root. Prints the day and the root.
+  agent402-receipt-verify read-root --rpc <url> --tx <hash> --from <address>
+      Read a root from one transaction through a JSON-RPC node you choose.
   agent402-receipt-verify --help | --version`;
 
 function argOf(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
@@ -509,6 +713,31 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
     const v = verifyOffer(offer, { keys: pin, ...(argOf(rest, "--method") ? { method: argOf(rest, "--method") } : {}), ...(argOf(rest, "--resource") ? { resource: argOf(rest, "--resource") } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);
     return v.valid ? 0 : 1;
+  }
+  if (cmd === "check-inclusion") {
+    const flags = ["--proof", "--root", "--commitment", "--entry", "--keys"];
+    const receipt = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && flags.includes(rest[i - 1])));
+    const proofFile = argOf(rest, "--proof");
+    if (!receipt || !proofFile) { stderr.write(`${USAGE}\n`); return 2; }
+    const pin = loadPin(argOf(rest, "--keys") || "agent402-receipt-keys.json");
+    const saved = JSON.parse(readFileSync(proofFile, "utf8"));
+    const entryFile = argOf(rest, "--entry");
+    const commitment = argOf(rest, "--commitment") ?? (entryFile ? JSON.parse(readFileSync(entryFile, "utf8"))?.commitment : undefined);
+    const v = verifyInclusion(receipt.trim(), { keys: pin, proof: saved?.proof ?? saved, ...(argOf(rest, "--root") ? { root: argOf(rest, "--root") } : {}), ...(commitment != null ? { commitment } : {}) });
+    stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.receipt?.kid ?? null, day: v.day ?? null, root: v.root ?? null, carriedDays: v.carriedDays ?? null, record: v.receipt?.record ?? null }, null, 2)}\n`);
+    return v.valid ? 0 : 1;
+  }
+  if (cmd === "read-root") {
+    const rpcUrl = argOf(rest, "--rpc"), tx = argOf(rest, "--tx"), from = argOf(rest, "--from"), day = argOf(rest, "--day");
+    if (day) {
+      const r = await readRoot({ day, ...(rpcUrl ? { rpcUrl } : {}), ...(argOf(rest, "--entries-url") ? { entriesUrl: argOf(rest, "--entries-url") } : {}), fetchImpl });
+      stdout.write(`${JSON.stringify(r, null, 2)}\n`);
+      return 0;
+    }
+    if (!rpcUrl || !tx || !from) { stderr.write(`${USAGE}\n`); return 2; }
+    const r = await readRootFromChain({ rpcUrl, tx, from, fetchImpl });
+    stdout.write(`${JSON.stringify(r, null, 2)}\n`);
+    return 0;
   }
   stderr.write(`${USAGE}\n`);
   return 2;

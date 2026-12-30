@@ -1,5 +1,6 @@
 // Server-rendered catalogue pages and the OpenAPI spec — all generated from
 // the tool catalog so they never drift from what the API actually serves.
+import { freePreviewOn, FREE_PREVIEW_URL_MAX, FREE_PREVIEW_OPENAPI_FIELD, FREE_PREVIEW_REGISTER_ANSWER } from "./seller-free-preview-copy.js";
 import { isHostedService, operatorIdentity } from "./operator-identity.js";
 import { FREE_TIER_LIMITS_WORDS } from "./rate-limit.js";
 import { awsPresence, awsBillSentence } from "./aws-presence.js";
@@ -2193,9 +2194,9 @@ export function* openapiSpecSteps(baseUrl, catalog, { jsonBodyLimitOf = null, ow
       summary: "List an x402 API on the open index, or move a listing to a new host",
       description: "Free, no account. Reads the origin's documents and routes and lists it when one of them names a paid mainnet route. Call it again after a change to have them re-read. To move a listing, register the new origin with `replaces` naming the old one; the answer says whether the history carries over. To remove a listing, use /api/index/owner-choice. 5 calls an hour per caller.",
       tags: ["transparency"],
-      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["origin"], properties: { origin: { type: "string", maxLength: 300, description: "Your API's public https origin (or origin and app path), or its bare host name." }, replaces: { type: "string", maxLength: 300, description: "The origin this one replaces, when you move a listing." } } }, example: { origin: "https://<your-api-host>" } } } },
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["origin"], properties: { origin: { type: "string", maxLength: 300, description: "Your API's public https origin (or origin and app path), or its bare host name." }, replaces: { type: "string", maxLength: 300, description: "The origin this one replaces, when you move a listing." }, ...(freePreviewOn() ? { freePreview: { type: ["string", "null"], maxLength: FREE_PREVIEW_URL_MAX, description: FREE_PREVIEW_OPENAPI_FIELD } } : {}) } }, example: { origin: "https://<your-api-host>" } } } },
       responses: {
-        200: { description: "listed true with what was read, or, while the submission list is full, queued with the place in line.", content: { "application/json": { schema: { type: "object", properties: { listed: { type: "boolean" }, origin: { type: "string" }, queued: { type: "boolean" }, place: { type: "integer" }, error: { type: "string" } } } } } },
+        200: { description: "listed true with what was read, or, while the submission list is full, queued with the place in line.", content: { "application/json": { schema: { type: "object", properties: { listed: { type: "boolean" }, origin: { type: "string" }, queued: { type: "boolean" }, place: { type: "integer" }, error: { type: "string" }, ...(freePreviewOn() ? { freePreview: { type: "object", description: FREE_PREVIEW_REGISTER_ANSWER } } : {}) } } } } },
         202: { description: "The read is taking longer; it finishes in the background. Ask again after Retry-After seconds." },
         400: { description: "No public https origin was named, or it is a placeholder host." },
         410: { description: "The origin was removed from the index." },

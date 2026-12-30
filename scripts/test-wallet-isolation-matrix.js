@@ -72,6 +72,7 @@ export const STORES = [
   { store: "credits-paid registrations", sources: ["src/tools/price-webhook-kit.js"], route: "POST /api/price-webhook (credits)", by: "routes", check: "key B registering key A's URL gets its own id" },
   { store: "credits on identity routes", sources: ["src/server.js"], route: "POST /api/memory (credits)", by: "routes", check: "a credits key names no namespace: refused, nothing of A's" },
   { store: "form inbox", sources: ["src/form-inbox.js", "src/form-inbox-routes.js", "src/tools/form-inbox-kit.js"], route: "GET /api/form-inbox/:id, /:id/submissions, POST /:id/delete, /:id/submissions/:sid/delete", by: "routes", check: "key B's read key on A's inbox id equals an unknown id" },
+  { store: "request board (a poster's own requests and read token)", sources: ["src/request-board-routes.js"], route: "POST /api/board/requests, GET /api/board/mine, DELETE /api/board/requests/:id, POST /api/board/requests/:id/answers, DELETE /api/board/offers/:id", by: "scripts/test-request-board.js", check: "a poster reads all of its own requests while another poster, an unknown read token and no proof read none; another poster's or an unknown token's delete of the request removes nothing; only its own seller deletes an offer" },
   { store: "MCP OAuth grants", sources: ["src/mcp-oauth.js", "src/mcp-oauth-page.js", "src/claude-directory.js"], route: "POST /mcp/credits, /mcp/claude, /oauth/revoke", by: "routes", check: "a guessed access token equals an unknown one; grants per key (consent flow with mail) in scripts/test-mcp-oauth.js" },
   { store: "credits jobs (private links)", sources: ["src/credits-jobs.js"], route: "GET /credits/jobs/:id, /:id/file", by: "routes", check: "a guessed id equals an unknown id (a run's link, scripts/test-mcp-credits-connector.js)" },
   { store: "async jobs", sources: ["src/async-jobs.js"], route: "GET /api/jobs/:id", by: "routes", check: "a guessed id equals an unknown id (bearer links, scripts/test-async-jobs.js)" },
@@ -113,6 +114,8 @@ export const STORES = [
 export const PUBLIC_PARAM_ROUTES = new Set([
   // A listing's badge picture, by an id from src/listed-places.json and no other (src/listed-badges.js).
   "/listed/badge/:id.svg",
+  // A sealed day of the receipt log, by its UTC date: the day and its root, the same for every caller (src/receipt-log-page.js).
+  "${RECEIPT_LOG_LIST_PATH}/:day",
   "/answers/:id/card.svg", "/answers/:id/card.png", "/api/market/:chain/panel", "/fonts/:file", "/fixtures/:file", "/js/:file", "/media/:file",
   "/ref/:slug", "/reports/sample/:product", "/api/reports/sample/:product", "/integrations/:slug", "/learn/:slug", "/api/wholesale/v1/:family",
   "/og/:id.svg", "/og/:id.png", "/reports/insider/:ticker", "/reports/fund/:manager", "/reports/dossier/:ticker", "/__operator/tweet-images/:id",
@@ -121,6 +124,8 @@ export const PUBLIC_PARAM_ROUTES = new Set([
   "/sponsored/go/:id", "/forms/:id", "/r/:sessionId", "/m/:reportId", "/reports/public/:publicId", "/aws/:slug",
 ]);
 const TABLE_ROUTES = [
+  // The request board (src/request-board-routes.js): a request deleted by its poster, answered by a listed seller, and a seller's own offer deleted (scripts/test-request-board.js).
+  "${BOARD_REQUESTS_PATH}/:id", "${BOARD_REQUESTS_PATH}/:id/answers", "${BOARD_OFFERS_PATH}/:id",
   "/answers/:id", "${CREDITS_JOB_PATH}/:id", "${CREDITS_JOB_PATH}/:id/file", "${CREDITS_PURCHASE_PATH}/:id", "${RECEIPT_FETCH_PATH}/:key", "/api/r/:sessionId/public", "/api/r/:sessionId",
   "/api/m/:reportId", "/api/mpp/monitors/:subId", "/api/mpp/monitors/:subId/cancel", "/api/jobs/:id", "/api/form-inbox/:id", "/api/form-inbox/:id/submissions",
   "/api/form-inbox/:id/submissions/:sid/delete", "/api/form-inbox/:id/delete", "/api/reports/public/:publicId", "/api/mpp/session/:channelId",

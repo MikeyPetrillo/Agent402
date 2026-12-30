@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (56 scripts, one process each)
+# @step 1: Offline suites (57 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -42,6 +42,8 @@ t node scripts/test-seller-ads.js
 t node scripts/test-seller-ads-serve.js
 # USDC beside the card on a seller ad's checkout, offline (stub Stripe, real webhook handler and routes): where it is offered, late, failed, expired, repeated and out-of-order events, wrong amounts, no start before payment and approval, refunds sent only by the operator's request, texts
 t node scripts/test-seller-ads-usdc.js
+# A seller ad's payment that did not go through, offline (stub Stripe, real signed webhook, real routes, one boot): a declined card, a blocked payment and a card page that ran out are kept as one coarse word, a time and a count; the seller is told nothing was charged and how to try again, never why; the operator's list, page and status word count them; no failed payment closes an order; fresh card pages bounded per order
+t node scripts/test-seller-ads-failed-payment.js
 # Seller lookup on /api/find, /.well-known/search, catalog.find and catalog.search: a seller's name, host or payTo gets a seller block (listed or not, verdict link, how to list) and records no wish; tool queries unchanged (offline + booted)
 t node scripts/test-seller-lookup.js
 # /openapi.json coverage (every CATALOG tool has a path + operationId + x-price)
@@ -115,7 +117,7 @@ t node scripts/test-limiter-identity.js
 # Class guard, per-address keys: no key in src/ is built from the raw client address (a template, a Map, a counter or digest) unless folded through limiterKey, every handoff that keys on an address inside folds it, and the cheap ones are driven rotated across a /64 with another /64 and IPv4 as controls (offline)
 t node scripts/test-address-key-fold.js
 
-# @step 2: Offline suites (64 scripts, one process each)
+# @step 2: Offline suites (65 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -197,6 +199,8 @@ t node scripts/test-seller-reputation.js
 t node scripts/test-seller-reputation-paid.js
 # A seller reads its own reputation detail free once its origin serves the digest of the secret it presents (/.well-known/agent402-owner, read like the succession markers): an owner of one seller is no owner of another, unproven callers get 403 and the paid route, no unindexed host is read (offline, stub fetch)
 t node scripts/test-seller-owner-proof.js
+# Seller free preview link (SELLER_FREE_PREVIEW, off by default): an https address on exactly the listing's host, checked through the guarded fetcher (200, no payment request, time and size bounds, no redirect, no private address), hidden when a later check fails, owner proof on every change, a re-check that never undoes the owner's change, nothing accepted, shown, checked or mentioned while off, a route ranking that is byte-identical with and without a stored link, and a register call end to end (boots three servers)
+t node scripts/test-seller-free-preview.js
 # Reputation output and copy state measurements, never a judgment word (offline)
 t node scripts/test-reputation-wording.js
 # The listing screen's necessary-word hints answer exactly as the unhinted reading (implication per pattern on a generated corpus, agreement on the honest fixture; offline)

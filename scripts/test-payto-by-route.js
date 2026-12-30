@@ -148,7 +148,11 @@ async function sweep(B, label) {
     if (r.status !== 402 || !first || first.payTo !== s.payTo || first.network !== s.network || Number(first.amount) !== Math.round(Number(s.price.slice(1)) * 1e6) || !listed || !manifest.resources.includes(s.resource) || s.payTo !== manifest.payTo) off.push(`${s.method} ${s.path} ${r.status} ${JSON.stringify(first || null).slice(0, 160)}`);
   }
   ok(services.length > 0 && off.length === 0, `${label}: each service's method, path, price, network and payTo are its live 402's${off.length ? `: ${off.join(" | ")}` : ""}`);
-  ok(manifest.payTo === TREASURY && manifest.payTo === x402.payTo && manifest.resources.every((u) => typeof u === "string") && !("facilitator" in manifest), `${label}: payTo at the top is the receiving wallet, and resources stays a list of addresses`);
+  ok(manifest.payTo === TREASURY && manifest.payTo === x402.payTo && manifest.resources.every((u) => typeof u === "string"), `${label}: payTo at the top is the receiving wallet, and resources stays a list of addresses`);
+  // A `facilitator` field, when the boot probe has run, is the per-network form:
+  // role words and one note, never an address, a hostname, a label or a count.
+  const fac = manifest.facilitator;
+  ok(fac === undefined || (Object.keys(fac).sort().join() === "byNetwork,note,selection" && fac.selection === "per-network" && Object.values(fac.byNetwork).every((v) => v === "primary") && !/0x[0-9a-fA-F]{6,}|https?:\/\/|[a-z0-9-]+\.(?:com|org|net|io|xyz|network|dev|app|tools)\b|\b\d+ facilitators?\b/i.test(fac.note)), `${label}: a facilitator field names no address, host, label or count`);
   return { manifest, x402, byRoute, seen, origin, endpoints };
 }
 

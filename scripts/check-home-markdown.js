@@ -18,7 +18,7 @@ export async function checkHome({ base, ruleOnly = false, rounds = 4, waitMs = 1
     const body = await r.text();
     if (waitMs) await new Promise((done) => setTimeout(done, waitMs));
     const h = (n) => r.headers.get(n);
-    return { status: r.status, type: h("content-type") || "", vary: h("vary"), cc: h("cache-control"), age: h("age"), cdn: h("cf-cache-status") || "none", html: /^\s*<!doctype html/i.test(body), md: /^# /.test(body), body };
+    return { status: r.status, type: h("content-type") || "", vary: h("vary"), cc: h("cache-control"), age: h("age"), cdn: h("cf-cache-status") || "none", html: /^\s*<!doctype html/i.test(body), md: /^(?:---\n[\s\S]*?\n---\n\n?)?# /.test(body), body };
   };
   const show = (a) => `${a.status}, ${a.type}, CDN ${a.cdn}, age ${a.age ?? "none"}, cache-control ${a.cc}, vary ${a.vary}`;
   const isHtml = (a) => a.status === 200 && a.html && a.type.startsWith("text/html");

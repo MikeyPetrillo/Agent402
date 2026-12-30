@@ -2127,6 +2127,10 @@ class MaxCounter {
   maxKey() { const b = this.buckets.get(this.max); if (b) for (const k of b) return k; return null; }
   clear() { this.counts.clear(); this.buckets.clear(); this.max = 0; }
 }
+// The most origins whose change counts are kept (GoneMarks.withdrawnChangesByOrigin):
+// as many as can hold a mark at once. Past it the counts start over under a
+// new generation (`clears`), so every value handed out before reads as changed.
+export const WITHDRAWN_CHANGES_MAX = GONE_ROUTES_MAX;
 class GoneMarks extends Map {
   constructor() {
     super();
@@ -2138,6 +2142,11 @@ class GoneMarks extends Map {
     this.expiring = new Set();
     this.withdrawnTotal = 0;
     this.proofClocks = 0;
+    // origin -> how many times one of its withdrawn marks was set or removed
+    // (withdrawnChanges), at most WITHDRAWN_CHANGES_MAX origins; `clears` counts
+    // the marks being emptied and these counts starting over.
+    this.withdrawnChangesByOrigin = new Map();
+    this.clears = 0;
   }
   #count(k, m, d) {
     if (!m) return;
@@ -2145,6 +2154,8 @@ class GoneMarks extends Map {
     if (m.kind !== "withdrawn") { if (d > 0) this.expiring.add(k); else this.expiring.delete(k); return; }
     const o = originOfGoneKey(k), p = partyOfOrigin(o);
     this.withdrawnTotal += d;
+    if (!this.withdrawnChangesByOrigin.has(o) && this.withdrawnChangesByOrigin.size >= WITHDRAWN_CHANGES_MAX) { this.withdrawnChangesByOrigin.clear(); this.clears++; }
+    this.withdrawnChangesByOrigin.set(o, (this.withdrawnChangesByOrigin.get(o) || 0) + 1);
     let keys = this.withdrawnByOrigin.get(o);
     if (d > 0) { if (!keys) this.withdrawnByOrigin.set(o, (keys = new Set())); keys.add(k); }
     else if (keys) { keys.delete(k); if (!keys.size) this.withdrawnByOrigin.delete(o); }
@@ -2156,7 +2167,10 @@ class GoneMarks extends Map {
   }
   set(k, v) { this.#count(k, super.get(k), -1); super.set(k, v); this.#count(k, v, 1); return this; }
   delete(k) { const m = super.get(k); if (!super.delete(k)) return false; this.#count(k, m, -1); return true; }
-  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.partyCounts.clear(); this.originCountsOfParty.clear(); this.expiring.clear(); this.withdrawnTotal = 0; this.proofClocks = 0; }
+  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.partyCounts.clear(); this.originCountsOfParty.clear(); this.expiring.clear(); this.withdrawnTotal = 0; this.proofClocks = 0; this.withdrawnChangesByOrigin.clear(); this.clears++; }
+  /** A value that differs whenever a withdrawn mark of the origin was set or
+   *  removed in between (a derivation's document rows depend on those marks). */
+  withdrawnChanges(o) { return `${this.clears}.${this.withdrawnChangesByOrigin.get(`${o}`) || 0}`; }
   /** The key the cap evicts next: the oldest mark that expires, else the oldest withdrawn one. */
   evictionKey() { for (const k of this.expiring) return k; return this.keys().next().value; }
   /** How many withdrawn marks a party, or an origin, holds. */
@@ -2170,6 +2184,8 @@ class GoneMarks extends Map {
   biggestParty() { return this.partyCounts.maxKey(); }
 }
 const goneRoutes = new GoneMarks();
+/** A mark store of its own, for a suite (scripts/test-manifest-withdrawn-routes.js). */
+export const __testNewGoneMarks = () => new GoneMarks();
 const GONE_KINDS = ["410", "miss", "pending", "withdrawn", "unproven"];
 const goneKindOf = (kind) => (GONE_KINDS.includes(kind) ? kind : "miss");
 // The verb a withdrawn mark is keyed under: the path, every verb.
@@ -3308,7 +3324,11 @@ async function readMarker(origin, fetchImpl, opts = {}) { return readOriginMarke
  *  or a refusal. An origin that answered without the document (404, 410, a
  *  body past the size read, a
  *  redirect off it, a body that is not JSON) does not call it. */
+let markerFetchForTest = null;
+/** Tests only: a stand-in for the marker read's fetch (null restores the guarded fetcher). */
+export function __setMarkerFetchForTest(fn) { markerFetchForTest = typeof fn === "function" ? fn : null; }
 export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noAnswer = null, text = false } = {}) {
+  fetchImpl ||= markerFetchForTest;
   let reached = false, offOrigin = false;
   const unread = () => { if (!offOrigin && !reached) noAnswer?.(); return null; };
   try {
@@ -10020,8 +10040,25 @@ async function gzipLaned(pieces) {
   await drained;
   if (failed) throw failed;
   await crawlLaneTurn();
-  return laneSpan("crawl-pack", () => Buffer.concat(out));
+  return laneSpan("crawl-pack", () => (packExact ? exactBuffer(out) : Buffer.concat(out)));
 }
+// A packed document is kept until its seller's next changed read, and
+// Buffer.concat cuts anything under half of Buffer.poolSize (64 KB on this
+// runtime) from the shared allocation pool, whose other users are gone in
+// milliseconds: one kept body of a few kilobytes then held its whole slab
+// (scripts/test-packed-body-exact.js).
+// The same bytes, in a buffer of their own exact length.
+let packExact = true;
+function exactBuffer(chunks) {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const buf = Buffer.allocUnsafeSlow(total);
+  let at = 0;
+  for (const c of chunks) { c.copy(buf, at); at += c.length; }
+  return buf;
+}
+/** Test seam: pack into the shared pool as before (false), or exact (true); answers whether it was set. */
+export function __setPackExactForTest(on) { packExact = on !== false; return true; }
 /** A text as UTF-8 pieces of at most PACK_PIECE_BYTES, each encoded on its
  *  own when it is written: a cut never falls inside a surrogate pair, so the
  *  pieces joined are Buffer.from(text, "utf8"). */
@@ -10167,9 +10204,10 @@ function oncePerCrawl() {
 // listing, an unscheduled read (a registration), an entry stored by anything
 // but such a derivation, or probes that changed a row are derived in full.
 // Keyed by the entry object, so any other store of the origin ends it.
-const derivedFrom = keyMemo("derivedFrom"); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable }
-const crawlDerivations = { derived: 0, reused: 0, parses: 0, operationsTooLarge: 0 };
-/** Counts of document derivations run and passed over, and document parses. */
+const derivedFrom = keyMemo("derivedFrom"); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable, base, baseMarks }
+const crawlDerivations = { derived: 0, reused: 0, fromBase: 0, parses: 0, operationsTooLarge: 0 };
+/** Counts of document derivations run, passed over (`reused`: the stored rows
+ *  stood; `fromBase`: read again from the kept document rows), and document parses. */
 export function crawlDerivationStats() { return { ...crawlDerivations }; }
 // The registry rows' hash, per list object (a registry pass swaps in new
 // lists, so a list is hashed once per pass at most).
@@ -10315,6 +10353,151 @@ async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifes
   const stored = cache.get(originUrl);
   if (stored) derivedFrom.set(stored, { ...reuse, reusable: !changed });
   await sellerLoad.noteDiscoveryRead(originUrl, { manifestHash: manifestBodyHash, openapiHash, advance: scheduled, hintMs: reuse.hintMs });
+  return { done: true };
+}
+
+// ---- unchanged documents, rows a probe wrote: the kept document rows ----------
+// The stored rows stand only while a derivation would give them back, and a
+// read whose probes wrote a row ends that (`reusable: false` above): the next
+// read went through the whole derivation, documents parsed and every pass run,
+// to arrive at the document rows it had already made. The sellers with the
+// most routes are probed on nearly every read, so with no document changed
+// most stored rows were derived again on each pass
+// (scripts/test-crawl-reuse-from-base.js).
+//
+// A derivation's document rows (the rows as they stand after the last
+// document pass and before the carry: `reuseBase` in crawlSellerOnce) are
+// kept on its memo. A scheduled read whose documents, registry rows and
+// examples are the derived ones copies them and runs what a derivation runs
+// after its document passes, the same functions in the same order on the
+// same input: the learned-quote carry from the stored entry, the probes with
+// their gone-route drop and hold and ask carries (enrichLiveQuotes), the
+// paywall verdict, the store, and the reuse check. Nothing a probe wrote is
+// copied field by field: the carry reads the stored rows as it always did.
+//
+// The document passes read two things besides the documents, and the kept
+// rows are used only when both are as they were:
+//   - the withdrawn marks of the origin (dropWithdrawnSteps takes rows out by
+//     them): GoneMarks.withdrawnChanges is compared;
+//   - the stored entry's rows, for the manifest's withdrawal
+//     (manifestWithdrawalSteps) and, on a read that cannot withdraw, for the
+//     manifest-listed stamps it keeps. Rows are kept only from a read that
+//     could withdraw and none of whose rows such a read would take back
+//     (baseRowsStandSteps), and are used only while every stored row is still
+//     one of them by route and by the three fields the withdrawal reads
+//     (storedRowsOfBase).
+// Anything else (a changed document, a capped listing, a redirect, an
+// unscheduled read, a document kept no longer) is derived in full.
+let reuseFromBase = true;
+/** Test seam: read unchanged sellers from their kept document rows (true, the
+ *  default) or derive them in full (false); answers whether it was set. */
+export function __setReuseFromBaseForTest(on) { reuseFromBase = on !== false; return true; }
+/** Would a manifest read that can withdraw take back none of these document
+ *  rows, were they the stored entry's? (withdrawnByRead, with the matchers of
+ *  the documents they were derived from.) Steps for the lane. */
+function* baseRowsStandSteps(base, named, x402Listed) {
+  for (let i = 0; i < base.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    const b = base[i];
+    if (!b || typeof b.route !== "string" || named(b.route) || b.manifestListed === false) continue;
+    if (b.manifestListed !== undefined || b.provenance === "manifest" || b.declared === true || x402Listed?.has(routePathOf(b.route))) return false;
+  }
+  return true;
+}
+/** Is every stored row one of the kept document rows, in their order, by its
+ *  route and the fields the manifest's withdrawal reads? (The carry and the
+ *  probes write neither; a gone route only takes rows out.) */
+function storedRowsOfBase(rows, base) {
+  let j = 0;
+  for (const t of rows) {
+    if (!t || typeof t.route !== "string") continue;
+    for (;;) {
+      if (j >= base.length) return false;
+      const b = base[j++];
+      if (b && b.route === t.route && b.manifestListed === t.manifestListed && b.provenance === t.provenance && b.declared === t.declared) break;
+    }
+  }
+  return true;
+}
+/** The scheduled read of a manifest seller whose documents are the derived
+ *  ones and whose stored rows do not stand (a probe wrote one, or the clock
+ *  moved a carry): the kept document rows, carried and probed as a derivation
+ *  carries and probes its own; `{ done: true }`. `{ done: false }` when the
+ *  kept rows cannot be shown to be what a derivation would make now, and the
+ *  crawl derives in full from the reads already made. */
+async function crawlReadFromBase({ originUrl, prev, memo, manifestRes, manifestBodyHash, fetchOpenapi, deadlineAt, forcePaywall, pastDeadline, scheduled }) {
+  const base = memo.base;
+  if (prev.redirectedTo || goneRoutes.withdrawnChanges(originUrl) !== memo.baseMarks) return { done: false };
+  // A 304 stands on the document kept for it; a derivation with none reads again.
+  if (manifestRes.notModified && !Buffer.isBuffer(prev.manifestBody)) return { done: false };
+  const redirectedTo = redirectedOriginOf(originUrl, manifestRes.finalUrl || null);
+  if (redirectedTo) return { done: false };
+  let openapiRes = null;
+  try { openapiRes = await fetchOpenapi({ manifestPublished: true }); }
+  catch (e) { if (e?.landingHeld || e?.keptPrevious) throw e; openapiRes = null; }
+  // null = no OpenAPI read; undefined = a 304; else the body's hash.
+  const openapiHash = openapiRes == null ? null : openapiRes.notModified ? undefined : await crawlBodyHash(openapiRes.html);
+  const openapiSame = openapiRes == null
+    ? memo.openapiKey === "none"
+    : openapiRes.notModified ? (memo.openapiKey !== "none" && Buffer.isBuffer(prev.openapiPacked)) : (openapiHash != null && openapiHash === memo.openapiKey);
+  if (!openapiSame) return { done: false };
+  await crawlLaneTurn();
+  const registryHash = await registryRowsHashOf(bazaarToolsByOrigin.get(originUrl) || [], originUrl);
+  if (registryHash !== memo.registryHash) return { done: false };
+  if (memo.examples?.manifest && probeExampleMemo.get(originUrl, "manifest") == null) return { done: false };
+  if (memo.examples?.openapi && probeExampleMemo.get(originUrl, "openapi") == null) return { done: false };
+  // Checked last, in one piece with the copy below: no turn between them.
+  if (goneRoutes.withdrawnChanges(originUrl) !== memo.baseMarks || cache.get(originUrl) !== prev || !storedRowsOfBase(prev.tools, base)) return { done: false };
+  crawlDerivations.fromBase++;
+  // A derivation stores its examples again (the same ones): their place in the memo's order.
+  probeExampleMemo.set(originUrl, "manifest", probeExampleMemo.get(originUrl, "manifest"));
+  probeExampleMemo.set(originUrl, "openapi", probeExampleMemo.get(originUrl, "openapi"));
+  const probeExamples = probeExampleMemo.merged(originUrl);
+  const passSpan = `crawl-manifest-passes ${hostOfOriginForSpan(originUrl)}`;
+  const laned = base.length > FALLBACK_PASS_TURN_ROWS;
+  let tools = base.map((t) => (t && typeof t === "object" ? { ...t } : t));
+  if (laned) await crawlWalkLaned("carry", { origin: originUrl, doc: `${tools.length}-rows` }, carryForwardLearnedQuotesSteps(tools, prev));
+  else { await crawlLaneTurn(); laneSpan(passSpan, () => carryForwardLearnedQuotes(tools, prev)); }
+  const candidatePass = laned
+    ? (gen) => crawlWalkLaned("quote-pick", { origin: originUrl, doc: `${tools.length}-rows` }, gen)
+    : null;
+  tools = await enrichLiveQuotes(tools, originUrl, { deadlineAt, redirectedTo, probeExamples, gated: scheduled, x402Listed: memo.x402Listed, candidatePass, laneTurn: crawlLaneTurn });
+  const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
+  // The packed manifest for a later 304, as crawlReadUnchanged keeps it.
+  const manifestBody = manifestRes.notModified
+    ? (prev.manifestBody ?? null)
+    : (validatorFor(originUrl, WELL_KNOWN_PATH) ? (prev.manifestBody ?? await packManifestBody(manifestRes.html)) : null);
+  await crawlLaneTurn();
+  laneSpan(passSpan, () => cache.set(originUrl, {
+    manifest: prev.manifest,
+    manifestBody,
+    openapiPacked: prev.openapiPacked ?? null,
+    leftOut: prev.leftOut ?? null,
+    openapiSummary: prev.openapiSummary ?? null,
+    tools,
+    fetchedAt: Date.now(),
+    error: null,
+    history: rollHistory(prev, true),
+    originResponded: true,
+    discoveryPath: WELL_KNOWN_PATH,
+    fallbackErrors: undefined,
+    paywall,
+  }));
+  const stored = cache.get(originUrl);
+  if (stored && !stored.toolsCapped && stored.discoveryPath === WELL_KNOWN_PATH) {
+    // The derivation's own check, on a copy: the kept rows stay as derived.
+    const gen = reuseCheckSteps(base.map((t) => (t && typeof t === "object" ? { ...t } : t)), stored, originUrl);
+    const reusable = laned
+      ? await crawlWalkLaned("reuse-check", { origin: originUrl, doc: `${base.length}-rows` }, gen)
+      : (await crawlLaneTurn(), laneSpan(passSpan, () => runSteps(gen)));
+    derivedFrom.set(stored, {
+      ...memo,
+      reusable: reusable === true
+        && (!memo.examples?.manifest || probeExampleMemo.get(originUrl, "manifest") != null)
+        && (!memo.examples?.openapi || probeExampleMemo.get(originUrl, "openapi") != null),
+    });
+  }
+  await sellerLoad.noteDiscoveryRead(originUrl, { manifestHash: manifestBodyHash, openapiHash, advance: scheduled, hintMs: memo.hintMs });
   return { done: true };
 }
 
@@ -10511,6 +10694,14 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     const readManifest = () => probeDocFrom(manifestRes, originUrl, WELL_KNOWN_PATH, { maxBytes: MAX_MANIFEST_BYTES }, () => previousManifestDoc(prev, originUrl));
     const sameRead = manifestSame ? await crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifestBodyHash, fetchOpenapi, deadlineAt, forcePaywall, pastDeadline, scheduled }) : null;
     if (sameRead?.done) return;
+    // The same documents and stored rows that do not stand: the derivation's
+    // kept document rows (see "the kept document rows" above crawlReadFromBase).
+    const baseMemo = scheduled && reuseFromBase && Array.isArray(priorMemo?.base)
+      && prev.discoveryPath === WELL_KNOWN_PATH && !prev.error && !prev.readIncomplete && !prev.toolsCapped && Array.isArray(prev.tools)
+      && (manifestRes.notModified || (manifestBodyHash != null && manifestBodyHash === priorMemo.manifestHash))
+      ? priorMemo : null;
+    const baseRead = baseMemo ? await crawlReadFromBase({ originUrl, prev, memo: baseMemo, manifestRes, manifestBodyHash, fetchOpenapi, deadlineAt, forcePaywall, pastDeadline, scheduled }) : null;
+    if (baseRead?.done) return;
     const manifestDoc = await readManifest();
     const manifest = manifestDoc.parsed;
     crawlDerivations.derived++;
@@ -10685,6 +10876,8 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // for the reuse check after the store; a listing past the cap is never
     // reused, so it keeps none.
     const reuseBase = tools.length <= SELLER_TOOL_CAP ? tools.map((t) => (t && typeof t === "object" ? { ...t } : t)) : null;
+    // The withdrawn marks these rows were made under, read with the copy (no turn between).
+    const baseMarks = goneRoutes.withdrawnChanges(originUrl);
     const registryHash = reuseBase ? await registryRowsHashOf(registryRows, originUrl) : null;
     // Keep what earlier crawls already learned, THEN spend the probe budget on
     // routes we still know nothing about.
@@ -10694,6 +10887,13 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // The routes the seller's x402 manifest lists: a paywall marker for the
     // probe's POST rule (sellerMarksPaid).
     const x402Listed = x402ListedRoutes(manifestRows);
+    // The document rows are kept for the next read of the same documents only
+    // from a read that could withdraw, and none of whose rows such a read
+    // would take back (see "the kept document rows" above crawlReadFromBase).
+    const keptBase = reuseBase && canWithdraw && manifestNames && await stepsPass("base-stands", reuseBase.length,
+      () => baseRowsStandSteps(reuseBase, manifestNames, x402Listed),
+      () => runSteps(baseRowsStandSteps(reuseBase, manifestNames, x402Listed)))
+      ? reuseBase : null;
     // A long list's candidates are picked in the crawl lane, as the registry
     // fallback picks them: the pick reads every row before the tool cap.
     const candidatePass = tools.length > FALLBACK_PASS_TURN_ROWS
@@ -10741,7 +10941,8 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // derivation of these documents would give (reuseCheckSteps).
     const stored = cache.get(originUrl);
     if (reuseBase && stored && !stored.toolsCapped && stored.discoveryPath === WELL_KNOWN_PATH) {
-      const gen = reuseCheckSteps(reuseBase, stored, originUrl);
+      // The check carries onto its rows: on a copy when they are kept.
+      const gen = reuseCheckSteps(keptBase ? reuseBase.map((t) => (t && typeof t === "object" ? { ...t } : t)) : reuseBase, stored, originUrl);
       const reusable = reuseBase.length > FALLBACK_PASS_TURN_ROWS
         ? await crawlWalkLaned("reuse-check", { origin: originUrl, doc: `${reuseBase.length}-rows` }, gen)
         : await manifestPass(() => runSteps(gen));
@@ -10753,6 +10954,8 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         x402Listed,
         hintMs: revisitHintMsOf(manifest),
         examples: hadExamples,
+        base: keptBase,
+        baseMarks,
         // Examples the memo could not keep are read from the documents alone.
         reusable: reusable === true
           && (!hadExamples.manifest || probeExampleMemo.get(originUrl, "manifest") != null)
@@ -15323,11 +15526,13 @@ function detailToolRow(origin, t, deliveryRoutes) {
     ...storedSellerDocsField(t, origin),
   };
 }
+/** The delivery outcomes the ?seller= detail's rows are labelled with: the one read of them, for the whole record and for one named row of it (sellerDetailRowsNamed). */
+function detailDeliveryRoutes(origin) { return sellerDeliveryRoutes(origin); }
 /** sellerDetail's answer for the stored entry `v` of `origin` (also run, on a
  *  synthetic entry no lookup reaches, by warmSellerServeCode). */
 function sellerDetailOf(origin, v, rows = null) {
   // The router's delivery outcomes per route, read once for the rows below.
-  const deliveryRoutes = sellerDeliveryRoutes(origin);
+  const deliveryRoutes = detailDeliveryRoutes(origin);
   // The served rows: the first SELLER_TOOLS_CAP, or the part `rows` names
   // ({ from, to }, inside the cap; `only` answers the rows alone, without the
   // seller-wide fields' walks of every stored row): the seller's-eye check
@@ -15637,23 +15842,67 @@ export function screenSellerDetailForServe(d) {
     // Rebuilt per lookup (no regex work), so it always names the rows the
     // entry holds now.
     const raw = new Map((entry?.tools || []).map((t) => [`${t?.method || ""} ${t?.route || ""}`, t]));
-    out.tools = d.tools.map((t) => {
-      if (!t || typeof t !== "object") return t;
-      const rawRow = raw.get(`${t.method || ""} ${t.route || ""}`);
-      const s = detailListingScreen(t, rawRow);
-      const row = { ...t, name: s.name ?? null, description: null };
-      if (t.slug !== undefined) row.slug = s.slug ?? null;
-      if (t.tags !== undefined) row.tags = undefined;
-      if (t.category !== undefined) { row.category = s.category; row.categorySource = s.categorySource; }
-      // A flagged row is served without its documentation link.
-      if (s.finding) delete row.sellerDocsUrl;
-      const env = listingEnvelope(s);
-      const served = { ...row, ...untrustedMarker(s.finding), ...(env ? { sellerProvided: env } : {}) };
-      return "payToByNetwork" in served || "payTosByNetwork" in served ? servePayeeFields(served) : served;
-    });
+    out.tools = d.tools.map((t) => (!t || typeof t !== "object" ? t : screenDetailRowForServe(t, raw.get(`${t.method || ""} ${t.route || ""}`))));
   }
   if (unprovenPayees) { const env = addSellerProvided(out.sellerProvided, { payees: unprovenPayees }); if (env) out.sellerProvided = env; }
   return out;
+}
+/** One detail row as the ?seller= record serves it, read against the crawled row it is paired with. */
+function screenDetailRowForServe(t, rawRow) {
+  const s = detailListingScreen(t, rawRow);
+  const row = { ...t, name: s.name ?? null, description: null };
+  if (t.slug !== undefined) row.slug = s.slug ?? null;
+  if (t.tags !== undefined) row.tags = undefined;
+  if (t.category !== undefined) { row.category = s.category; row.categorySource = s.categorySource; }
+  // A flagged row is served without its documentation link.
+  if (s.finding) delete row.sellerDocsUrl;
+  const env = listingEnvelope(s);
+  const served = { ...row, ...untrustedMarker(s.finding), ...(env ? { sellerProvided: env } : {}) };
+  return "payToByNetwork" in served || "payTosByNetwork" in served ? servePayeeFields(served) : served;
+}
+// ONE NAMED TOOL OF ONE SELLER, AS THE ?seller= RECORD SERVES IT, without
+// building the record. A reader that shows one row of a seller used to build
+// the seller's whole record (up to SELLER_TOOLS_CAP rows, each labelled and
+// screened) to read it, which held the loop for seconds on a large index.
+// These three read the same stored rows through the same functions as
+// sellerDetail and screenSellerDetailForServe;
+// scripts/test-seller-tool-lookup.js builds both and compares.
+/** The seller-wide fields one tool row's router label reads, with the seller's paywall reading and whether it is listed: sellerDetail's own values for the exact key, or null. */
+export function sellerDetailBase(key) {
+  if (typeof key !== "string" || findSellerKey(key) !== key) return null;
+  const v = cache.get(key);
+  if (!v) return null;
+  return {
+    origin: key,
+    ...(succeededBy(key) ? { listed: false } : {}),
+    routable: isRoutable(v),
+    networks: [...new Set((v.tools || []).flatMap((t) => servedNetworks(t.networks)))],
+    paywall: paywallWithReason(v.paywall),
+    payToByNetwork: sellerPayToByNetwork(v.tools),
+    evmDomainByNetwork: evmDomainUnion(v.tools),
+  };
+}
+/** sellerDetail's rows of one method (upper case) and route, in the record's order: only rows the record serves (the first SELLER_TOOLS_CAP). */
+export function sellerDetailRowsNamed(key, method, route) {
+  const v = typeof key === "string" ? cache.get(key) : null;
+  if (!v || !Array.isArray(v.tools) || typeof method !== "string" || typeof route !== "string" || !route) return [];
+  const out = [];
+  let deliveryRoutes;
+  for (let i = 0, n = Math.min(v.tools.length, SELLER_TOOLS_CAP); i < n; i++) {
+    const t = v.tools[i];
+    if (!t || t.route !== route || typeof t.method !== "string" || t.method.toUpperCase() !== method) continue;
+    out.push(detailToolRow(key, t, deliveryRoutes ??= detailDeliveryRoutes(key)));
+  }
+  return out;
+}
+/** One row of sellerDetailRowsNamed (labelled or not) as screenSellerDetailForServe serves it: paired with the last stored row of its method and route. */
+export function screenSellerToolRowForServe(key, t) {
+  if (!t || typeof t !== "object") return t;
+  const tools = cache.get(key)?.tools || [];
+  const want = `${t.method || ""} ${t.route || ""}`;
+  let rawRow;
+  for (let i = tools.length - 1; i >= 0; i--) { const x = tools[i]; if ((x?.route || "") === (t.route || "") && `${x?.method || ""} ${x?.route || ""}` === want) { rawRow = x; break; } }
+  return screenDetailRowForServe(t, rawRow);
 }
 
 /**

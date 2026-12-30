@@ -21,7 +21,7 @@ import { cardPaySentence } from "./front-door-copy.js";
 import { a2aEnabled, A2A_PATH, A2A_VERSION } from "./a2a-switch.js";
 import { AGENTS_MD_PATH } from "./front-door.js";
 import { API_CATALOG_PATH } from "./well-known-indexes.js";
-import { CDN_NEGOTIATED_PAGE, MARKDOWN_TYPE } from "./markdown-negotiation.js";
+import { CDN_NEGOTIATED_PAGE, MARKDOWN_TYPE, withFrontMatter } from "./markdown-negotiation.js";
 
 export function homeMarkdownOn(env = process.env) {
   return String(env.HOME_MARKDOWN || "").trim().toLowerCase() === "on";
@@ -176,6 +176,7 @@ export function homeMarkdownHandler({ baseUrl, gates, mpp = () => true }) {
     res.status(200).set("Cache-Control", "private, no-store").set("CDN-Cache-Control", CDN_NEGOTIATED_PAGE);
     if (form === "json") return res.json(homeJson(baseUrl, { mpp: mpp() }));
     if (form === "text") return res.type("text/plain; charset=utf-8").send(homeText(baseUrl, { mpp: mpp() }));
-    return res.type(MARKDOWN_TYPE).send(homeMarkdown(baseUrl, { mpp: mpp() }));
+    // The markdown form opens with front matter, like every other markdown copy; the text form does not.
+    return res.type(MARKDOWN_TYPE).send(withFrontMatter(homeMarkdown(baseUrl, { mpp: mpp() }), `${String(baseUrl).replace(/\/+$/, "")}/`));
   };
 }

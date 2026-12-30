@@ -39,6 +39,8 @@ const { sponsoredListingsEnabled, sellerAdsShown, sellerAdsUsdc, sellerAdsFreeWe
 const { burnEnabled } = await import("../src/tools/video-join-kit.js");
 const { formInboxOffered } = await import("../src/form-inbox-copy.js");
 const { batchJobsEnabled } = await import("../src/tools/batch-kit.js");
+const { freePreviewOn } = await import("../src/seller-free-preview-copy.js");
+const { requestBoardOn, requestBoardBuyOn, requestBoardOffersOn } = await import("../src/request-board-switch.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
 const SWITCHED = [
@@ -61,6 +63,11 @@ const SWITCHED = [
   { route: "contractor-report", env: "CONTRACTOR_REPORT", on: "on", fn: contractorReportEnabled },
   // Sponsored listings (src/sponsored-listing.js): off unless SPONSORED_LISTINGS=on exactly.
   { route: "/sponsored", env: "SPONSORED_LISTINGS", on: "on", fn: sponsoredListingsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
+  // The request board (src/request-board-switch.js): each stage off unless its own switch is on exactly; the second and third need the first.
+  { route: "/marketplace/requests", env: "REQUEST_BOARD", on: "on", fn: requestBoardOn, offs: [undefined, "", "off", "yes", "ON"] },
+  { route: "board.post", env: "REQUEST_BOARD", on: "on", fn: requestBoardOn, offs: [undefined, "", "off", "yes", "ON"] },
+  { route: "We never hold money between a buyer and a seller", env: "REQUEST_BOARD_BUY", on: "on", fn: requestBoardBuyOn, also: { REQUEST_BOARD: "on" }, offs: [undefined, "", "off", "yes", "ON"] },
+  { route: "Board answers bought", env: "REQUEST_BOARD_OFFERS", on: "on", fn: requestBoardOffersOn, also: { REQUEST_BOARD: "on" }, offs: [undefined, "", "off", "yes", "ON"] },
   // Seller ads (src/seller-ads.js): off unless SELLER_ADS=on exactly.
   { route: "/sell/ads", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes", "ON"] },
   { route: "we read each paid ad before it starts", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes", "ON"] },
@@ -83,6 +90,8 @@ const SWITCHED = [
   { route: "into the picture", env: "VIDEO_JOIN_BURN", on: "on", fn: burnEnabled, offs: [undefined, "", "off", "yes"] },
   // Batch calls (src/tools/batch-kit.js): off unless BATCH_JOBS=on exactly.
   { route: "BATCH_JOBS", env: "BATCH_JOBS", on: "on", fn: batchJobsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
+  // A seller's free preview link (src/seller-free-preview-copy.js): off unless SELLER_FREE_PREVIEW=on.
+  { route: "SELLER_FREE_PREVIEW", env: "SELLER_FREE_PREVIEW", on: "on", fn: freePreviewOn, offs: [undefined, "", "off", "yes"] },
 ];
 
 for (const s of SWITCHED) {

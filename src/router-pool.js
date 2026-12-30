@@ -25,6 +25,22 @@
 // respawned with a growing delay. A query that runs past its deadline in the
 // worker fails with a clear error and the worker is recycled; the queries
 // behind it run here.
+//
+// Warm-up. A worker whose index is built has still never scored a query: its
+// first one pays for the catalog's local rows, for whatever the main index
+// took in while the worker synced (a warm start that finished after the
+// resync), and for code that has not run yet. Right after a restart that
+// first query ran past the deadline, twice, and each buyer was answered 503.
+// So a worker with a built index is `warming`, not `loaded`: once the main
+// index is past its warm start it is sent what moved meanwhile and one
+// internal query (the caller's `warmQuery`), and it takes buyers' queries
+// only when that query has answered. The query has no caller and no deadline
+// error. ROUTER_WARMUP_MS (default 15000, 0 turns the warm-up off) bounds the
+// whole warm-up: past it the pool reports the warm-up as timed out, so
+// readiness stops waiting for it (src/server.js readinessHeld, itself bounded
+// by READY_ROUTER_WAIT_MS and READY_HOLD_MAX_MS), queries keep running on
+// this thread, and the worker is loaded when its query answers; a worker
+// whose query has not answered after three bounds is replaced.
 import { Worker } from "node:worker_threads";
 import { trackWorker } from "./memory-stores.js"; // the memory read asks each pool worker for its heap
 import { fileURLToPath } from "node:url";
@@ -57,6 +73,13 @@ const SYNC_BATCH_ROWS = 1000; // Bazaar map rows per resync message
 const FLUSH_BATCH_TOOLS = 20_000; // tools per change message (a seller's tools are cloned whole)
 const YOUNG_DEATH_MS = 30_000; // a worker that dies this soon after loading is respawned with backoff
 const BACKOFF_MAX_MS = 60_000;
+let warmupMs = envInt("ROUTER_WARMUP_MS", 15_000);
+const WARM_READY_POLL_MS = 100;
+/** The task a worker's warm-up query asks: plain words that many listings
+ *  share, so the query walks the scoring path over a wide part of the pool. */
+export const ROUTER_WARM_QUERY = "get the price of a token and the data for a wallet in usdc on base";
+let warmQueryOf = null; // () => route query args, or null: no warm-up query
+let warmReady = null; // () => true once the main index is past its warm start
 
 const workers = []; // live worker records
 let enabled = false;
@@ -71,7 +94,7 @@ let scratchDir = null;
 let respawnBackoffMs = 0;
 let respawnTimer = null;
 const loadWaiters = [];
-const stats = { served: { worker: 0, inThread: 0 }, fallbacks: 0, queueFull: 0, deadlines: 0, crashes: 0, restarts: 0, cloneMs: 0, cloneFailures: 0, largestStoreMessage: { entries: 0, tools: 0 }, resyncs: 0, lastResyncMs: 0, busyMs: 0 };
+const stats = { served: { worker: 0, inThread: 0 }, fallbacks: 0, queueFull: 0, deadlines: 0, crashes: 0, restarts: 0, cloneMs: 0, cloneFailures: 0, largestStoreMessage: { entries: 0, tools: 0 }, resyncs: 0, lastResyncMs: 0, busyMs: 0, warmups: { done: 0, timedOut: 0, failed: 0, lastMs: 0 } };
 
 const yieldToLoop = () => new Promise((r) => setImmediate(r));
 
@@ -129,7 +152,8 @@ function workerEnv() {
 // --- worker records ---------------------------------------------------------
 function newRecord() {
   return {
-    id: ++nextWorkerId, worker: null, state: "starting", // starting | syncing | loaded | dead
+    id: ++nextWorkerId, worker: null, state: "starting", // starting | syncing | warming | loaded | dead
+    warm: null, // the warm-up in progress: { id, startedAt, timedOut, timer }
     gen: 0, seq: 0, loadSeq: 0, inflight: new Map(), catalogs: new Set(),
     pending: { cache: { clear: false, keys: new Set() }, bazaarTools: { clear: false, keys: new Set() }, bazaarQuality: { clear: false, keys: new Set() } },
     flushScheduled: false, shipped: { successions: -1, circular: null, removalsKnown: null, observations: -1 },
@@ -144,13 +168,13 @@ function observe(kind, op, key) {
     if (!p) continue;
     if (op === "clear") { p.clear = true; p.keys.clear(); }
     else p.keys.add(key);
-    if (w.state === "loaded") scheduleFlush(w);
+    if (w.state === "loaded" || w.state === "warming") scheduleFlush(w);
   }
 }
 function scheduleFlush(w) {
   if (w.flushScheduled) return;
   w.flushScheduled = true;
-  setImmediate(() => { w.flushScheduled = false; if (w.state === "loaded") flushPending(w); });
+  setImmediate(() => { w.flushScheduled = false; if (w.state === "loaded" || w.state === "warming") flushPending(w); });
 }
 /** Ship touched keys' current values to one worker: at most
  *  SYNC_BATCH_ENTRIES keys and FLUSH_BATCH_TOOLS tools per message, so a
@@ -269,8 +293,55 @@ async function resync(w) {
   stats.lastResyncMs = Math.round(performance.now() - t0);
 }
 
-function markLoaded(w) {
+const hasPending = (w) => Object.values(w.pending).some((p) => p.clear || p.keys.size > 0);
+
+/** The index is built: warm the worker with one query before it takes any. */
+function beginWarmup(w, built) {
   if (w.state !== "syncing") return;
+  if (!warmQueryOf || !(warmupMs > 0)) { markLoaded(w); return; }
+  w.state = "warming";
+  const warm = w.warm = { id: null, startedAt: Date.now(), timedOut: false, timer: null, built };
+  const gen = w.gen;
+  const live = () => w.warm === warm && w.gen === gen && w.state === "warming";
+  const arm = (ms, fn) => { warm.timer = setTimeout(fn, ms); warm.timer.unref?.(); };
+  arm(warmupMs, () => {
+    if (!live()) return;
+    warm.timedOut = true;
+    stats.warmups.timedOut++;
+    console.warn(`[router-pool] worker ${w.id} warm-up passed ${warmupMs} ms: readiness no longer waits for it; queries run on the main thread until its warm-up query answers`);
+    arm(2 * warmupMs, () => { if (live()) { w.warm = null; recycle(w, "warm-up query never answered"); } });
+  });
+  (async () => {
+    // The main index's warm start first, so the query runs over the index a
+    // buyer's first query would meet; then everything that moved meanwhile.
+    while (live() && !warm.timedOut && warmReady && !safeReady()) await new Promise((r) => { const t = setTimeout(r, WARM_READY_POLL_MS); t.unref?.(); });
+    while (live() && hasPending(w)) { flushPending(w); await yieldToLoop(); }
+    if (!live()) return;
+    syncState(w);
+    let args = null;
+    try { args = warmQueryOf(); } catch { args = null; }
+    if (!args || typeof args !== "object") { endWarmup(w, warm, "failed"); return; }
+    const { catalog, prices, scoredMemo, ...rest } = args;
+    warm.id = ++nextJobId;
+    try { w.worker.postMessage({ t: "query", id: warm.id, args: { ...rest, catalogId: ensureCatalog(w, catalog, prices), memoId: null } }); }
+    catch { endWarmup(w, warm, "failed"); }
+  })().catch(() => endWarmup(w, warm, "failed"));
+}
+function safeReady() { try { return warmReady() !== false; } catch { return true; } }
+/** The warm-up query answered (or could not be sent): the worker takes queries. */
+function endWarmup(w, warm, how) {
+  if (w.warm !== warm || w.state !== "warming") return;
+  clearTimeout(warm.timer);
+  w.warm = null;
+  const ms = Date.now() - warm.startedAt;
+  stats.warmups.lastMs = ms;
+  if (how === "done") stats.warmups.done++; else stats.warmups.failed++;
+  markLoaded(w);
+  console.log(`[router-pool] worker ${w.id} loaded: ${warm.built}, warm-up query ${how === "done" ? "answered" : "not run"} after ${ms} ms`);
+}
+
+function markLoaded(w) {
+  if (w.state !== "syncing" && w.state !== "warming") return;
   w.state = "loaded";
   w.loadedAt = Date.now();
   w.lastProgressAt = Date.now();
@@ -306,8 +377,9 @@ function onMessage(w, m) {
       return;
     case "warmed":
       if (m.seq === w.loadSeq) {
-        markLoaded(w);
-        console.log(`[router-pool] worker ${w.id} loaded: ${m.tools} tools indexed in ${m.ms} ms, resync ${stats.lastResyncMs} ms (${Math.round(stats.cloneMs)} ms cloning so far)`);
+        const built = `${m.tools} tools indexed in ${m.ms} ms, resync ${stats.lastResyncMs} ms (${Math.round(stats.cloneMs)} ms cloning so far)`;
+        if (warmQueryOf && warmupMs > 0) beginWarmup(w, built);
+        else { markLoaded(w); console.log(`[router-pool] worker ${w.id} loaded: ${built}`); }
       }
       return;
     case "started": {
@@ -322,6 +394,7 @@ function onMessage(w, m) {
     case "result": {
       const job = w.inflight.get(m.id);
       w.lastProgressAt = Date.now();
+      if (w.warm && m.id === w.warm.id) { endWarmup(w, w.warm, "done"); return; }
       if (!job) return;
       w.inflight.delete(m.id);
       clearTimeout(job.timer);
@@ -333,6 +406,8 @@ function onMessage(w, m) {
     case "error": {
       const job = w.inflight.get(m.id);
       w.lastProgressAt = Date.now();
+      // A warm-up query that threw still ran the scoring path: the worker is warm.
+      if (w.warm && m.id === w.warm.id) { endWarmup(w, w.warm, "done"); return; }
       if (!job) return;
       w.inflight.delete(m.id);
       clearTimeout(job.timer);
@@ -364,6 +439,7 @@ function failOver(w, reason) {
 function onExit(w, code) {
   if (w.state === "dead") return;
   const wasLoaded = w.state === "loaded";
+  if (w.warm) { clearTimeout(w.warm.timer); w.warm = null; }
   w.state = "dead";
   stats.crashes++;
   failOver(w, `exited (code ${code})`);
@@ -387,6 +463,7 @@ function scheduleRespawn() {
 function recycle(w, reason) {
   if (w.state === "dead") return;
   const wasLoaded = w.state === "loaded";
+  if (w.warm) { clearTimeout(w.warm.timer); w.warm = null; }
   w.state = "dead";
   failOver(w, reason);
   workers.splice(workers.indexOf(w), 1);
@@ -479,12 +556,17 @@ function offload(args, opts = {}) {
 }
 
 // --- lifecycle ----------------------------------------------------------------
-/** Start the pool (idempotent). Returns the number of workers configured. */
-export function startRouterPool({ workers: n = configuredRouterWorkers() } = {}) {
+/** Start the pool (idempotent). Returns the number of workers configured.
+ *  `warmQuery()` returns the arguments of the one query each worker runs
+ *  before it takes any (none: a worker is loaded once its index is built);
+ *  `warmReady()` answers false while the main index is still in its warm start. */
+export function startRouterPool({ workers: n = configuredRouterWorkers(), warmQuery = null, warmReady: ready = null } = {}) {
   if (enabled) return workers.length;
   if (!n || process.env.AGENT402_ROUTER_WORKER === "1") return 0;
   enabled = true;
   wanted = n;
+  warmQueryOf = typeof warmQuery === "function" ? warmQuery : null;
+  warmReady = typeof ready === "function" ? ready : null;
   _setRouterReplicaObserver(observe);
   _setRouterOffload(offload);
   for (let i = 0; i < n; i++) spawn();
@@ -498,7 +580,8 @@ export async function stopRouterPool() {
   _setRouterOffload(null);
   if (respawnTimer) { clearTimeout(respawnTimer); respawnTimer = null; }
   const all = workers.splice(0);
-  for (const w of all) { w.state = "dead"; failOver(w, null); }
+  for (const w of all) { if (w.warm) { clearTimeout(w.warm.timer); w.warm = null; } w.state = "dead"; failOver(w, null); }
+  warmQueryOf = null; warmReady = null;
   await Promise.all(all.map((w) => w.worker ? w.worker.terminate().catch(() => {}) : null));
 }
 export function routerPoolStatus() {
@@ -508,7 +591,12 @@ export function routerPoolStatus() {
     deadlineMs,
     workers: workers.map((w) => ({ id: w.id, state: w.state, inflight: w.inflight.size, served: w.served })),
     loaded: workers.some((w) => w.state === "loaded"),
+    // No worker is loaded and every warm-up still running has passed its
+    // bound: readiness stops waiting (queries run on the main thread meanwhile).
+    warmupTimedOut: !workers.some((w) => w.state === "loaded") && workers.some((w) => w.state === "warming") && workers.every((w) => w.state !== "warming" || w.warm?.timedOut === true),
+    warmupMs,
     ...stats,
+    warmups: { ...stats.warmups },
     cloneMs: Math.round(stats.cloneMs),
     largestStoreMessage: { ...stats.largestStoreMessage },
     busyMs: Math.round(stats.busyMs),
@@ -526,6 +614,7 @@ export const _routerPoolForTest = {
   /** The environment a router worker is started with. */
   workerEnv() { return workerEnv(); },
   setDeadlineMs(ms) { deadlineMs = ms; },
+  setWarmupMs(ms) { warmupMs = ms; },
   /** Make the loaded worker throw an uncaught error (ROUTER_WORKER_TEST_HOOKS=1). */
   crashWorker() { const w = pickWorker(); if (w) w.worker.postMessage({ t: "__testCrash" }); return !!w; },
   /** A query the worker busy-waits on for `ms` before scoring (ROUTER_WORKER_TEST_HOOKS=1). */

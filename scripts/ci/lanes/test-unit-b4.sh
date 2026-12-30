@@ -171,7 +171,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (216 scripts, one process each)
+# @step 3: Offline suites (218 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -306,6 +306,10 @@ t node scripts/test-stall-profiler.js
 t node scripts/test-crawl-pass-alloc.js
 # A crawl cycle whose every document changed, and the readers after it, allocate under a bound per stored row; the classifier, the reference resolver, the kept exclusion verdicts and the route index heap figure pinned (offline; a child with --trace-gc-nvp)
 t node scripts/test-crawl-cycle-alloc.js
+# A packed document the index keeps (manifest body, OpenAPI rows) is the whole of its own backing store, never a cut of the shared 64 KB pool slab; the same index built both ways stores the same rows and answers 320 route queries and the directory byte-identically (offline; two children)
+t node scripts/test-packed-body-exact.js
+# A seller whose documents did not change is read from its derivation's kept document rows when a probe wrote one of its rows: no parse, under 0.6 of the allocation, and stored rows, directory and 320 route answers byte-identical to a full derivation over seven mixed passes, three seeds (offline)
+t node scripts/test-crawl-reuse-from-base.js
 # The route index screens an entry's rows for injection in the listing screen's pool before posting it: same verdicts as inline, less main-thread CPU, a 503 falls back inline (offline; worker threads)
 t node scripts/test-index-injection-offload.js
 # A seller's service key is carried across stores by a digest of the fields it reads and built afresh on any change, a row re-priced in place included (offline)

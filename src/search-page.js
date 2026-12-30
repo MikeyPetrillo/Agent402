@@ -15,6 +15,7 @@
 //
 // The bare /search is indexable and in the sitemap. A result URL is noindex,
 // names the bare page as its canonical and is never in the sitemap.
+import { freePreviewLinkHtml } from "./seller-free-preview-copy.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { findTools } from "./find.js";
 import { guideSearchEntries } from "./guides.js";
@@ -221,7 +222,7 @@ const otherRow = (t) => {
   const own = t.sellerProvided && typeof t.sellerProvided === "object" ? t.sellerProvided : {}, name = typeof own.name === "string" && own.name ? own.name : t.name;
   const calls = typeof own.sellerName === "string" && own.sellerName && own.sellerName.toLowerCase() !== String(t.sellerName).toLowerCase() ? ` (calls itself: ${esc(own.sellerName)})` : "";
   const words = typeof own.description === "string" && own.description !== name ? sentenceFit(own.description, 200) || "" : "";
-  return `<li><h3 class="sp-other">${esc(name)}</h3><span class="sp-price">${esc(priceLabel(t))}, paid to that seller</span>${words ? `<p>${esc(words)}</p>` : ""}<p>Seller: <a href="${esc(sellerOriginHref(t))}" rel="noopener nofollow ugc">${esc(t.sellerName)}</a>${calls}</p></li>`;
+  return `<li><h3 class="sp-other">${esc(name)}</h3><span class="sp-price">${esc(priceLabel(t))}, paid to that seller</span>${words ? `<p>${esc(words)}</p>` : ""}<p>Seller: <a href="${esc(sellerOriginHref(t))}" rel="noopener nofollow ugc">${esc(t.sellerName)}</a>${calls}${t.freePreview ? `. ${freePreviewLinkHtml(t.freePreview, esc)}` : ""}</p></li>`;
 };
 function otherSellers(others, query) {
   const rows = (Array.isArray(others?.results) ? others.results : []).filter((t) => t && t.ours !== true).slice(0, SEARCH_OTHERS_MAX);

@@ -95,7 +95,7 @@ motion:          # --dur-*, --stagger, --ease-*; 0ms under prefers-reduced-motio
   dur-slow-exit: 280ms
   stagger: 60ms          # step between siblings; six members start inside 300 ms
   dur-spin: 800ms        # loops: a spinner
-  dur-pulse: 1800ms      # loops: a live dot
+  dur-pulse: 1800ms      # loops: kept for a pulse; no page uses one
   dur-beat: 1000ms       # loops: one step of a sequenced figure
   ease-out: "cubic-bezier(.22,.61,.36,1)"     # entrances
   ease-in: "cubic-bezier(.55,0,1,.45)"        # exits
@@ -117,7 +117,7 @@ components:
   table: { head: "2xs mono uppercase weight 500 --faint (one head type: the chrome sets it on every th, over any page rule, a column head and a row head beside its cells alike; a code name in a head keeps its case; the color stays the table's, --on-panel* on a dark panel)", body: "md", rule: 1px --hairline, zebra: --card-zebra, numbers: tabular }
   chip: { bg: --chip-bg, border: 1px --hairline, radius: 4px, size: sm }
   segmented: { class: ml-seg, what: "toggle buttons, each 4px round, in one 4px box with a 2px inset, Geist 500 sm, the chosen one --ink on --paper", use: "view toggles and in-page tab choices (revenue, quickstart); never navigation" }
-  nav: { bg: --nav-bg (glass), link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link (ArrowDown opens its panel), the caret a .mlnav-toggle button out of the Tab order (aria-expanded, aria-controls)", tap-menu: "the burger; built from the header's own rows (navPanels), <details> groups, 44px rows; Escape and a tap outside close it, the page under it holds still" }
+  nav: { bg: "--paper (solid, no blur)", link: "md --muted, active --ink with 1.5px underline", cta: button-primary, wrap: never, dropdown: "disclosure: the section word is a link (ArrowDown opens its panel), the caret a .mlnav-toggle button out of the Tab order (aria-expanded, aria-controls)", tap-menu: "the burger; built from the header's own rows (navPanels), <details> groups, 44px rows; Escape and a tap outside close it, the page under it holds still" }
   footer: { rows: "site links; then four labeled groups (help, trust, legal, source) as short columns; then for agents", external: "↗ and rel=noopener" }
   code-block: { helper: "codeBlock() / wrapCodeBlocks() in ledger-chrome.js", class: ml-code, bg: --panel, border: 1px --panel-rule, fg: --on-panel, comment: --on-panel-faint, string: --accent-lit, number: --on-panel-warn, keyword: --on-panel-violet, size: "sm mono, one step for every block", copy: "button added by site-chrome.js, announced in a polite live region; no script = plain <pre>" }
   field: { class: "field (wrapper) or the input itself", border: 1px --control, label: "visible <label for>, sm 500 --ink", error: "line tied by aria-describedby, aria-live polite, --bad" }
@@ -413,8 +413,8 @@ lower counts; no count may exceed main's copy).
   entrance (`--dur-*-exit`, the guard allows 65 to 75%). Entrances ease out, exits ease in.
 - **Stagger stays under 500 ms**: siblings start `--stagger` apart, and the sixth and every
   later member share the last start, so a group of any size is moving within 300 ms.
-- **Loops are steady and few**: a spinner (`--dur-spin`), the live dot (`--dur-pulse`) and a
-  sequenced figure's beat (`--dur-beat`). Nothing else repeats on its own.
+- **Loops are steady and few**: a spinner (`--dur-spin`) and a sequenced figure's beat
+  (`--dur-beat`). Nothing else repeats on its own; the live dot is a still dot.
 - **Reduced motion is still, never blank.** Under `prefers-reduced-motion: reduce` every duration
   token is 0ms and smooth scrolling is off, so a page on the tokens goes still with no rule of
   its own. A script that animates (a frame loop, a smooth scroll, `element.animate`) reads the

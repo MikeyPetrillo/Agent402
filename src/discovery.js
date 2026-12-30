@@ -484,7 +484,16 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
 export function settlementFacilitatorsPublic(firstTriedByNetwork) {
   const networks = Object.keys(firstTriedByNetwork || {}).filter(Boolean).sort();
   if (!networks.length) return {};
+  // `facilitator` is the field a discovery reader looks for by that name.
+  // Facilitators are chosen per network, so the field is the per-network form
+  // and never an address: the role word per network that settlementFacilitators
+  // carries, and one note. No label, hostname, address or count is written here.
   return {
+    facilitator: {
+      selection: "per-network",
+      byNetwork: Object.fromEntries(networks.map((n) => [n, "primary"])),
+      note: "Settlement facilitators are set per network and are not named here. To pay over x402, a buyer pays the address in the 402 and needs no facilitator address.",
+    },
     settlementFacilitators: {
       note: "each network settles at its primary facilitator, chosen from the live /supported probes at boot; a network's other configured candidates are fallbacks",
       count: networks.length,

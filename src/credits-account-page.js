@@ -47,7 +47,7 @@ export const ACCOUNT_CSS = `
   .acct-now-k{font-size:var(--fs-sm);font-weight:500;color:var(--muted)}
   .acct-now .acct-now-amt{font-family:var(--font-mono);font-size:var(--fs-3xl);line-height:1.2;color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .acct-now-of{font-size:var(--fs-md);line-height:1.5;color:var(--muted);max-width:var(--measure)}
-  .acct-note{margin:0 0 var(--sp-3);padding:var(--sp-3) var(--sp-4);border:1px solid var(--hairline);border-left:3px solid var(--accent);border-radius:var(--radius);background:var(--card);font-size:var(--fs-md);line-height:1.5;color:var(--ink);max-width:var(--measure)}
+  .acct-note{margin:0 0 var(--sp-3);padding:var(--sp-3) var(--sp-4);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);font-size:var(--fs-md);line-height:1.5;color:var(--ink);max-width:var(--measure)}
   .acct-note:focus{outline:none}
   .acct-activity td:last-child,.acct-activity th:last-child{text-align:right;white-space:nowrap}
   /* The room held while the page loads is let go once the short sign-in form is drawn. */

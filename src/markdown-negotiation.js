@@ -56,8 +56,58 @@ export function markHtmlWithMarkdown(res, pagePath, mdPath = markdownPathOf(page
 // beside each; any other copy is hashed as it is sent.
 export const markdownEtag = (md) => `"md-${createHash("sha256").update(md).digest("base64url").slice(0, 22)}"`;
 
+/** The agent catalog's address (src/well-known-indexes.js AI_CATALOG_PATH; held equal by scripts/test-tool-markdown.js). */
+const AGENT_CATALOG_PATH = "/.well-known/ai-catalog.json";
+
 /**
- * Send a markdown copy. `negotiated`: answered at the page URL by Accept (so
+ * The front matter of a markdown copy: the page's title and canonical URL,
+ * and an `agent:` block of the addresses an agent reads next on this origin
+ * (the index, the agent catalog, the MCP connector, the OpenAPI document, the
+ * tool search and the page on how to pay, which covers card buyers). Every value is an address this
+ * server answers; the block states no capability. Strings are written as
+ * JSON, which YAML reads as double-quoted scalars.
+ */
+export function markdownFrontMatter({ title = "", canonical = "", baseUrl }) {
+  // Closing slashes are counted off the end, not matched: one pass whatever the text.
+  let b = String(baseUrl), end = b.length;
+  while (end > 0 && b.charCodeAt(end - 1) === 47) end--;
+  b = b.slice(0, end);
+  const q = (v) => JSON.stringify(String(v));
+  return [
+    "---",
+    ...(title ? [`title: ${q(title)}`] : []),
+    ...(canonical ? [`canonical: ${q(canonical)}`] : []),
+    "agent:",
+    `  index: ${q(`${b}/llms.txt`)}`,
+    `  catalog: ${q(`${b}${AGENT_CATALOG_PATH}`)}`,
+    `  mcp: ${q(`${b}/mcp`)}`,
+    `  openapi: ${q(`${b}/openapi.json`)}`,
+    `  find: ${q(`${b}/api/find?q={task}`)}`,
+    `  payment: ${q(`${b}/how-to-pay`)}`,
+    "---",
+    "",
+  ].join("\n");
+}
+
+/** A copy with its front matter: the title is the copy's own first heading,
+ *  and the origin is the canonical URL's. A copy that already opens with
+ *  front matter, or has no canonical URL, is returned as it is. */
+export function withFrontMatter(md, canonical) {
+  const text = String(md);
+  if (!canonical || text.startsWith("---\n")) return text;
+  let baseUrl;
+  try { baseUrl = new URL(canonical).origin; } catch { return text; }
+  const title = (/^# (.+)$/m.exec(text) || [])[1] || "";
+  return `${markdownFrontMatter({ title: title.trim(), canonical, baseUrl })}\n${text}`;
+}
+
+/** A copy without its front matter (a reader that wants the page's first heading). */
+export const stripFrontMatter = (md) => String(md).replace(/^---\n[\s\S]*?\n---\n\n?/, "");
+
+/**
+ * Send a markdown copy. A 200 with a canonical URL opens with front matter
+ * (withFrontMatter); the validator is taken over the copy without it, which
+ * the front matter is a pure function of. `negotiated`: answered at the page URL by Accept (so
  * private, Vary: Accept, Content-Location). `canonical`: the page's absolute
  * URL, named as the copy's canonical in a Link header. `status`: 200, or a
  * 410 for a retired page.
@@ -74,5 +124,5 @@ export function sendMarkdown(req, res, md, { negotiated = false, pagePath = null
   if (canonical) res.append("Link", `<${canonical}>; rel="canonical"`);
   res.set("ETag", tag);
   if (status === 200 && String(req.headers["if-none-match"] || "").includes(tag)) return res.status(304).end();
-  return res.status(status).type(MARKDOWN_TYPE).send(md);
+  return res.status(status).type(MARKDOWN_TYPE).send(status === 200 ? withFrontMatter(md, canonical) : md);
 }

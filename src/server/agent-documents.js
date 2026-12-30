@@ -14,7 +14,7 @@ import { a2aEnabled } from "../a2a-switch.js";
 import { SERVER_VERSION } from "../server-version.js";
 import { ownText } from "../own-copy.js";
 import { skillMd } from "../skill-md.js";
-import { AGENT_SKILLS_INDEX_PATH, API_CATALOG_PATH, API_CATALOG_TYPE, agentSkillsIndex, apiCatalog, apiCatalogLinkHeader } from "../well-known-indexes.js";
+import { AGENT_SKILLS_INDEX_PATH, AI_CATALOG_PATH, API_CATALOG_PATH, API_CATALOG_TYPE, agentSkillsIndex, aiCatalog, apiCatalog, apiCatalogLinkHeader } from "../well-known-indexes.js";
 import { A2A_WELL_KNOWN_PATHS, SAMPLE_AGENT_CARD, buildAgentRegistration, buildOurAgentCard, erc8004AgentId } from "../tools/a2a-card.js";
 
 export function registerAgentDocuments(app, ctx) {
@@ -70,6 +70,9 @@ app.get(REFUND_TERMS_PATH, (_req, res) => res.set("Cache-Control", "public, max-
 // digest is taken over the same rewritten text. The index is not kept by a
 // cache: a kept one could name the digest of an earlier build's file.
 app.get(API_CATALOG_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=3600").set("Link", apiCatalogLinkHeader()).set("Content-Type", API_CATALOG_TYPE).send(Buffer.from(JSON.stringify(apiCatalog(BASE_URL)))));
+// The documents that describe this server to an agent, one entry each, built
+// per request from the same switches those documents read (aiCatalog).
+app.get(AI_CATALOG_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=900").set("Access-Control-Allow-Origin", "*").json(aiCatalog(BASE_URL)));
 app.get(AGENT_SKILLS_INDEX_PATH, (_req, res) => res.set("Cache-Control", "no-cache").json(agentSkillsIndex([{ url: "/SKILL.md", text: ownText(skillMd(BASE_URL, CATALOG)) }])));
 // @inline-end
 }

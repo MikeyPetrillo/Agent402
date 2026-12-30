@@ -60,6 +60,10 @@ commits = [
 ]
 # Matched against each finding's captured secret.
 regexes = [
+  # scripts/test-request-board-stdio.js: the second published test account of
+  # the common local EVM dev chains (public, in every dev-chain README). Not a
+  # credential; pinned exactly.
+  '''^0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d$''',
   # scripts/test-error-disclosure-sweep.js: a made-up Stripe test key for the
   # stub Stripe server of a local paid boot. Not a credential; pinned exactly.
   '''^sk_test_disclosure$''',

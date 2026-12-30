@@ -13,6 +13,7 @@ import { adCountryName } from "./ad-countries.js";
 import { adWordsNote } from "./seller-ads-rules.js";
 import { sellerAdLine } from "./seller-ad-income.js";
 import { refundClickUrl } from "./seller-ad-refund-click.js";
+import { NOT_CHARGED } from "./not-charged.js";
 
 const money = (n) => (n == null || !Number.isFinite(Number(n)) ? "unknown" : `${Number(n) < 0 ? "-" : ""}$${Math.abs(Number(n)).toFixed(2)}`);
 const when = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""; };
@@ -93,6 +94,15 @@ function owedBlock(report) {
 ${rows.map((r) => `<article class="oa-ad"><dl>${field("Amount", `${money(r.amount)}${r.currency && r.currency !== "usd" ? ` (${r.currency})` : ""}`)}${field("To", [r.to?.business, r.to?.email, r.to?.method || (r.to?.wallet ? "the wallet that paid" : "")].filter(Boolean).join(", "))}${field("State", r.state)}${field("Owed since", when(r.since))}${field("Send by", r.sendBy ? `${when(r.sendBy)}${r.overdue ? ", overdue" : ""}` : "")}${field("Last error", r.lastError)}${field("Order", r.id)}</dl></article>`).join("")}</section>`;
 }
 
+/** Unpaid orders whose last payment did not go through: the coarse outcome, its time and the attempts. Nothing here closes one. */
+function failedBlock(report) {
+  const f = report.failedPaymentDrafts, rows = f?.orders || [];
+  if (!rows.length) return "";
+  return `<section><h2>Payments that did not go through</h2>
+<p>${esc(f.count)} in the last ${esc(f.withinDays)} days. ${NOT_CHARGED} Each order is still open, and its seller can try again. An order is never closed because a payment failed. Older ones that are still unpaid are listed too.</p>
+${rows.map((r) => `<article class="oa-ad"><dl>${field("Site", r.host)}${field("Outcome", r.outcome)}${field("When", when(r.at))}${field("Attempts", String(r.attempts))}${field("Order", r.id)}</dl></article>`).join("")}</section>`;
+}
+
 /** The page, from the ads' report and the breakdown its income line is on (null when it could not be read). */
 export function operatorSellerAdsPage(baseUrl, report, bySource = null) {
   const all = (report.ads || []).filter((a) => a.status !== "draft"), drafts = (report.ads || []).length - all.length;
@@ -145,6 +155,7 @@ ${stat("Paid", report.paid, "ads paid for, all time")}${stat("Waiting", report.w
 <p>New ads are ${report.forSale ? "on sale" : "not on sale"}.${free ? ` Free weeks used: ${esc(free.used)} of ${esc(free.max)}${free.on ? "" : ", switched off"}.` : ""}${drafts ? ` ${esc(drafts)} unpaid ${drafts === 1 ? "order is" : "orders are"} not shown here.` : ""}</p>
 <noscript><p class="oa-warn">Approve and Decline need JavaScript.</p></noscript>
 ${owedBlock(report)}
+${failedBlock(report)}
 <section><h2>Ads</h2>
 ${ads.map(card).join("\n") || "<p>No ad has been paid for yet.</p>"}</section>
 </div>

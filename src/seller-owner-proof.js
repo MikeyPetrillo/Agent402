@@ -62,7 +62,8 @@ export function createOwnerPageRoute({ ownerProof, limiter, sellerOf, render, no
     const answer = async (status, o) => { const html = await render({ key, ...o }); return res.set("Cache-Control", "private, no-store").status(status).type("html").send(html); };
     if (limitedWithRetryAfter(res, limiter.check(req.ip || "?"))) return answer(429, { refused: "rate" });
     const v = await ownerProof.verify(key, req.body?.secret, { caller: req.ip || "?" });
-    if (v.ok) return answer(200, { proven: true });
+    // The digest of the secret that passed (what the origin serves in public), for the weekly note's form (src/seller-weekly-note.js).
+    if (v.ok) return answer(200, { proven: true, digest: digestOf(presentedSecret(req.body?.secret)) });
     const busy = v.reason === "busy" || v.reason === "caller-busy";
     if (busy) res.set("Retry-After", "5");
     return answer(busy ? 503 : 403, { refused: busy ? "busy" : v.reason });

@@ -541,6 +541,14 @@ export function classifyTempoRefusal(e) {
   if (e?.name === "CredentialReplayedError" || e instanceof Errors.CredentialReplayedError) {
     return /memo is not bound/.test(text) ? "memo-unbound" : "replay";
   }
+  // The library's own verdict that the transfer was already counted, in the
+  // other forms it comes in: mppx 0.24.3 names a mined retry of this server's
+  // own broadcast with VerificationFailedError (the same reason words), and
+  // the relay names it by code (already_used, kept in `.details`). Read from
+  // the library's error alone, never the relay trace's text, and before the
+  // network-error branch: a request that also met a relay network error is
+  // not answered "not checked, nothing was charged" for a transfer counted.
+  if (code === "already_used" || ((e?.name === "VerificationFailedError" || e instanceof Errors.VerificationFailedError) && /has already been used/i.test(String(e?.message || "")))) return "replay";
   if (trace.networkError) return "relay-unreachable";
   if (trace.relayUnavailable) return "relay-unavailable";
   // Our own read failed with no answer in it (direct mode reads the chain
@@ -2085,6 +2093,12 @@ export async function __testRelayFetch(url, init) {
   const trace = {};
   try { return { res: await relayTrace.run(trace, () => relayFetch(url, init)), trace }; }
   catch (error) { return { error, trace }; }
+}
+/** Test seam: `fn(relayFetch)` under a fresh relay trace, its failure read the
+ *  way the gate reads one (the class and whether the trace met a network error). */
+export async function __testGateRefusal(fn) {
+  try { await withRelayTrace(() => fn(relayFetch)); return { ok: true }; }
+  catch (e) { return { ok: false, cls: classifyTempoRefusal(e), networkError: e?.__relayTrace?.networkError === true, error: describeRelayFailure(e) }; }
 }
 export function __testResetMethodCache() {
   cachedSponsorMethod = null;

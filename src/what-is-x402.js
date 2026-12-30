@@ -232,7 +232,7 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">03 / AGENTIC PAYMENTS</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">What agentic payments are</h2>
   <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0 0 var(--sp-5);"><strong style="color:var(--ink);font-weight:700;">Agentic payments are purchases made by software rather than people.</strong> An AI agent working a task needs a live page, a filing or a conversion, and it cannot confirm an email, hold a card or accept terms of service. It can pay a fraction of a cent per call from a wallet it controls, unattended, and the payment is the identity.</p>
-  <div style="border-left:2px solid var(--accent);padding:var(--sp-1) 0 var(--sp-1) var(--sp-4h);">
+  <div style="border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-3) var(--sp-4h);">
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--ink);margin:0;font-weight:500;">The practical test of an agentic payment: could the software complete the purchase with no human awake? If a human has to approve, register, or paste a key, it is not agentic.</p>
   </div>
 </section>

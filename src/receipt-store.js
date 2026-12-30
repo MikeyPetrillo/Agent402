@@ -248,6 +248,20 @@ export function storeIssuedReceipt(jws, record) {
   }
 }
 /**
+ * One page of kept receipts issued at or after `sinceMs`, oldest id first,
+ * for the receipt log's repair pass (src/receipt-log.js): `table` is "issued"
+ * or "streamed". Answers [{ id, ts, jws }], at most `limit`, after `afterId`.
+ */
+export async function storedReceiptsPage({ table = "issued", sinceMs = 0, afterId = 0, limit = 500 } = {}) {
+  const lim = Math.min(1000, Math.max(1, Math.floor(limit)));
+  const streamed = table === "streamed";
+  if (USE_PG) {
+    await pgTable();
+    return (await stateQuery(`SELECT id, ts, jws FROM ${streamed ? S() : T()} WHERE id > $1 AND ts >= $2 ORDER BY id LIMIT ${lim}`, [afterId, sinceMs])).rows.map((r) => ({ id: Number(r.id), ts: Number(r.ts), jws: r.jws }));
+  }
+  return file().prepare(`SELECT id, ts, jws FROM ${streamed ? "streamed_receipts" : "issued_receipts"} WHERE id > ? AND ts >= ? ORDER BY id LIMIT ${lim}`).all(afterId, sinceMs);
+}
+/**
  * The response signer's onSigned hook (src/server.js): keep the receipt when
  * the response finishes with a final 200, and only then. Node emits no
  * "finish" for a response whose connection closed first, so a receipt its

@@ -4,9 +4,12 @@
 //   node scripts/erase-subject.js <email> [--dry] [--data-root DIR]
 //   node scripts/erase-subject.js --wallet <address> [--export] ... (see below)
 //
-// The privacy policy promises deletion on request. This walks every store that
-// keeps an address, prints per store what it removed (or, with --dry, what it
-// would remove), and exits 1 when any store could not be read or written.
+// The privacy policy promises deletion on request. This walks the stores listed below,
+// prints per store what it removed (or, with --dry, what it would remove), then
+// two sections: KEPT (every record of this person that stays, with why and until
+// when) and NOT CHECKED (what this run could not look at). It exits 1 when any
+// store could not be read or written, or when anything is under NOT CHECKED: it
+// never exits 0 with something left that it did not print.
 // Stripe's own customer record is not touched here: use the Stripe dashboard
 // (customer deletion) for the card processor's copy.
 //
@@ -47,11 +50,25 @@
 //   free-alerts.json           alerts[*].email             -> record deleted
 //   followups.json             seqs[*].email               -> record deleted
 //   newsletter.json            subs[*].email               -> record deleted
+//   newsletter.json            off[code], never[code] (keyed codes of the mailbox) -> kept on purpose (printed)
+//   seller-weekly-note.json    subs[*].email               -> record deleted
 //   wallet-digest.json         subs[*].email (leftover)    -> record deleted
 //   stripe-subscriptions.json  {subId: rec.email}          -> email nulled, record kept (billing history)
 //   mpp-subscriptions.json     {mpp_*: rec.email}          -> email nulled, record kept (billing history)
 //   credits k_<hash>           rec.email (card credit key) -> email and digests removed, balance kept
 //   human-checkout _failures   email digest keys (both)    -> keys deleted
+//   seller-weekly-note.json    boxes[code] (keyed code of the mailbox) -> code deleted; never[code] kept on purpose (printed)
+//   request-board              requests[*].poster (digest of the key id) -> request deleted, and each mark that
+//                              counted this person as a seller's buyer (bought[*][poster])
+//   seller-ads                 ads[*].email: an unpaid order -> deleted with its payTry; a paid, running or ended
+//                              order -> kept as /privacy says ("Sellers who advertise their own service"): the
+//                              email until 90 days after the ad ends, the rest 7 years after it ends; what is
+//                              past its time is deleted, and each kept order is printed (src/seller-ad-erase.js)
+//   seller-free-previews       entries[origin]: a free preview link is kept by seller origin, not by address ->
+//                              kept and printed for each origin this address is tied to (an ad order, a weekly
+//                              note); the seller removes it, or it goes about 7 days after it stops passing
+//   receipt log                the hash of each logged receipt and the daily roots: kept by decision (/privacy
+//                              says an erase request does not remove them); not walked, and the run prints that
 //   monitor-runs.json, human-checkout sessions, credits _sessions: store no email
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -111,6 +128,10 @@ const PG = sdb.stateDbEnabled();
 const FILES = !PG || rootGiven || existsSync("/data");
 
 const report = [];
+// What stays of this person, each with why and until when; and what this run could not look at (each one fails the run).
+const keptLines = [], notCheckedLines = [];
+// The seller origins this address is tied to here (a weekly note, an ad order): a free preview link is kept by origin.
+const sellerOrigins = new Set();
 let failures = 0;
 const matches = (v) => typeof v === "string" && v.trim().toLowerCase() === email;
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -164,13 +185,184 @@ async function step(store, fn) { try { await fn(); } catch (e) { failed(store, e
 await step("free-alerts.json", () => eraseDocument("free-alerts.json", deleteWhere("alerts"), "record", "deleted"));
 await step("followups.json", () => eraseDocument("followups.json", deleteWhere("seqs"), "sequence", "deleted"));
 await step("newsletter.json", () => eraseDocument("newsletter.json", deleteWhere("subs"), "signup", "deleted"));
+// The newsletter keeps two kinds of do-not-mail code after the signup is gone (src/newsletter.js): `off`, after an
+// unsubscribe, and `never`, after "Don't email me again". Both are keyed hashes of the mailbox and stay on purpose,
+// as /privacy says, so each one found for this address is printed under KEPT. They are keyed with the newsletter's
+// link secret and carry a short id of it (`k`): a run that cannot look (no secret here, codes made with another
+// secret, or a store that cannot be read) says NOT CHECKED and fails. Nothing is written here.
+{
+  const { newsletterSecret, newsletterPreviousSecret } = await import("../src/newsletter-form.js");
+  const { newsletterMailboxCode, newsletterKeyId } = await import("../src/newsletter.js");
+  const STORE = "newsletter.json do-not-mail codes";
+  const notChecked = (why) => { failures++; notCheckedLines.push(`${STORE}: NOT CHECKED (${why}). A code kept for this address may be there: it stays until the person signs up again (an unsubscribe code), until we are asked to lift it (a "Don't email me again" code), or until 30 days after the newsletter ends.`); };
+  await step(STORE, async () => {
+    const doc = createJsonDocument({ name: "newsletter.json", file: FILES ? join(ROOT, "newsletter.json") : null, log: () => {}, failLog: () => {}, importFromFile: false, writeThroughFiles: false });
+    const secret = newsletterSecret(), secrets = secret ? [secret, newsletterPreviousSecret()].filter(Boolean) : [];
+    const mine = new Set(secrets.map((sec) => newsletterMailboxCode(sec, email))), ids = new Set(secrets.map((sec) => newsletterKeyId(sec)));
+    let state = "absent", off = false, never = false, foreign = 0;
+    const r = await doc.update((b) => {
+      if (!isObj(b)) return SKIP_UPDATE;
+      const offs = isObj(b.off) ? b.off : {}, nevers = isObj(b.never) ? b.never : {}, k = isObj(b.k) ? b.k : {}, all = [...new Set([...Object.keys(offs), ...Object.keys(nevers)])];
+      if (!all.length) { state = "none"; return SKIP_UPDATE; }
+      if (!secret) { state = "no-secret"; foreign = all.length; return SKIP_UPDATE; }
+      state = "checked";
+      off = [...mine].some((c) => Object.hasOwn(offs, c)); never = [...mine].some((c) => Object.hasOwn(nevers, c));
+      // A code this run's secrets did not make: nobody here can say whose it is.
+      foreign = all.filter((c) => !mine.has(c) && !ids.has(k[c])).length;
+      return SKIP_UPDATE;
+    }, { fallback: null });
+    if (!r.ok) return notChecked(`the store could not be read: ${String(r.error || "unknown error").slice(0, 120)}`);
+    if (state === "absent") return report.push(`${STORE}: absent`);
+    if (state === "none") return report.push(`${STORE}: none stored (nothing to do)`);
+    if (state === "no-secret") return notChecked(`NEWSLETTER_SECRET is not set here, and the ${foreign} stored code(s) can be found only with it: run again with the server's NEWSLETTER_SECRET`);
+    report.push(`${STORE}: ${off || never ? `${Number(off) + Number(never)} for this address, kept (see KEPT)` : "none for this address"}`);
+    if (off) keptLines.push(`newsletter.json: the unsubscribe code for this address ${dry ? "would be" : "is"} kept on purpose, only so that we do not mail it again unless the person signs up again (/privacy says so; it is a scrambled code, not the address); until that signup, or 30 days after the newsletter ends`);
+    if (never) keptLines.push(`newsletter.json: the "Don't email me again" code for this address ${dry ? "would be" : "is"} kept on purpose, so that no later signup mails the address (/privacy says so; it is a scrambled code, not the address); until the person asks us to lift it, or 30 days after the newsletter ends`);
+    if (foreign) notChecked(`${foreign} stored code(s) were made with another secret than the NEWSLETTER_SECRET set here, or carry no id of one, so this run cannot tell whether one of them is this address's: run again with the secret they were made with (NEWSLETTER_SECRET_PREVIOUS takes the one before)`);
+  });
+}
+await step("seller-weekly-note.json", () => eraseDocument("seller-weekly-note.json", (b) => { for (const x of Object.values(isObj(b.subs) ? b.subs : {})) if (isObj(x) && matches(x.email) && typeof x.seller === "string") sellerOrigins.add(x.seller); return deleteWhere("subs")(b); }, "signup", "deleted"));
+// The weekly note also keeps a keyed code of each mailbox its form was given, to cap confirm emails
+// (src/seller-weekly-note.js). It is keyed with the newsletter's link secret, so it can be found only with that.
+// A code can be found only with the secret it was made with, and each stored code carries a short id of its secret
+// (`k`). So a run that cannot look says NOT CHECKED and fails: with no secret here, or while any stored code was made
+// with another secret (after a change of secret) or carries no id. What this secret can find is still deleted.
+// The "Don't email me again" code is kept on purpose, as /privacy says, and the report says so whenever one is kept.
+{
+  const { newsletterSecret, newsletterPreviousSecret } = await import("../src/newsletter-form.js");
+  const { weeklyNoteMailboxCode, weeklyNoteKeyId } = await import("../src/seller-weekly-note-code.js");
+  const noteSecret = newsletterSecret(), STORE = "seller-weekly-note.json mailbox code";
+  const notChecked = (why) => { failures++; notCheckedLines.push(`${STORE}: NOT CHECKED (${why}). A code kept for this address under those may still be there. The server deletes a mailbox code 30 days after the last confirm email counted for it.`); };
+  await step(STORE, async () => {
+    const doc = createJsonDocument({ name: "seller-weekly-note.json", file: FILES ? join(ROOT, "seller-weekly-note.json") : null, log: () => {}, failLog: () => {}, importFromFile: false, writeThroughFiles: FILES && !dry });
+    // With NEWSLETTER_SECRET_PREVIOUS set, the codes that secret made are looked for too.
+    const secrets = noteSecret ? [noteSecret, newsletterPreviousSecret()].filter(Boolean) : [];
+    const pairs = secrets.map((sec) => [weeklyNoteMailboxCode(sec, email), weeklyNoteKeyId(sec)]), ids = new Set(pairs.map((p) => p[1]));
+    let state = "absent", n = 0, kept = false, foreign = 0;
+    const r = await doc.update((b) => {
+      state = "absent"; n = 0; kept = false; foreign = 0;
+      if (!isObj(b)) return SKIP_UPDATE;
+      const boxes = isObj(b.boxes) ? b.boxes : {}, never = isObj(b.never) ? b.never : {}, all = [...Object.values(boxes), ...Object.values(never)];
+      if (!all.length) { state = "none"; return SKIP_UPDATE; }
+      if (!noteSecret) { state = "no-secret"; foreign = all.length; return SKIP_UPDATE; }
+      state = "checked"; foreign = all.filter((v) => !isObj(v) || !ids.has(v.k)).length;
+      kept = pairs.some(([code, id]) => isObj(never[code]) && never[code].k === id);
+      const found = pairs.filter(([code, id]) => Object.hasOwn(boxes, code) && boxes[code]?.k === id).map((p) => p[0]);
+      n = found.length; if (!n || dry) return SKIP_UPDATE;
+      for (const code of found) delete boxes[code];
+      return b;
+    }, { fallback: null });
+    if (!r.ok) return failed(STORE, r.error);
+    if (state === "absent") return report.push(`${STORE}: absent`);
+    if (state === "none") return report.push(`${STORE}: none stored (nothing to do)`);
+    if (state === "no-secret") return notChecked(`NEWSLETTER_SECRET is not set here, and the ${foreign} stored code(s) can be found only with it: run again with the server's NEWSLETTER_SECRET`);
+    say(STORE, n, "mailbox code", "deleted");
+    if (kept) keptLines.push(`seller-weekly-note.json: the "Don't email me again" code for this address ${dry ? "would be" : "is"} kept on purpose, so that we never mail the address again (/privacy says so; it is a scrambled code, not the address)`);
+    if (foreign) notChecked(`${foreign} stored code(s) were made with another secret than the NEWSLETTER_SECRET set here, or carry no id of one, so this run cannot tell whether one of them is this address's: run again with the secret they were made with`);
+  });
+}
 await step("wallet-digest.json", () => eraseDocument("wallet-digest.json", deleteWhere("subs"), "subscription", "deleted"));
 await step("stripe-subscriptions.json", () => eraseDocument("stripe-subscriptions.json", nullEmails, "record", "had the address removed (subscription ids kept for billing history; cancel in Stripe if still active)", "stripped of the address"));
 await step("mpp-subscriptions.json", () => eraseDocument("mpp-subscriptions.json", nullEmails, "record", "had the address removed (subscription kept; cancel it from its manage link if still active)", "stripped of the address"));
 
+// The request board (src/request-board.js): a poster is kept only as a keyed
+// digest of its credits key id, so this step runs BEFORE the credits step
+// removes the address that finds the key ids. Its open requests are deleted;
+// the per-topic counts name nobody and stay. The digest needs the server's own
+// secret (REQUEST_BOARD_SALT, else TELEMETRY_ID_SECRET, POW_SECRET, MPP_SECRET_KEY).
+// Set when the request-board step could not look: the credits step then keeps the
+// address, because it is the only way back to the key ids a second run needs.
+let boardNeedsAddress = false;
+await step("request-board", async () => {
+  const { BOARD_DOC, boardSecret, posterDigest, eraseBoardPosters, boardKeyId, boardUnderOtherKey } = await import("../src/request-board-digest.js");
+  let ids = [];
+  if (PG) {
+    ids = (await sdb.stateQuery(`SELECT body ->> 'keyId' AS k FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id LIKE 'k\\_%' ESCAPE '\\' AND lower(trim(body ->> 'email')) = $1`, [email])).rows.map((r) => r.k);
+  } else {
+    const dir = join(ROOT, "credits");
+    let files = [];
+    try { files = readdirSync(dir).filter((f) => f.startsWith("k_") && f.endsWith(".json")); } catch { files = []; }
+    ids = files.map((f) => readJson(join(dir, f))).filter((rec) => isObj(rec) && matches(rec.email)).map((rec) => rec.keyId);
+  }
+  ids = [...new Set(ids.filter((k) => typeof k === "string" && k))];
+  const file = process.env.REQUEST_BOARD_FILE || null;
+  if (!PG && !file) return report.push("request-board: no stored document (without a state database and REQUEST_BOARD_FILE the board lives in the server's memory and ends with it)");
+  if (!ids.length) return report.push("request-board: 0 request(s) (no credits key holds this address)");
+  const doc = createJsonDocument({ name: BOARD_DOC, file: PG ? null : file, log: () => {}, failLog: () => {}, importFromFile: false, writeThroughFiles: false });
+  // No board was ever stored: nothing to find, and no secret is needed to say so.
+  const held = await doc.read({ quiet: true });
+  if (!held.ok) { boardNeedsAddress = true; return failed("request-board", held.error); }
+  if (!held.exists || !isObj(held.body)) return report.push("request-board: absent");
+  const holds = Object.keys(isObj(held.body.requests) ? held.body.requests : {}).length + Object.keys(isObj(held.body.removed) ? held.body.removed : {}).length + Object.values(isObj(held.body.bought) ? held.body.bought : {}).reduce((a, m) => a + (isObj(m) ? Object.keys(m).length : 0), 0);
+  if (!holds) return report.push("request-board: 0 request(s) (the board holds none)");
+  const secret = boardSecret();
+  if (!secret) { failures++; boardNeedsAddress = true; return report.push("request-board: FAILED (no secret to key the poster by: set the variable the server keys its digests with)"); }
+  // Every stored code carries the id of the secret it was made under. One made under another secret cannot be matched from here, so "0 deleted" would be a guess.
+  const foreign = boardUnderOtherKey(held.body, boardKeyId(secret));
+  if (foreign) { failures++; boardNeedsAddress = true; return report.push(`request-board: FAILED (${foreign} stored record(s) were keyed under another secret than the one this run holds, so this person's requests cannot be found; nothing was changed. Run again with the server's own secret)`); }
+  const posters = new Set(ids.map((id) => posterDigest(secret, "credits", id)));
+  let n = 0, present = false;
+  const r = await doc.update((b) => {
+    present = isObj(b); n = 0;
+    if (!present) return SKIP_UPDATE;
+    n = eraseBoardPosters(dry ? JSON.parse(JSON.stringify(b)) : b, posters); // on a copy for a dry run: its requests and each mark that says it was counted as a seller's buyer
+    return n && !dry ? b : SKIP_UPDATE;
+  }, { fallback: null });
+  if (!r.ok) { boardNeedsAddress = true; return failed("request-board", r.error); }
+  if (!present) return report.push("request-board: absent");
+  say("request-board", n, "record", "deleted"); // open requests, and marks that say this person was counted as a seller's buyer
+});
+
+// Seller ads (src/seller-ads.js): one document, an order per id, found by its email. What is deleted and what is
+// kept follows /privacy (src/seller-ad-erase.js): an unpaid order goes; a paid one is a record /privacy keeps, so it
+// is printed under KEPT with its id, what is kept, why and until when.
+await step("seller-ads", async () => {
+  const { eraseSubjectAds, SELLER_AD_PRIVACY_SECTION } = await import("../src/seller-ad-erase.js");
+  const { ADVERTISER_RECORD_KEEP_YEARS, SELLER_AD_EMAIL_KEEP_DAYS } = await import("../src/sponsored-switch.js");
+  const file = process.env.SELLER_ADS_FILE || null;
+  if (!PG && !file) return report.push("seller-ads: no stored document (without a state database and SELLER_ADS_FILE the orders live in the server's memory and end with it)");
+  // A file that is there and cannot be read is a failure, never "absent".
+  if (!PG && existsSync(file) && readJson(file) === null) return failed("seller-ads", "the file could not be read as JSON; nothing was changed");
+  const doc = createJsonDocument({ name: "seller-ads", file: PG ? null : file, log: () => {}, failLog: () => {}, importFromFile: false, writeThroughFiles: false });
+  let out = null, present = false;
+  const r = await doc.update((b) => {
+    present = isObj(b); out = null;
+    if (!present) return SKIP_UPDATE;
+    const before = JSON.stringify(b.ads ?? null), body = dry ? JSON.parse(JSON.stringify(b)) : b; // on a copy for a dry run
+    out = eraseSubjectAds(body.ads, matches);
+    return !dry && JSON.stringify(body.ads ?? null) !== before ? body : SKIP_UPDATE;
+  }, { fallback: null });
+  if (!r.ok) return failed("seller-ads", r.error);
+  if (!present) return report.push("seller-ads: absent");
+  for (const o of out.origins) sellerOrigins.add(o);
+  report.push(`seller-ads: ${out.drafts} unpaid order(s) ${dry ? "would be deleted" : "deleted"}${out.payTries ? ` (with what was kept of ${out.payTries} payment${out.payTries === 1 ? "" : "s"} that did not go through)` : ""}`);
+  if (out.expired) report.push(`seller-ads: ${out.expired} order(s) past the ${ADVERTISER_RECORD_KEEP_YEARS} years its record is kept ${dry ? "would be deleted" : "deleted"}`);
+  const stays = dry ? "would be kept" : "kept";
+  for (const k of out.kept) keptLines.push(`seller-ads order ${k.id} (${k.status}): ${stays}: ${k.keeps.join(", ")}; why: ${k.why} (/privacy, "${SELLER_AD_PRIVACY_SECTION}"); until ${k.until}; email: ${k.email}${k.erased.length ? `; erased: ${k.erased.join(", ")}` : ""}`);
+  if (out.kept.length) keptLines.push(`sanctions records: not walked by this run. If a name or payment address of ${out.kept.length === 1 ? "that order" : "those orders"} matched a sanctions list, the match is kept there for at least 10 years (/privacy, "${SELLER_AD_PRIVACY_SECTION}")`);
+  if (out.noEmail) keptLines.push(`seller-ads: ${out.noEmail} paid order(s) hold no email any more (it is deleted ${SELLER_AD_EMAIL_KEEP_DAYS} days after an ad ends), so this run cannot tell whether one of them is this person's. Each is kept until ${ADVERTISER_RECORD_KEEP_YEARS} years after its ad ended, as /privacy says; to find one, look it up by its order id or legal name on the operator's list`);
+  for (const id of out.confirming) { failures++; notCheckedLines.push(`seller-ads order ${id}: NOT CHECKED (its payment is being confirmed right now, so it was left as it is. Run again once the payment is decided: unpaid, it is deleted; paid, it is a record /privacy keeps)`); }
+});
+
+// A free preview link (src/seller-free-preview.js) is kept by seller origin, never by address: nothing in its
+// store can be found by an email. For each origin this address is tied to here it is read, and a link that is
+// held is printed under KEPT with when it goes. It is the listing's own public link, so this run deletes none.
+await step("seller-free-previews", async () => {
+  const file = process.env.SELLER_FREE_PREVIEW_FILE || join(ROOT, "seller-free-previews.json");
+  if (!PG && existsSync(file) && readJson(file) === null) return failed("seller-free-previews", "the file could not be read as JSON");
+  const doc = createJsonDocument({ name: "seller-free-previews", file: PG ? null : file, log: () => {}, failLog: () => {}, importFromFile: false, writeThroughFiles: false });
+  const held = await doc.read({ quiet: true });
+  if (!held.ok) return failed("seller-free-previews", held.error);
+  const entries = held.exists && isObj(held.body) && isObj(held.body.entries) ? held.body.entries : {};
+  const mine = [...sellerOrigins].filter((o) => Object.hasOwn(entries, o));
+  report.push(`seller-free-previews: ${mine.length} link(s) for the ${sellerOrigins.size} seller origin(s) this address is tied to here (kept by origin; none is deleted by an address)`);
+  for (const o of mine) keptLines.push(`seller-free-previews ${o}: the free preview link, when it was named and its checks ${dry ? "would be" : "are"} kept; why: it is the listing's own link, shown in public beside the listing, and is kept by seller origin, not by address; until the seller removes it, or about 7 days after it stops passing or the listing is gone (/privacy)`);
+});
+
 // Card credit keys: one record per key. With the database each changes under
 // its row lock, the same transaction shape src/credits.js moves money with.
 await step("credits", async () => {
+  if (boardNeedsAddress) { failures++; return report.push("credits: FAILED (kept as they are: the request-board step above failed, and it finds this person's requests through the address on these key records. Fix that step and run again)"); }
   let n = 0;
   if (PG) {
     const T = `${sdb.stateDbSchema()}.records`;
@@ -229,9 +421,18 @@ await step("human-checkout/_failures", async () => {
   say("human-checkout/_failures", n, "failure counter", "deleted");
 });
 report.push("monitor-runs.json, human-checkout sessions, credits _sessions: store no email (nothing to do)");
+// The receipt log (src/receipt-log.js): kept by decision, and /privacy says so.
+{
+  const { RECEIPT_STORE_DAYS } = await import("../src/receipt-store.js");
+  keptLines.push(`receipt log: kept by decision, not walked by this run. The hash of each logged receipt stays until it is ${RECEIPT_STORE_DAYS} days old, and the daily roots stay and are published; a hash shows no wallet, tool or amount, and /privacy says an erase request does not remove them`);
+}
 
 console.log(`${dry ? "[dry run] " : ""}erase ${email} in ${PG ? `the state database (schema ${sdb.stateDbSchema()})${FILES ? ` and the files under ${ROOT}` : ""}` : `the files under ${ROOT}`}`);
 for (const line of report) console.log(" -", line);
+console.log(`KEPT (what stays${dry ? ", or would stay," : ""} of this person, why and until when):`);
+for (const line of keptLines.length ? keptLines : ["(nothing)"]) console.log(" -", line);
+console.log("NOT CHECKED (what this run could not look at; each one fails the run):");
+for (const line of notCheckedLines.length ? notCheckedLines : ["(nothing)"]) console.log(" -", line);
 if (PG && !dry) console.log("Confirm: run again with --dry after the next monitor tick; every store must report 0.");
 if (!PG && !dry) console.log("File stores: the server must have been stopped for this run (a running file-backed server rewrites whole files).");
 console.log("Reminder: delete the customer in the Stripe dashboard for the processor's copy; email delivery logs at the provider expire on their own schedule.");

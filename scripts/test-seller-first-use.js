@@ -402,7 +402,7 @@ try {
   // 6. markdown
   res = await fetch(`${base}/sell`, { headers: { accept: "text/markdown" } });
   let md = await res.text();
-  ok(res.status === 200 && /^text\/markdown/.test(res.headers.get("content-type")) && md.startsWith("# "), "/sell answers markdown to an Accept that prefers it");
+  ok(res.status === 200 && /^text\/markdown/.test(res.headers.get("content-type")) && /^---\n(?:[^\n]*\n)+?---\n\n# /.test(md), "/sell answers markdown to an Accept that prefers it: front matter, then the page's own heading");
   ok(md.includes("YOUR-API-HOST") && !md.includes("seller.example"), "its register one-liner carries a placeholder the reader replaces, not an example host");
   ok(md.includes(INDEX_VALIDATE_PATH) && md.includes(OWNER_CHOICE_PATH) && md.includes(OWNER_CHOICE_API), "it documents the private check and the listing choice file");
   ok(/hosted index/.test(md) && /503/.test(md), "and says where the re-check runs");

@@ -653,6 +653,19 @@ try {
   }
 
   // ---- the switch --------------------------------------------------------------------------------------
+  // ---- the request board's failures: a refusal says nothing was posted; a failed save does not ----------
+  {
+    const stub = { post: async (input) => { throw Object.assign(new Error(input?.topic === "refuse" ? "That topic is not one of ours." : "store down"), { statusCode: input?.topic === "refuse" ? 400 : 503 }); }, mine: async () => { throw new Error("no status at all"); } };
+    const quiet = createA2aStore({ maxTasks: 20, maxBytes: 40_000 }), app4 = express(); app4.set("trust proxy", 1); app4.use(express.json());
+    mountA2a(app4, CATALOG, { baseUrl: "https://agent402.tools", isFree: (d) => FREE.has(d.slug), loopback: createMcpMppLoopback({ port: server.address().port }), store: quiet, requestBoard: () => stub });
+    const srv4 = await new Promise((r) => { const s = app4.listen(0, "127.0.0.1", () => r(s)); });
+    const said = async (tool, input) => { const j = await (await fetch(`http://127.0.0.1:${srv4.address().port}/a2a`, { method: "POST", headers: { "content-type": "application/json", "a2a-version": "1.0" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message: { messageId: "m1", role: "ROLE_USER", parts: [{ data: { tool, input } }] } } }) })).json(); return String(j?.result?.message?.parts?.[0]?.text || ""); };
+    const refused = await said("board.post", { topic: "refuse" }), down = await said("board.post", { topic: "x" }), unknown = await said("board.mine", {});
+    ok(/^board\.post: .*Nothing was posted or charged\.$/.test(refused), `a 4xx refusal keeps its wording: nothing was posted or charged (${refused.slice(-60)})`);
+    ok(down === "board.post: The request board cannot be reached right now. Try again shortly. If you were posting, check board.mine before you try again." && !/Nothing was posted|charged/i.test(down), `a 5xx answer does not say nothing was posted, and points to board.mine (${down.slice(-80)})`);
+    ok(/check board\.mine before you try again\.$/.test(unknown) && !/Nothing was posted/.test(unknown), "an error with no status is read as a failure of ours, the same way");
+    quiet.stop(); srv4.closeAllConnections?.(); srv4.close();
+  }
   delete process.env.A2A_ENDPOINT;
   const off = await fetch(`${B}/a2a`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   ok(!a2aEnabled() && off.status === 404 && (await fetch(`${B}/a2a`)).status === 404, "with the switch off the address is an ordinary 404");

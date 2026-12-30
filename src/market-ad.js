@@ -25,12 +25,15 @@ const SLOTS = Object.freeze({
   tools: /\n<table class="ix">/,
   // After the "start here" box of the page's first column.
   chain: /(?<=>browse sellers<\/a>\s*<\/div>\s*<\/div>)\n/,
+  // The request board (src/request-board-page.js), only while REQUEST_BOARD_BUY is on: above its open requests.
+  board: /\n<section class="rb-open"/,
 });
 const PLACE_CSS = `.sp-group{margin:var(--sp-4) 0 0;}
 .sp-spot-home{max-width:1180px;margin:0 auto;padding:0 var(--sp-6) var(--sp-6);}
 .sp-spot-home .sp-group{margin:0;}
 @media (max-width:640px){.sp-spot-home{padding-left:var(--sp-4);padding-right:var(--sp-4);}}
 .sp-spot-tools{margin:0 0 var(--sp-4);}
+.sp-spot-board{margin:var(--sp-5) 0 0;}
 `;
 export const SPOT_CSS = `${PLACE_CSS}.sl-body .sp-ad p{margin:0;}
 .sl-body .sp-ad .sp-ad-words{font-size:var(--fs-base);margin:var(--sp-3) 0 0;}

@@ -158,7 +158,7 @@ html{scroll-behavior:smooth}
 .s101-lead{font-size:var(--fs-xl)!important;color:var(--ink)!important}
 .s101-hint{font-size:var(--fs-sm)!important;color:var(--muted)!important}
 .s101-hint kbd{border:1px solid var(--hairline);padding:var(--sp-0h) var(--sp-1);font-family:var(--font-mono)}
-.s101-analogy{border-left:3px solid var(--accent);padding:var(--sp-2) 0 var(--sp-2) var(--sp-4h);margin:var(--sp-5) 0;font-size:var(--fs-lg);line-height:1.55;color:var(--ink);max-width:var(--measure)}
+.s101-analogy{border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-3) var(--sp-4h);margin:var(--sp-5) 0;font-size:var(--fs-lg);line-height:1.55;color:var(--ink);max-width:var(--measure)}
 .s101-analogy span{display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:var(--sp-1)}
 .s101-steps{padding-left:var(--sp-5);max-width:var(--measure)}
 .s101-steps li{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin-bottom:var(--sp-3)}

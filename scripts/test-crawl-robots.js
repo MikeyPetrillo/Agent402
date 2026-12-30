@@ -157,11 +157,13 @@ const fetcher = (body) => async () => { hits++; if (body instanceof Error) throw
   const { readFileSync } = await import("node:fs");
   const src = indexSource();
   const calls = [...src.matchAll(/fetchOpenapi\((\{[^)]*\})?\)/g)].map((m) => m[1] || "");
-  // Three sites: the manifest branch, the unchanged-documents read (reached
-  // only when the manifest matches the derived one, so a manifest was read),
-  // and the no-manifest fallback.
-  ok(calls.length === 3, `crawlSeller fetches the OpenAPI from exactly three sites (found ${calls.length})`);
-  ok(calls.filter((c) => /manifestPublished:\s*true/.test(c)).length === 2 && calls.filter((c) => !/manifestPublished/.test(c)).length === 1,
+  // Four sites: the manifest branch, the two unchanged-documents reads (the
+  // stored rows standing, and the kept document rows carried again: each
+  // reached only when the manifest matches the derived one, so a manifest was
+  // read, and each the one read the manifest branch would make, kept once per
+  // crawl), and the no-manifest fallback.
+  ok(calls.length === 4, `crawlSeller fetches the OpenAPI from exactly four sites (found ${calls.length})`);
+  ok(calls.filter((c) => /manifestPublished:\s*true/.test(c)).length === 3 && calls.filter((c) => !/manifestPublished/.test(c)).length === 1,
     "exactly ONE of them (the no-manifest fallback) omits manifestPublished: it stays robots-honoured");
   const unchanged = src.slice(src.indexOf("async function crawlReadUnchanged("), src.indexOf("\n}\n", src.indexOf("async function crawlReadUnchanged(")));
   const callers = [...src.matchAll(/(\S+) \? await crawlReadUnchanged\(/g)].map((m) => m[1]);

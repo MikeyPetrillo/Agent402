@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1428 variables in 135 groups.
+1442 variables in 136 groups.
 
 ## Contents
 
-[A2A](#a2a) · [AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BATCH](#batch) · [BAZAAR](#bazaar) · [BLOCKING](#blocking) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CHEAPER](#cheaper) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FORM](#form) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [IDEM](#idem) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JOB](#job) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LLM](#llm) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [NEWSLETTER](#newsletter) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OPERATOR](#operator) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SPONSORED](#sponsored) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[A2A](#a2a) · [AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BATCH](#batch) · [BAZAAR](#bazaar) · [BLOCKING](#blocking) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CHEAPER](#cheaper) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FORM](#form) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [IDEM](#idem) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JOB](#job) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LLM](#llm) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [NEWSLETTER](#newsletter) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OPERATOR](#operator) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [REQUEST](#request) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SPONSORED](#sponsored) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## A2A
 
@@ -915,7 +915,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 25 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 26 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -962,7 +962,8 @@ holds it.
 | `NEWSLETTER_CONFIRM_DAILY_MAX` | The most newsletter confirm emails in any 24 hours, for every signup together (30): a third at once, the rest spread over the day. A signup past it waits in line for its link. Raise it with a paid mail plan. Count it with NEWSLETTER_DAILY_MAX against the mail provider's daily quota. |  | `src/newsletter.js` |
 | `NEWSLETTER_DAILY_MAX` | The most newsletter issue emails sent in one UTC day (60); an issue goes on the next day. Raise it with a paid mail plan. Keep it and NEWSLETTER_CONFIRM_DAILY_MAX together under the mail provider's daily quota, which receipts and sign-in codes share. |  | `src/newsletter.js` |
 | `NEWSLETTER_FROM` | The sender address of newsletter mail, confirm emails included (for example: Name <news@your-domain>); its domain must be verified at Resend. Unset, newsletter mail comes from EMAIL_FROM. Replies go to the contact address. |  | `src/email.js`, `src/newsletter-form.js` |
-| `NEWSLETTER_SECRET` | The newsletter's own key (a credential, 32 characters or more, for example from openssl rand -hex 32): it signs the confirm and unsubscribe links and makes the do-not-mail codes. Changing it breaks the links in mail already sent and forgets who asked not to be mailed. |  | `src/newsletter-form.js` |
+| `NEWSLETTER_SECRET` | The newsletter's own key (a credential, 32 characters or more, for example from openssl rand -hex 32): it signs the confirm and unsubscribe links and makes the do-not-mail codes. Changing it breaks the links in mail already sent and forgets who asked not to be mailed, unless NEWSLETTER_SECRET_PREVIOUS is set to the old value: without that, no signup is taken while a stored code carries the old key id. |  | `src/newsletter-form.js` |
+| `NEWSLETTER_SECRET_PREVIOUS` | Set to the old value when changing NEWSLETTER_SECRET (a credential, 32 characters or more); remove it once no code carries the old key id (suppressionKeys.previousKey reads 0 on both lists). While it is set, the newsletter and the weekly seller note honor do-not-mail codes and links made with either secret, and rewrite an old code under the current secret when they next see it. The operator's list views say when it is needed (suppressionKeys). |  | `src/newsletter-form.js`, `src/newsletter.js`, `src/seller-weekly-note.js` |
 
 ## OCR
 
@@ -1144,7 +1145,7 @@ holds it.
 | `POW_DIFFICULTY` | Proof-of-work difficulty in leading zero bits (8 to 28). |  | `src/pow.js`, `src/rail-switches.js` |
 | `POW_PG_CLAIM_MS` | Longest a proof-of-work redemption waits for the shared table's answer to its single-use claim, in milliseconds (20 to 5000). Past it a pure-CPU tool is served on the local check and a free tool with a cost per call is refused. |  | `src/pow.js` |
 | `POW_PG_REFRESH_MS` | Proof-of-work Postgres refresh, in milliseconds. |  | `src/pow.js` |
-| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/credits-key-watch.js` and 18 more |
+| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/credits-key-watch.js` and 19 more |
 | `POW_TTL_SECONDS` | Proof-of-work lifetime, in seconds. |  | `src/pow.js` |
 
 ## PRICE
@@ -1204,6 +1205,10 @@ holds it.
 | `RECEIPT_FETCH_DAYS` | Days a streamed paid answer's signed receipt stays fetchable at /api/receipt/<token> (the token its head names). | `30` | `src/receipt-store.js` |
 | `RECEIPT_FETCH_MAX_ROWS` | Row bound of the streamed-receipt store; past it the oldest go first. | `500000` | `src/receipt-store.js` |
 | `RECEIPT_FETCH_MEMORY` | How many recent streamed receipts are also held in memory (served before a queued database write lands). | `2000` | `src/receipt-store.js` |
+| `RECEIPT_LOG` | Set to on to keep the receipt log: a signed receipt is added by its hash to its UTC day's tree, each finished day gets one root, and the list and proof routes are served. The log starts with the next UTC day. Needs RECEIPT_SIGNING_KEY (off by default). |  | `src/receipt-log-legal.js`, `src/receipt-log-switch.js` |
+| `RECEIPT_LOG_CLOSE_GRACE_MINUTES` | Minutes after a UTC day ends before the receipt log builds that day's tree. | `15` | `src/receipt-log-switch.js` |
+| `RECEIPT_LOG_DB` | SQLite file for the receipt log when no state database is set. Default agent402-receipt-log.db under the data root. |  | `src/receipt-log-store.js` |
+| `RECEIPT_LOG_MAX_LEAVES_PER_DAY` | Most receipts one process adds to one day's tree in the receipt log. | `250000` | `src/receipt-log-switch.js` |
 | `RECEIPT_PQ_RETIRED_KEYS` | Optional JSON array of earlier ML-DSA-65 public keys still published: [{"kid","pub","validFrom","validUntil"}], pub the raw 1952-byte public key in base64url. |  | `src/receipt-post-quantum.js` |
 | `RECEIPT_PQ_SIGNING_KEY` | ML-DSA-65 private key (base64 of a PKCS8 PEM) that adds a second, post-quantum signature to the receipts this server keeps; unset leaves it off. POST /api/receipts/verify answers it; response headers do not carry it. |  | `src/changelog.js`, `src/receipt-post-quantum.js` |
 | `RECEIPT_PQ_SIGNING_KEY_ID` | Key id published with the post-quantum receipt key; required with RECEIPT_PQ_SIGNING_KEY. |  | `src/receipt-post-quantum.js` |
@@ -1299,6 +1304,16 @@ holds it.
 | `RENDER_WORKER_TOKEN` | Render worker token (a credential, set on the host). |  | `src/tool-requirements.js`, `src/worker-client.js` |
 | `RENDER_WORKER_URL` | Address of the browser and media worker (worker/). With RENDER_WORKER_TOKEN, the browser and media tools run there instead of in this process. |  | `src/server.js`, `src/tool-requirements.js`, `src/worker-client.js` |
 
+## REQUEST
+
+| Variable | Purpose | Default | Read in |
+| --- | --- | --- | --- |
+| `REQUEST_BOARD` | on serves the request board: a buyer that has paid before posts the tool it needs in fixed fields, a listed seller that proves it owns its listing answers with one of its own listed tools, and the open requests are a public page and a JSON feed. Anything else: off, and every board route is a 404. A request ends after 14 days and is then deleted. |  | `src/request-board-legal.js`, `src/request-board-switch.js` |
+| `REQUEST_BOARD_BUY` | on (with REQUEST_BOARD on) adds to each answer how to buy it: through the router where the router already buys from that seller, else by paying the seller directly; and shows one labeled seller ad beside the requests while seller ads are on. Anything else: off. |  | `src/request-board-switch.js` |
+| `REQUEST_BOARD_FILE` | File for the request board without a state database; unset, the board lives in memory and ends with the process. |  | `src/server.js` |
+| `REQUEST_BOARD_OFFERS` | on (with REQUEST_BOARD on) adds seller offers to the board, a count of each seller's answers bought through the router, and the operator's weekly topic counts at /__operator/board-most-wanted.json. Anything else: off. |  | `src/request-board-switch.js` |
+| `REQUEST_BOARD_SALT` | Secret that keys the digests the request board stores in place of a credits key, a wallet, a read token or a network (secret). Unset, the server's telemetry, proof-of-work or MPP secret is used; with none of them set the board stores nothing and refuses a post. The erase script needs the same value. |  | `src/request-board-digest.js` |
+
 ## RERANK
 
 | Variable | Purpose | Default | Read in |
@@ -1392,6 +1407,7 @@ holds it.
 | `ROUTER_PEOPLE_JUDGE_TIMEOUT_MS` | Router people-data judge timeout, in milliseconds. |  | `src/tool-judge.js` |
 | `ROUTER_QUERY_DEADLINE_MS` | Router query deadline, in milliseconds. | `10000` | `src/router-pool.js` |
 | `ROUTER_QUEUE_MAX` | Router queue maximum. | `256` | `src/router-pool.js` |
+| `ROUTER_WARMUP_MS` | Router worker warm-up bound, in milliseconds: a worker runs one query of its own before it takes any, and past this bound readiness stops waiting for it (0 turns the warm-up off). | `15000` | `src/router-pool.js` |
 | `ROUTER_WORKERS` | Router worker threads (0 or off keeps queries on the serving thread; unset: 1 while the index crawler runs, else 0; at most 4). |  | `src/router-pool.js` |
 | `ROUTER_WORKER_TEST_HOOKS` | Router worker test hooks. |  | `src/router-worker-thread.js` |
 | `ROUTER_WORKER_TEST_WARM_DELAY_MS` | Router worker test warm delay, in milliseconds. |  | `src/router-worker-thread.js` |
@@ -1463,6 +1479,8 @@ holds it.
 | `SELLER_FAULT_SPREAD_CLEAR_BUYERS` | Distinct buyers a seller must fall under before sellerFaults reads ok again (never above the raise mark). |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_MIN_BUYERS` | Distinct buyers one outside seller's relayed failures must reach inside the window before the operator word sellerFaults reads spreading. |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_WINDOW_MS` | Window, in milliseconds, over which the seller-fault spread alarm counts distinct buyers. |  | `src/tool-failure-monitor.js` |
+| `SELLER_FREE_PREVIEW` | Set to on to let a listed outside seller that proves it runs its origin name one https address on its own host as a free preview in POST /api/index/register (the host and one word from a fixed list, such as /sample); the address is read through the guarded fetcher (200, plain content, no payment request we recognize, 5 s, 64 KB), read again on the listing's own re-read cycle, and shown only as a link labeled as the seller's claim on the seller status page and beside the seller's rows; it is never fetched for a buyer and changes no ranking or routing; unset, naming a link is not read, no address is read or shown and no page or document mentions it, while links already held can still be removed by their owner and are deleted about 7 days after the switch goes off, with the /privacy item printed until then (off by default). |  | `src/seller-free-preview-copy.js`, `src/seller-free-preview-legal.js` |
+| `SELLER_FREE_PREVIEW_FILE` | File holding the sellers' free preview links without a state database (default seller-free-previews.json under the data root). |  | `src/seller-free-preview.js` |
 | `SELLER_LOOKUP_REBUILD_MS` | Seller lookup index rebuild interval, in milliseconds. |  | `src/x402-index.js` |
 | `SELLER_PROBE_DAILY_BUDGET` | Seller probe daily budget. | `200` | `src/seller-load.js` |
 | `SELLER_REGISTRATION_HOST_HOURLY_MAX` | Seller registration host hourly maximum. | `200` | `src/seller-load.js` |
@@ -1477,6 +1495,7 @@ holds it.
 | `SELLER_REPUTATION_META_FILE` | File for seller reputation re-check requests and the days a crawl cycle failed broadly on our side. | `/data/seller-reputation-meta.json` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_RECHECK_HOST_MS` | How long one accepted seller reputation re-check request holds before another is accepted for the same seller, in milliseconds. Default 21600000 (6 hours), at least 1000. | `21600000` | `src/seller-reputation.js` |
 | `SELLER_REVISIT_MAX_HOURS` | Seller revisit maximum, in hours. | `12` | `src/seller-load.js` |
+| `SELLER_WEEKLY_NOTE` | The weekly seller note (on, exactly; off by default): a listed seller that passed its owner proof may ask, on its status page, for a free weekly email about its own listing, confirmed by a link first. Also needs everything NEWSLETTER needs to send mail (NEWSLETTER_FROM or EMAIL_FROM, RESEND_API_KEY, COMPANY_POSTAL_ADDRESS, NEWSLETTER_SECRET), though not NEWSLETTER itself. Its mail counts against NEWSLETTER_CONFIRM_DAILY_MAX and NEWSLETTER_DAILY_MAX. Unsubscribe links in mail already sent work either way. Switched off, every address is deleted within 30 days (src/seller-weekly-note.js). |  | `src/seller-weekly-note-copy.js`, `src/seller-weekly-note-legal.js` |
 
 ## SETTLE
 
@@ -2099,7 +2118,7 @@ holds it.
 | `SUBMITTED_SEEDS_FILE` | Submitted seeds file path. | `/data/submitted-seeds.json` | `src/x402-index.js` |
 | `SUBSCRIPTIONS_REPLAY_MS` | Subscriptions replay, in milliseconds. |  | `src/stripe-subscriptions.js` |
 | `SUCCESSIONS_FILE` | Origin successions file path. | `/data/origin-successions.json` | `src/x402-index.js` |
-| `TELEMETRY_ID_SECRET` | Telemetry id secret (a credential, set on the host). |  | `src/payments.js`, `src/posthog.js`, `src/subject-wallet.js` and 1 more |
+| `TELEMETRY_ID_SECRET` | Telemetry id secret (a credential, set on the host). |  | `src/payments.js`, `src/posthog.js`, `src/request-board-digest.js` and 2 more |
 | `TEST_RENDER_AS_HOSTED` | Test seam, set to 1 by the repository's test helpers: a loopback test boot renders as the hosted service, so the suites can assert the hosted pages. Ignored under NODE_ENV=production. Not a setting for a deployment. |  | `src/operator-identity.js` |
 | `TOKEN_TOP_TRADERS_KEYED_DAILY_MAX` | The token-top-traders tool's daily share of the keyed lane's shared call ceiling (HTTP requests to the keyed host; default fifteen hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day, before any read. |  | `src/upstream-hard-caps.js` |
 | `TRANSCRIBE_LONG` | Set to on to list and serve the thirty-minute transcription tier (/api/transcribe-long). |  | `src/tool-requirements.js`, `src/tools/stt-kit.js` |

@@ -45,7 +45,8 @@ try {
       if (two.err) await waitUntil(async () => { two = await m.call(q); return !two.err; }, { deadlineMs: 15_000, stepMs: 400 });
       await wait(60);
       const left = rows(), three = await m.call(q);
-      await wait(60);
+      // The kept answer is dropped once its reply is read; on a slow machine that write can trail the reply.
+      await waitUntil(async () => rows() === 0, { deadlineMs: 5_000, stepMs: 60 }).catch(() => {});
       ok(!got && two.run === 1 && left === 0 && three.run === 2 && s.charges.length === 2 && rows() === 0 && (!asked || /safe until/.test(asked)) && (/signal/.test(how) || spentMicro() - s0 >= 20000),
         `mcp, ${pays}, ${how} while a paid call runs: ${asked ? `"${asked.slice(-200)}", then ` : ""}the same call brings its answer (${two.run ?? two.text.slice(0, 160)}), and the next is a new purchase (${three.run}, ${s.charges.length} charged, ${left} and ${rows()} kept, ${spentMicro() - s0} micro-dollars)`);
       if (m !== one) await one.stop();

@@ -97,7 +97,7 @@ export const CREDITS_CSS = `
   .cr-buy .btn{white-space:nowrap;min-height:44px}
   .cr-pack .err{grid-column:1/-1;margin:0;min-height:0}
   .cr-pack .err:empty{display:none}
-  .cr-canceled{margin:var(--sp-4h) 0 0;padding:var(--sp-3) var(--sp-4);border:1px solid var(--hairline);border-left:3px solid var(--accent);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);line-height:1.5}
+  .cr-canceled{margin:var(--sp-4h) 0 0;padding:var(--sp-3) var(--sp-4);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);line-height:1.5}
   .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:var(--sp-4h) 0 0}
   .cr-check a{overflow-wrap:anywhere}
   /* Rows wrap in even columns, so no row ends on one item alone. */

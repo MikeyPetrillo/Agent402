@@ -6,6 +6,7 @@
 // today). With neither, every function returns the page's own words unchanged.
 import { newsletterOn, newsletterAsked, newsletterTextServed } from "./newsletter-form.js";
 import { legalSwitchDate } from "./legal-switch-days.js";
+import { weeklyNoteOn } from "./seller-weekly-note-copy.js";
 import { PENDING_TTL_MS, SIGNUP_KEEP_MS } from "./newsletter.js";
 
 /** The day this wording was written. */
@@ -35,12 +36,18 @@ export const newsletterCounterWords = (env = process.env) => (newsletterOn(env) 
 /** The /trust row while the newsletter is on. Ours to control, so /dpa does not list it. */
 export const newsletterTrustRows = (env = process.env) => (newsletterOn(env) ? [{ category: "Newsletter", name: "Resend", providers: ["Resend"], controllerOnly: true, gets: "The address and the message: the email with the link to confirm, and each issue" }] : []);
 
-/** "Free email alerts are the form that takes an address", with the newsletter's beside it. */
-export const addressFormsWords = (env = process.env) => (newsletterOn(env)
+/** "Free email alerts are the form that takes an address", with the newsletter's and the weekly seller note's beside it. */
+export const addressFormsWords = (env = process.env) => (weeklyNoteOn(env)
+  ? `Free email\nalerts${newsletterOn(env) ? ", the newsletter" : ""} and the weekly seller note are the forms that take an address, and each\nsays so where you enter it`
+  : newsletterOn(env)
   ? "Free email\nalerts and the newsletter are the forms that take an address, and each\nsays so where you enter it"
   : "Free email\nalerts are the form that takes an address, and it\nsays so where you enter it");
 export const newsletterMailProviderWords = (env = process.env) => (newsletterOn(env) ? " The newsletter is sent through Resend." : "");
-export const newsletterConsentWords = (env = process.env) => (newsletterTextServed(env)
+export const newsletterConsentWords = (env = process.env) => (weeklyNoteOn(env)
+  ? (newsletterTextServed(env)
+    ? { what: "for email alerts, the newsletter and the weekly seller note", where: "in every alert, every issue and every note" }
+    : { what: "for email alerts and the weekly seller note", where: "in every alert and every note" })
+  : newsletterTextServed(env)
   ? { what: "for email alerts and the newsletter", where: "in every alert and every issue" }
   : { what: "for email alerts", where: "in every alert" });
 

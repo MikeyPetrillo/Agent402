@@ -88,8 +88,11 @@ async function boot(env) {
 }
 
 {
-  const { seen } = await boot({ ROUTER_WORKER_TEST_WARM_DELAY_MS: "4000", READY_ROUTER_WAIT_MS: "30000" });
+  const { seen, log } = await boot({ ROUTER_WORKER_TEST_WARM_DELAY_MS: "4000", READY_ROUTER_WAIT_MS: "30000" });
   const first = seen[0], last = seen[seen.length - 1];
+  // "Loaded" is after the worker's own warm-up query (src/router-pool.js,
+  // scripts/test-router-warmup.js), so readiness waited for that query too.
+  ok(/worker \d+ loaded: [^\n]*warm-up query answered/.test(log), "the booted server's worker ran its warm-up query before it was loaded");
   ok(first?.status === 503 && first.loaded === false, `right after listen, with the worker still loading, /health is 503 (${JSON.stringify(first)})`);
   ok(last?.status === 200 && last.loadedAfter === true, `it turns 200 once the worker has loaded (${JSON.stringify(last)})`);
   ok(seen.filter((s) => s.status === 503).every((s) => !s.loaded || s.at < 1000), "it never stays 503 after the worker loaded");

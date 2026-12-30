@@ -33,6 +33,7 @@
     { "file": "paid-canary.yml", "spends": true, "windowHours": 30, "startable": false, "why": "a dispatch always buys; the heartbeat starts one itself when the settlement reading goes stale" },
     { "file": "protocol-drift.yml", "windowHours": 30, "inputs": {} },
     { "file": "rail-selfheal.yml", "restarts": true, "windowHours": 8, "inputs": {} },
+    { "file": "receipt-log-publish.yml", "spends": true, "group": "bazaar-keepalive", "windowHours": 30, "inputs": {} },
     { "file": "ref-check.yml", "windowHours": 30, "inputs": {} },
     { "file": "refund-monitor.yml", "windowHours": 9, "inputs": {} },
     { "file": "repeat-use-check.yml", "spends": true, "windowHours": 30, "inputs": {} },
