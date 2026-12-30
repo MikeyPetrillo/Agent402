@@ -51,6 +51,7 @@ import { readNoText } from "./no-text-option.js";
 import { CG_API_HOSTS } from "./coingecko-endpoint.js";
 import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
 
+import { innerTool } from "../inner-tool.js";
 // Cap for the media-pipeline URL→base64 bridge below. Must route through
 // safeFetch (SSRF guard + size cap), never raw fetch — the URL is caller-supplied.
 const MAX_FETCH_BASE64_BYTES = 25 * 1024 * 1024;
@@ -605,7 +606,9 @@ export const PACK_STEPS = {
   // Multi-stop trip (tripSteps below): every stop is looked up, dated and
   // forecast, and every leg between two stops measured. `steps` names the
   // tools; `stepsFor` is the run for the stops this call lists.
-  "trip-planner": { mode: "chain", steps: tripSteps(2).flat(), stepsFor: (a) => tripSteps(tripStops(a).length), finish: tripAnswer },
+  // `sometimes` names the tools a run can leave out: a trip of one stop has
+  // no leg, so it measures no distance and adds no drive time.
+  "trip-planner": { mode: "chain", steps: tripSteps(2).flat(), stepsFor: (a) => tripSteps(tripStops(a).length), sometimes: ["geo-distance", "add-time"], finish: tripAnswer },
 
   // Loan comparison: the same five layers on each of the two offers, then both
   // side by side (loanAnswer). Pure math, no upstream.
@@ -2355,10 +2358,12 @@ export function packFailureMessage(lead, failed) {
 
 function lookupHandler(slug, { catalog, inlineHandlers }) {
   if (inlineHandlers && typeof inlineHandlers[slug] === "function") {
-    return inlineHandlers[slug];
+    // A step served by a handler of the server's own is still that tool to the "May not buy" net.
+    const def = Object.values(catalog).find((tool) => tool?.slug === slug);
+    return def ? innerTool(def, inlineHandlers[slug]) : inlineHandlers[slug];
   }
   for (const tool of Object.values(catalog)) {
-    if (tool.slug === slug && typeof tool.handler === "function") return tool.handler;
+    if (tool.slug === slug && typeof tool.handler === "function") return innerTool(tool);
   }
   return null;
 }

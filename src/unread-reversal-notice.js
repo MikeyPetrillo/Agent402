@@ -31,7 +31,7 @@ export const sendFailingEventNotice = (rows, o = {}) => sendUnreadReversalNotice
 /** The mail for a credits key whose own mail was refused too often to try again: [{ keyId, tries }]. Key ids only: no address, no key. */
 export function keyMailGivenUpMail(rows) {
   const list = rows.slice(0, 20).map((r) => `key id ${word(r.keyId)}: refused ${Number(r.tries) || 0} times`).join("\n");
-  const text = `The mail that tells a buyer how to get a credits key was refused by the mail provider each time it was tried, so it is tried no more. The address may no longer take mail, or our mail provider may have been down.\n\n${list}\n\nThe payment was applied and the balance is unchanged; the key was not switched off. The buyer may have no mail from us and may write in. No other mail is sent about this.\n`;
+  const text = `The mail that tells a buyer how to get a credits key was not accepted by the mail provider each time it was tried, so it is tried no more. The address may no longer take mail, or our mail provider may have been down.\n\n${list}\n\nThe payment was applied and the balance is unchanged; the key was not switched off. The buyer may have no mail from us and may write in. No other mail is sent about this.\n`;
   return { subject: "Agent402 credits key mail that could not be delivered", text, html: `<p>${text.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n\n/g, "</p><p>").replace(/\n/g, "<br>")}</p>` };
 }
 export const sendKeyMailGivenUpNotice = (rows, o = {}) => sendUnreadReversalNotice(rows, { ...o, mail: keyMailGivenUpMail });

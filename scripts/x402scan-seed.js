@@ -15,10 +15,12 @@
 // version signs, an accept whose two amount fields differ refused, and the
 // signed value checked before it is sent. Each page's cap is the smaller of
 // the per-page cap and what is left of --max-usd. Prices are read from the
-// 402, never typed here. The key is never printed.
+// 402, never typed here. The key is never printed. --submit sends the
+// x402scan-seed actor's token (docs/operator-actors.md), else the shared
+// AGENT402_OPERATOR_TOKEN.
 //
 //   X402SCAN_BUYER_KEY=0x… node scripts/x402scan-seed.js --out seed.json
-//   AGENT402_OPERATOR_TOKEN=… node scripts/x402scan-seed.js --in seed.json --submit
+//   OPERATOR_TOKEN_X402SCAN_SEED=… node scripts/x402scan-seed.js --in seed.json --submit
 //     [--base https://agent402.tools] [--max-pages 50] [--max-usd 0.50] [--start-page 0]
 import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -26,6 +28,7 @@ import { x402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { guardCappedSigning, signedEvmValueOf } from "./lib/buyer-guard.js";
+import { operatorTokenFor } from "./lib/operator-token.js";
 
 const argv = process.argv.slice(2);
 const flag = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : dflt; };
@@ -121,9 +124,9 @@ async function main() {
     writeFileSync(OUT, JSON.stringify({ at: new Date().toISOString(), base: BASE, ...meta, origins: [...candidates.keys()].sort(), newOrigins: fresh }, null, 2));
     log(`wrote ${OUT}`);
   }
-  if (!has("--submit")) { log("dry run: pass --submit (with AGENT402_OPERATOR_TOKEN) to register the new origins"); return; }
-  const token = (process.env.AGENT402_OPERATOR_TOKEN || "").trim();
-  if (!token) { log("--submit needs AGENT402_OPERATOR_TOKEN"); process.exit(2); }
+  if (!has("--submit")) { log("dry run: pass --submit (with OPERATOR_TOKEN_X402SCAN_SEED) to register the new origins"); return; }
+  const token = operatorTokenFor("x402scan-seed");
+  if (!token) { log("--submit needs OPERATOR_TOKEN_X402SCAN_SEED"); process.exit(2); }
   let listed = 0;
   for (let s = 0; s < fresh.length; s += 25) {
     const chunk = fresh.slice(s, s + 25);

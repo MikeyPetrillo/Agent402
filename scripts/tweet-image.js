@@ -2,17 +2,19 @@
 // Store an image for the server's post queue (src/tweet-images.js): sends a
 // local PNG or JPEG to POST /__operator/tweet-images/<id>. Posts nothing.
 //
-//   AGENT402_OPERATOR_TOKEN=... node scripts/tweet-image.js <file> <id>
+//   OPERATOR_TOKEN_TWEET_IMAGE=... node scripts/tweet-image.js <file> <id>
 //
-// The token is read from the environment and never printed. TARGET_URL names
+// The token is the tweet-image actor's (docs/operator-actors.md), else the
+// shared AGENT402_OPERATOR_TOKEN; read from the environment and never printed. TARGET_URL names
 // another server (https, or a local one).
 import { readFileSync } from "node:fs";
+import { operatorTokenFor } from "./lib/operator-token.js";
 
 const [file, id] = process.argv.slice(2);
-const token = process.env.AGENT402_OPERATOR_TOKEN || "";
+const token = operatorTokenFor("tweet-image");
 const fail = (m) => { console.error(m); process.exit(1); };
 if (!file || !id) fail("usage: node scripts/tweet-image.js <file> <id>");
-if (!token) fail("AGENT402_OPERATOR_TOKEN is not set");
+if (!token) fail("OPERATOR_TOKEN_TWEET_IMAGE is not set");
 let target;
 try { target = new URL(`/__operator/tweet-images/${encodeURIComponent(id)}`, process.env.TARGET_URL || "https://agent402.tools"); } catch { fail("TARGET_URL is not a URL"); }
 if (target.protocol !== "https:" && !["127.0.0.1", "localhost"].includes(target.hostname)) fail("the token is sent over https only");

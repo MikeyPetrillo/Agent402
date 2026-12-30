@@ -30,6 +30,7 @@ import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
 import { quotedMaterial } from "../report-grounding.js";
 import { redactText, newRedactionState, restorePlaceholders, PII_TYPES } from "./pii-redact.js";
 
+import { innerTool } from "../inner-tool.js";
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
@@ -66,8 +67,8 @@ export function chatMessages(instruction, text) {
 }
 
 // The chat step. A test may replace it.
-const steps = { chat: chatDef.handler };
-export function __setChatForTest(fn) { steps.chat = fn || chatDef.handler; return steps; }
+const steps = { chat: innerTool(chatDef) };
+export function __setChatForTest(fn) { steps.chat = fn || innerTool(chatDef); return steps; }
 
 const truthy = (v) => v === true || v === 1 || /^(1|true|yes)$/i.test(String(v ?? ""));
 

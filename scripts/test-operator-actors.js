@@ -18,7 +18,9 @@
 //   node scripts/test-operator-actors.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import {
   actorAllows, actorHasFullOperatorScope, actorOfToken, normalizeOperatorPath, operatorLegacyTokenStatus, parseActorConfig, parseRule, requestPath,
@@ -26,6 +28,8 @@ import {
 } from "../src/operator-actors.js";
 import { serverSource } from "./lib/server-source.js";
 import { createOperatorAuth } from "../src/server/operator-auth.js";
+import { operatorTokenEnvName, operatorTokenFor } from "./lib/operator-token.js";
+import { summarizeLegacyUse } from "./operator-legacy-check.js";
 
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -158,11 +162,63 @@ const table = new Map(); // actor -> { workflow, rules }
   ok(readers.length + own.length === table.size, `every workflow that reads the operator token has one row, and every row a workflow (${readers.length} workflows, ${table.size} rows)`);
 }
 
+// ---- the actors outside the workflows (a person, a script run by hand) -------------------
+const outside = new Map(); // actor -> { caller, rules }
+const SCRIPT_ACTORS = { scoreboard: "scripts/scoreboard.js", "tweet-image": "scripts/tweet-image.js", "x402scan-seed": "scripts/x402scan-seed.js" };
+const READ_PATHS = ["/__operator/tweet-queue.json", "/__operator/passkeys", "/__operator/wishes/wording.json", "/__operator/newsletter.json", "/__operator/seller-ads.json", "/__operator/access-record.json", "/__operator/stats", "/api/gateway-status"];
+{
+  const md = readFileSync(new URL("../docs/operator-actors.md", import.meta.url), "utf8");
+  const section = md.split("## Actors outside the workflows")[1]?.split(/^## /m)[0] || "";
+  for (const m of section.matchAll(/^\| ([a-z0-9-]+) \| ([^|]+) \| ([^|]+) \|$/gm)) outside.set(m[1], { caller: m[2].trim(), rules: m[3].split(";").map((r) => r.trim()) });
+  ok([...outside.keys()].join() === "buyer-acknowledge,operator-read,scoreboard,tweet-image,x402scan-seed" && ![...outside.keys()].some((a) => table.has(a)), `the second table lists the actors outside the workflows (${[...outside.keys()].join(", ")})`);
+  const cfg = parseActorConfig(JSON.stringify(Object.fromEntries([...table, ...outside].map(([a, t]) => [a, { sha256: digest(`token-${a}`), paths: t.rules }]))));
+  ok(cfg.state === "ok" && cfg.actors.size === table.size + outside.size, `both tables together are a configuration the server accepts (${cfg.error || "ok"})`);
+  const A = (n) => cfg.actors.get(n);
+  const read = A("operator-read");
+  ok(READ_PATHS.every((path) => actorAllows(read, { method: "GET", path })) && read.rules.length === READ_PATHS.length, "operator-read opens each of its reads, and holds no other rule (control)");
+  ok(read.rules.every((r) => !r.capability && !r.prefix && r.methods.join() === "GET") && !read.session, "operator-read holds GET alone on exact paths: no write, no prefix, no capability, no browser session");
+  ok(READ_PATHS.every((path) => ["POST", "PUT", "PATCH", "DELETE"].every((method) => !actorAllows(read, { method, path }))), "operator-read is refused every write, on its own paths too");
+  ok(!["/__operator", "/__operator/wishes.json", "/__operator/scoreboard.json", "/__operator/passkeys/options", "/__operator/newsletter/issue", "/__operator/seller-ads", "/api/status/probe"].some((path) => actorAllows(read, { method: "GET", path })), "operator-read is refused a read outside its list");
+  ok(actorAllows(A("scoreboard"), { method: "GET", path: "/__operator/scoreboard.json" }) && !actorAllows(A("scoreboard"), { method: "POST", path: "/__operator/scoreboard.json" }) && !actorAllows(A("scoreboard"), { method: "GET", path: "/__operator/stats" }) && A("scoreboard").rules.length === 1, "scoreboard reads the scoreboard alone");
+  ok(actorAllows(A("tweet-image"), { method: "POST", path: "/__operator/tweet-images/card-1" }) && !actorAllows(A("tweet-image"), { method: "GET", path: "/__operator/tweet-images/card-1" }) && !actorAllows(A("tweet-image"), { method: "POST", path: "/__operator/tweet-queue/skip" }) && !actorAllows(A("tweet-image"), { method: "GET", path: "/__operator/tweet-queue.json" }) && A("tweet-image").rules.length === 1, "tweet-image stores an image alone: no read, no other write");
+  ok(actorAllows(A("x402scan-seed"), { method: "POST", path: "/__operator/index/seed" }) && !actorAllows(A("x402scan-seed"), { method: "GET", path: "/__operator/index/seed" }) && !actorAllows(A("x402scan-seed"), { method: "POST", path: "/__operator/index/remove" }) && A("x402scan-seed").rules.length === 1, "x402scan-seed submits a seed alone");
+  ok(actorAllows(A("buyer-acknowledge"), { method: "POST", path: "/__operator/upstream-buyer/acknowledge" }) && !actorAllows(A("buyer-acknowledge"), { method: "GET", path: "/__operator/stats" }) && A("buyer-acknowledge").rules.length === 1, "buyer-acknowledge sends the one acknowledgement alone");
+  ok([...outside.keys()].every((a) => !A(a).session && !actorAllows(A(a), { capability: "settle-via" })), "none of them opens a browser session or holds a capability");
+  // The three scripts: their own actor's variable first, the shared one as the fallback.
+  ok(operatorTokenEnvName("x402scan-seed") === "OPERATOR_TOKEN_X402SCAN_SEED" && operatorTokenEnvName("tweet-image") === "OPERATOR_TOKEN_TWEET_IMAGE", "a script's variable is OPERATOR_TOKEN_<ACTOR>, as a workflow's secret is named");
+  ok(operatorTokenFor("scoreboard", { OPERATOR_TOKEN_SCOREBOARD: "own", AGENT402_OPERATOR_TOKEN: "shared" }) === "own", "a script prefers its own actor's token");
+  ok(operatorTokenFor("scoreboard", { AGENT402_OPERATOR_TOKEN: " shared " }) === "shared" && operatorTokenFor("scoreboard", { OPERATOR_TOKEN_TWEET_IMAGE: "other" }) === "" && operatorTokenFor("scoreboard", {}) === "", "it falls back to the shared token, never to another actor's, and to nothing when neither is set");
+  for (const [actor, file] of Object.entries(SCRIPT_ACTORS)) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    ok(outside.get(actor)?.caller === file && src.includes(`operatorTokenFor("${actor}")`) && !/process\.env\.AGENT402_OPERATOR_TOKEN/.test(src), `${file} reads the ${actor} actor's token through the shared order, never the shared variable directly`);
+  }
+  const hb = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
+  ok(/X-Operator-Token: \$OPERATOR_TOKEN_BUYER_ACKNOWLEDGE" https:\/\/agent402\.tools\/__operator\/upstream-buyer\/acknowledge/.test(hb) && !/X-Operator-Token: \$AGENT402_OPERATOR_TOKEN/.test(hb), "the heartbeat's printed acknowledgement names the buyer-acknowledge actor's token, not the shared one");
+}
+
+// ---- the legacy-use reading (scripts/operator-legacy-check.js) -----------------------------
+{
+  const now = Date.parse("2026-12-29T12:00:00Z");
+  const row = (o) => ({ day: "2026-12-28", client: "0123456789abcdef", n: 1, first: "2026-12-28T10:00:00.000Z", last: "2026-12-28T10:00:00.000Z", actor: "legacy", ...o });
+  const word = { status: "attention", actors: 21, actorConfig: "ok", legacyLastUsedAt: null };
+  const none = summarizeLegacyUse({ record: { stored: true, partial: false, rows: [row({ kind: "read", actor: "heartbeat" }), row({ kind: "sign-out" }), row({ kind: "read", day: "2026-12-01", last: "2026-12-01T10:00:00.000Z" })] }, word, days: 7, now });
+  ok(none.exit === 0 && none.uses === 0 && none.byRoute.length === 0, "no use in the window reads 0 and exits 0: another actor's rows, a sign-out and a row before the window are not uses");
+  const used = summarizeLegacyUse({ record: { stored: true, partial: false, rows: [row({ kind: "read", n: 4 }), row({ kind: "write", route: "POST /refunds/update", n: 2, last: "2026-12-29T09:00:00.000Z" }), row({ kind: "write", route: "POST /refunds/update", client: "fedcba9876543210", n: 1 }), row({ kind: "sign-in" })] }, word, days: 7, now });
+  ok(used.exit === 1 && used.uses === 8 && used.last === "2026-12-29T09:00:00.000Z", `uses are counted and the last one dated (${used.uses}, ${used.last})`);
+  ok(used.byRoute[0].uses === 4 && /^GET \(reads/.test(used.byRoute[0].route) && used.byRoute.some((r) => r.route === "POST /refunds/update" && r.uses === 3 && r.last === "2026-12-29T09:00:00.000Z") && used.byRoute.some((r) => r.route === "the sign-in form" && r.uses === 1), "they are grouped by route: a write's route, reads as one line, the sign-in form");
+  ok(summarizeLegacyUse({ record: { stored: true, partial: false, rows: [] }, word: { ...word, legacyLastUsedAt: "2026-12-29T11:59:00.000Z" }, days: 7, now }).exit === 1, "a header use the process has seen inside the window is a use even before its row is written");
+  ok(summarizeLegacyUse({ record: { stored: true, partial: false, rows: [] }, word: { ...word, legacyLastUsedAt: "2026-11-01T00:00:00.000Z" }, days: 7, now }).exit === 0, "one before the window is not (control)");
+  ok(summarizeLegacyUse({ record: { stored: true, partial: true, rows: [] }, word, now }).exit === 2 && summarizeLegacyUse({ record: { stored: false, partial: false, rows: [] }, word, now }).exit === 2, "a record that was not read whole is never reported as clean");
+  ok(summarizeLegacyUse({ record: { rows: [] }, word: undefined, now }).exit === 2 && summarizeLegacyUse({ record: null, word, now }).exit === 2, "an answer that is not the operator's view (a token outside its rules) is not a clean reading");
+}
+
 // ---- booted ------------------------------------------------------------------------------
 const SITE = "https://op-actors.example";
 const LEGACY = "operator-actors-legacy-token-0123456789";
 const T = { reader: "tok-reader-0123456789abcdef0123456789", writer: "tok-writer-0123456789abcdef0123456789", person: "tok-person-0123456789abcdef0123456789", settle: "tok-settle-0123456789abcdef0123456789" };
+const TO = Object.fromEntries([...outside.keys()].map((a) => [a, `tok-${a}-0123456789abcdef0123456789`]));
 const ACTORS = JSON.stringify({
+  ...Object.fromEntries([...outside].map(([a, t]) => [a, { sha256: digest(TO[a]), paths: t.rules }])),
   reader: { sha256: digest(T.reader), paths: ["GET /__operator/stats", "GET /api/gateway-status"] },
   writer: { sha256: digest(T.writer), paths: ["POST /__operator/refunds/update"] },
   person: { sha256: digest(T.person), paths: ["GET /__operator", "GET /__operator/stats"], session: true },
@@ -188,10 +244,12 @@ const x = (t) => ({ "x-operator-token": t });
     const routes = new Set(((await call("GET", "/__operator/routes.json", { headers: x(LEGACY) })).json?.routes || []).map((r) => `${r.method} ${r.path}`));
     const PUBLIC_OPERATOR_VIEWS = new Set(["POST /api/status/probe", "GET /api/gateway-status"]);
     const missing = [];
-    for (const [a, t] of table) for (const r of t.rules) {
+    // A prefix rule names a registered route below its base (the id is a path segment).
+    const registered = (m, p) => (p.prefix ? [...routes].some((r) => r.startsWith(`${m} ${p.path}/`)) : routes.has(`${m} ${p.path}`) || PUBLIC_OPERATOR_VIEWS.has(`${m} ${p.path}`));
+    for (const [a, t] of [...table, ...outside]) for (const r of t.rules) {
       const p = parseRule(r);
       if (p.capability) continue;
-      for (const m of p.methods) if (!routes.has(`${m} ${p.path}`) && !PUBLIC_OPERATOR_VIEWS.has(`${m} ${p.path}`)) missing.push(`${a}: ${m} ${p.path}`);
+      for (const m of p.methods) if (!registered(m, p)) missing.push(`${a}: ${m} ${p.path}`);
     }
     ok(routes.size > 50 && missing.length === 0, `every rule in the actor table names a registered route (${missing.join(", ") || "all"})`);
     ok((await call("GET", "/__operator/stats", { headers: x(T.reader) })).status === 200, "a scoped actor reads its path (X-Operator-Token)");
@@ -205,7 +263,7 @@ const x = (t) => ({ "x-operator-token": t });
     ok((await call("GET", "/__operator/wishes.json", { headers: x(LEGACY) })).status === 200, "the shared token still opens every operator route while OPERATOR_LEGACY_TOKEN is unset");
     const gsReader = await call("GET", "/api/gateway-status", { headers: x(T.reader) });
     const gsWriter = await call("GET", "/api/gateway-status", { headers: x(T.writer) });
-    ok(gsReader.json?.operatorLegacyToken?.status === "attention" && gsReader.json.operatorLegacyToken.actors === 4, "an actor whose rules list the public surface reads its operator view (operatorLegacyToken attention)");
+    ok(gsReader.json?.operatorLegacyToken?.status === "attention" && gsReader.json.operatorLegacyToken.actors === 4 + outside.size, "an actor whose rules list the public surface reads its operator view (operatorLegacyToken attention)");
     ok(gsWriter.status === 200 && gsWriter.json && !("operatorLegacyToken" in gsWriter.json) && !("privacyRepresentatives" in gsWriter.json), "an actor whose rules do not list it reads the public view");
     ok(Object.keys(gsWriter.json?.legend || {}).length > 0 && !("in-use" in (gsWriter.json?.legend || {})), "the public view carries no operator word");
     const w = await call("POST", "/__operator/refunds/update", { headers: x(T.writer), body: {} });
@@ -234,6 +292,42 @@ const x = (t) => ({ "x-operator-token": t });
     ok(!JSON.stringify(rec).includes(T.reader) && !JSON.stringify(rec).includes(LEGACY) && !JSON.stringify(rec).includes(digest(T.reader)), "the record holds no token and no digest");
     const full = (await call("GET", "/api/gateway-status", { headers: x(LEGACY) })).json?.operatorLegacyToken;
     ok(full?.status === "attention" && typeof full.legacyLastUsedAt === "string", "the operator reading says when the shared token was last used");
+    // The actors outside the workflows, on the routes themselves.
+    const opened = [];
+    for (const path of READ_PATHS.filter((p) => p.startsWith("/__operator/"))) { const r = await call("GET", path, { headers: x(TO["operator-read"]) }); if (r.status === 404 && r.text === none.text) opened.push(path); }
+    ok(opened.length === 0, `operator-read reaches each operator read in its rules (${opened.join(", ") || "all"})`);
+    ok((await call("GET", "/api/gateway-status", { headers: x(TO["operator-read"]) })).json?.operatorLegacyToken?.status === "attention", "and the operator view of /api/gateway-status");
+    for (const [method, path] of [["POST", "/__operator/tweet-images/pic"], ["POST", "/__operator/index/seed"], ["POST", "/__operator/passkeys/remove"], ["GET", "/__operator/wishes.json"], ["GET", "/__operator/scoreboard.json"], ["DELETE", "/__operator/stats"]]) {
+      const r = await call(method, path, { headers: x(TO["operator-read"]), body: method === "GET" ? undefined : {} });
+      const bare = await call(method, path, { body: method === "GET" ? undefined : {} });
+      ok(r.status === 404 && r.text === bare.text, `operator-read on ${method} ${path} is answered exactly as no credential`);
+    }
+    ok((await call("GET", "/__operator/scoreboard.json", { headers: x(TO.scoreboard) })).status !== 404 && (await call("GET", "/__operator/stats", { headers: x(TO.scoreboard) })).status === 404, "scoreboard reaches the scoreboard and no other read");
+    ok((await call("POST", "/__operator/tweet-images/pic", { headers: x(TO["tweet-image"]), body: {} })).status !== 404 && (await call("GET", "/__operator/tweet-queue.json", { headers: x(TO["tweet-image"]) })).status === 404 && (await call("POST", "/__operator/index/seed", { headers: x(TO["tweet-image"]), body: {} })).status === 404, "tweet-image reaches the image route and nothing else");
+    ok((await call("POST", "/__operator/index/seed", { headers: x(TO["x402scan-seed"]), body: { origins: [] } })).status !== 404 && (await call("GET", "/__operator/stats", { headers: x(TO["x402scan-seed"]) })).status === 404 && (await call("POST", "/__operator/tweet-images/pic", { headers: x(TO["x402scan-seed"]), body: {} })).status === 404, "x402scan-seed reaches the seed route and nothing else");
+    ok((await call("POST", "/__operator/upstream-buyer/acknowledge", { headers: x(TO["buyer-acknowledge"]) })).status !== 404 && (await call("GET", "/__operator/stats", { headers: x(TO["buyer-acknowledge"]) })).status === 404, "buyer-acknowledge reaches the acknowledgement and nothing else");
+    // A script sends its own actor's token before the shared one.
+    const run = (file, args, env) => new Promise((res) => {
+      const c = spawn(process.execPath, [file, ...args], { env: { PATH: process.env.PATH, TARGET_URL: srv.url, ...env } });
+      let out = ""; c.stdout.on("data", (d) => { out += d; }); c.stderr.on("data", (d) => { out += d; });
+      c.on("close", (code) => res({ code, out }));
+    });
+    const img = ["scripts/tweet-image.js", [fileURLToPath(import.meta.url), "pic"]];
+    const own = await run(...img, { OPERATOR_TOKEN_TWEET_IMAGE: TO["tweet-image"], AGENT402_OPERATOR_TOKEN: "not-the-shared-token-0123456789" });
+    const wrongOwn = await run(...img, { OPERATOR_TOKEN_TWEET_IMAGE: "not-the-actor-token-0123456789", AGENT402_OPERATOR_TOKEN: LEGACY });
+    const shared = await run(...img, { AGENT402_OPERATOR_TOKEN: LEGACY });
+    ok(/HTTP (?!404)\d{3}/.test(own.out) || own.code === 0, `tweet-image.js sends its own actor's token when both are set (${own.out.trim().slice(0, 60)})`);
+    ok(wrongOwn.code === 1 && /HTTP 404/.test(wrongOwn.out), "its own variable wins even when wrong: the shared token is not tried behind it");
+    ok(/HTTP (?!404)\d{3}/.test(shared.out) || shared.code === 0, "with only the shared token set it falls back to it");
+    ok(![own, wrongOwn, shared].some((r) => r.out.includes(LEGACY) || r.out.includes(TO["tweet-image"])), "and prints no token");
+    // The legacy-use check, read with operator-read: this server has taken the shared token.
+    const chk = await run("scripts/operator-legacy-check.js", ["--days", "2"], { OPERATOR_TOKEN_OPERATOR_READ: TO["operator-read"] });
+    ok(chk.code === 1 && /uses of the shared token recorded: [1-9]\d*/.test(chk.out) && /GET \(reads/.test(chk.out) && /last recorded use: 20\d\d-/.test(chk.out), `the check counts the shared token's uses, by route, with the last time, and exits 1 (${chk.code})`);
+    ok(![LEGACY, digest(LEGACY), ...Object.values(TO), ...Object.values(T)].some((t) => chk.out.includes(t)), `it prints no token and no digest:\n${chk.out.trim()}`);
+    const noTok = await run("scripts/operator-legacy-check.js", [], { AGENT402_OPERATOR_TOKEN: LEGACY });
+    const outOfScope = await run("scripts/operator-legacy-check.js", [], { OPERATOR_TOKEN_OPERATOR_READ: TO.scoreboard });
+    ok(noTok.code === 2 && /OPERATOR_TOKEN_OPERATOR_READ is not set/.test(noTok.out) && !noTok.out.includes(LEGACY), "it never reads with the shared token: without the actor's token it exits 2");
+    ok(outOfScope.code === 2 && /answered 404/.test(outOfScope.out), "a token whose rules do not open the reads exits 2, never a clean reading");
   } finally { await srv.stop(); }
 }
 
@@ -251,6 +345,12 @@ const x = (t) => ({ "x-operator-token": t });
     ok(gs.json?.operatorLegacyToken?.status === "off", "the word reads off");
     const pub = await call("GET", "/api/gateway-status", { headers: x(LEGACY) });
     ok(pub.status === 200 && !("operatorLegacyToken" in (pub.json || {})), "the shared token reads the public view only");
+    const chk = await new Promise((res) => {
+      const c = spawn(process.execPath, ["scripts/operator-legacy-check.js"], { env: { PATH: process.env.PATH, TARGET_URL: srv.url, OPERATOR_TOKEN_OPERATOR_READ: TO["operator-read"] } });
+      let out = ""; c.stdout.on("data", (d) => { out += d; }); c.stderr.on("data", (d) => { out += d; });
+      c.on("close", (code) => res({ code, out }));
+    });
+    ok(chk.code === 0 && /shared operator token: off/.test(chk.out) && /uses of the shared token recorded: 0\n/.test(chk.out) && /none in the window/.test(chk.out), `after the switch the check reads none and exits 0: a refused shared token is not a use (${chk.code})`);
   } finally { await srv.stop(); }
 }
 

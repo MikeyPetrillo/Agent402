@@ -66,6 +66,7 @@ import { assertBeforeCeiling, capByCeiling, ceilingPassed, ceilingCutError } fro
 import { loadJimp } from "./lazy-deps.js";
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
 
+import { innerTool } from "../inner-tool.js";
 export const VIDEO_JOIN_SLUG = "video-join";
 export const VIDEO_JOIN_PATH = "/api/video-join";
 export const MIN_CLIPS = 2;
@@ -227,8 +228,8 @@ let execImpl = execFile;
 export function __setExecFileForTest(fn) { execImpl = fn || execFile; }
 let readClip = defaultReadClip;
 export function __setClipReaderForTest(fn) { readClip = fn || defaultReadClip; }
-let speak = makeTtsHandler(VOICE_TIER);
-export function __setSpeakForTest(fn) { speak = fn || makeTtsHandler(VOICE_TIER); }
+let speak = innerTool(voiceDef, makeTtsHandler(VOICE_TIER));
+export function __setSpeakForTest(fn) { speak = fn || innerTool(voiceDef, makeTtsHandler(VOICE_TIER)); }
 
 /** The line of ffmpeg's stderr that names why a run failed: the first one
  *  that is not the decoder list refusing a video decoder (expected on every

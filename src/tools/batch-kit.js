@@ -114,6 +114,7 @@ import { markPaymentRefusal } from "../refusal-mark.js";
 import { paidAnswerContractEnabled, paidAnswerContractOf, unmetFields, CONTRACT_UNMET_STATUS, CONTRACT_UNMET_HINT } from "../paid-answer-contract.js";
 import { maxOf, minOf } from "../spread-safe.js";
 
+import { innerTool } from "../inner-tool.js";
 export const BATCH_SLUG = "batch";
 export const BATCH_ROUTE = "POST /api/batch";
 export const BATCH_CONCURRENCY = 3;
@@ -418,7 +419,7 @@ export function makeBatchHandler(deps = {}) {
       const metered = () => noteRunUpstreamUsd(unitMicro / 1e6);
       try {
         triedAt = Date.now(); waitedBefore = ourWaits(); sentBefore = ourSends();
-        const value = await runAsStep(() => def.handler(structuredClone(one), itemRequestOf(req)));
+        const value = await runAsStep(() => innerTool(def)(structuredClone(one), itemRequestOf(req)));
         metered();
         if (value && typeof value === "object" && value.__binary) { refusing = true; return { ok: false, index, error: bad("the tool answered bytes", 502) }; }
         const missing = unmetFields(contract, value);

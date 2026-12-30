@@ -171,6 +171,7 @@ const proc = srv?.child;
 const base = srv?.url;
 try {
   ok(Boolean(srv), "server booted");
+  const lookupsFrom = Date.now(); // no lookup of this run is older: the limiter's minute holds nothing from before
   const g = await fetch(`${base}/api/refunds/lookup?tx=${TX_PAID}`);
   const gj = await g.json();
   ok(g.status === 200 && gj.status === "paid" && gj.refundTx === RF_PAID && /no-store/.test(g.headers.get("cache-control") || ""), "GET /api/refunds/lookup answers free, uncached");
@@ -219,7 +220,13 @@ try {
   ok(/\/api\/refunds\]\([^)]*\/api\/refunds\?tx=\): free refund status of one transaction's payments/.test(llmsFull) && /`refunds` \(every refund recorded for that transaction/.test(llmsFull) && !/free refund status for one payment/.test(llms + llmsFull), "llms-full.txt names it the same way, with the refunds list");
   let limited = null, n = 0;
   for (let i = 0; i < 40 && !limited; i++) { const r = await fetch(`${base}/api/refunds${i % 2 ? "/lookup" : ""}?tx=0x${"98".repeat(32)}`); n++; if (r.status === 429) limited = r; }
-  ok(limited && limited.headers.get("retry-after") === "60", `a spray is rate limited with Retry-After, both names in one bucket (429 after ${n})`);
+  // Retry-After is the whole seconds until the oldest lookup of the limiter's
+  // minute leaves it (src/rate-limit.js retryAfter): 60 when the 429 lands in
+  // the same instant as that lookup, one less for each second since. So the
+  // truthful value lies between 60 less the time this run has been asking and 60.
+  const header = limited?.headers.get("retry-after") ?? "", wait = Number(header), least = Math.max(1, Math.ceil((lookupsFrom + 60_000 - Date.now()) / 1000));
+  const lj = limited ? await limited.json() : null;
+  ok(limited && /^\d+$/.test(header) && wait >= least && wait <= 60 && lj?.retryAfterSeconds === wait, `a spray is rate limited with Retry-After counted from the minute's oldest lookup, both names in one bucket (429 after ${n}, Retry-After ${header}, from ${least} to 60 is true, body ${lj?.retryAfterSeconds})`);
 } finally {
   proc?.kill("SIGTERM");
   await new Promise((r) => setTimeout(r, 300));

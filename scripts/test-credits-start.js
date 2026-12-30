@@ -118,13 +118,16 @@ app.use(loop.stripMcpMarker);
 app.use("/js", express.static(join(ROOT, "assets", "js")));
 app.use("/fonts", express.static(join(ROOT, "assets", "fonts")));
 let shownStart = () => start.choices();
-mountCreditsAccount(app, { express, account, credits, baseUrl: U, salesOn: () => true, clientIp: () => "203.0.113.5", writeLimiter: null, packs: () => [{ id: "credits-5", usd: 5 }], capUsd: () => 100, start, startLimiter: createLimiter("credits-start-test", { perMin: 1000, perHour: 10000 }), log: () => {},
-  page: { account: () => creditsAccountPage(U, { packs: [{ id: "credits-5", usd: 5 }], start: shownStart() }), verify: () => "", notice: () => "", noticeOff: () => "" } });
+// The catalog's own categories, as the balance page offers them for the "May not buy" rule.
+const { CATEGORIES } = await import("../src/pages.js");
+const CATS = Object.entries(CATEGORIES).map(([id, v]) => ({ id, label: v.label }));
+mountCreditsAccount(app, { express, account, credits, baseUrl: U, categories: () => CATS, salesOn: () => true, clientIp: () => "203.0.113.5", writeLimiter: null, packs: () => [{ id: "credits-5", usd: 5 }], capUsd: () => 100, start, startLimiter: createLimiter("credits-start-test", { perMin: 1000, perHour: 10000 }), log: () => {},
+  page: { account: () => creditsAccountPage(U, { packs: [{ id: "credits-5", usd: 5 }], start: shownStart(), categories: CATS }), verify: () => "", notice: () => "", noticeOff: () => "" } });
 app.get("/", (_q, res) => res.type("html").send(creditsThanksPage("", U, { start: [] })));
 app.get("/credits/thanks", (_q, res) => res.type("html").send(creditsThanksPage("cs_a", U, { start: shownStart(), connector: true })));
 app.get("/credits/thanks/claim", (_q, res) => res.json({ status: "minted", key: A.key, keyId: A.keyId, balanceUsd: 5 }));
 app.get("/api/find", (req, res) => res.json(/nothing/.test(req.query.q) ? { results: [] } : { results: [{ slug: "fx-rate", name: "Exchange rate", price: "$0.001" }, { slug: "fx-timeseries", name: "Exchange rate history", price: "$0.002" }] }));
-app.use(credits.gate((m, p) => { const d = CATALOG[`${m} ${p}`]; return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug } : null; }, { grantOf: loop.loopbackGrantOf, onCharge: loop.noteGrantCharge, onHold: loop.noteGrantHold, voidedOf: loop.grantCallVoided }));
+app.use(credits.gate((m, p) => { const d = CATALOG[`${m} ${p}`]; return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug, category: d.category, categoryLabel: "Test bench" } : null; }, { grantOf: loop.loopbackGrantOf, onCharge: loop.noteGrantCharge, onHold: loop.noteGrantHold, voidedOf: loop.grantCallVoided }));
 app.use(createIdempotency({ isCatalogRoute: (req) => Boolean(CATALOG[`${req.method} ${req.path}`]) }));
 app.use(async (req, res) => {
   const d = CATALOG[`${req.method} ${req.path}`];
@@ -191,6 +194,27 @@ const bal = (k = A) => credits.balance(k.key).balanceUsd;
   credits.setLimits(A.keyId, "a@x.com", { dailyUsd: 0.001, perCallUsd: null });
   ok(/daily limit/.test((await run({ choice: "images", priceUsd: 0.03 })).j.error), "and its daily limit");
   credits.setLimits(A.keyId, "a@x.com", { dailyUsd: null, perCallUsd: null });
+  // The "May not buy" rule refuses a run from the page as it does a key's call.
+  await credits.setLimits(A.keyId, "a@x.com", { blockedCategories: ["test"] });
+  const ranBefore = runs.length;
+  const cat = await run({ choice: "images", priceUsd: 0.03 });
+  ok(cat.status === 402 && cat.j.error === 'This tool is in the topic "Test bench", which the "May not buy" list on this balance blocks. Change the list on the balance page. Nothing was charged for this call. Nothing was taken from your balance.' && !/wallet/i.test(cat.j.error) && near(b1, bal()) && runs.length === ranBefore, `a category the balance may not buy refuses the run, uncharged ("${cat.j.error}")`);
+  await credits.setLimits(A.keyId, "a@x.com", { blockedCategories: ["elsewhere"] });
+  const catOk = await run({ choice: "weather", priceUsd: 0.002 });
+  ok(catOk.status === 200 && near(b1 - bal(), 0.002), `a rule on another category leaves the run as it was (${catOk.status})`);
+  await credits.setLimits(A.keyId, "a@x.com", { blockedCategories: [] });
+  ok(credits.balance(A.key).limits === undefined, "and the rule clears");
+  // "Ask me above": a run from the page above the amount waits for a yes, then the same run goes once.
+  await credits.setLimits(A.keyId, "a@x.com", { askAboveUsd: 0.01 });
+  const b2 = bal(), ranAsk = runs.length;
+  const waits = await run({ choice: "images", priceUsd: 0.03 });
+  const waiting = (await credits.balancesForEmail("a@x.com")).find((x) => x.keyId === A.keyId).approvals;
+  ok(waits.status === 402 && waits.j.error.startsWith('This call costs up to $0.03, above the $0.01 "Ask me above" amount set on this balance, so it was not run and waits for the holder of the balance to approve it on the balance page. Once approved, send the same call again within 10 minutes.') && /Nothing was taken from your balance\.$/.test(waits.j.error) && near(b2, bal()) && runs.length === ranAsk && waiting.length === 1 && waiting[0].tool === "image-gen", `a run above the "Ask me above" amount is refused, uncharged, and waits on the balance ("${waits.j.error}")`);
+  await credits.decideApproval(A.keyId, "a@x.com", waiting[0].id, true);
+  const went = await run({ choice: "images", priceUsd: 0.03 });
+  const second = await run({ choice: "images", priceUsd: 0.03 });
+  ok(went.status === 200 && second.status === 402 && runs.length === ranAsk + 1 && near(b2 - bal(), 0.03), `approved, the same run goes once and is charged once; pressed again it is asked about again (${went.status}, ${second.status})`);
+  await credits.setLimits(A.keyId, "a@x.com", { askAboveUsd: null });
   const ran = runs.length;
   const other = await run({ choice: "weather", priceUsd: 0.002, key: B.keyId });
   ok(other.status === 404 && near(bal(B), 5) && runs.length === ran, "another account's balance is never spent");
@@ -237,6 +261,31 @@ try {
     await page.waitForSelector(".st", { timeout: 8_000 }).catch(async (e) => { console.error("PAGE", path, errors, (await page.content()).replace(/<style[\s\S]*?<\/style>/g, "").slice(0, 200), await page.textContent("main").catch(() => "")); throw e; });
     return { ctx, page, errors };
   };
+  // The "May not buy" rule in a balance's spending limits: drawn from the
+  // catalog's categories, saved with the limits, and read back on a reload.
+  for (const [width, theme] of [[360, "light"], [1024, "dark"]]) {
+    const { ctx, page, errors } = await openPage("/credits/account", width, theme);
+    const rule = page.locator("fieldset.acct-block").first();
+    await rule.waitFor({ timeout: 8_000 });
+    const boxes = rule.locator("input[type=checkbox]");
+    ok(await rule.locator("legend").textContent() === "May not buy" && await boxes.count() === CATS.length && await rule.locator("input:checked").count() === 0, `${width} px: the rule lists every category, none ticked for a balance with no rule`);
+    ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0 && await rule.evaluate((el) => [...el.querySelectorAll("label")].every((l) => l.scrollWidth <= l.clientWidth + 1 && l.getBoundingClientRect().right <= innerWidth)), `${width} px ${theme}: the list fits the page`);
+    if (SHOTS) await rule.screenshot({ path: join(SHOTS, `may-not-buy-${width}-${theme}.png`) });
+    await rule.getByLabel("AI and compute", { exact: true }).check();
+    const section = page.locator(".acct-section", { has: rule });
+    await section.getByRole("button", { name: "Save limits" }).click();
+    await page.getByText("Limits saved.").waitFor({ timeout: 8_000 });
+    ok(JSON.stringify(credits.balance(A.key).limits) === JSON.stringify({ dailyUsd: null, perCallUsd: null, blockedCategories: ["ai"] }), `${width} px: a ticked category is saved with the limits`);
+    await page.reload();
+    const again = page.locator("fieldset.acct-block").first();
+    await again.waitFor({ timeout: 8_000 });
+    ok(await again.locator("input:checked").count() === 1 && await again.getByLabel("AI and compute", { exact: true }).isChecked(), `${width} px: the saved rule is shown ticked on the next visit`);
+    await again.getByLabel("AI and compute", { exact: true }).uncheck();
+    await page.locator(".acct-section", { has: again }).getByRole("button", { name: "Save limits" }).click();
+    await page.getByText("Limits saved.").waitFor({ timeout: 8_000 });
+    ok(credits.balance(A.key).limits === undefined && errors.length === 0, `${width} px: unticked and saved, the balance has no rule again (${errors.join("; ")})`);
+    await ctx.close();
+  }
   const overflow = (page) => page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, cut: [...document.querySelectorAll(".st button, .st h2, .st h3, .st p, .st pre, .st .ml-code-head")].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.slice(0, 30)) }));
   for (const path of ["/credits/thanks", "/credits/account"]) for (const theme of ["light", "dark"]) for (const width of [360, 375, 390, 768, 1024, 1440]) {
     const { ctx, page, errors } = await openPage(path, width, theme);

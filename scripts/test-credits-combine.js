@@ -210,7 +210,7 @@ const post = async (body, { sid, headers = { "sec-fetch-site": "same-origin" } }
 // ---- the page's own form ---------------------------------------------------------------
 {
   const email = "page@example.com", A = await buyHere(email), B = await buyHere(email);
-  await web.setLimits(A.keyId, email, { dailyUsd: 3 });
+  await web.setLimits(A.keyId, email, { dailyUsd: 3, blockedCategories: ["ai"], askAboveUsd: 0.5 });
   const sid = await signIn(email);
   const src = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
   const openPage = async () => {
@@ -232,13 +232,39 @@ const post = async (body, { sid, headers = { "sec-fetch-site": "same-origin" } }
   btn("Review").click();
   await waitUntil(() => btn("Combine them"));
   const said = $("#combine").textContent;
-  ok(/\$20\.00 moves to/.test(said) && /will hold \$40\.00/.test(said) && /stops working at once/.test(said) && /Apps you connected/.test(said) && /\$3\.00 a day/.test(said) && /cannot undo/.test(said) && /lost to a dispute, its full amount comes off this balance/.test(said) && /issue a new key for that balance first/.test(said) && web.balance(B.key).balanceUsd === 20, "the confirm step says what changes before anything moves");
+  ok(/\$20\.00 moves to/.test(said) && /will hold \$40\.00/.test(said) && /stops working at once/.test(said) && /Apps you connected/.test(said) && said.includes("The limits of the balance you keep stay: $3.00 a day, an \"Ask me above\" amount of $0.50 and its May not buy list of tool topics. Limits and the May not buy list set on the other one end, and calls waiting for your approval on either balance end too.") && /cannot undo/.test(said) && /lost to a dispute, its full amount comes off this balance/.test(said) && /issue a new key for that balance first/.test(said) && web.balance(B.key).balanceUsd === 20, "the confirm step says what changes before anything moves");
   ok(w.document.activeElement?.textContent === "Check before you combine", "and takes the focus");
   btn("Combine them").click();
   await waitUntil(() => $(".acct-note")?.textContent.includes("moved"));
   ok(/\$20\.00 moved\. The balance you kept holds \$40\.00/.test($(".acct-note").textContent) && !$("#combine") && web.balance(A.key).balanceUsd === 40, "the result is said, and the form goes once one balance is left");
   const card = $(`.acct-card[data-key="${B.keyId}"]`);
   ok(card && /Combined/.test(card.textContent) && card.textContent.includes(A.keyId) && card.querySelector('a[href*="history.csv"]') && !/Issue a new key/.test(card.textContent), "the closed balance stays listed with its history and says where its money is");
+  w.close();
+}
+// ---- a run from the page charges a balance: the form's two lists name the new amount ----
+{
+  const email = "ran@example.com", A = await buyHere(email), B = await buyHere(email);
+  const sid = await signIn(email);
+  const src = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
+  const dom = new JSDOM(creditsAccountPage("https://agent402.tools", { packs }), { url: "https://agent402.tools/credits/account", runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window, $ = (s) => [...w.document.querySelectorAll(s)];
+  let mounted = null;
+  w.scrollTo = () => {};
+  w.fetch = (path, o = {}) => fetch(U + path, { ...o, headers: { ...(o.headers || {}), "sec-fetch-site": "same-origin", cookie: `${ACCOUNT_COOKIE}=${sid}` } });
+  // The page's run section, held to what the account script asks of it: it is handed the balance and the after-run hook.
+  w.a402CreditsStart = { asked: () => "", askedTool: () => "", mount: (root, opts) => { mounted = opts; return null; } };
+  w.eval(src);
+  await waitUntil(() => w.document.querySelector(".acct-bal"));
+  const ran = [A, B].find((x) => x.keyId === mounted?.keyId), other = ran === A ? B : A;
+  const names = (id) => $(`#buy-to option, #combine-keep option, #combine-move option`).filter((o) => o.value === id).map((o) => o.textContent);
+  ok(ran && names(ran.keyId).length === 3 && names(ran.keyId).every((t) => t.includes("($20.00 left)")), `before a run the three lists name what the balance holds (${names(ran?.keyId)})`);
+  const paid = await fetch(`${U}/api/whois`, { headers: { authorization: `Bearer ${ran.key}` } });
+  await waitUntil(async () => file(ran.key).balanceMicro === 19_000_000 && !file(ran.key).heldMicro);
+  const picked = [w.document.querySelector("#combine-keep").value, w.document.querySelector("#combine-move").value];
+  mounted.onRun({});
+  await waitUntil(() => w.document.querySelector(`.acct-card[data-key="${ran.keyId}"] .acct-amt`)?.textContent === "$19.00");
+  ok(paid.status === 200 && names(ran.keyId).length === 3 && names(ran.keyId).every((t) => t.includes("($19.00 left)") && !t.includes("$20.00")), `after a run charged it, the buy list and both combine lists name the new amount (${names(ran.keyId)})`);
+  ok(names(other.keyId).every((t) => t.includes("($20.00 left)")) && w.document.querySelector("#combine-keep").value === picked[0] && w.document.querySelector("#combine-move").value === picked[1], "the other balance's lines and what was picked stay as they were");
   w.close();
 }
 server.close();

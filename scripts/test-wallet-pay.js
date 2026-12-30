@@ -23,7 +23,17 @@
 //   - an unfinished payment too old to answer is not sent again, and other
 //     tools' old ones are removed;
 //   - not on a tool too slow for the CDN, or one that takes a secret;
-//   - no policy violation, no request to another host, fits a phone.
+//   - no policy violation, no request to another host, fits a phone;
+//   - one "Run it here" block: beside the credits form the wallet's button
+//     joins its row and uses its fields, and the wallet's choices open on a
+//     press;
+//   - the wallet chooser with no, one and three announced wallets, and a wallet
+//     that is not an EVM one is never listed;
+//   - "Pay from" lists what the call's own 402 takes and this script can sign
+//     (never a Permit2, batched or other-domain accept, or a network with a
+//     settle path of its own), shows the balance the wallet answers for, and
+//     the kept payment carries its network;
+//   - the wallet and network last paid from are the only new things kept.
 // WALLET_PAY_SHOTS=<dir> also writes screenshots.
 //
 //   node scripts/test-wallet-pay.js
@@ -36,7 +46,10 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { verifyTypedData } from "viem";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 import { waitUntil } from "./lib/wait-until.js";
-import { walletPayOn, walletPayFields, secretField } from "../src/wallet-pay.js";
+import { walletPayOn, walletPayFields, secretField, walletPayRails, walletPayHtml, WALLET_PAY_NETWORKS } from "../src/wallet-pay.js";
+import { SETTLE_DEADLINE_NETWORKS } from "../src/settle-deadlines.js";
+import { EVM_TOKEN_DOMAINS } from "../src/evm-usdc-domain.js";
+import { RAILS, GATED_RAILS } from "../src/rails.js";
 import { cdnSyncMaxSeconds } from "../src/cdn-sync-window.js";
 import { SETTLE_FIRST_TEXT } from "../src/settle-first-copy.js";
 
@@ -45,7 +58,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { faile
 const SHOTS = String(process.env.WALLET_PAY_SHOTS || "").trim();
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
-const KEY = "a402-wallet-pay:v1-chat-nano";
+const KEY = "a402-wallet-pay:v1-chat-nano", LAST = "a402-wallet-last";
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const SLUG = "v1-chat-nano", PATH = `/tools/${SLUG}`;
 const TYPES = { TransferWithAuthorization: ["from:address", "to:address", "value:uint256", "validAfter:uint256", "validBefore:uint256", "nonce:bytes32"].map((x) => { const [name, type] = x.split(":"); return { name, type }; }) };
@@ -60,12 +73,33 @@ for (const [v, want] of [[undefined, false], ["", false], ["off", false], ["true
 for (const k of ["password", "totpSecret", "totpCode", "secret", "apiKey", "api_key", "privateKey", "accessToken", "client_secret", "passphrase", "sessionCookie"]) ok(secretField(k), `an input named ${k} is read as a secret`);
 for (const k of ["token", "tokenId", "tokenA", "max_tokens", "maxTokens", "pageKey", "ticker", "tokens", "keyword", "author", "topic", "stop", "compass"]) ok(!secretField(k), `an input named ${k} is not`);
 
+// ---- what "Pay from" can list ----
+{
+  const tool = { slug: "t", method: "GET", path: "/api/t", route: "GET /api/t", discovery: { input: { a: "x" } } };
+  const rows = walletPayRails(tool), nets = rows.map((r) => r.network);
+  ok(nets.join() === "eip155:8453,eip155:137,eip155:42161,eip155:143,eip155:42220" && rows.every((r) => r.symbol === "USDC" && r.decimals === 6), `Pay from: Base first, then the tool's other rails settled the way Base is (${rows.map((r) => r.name).join(", ")})`);
+  const deadline = new Set(Object.values(SETTLE_DEADLINE_NETWORKS));
+  ok(WALLET_PAY_NETWORKS.every((n) => deadline.has(n) && n !== "eip155:56") && [...RAILS, ...GATED_RAILS].filter((r) => /^(Robinhood Chain|Arc|Ink|BNB Chain|Solana|Stellar|Algorand)$/.test(r.name)).length === 7 && [...RAILS, ...GATED_RAILS].filter((r) => /^(Robinhood Chain|Arc|Ink|BNB Chain|Solana|Stellar|Algorand)$/.test(r.name)).every((r) => !WALLET_PAY_NETWORKS.includes(r.caip2)), "Pay from: only networks with a settle deadline; never Robinhood Chain, Arc, Ink, BNB Chain or a network that is not EVM");
+  ok(rows.every((r) => { const d = EVM_TOKEN_DOMAINS.find((x) => x.network === r.network && x.asset === r.asset); return d && d.symbol === "USDC" && d.name === r.domain.name && d.version === r.domain.version && r.chainId === Number(r.network.slice(7)); }), "Pay from: each row signs under the token's own domain as read from its chain");
+  ok(walletPayRails({ ...tool, onlyNetworks: ["eip155:8453", "eip155:4663"] }).map((r) => r.network).join() === "eip155:8453", "Pay from: a tool that takes fewer networks lists fewer");
+  const was = process.env.WALLET_PAY_BUTTON; process.env.WALLET_PAY_BUTTON = "on";
+  const own = walletPayHtml(tool, { price: "$0.01" }), joined = walletPayHtml(tool, { price: "$0.01", embed: true });
+  if (was === undefined) delete process.env.WALLET_PAY_BUTTON; else process.env.WALLET_PAY_BUTTON = was;
+  ok(/<h2[^>]*>Run it here<\/h2>/.test(own) && /<summary>What you ask the tool<\/summary>/.test(own) && own.indexOf("What you ask the tool") < own.indexOf("data-wp-start") && own.indexOf("data-wp-start") < own.indexOf("Pay with a wallet") && /data-wp-panel hidden/.test(own), "alone: the inputs stand under their own heading, and the wallet's choices under theirs, closed until the button is pressed");
+  ok(joined.startsWith("<div") && !/<h2|data-wp-fields|<form/.test(joined) && /data-wp-panel hidden/.test(joined) && /&quot;embed&quot;:true/.test(joined) && /&quot;fields&quot;:\[\]/.test(joined), "beside the credits form: no second heading, form or set of fields");
+  for (const [label, html] of [["alone", own], ["joined", joined]]) ok(/<label for="wp-wallet">Wallet<\/label><select id="wp-wallet"[^>]*aria-describedby="wp-wallet-help"/.test(html) && /<label for="wp-from">Pay from<\/label><select id="wp-from"/.test(html) && /role="group" aria-labelledby="wp-pay-h"/.test(html), `${label}: both choices are labelled selects in a named group`);
+}
+
 const signingKey = Buffer.from(generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" })).toString("base64");
 const env = { RECEIPT_SIGNING_KEY: signingKey, RECEIPT_SIGNING_KEY_ID: "wallet-pay", RECEIPT_RETIRED_KEYS: "", CREDITS_SALES: "on", MCP_OAUTH: "on", WALLET_PAY_BUTTON: "on" };
+/** The page's "Run it here" section on credits. */
+const runBlock = (html) => { const a = html.indexOf('<section class="cx"'); return a < 0 ? "" : html.slice(a, html.indexOf("</section>", a) + 10); };
+let offBlock = "";
 let rig = await bootPaidWires({ label: "wallet-pay-off", env: { ...env, WALLET_PAY_BUTTON: "" } });
 try {
   const html = await (await fetch(`${rig.url}${PATH}`)).text();
   ok(!/data-wallet-pay|wallet-pay\.js|class="wp|with your wallet/.test(html), "switch unset: the page carries no control, script or style of it");
+  offBlock = runBlock(await (await fetch(`${rig.url}/tools/weather-current`)).text());
 } finally { await rig.stop(); }
 
 rig = await bootPaidWires({ label: "wallet-pay", env });
@@ -75,21 +109,58 @@ const settles = [];
 rig.st.settleAnswer = async ({ j }) => { settles.push(j.paymentPayload); return null; };
 
 /** A page with the fake wallet. `w` steers it; w.asked lists what the page asked. */
-async function open({ width = 1280, account = privateKeyToAccount(generatePrivateKey()), wallet = {}, ctx = null, touch = false, installed = true, dark = false, path = PATH } = {}) {
+const POLYGON = "eip155:137", POLYGON_USDC = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359";
+/** The 402's accepts with more beside its Base one: Polygon's plain accept at
+ *  its own price, and every kind this page must not offer. */
+const moreAccepts = (list) => {
+  const b = list.find((x) => x.scheme === "exact" && x.network === "eip155:8453");
+  const usdc = (network) => EVM_TOKEN_DOMAINS.find((x) => x.network === network && x.symbol === "USDC");
+  const on = (network, more = {}) => ({ ...b, network, asset: usdc(network)?.asset || b.asset, extra: { name: usdc(network)?.name || "USDC", version: "2" }, ...more });
+  return [
+    ...list,
+    { ...on(POLYGON), scheme: "upto" },
+    on(POLYGON, { asset: POLYGON_USDC, amount: String(Number(b.amount) + 1000) }),
+    on("eip155:42161", { extra: { name: "USDC", version: "2" } }), // not the token's own domain name
+    on("eip155:143", { extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE" } }),
+    on("eip155:42220", { extra: { name: "USDC", version: "2", assetTransferMethod: "permit2" } }),
+    on("eip155:4663", { asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", extra: { name: "Global Dollar", version: "1" } }),
+    on("eip155:5042", { asset: "0x3600000000000000000000000000000000000000" }),
+    on("eip155:57073", { asset: "0x2D270e6886d130D724215A266106e6832161EAEd" }),
+  ];
+};
+async function open({ width = 1280, account = privateKeyToAccount(generatePrivateKey()), wallet = {}, ctx = null, touch = false, installed = true, dark = false, path = PATH, wallets = ["Test Wallet"], other = false, multi = false } = {}) {
   const context = ctx || await browser.newContext({ viewport: { width, height: 900 }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2, colorScheme: dark ? "dark" : "light" });
   const page = await context.newPage();
-  const w = { chain: 8453, balance: 5_000_000n, decline: null, canSwitch: true, signDelayMs: 0, asked: [], typed: [], ...wallet };
+  const w = { chain: 8453, balance: 5_000_000n, decline: null, canSwitch: true, signDelayMs: 0, asked: [], typed: [], used: [], paid: [], ...wallet };
+  // multi: the call's 402 takes more than Base, and a payment on another
+  // network is answered here (the stub server settles Base alone).
+  if (multi) await context.route("**/v1/**", async (r) => {
+    const header = r.request().headers()["payment-signature"];
+    try {
+      if (!header) {
+        const res = await r.fetch(), h = res.headers();
+        if (res.status() !== 402 || !h["payment-required"]) return await r.fulfill({ response: res });
+        const doc = JSON.parse(Buffer.from(h["payment-required"], "base64").toString());
+        doc.accepts = moreAccepts(doc.accepts);
+        return await r.fulfill({ response: res, headers: { ...h, "payment-required": Buffer.from(JSON.stringify(doc)).toString("base64") } });
+      }
+      if (JSON.parse(Buffer.from(header, "base64").toString()).accepted.network === "eip155:8453") return await r.continue();
+      w.paid.push(header);
+      if (w.hold) await w.hold;
+      await r.fulfill({ status: 200, contentType: "application/json", headers: { "payment-response": Buffer.from(JSON.stringify({ success: true, transaction: "0x" + "ab".repeat(32), network: POLYGON })).toString("base64") }, body: '{"paid":"on another network"}' });
+    } catch { /* the page closed */ }
+  });
   const csp = [], outside = [], sent = [];
   page.on("console", (m) => { if (/Content Security Policy/i.test(m.text())) csp.push(m.text()); });
   page.on("request", (r) => { const u = r.url(); if (/^https?:/.test(u) && !u.startsWith(rig.url)) outside.push(u); if (/\/(v1|api)\/(?!pow)/.test(r.url()) && r.url().startsWith(rig.url) && (r.method() === "POST" || r.url().includes("/api/weather"))) sent.push(r.headers()["payment-signature"] || null); });
-  await page.exposeFunction("__fakeWallet", async (method, params) => {
-    w.asked.push(method);
+  await page.exposeFunction("__fakeWallet", async (method, params, name) => {
+    w.asked.push(method); w.used.push(name);
     if (w.decline === method) return { error: { code: 4001, message: "User rejected the request." } };
     if (method === "eth_requestAccounts") return { result: [account.address] };
     if (method === "eth_accounts") return { result: [w.active || account.address] };
     if (method === "eth_chainId") return { result: "0x" + w.chain.toString(16) };
     if (method === "wallet_switchEthereumChain") { if (!w.canSwitch) return { error: { code: 4902, message: "Unrecognized chain" } }; w.chain = Number(params[0].chainId); return { result: null }; }
-    if (method === "eth_call") return w.balance == null ? { error: { code: -32603, message: "no answer" } } : { result: "0x" + w.balance.toString(16).padStart(64, "0") };
+    if (method === "eth_call") { const b = w.balanceOn?.[w.chain] ?? w.balance; return b == null ? { error: { code: -32603, message: "no answer" } } : { result: "0x" + b.toString(16).padStart(64, "0") }; }
     if (method === "eth_signTypedData_v4") {
       const t = JSON.parse(params[1]); w.typed.push(t);
       if (w.signDelayMs) await sleep(w.signDelayMs);
@@ -98,15 +169,22 @@ async function open({ width = 1280, account = privateKeyToAccount(generatePrivat
     }
     return { error: { code: 4200, message: `unsupported ${method}` } };
   });
-  if (installed) await page.addInitScript(() => {
-    const provider = { request: async ({ method, params }) => { const r = await window.__fakeWallet(method, params); if (r.error) throw Object.assign(new Error(r.error.message), r.error); return r.result; } };
-    const say = () => window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info: { uuid: "fake-1", name: "Test Wallet", icon: "", rdns: "test" }, provider }) }));
+  if (installed) await page.addInitScript((names) => {
+    const all = names.map((name, i) => ({ info: { uuid: "fake-" + i, name, icon: "", rdns: "test." + name.toLowerCase().replace(/\W+/g, "") }, provider: { request: async ({ method, params }) => { const r = await window.__fakeWallet(method, params, name); if (r.error) throw Object.assign(new Error(r.error.message), r.error); return r.result; } } }));
+    const say = () => all.forEach((d) => window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze(d) })));
+    window.addEventListener("eip6963:requestProvider", say); say();
+  }, wallets);
+  // A wallet for another kind of network: its own global, and an announcement with no EVM interface.
+  if (other) await page.addInitScript(() => {
+    window.solana = { isConnected: false, connect: async () => ({}), signTransaction: async () => ({}) };
+    const say = () => window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info: { uuid: "other-1", name: "Other Network Wallet", icon: "", rdns: "test.other" }, provider: { connect: async () => ({}) } }) }));
     window.addEventListener("eip6963:requestProvider", say); say();
   });
   await page.goto(`${rig.url}${path}`, { waitUntil: "load" });
   const $ = (n) => page.locator(`[data-wp-${n}]`);
   const status = async (re, timeout = 20_000) => { await $("status").filter({ hasText: re }).waitFor({ timeout }).catch(() => {}); return (await $("status").textContent()).replace(/\u2060/g, "").trim(); }; // the site's script keeps an address on one line with word joiners
-  const quote = async () => { await $("start").click(); await $("confirm").waitFor({ state: "visible", timeout: 15_000 }); };
+  // The payment to check, as a browser that has not paid from this wallet and network before shows it.
+  const quote = async () => { await page.evaluate((k) => localStorage.removeItem(k), LAST); await $("start").click(); await $("confirm").waitFor({ state: "visible", timeout: 15_000 }); await $("sign").isEnabled() || await page.waitForFunction(() => !document.querySelector("[data-wp-sign]").disabled); };
   return { page, context, w, account, $, status, quote, csp, outside, sent, out: () => $("out").locator("pre").textContent(), shot: async (name) => { if (SHOTS) await page.locator("[data-wallet-pay]").screenshot({ path: join(SHOTS, `${name}.png`) }); } };
 }
 
@@ -149,7 +227,8 @@ try {
     const facts = (await s.$("confirm").textContent()).replace(/\s+/g, " ");
     const amount = (await s.$("amount").textContent()).trim();
     ok(/^\d+\.\d{2,6} USDC$/.test(amount) && facts.includes("Base") && facts.includes(USDC), `${name}: price, network and token are shown first (${amount})`);
-    ok(s.w.asked.length === 0 && s.sent.length === 1 && s.sent[0] === null, `${name}: the wallet is not asked for anything before the price is shown`);
+    ok(s.w.asked.join() === "eth_requestAccounts,eth_chainId,eth_call" && s.sent.length === 1 && s.sent[0] === null, `${name}: before the payment is shown the price is read unpaid, and the wallet is asked only for its address, network and balance (${s.w.asked})`);
+    ok((await s.$("sum").textContent()) === `You pay ${amount} on Base.` && /USDC on Base \(holds 5\.00\)/.test(await s.$("from").locator("option:checked").textContent()), `${name}: one line says what is paid and from where, and the choice shows the wallet's balance (${await s.$("sum").textContent()})`);
     ok((await s.page.evaluate(() => document.activeElement?.textContent)) === "Check this payment", `${name}: focus moves to the payment to check`);
     await s.shot(`${name}-2-check`);
     await s.$("sign").click();
@@ -193,8 +272,8 @@ try {
 
   {
     const s = await open({ path: "/tools/weather-current" });
-    for (const k of ["lat", "lon", "place"]) await s.page.locator(`[data-wp-fields] [name="${k}"]`).evaluate((el) => { el.value = ""; });
-    await s.page.locator('[data-wp-fields] [name="lat"]').fill("999");
+    for (const k of ["lat", "lon", "place"]) await s.page.locator(`#run-with-credits .cx-field [name="${k}"]`).evaluate((el) => { el.value = ""; });
+    await s.page.locator('#run-with-credits .cx-field [name="lat"]').fill("999");
     await s.$("start").click();
     const st = await s.status(/Nothing was charged/);
     ok(/Nothing was charged/.test(st) && !(await s.$("confirm").isVisible()) && !s.w.asked.length, `input refused before the price: ${st.slice(0, 100)}`);
@@ -202,22 +281,23 @@ try {
   }
 
   // ---- nothing signed is sent ----
-  const none = async (label, o, re, { before = null } = {}) => {
+  const none = async (label, o, re, { before = null, confirm = true } = {}) => {
     const s = await open(o), n = settles.length;
     await s.$("start").click();
-    if (o.installed !== false) { await s.$("confirm").waitFor({ state: "visible" }); if (before) await before(s); await s.$("sign").click(); }
+    if (confirm) { await s.$("confirm").waitFor({ state: "visible" }); await s.page.waitForFunction(() => !document.querySelector("[data-wp-sign]").disabled); if (before) await before(s); await s.$("sign").click(); }
     const st = await s.status(re);
     ok(re.test(st) && /[Nn]othing was charged|No browser wallet/.test(st) && settles.length === n && s.sent.every((x) => x === null), `${label}: ${st.slice(0, 110)}`);
     return s;
   };
   {
-    let s = await none("no wallet", { installed: false }, /No browser wallet was found\. You do not need a wallet: you can pay by card instead/);
+    let s = await none("no wallet", { installed: false }, /No browser wallet was found\. Nothing was charged\. You do not need a wallet: you can pay by card instead\. On a phone, open this page in the browser inside your wallet app\.$/, { confirm: false });
     ok(s.sent.length === 0, "no wallet: not even a price is read"); await s.shot("desktop-4-no-wallet"); await s.context.close();
-    s = await none("declined signature", { wallet: { decline: "eth_signTypedData_v4" } }, /You declined in your wallet/);
+    s = await none("declined signature", { wallet: { decline: "eth_signTypedData_v4" } }, /^You declined in your wallet\. Nothing was charged\. Press the button to try again\.$/);
+    await s.$("cancel").click(); ok(await s.status(/Canceled/) === "Canceled. Nothing was charged.", "canceled: said so"); await s.quote();
     s.w.decline = null; answers("second try"); await s.$("sign").click();
     ok(/^Paid/.test(await s.status(/^Paid/)), "after declining, the same quote can be signed"); await s.context.close();
-    s = await none("declined connection", { wallet: { decline: "eth_requestAccounts" } }, /You declined in your wallet/); await s.context.close();
-    s = await none("too little USDC", { wallet: { balance: 100n } }, /This wallet holds 0\.0001 USDC on Base, and the call costs/);
+    s = await none("declined connection", { wallet: { decline: "eth_requestAccounts" } }, /You declined in your wallet/, { confirm: false }); await s.context.close();
+    s = await none("too little USDC", { wallet: { balance: 100n } }, /This wallet holds 0\.0001 USDC on Base, and the call costs/, { confirm: false });
     ok(!s.w.asked.includes("eth_signTypedData_v4"), "too little USDC: no signature is asked for"); await s.shot("desktop-5-too-little"); await s.context.close();
     s = await none("network switch declined", { wallet: { chain: 1, decline: "wallet_switchEthereumChain" } }, /stayed on another network/); await s.context.close();
     s = await none("wallet without Base", { wallet: { chain: 1, canSwitch: false } }, /Add the Base network/); await s.context.close();
@@ -226,6 +306,182 @@ try {
     answers("switched"); const s = await open({ wallet: { chain: 1 } });
     await s.quote(); await s.$("sign").click();
     ok(/^Paid/.test(await s.status(/^Paid/)) && s.w.asked.indexOf("wallet_switchEthereumChain") < s.w.asked.indexOf("eth_signTypedData_v4") && s.w.chain === 8453, "another network: the switch to Base is asked for before the signature, then the call is paid"); await s.context.close();
+  }
+
+  // ---- the wallet chooser ----
+  const options = (s, n) => s.$(n).locator("option").allTextContents();
+  {
+    // None: said plainly, with what works and that the card needs none.
+    const s = await open({ installed: false }); await s.$("start").click(); await s.status(/No browser wallet/);
+    const help = await s.$("wallet-help").textContent();
+    ok((await options(s, "wallet")).join() === "No wallet found" && await s.$("wallet").isDisabled() && help === "No wallet extension was found in this browser. Use a browser wallet extension that holds USDC on one of the networks under Pay from. On a phone, open this page in the browser inside your wallet app. Paying by card needs no wallet." && await s.$("wallet-help").isVisible(), `no wallet: the chooser says so, with what works (${help})`);
+    await s.context.close();
+  }
+  {
+    // A wallet that is not an EVM one is never offered for a payment it cannot sign.
+    const s = await open({ installed: false, other: true }); await s.$("start").click();
+    ok(/No browser wallet was found/.test(await s.status(/No browser wallet/)) && (await options(s, "wallet")).join() === "No wallet found" && s.sent.length === 0, "a wallet with no EVM interface is not listed, and nothing is read or asked");
+    await s.context.close();
+    const s2 = await open({ other: true }); await s2.quote();
+    ok((await options(s2, "wallet")).join() === "Test Wallet", "beside an EVM wallet it is still not listed"); await s2.context.close();
+  }
+  {
+    // One: no choice to make.
+    const s = await open(); await s.quote();
+    ok((await options(s, "wallet")).join() === "Test Wallet" && await s.$("wallet").inputValue() === "0" && /^Wallet not listed\? Use a browser wallet extension that holds USDC on one of the networks under Pay from\. Turn it on for this site, then reload\. Paying by card needs no wallet\.$/.test(await s.$("wallet-help").textContent()), "one wallet: it is chosen already, and the line under it says what to do when yours is not listed");
+    await s.context.close();
+  }
+  {
+    // Three: each by its announced name, in a native select the keyboard reaches; the choice is made once.
+    answers("chosen"); const s = await open({ wallets: ["Alpha", "Beta", "Gamma"] }), n = settles.length;
+    ok(!(await s.$("panel").isVisible()), "three wallets: the choices stay closed until the wallet button is pressed");
+    await s.$("start").click();
+    const st = await s.status(/Choose the wallet/);
+    ok(st === "Choose the wallet to pay with under Wallet, then press the button again. Nothing was charged." && (await options(s, "wallet")).join() === "Choose a wallet,Alpha,Beta,Gamma" && s.sent.length === 0 && !s.w.asked.length, `three wallets: each is listed by its own name, none is asked and no price is read before one is chosen (${await options(s, "wallet")})`);
+    ok(await s.page.evaluate(() => document.activeElement?.id) === "wp-wallet" && await s.page.evaluate(() => { const l = document.querySelector('label[for="wp-wallet"]'); return l && l.textContent; }) === "Wallet", "three wallets: focus is on the labelled chooser");
+    await s.$("wallet").selectOption({ label: "Beta" });
+    ok(await s.$("wallet").locator("option:checked").textContent() === "Beta" && /^Press the button to pay with Beta\. Nothing was signed\.$/.test(await s.status(/Beta/)) && !s.w.asked.length, "three wallets: choosing one asks no wallet for anything, and says what to press");
+    await s.$("start").click(); await s.$("confirm").waitFor({ state: "visible" }); await s.page.waitForFunction(() => !document.querySelector("[data-wp-sign]").disabled);
+    await s.$("sign").click(); await s.status(/^Paid/);
+    ok(settles.length === n + 1 && s.w.used.length > 3 && s.w.used.every((x) => x === "Beta"), `three wallets: only the chosen one is asked and pays (${[...new Set(s.w.used)]})`);
+    // What the browser now remembers, and nothing more.
+    const kept = await s.page.evaluate((k) => JSON.parse(localStorage.getItem(k)), LAST);
+    ok(Object.keys(kept).sort().join() === "at,network,wallet" && kept.wallet === "test.beta" && kept.network === "eip155:8453" && Math.abs(Date.now() - kept.at) < 60_000 && await s.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("a402-wallet") && !k.startsWith("a402-wallet-pay:")).join()) === LAST, `after a payment the browser keeps the wallet's announced id, the network and the time, under one key (${JSON.stringify(kept)})`);
+    // The next purchase: press, approve in the wallet, done.
+    answers("again"); await s.page.reload();
+    const typed = s.w.typed.length; await s.$("start").click();
+    const st2 = await s.status(/^Paid/);
+    ok(/^Paid/.test(st2) && s.w.typed.length === typed + 1 && settles.length === n + 2 && s.w.used.every((x) => x === "Beta") && (await s.out()).includes("again"), `a second purchase needs one press and the wallet's approval: the wallet and network last used are chosen (${st2.slice(0, 40)})`);
+    // Declined in the wallet on that short path: nothing sent, and the payment to check stays.
+    s.w.decline = "eth_signTypedData_v4"; await s.$("start").click();
+    ok(/^You declined in your wallet\. Nothing was charged\. Press the button to try again\.$/.test(await s.status(/declined/)) && settles.length === n + 2 && await s.$("confirm").isVisible(), "declined on the short path: nothing is sent, and the payment to check is on the page");
+    // Remembered for 90 days, then removed.
+    await s.page.evaluate((k) => { const v = JSON.parse(localStorage.getItem(k)); v.at -= 91 * 24 * 3600 * 1000; localStorage.setItem(k, JSON.stringify(v)); }, LAST);
+    await s.page.reload(); await s.$("start").click(); await s.status(/Choose the wallet/);
+    ok(await s.page.evaluate((k) => localStorage.getItem(k), LAST) === null, "what it remembers is removed once it is 90 days old");
+    await s.context.close();
+  }
+
+  // ---- Pay from: what the call's own 402 takes ----
+  {
+    answers("on base"); const s = await open({ multi: true }); await s.quote();
+    const opts = await options(s, "from");
+    ok(opts.join("|") === "USDC on Base (holds 5.00)|USDC on Polygon" && await s.$("from").inputValue() === "eip155:8453", `several accepts: only what can be signed as a plain transfer is offered, Base chosen as before (${opts.join("|")})`);
+    ok(await s.$("from-help").textContent() === "A balance is shown for the network your wallet is on now. Another is read once your wallet switches to it." && await s.$("from-help").isVisible() && /^You pay 0\.003 USDC on Base\.$/.test(await s.$("sum").textContent()), "several accepts: the line under the choice says why one balance is shown");
+    // Untouched, it pays on Base exactly as before.
+    const n = settles.length; await s.$("sign").click(); await s.status(/^Paid/);
+    ok(settles.length === n + 1 && s.w.typed[0].domain.chainId === 8453 && !s.w.asked.includes("wallet_switchEthereumChain") && !s.w.paid.length, "several accepts, choice untouched: the payment is the Base one"); await s.context.close();
+  }
+  {
+    const s = await open({ multi: true }); await s.quote();
+    await s.$("from").selectOption(POLYGON);
+    const sum = await s.$("sum").textContent(), facts = (await s.$("confirm").textContent()).replace(/\s+/g, " ");
+    ok(sum === "You pay 0.004 USDC on Polygon." && await s.$("net").textContent() === "Polygon" && await s.$("sym").textContent() === "USDC" && facts.includes(POLYGON_USDC) && /Sign and pay 0\.004 USDC/.test(facts) && (await s.status(/now reads/)) === "The payment to check now reads 0.004 USDC on Polygon. Nothing was signed.", `another network chosen: the summary line and the payment to check follow it (${sum})`);
+    await s.$("sign").click(); const st = await s.status(/^Paid/);
+    const t = s.w.typed[0], p = s.w.paid.length ? JSON.parse(Buffer.from(s.w.paid[0], "base64").toString()) : {};
+    ok(st === `Paid 0.004 USDC. The answer is below. Transaction 0x${"ab".repeat(32)}` && s.w.asked.indexOf("wallet_switchEthereumChain") > 0 && s.w.asked.indexOf("wallet_switchEthereumChain") < s.w.asked.indexOf("eth_signTypedData_v4") && s.w.chain === 137, `Polygon: the switch is asked for before the signature (${st.slice(0, 30)})`);
+    ok(t && t.domain.chainId === 137 && t.domain.verifyingContract === POLYGON_USDC && t.domain.name === "USD Coin" && t.domain.version === "2" && t.message.value === "4000" && p.accepted?.network === POLYGON && p.accepted?.amount === "4000" && p.accepted?.scheme === "exact" && s.w.paid.length === 1, "Polygon: one transfer of that accept's amount, signed under the token's own domain on that network");
+    ok(t && await verifyTypedData({ address: s.account.address, domain: t.domain, types: TYPES, primaryType: t.primaryType, message: { ...t.message, value: BigInt(t.message.value), validAfter: BigInt(t.message.validAfter), validBefore: BigInt(t.message.validBefore) }, signature: p.payload.signature }), "Polygon: the payment sent carries the wallet's signature over those terms");
+    ok(await s.page.evaluate((k) => JSON.parse(localStorage.getItem(k)).network, LAST) === POLYGON && s.outside.length === 0 && s.csp.length === 0, "Polygon: remembered as the network last paid from, and no other host was called");
+    await s.context.close();
+  }
+  for (const [label, wallet, re] of [["declined", { decline: "wallet_switchEthereumChain" }, /^Your wallet stayed on another network, so nothing was signed and nothing was charged\. This payment is made on Polygon\.$/], ["not known to the wallet", { canSwitch: false }, /^Your wallet could not switch to Polygon\. Add the Polygon network in your wallet, then try again\. Nothing was charged\.$/]]) {
+    const s = await open({ multi: true, wallet }), n = settles.length; await s.quote();
+    await s.$("from").selectOption(POLYGON); await s.$("sign").click();
+    const st = await s.status(/Polygon/);
+    ok(re.test(st) && !s.w.typed.length && !s.w.paid.length && settles.length === n && s.sent.every((x) => x === null), `the switch to Polygon ${label}: ${st}`); await s.context.close();
+  }
+  {
+    // The wallet is already on a network the call takes, and holds enough there: no switch to approve.
+    const s = await open({ multi: true, wallet: { chain: 137 } }); await s.quote();
+    ok(await s.$("from").inputValue() === POLYGON && (await options(s, "from")).join("|") === "USDC on Base|USDC on Polygon (holds 5.00)" && await s.$("sum").textContent() === "You pay 0.004 USDC on Polygon.", "a wallet on Polygon that holds enough there: Polygon is chosen for it");
+    await s.$("sign").click(); await s.status(/^Paid/);
+    ok(!s.w.asked.includes("wallet_switchEthereumChain") && s.w.paid.length === 1, "and it pays with no network switch"); await s.context.close();
+  }
+  {
+    // Too little on the network it is on: that row is greyed with the reason, and the next is chosen.
+    const s = await open({ multi: true, wallet: { balanceOn: { 8453: 100n, 137: 100n } } }); await s.quote();
+    const opts = await options(s, "from");
+    ok(opts.join("|") === "USDC on Base (holds 0.0001, too little)|USDC on Polygon" && await s.$("from").locator("option").first().isDisabled() && await s.$("from").inputValue() === POLYGON, `too little on Base: its row says so and cannot be chosen, and the next row is chosen (${opts.join("|")})`);
+    await s.$("sign").click();
+    let st = await s.status(/This wallet holds/);
+    ok(st === "This wallet holds 0.0001 USDC on Polygon, and the call costs 0.004. Nothing was signed and nothing was charged. You do not need a wallet: you can pay by card instead." && !s.w.typed.length && await s.$("start").isVisible(), `too little there as well, read once the wallet is on it: ${st}`);
+    await s.$("start").click(); st = await s.status(/too little/);
+    ok(st === "This wallet holds too little USDC on each network this call takes. Nothing was signed and nothing was charged. You do not need a wallet: you can pay by card instead." && !s.w.typed.length && !s.w.paid.length && (await s.$("from").locator("option:disabled").count()) === 2, `none holds enough: one line, with the card (${st})`);
+    await s.context.close();
+  }
+  {
+    // The person's own pick cannot pay: the move to another network is said, and
+    // the payment is checked again even where the wallet and network were paid from before.
+    const s = await open({ multi: true, wallet: { balanceOn: { 8453: 5_000_000n, 137: 100n } } }); await s.quote();
+    await s.$("from").selectOption(POLYGON); await s.$("sign").click(); await s.status(/This wallet holds 0\.0001 USDC on Polygon/);
+    await s.page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ wallet: "test.testwallet", network: "eip155:8453", at: Date.now() })), LAST);
+    await s.$("start").click(); await s.$("confirm").waitFor({ state: "visible" });
+    const st = await s.status(/cannot be paid from/); await sleep(400);
+    ok(st === "This call cannot be paid from USDC on Polygon. It now reads USDC on Base. Nothing was signed." && await s.$("confirm").isVisible() && await s.$("sign").isEnabled() && !s.w.typed.length && await s.$("from").inputValue() === "eip155:8453" && await s.$("sum").textContent() === "You pay 0.003 USDC on Base.", `moved off the person's pick: said, and nothing is signed until they check it (${st})`);
+    // The same wallet and network with no pick of their own in the way: straight to the approval.
+    await s.$("cancel").click(); await s.$("start").click();
+    ok(/^Paid 0\.003 USDC/.test(await s.status(/^Paid/)) && s.w.typed.length === 1, "with no pick in the way, the wallet and network last paid from go straight to the approval");
+    await s.context.close();
+  }
+  {
+    // What the browser remembers is written just before a payment is sent, and removed by a page opened after 90 days.
+    const s = await open({ wallet: { decline: "eth_signTypedData_v4" } }); await s.quote(); await s.$("sign").click(); await s.status(/declined/);
+    ok(await s.page.evaluate((k) => localStorage.getItem(k), LAST) === null, "a payment that was not sent leaves no wallet or network remembered");
+    await s.page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ wallet: "test.testwallet", network: "eip155:8453", at: Date.now() - 91 * 24 * 3600 * 1000 })), LAST);
+    await s.page.reload(); await s.$("start").waitFor();
+    ok(await s.page.evaluate((k) => localStorage.getItem(k), LAST) === null, "one past 90 days is removed when a page with the button opens, with nothing pressed");
+    await s.context.close();
+  }
+  {
+    // The kept payment carries its network: a closed page shows it and sends the same payment.
+    let go; const s = await open({ multi: true, wallet: { hold: new Promise((res) => { go = res; }) } });
+    await s.quote(); await s.$("from").selectOption(POLYGON); await s.$("sign").click();
+    await s.status(/Calling the tool/); await waitUntil(() => s.w.paid.length === 1);
+    const rec = await s.page.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+    ok(Object.keys(rec).sort().join() === "amount,at,body,header,method,seen,until,url" && JSON.parse(Buffer.from(rec.header, "base64").toString()).accepted.network === POLYGON && rec.header === s.w.paid[0], `the kept record has the fields it always had, and its signed payment names the network (${Object.keys(rec).sort()})`);
+    await s.page.close(); go();
+    const s2 = await open({ ctx: s.context, account: s.account, multi: false });
+    const st = await s2.status(/no answer on this page yet/);
+    ok(/^A payment of 0\.004 USDC signed here at .* has no answer on this page yet/.test(st) && await s2.$("from").inputValue() === POLYGON && await s2.$("from").isDisabled() && await s2.$("wallet").isDisabled() && await s2.$("sum").textContent() === "This payment: 0.004 USDC on Polygon." && await s2.$("sum").isVisible(), `reopened: the payment's own network and amount are shown, fixed (${st.slice(0, 60)})`);
+    await s2.$("again").click(); const done = await s2.status(/^Paid/);
+    ok(/^Paid 0\.004 USDC\./.test(done) && s.w.paid.length === 2 && s.w.paid[1] === s.w.paid[0] && !s2.w.typed.length && await s2.page.evaluate((k) => localStorage.getItem(k) === null, KEY), `reopened: the same payment is sent again, with no new signature, and the record goes (${done.slice(0, 30)})`);
+    await s.context.close();
+  }
+
+  // ---- one block beside the credits form ----
+  {
+    const html = await page("weather-current"), block = runBlock(html);
+    ok(block.includes('id="pay-here"') && html.split("data-wallet-pay=").length === 2 && html.indexOf('id="pay-here"') < html.indexOf("Example request") && /Example request/.test(html) && /Watch a call get paid/.test(html), "beside the credits form: the wallet's control is inside Run it here, once, above the developer material, which stays");
+    ok(block.replace(/\s*<div class="wp" id="pay-here"[\s\S]*<\/div>\s*(?=<\/section>)/, "\n") === offBlock && offBlock.length > 100, "with the switch off the block is the credits block as it was");
+    for (const width of [360, 1280]) {
+      const s = await open({ path: "/tools/weather-current", width, touch: width < 600 });
+      const got = await s.page.evaluate(() => { const b = document.querySelector("#run-with-credits"); return { fields: document.querySelectorAll('[name="lat"]').length, row: [...b.querySelectorAll(".cx-row .btn")].map((x) => x.textContent.replace(/\$[\d.]+/, "$").trim()), heads: [...b.querySelectorAll(".cx-box > h3")].map((x) => x.textContent), inside: !!b.querySelector("form.cx-box [data-wallet-pay]"), own: document.querySelectorAll("[data-wp-fields], [data-wp-form]").length, filled: b.querySelector('[name="lat"]').value !== "" || b.querySelector('[name="place"]')?.value !== "" }; });
+      ok(got.fields === 1 && got.own === 0 && got.inside && got.row.join("|") === "Run with my credits for $|Pay $ with your wallet" && got.heads.join("|") === "What you ask the tool|How you pay" && got.filled, `${width} px: one set of fields with its example filled in, the credits button first and the wallet's beside it (${got.row.join("|")}; ${got.heads.join("|")})`);
+      ok(!(await s.$("panel").isVisible()) && await s.page.locator("#run-with-credits .btn-primary").count() === 1 && !(await s.$("start").evaluate((b) => b.classList.contains("btn-primary"))), `${width} px: the wallet's choices are closed, and the credits button is the primary one`);
+      await s.shot(`joined-${width}-1-start`);
+      await s.quote();
+      const amount = (await s.$("amount").textContent()).trim();
+      ok(await s.$("panel").isVisible() && await s.$("sum").textContent() === `You pay ${amount} on Base.` && await s.page.evaluate(() => !!document.querySelector("#run-with-credits [data-wp-confirm]")), `${width} px: pressed with nothing typed, the payment to check opens inside the block (${amount})`);
+      await s.shot(`joined-${width}-2-check`);
+      await s.page.route("**/api/weather**", async (r) => { if (!r.request().headers()["payment-signature"]) return r.continue(); await r.fulfill({ status: 200, contentType: "application/json", headers: { "x-idempotent-replay": "true" }, body: '{"temperature":"mild"}' }); });
+      await s.$("sign").click(); const st = await s.status(/^Paid/);
+      ok(st === `Paid ${amount}. The answer is below.` && await s.page.evaluate(() => { const o = document.querySelector("#run-with-credits [data-wp-out] pre"); return !!o && o.textContent.includes("mild") && o.offsetParent !== null; }), `${width} px: the answer is shown in the same block (${st})`);
+      ok(!(await s.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) && s.csp.length === 0 && s.outside.length === 0, `${width} px: no sideways scroll, no policy violation and no other host`);
+      await s.shot(`joined-${width}-3-answer`);
+      await s.context.close();
+    }
+    // The paid input is shown in the one set of fields, locked, after a closed page.
+    const s = await open({ path: "/tools/weather-current" });
+    await s.page.locator('#run-with-credits [name="lat"]').fill("12.5");
+    await s.quote();
+    let held = null; const reached = new Promise((res) => { s.page.route("**/api/weather**", async (r) => { if (r.request().headers()["payment-signature"]) { await new Promise((goOn) => { held = goOn; res(); }); } await r.continue().catch(() => {}); }); });
+    await s.$("sign").click(); await reached; await s.page.close(); held();
+    const s2 = await open({ ctx: s.context, account: s.account, path: "/tools/weather-current" });
+    await s2.status(/no answer on this page yet|too late|failed/);
+    const f = s2.page.locator('#run-with-credits [name="lat"]');
+    ok(await f.inputValue() === "12.5" && !(await f.isEditable()) && await s2.$("for").isVisible() && !(await s2.$("start").isVisible()) && await s2.page.locator("#run-with-credits .btn-primary").isVisible(), "beside the credits form, reopened: the fields show the input that was paid for, locked, and no second wallet payment is offered");
+    await s.context.close();
   }
 
   // ---- one press, one payment ----
@@ -339,8 +595,9 @@ try {
     ok(/Your input changed/.test(await s.status(/Your input changed/)) && !(await s.$("confirm").isVisible()) && await s.$("start").isVisible(), "input edited after the price: the payment box closes");
     await s.quote();
     await box.evaluate((el, t) => { el.value = t; }, text("THIRD")); // changed with no event
+    const asked = s.w.asked.length;
     await s.$("sign").click();
-    ok(/Your input changed after the price was read/.test(await s.status(/changed after/)) && !s.w.asked.length, "input changed unseen: compared again before the wallet opens");
+    ok(/Your input changed after the price was read/.test(await s.status(/changed after/)) && s.w.asked.length === asked, "input changed unseen: compared again before the wallet is asked to sign");
     let go; s.w.gate = new Promise((res) => { go = res; });
     await s.quote(); await s.$("sign").click();
     await waitUntil(() => s.w.typed.length > 0);
@@ -388,7 +645,7 @@ try {
   }
   for (const [what, answer] of [["region", { status: 451, body: '{"error":"This service is not available in your region.","reason":"unavailable_in_region","charged":false}' }], ["wallet", { status: 403, body: '{"error":"This server does not accept this payment.","reason":"payer-not-accepted","charged":false}' }], ["wallet at settlement", { status: 402, body: '{"error":"Payment refused","reason":"settlement-compliance-refused","charged":false}' }]]) {
     const s = await open(); await s.quote(); await paidAnswer(s, answer); await s.$("sign").click();
-    const st = await s.status(/not accepted/); ok(/You were not charged/.test(st) && !/card/i.test(st), `a refused ${what} is not pointed to the card (${st})`); await s.context.close();
+    const st = await s.status(/not accepted/); ok(st === "The payment was not accepted. You were not charged." && !/card/i.test(st), `a refused ${what} is not pointed to the card, or to another wallet (${st})`); await s.context.close();
   }
   {
     const s = await open();
@@ -404,7 +661,7 @@ try {
     const put = (o) => s.page.evaluate((x) => { for (const [k, v] of Object.entries(x)) localStorage.setItem(k, v); }, o);
     await put({ [K + "old-tool"]: rec(old), [K + "live-tool"]: rec(Date.now()), [K + "charged-tool"]: rec(old, { charged: true }), [K + "broken-tool"]: "{", [K + "sent-tool:sent"]: JSON.stringify({ at: old, id: "a" }), unrelated: "kept", [KEY]: rec(old) });
     await s.page.reload(); let st = await s.status(/too late/);
-    ok(/too late to fetch it\. If your wallet shows the payment went out, look its transaction up at \S+\/refunds, or write to us from \S+\/support\.$/.test(st) && !/owed/.test(st) && await s.$("start").isVisible() && !s.sent.length, `an expired payment is not sent again, and no refund is promised (${st.slice(-120)})`);
+    ok(/too late to fetch it\. We cannot tell here whether you were charged\. If your wallet shows the payment went out, look its transaction up at \S+\/refunds, or write to us from \S+\/support\.$/.test(st) && !/owed/.test(st) && await s.$("start").isVisible() && !s.sent.length, `an expired payment is not sent again, and no refund is promised (${st.slice(-120)})`);
     const left = await s.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("a402-wallet-pay:") || k === "unrelated").sort());
     ok(JSON.stringify(left) === JSON.stringify([K + "charged-tool", K + "live-tool", "unrelated"]), `other tools' expired payments are removed, live and charged ones kept (${left})`);
     // Open while it expires: the button says so instead of sending.
@@ -474,7 +731,7 @@ try {
     answers("never shown"); const s = await open(); rig.fund({ id: `evm:${s.account.address.toLowerCase()}` }, 0n);
     await s.quote(); await s.$("sign").click();
     const st = await s.status(/not accepted/);
-    ok(/You were not charged/.test(st) && !(await s.out()).includes("never shown") && await s.$("start").isVisible(), `a payment refused at settlement: ${st.slice(0, 90)}`); await s.context.close();
+    ok(/^The payment was not accepted\. You were not charged\. Try again, or choose another wallet\./.test(st) && !(await s.out()).includes("never shown") && await s.$("start").isVisible(), `a payment refused at settlement: ${st.slice(0, 90)}`); await s.context.close();
   }
   await rig.stop();
 

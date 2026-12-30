@@ -15,7 +15,7 @@ section below and apply the config.
 ## One command (Claude Code, Codex, Grok Build, OpenCode)
 
 ```bash
-npx -y agent402-mcp@0.25.1 init --yes
+npx -y agent402-mcp@0.25.2 init --yes
 ```
 
 It adds the server to every one of those clients it finds, backs up any file
@@ -33,7 +33,7 @@ Ask the user which they want; neither is needed for the free tools.
   sale). An agent cannot buy one itself: ask the user for the key, then set it
   as `AGENT402_CREDITS_KEY` in the server's `env` block in the client config
   below. It pays for most paid tools, the ones on Agent402's own services.
-- **From a wallet.** `npx -y agent402-mcp@0.25.1 setup` asks for a wallet key
+- **From a wallet.** `npx -y agent402-mcp@0.25.2 setup` asks for a wallet key
   at a hidden prompt and stores it in the OS keychain. Use a new wallet holding
   only a few dollars of USDC, never the user's main wallet.
 
@@ -42,7 +42,7 @@ Ask the user which they want; neither is needed for the free tools.
 Run once in the user's project directory:
 
 ```bash
-claude mcp add agent402 -- npx -y agent402-mcp@0.25.1
+claude mcp add agent402 -- npx -y agent402-mcp@0.25.2
 ```
 
 To use the hosted server instead of the npm package:
@@ -61,7 +61,7 @@ add to `mcpServers`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.25.1"]
+      "args": ["-y", "agent402-mcp@0.25.2"]
     }
   }
 }
@@ -79,7 +79,7 @@ Open the Cline MCP Servers panel and add:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.25.1"],
+      "args": ["-y", "agent402-mcp@0.25.2"],
       "disabled": false,
       "autoApprove": []
     }
@@ -96,7 +96,7 @@ Settings → MCP → Add new MCP server (it reads `~/.cursor/mcp.json`):
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.25.1"]
+      "args": ["-y", "agent402-mcp@0.25.2"]
     }
   }
 }
@@ -107,7 +107,7 @@ Settings → MCP → Add new MCP server (it reads `~/.cursor/mcp.json`):
 Run once:
 
 ```bash
-codex mcp add agent402 -- npx -y agent402-mcp@0.25.1
+codex mcp add agent402 -- npx -y agent402-mcp@0.25.2
 ```
 
 Or add to `~/.codex/config.toml`:
@@ -115,7 +115,7 @@ Or add to `~/.codex/config.toml`:
 ```toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.25.1"]
+args = ["-y", "agent402-mcp@0.25.2"]
 ```
 
 For the hosted server instead: `codex mcp add agent402 --url https://agent402.tools/mcp`.
@@ -129,7 +129,7 @@ Add to `~/.config/opencode/opencode.json`:
   "mcp": {
     "agent402": {
       "type": "local",
-      "command": ["npx", "-y", "agent402-mcp@0.25.1"],
+      "command": ["npx", "-y", "agent402-mcp@0.25.2"],
       "enabled": true
     }
   }
@@ -147,7 +147,7 @@ Add to `.vscode/mcp.json` in the workspace, or to the user-level `mcp.json`:
   "servers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.25.1"]
+      "args": ["-y", "agent402-mcp@0.25.2"]
     }
   }
 }
@@ -232,13 +232,13 @@ restarting the app, so its first start is not a download that can run past
 the app's start-up limit:
 
 ```bash
-npx -y agent402-mcp@0.25.1 --version
+npx -y agent402-mcp@0.25.2 --version
 ```
 
 Or install it once and use `agent402-mcp` as the command:
 
 ```bash
-npm i -g agent402-mcp@0.25.1
+npm i -g agent402-mcp@0.25.2
 ```
 
 ## Verifying it works

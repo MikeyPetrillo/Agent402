@@ -652,6 +652,8 @@ import { sendListEmail } from "./email.js";
 import { refuseCreditsKeyInUrl } from "./credits-key-url.js";
 import { createJsonDocument as createCreditsAccountStore } from "./json-document.js";
 import { creditsAccountPage, creditsVerifyPage, creditsNoticePage, creditsNoticeOffPage } from "./credits-account-page.js";
+import { creditsCategories, creditsTopicsOf, registerCreditsRuns } from "./credits-categories.js";
+import { approvalUsedFields } from "./credits-approvals.js";
 import { mountCreditsSpend } from "./credits-spend.js";
 import { createCreditsStart, startLinks, pageRunKeptMs, PRESS_NOTED_MS } from "./credits-start.js";
 import { createIdempotencyStore } from "./idempotency-store.js";
@@ -1041,8 +1043,8 @@ import { LAUNCH_CHECK_TOOLS } from "./tools/launch-check-kit.js";
 import { OFFICIAL_SITE_TOOLS } from "./tools/official-site-kit.js";
 import { WEATHER_HAZARD_TOOLS } from "./tools/weather-hazard-kit.js";
 import { WEATHER_REPORT_TOOLS } from "./tools/weather-report-kit.js";
-import { BUNDLE_TOOLS } from "./tools/bundle-kit.js";
-import { SIGNAL_FEED_TOOLS } from "./tools/signal-feed-kit.js";
+import { BUNDLE_TOOLS, BUNDLE_LEGS } from "./tools/bundle-kit.js";
+import { SIGNAL_FEED_TOOLS, PERP_SIGNAL_LEGS } from "./tools/signal-feed-kit.js";
 import { errorCodeField, notChargedUnread } from "./stable-error-code.js";
 import { wholesaleIndex, wholesaleFamily, WHOLESALE_FAMILIES, WHOLESALE_WINDOW_HOURS } from "./wholesale.js";
 import * as analyticsDbModule from "./analytics-db.js";
@@ -1060,7 +1062,7 @@ import { LLM_GEMINI_TOOLS, GEMINI_PATH_BY_TIER } from "./tools/llm-gemini-kit.js
 import { refusalReason } from "./refusal-reason.js";
 import { setKnownProductKeys } from "./posthog.js";
 import { LLM_RESPONSES_TOOLS } from "./tools/llm-responses-kit.js";
-import { paymentWindowEnded, MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, directMapGaps, PRICED_BY_MODEL_NOTE, modelsList, promptCacheKey, promptCacheGetShared, promptCacheStore, GATEWAY_TIER_BY_PATH, embeddingsCacheKey, EMBEDDINGS_PATH, rerankCacheKey, RERANK_PATH, gatewayCreditsStatus, isFlatTier, METERED_MAX_QUOTE_USD, warmQuoteTokenCounts, QUOTE_WARM_MIN_CHARS, PAYMENT_WINDOW_TAIL_MS, UPSTREAM_TIMEOUT_MS as CHAT_UPSTREAM_TIMEOUT_MS } from "./tools/llm-gateway-kit.js";
+import { paymentWindowEnded, MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, serverToolCatalogSlugs, directMapGaps, PRICED_BY_MODEL_NOTE, modelsList, promptCacheKey, promptCacheGetShared, promptCacheStore, GATEWAY_TIER_BY_PATH, embeddingsCacheKey, EMBEDDINGS_PATH, rerankCacheKey, RERANK_PATH, gatewayCreditsStatus, isFlatTier, METERED_MAX_QUOTE_USD, warmQuoteTokenCounts, QUOTE_WARM_MIN_CHARS, PAYMENT_WINDOW_TAIL_MS, UPSTREAM_TIMEOUT_MS as CHAT_UPSTREAM_TIMEOUT_MS } from "./tools/llm-gateway-kit.js";
 // /v1/audio/speech stays behind OPENROUTER_TTS_ENABLED as a rollout gate:
 // @x402/express (v2.16) runs the handler first and settles only a <400
 // response, so a 502 is never charged — but an UNLISTED route returns no 402
@@ -5015,6 +5017,7 @@ try {
     // (src/mcp-oauth.js), and the sign-in record keeps the revocation.
     onRevoked: ({ keyId }) => { noteSignInEvent("credits-key-revoked", { subject: `key:${keyId}` }); return _mcpOAuth?.revokeForKey(keyId); },
     onSpendLimit: (n) => { void _creditsAccount?.sendSpendLimit(n); },
+    onApprovalAsk: (n) => { void _creditsAccount?.sendApprovalAsk(n); },
     // A key mail the provider kept refusing: the operator is told, by key id only.
     // True when sent, false when it was not (the event is sent again), null when this server sends no such mail.
     onKeyMailGivenUp: (n) => sendKeyMailGivenUpNotice([n]),
@@ -7400,7 +7403,7 @@ if (_credits) {
   // The key holder's spend view (src/credits-spend.js): /credits/spend and
   // GET /api/credits/spend, read only, private to the key presented. Served
   // only while credits are on sale (the switch is read per request).
-  mountCreditsSpend(app, { credits: _credits, salesOn: creditsHoldersServed, baseUrl: BASE_URL,
+  mountCreditsSpend(app, { credits: _credits, salesOn: creditsHoldersServed, baseUrl: BASE_URL, categories: () => creditsCategories(CATALOG, CATEGORIES),
     grantsForKey: (keyId) => (_mcpOAuth && _mcpOAuth.enabled() ? _mcpOAuth.grantsForKey(keyId) : []) });
   // Refund on request (src/credits.js requestRefund): the holder presents the
   // key and its whole unspent balance goes back to the payment method that bought it,
@@ -7427,7 +7430,8 @@ if (_credits) {
   if (_creditsAccount) mountCreditsAccount(app, {
     express, account: _creditsAccount, credits: _credits, baseUrl: BASE_URL, salesOn: creditsHoldersServed, buyOn: creditsSalesEnabled, clientIp,
     toolOf: (slug) => toolCameFrom(slug, CATALOG),
-    page: { account: (tool) => creditsAccountPage(BASE_URL, { packs: creditsAccountPacks(), payPhrase: creditsPayPhrase(), start: creditsStart ? creditsStart.choices() : [], tool }), verify: (t) => creditsVerifyPage(BASE_URL, t), notice: (title, html) => creditsNoticePage(BASE_URL, title, html), noticeOff: (id, k) => creditsNoticeOffPage(BASE_URL, id, k) },
+    categories: () => creditsCategories(CATALOG, CATEGORIES),
+    page: { account: (tool) => creditsAccountPage(BASE_URL, { packs: creditsAccountPacks(), payPhrase: creditsPayPhrase(), start: creditsStart ? creditsStart.choices() : [], tool, categories: creditsCategories(CATALOG, CATEGORIES) }), verify: (t) => creditsVerifyPage(BASE_URL, t), notice: (title, html) => creditsNoticePage(BASE_URL, title, html), noticeOff: (id, k) => creditsNoticeOffPage(BASE_URL, id, k) },
     writeLimiter: creditsRefundLimiter,
     packs: creditsAccountPacks,
     capUsd: () => creditsBalanceMaxCents() / 100,
@@ -12688,6 +12692,9 @@ app.use((req, res, next) => {
         const field = unpaidRefusalField(req, status);
         if ("charged" in field) body = { ...body, ...field };
       }
+      // A run that used up the holder's yes ("Ask me above") and then failed says
+      // the yes is spent, whoever wrote the body, unless it says it was charged.
+      if (req.creditsApprovalUsed === true) { const used = approvalUsedFields(req, status, body); if (used.approvalUsed) body = { ...body, ...used }; }
     } catch { /* the answer goes out as written */ }
     return sendJson.call(this, body);
   };
@@ -13723,6 +13730,23 @@ if (!FREE_MODE) {
   // on a final 200 (src/credits.js). Mounted before x402mw like the tempo and
   // stripe gates; the dispatcher below bypasses x402 for req.creditsSettling.
   if (_credits) {
+    // The tools a tool runs for its one payment, for the "May not buy" rule
+    // (src/credits-categories.js): a pack's listed tools beside its steps, a
+    // bundle's legs. A batch names its tool in the request (quoteBasisOf).
+    registerCreditsRuns([...SKILL_PACKS.map((p) => [`skill-${p.slug}`, p.toolSlugs || []]), ...Object.entries(BUNDLE_LEGS), ["perp-signal", PERP_SIGNAL_LEGS]]);
+    // A chat call that offers the model a server tool (a web search, a page
+    // read) can use that catalog tool's kind of data, for this call only.
+    const creditsServerToolsOf = (def, req) => {
+      // Only a tier that sells server tools reads the body here, before the key is checked.
+      if (!TIERS[def.slug]?.serverTools) return [];
+      // The model decides whether to use a tool the call offers it: `sometimes`.
+      try { return serverToolCatalogSlugs(def.slug, handlerInputOf(req, def)).map((slug) => ({ slug, sometimes: true })); } catch { return []; }
+    };
+    let creditsSlugIndex = null;
+    const creditsDefOfSlug = (slug) => {
+      if (!creditsSlugIndex) { creditsSlugIndex = new Map(); for (const d of Object.values(CATALOG)) if (d?.slug && !creditsSlugIndex.has(d.slug)) creditsSlugIndex.set(d.slug, d); }
+      return creditsSlugIndex.get(slug) || null;
+    };
     app.use(_credits.gate((method, path, req) => {
       // A GET of a POST tool and a POST of a GET tool are served by the method
       // alias below, so a key pays them here too; without the twin the key was
@@ -13732,7 +13756,10 @@ if (!FREE_MODE) {
       const def = CATALOG[`${method} ${path}`] || (twin && CATALOG[`${twin} ${path}`]);
       if (!def) return null;
       const priceUsd = quotedPriceUsd(def, req);
-      return priceUsd ? { priceUsd, slug: def.slug, identityBound: isIdentityBoundRoute(def), paysThirdParty: paysThirdParty(def) } : null;
+      // `route`: the catalog route a holder's yes is bound to ("Ask me above", src/credits-approvals.js).
+      // `inputFields`: the tool's own declared fields, in schema order, which the holder is shown first.
+      // `category`: what the holder's "May not buy" rule is read against (src/credits-categories.js).
+      return priceUsd ? { priceUsd, slug: def.slug, identityBound: isIdentityBoundRoute(def), paysThirdParty: paysThirdParty(def), route: CATALOG[`${method} ${path}`] ? `${method} ${path}` : `${twin} ${path}`, inputFields: Object.keys(def.discovery?.inputSchema?.properties || {}), ...creditsTopicsOf(def, CATEGORIES, creditsDefOfSlug, [quoteBasisOf(def, req)?.tool, ...creditsServerToolsOf(def, req)]) } : null;
     // While receipts are signed, a final 200 is debited before its answer
     // ends, so the receipt names a landed debit (src/credits.js).
     }, { settleBeforeEnd: () => gateMounted("receiptSigner"), grantOf: loopbackGrantOf, onCharge: noteGrantCharge, onHold: noteGrantHold, voidedOf: grantCallVoided, runKeyOf: saleRunKeyOf, keptAnswersFirst: true }));

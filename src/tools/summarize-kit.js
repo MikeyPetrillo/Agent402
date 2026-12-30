@@ -51,6 +51,7 @@ import { upstreamCosts } from "../upstream-costs.js";
 import { summaryModel, summaryReasoning, summaryMaxWords, clipForSummary, MAX_SUMMARY_INPUT_BYTES, SUMMARY_FRAMING } from "./pdf-summarize-kit.js";
 import { quotedMaterial, sanitizeReportProse } from "../report-grounding.js";
 
+import { innerTool } from "../inner-tool.js";
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
@@ -70,10 +71,10 @@ export const DOCUMENT_LABEL = "THE DOCUMENT";
 
 // The two steps. A test may replace either.
 // `worst` prices a body (summaryWorstCase, defined below; null until then).
-const steps = { read: extractArticle, chat: chatDef.handler, worst: null };
+const steps = { read: extractArticle, chat: innerTool(chatDef), worst: null };
 export function __setStepsForTest({ read, chat, worst } = {}) {
   steps.read = read || extractArticle;
-  steps.chat = chat || chatDef.handler;
+  steps.chat = chat || innerTool(chatDef);
   steps.worst = worst || null;
   return steps;
 }

@@ -11,7 +11,7 @@ export const ACTIVITY_LIMITS = "These are counts, not a forecast, and being show
 export const ACTIVITY_LEFT_OUT = `Left out of times shown and page opens: our own checks and tests, and robots and crawlers we can recognize. One address adds at most one to each in an hour, and nothing past ${SEARCHES_PER_ADDRESS_HOUR} searches or ${VIEWS_PER_ADDRESS_HOUR} page opens an hour. A search a cache answered before it reached us is not seen.`;
 
 /** What the privacy policy says of the two totals, while they are counted (activityOn). */
-export const ACTIVITY_PRIVACY = "When you open a seller's page, or a search answer names a seller, our server may also add one to that seller's total for the day. It holds the seller, the day and the number, never your search, your address or who you are.";
+export const ACTIVITY_PRIVACY = "When you open a seller's page, or a search answer names a seller, our server may also add one to that seller's total for the day. It holds the seller, the day and the number, never your search, your address or who you are. We delete that total after 35 days.";
 const OPENED_HERE = "Times this page was opened in a browser.", OPENED_JSON = "Times this listing's status page was opened in a browser.";
 
 const day = (d) => new Date(`${String(d).slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });

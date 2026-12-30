@@ -469,6 +469,7 @@ app.use(VIA_CDN);
 mountCreditsAccount(app, { express, account: acct, credits: cr, baseUrl: "https://agent402.tools", salesOn: () => /^on$/.test(process.env.CREDITS_SALES || ""), clientIp: (req) => req.ip,
   page: { account: pageOf("account"), verify: pageOf("verify"), notice: pageOf("notice"), noticeOff: pageOf("noticeOff") }, writeLimiter: createLimiter("t-w", { perMin: 1000, perHour: 1000 }),
   packs: () => Object.entries(CREDIT_PACKS).map(([id, p]) => ({ id, usd: p.cents / 100 })), capUsd: () => 100,
+  categories: () => [{ id: "web", label: "Web and documents" }, { id: "ai", label: "AI and compute" }],
   callsLeftOf: (usd, used) => ({ basis: "seen", text: `calls for ${usd} over ${used.map((u) => `${u.tool}x${u.calls}`).join("+") || "none"}` }) });
 app.use((_req, res) => res.status(404).send("absent"));
 const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
@@ -553,6 +554,37 @@ ok(/^https:\/\/checkout\.stripe\.com\//.test(topR.url), "a top-up that fits open
   const before = creates.length;
   const foreign = await req("/credits/account/top-up", { method: "POST", body: { key: L.keyId, pack: "credits-20", email: "l@x.com" }, headers: { ...C, ...SAME } });
   ok(L.keyId !== K.keyId && foreign.status === 404 && creates.length === before, `a top-up of another account's balance is refused and opens no checkout (${foreign.status})`);
+}
+{
+  // The spending limits and the "May not buy" rule are saved by one route.
+  const save = async (body, headers = { ...C, ...SAME }) => { const r = await req("/credits/account/limits", { method: "POST", body: { key: K.keyId, ...body }, headers }); return { status: r.status, j: await r.json().catch(() => null) }; };
+  const shown = async () => (await (await req("/credits/account/session.json", { headers: C })).json()).balances.find((b) => b.keyId === K.keyId).limits;
+  ok((await shown()) === undefined, "a balance with nothing set shows no limits");
+  const bad = await save({ dailyUsd: -1 });
+  ok(bad.status === 400 && /number of dollars/.test(bad.j.error), "a limit that is not an amount is refused");
+  for (const [label, blockedCategories] of [["a category the catalog does not have", ["web", "gambling"]], ["a category that is not a word", [7]], ["a rule that is not a list", "ai"]]) {
+    const r = await save({ dailyUsd: 2, blockedCategories });
+    ok(r.status === 400 && /May not buy/.test(r.j.error) && !/wallet/i.test(r.j.error) && (await shown()) === undefined, `${label} is refused and nothing is saved (${r.status})`);
+  }
+  ok((await save({ blockedCategories: ["ai"] }, C)).status === 403 && (await save({ blockedCategories: ["ai"] }, SAME)).status === 401 && (await shown()) === undefined, "the rule is saved only from the balance page, signed in");
+  const set = await save({ dailyUsd: 2, perCallUsd: 0.5, blockedCategories: ["ai"] });
+  ok(set.status === 200 && JSON.stringify(set.j.limits) === JSON.stringify({ dailyUsd: 2, perCallUsd: 0.5, blockedCategories: ["ai"] }) && JSON.stringify(await shown()) === JSON.stringify(set.j.limits), `the limits and the rule are saved together and shown on the page (${JSON.stringify(set.j)})`);
+  const liveKey = nk.key;
+  const no = cr.authorize(liveKey, 0.001, null, "ai"), yes = cr.authorize(liveKey, 0.001, null, "web");
+  ok(!no.ok && no.reason === "category_blocked" && yes.ok, "the saved rule refuses its category and no other");
+  cr.release(yes.hash, yes.heldMicro, yes.holdId ?? null);
+  const kept = await save({ dailyUsd: 3 });
+  ok(kept.status === 200 && JSON.stringify(kept.j.limits) === JSON.stringify({ dailyUsd: 3, perCallUsd: null, blockedCategories: ["ai"] }), "a save from a page that names no rule leaves the rule as it was");
+  ok((await save({ blockedCategories: ["web"] }, { ...C, ...SAME })).status === 200 && (await req("/credits/account/limits", { method: "POST", body: { key: L.keyId, blockedCategories: ["web"] }, headers: { ...C, ...SAME } })).status === 404, "another account's balance takes no rule from this one");
+  const cleared = await save({ blockedCategories: [] });
+  ok(cleared.status === 200 && (await shown()) === undefined && cr.balance(liveKey).limits === undefined, "no limit and an empty list put the balance back as it was");
+  const { creditsAccountPage } = await import("../src/credits-account-page.js");
+  const html = creditsAccountPage("https://agent402.tools", { categories: [{ id: "web", label: "Web and documents" }, { id: "a\"b", label: "<b>x</b>" }] });
+  const attr = /data-categories="([^"]*)"/.exec(html)?.[1] || "";
+  const un = attr.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  ok(JSON.parse(un).length === 2 && JSON.parse(un)[0].label === "Web and documents" && !/<b>x/.test(attr) && /data-categories="\[\]"/.test(creditsAccountPage("https://agent402.tools", {})), "the page carries the categories it offers, escaped, and none when none is given");
+  const js = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
+  ok(/"May not buy"/.test(js) && /body\.blockedCategories = blockedValue\(\)/.test(js) && /askAboveUsd: askAbove\.value === "" \? null : Number\(askAbove\.value\)/.test(js) && /data-categories/.test(js), "the page's script draws the rule and sends it with the limits");
 }
 // A new key needs a fresh sign-in: a session whose link was used more than
 // NEW_KEY_FRESH_SIGN_IN_MS ago is refused (and the old key keeps working).

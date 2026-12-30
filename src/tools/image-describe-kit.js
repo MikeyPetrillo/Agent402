@@ -32,6 +32,7 @@ import { setActualCharge } from "../actual-charge.js";
 import { notChargedHere, withoutChargeClaim } from "../not-charged.js";
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
 
+import { innerTool } from "../inner-tool.js";
 const bad = (message, statusCode = 400, extra = {}) => Object.assign(new Error(message), { statusCode, ...extra });
 
 export const IMAGE_DESCRIBE_SLUG = "image-describe";
@@ -57,8 +58,8 @@ export const VISION_MODELS = Object.freeze(["openai/gpt-6-luna", "google/gemini-
 const chatDef = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat");
 if (!chatDef) throw new Error("image-describe-kit: v1-chat tool missing from LLM_GATEWAY_TOOLS - was it renamed?");
 // The steps a test may replace.
-const steps = { chat: chatDef.handler, fetch: safeFetch, robots: assertRobotsAllow };
-export function __setStepsForTest(next = {}) { Object.assign(steps, { chat: chatDef.handler, fetch: safeFetch, robots: assertRobotsAllow }, next); }
+const steps = { chat: innerTool(chatDef), fetch: safeFetch, robots: assertRobotsAllow };
+export function __setStepsForTest(next = {}) { Object.assign(steps, { chat: innerTool(chatDef), fetch: safeFetch, robots: assertRobotsAllow }, next); }
 
 export const CANT_TELL = "can't tell";
 export const RULES =

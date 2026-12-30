@@ -12,13 +12,14 @@ import { bad, openMeteoJson, checkLocation, resolveLocation, locationFields, LOC
 import { WEATHER_ENERGY_TOOLS, normalsFor, cellOf, doyOf } from "./weather-energy-kit.js";
 import { WEATHER_HAZARD_TOOLS } from "./weather-hazard-kit.js";
 
+import { innerTool } from "../inner-tool.js";
 const DAY_MS = 86_400_000;
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const round = (v, dp = 1) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** dp) / 10 ** dp : null);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const fmt = (v, unit = "") => (v === null || v === undefined ? "n/a" : `${v}${unit}`);
 const signed = (v, unit = "") => (v === null || v === undefined ? "n/a" : `${v > 0 ? "+" : ""}${v}${unit}`);
-const handlerOf = (tools, slug) => tools.find((t) => t.slug === slug).handler;
+const handlerOf = (tools, slug) => innerTool(tools.find((t) => t.slug === slug));
 
 // A leg's refusal the report can carry as "not available here" (no river in
 // reach, no sea or land cell): its 4xx. A rate limit, an upstream failure or

@@ -57,7 +57,7 @@ Prices live in the catalog and in each 402 response, never in this file:
 `https://agent402.tools/api/pricing` lists every price. The hosted connector holds no wallet, so a paid tool called through it
 answers with its price and how to pay, uncharged. Paying takes the npm server
 (`agent402-mcp`) with a credits key bought by card (agent402.tools/credits) or a
-wallet: `npx -y agent402-mcp@0.25.1 login` stores the credits key and `setup`
+wallet: `npx -y agent402-mcp@0.25.2 login` stores the credits key and `setup`
 stores a wallet key, each run by the user in a terminal. A user who already has
 a credits key sets it as `AGENT402_CREDITS_KEY` instead: `login` makes a new key,
 and the balance's old one stops working in every agent that uses it. On the npm server

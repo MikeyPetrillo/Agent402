@@ -26,9 +26,10 @@ import { settleWithin } from "../report-synthesis.js";
 import { registrableDomain } from "../operator-key.js";
 import { relaysStrangersText } from "./provenance.js";
 
+import { innerTool } from "../inner-tool.js";
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const DEFS = [...KIT, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...HTML_TOOLS];
-const runTool = (slug, input) => DEFS.find((t) => t.slug === slug).handler(input);
+const runTool = (slug, input) => innerTool(DEFS.find((t) => t.slug === slug))(input);
 // The readers the catalog handler uses; a test swaps in stubs (__test.setRun).
 let handlerRun = runTool;
 

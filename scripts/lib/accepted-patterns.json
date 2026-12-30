@@ -47,6 +47,9 @@
   "src/crawl-cadence.js": [
    "/\\/+$/"
   ],
+  "src/credits-account.js": [
+   "/(\\.\\d\\d\\d*?)0+$/"
+  ],
   "src/credits-description.js": [
    "/[;,]?\\s*(?:and\\s+)?pay (?:\\$[\\d.]+ )?per (?:call|request|image|picture)(?: in USDC)? (?:via|over|with) (?:x402|USDC)(?: or MPP)?(?: exact)?/gi",
    "/[;,]?\\s*(?:and\\s+)?pay (?:\\$[\\d.]+ )?per (?:call|request|image|picture) in USDC/gi",
@@ -381,6 +384,10 @@
   "src/child-safety-events.js": [
    "/\"categor(?:y|ies)\"\\s*:\\s*\\[?\\s*((?:\"[a-z0-9_/ -]{1,60}\"\\s*,?\\s*){1,12})\\]?/gi",
    "/\"(?:raiMediaFilteredReasons|filtered_reasons|blocked_reasons?)\"\\s*:\\s*\\[\\s*((?:\"[^\"\\\\]{1,200}\"\\s*,?\\s*){1,6})\\]/gi"
+  ],
+  "src/credits-approvals.js": [
+   "/\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]*)?/g",
+   "/\\b(?:sk|pk|rk)-(?=[A-Za-z0-9_-]*\\d)[A-Za-z0-9_-]{16,}/g"
   ],
   "src/decide/skip-codes.js": [
    "/refused the payment|rejected the paid retry|Seller .* failed/i"

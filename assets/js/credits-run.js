@@ -575,6 +575,7 @@
       Array.prototype.forEach.call(document.querySelectorAll(".cx-last[data-told]"), function (x) { x.remove(); });
       var sent = false, answered = false;
       busy(true); out.hidden = true; out.textContent = ""; say("Running...");
+      try { box.dispatchEvent(new Event("a402-run")); } catch (e) {}
       balances().then(function (b) {
         if (b === null) { busy(false); signIn(); return; }
         if (!b.length) { busy(false); say("No credits are left on this account, and nothing was charged to your card.", true, [link("Buy credits by card", packs)]); return; }
@@ -615,6 +616,15 @@
         say("The connection dropped. Press again to get this run's answer; it is charged once at most.", true);
       });
     });
+    // For a second way to pay on a tool's own page (assets/js/wallet-pay.js): this
+    // form's row of buttons and its input, so the page has one set of fields.
+    box.a402Form = {
+      row: row,
+      read: read,
+      fill: function (o) { controls.forEach(function (k) { var v = o[k.f.key]; k.put(v === undefined ? "" : k.f.type === "lines" && Array.isArray(v) ? v.join("\n") : typeof v === "string" ? v : JSON.stringify(v, null, k.f.type === "json" ? 1 : 0)); wrong(k, ""); }); },
+      lock: function (on) { Array.prototype.forEach.call(box.querySelectorAll(".cx-field input,.cx-field textarea,.cx-field select"), function (c) { if (c === pick) return; if (c.tagName === "SELECT") c.disabled = !!on; else c.readOnly = !!on; }); },
+      clear: function () { out.hidden = true; out.textContent = ""; say(""); }
+    };
     return box;
   }
   window.a402CreditsRun = {

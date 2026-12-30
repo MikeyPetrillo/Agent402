@@ -76,8 +76,10 @@ const LOCK_WAITS_MAX = 3;
 const ASK_AFTER_FAILURES = 3;
 export const FLUSH_FAILURES_MAX = 50;
 const FLUSH_FAILURES_MS = 60_000;
-// When saving is stuck (savingStatus). A restart's first pass over an unchanged
-// index took about 22 minutes when each origin was compared on its own.
+// When saving is stuck (savingStatus). A restart's first pass took 22 to 24
+// minutes while it wrote every seller again: each hash was of the rows' text in
+// the key order its process held, and a restart loads the index reordered
+// (listedHash). Compared alike, an unchanged index is a pass of seconds.
 export const SAVING_FIRST_PASS_MAX_MS = 45 * 60_000;
 export const SAVING_IDLE_MAX_MS = 30 * 60_000;
 export const SAVING_FAILING_ORIGINS_MAX = 25;
@@ -87,6 +89,22 @@ export const SAVING_WARM_LOAD_MAX_MS = 90 * 60_000;
 export const SAVING_STARTING_MAX_MS = 180 * 60_000;
 /** A text as the parameter cleaning stores it (src/state-db.js): NUL dropped, a lone surrogate read as U+FFFD. */
 const wf = (v) => { const t = String(v ?? ""); return (t.indexOf("\u0000") === -1 ? t : t.replaceAll("\u0000", "")).toWellFormed(); };
+/** JSON.stringify with every object's keys in one order, whatever order the
+ *  object holds them in. Arrays keep theirs. */
+const sortedKeys = (_k, v) => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+  const keys = Object.keys(v);
+  let inOrder = true;
+  for (let i = 1; i < keys.length && inOrder; i++) inOrder = keys[i - 1] <= keys[i];
+  if (inOrder) return v;
+  // No prototype: a key named __proto__ stays a key.
+  const out = Object.create(null);
+  for (const k of keys.sort()) out[k] = v[k];
+  return out;
+};
+export const canonicalJson = (v) => JSON.stringify(v, sortedKeys);
+/** What a hash of the key-ordered text starts with. */
+const HASH_MARK = "k1:";
 /** A read the database could not answer: the route's error handler answers 503. */
 /** The serve version (src/listing-serve-version.js) whose rows first carried price_usd. */
 const PRICE_COLUMN_VERSION = 41;
@@ -160,7 +178,7 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
     const r = await stateQuery(`SELECT 1 FROM ${S()}.index_listing_origins WHERE serve_version < $1 AND n_rows > 0 LIMIT 1`, [Math.min(serveVersion, PRICE_COLUMN_VERSION)]);
     return (priceSettled = r.rows.length === 0);
   }
-  const stats = { sellersMoved: 0, sellersDropped: 0, versionDeferred: 0, writes: 0, skipped: 0, deletes: 0, rankUpdates: 0, queries: 0, renumbers: 0, reconciled: 0, stalePages: 0, categoryQueries: 0, failedWrites: 0, deferredWrites: 0, backfillGivenUp: 0 };
+  const stats = { sellersMoved: 0, sellersDropped: 0, versionDeferred: 0, writes: 0, skipped: 0, deletes: 0, rankUpdates: 0, adopted: 0, queries: 0, renumbers: 0, reconciled: 0, stalePages: 0, categoryQueries: 0, failedWrites: 0, deferredWrites: 0, backfillGivenUp: 0 };
 
   async function ensure() {
     if (ready) return ready;
@@ -341,23 +359,32 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
     return gone.length;
   }
 
-  /** Rank every row of one seller group, per described pass, in the in-memory
-   *  directory's order: collated route, ties in insertion order (ours first,
-   *  then origins in cache order, then each origin's tool order). */
+  /** The rank of every row of one seller group ({ ours, seq, pos, described,
+   *  route }), per described pass, in the in-memory directory's order: collated
+   *  route, ties in insertion order (ours first, then origins in cache order,
+   *  then each origin's tool order). [[row, rank]]. */
+  function ranksOf(rows) {
+    const ins = (a, b) => (a.ours !== b.ours ? (a.ours ? -1 : 1) : a.seq - b.seq || a.pos - b.pos);
+    const out = [];
+    for (const d of [true, false]) {
+      const pass = rows.filter((x) => x.described === d).sort(ins).sort((a, b) => collate(String(a.route), String(b.route)));
+      for (let i = 0; i < pass.length; i++) out.push([pass[i], i]);
+    }
+    return out;
+  }
+  /** Rank every row of one seller group (ranksOf). A statement compares at
+   *  most MOVE_ROWS rows and writes the ones whose rank moved. */
   async function rerank(key, client) {
     const s = S();
     const r = await client.query(`SELECT l.origin, l.route, l.pos, l.ours, l.described, COALESCE(o.seq, 0) AS seq
       FROM ${s}.index_listings l LEFT JOIN ${s}.index_listing_origins o ON o.origin = l.origin WHERE l.seller_key = $1`, [key]);
-    const rows = r.rows.map((x) => ({ ...x, seq: Number(x.seq) }));
-    const ins = (a, b) => (a.ours !== b.ours ? (a.ours ? -1 : 1) : a.seq - b.seq || a.pos - b.pos);
-    const origins = [], positions = [], ranks = [];
-    for (const d of [true, false]) {
-      const pass = rows.filter((x) => x.described === d).sort(ins).sort((a, b) => collate(String(a.route), String(b.route)));
-      pass.forEach((x, i) => { origins.push(x.origin); positions.push(x.pos); ranks.push(i); });
+    const ranked = ranksOf(r.rows.map((x) => ({ ...x, seq: Number(x.seq) })));
+    if (!ranked.length) return;
+    for (let at = 0; at < ranked.length; at += MOVE_ROWS) {
+      const part = ranked.slice(at, at + MOVE_ROWS);
+      await client.query(`UPDATE ${s}.index_listings l SET rank = u.rank FROM unnest($1::text[], $2::int[], $3::int[]) AS u(origin, pos, rank)
+        WHERE l.origin = u.origin AND l.pos = u.pos AND l.rank IS DISTINCT FROM u.rank`, [part.map(([x]) => x.origin), part.map(([x]) => x.pos), part.map(([, rank]) => rank)]);
     }
-    if (!origins.length) return;
-    await client.query(`UPDATE ${s}.index_listings l SET rank = u.rank FROM unnest($1::text[], $2::int[], $3::int[]) AS u(origin, pos, rank)
-      WHERE l.origin = u.origin AND l.pos = u.pos AND l.rank IS DISTINCT FROM u.rank`, [origins, positions, ranks]);
     stats.rankUpdates++;
   }
 
@@ -374,19 +401,24 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
     let until = performance.now() + sliceMs;
     return async () => { if (performance.now() < until) return; await new Promise((r) => setImmediate(r)); until = performance.now() + sliceMs; };
   };
-  /** sha(JSON.stringify([sellerKey, sellerName, rows.map(...)])), the text
-   *  hashed a row at a time with a yield when a slice is spent: the same
-   *  digest, never one call over a 5,000-row seller. */
+  /** A digest of [sellerKey, sellerName, rows.map(...)], the text hashed a row
+   *  at a time with a yield when a slice is spent, never one call over a
+   *  5,000-row seller. Each row is read with its objects' keys in one order
+   *  (canonicalJson), so a seller's rows hash the same on the process that
+   *  crawled them and on one that loaded them from the state database, whose
+   *  JSONB columns hand every object back with its keys reordered. Marked
+   *  HASH_MARK: a hash without it is an earlier build's, of the text in
+   *  whatever key order that process held (see adoptEarlierHashes). */
   async function listedHash(listed, rows, tick = sliceClock()) {
     const h = createHash("sha256");
     h.update(`[${JSON.stringify(listed.sellerKey) ?? "null"},${JSON.stringify(listed.sellerName) ?? "null"},[`);
     for (let i = 0; i < rows.length; i++) {
       const x = rows[i];
-      h.update((i ? "," : "") + JSON.stringify([x.method, x.route, x.t, x.ours ? x.flat : null]));
+      h.update((i ? "," : "") + canonicalJson([x.method, x.route, x.t, x.ours ? x.flat : null]));
       await tick();
     }
     h.update("]]");
-    return h.digest("hex").slice(0, 32);
+    return HASH_MARK + h.digest("hex").slice(0, 32);
   }
   async function writeOrigin(origin, listedOrPromise, { reversion: rewrite = false, hash: read = null, holdMs = 0 } = {}) {
     const s = S();
@@ -416,6 +448,7 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
       if (rows.length || was?.seller_key) await lockSellerOrder(c, holdMs);
       const ord = rows.length ? await ordFor(sellerKey, c) : 0;
       const nDescribed = rows.filter((x) => x.flat.described).length, nOurs = rows.filter((x) => x.ours).length;
+      let ranked = false;
       await c.query(`INSERT INTO ${s}.index_listing_origins (origin, hash, seller_key, n_rows, n_described, n_ours, serve_version) VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (origin) DO UPDATE SET hash = EXCLUDED.hash, seller_key = EXCLUDED.seller_key, n_rows = EXCLUDED.n_rows, n_described = EXCLUDED.n_described, n_ours = EXCLUDED.n_ours, serve_version = EXCLUDED.serve_version, written_at = now()`,
         [origin, hash, rows.length ? sellerKey : null, rows.length, nDescribed, nOurs, serveVersion]);
@@ -433,6 +466,13 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
         // parameters are sent as text and cast in SQL, so the parameter
         // cleaning reads them as text (its JSON escape pass would walk the
         // whole 16 MB of a large seller's bodies in one turn).
+        // A seller whose only rows are these is ranked here and its rows are
+        // written with their rank: ranked after the insert, every row was
+        // written a second time, search text index and all.
+        const alone = (await c.query(`SELECT 1 FROM ${s}.index_listings WHERE seller_key = $1 LIMIT 1`, [sellerKey])).rows.length === 0;
+        const rankAt = alone ? new Map(ranksOf(rows.map((x, pos) => ({ ours: !!x.ours, seq: 0, pos, described: !!x.flat.described, route: wf(x.route) }))).map(([x, rank]) => [x.pos, rank])) : null;
+        ranked = alone;
+        await tick();
         const meta = [], bodies = [];
         for (let i = 0; i < rows.length; i++) {
           const x = rows[i];
@@ -442,23 +482,28 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
             n: wf((x.flat.networks || []).map((n) => String(n).toLowerCase()).join("\n")), h: wf(hayOf(x.flat)),
             // The price as the page labels it (src/tool-directory-price.js): 0 free, null not published.
             p: directoryPriceOf(x.flat),
+            rk: rankAt ? rankAt.get(i) : 0,
           }));
           bodies.push(JSON.stringify(JSON.stringify(x.ours ? { row: x.flat } : { t: x.t, sellerName: listed.sellerName })));
           await tick();
         }
-        const metaText = `[${meta.join(",")}]`;
-        await tick();
-        const bodiesText = `[${bodies.join(",")}]`;
-        await tick();
-        await c.query(`INSERT INTO ${s}.index_listings (origin, method, route, pos, ours, seller_key, described, category, category_served, networks, hay, seller_ord, price_usd)
-          SELECT $1, u.m, u.r, (k - 1)::int, u.o, $2, u.d, u.c, u.cs, u.n, u.h, $3, u.p
-          FROM json_array_elements($4::text::json) WITH ORDINALITY AS e(v, k), json_to_record(e.v) AS u(m text, r text, o boolean, d boolean, c text, cs text, n text, h text, p float8)`,
-          [origin, sellerKey, ord, metaText]);
-        await c.query(`INSERT INTO ${s}.index_listing_bodies (origin, pos, body) SELECT $1, (k - 1)::int, b FROM json_array_elements_text($2::text::json) WITH ORDINALITY AS e(b, k)`,
-          [origin, bodiesText]);
+        // MOVE_ROWS rows a statement, so a seller of 5,000 is several short
+        // statements and none of them nears the statement limit.
+        for (let at = 0; at < rows.length; at += MOVE_ROWS) {
+          const metaText = `[${meta.slice(at, at + MOVE_ROWS).join(",")}]`;
+          await tick();
+          const bodiesText = `[${bodies.slice(at, at + MOVE_ROWS).join(",")}]`;
+          await tick();
+          await c.query(`INSERT INTO ${s}.index_listings (origin, method, route, pos, ours, seller_key, described, category, category_served, networks, hay, seller_ord, price_usd, rank)
+            SELECT $1, u.m, u.r, (e.k - 1 + $5::int)::int, u.o, $2, u.d, u.c, u.cs, u.n, u.h, $3, u.p, u.rk
+            FROM json_array_elements($4::text::json) WITH ORDINALITY AS e(v, k), json_to_record(e.v) AS u(m text, r text, o boolean, d boolean, c text, cs text, n text, h text, p float8, rk int)`,
+            [origin, sellerKey, ord, metaText, at]);
+          await c.query(`INSERT INTO ${s}.index_listing_bodies (origin, pos, body) SELECT $1, (e.k - 1 + $3::int)::int, e.b FROM json_array_elements_text($2::text::json) WITH ORDINALITY AS e(b, k)`,
+            [origin, bodiesText, at]);
+        }
       }
       stats.writes++;
-      if (rows.length) await rerank(sellerKey, c);
+      if (rows.length && !ranked) await rerank(sellerKey, c);
       // The seller this origin's rows were under before, when they are no longer.
       if (was?.seller_key && (!rows.length || was.seller_key !== sellerKey)) { await rerank(was.seller_key, c); await dropIfEmpty(was.seller_key, c); }
     });
@@ -596,6 +641,54 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
     };
   }
 
+  /** Of `differ` (origins whose hash is not the stored one), those whose stored
+   *  hash is an earlier build's (no HASH_MARK) over the rows they have now: the
+   *  stored rows are read back, COMPARE_ROWS of them a statement (one larger
+   *  seller alone), hashed as listedHash hashes them, and an equal one has its
+   *  stored hash replaced in place, only while it is still the one compared.
+   *  Without this the first pass of the first build that hashes key-ordered
+   *  text would write every seller again. Resolves the origins whose hash was
+   *  replaced; any other is the write's to compare and write. */
+  async function adoptEarlierHashes(differ, stored, tick) {
+    const s = S();
+    const earlier = differ.filter(({ origin, listed, hash }) => {
+      const was = stored.get(origin);
+      return listed && hash && was && typeof was.hash === "string" && !was.hash.startsWith(HASH_MARK) && Number(was.n_rows) === listed.rows.length;
+    });
+    const same = [];
+    for (let i = 0; i < earlier.length;) {
+      const group = [];
+      for (let n = 0; i < earlier.length && (!group.length || n + earlier[i].listed.rows.length <= COMPARE_ROWS); i++) { n += earlier[i].listed.rows.length; group.push(earlier[i]); }
+      // No rows then and none now: nothing is stored that could differ.
+      for (const a of group) if (!a.listed.rows.length) same.push(a);
+      const withRows = group.filter((a) => a.listed.rows.length);
+      if (!withRows.length) continue;
+      const r = await stateQuery(`SELECT l.origin, l.method, l.route, l.ours, l.seller_key, b.body FROM ${s}.index_listings l
+        JOIN ${s}.index_listing_bodies b ON b.origin = l.origin AND b.pos = l.pos WHERE l.origin = ANY($1::text[]) ORDER BY l.origin, l.pos`, [withRows.map((a) => a.origin)]);
+      const held = new Map();
+      for (const x of r.rows) { const list = held.get(x.origin); if (list) list.push(x); else held.set(x.origin, [x]); }
+      for (const a of withRows) {
+        const rows = held.get(a.origin);
+        if (!rows || rows.length !== a.listed.rows.length) continue;
+        try {
+          const kept = { sellerKey: rows[0].seller_key, sellerName: undefined, rows: [] };
+          for (const x of rows) {
+            const b = JSON.parse(x.body);
+            if (!kept.rows.length) kept.sellerName = x.ours ? x.seller_key : b.sellerName;
+            kept.rows.push({ method: x.method, route: x.route, t: x.ours ? null : b.t, ours: x.ours, flat: x.ours ? b.row : null });
+            await tick();
+          }
+          if ((await listedHash(kept, kept.rows, tick)) === a.hash) same.push(a);
+        } catch { /* a body that cannot be read is written again */ }
+      }
+    }
+    if (!same.length) return new Set();
+    const r = await stateQuery(`UPDATE ${s}.index_listing_origins o SET hash = u.h FROM unnest($1::text[], $2::text[], $3::text[]) AS u(origin, h, was)
+      WHERE o.origin = u.origin AND o.hash = u.was RETURNING o.origin`, [same.map((a) => a.origin), same.map((a) => a.hash), same.map((a) => stored.get(a.origin).hash)]);
+    stats.adopted += r.rows.length;
+    return new Set(r.rows.map((x) => x.origin));
+  }
+
   /** Write every marked origin, one at a time, yielding between them: first the
    *  ones that have not failed, then the refused ones whose wait is over, the
    *  longest untried first. The marked origins are compared with their stored hashes many at a
@@ -634,10 +727,10 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
           }
           if (brokeOff) for (const { origin } of asked) dirty.add(origin);
           if (brokeOff || !asked.length) continue;
-          let differ = asked;
+          let differ = asked, stored = null;
           try {
-            const r = await stateQuery(`SELECT origin, hash, serve_version FROM ${S()}.index_listing_origins WHERE origin = ANY($1::text[])`, [asked.map((a) => a.origin)]);
-            const stored = new Map(r.rows.map((x) => [x.origin, x]));
+            const r = await stateQuery(`SELECT origin, hash, serve_version, n_rows FROM ${S()}.index_listing_origins WHERE origin = ANY($1::text[])`, [asked.map((a) => a.origin)]);
+            stored = new Map(r.rows.map((x) => [x.origin, x]));
             differ = asked.filter(({ origin, hash }) => {
               const was = stored.get(origin);
               if ((was?.hash ?? null) !== hash) return true;
@@ -646,13 +739,23 @@ export function createListingsStore({ rowsForOrigin, projectRow, collate, terms,
               landed(origin);
               return false;
             });
+            // An earlier build's hash over the same rows is replaced, not the rows.
+            try {
+              const same = await adoptEarlierHashes(differ, stored, tick);
+              differ = differ.filter(({ origin }) => {
+                if (!same.has(origin)) return true;
+                if (Number(stored.get(origin).serve_version) < serveVersion) stats.versionDeferred++; else stats.skipped++;
+                landed(origin);
+                return false;
+              });
+            } catch (e) { log(`[listings] earlier hashes not compared, their sellers are written: ${String(e?.message || e).slice(0, 120)}`); }
             // The sellers of the ones to write are placed first, in one pass.
             await seedSellers(differ.map(({ listed }) => (listed?.rows.length ? listed.sellerKey : null)));
           } catch (e) {
             // Neither step is needed: each write below compares its own hash
             // and places its own seller, when the database takes writes at all.
             noteFailure(e);
-            log(`[listings] ${differ === asked ? "stored hashes not read" : "seller order failed"}: ${String(e?.message || e).slice(0, 120)}`);
+            log(`[listings] ${stored === null ? "stored hashes not read" : "seller order failed"}: ${String(e?.message || e).slice(0, 120)}`);
             if (!(await takesWrites())) { failed++; brokeOff = true; }
           }
           for (const [i, { origin, listed, hash }] of differ.entries()) {

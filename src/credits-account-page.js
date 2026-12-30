@@ -29,6 +29,12 @@ export const ACCOUNT_CSS = `
   .acct-row select{min-height:40px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:var(--fs-md);padding:0 var(--sp-2)}
   .acct-row label{display:flex;flex-direction:column;gap:var(--sp-1);font-size:var(--fs-sm);font-weight:500;color:var(--ink)}
   .acct-row label{min-width:0;max-width:100%}.acct-row select{max-width:100%}
+  .acct-limits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:end}.acct-limits input{width:100%;box-sizing:border-box}
+  @media (max-width:600px){.acct-limits{grid-template-columns:minmax(0,1fr)}}
+  .acct-ask{border-top:1px solid var(--control);padding-top:var(--sp-2);margin-top:var(--sp-2)}.acct-ask p{margin:0 0 var(--sp-1)}
+  .acct-ask-input{overflow-wrap:anywhere;color:var(--muted)}.acct-ask-ends{font-size:var(--fs-sm);color:var(--muted);align-self:center}
+  .acct-block{border:0;padding:0;margin:var(--sp-4h) 0 0;min-width:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(15em,1fr));gap:var(--sp-1) var(--sp-4)}
+  .acct-block legend{padding:0;font-size:var(--fs-sm);font-weight:500;color:var(--ink)}.acct-block p{grid-column:1/-1;margin:0 0 var(--sp-1)}
   .acct-check{display:flex!important;flex-direction:row!important;align-items:center;gap:var(--sp-2);min-height:24px;font-weight:400!important;color:var(--muted)!important}
   .acct-section{margin-top:var(--sp-5)}#app,.acct-section>.acct-card,#app>.acct-card{margin-top:var(--sp-3)}
   .acct-section h3{font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-1);color:var(--ink)}
@@ -68,7 +74,7 @@ const shell = ({ title, description, body, baseUrl }) => ledgerShell({
 /** The balance page. `packs` are the packs on sale now ({ id, usd }) and
  *  `payPhrase` how they are paid (creditsPayPhrase): a pack link's heading
  *  names a price only for a pack in that list. */
-export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", start = [], tool = null } = {}) {
+export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", start = [], tool = null, categories = [] } = {}) {
   const listed = JSON.stringify((Array.isArray(packs) ? packs : []).filter((p) => p && typeof p.id === "string" && Number.isFinite(p.usd)).map((p) => ({ id: p.id, usd: p.usd })));
   const body = `
 <div class="wrap ml-col" style="padding-top:var(--head-top);">
@@ -77,7 +83,7 @@ export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", st
     <h1>Your credits balance</h1>
     <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, combine two into one, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>${backToToolHtml(tool)}
   </header>
-  <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-pay="${esc(String(payPhrase || "card").replace(" (USDC)", ""))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
+  <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-categories="${esc(JSON.stringify((Array.isArray(categories) ? categories : []).map((c) => ({ id: String(c.id), label: String(c.label) }))))}" data-pay="${esc(String(payPhrase || "card").replace(" (USDC)", ""))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
   ${startTemplate(start)}
   <template id="acct-signin">
     <section class="acct-signin">

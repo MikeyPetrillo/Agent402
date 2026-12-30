@@ -160,6 +160,29 @@ try {
   res = fakeRes(); nexted = false;
   await gate({ method: "GET", path: "/api/other", headers: { authorization: `Bearer ${KEY}` } }, res, () => { nexted = true; });
   ok(nexted && res.statusCode === 200 && !res.headers["X-Credits-Balance"], "gate: an unpriced route passes through untouched");
+  {
+    // The holder's "May not buy" rule on the database: saved on one instance,
+    // read by the other's gate before any hold, for a key and for a connector grant.
+    const CKEY = "a402_" + "c".repeat(40), CHASH = hashKey(CKEY), CID = "c0ffee00c0de";
+    await sdb.stateQuery(`INSERT INTO ${sdb.stateDbSchema()}.records (collection, id, body) VALUES ('credits', $1, $2::jsonb)`, [`k_${CHASH}`, JSON.stringify({ keyId: CID, email: "cat@example.com", balanceMicro: 1_000_000, loadedMicro: 1_000_000, spentMicro: 0, heldMicro: 0, calls: 0, createdAt: "2026-11-01T00:00:00.000Z", history: [] })]);
+    const catPrice = (method, path) => (path === "/api/image" ? { priceUsd: 0.01, slug: "image", category: "ai", categoryLabel: "AI and compute" } : path === "/api/whois" ? { priceUsd: 0.001, slug: "whois", category: "network", categoryLabel: "Network and domains" } : null);
+    const send = async (g, path, headers) => { const r = fakeRes(); let went = false; await g({ method: "GET", path, headers }, r, () => { went = true; }); return { r, went }; };
+    const open = await send(B.gate(catPrice), "/api/image", { authorization: `Bearer ${CKEY}` });
+    open.r.statusCode = 502; open.r.emit("finish");
+    ok(open.went && await until(async () => (await A.balance(CKEY)).heldUsd === 0), "pg: a key with no rule buys any category, as before");
+    const set = await A.setLimits(CID, "cat@example.com", { blockedCategories: ["ai"] });
+    ok(set.status === "set" && JSON.stringify(set.limits.blockedCategories) === '["ai"]' && JSON.stringify((await rowRec(CHASH)).limits.blocked) === '["ai"]' && JSON.stringify((await B.balance(CKEY)).limits.blockedCategories) === '["ai"]', "pg: the rule is saved on the row and read by the other instance");
+    const no = await send(B.gate(catPrice), "/api/image", { authorization: `Bearer ${CKEY}` });
+    ok(!no.went && no.r.statusCode === 402 && no.r.body.reason === "category_blocked" && no.r.body.charged === false && /in the topic "AI and compute", which the "May not buy" list on this balance blocks\. Change the list on the balance page\./.test(no.r.body.error) && (await rowRec(CHASH)).heldMicro === 0 && (await rowRec(CHASH)).balanceMicro === 1_000_000, "pg: the gate refuses a blocked category before any hold");
+    const viaGrant = await send(B.gate(catPrice, { grantOf: () => ({ id: "g-cat", keyId: CID, capUsd: 5 }) }), "/api/image", {});
+    ok(!viaGrant.went && viaGrant.r.statusCode === 402 && viaGrant.r.body.reason === "category_blocked" && !("balanceUsd" in viaGrant.r.body) && (await rowRec(CHASH)).heldMicro === 0, "pg: a connector grant is refused by the same rule, nothing held");
+    const yes = await send(B.gate(catPrice), "/api/whois", { authorization: `Bearer ${CKEY}` });
+    yes.r.statusCode = 200; yes.r.emit("finish");
+    ok(yes.went && await until(async () => (await A.balance(CKEY)).balanceUsd === 0.999 && (await A.balance(CKEY)).heldUsd === 0), "pg: a tool of another category is bought and debited");
+    await A.setLimits(CID, "cat@example.com", { blockedCategories: [] });
+    ok((await rowRec(CHASH)).limits.blocked === undefined && (await B.balance(CKEY)).limits === undefined, "pg: an empty list clears the rule");
+    await sdb.stateQuery(`DELETE FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id = $1`, [`k_${CHASH}`]);
+  }
   // While signed receipts are served (settleBeforeEnd), a final 200 is
   // debited BEFORE its answer ends: the row holds the debit, the history
   // names its id, and the finish that follows takes nothing more.
@@ -429,7 +452,15 @@ try {
     for (let i = 0; i < 6; i++) paid(`cs_pgl${i}`, "pg@x.com", "fp_pg");
     const out = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => (i % 2 ? A : B).claim(`cs_pgl${i}`)));
     const minted = out.filter((x) => x.status === "minted").length;
-    ok(minted <= 2 && out.every((x) => x.status === "minted" || x.status === "over_limit") && refunds.length === out.length - minted, `pg: six purchases across two instances never pass $50 (${minted} issued, ${refunds.length} refunded)`);
+    ok(minted === 2 && out.every((x) => x.status === "minted" || x.status === "over_limit") && refunds.length === out.length - minted, `pg: six purchases across two instances never pass $50 (${minted} issued, ${refunds.length} refunded)`);
+    // The same across two instances for claims that share only the email, or only the card.
+    for (const [tag, who] of [["e", (i) => ["pg-race@x.com", `fp_pgr${i}`]], ["c", (i) => [`pg-race${i}@x.com`, "fp_pgrace"]]]) {
+      for (let i = 0; i < 6; i++) paid(`cs_pgr${tag}${i}`, ...who(i));
+      const r0 = refunds.length;
+      const got = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => (i % 2 ? A : B).claim(`cs_pgr${tag}${i}`)));
+      const n = got.filter((x) => x.status === "minted").length;
+      ok(n === 2 && got.every((x) => x.status === "minted" || x.status === "over_limit") && refunds.length - r0 === 4, `pg: six purchases at once across two instances sharing only ${tag === "e" ? "the email" : "the card"} issue two $20 packs and refund four (${got.map((x) => x.status).join(", ")})`);
+    }
     // A re-claim of a refused session answers the same and refunds nothing more.
     const refused = out.findIndex((x) => x.status === "over_limit");
     const r0 = refunds.length;

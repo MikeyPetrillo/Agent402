@@ -37,6 +37,7 @@ import { bundlePriceUsd, unitPartsUsd, usdText, BUNDLE_DISCOUNT } from "../bundl
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, CAMS_CREDIT, C3S_CREDIT, GEONAMES_ATTRIBUTION, COINGECKO_ATTRIBUTION, openMeteoLicensed } from "../data-attribution.js";
 import { notChargedHere, runAsStep } from "../not-charged.js";
 
+import { innerTool } from "../inner-tool.js";
 const bad = weatherBad;
 
 // The whole bundle's upstream work ends inside this (every leg's reads are
@@ -87,7 +88,7 @@ async function runLeg(slug, input, ctx, { retries = 1 } = {}) {
     try {
       // A leg is a step of the bundle's answer: its own refusal makes no
       // charge claim; the bundle's refusal makes it once (src/not-charged.js).
-      return await runAsStep(() => legTool(slug).handler(input, ctx));
+      return await runAsStep(() => innerTool(legTool(slug))(input, ctx));
     } catch (e) {
       const throttled = isThrottled(e);
       if (e?.ceilingCut === true) throw e;

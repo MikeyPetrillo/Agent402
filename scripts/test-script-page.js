@@ -12,7 +12,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,6 +121,31 @@ try {
     ok(poor.status === 402 && poor.reason === "insufficient" && poor.balanceUsd === 0.0001 && poor.priceUsd === price && (await balance(EMPTY)) === 0.0001, `no balance: 402 insufficient with both figures, nothing debited (${JSON.stringify(poor).slice(0, 160)})`);
     const limited = await ask(LIMITED, { sql: "SELECT 1" });
     ok(limited.status === 402 && limited.reason === "over_call_limit" && limited.limitUsd === 0.001 && (await balance(LIMITED)) === 5, `over the key's limit: 402 over_call_limit, nothing debited (${JSON.stringify(limited).slice(0, 160)})`);
+    // The holder's "May not buy" rule, on the server's own catalog and categories.
+    const { CATEGORIES } = await import("../src/pages.js");
+    const every = Object.keys(CATEGORIES);
+    const BLOCKED = keyWith(5_000_000, { limits: { blocked: every } });
+    const blocked = await ask(BLOCKED, { sql: "SELECT 1" });
+    ok(blocked.status === 402 && blocked.reason === "category_blocked" && blocked.charged === false && every.includes(blocked.category) && blocked.error.includes(`This tool is in the topic "${CATEGORIES[blocked.category]?.label}", which the "May not buy" list on this balance blocks. Change the list on the balance page.`) && blocked.categoryLabel === CATEGORIES[blocked.category]?.label && (await balance(BLOCKED)) === 5, `a category the key may not buy: 402 category_blocked, nothing debited (${JSON.stringify(blocked).slice(0, 260)})`);
+    const OTHERS = keyWith(5_000_000, { limits: { blocked: every.filter((c) => c !== blocked.category) } });
+    const allowed = await ask(OTHERS, { sql: "SELECT 1" });
+    ok(allowed.status === 200 && (await balance(OTHERS)) === 5 - price, `the same key with that one category left out buys the tool (${allowed.status})`);
+    ok(scriptPage("https://agent402.tools", null).includes("category_blocked"), "the error table names the refusal");
+    // "Ask me above" on the server's own gate: refused with nothing debited, then run once on a yes.
+    const ASK = keyWith(5_000_000, { limits: { askAboveMicro: 1000 } });
+    const askFile = join(credits, `k_${hashKey(ASK)}.json`);
+    const waits = await ask(ASK, { sql: "SELECT 1" });
+    const entry = JSON.parse(readFileSync(askFile, "utf8")).approvals?.[waits.approvalId];
+    ok(waits.status === 402 && waits.reason === "approval_required" && waits.charged === false && /^ap_/.test(waits.approvalId) && waits.limitUsd === 0.001 && entry?.st === "p" && /^[0-9a-f]{64}$/.test(entry.d) && entry.sum === 'sql: "SELECT 1"' && (await balance(ASK)) === 5, `above the key's "Ask me above" amount: 402 approval_required, nothing debited, the request on the key's record (${JSON.stringify(waits).slice(0, 200)})`);
+    const otherInput = await ask(ASK, { sql: "SELECT 2" });
+    const rec = JSON.parse(readFileSync(askFile, "utf8"));
+    rec.approvals[waits.approvalId] = { ...rec.approvals[waits.approvalId], st: "a", use: Date.now() + 60_000 }; // the holder's yes, as the balance page writes it
+    writeFileSync(askFile, JSON.stringify(rec));
+    const stillNot = await ask(ASK, { sql: "SELECT 2" });
+    const ranOnce = await ask(ASK, { sql: "SELECT 1" });
+    const notTwice = await ask(ASK, { sql: "SELECT 1" });
+    ok(otherInput.reason === "approval_required" && otherInput.approvalId !== waits.approvalId && stillNot.status === 402 && ranOnce.status === 200 && notTwice.status === 402 && notTwice.reason === "approval_required" && Math.abs((await balance(ASK)) - (5 - price)) < 1e-9, `approved, that call runs once and is debited once; another input and a second sending do not run (${ranOnce.status}, ${notTwice.status})`);
+    ok(scriptPage("https://agent402.tools", null).includes("approval_required"), "the error table names that refusal too");
     const before = await balance();
     const wrong = await ask(KEY, {});
     ok(wrong.status === 400 && wrong.expected && wrong.required && wrong.howToCall, "wrong input: 400 with expected, required and howToCall");

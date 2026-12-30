@@ -15,6 +15,7 @@ import { neutralizeQuoteMarkers } from "../report-grounding.js";
 import { noteSourceRead } from "../read-time.js";
 import { relaysStrangersText } from "./provenance.js";
 
+import { innerTool } from "../inner-tool.js";
 export const IPO_TIERS = { "ipo-report": { price: "$0.05", maxDays: 90, limit: 200 } };
 const MAX_KEYWORD = 60;
 
@@ -22,7 +23,7 @@ let _edgar = null;
 function H(slug) {
   const t = (_edgar ||= EDGAR_TOOLS).find((x) => x.slug === slug);
   if (!t) throw bad(`ipo-report: missing dependency '${slug}'`, 500);
-  return t.handler;
+  return innerTool(t);
 }
 // A filer-written field (name, tickers, exchanges, SIC description) as one
 // markdown-inert line in the digest: no quote markers or hidden characters, no

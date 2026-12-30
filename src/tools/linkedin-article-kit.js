@@ -27,13 +27,14 @@ import { reportStepMs } from "../report-deadline.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, sourceTitleText, sourceLink, withoutSourcesList, nameWithholder, SOURCE_TITLE_MAX, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE } from "../report-grounding.js";
 import { rewriteUnsupported } from "../report-rewrite.js";
-import { makeResearchHandler } from "./research-deep-kit.js";
-import { imageTierHandler } from "./llm-images-fast-kit.js";
+import { makeResearchHandler, RESEARCH_DEEP_TOOLS } from "./research-deep-kit.js";
+import { imageTierHandler, IMAGES_FAST_TOOLS } from "./llm-images-fast-kit.js";
 import { runImageOffThread } from "./image-pool.js";
 import { runImageOp, MAX_SRC_PIXELS, declaredDimensions } from "./image-ops.js";
 import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { innerTool } from "../inner-tool.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 export const LINKEDIN_MODELS = [...REPORT_SYNTH_MODELS];
@@ -124,12 +125,12 @@ async function defaultResize(buffer, params) {
  *  links whose output the resizer (Jimp, in image-ops) decodes: the tier's
  *  WebP link would be billed and then fail every size. */
 export function linkedinImage(input) {
-  return imageTierHandler("v1-images-fast", input, undefined, { jimpDecodable: true });
+  return innerTool(IMAGES_FAST_TOOLS.find((t) => t.slug === "v1-images-fast"), (x) => imageTierHandler("v1-images-fast", x, undefined, { jimpDecodable: true }))(input);
 }
 
 function defaultDeps() {
   return {
-    research: makeResearchHandler(LINKEDIN_TIERS["linkedin-article"].researchTier),
+    research: innerTool(RESEARCH_DEEP_TOOLS.find((t) => t.slug === LINKEDIN_TIERS["linkedin-article"].researchTier), makeResearchHandler(LINKEDIN_TIERS["linkedin-article"].researchTier)),
     generateImage: linkedinImage,
     synthesize: (body, timeoutMs, user) => reportChat(body, timeoutMs, user),
     resize: defaultResize,

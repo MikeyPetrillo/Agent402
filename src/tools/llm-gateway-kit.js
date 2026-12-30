@@ -2013,6 +2013,21 @@ export function serverToolsIn(body, tier) {
     .map((type) => ({ type, limits: cfg.tools[type], policy: SERVER_TOOL_POLICY[type] }));
 }
 
+/** The catalog tool whose kind of data a server tool brings into a chat call:
+ *  a live web search is what `search` sells, a page read what `extract`
+ *  sells. The date tool brings no catalog tool's data. */
+export const SERVER_TOOL_CATALOG_SLUG = Object.freeze({ "openrouter:web_search": "search", "openrouter:web_fetch": "extract" });
+
+/** The catalog tools one chat request uses through the server tools its body
+ *  asks for, on the tier `slug`; none for a body that asks for none. The
+ *  credits gate reads a holder's "May not buy" list against these for that
+ *  call only (src/credits-categories.js creditsTopicsOf, `picked`). */
+export function serverToolCatalogSlugs(slug, body) {
+  const tier = typeof slug === "string" && Object.hasOwn(TIERS, slug) ? TIERS[slug] : null;
+  if (!tier) return [];
+  return [...new Set(serverToolsIn(body, tier).map((e) => SERVER_TOOL_CATALOG_SLUG[e.type]).filter(Boolean))];
+}
+
 /** The server-owned `stop_server_tools_when` array for an outbound body, or
  *  null when the request carries no server tool (the field is then absent and
  *  the request is byte-identical to today's). Verified against OpenRouter's

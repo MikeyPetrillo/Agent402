@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (324 scripts, one process each)
+# @step 1: Offline suites (326 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -143,6 +143,7 @@ t node scripts/test-credits-usdc-refunds.js
 t node scripts/test-credits-refund-race.js
 # Two credits balances combined into one: the money once after a stop at any write, each payment refunded its own part, the old key, connected apps, the route and the page form
 t node scripts/test-credits-combine.js
+t node scripts/test-credits-approvals.js
 t node scripts/test-refund-event-orders.js
 # A credits top-up paid from a wallet (off by default): whole cents, one purchase per Idempotency-Key, a challenge that pays only its own purchase, every refusal before money moves, credit only after the chain's proof, one outcome per transfer; the HTTP shape (offline)
 t node scripts/test-credits-purchase.js
@@ -418,6 +419,7 @@ t node scripts/test-skill-pack-steps.js
 t node scripts/test-pack-per-item.js
 # A skill pack is never less guarded than a step it runs (long-running, composite guard, windows, accepts; offline)
 t node scripts/test-pack-step-guards.js
+t node scripts/test-inner-tools.js
 # Every skill-pack step sends only input keys its tool declares (boots its own FREE_MODE server on port 0)
 t node scripts/test-skill-step-inputs.js
 # The charge sentence prints on a route call and never inside a step (marks offline, then its own FREE_MODE server on port 0)

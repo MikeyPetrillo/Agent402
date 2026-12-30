@@ -30,6 +30,7 @@ import { lowerSameLength } from "../text-fold.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
 import { relaysStrangersText } from "./provenance.js";
+import { innerTool } from "../inner-tool.js";
 // Read at boot, like every listing switch: the quote step runs only while a
 // provider serves the newest session (never today: src/tools/stock-provider.js).
 const QUOTE_ON = stockQuoteEnabled();
@@ -59,7 +60,7 @@ const DATA_TIMEOUT_MS = 25_000;
 function getHandler(kit, slug) {
   const t = kit.find((x) => x.slug === slug);
   if (!t) throw bad(`dossier: missing dependency '${slug}' - sub-kit renamed`, 500);
-  return t.handler;
+  return innerTool(t);
 }
 // settle: never throw from a data leg; return {ok,data} | {ok:false,error,status}.
 const settle = (fn, input, timeoutMs) => settleWithin(() => fn(input), timeoutMs);

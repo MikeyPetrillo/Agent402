@@ -1013,7 +1013,9 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/mcp-oauth.js", [2, "the connector's sign-in refusal: no tool call is made"]],
     ["src/credits-key-intake.js", [1, "CREDITS_NOT_CHARGED_SENTENCE, the end of every refusal of a credits call: the gate answers it before the handler runs, with no hold placed (credits only)"]],
     ["src/credits.js", [1, "the credits gate when no hold could be placed (one shared answer): credits only, nothing held"]],
-    ["src/credits-account.js", [2, "a prepaid credits notice: credits only"]],
+    ["src/inner-tool.js", [1, "the error a credits call gets when the runtime net stops an undeclared inner tool in a ticked topic: thrown only inside a credits scope, and the hold is released on every exit"]],
+    ["src/credits-approvals.js", [1, "the sentence a failed run that used up the holder's yes carries, printed only where a credits key paid (server.js unpaidRefusalField): a failed credits call is never debited"]],
+    ["src/credits-account.js", [4, "a prepaid credits notice: credits only; the approval email, which says a call paid from credits never reaches the card (nothing tops a balance up by itself); and the answer to a declined approval, a credits call refused before any hold"]],
     ["src/first-call-allowance.js", [1, "the note on a served first call: x402 EVM exact only, and the before-settle hook skips settlement"]],
     ["src/gateway-settle-breaker.js", [3, "a refusal keyed on the paying request's own key (a request-less step holds none and is never refused); a claimed push reads it through the push gate's rewrite"]],
     ["src/gateway-wire.js", [1, "Circle Gateway reported the batched payment failed: that rail only, nothing settled to us"]],
@@ -1068,7 +1070,9 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/paid-answer-contract.js": "b764004046f0",
     "src/challenge-life.js": "6ccbfa3f2e1a",
     "src/conformance.js": "16f4212b1d19",
-    "src/credits-account.js": "382c505e0b9f",
+    "src/inner-tool.js": "85a5d06044c7",
+    "src/credits-approvals.js": "aa0c71d0686c",
+    "src/credits-account.js": "920b46fca2c7",
     "src/credits.js": "d91b53fbfce8",
     "src/discovery.js": "a7fd1cfbd6f1",
     "src/evm-validity.js": "faeb2c9d2597",
@@ -1179,7 +1183,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   // route call, every in-process executor marks its step.
   ok(/const runHandler = \(\) => withRunWindowCeiling\(req, \(\) => tool\.handler\(input, req\)\);/.test(serverSource() || "") && (serverSource().match(/runAsRouteCall\(runRoute\)/g) || []).length === 2 && /runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)/.test(read("src/mcp-http.js") || ""),
      "the HTTP tool route and the hosted connector run the handler as a route call");
-  const steps = [["src/tools/decide-kit.js", /runAsStep\(\(\) => Promise\.resolve\(def\.handler\(toolParams\)\)\)/], ["src/tools/decide-kit.js", /runAsStep\(\(\) => router\.handler\(/], ["src/tools/route-execute.js", /runAsStep\(\(\) => def\.handler\(params\)\)/], ["src/tools/skill-runner.js", /runAsStep\(\(\) => handler\(input\)\)/], ["src/tools/bundle-kit.js", /runAsStep\(\(\) => legTool\(slug\)\.handler\(input, ctx\)\)/]];
+  const steps = [["src/tools/decide-kit.js", /runAsStep\(\(\) => Promise\.resolve\(innerTool\(def\)\(toolParams\)\)\)/], ["src/tools/decide-kit.js", /runAsStep\(\(\) => innerTool\(router\)\(/], ["src/tools/route-execute.js", /runAsStep\(\(\) => innerTool\(def\)\(params\)\)/], ["src/tools/skill-runner.js", /runAsStep\(\(\) => handler\(input\)\)/], ["src/tools/bundle-kit.js", /runAsStep\(\(\) => innerTool\(legTool\(slug\)\)\(input, ctx\)\)/]];
   for (const [rel, re] of steps) ok(re.test(read(rel) || ""), `${rel} runs its step marked (${re.source.slice(0, 40)})`);
 }
 

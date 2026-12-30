@@ -60,6 +60,7 @@ import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { notChargedOn, runAsStep } from "../not-charged.js";
 import { requestContractFields } from "../request-contract.js";
 
+import { innerTool } from "../inner-tool.js";
 // Why a buyer reads no eligible seller when one is paused for them
 // (peopleDataExcluded, PAIR_EXCLUDE_MS).
 const PAUSED_FOR_PAYER = ` A matching seller is paused for you: an answer from it was withheld because it appeared to hold personal data about an individual, and the router does not send a buyer back to that seller for up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days. You can still pay it directly.`;
@@ -1574,7 +1575,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
       const underlying = toUsd(def.price);
       let result;
       try {
-        result = await runAsCallerOf(req, () => runAsStep(() => def.handler(params)));
+        result = await runAsCallerOf(req, () => runAsStep(() => innerTool(def)(params)));
         // Never relay an inner handler's meter sentinel (non-enumerable now,
         // but belt and braces: this object is nested into our own response).
         if (result && typeof result === "object") { try { delete result.__meterUpstreamUsd; } catch { /* frozen */ } }

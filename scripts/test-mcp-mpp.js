@@ -294,6 +294,44 @@ try {
       `a paid answer past the 1 KB free ceiling comes back whole, with no answerBound (${Buffer.byteLength(text)} bytes)`);
   }
 
+  // An Idempotency-Key HEADER on the connector request is not read for a tool
+  // call. A paid call that came with one and no _meta key of its own is told
+  // so, in a last text block and a _meta field, and is otherwise served as it
+  // was: the ask keeps its challenges, a real paying client still pays, the
+  // answer and its receipt are unchanged, and the header replays nothing.
+  {
+    const { IDEMPOTENCY_HEADER_META, IDEMPOTENCY_KEY_META, idempotencyHeaderNotRead } = await import("../src/mcp-http.js");
+    const connectWith = async (headers) => {
+      const client = new Client({ name: "test-mcp-mpp", version: "0.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${B}/mcp`), { requestInit: { headers } }));
+      return client;
+    };
+    const textsOf = (out) => (out?.content || []).filter((c) => c.type === "text").map((c) => c.text);
+    const notice = idempotencyHeaderNotRead(B);
+    const RULES = "/guides/buying-at-volume#retries-without-paying-twice";
+    const isNotice = (t) => t.startsWith(notice.slice(0, notice.indexOf(": http"))) && t.endsWith(RULES);
+    const told = (out) => isNotice(textsOf(out).at(-1)) && textsOf(out).filter(isNotice).length === 1 && out._meta?.[IDEMPOTENCY_HEADER_META]?.applied === false && out._meta[IDEMPOTENCY_HEADER_META].useMeta === IDEMPOTENCY_KEY_META;
+    const untold = (out) => !JSON.stringify(out).includes("Idempotency-Key header came") && out?._meta?.[IDEMPOTENCY_HEADER_META] === undefined;
+    ok(notice.includes(`_meta["${IDEMPOTENCY_KEY_META}"]`) && notice.includes(`${B}/guides/buying-at-volume#retries-without-paying-twice`) && !/\u2014/.test(notice), "the notice names the _meta key to use and the page with the rule");
+    const hk = `${key}-hdr`;
+    const args = { slug: "memory-write", params: { key: hk, value: { n: 1 } } };
+    const withHeader = await connectWith({ "Idempotency-Key": "hdr-key-1" });
+    const ask = await withHeader.callTool({ name: "catalog.call", arguments: args });
+    ok(ask.isError === true && told(ask) && Array.isArray(ask._meta?.["org.paymentauth/payment-required"]?.challenges) && textsOf(ask).length === textsOf(soft).length + 1, "header sent: the ask for payment says the header was not read, after its own text, and keeps its challenges");
+    ok(untold(soft), "no header: the ask says nothing of it");
+    const keyedAsk = await withHeader.callTool({ name: "catalog.call", arguments: args, _meta: { [IDEMPOTENCY_KEY_META]: "own-key-1" } });
+    ok(keyedAsk.isError === true && untold(keyedAsk), "header and a _meta key of the call's own: nothing is added, the call's key is the one read");
+    const freeWith = await withHeader.callTool({ name: "catalog.call", arguments: { slug: "uuid", params: {} } });
+    ok(!freeWith.isError && untold(freeWith), "header on a free tool: nothing is added");
+    McpClient.wrap(withHeader, { methods: [evm.charge({ account: privateKeyToAccount(generatePrivateKey()), currencies: [evm.assets.base.USDC], maxAmount: "1.00" })] });
+    const settlesBefore = facCalls.settle;
+    const paidA = await withHeader.callTool({ name: "catalog.call", arguments: args });
+    ok(!paidA.isError && paidA.structuredContent?.slug === "memory-write" && paidA.structuredContent?.result && paidA._meta?.["org.paymentauth/receipt"] && paidA._meta?.[MCP_SIGNED_RECEIPT_META], `header sent: a paying client is still served, with its answer and receipts (isError=${paidA.isError})`);
+    ok(told(paidA), "and the paid answer says the header was not read, in its last text block and in _meta");
+    const paidB = await withHeader.callTool({ name: "catalog.call", arguments: args });
+    ok(!paidB.isError && told(paidB) && facCalls.settle === settlesBefore + 2, `the same header on a repeat replays nothing: each call is paid for (${facCalls.settle - settlesBefore} settlements), as the notice says`);
+  }
+
   // 5. Tampered credential -> -32043 (spec: verification failed, mppx 0.9.1+) with RFC 9457 problem
   const evmCh = challenges.find((c) => c.method === "evm");
   const tampered = { challenge: { ...evmCh, id: "x".repeat(evmCh.id.length) }, payload: { from: account.address, to: TREASURY, value: evmCh.request.amount, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 300), nonce: `0x${"77".repeat(32)}`, signature: `0x${"11".repeat(65)}`, type: "authorization" } };

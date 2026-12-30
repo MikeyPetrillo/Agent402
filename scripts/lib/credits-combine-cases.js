@@ -52,7 +52,7 @@ export async function combineCases({ open, ok, clock, S, readRec, ended }) {
   {
     const A = await buy("credits-20"), B = await buy("credits-50");
     await spend(A.key, 5); await spend(B.key, 12.5, "dns-lookup");
-    await cr.setLimits(A.keyId, EMAIL, { dailyUsd: 9 }); await cr.setLimits(B.keyId, EMAIL, { dailyUsd: 1 });
+    await cr.setLimits(A.keyId, EMAIL, { dailyUsd: 9, blockedCategories: ["ai"] }); await cr.setLimits(B.keyId, EMAIL, { dailyUsd: 1, blockedCategories: ["web"] });
     const before = await cr.status(), nLoads = loads.length, nDebits = debits.length;
     const plan = await cr.combineBalances(A.keyId, B.keyId, EMAIL, { plan: true });
     ok(plan.status === "ready" && plan.movedUsd === 37.5 && plan.balanceUsd === 52.5 && await bal(A) === 15 && await bal(B) === 37.5, `the plan says what would move and moves nothing (${j(plan)})`);
@@ -61,7 +61,7 @@ export async function combineCases({ open, ok, clock, S, readRec, ended }) {
     const after = await cr.status();
     ok(["loadedUsd", "spentUsd", "outstandingUsd", "calls", "keys"].every((k) => after[k] === before[k]) && loads.length === nLoads && debits.length === nDebits, "every total stays as it was, and nothing is booked: no sale, no load");
     const a = await cr.balance(A.key), b = await cr.balance(B.key);
-    ok(a.loadedUsd === 70 && a.spentUsd === 17.5 && a.calls === 2 && a.limits.dailyUsd === 9, "the kept balance carries both lifetime figures and its own limits");
+    ok(a.loadedUsd === 70 && a.spentUsd === 17.5 && a.calls === 2 && a.limits.dailyUsd === 9 && JSON.stringify(a.limits.blockedCategories) === '["ai"]', "the kept balance carries both lifetime figures, its own limits and its own May not buy list; the other one's list ends with its key");
     ok(b.disabled && b.combinedInto.keyId === A.keyId && b.combinedInto.movedUsd === 37.5, "the old key's balance names the one that holds its money");
     const old = await cr.authorize(B.key, 0.001);
     ok(!old.ok && old.reason === "combined" && old.combinedInto === A.keyId && !cr.failedLookup(old), "the old key is refused with its own reason, and is not counted as a guess");

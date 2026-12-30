@@ -108,6 +108,28 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  // 2.29.20 begin
+  {
+    date: "2026-12-29",
+    title: "Choose what a credits key may not buy, approve larger calls yourself, and one Run it here block",
+    items: [
+      "Credits: Each balance has a May not buy list beside its spending limits on the balance page: tick the tool topics the key may not buy. A credits call to a tool in a ticked topic is refused with 402 `category_blocked` and the key is not charged. A tool that uses other tools or their data for one payment, such as a skill pack, a bundle, a report or a research run, is also refused when one of them is in a ticked topic. Some tools also count under a second topic for this list: a coin price tool, for example, counts as crypto as well as live public data. With nothing ticked, nothing changes.",
+      "Credits: Each balance has an \"Ask me above\" amount beside its spending limits: a credits call that costs more is refused with 402 `approval_required` and the key is not charged, we email you, and the call waits on the balance page under \"Waiting for you\" for 15 minutes. If you approve it there, the same call can be sent again within 10 minutes and run once; with no amount set nothing changes. On one balance, at most 5 calls wait at once and 20 are asked about a day.",
+      "Credits: After a run from the balance page, the lists for combining two balances show the new amount.",
+      "Payments: On a server that sets `WALLET_PAY_BUTTON=on`, the wallet button lets you choose your wallet and pay in USDC from Base, Polygon, Arbitrum One, Monad or Celo where the tool takes them, shows your balance on the network your wallet is on, and starts your next payment on the wallet and network you last used.",
+      "Site: On a server that sets `WALLET_PAY_BUTTON=on`, a tool page has one \"Run it here\" block near the top: one set of inputs, the card button first and the wallet button beside it, and the answer in the same block.",
+      "MCP: A paid tool called on the MCP connector (`/mcp`) with an `Idempotency-Key` header is handled as usual, and its result now says the header was not read and where to put the key instead.",
+      "Index: The agent demand report files requests and tools for perpetual futures under Crypto prices and indicators.",
+      "Index: After a restart, the first save of the tool directory no longer rewrites sellers that did not change.",
+      "Security: The page counter sends no error report and no page title from a private-link page, the credits balance page or the page that connects an app, and an error report from any other page leaves out query strings (except `utm_*`), link tokens and quoted text, with its message cut at 200 characters.",
+      "Security: Scripts run by hand and read-only checks can each use their own operator token, and `scripts/operator-legacy-check.js` counts recorded uses of the shared one (`docs/operator-actors.md`).",
+      "Legal: /terms, dated 2026-12-30, says that a paid answer may be kept for up to 10 minutes so that the same payment sent again gets the same answer, a file only when the call carried an `Idempotency-Key` or payment identifier.",
+      "Privacy: /privacy, dated 2026-12-30, says what the page counter notes (button presses that start a purchase, the titles of public pages and error reports), that a seller's daily total is deleted after 35 days, what `record=false` stops, that a record is kept for 24 hours after a paid call fails, what an \"Ask me above\" request keeps, and, on a server that sets `WALLET_PAY_BUTTON=on`, what your browser keeps for the wallet button.",
+      "Fix: The operator notice about a credits key email that could not be delivered now says the mail provider did not accept it.",
+      "Packages: agent402-mcp 0.25.2 says when a credits call was refused because the tool is in a topic the balance's May not buy list blocks, or because it costs more than the balance's \"Ask me above\" amount and waits for approval, and what to do next.",
+    ],
+  },
+  // 2.29.20 end
   // 2.29.19 begin
   {
     date: "2026-12-28",
