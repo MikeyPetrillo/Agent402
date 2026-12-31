@@ -53,6 +53,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   sanctionsReport: { status: ["clear", "due", "attention", "unknown"] },
   childSafetyReport: { status: ["clear", "pending", "due", "unknown"] },
   sellerAdReview: { status: ["clear", "pending", "due", "overdue", "refund-pending", "unknown"] },
+  receiptLog: { status: ["ok", "backlog", "behind", "off", "unknown"] },
   privacyRepresentatives: { status: ["ok", "attention"] },
   operatorLegacyToken: { status: ["off", "in-use", "attention", "unknown"] },
   formInboxSweep: { status: ["ok", "stale", "unknown"] },
@@ -177,6 +178,7 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   reached: "One of our own caps refused a call recently.",
   degraded: "Working, but below its normal level; answers continue.",
   memory: "Running on this process's own memory instead of the shared store.",
+  backlog: "Work is waiting to be written and will be once the store answers.",
   behind: "Catching up on its backlog.",
   stalled: "Has made no progress for a while; we are looking at it.",
   spent: "Today's allowance is used; it renews tomorrow.",
@@ -236,6 +238,11 @@ export const FIELD_WORD_LEGEND = Object.freeze({
     pending: "A paid seller ad waits for us to read it before it starts.",
     due: "A paid seller ad needs a person's decision now: a screen matched it, its payment drew a warning, its wait is about to end, or a refund waits for approval.",
     overdue: "A paid seller ad still waits for a person's decision after the time we gave ourselves to read it.",
+  }),
+  receiptLog: Object.freeze({
+    backlog: "Signed receipts wait to be written to the receipt log; they are written as soon as its store answers.",
+    behind: "A finished UTC day is past its grace and its root is not sealed yet.",
+    unknown: "The receipt log has not finished a pass since this server started.",
   }),
   replayStore: Object.freeze({
     local: "The shared payment store did not answer a moment ago, so a payment was claimed on one server alone; it is still charged once.",

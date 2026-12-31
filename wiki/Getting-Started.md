@@ -47,7 +47,7 @@ To settle in real USDC instead, fund a new EVM wallet on Base (**Use a new walle
 |---|---|
 | A Claude user | Paste `https://agent402.tools/mcp` into Customize → Connectors; see [[MCP Connector]] |
 | A Grok Build (formerly Cursor), VS Code, Windsurf, Cline, Codex or Gemini CLI user | Each host's config block is in the [agent-hosts guide](https://agent402.tools/guides/agent-hosts); see also [[MCP Connector]] |
-| An MCP-based agent | `npx -y agent402-mcp@0.25.2` with an optional `AGENT402_CREDITS_KEY` (a prepaid credits key, no wallet) or `AGENT_KEY` (a wallet); see [[MCP Connector]] |
+| An MCP-based agent | `npx -y agent402-mcp@0.25.3` with an optional `AGENT402_CREDITS_KEY` (a prepaid credits key, no wallet) or `AGENT_KEY` (a wallet); see [[MCP Connector]] |
 | On OpenAI / Anthropic / Vercel AI SDK / LangChain / LlamaIndex | One of the framework adapter packages; see [[Adapters]] |
 | Have a card, no wallet | Buy a finished report by card at [`/reports`](https://agent402.tools/reports). A prepaid credits key ([`/credits`](https://agent402.tools/credits) has the current terms) pays Agent402's own paid routes with `Authorization: Bearer a402_…`, except the wallet-identity-bound ones and the routes that buy from an outside seller, and `agent402-mcp` and `agent402-client` take the same key; see [[Reports and Monitors|Reports-and-Monitors]] |
 | Calling over HTTP with a wallet | One x402-wrapped fetch; see [[Paying with x402]] |

@@ -20,6 +20,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chargesAsTold } from "./lib/stripe-charges.js";
+import { guardsTable } from "./lib/credits-guards-table.js";
+
+// The outcome type that says the processor's own check stopped a payment: the private table's (src/credits-guards.js), never a name in source.
+const STOPPED_TYPE = guardsTable().flagged.outcomeTypes[0];
 
 const { STRIPE_API_VERSION, newStripeClient } = await import("../src/stripe-api-version.js");
 const { createStripeSubscriptions } = await import("../src/stripe-subscriptions.js");
@@ -55,6 +59,8 @@ function rig(label, { failRefundOnce = false } = {}) {
     onRefundUpdated: async (r) => { if (refundFails > 0) { refundFails--; throw new Error("store not ready"); } calls.push(["refundUpdated", { id: r.id, status: r.status, pi: r.payment_intent, metadata: r.metadata }]); },
     onFraudWarning: async (pi, w) => { calls.push(["fraudWarning", pi, w]); return { status: "ok" }; },
     onPaymentFailed: async (f) => { calls.push(["paymentFailed", f]); },
+    onPaymentTryFailed: async (t) => { calls.push(["paymentTryFailed", t]); },
+    onCheckoutExpired: async (c) => { calls.push(["checkoutExpired", c]); },
     onTaxIdUpdated: async (c) => { calls.push(["taxIdUpdated", c]); },
   });
   return { subs, calls };
@@ -81,6 +87,10 @@ const EVENTS = [
   { type: "charge.refund.updated", base: { id: "re_c", object: "refund", status: "canceled", payment_intent: "pi_pay", amount: 100, metadata: {} }, added: { application: null } },
   { type: "radar.early_fraud_warning.created", base: { id: "issfr_v", object: "radar.early_fraud_warning", payment_intent: "pi_pay", charge: "ch_v", fraud_type: "misc" }, added: {} },
   { type: "payment_intent.payment_failed", base: { id: "pi_fail", object: "payment_intent", metadata: { credits_pack: "5", ref_source: "docs" }, last_payment_error: { payment_method: { card: { fingerprint: "fp_bad" } } } }, added: {} },
+  // A seller ad's payment that did not go through: the attempt, what its charge says of it, and its card page run out.
+  { type: "payment_intent.payment_failed", base: { id: "pi_ad", object: "payment_intent", metadata: { seller_ad: "ad_0123456789ab" }, last_payment_error: { code: "card_declined", decline_code: "do_not_honor", payment_method: { card: { fingerprint: "fp_bad" } } } }, added: { last_payment_error: { code: "card_declined", decline_code: "do_not_honor", advice_code: "try_again_later", payment_method: { card: { fingerprint: "fp_bad" } } } } },
+  { type: "charge.failed", base: { id: "ch_ad", object: "charge", payment_intent: "pi_ad", metadata: { seller_ad: "ad_0123456789ab" }, outcome: { type: STOPPED_TYPE, reason: "highest_risk_level", risk_level: "highest" } }, added: { outcome: { type: STOPPED_TYPE, reason: "highest_risk_level", risk_level: "highest", advice_code: "do_not_try_again" } } },
+  { type: "checkout.session.expired", base: { id: "cs_ad", object: "checkout.session", mode: "payment", status: "expired", payment_status: "unpaid", metadata: { seller_ad: "ad_0123456789ab" }, created: 1_799_990_000, expires_at: 1_799_991_860 }, added: { adaptive_pricing: { enabled: false } } },
   { type: "charge.dispute.created", base: { id: "dp_v", object: "dispute", payment_intent: "pi_inv", charge: "ch_inv", status: "needs_response", amount: 500 }, added: { evidence_details: { submission_method: "manual" } } },
   { type: "charge.dispute.funds_withdrawn", base: { id: "dp_v", object: "dispute", payment_intent: "pi_inv", charge: "ch_inv", status: "needs_response", amount: 500 }, added: { evidence_details: { submission_method: "manual" } } },
   { type: "charge.dispute.closed", base: { id: "dp_v", object: "dispute", payment_intent: "pi_inv", charge: "ch_inv", status: "lost", amount: 500 }, added: { evidence_details: { submission_method: "manual" } } },
@@ -114,6 +124,9 @@ process.env.STRIPE_WEBHOOK_SECRET_NEXT = NEW_SECRET;
       `${e.type} (${e.base.id}): the earlier and the pinned shape leave the same record and the same hook calls`);
   }
   ok(older.calls.length >= 9 && older.calls.some((c) => c[0] === "disputeFundsWithdrawn" && c[1] === "pi_inv") && older.subs.get("sub_v")?.status === "canceled" && older.subs.get("sub_v")?.disputeOutcome === "lost", "control: the events were applied (hooks ran, the record followed the lifecycle)");
+  const tries = newer.calls.filter((c) => c[0] === "paymentTryFailed").map((c) => c[1]), ran = newer.calls.find((c) => c[0] === "checkoutExpired")?.[1];
+  ok(tries.length === 2 && JSON.stringify(tries.map((t) => [t.order, t.outcome, t.counts])) === '[["ad_0123456789ab","declined",true],["ad_0123456789ab","blocked",false]]' && tries.every((t) => Object.keys(t).sort().join() === "at,counts,order,outcome") && ran?.order === "ad_0123456789ab" && ran.session === "cs_ad" && ran.expiresAt === 1_799_991_860_000 && Object.keys(ran).sort().join() === "at,expiresAt,openedAt,order,session" && newer.calls.filter((c) => c[0] === "paymentFailed").length === 1,
+    `a seller ad's failed payment reaches its hook as the order, a coarse word and a time, and nothing of the card; the credits hook hears only its own (${JSON.stringify(tries)})`);
   const taxIds = newer.calls.find((c) => c[0] === "paymentSession")?.[1]?.taxIds;
   ok(Array.isArray(taxIds) && taxIds[0]?.type === "eu_vat", "a payment session's tax ids reach the credits hook as sent");
   // Every `case` of the handler's switch has an event above, so a new one is added here too.

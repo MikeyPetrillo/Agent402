@@ -197,5 +197,53 @@ ok(/relay \/v1\/mpp\/validate NETWORK ERROR after \d+ms/.test(e.error), `socket-
   delete process.env.TEMPO_RELAY_VALIDATE_ATTEMPTS;
 }
 
+// Scenario 5: a transfer already counted, in a request that also met a relay
+// network error. mppx 0.24.3 names a mined retry of this server's own
+// broadcast with VerificationFailedError (reason "Transaction hash has already
+// been used"); earlier releases, and an ordinary replay still, throw
+// CredentialReplayedError, and the relay names it by code (already_used).
+// Whichever the library gives, the class is "replay": the relay-unreachable
+// answer says the credential was not checked and nothing was charged, which is
+// false for a transfer already counted.
+{
+  const { classifyTempoRefusal, TEMPO_REFUSAL_CLASSES, __testGateRefusal } = await import("../src/mpp-tempo.js");
+  const { Errors } = await import("mppx");
+  const USED = "Transaction hash has already been used";
+  const net = { networkError: true, relayError: "relay /v1/mpp/broadcast NETWORK ERROR after 12ms: UND_ERR_SOCKET (attempts 1)" };
+  const under = (e, trace) => Object.assign(e, { __relayTrace: trace });
+  ok(classifyTempoRefusal(under(new Errors.VerificationFailedError({ reason: USED }), { ...net })) === "replay", "the new class, already used, with a relay network error in the same request: replay");
+  ok(classifyTempoRefusal(under(new Errors.CredentialReplayedError({ reason: USED }), { ...net })) === "replay", "the earlier class with a relay network error: replay, as before");
+  ok(classifyTempoRefusal(under(new Errors.VerificationFailedError({ details: { code: "already_used" } }), { ...net })) === "replay", "the relay's own already_used code with a network error: replay");
+  ok(classifyTempoRefusal(under(new Errors.VerificationFailedError({ reason: USED }), {})) === "replay", "the new class with no network error: replay");
+  // Controls: every other failure beside a network error is still relay-unreachable.
+  ok(classifyTempoRefusal(under(new Errors.VerificationFailedError(), { ...net })) === "relay-unreachable", "control: a bare failure with a network error is still relay-unreachable");
+  ok(classifyTempoRefusal(under(new Errors.VerificationFailedError({ details: { code: "insufficient_funds" } }), { ...net })) === "relay-unreachable", "control: another verdict with a network error is still relay-unreachable");
+  ok(classifyTempoRefusal(under(new Error("fetch failed"), { networkError: true, relayError: "relay /v1/mpp/validate NETWORK ERROR after 5ms: the hash has already been used (attempts 1)" })) === "relay-unreachable", "control: the words in the relay trace alone, with no verdict from the library, do not make a replay");
+  ok(!/nothing was charged|not checked/i.test(TEMPO_REFUSAL_CLASSES.replay.detail) && /nothing was charged/.test(TEMPO_REFUSAL_CLASSES["relay-unreachable"].detail), "the replay answer never says nothing was charged; the relay-unreachable answer does");
+
+  // End to end through the gate's own trace and relay fetch, against a relay
+  // that drops the connection: one request meets the network error and the
+  // library's already-used verdict, in each form the library gives it.
+  let drops = 0;
+  const dropping = createServer((req) => { req.on("data", () => {}); req.on("end", () => { drops++; req.socket.destroy(); }); });
+  await new Promise((r) => dropping.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${dropping.address().port}`;
+  for (const [what, make] of [
+    ["the new class", () => new Errors.VerificationFailedError({ reason: USED })],
+    ["the earlier class", () => new Errors.CredentialReplayedError({ reason: USED })],
+    ["the relay code", () => new Errors.VerificationFailedError({ details: { code: "already_used" } })],
+  ]) {
+    const before = drops;
+    const r = await __testGateRefusal(async (relayFetch) => {
+      try { await relayFetch(`${base}/v1/mpp/broadcast`, { method: "POST", body: "{}" }); } catch { /* the relay dropped the connection */ }
+      throw make();
+    });
+    ok(drops === before + 1 && r.networkError === true && r.cls === "replay", `through the gate, ${what} beside a dropped relay connection is a replay (cls ${r.cls}, network error ${r.networkError})`);
+  }
+  const only = await __testGateRefusal(async (relayFetch) => { await relayFetch(`${base}/v1/mpp/broadcast`, { method: "POST", body: "{}" }); });
+  ok(only.cls === "relay-unreachable" && only.networkError === true, `control: the dropped connection alone is relay-unreachable (cls ${only.cls})`);
+  dropping.close();
+}
+
 console.log(`\nAll ${pass} assertions passed`);
 process.exit(0);

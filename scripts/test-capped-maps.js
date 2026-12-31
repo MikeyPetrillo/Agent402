@@ -64,6 +64,7 @@ export const SITES = {
   "src/upstream-hard-caps.js byCaller": "one hour's refused-release counts: a new hour starts a new map",
   "src/tools/crawl-cursor.js read": "a single crawl's pages read: the cap ends that crawl's cursor by design, and the next crawl starts empty",
   "src/operator-sign-in-watch.js pending": "observations waiting for the store: every flush takes the whole batch off, and one the store refused is tried again every RETRY_MS, so the map empties at the first write that lands; a use turned away meanwhile is noted at that credential's next use (scripts/test-operator-sign-in-watch.js)",
+  "src/seller-free-preview.js entries": "sellers' free preview links, one per listed seller: a full store refuses a new seller and drops no one's link; a place frees when a seller removes its link and when the scheduled pass forgets a link that has not passed for 7 days, one of a seller no longer listed among them (scripts/test-seller-free-preview.js)",
   "src/onramp-session.js used": "used challenge nonces, each only until its challenge expires: a full record evicts the expired ones before it refuses, so it frees within one challenge life (scripts/test-onramp-session.js)",
   "services/lightning-wallet/auth.js seen": "request nonces: expired ones are evicted oldest first before every take, so a full book frees within twice the replay window",
 };

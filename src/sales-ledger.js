@@ -1543,6 +1543,16 @@ export function payerHasPaidSale(payer) {
   if (!p) return false;
   return Boolean(qPayerAnySale.get(p));
 }
+const qPayerFirstSale = db.prepare(`SELECT MIN(ts) AS ts FROM sales WHERE payer = ? AND rail IN ${PAYING_RAILS_SQL} AND ${ONCE_SQL}`);
+/** When this payer's first paid sale on the books was (ms), or null for none.
+ *  The request board reads it to tell a wallet with a paying history from one
+ *  made for the job (src/request-board.js noteRouterBuy). Database mode: the mirror. */
+export function payerFirstPaidAt(payer) {
+  const p = normalizePayerAddress(payer);
+  if (!p) return null;
+  const ts = Number(qPayerFirstSale.get(p)?.ts);
+  return Number.isFinite(ts) && ts > 0 ? ts : null;
+}
 // Distinct UTC days on which a payer has an outside paid sale since `sinceMs`
 // (the returning-wallet price's bar, src/returning-wallet.js). One seek on
 // idx_sales_payer over that payer's rows in the window; INDEXED BY pins it

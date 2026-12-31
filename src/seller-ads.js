@@ -89,7 +89,7 @@ import { adTaxNumber, adTaxLines, adCountryName, adAbroad, adSameCountry, AD_TAX
 import { SELLER_AD_COUNTRIES, AD_LABEL, SPONSORED_POLICY_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, SELLER_AD_MANAGE_PATH, SELLER_AD_LINK_PATH, SELLER_AD_PAUSE_MAX_DAYS, SELLER_ADS_PATH, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdsShown, sellerAdsForSale, sellerAdsMax, sellerAdsFreeWeeks, SELLER_AD_FREE_MAX, noteSellerAdRecords } from "./sponsored-switch.js";
 import { addInvite, freeUsed, giveBack, inviteOf, listInvites, mayBeFree, withdrawInvite } from "./seller-ad-free.js";
 import { cardCasePath } from "./card-case.js";
-import { reorderSaid, adCountLines, adPaymentLines, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, dayWords, SELLER_AD_SEND_EXCEPT, SELLER_AD_PUBLISH_TEXT, refundSendBy, bankUnreadSaid } from "./seller-ads-copy.js";
+import { reorderSaid, adCountLines, adPaymentLines, SELLER_AD_SCREEN_WAIT, SELLER_AD_USDC_REFUND_LINE, SELLER_AD_REFUND_LINE, dayWords, SELLER_AD_SEND_EXCEPT, SELLER_AD_PUBLISH_TEXT, refundSendBy, bankUnreadSaid, sellerAdPaymentNote, SELLER_AD_CANT_CHECK } from "./seller-ads-copy.js";
 import { ownVoice } from "./own-copy.js";
 import { OPEN_RATE_MIN_SHOWN, openRateOf, bestDayOf } from "./seller-ad-report.js";
 import { standsBefore, standsFor, PAYMENTS_WINDOW_MS } from "./seller-ad-payments.js";
@@ -110,6 +110,12 @@ export const HOLD_MS = CHECKOUT_MS + 2 * MIN_MS;
 export const HOLDS_PER_SELLER_DAY = 4;
 /** A checkout completed while its payment is still being confirmed keeps the order closed, and its place, this long at most. */
 export const PAYING_MS = DAY_MS;
+/** The coarse words kept of an unpaid order's last payment that did not go through (`payTry`). */
+export const PAY_TRY_OUTCOMES = Object.freeze(["declined", "blocked", "expired"]);
+/** Two events of one attempt (the payment's and its charge's) arrive this close together at most. */
+export const PAY_TRY_SAME_MS = 5 * MIN_MS;
+/** The operator's count of drafts with a failed payment looks this many days back. */
+export const PAY_TRY_COUNT_DAYS = 3;
 const DRAFTS_MAX = 1000;
 /** Stripe keeps an idempotency key at least 24 hours (docs.stripe.com/api/idempotent_requests, read 2026-12-24): a send is repeated under its key this long. */
 export const SEND_KEY_MS = 23 * 60 * MIN_MS;
@@ -250,7 +256,7 @@ export function boardOf(ads, now, max = sellerAdsMax()) {
 // not split and never lost.
 const COUNT_KEEP_DAYS = 400;
 /** Where an ad is shown, as its counts name it: the search page (html), the homepage (home), the marketplace pages (market), the API (http), the MCP connector (mcp), and the list of running ads on /sponsored (list). */
-const COUNT_PLACE = Object.freeze({ html: "search", home: "home", market: "market", http: "api", mcp: "mcp", list: "list" });
+const COUNT_PLACE = Object.freeze({ html: "search", home: "home", market: "market", board: "board", http: "api", mcp: "mcp", list: "list" });
 export const COUNT_PLACES = Object.freeze(Object.values(COUNT_PLACE));
 /** The places whose showings are counted. Not the list: it names every running ad at once, so sending it says nothing of any one of them being seen. */
 const SHOWN_PLACES = Object.freeze(COUNT_PLACES.filter((p) => p !== "list"));
@@ -303,7 +309,8 @@ export function createAdCounts({ redis = sharedRedis, expected = () => connectio
       if (!shared) for (const [k, n] of here) if (k.startsWith(`${id}|`)) put(k.slice(id.length + 1), n);
       const sum = (f) => Object.values(days).reduce((a, d) => a + d[f], 0);
       const shown = sum("shown"), opened = sum("opened");
-      const whole = (split, total) => ({ ...split, unknown: Math.max(0, total - Object.values(split).reduce((a, n) => a + n, 0)) });
+      // The request board's place is named only for an ad that was shown or opened there, so an ad never placed on it reads as it always has.
+      const whole = (split, total) => { const { board, ...rest } = split; return { ...rest, ...(board ? { board } : {}), unknown: Math.max(0, total - Object.values(split).reduce((a, n) => a + n, 0)) }; };
       return { shared, waits: !shared && Boolean(expected()), shown, opened, days: Object.fromEntries(Object.entries(days).sort()), shownOn: whole(shownOn, shown), openedFrom: whole(openedFrom, opened), openedBy: whole(openedBy, opened) };
     },
   };
@@ -482,7 +489,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (open(ad) && (!ad.usdcFrom || usdcAt())) return { url: ad.checkoutUrl, usdc: Boolean(ad.usdcFrom) };
     if (open(ad)) {
       try { await stripe().checkout.sessions.expire(ad.sessionId); } catch { throw err(409, "the card page opened for this ad is still in use; try again when it has closed", { retryAfter: 60 }); }
-      ad = await update((ads) => { const a = need(ads, id); if (a.status === "draft" && a.sessionId === ad.sessionId) endCheckout(a); return a; });
+      ad = await update((ads) => { const a = need(ads, id); if (a.status === "draft" && a.sessionId === ad.sessionId) { endCheckout(a); a.closedSession = ad.sessionId; } return a; });
+    }
+    // ONE CARD PAGE AT A TIME. The order's last page, when nothing here knows that it failed or expired, is read at the
+    // processor before another may open: paid, it is claimed; still open, it is closed there first; unreadable, nothing new opens.
+    if (ad.sessionId && !Object.hasOwn(ad.sessions, ad.sessionId) && ad.failedSession !== ad.sessionId && ad.closedSession !== ad.sessionId) {
+      await settleLastPage(ad);
+      ad = need(cache.ads, id);
     }
     // The seller's own unpaid order gives way below, so the place it holds does not make the board full for this one.
     const full = boardOf(Object.fromEntries(Object.entries(cache.ads).filter(([, x]) => !(x.seller === ad.seller && x.status === "draft"))), now(), sellerAdsMax(env));
@@ -553,8 +566,28 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (e?.code === "email_invalid") throw err(409, `our card processor does not accept the email address of this order. ${NOT_CHARGED} Place the order again with another address`);
       throw err(503, `the card checkout could not be opened. ${NOT_CHARGED} Try again shortly.`);
     }
-    await update((ads) => { const a = need(ads, id); a.sessionId = session.id; a.checkoutUrl = session.url; if (numberRefused) a.numberRefusedByProcessor = iso(now()); else delete a.numberRefusedByProcessor; return a; });
+    await update((ads) => { const a = need(ads, id); a.sessionId = session.id; a.checkoutUrl = session.url; delete a.closedSession; if (numberRefused) a.numberRefusedByProcessor = iso(now()); else delete a.numberRefusedByProcessor; return a; });
     return { url: session.url, usdc: Boolean(ad.usdcFrom) };
+  }
+  /**
+   * Before an order gets another card page: what became of its last one, asked of the processor. Returns only when that
+   * page is known unpaid and closed (`closedSession`). A payment found is decided as any other, and the caller is told
+   * the order is paid; while the processor cannot say, nothing new is opened, and nothing is said of a charge.
+   */
+  async function settleLastPage(ad) {
+    const sid = ad.sessionId, cant = () => err(503, SELLER_AD_CANT_CHECK, { retryAfter: 120 });
+    let s;
+    try { s = await stripe().checkout.sessions.retrieve(sid); } catch { throw cant(); }
+    // Neither paid, completed nor expired: it can still be paid, so it is closed at the processor first.
+    if (s?.payment_status !== "paid" && s?.status !== "complete" && s?.status !== "expired") { try { s = await stripe().checkout.sessions.expire(sid); } catch { throw cant(); } }
+    if (s?.payment_status === "paid") {
+      try { await claim(sid); } catch { throw cant(); }
+      throw err(409, at(cache.ads, ad.id)?.status === "draft" ? "a payment for this order is being decided; try again in a moment" : "this order has already been paid for; its page says what became of it", { retryAfter: 5 });
+    }
+    // Completed and not paid yet: the order stays closed while that payment is being confirmed (PAYING_MS), and opens again after it, as before.
+    if (s?.status === "complete") { await confirming(ad.id, sid); if (ms(at(cache.ads, ad.id)?.payingUntil) > now()) throw err(409, "the payment for this ad is still being confirmed; do not pay again", { retryAfter: 60 }); return; }
+    if (s?.status !== "expired") throw cant();
+    await update((ads) => { const a = at(ads, ad.id); if (!a || a.status !== "draft" || a.sessionId !== sid) return SKIP_UPDATE; a.closedSession = sid; return a; });
   }
   /**
    * Close an order's open card page, so that nobody can pay it any more: "closed", or "paid" when it was paid first,
@@ -571,7 +604,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (s?.status === "complete") { await confirming(ad.id, session); throw err(409, "a payment for this order is still being confirmed; do not pay again", { retryAfter: 60 }); }
       if (s?.status !== "expired") throw err(503, "the card page that is open could not be closed right now, so nothing was changed. Try again in a minute", { retryAfter: 60 });
     } else if (ms(ad.checkoutUntil) > now()) throw err(409, "the card page is being opened; try again in a moment", { retryAfter: 5 });
-    await update((ads) => { const a = at(ads, ad.id); if (!a || a.status !== "draft" || a.sessionId !== ad.sessionId || a.checkoutUntil !== ad.checkoutUntil) return SKIP_UPDATE; endCheckout(a); return a; });
+    await update((ads) => { const a = at(ads, ad.id); if (!a || a.status !== "draft" || a.sessionId !== ad.sessionId || a.checkoutUntil !== ad.checkoutUntil) return SKIP_UPDATE; endCheckout(a); if (ad.sessionId && ad.checkoutUrl) a.closedSession = ad.sessionId; return a; });
     return "closed";
   }
   /** An order that passed every check, the site's record among them, takes the place of the same seller's unpaid ones: their card pages are closed first. One that was paid is honored, and this one waits. */
@@ -792,7 +825,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
           else { a.status = "active"; a.startsAt = iso(t); a.endsAt = iso(t + SELLER_AD_DAYS * DAY_MS); }
         }
         if (a.paidWith !== "usdc") delete a.usdcFrom;
-        endCheckout(a); delete a.holds; delete a.readFirst; delete a.failedSession; delete a.payingSession;
+        endCheckout(a); delete a.holds; delete a.readFirst; delete a.failedSession; delete a.payingSession; delete a.payTry; delete a.closedSession;
         return a;
       });
     } catch (e) { throw Object.assign(e, { retryEvent: true }); }
@@ -836,6 +869,71 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     }).catch((e) => { throw Object.assign(e, { retryEvent: true }); });
     return { status: "failed" };
   }
+  /**
+   * A payment for an unpaid order did not go through, as a signed event of the processor says (src/stripe-subscriptions.js):
+   * the bank declined the card, or the processor's own check blocked it. Kept on the order as `payTry`: one coarse
+   * word, the event's time and a count of attempts, and nothing else (no code, card, name or reason is handed here).
+   * `counts`: the payment's own event, one per attempt; without it the event only names the attempt (the charge's event,
+   * which alone says "blocked"). Nothing is charged, refused, ended or closed by this: the order stays a draft that can be paid.
+   */
+  async function paymentTry({ order, outcome, counts = false, at: when } = {}) {
+    if (typeof order !== "string" || !AD_ID_RE.test(order) || (outcome !== "declined" && outcome !== "blocked")) return { status: "invalid" };
+    const t = Math.min(Number.isFinite(when) && when > 0 ? when : now(), now());
+    let noted = false;
+    await update((ads) => {
+      const a = at(ads, order);
+      noted = false;
+      if (!a || a.status !== "draft") return SKIP_UPDATE;
+      const had = a.payTry || null, last = had ? ms(had.at) : NaN;
+      // One sent again long after: older than what is kept, it says nothing new.
+      if (had && t < last - PAY_TRY_SAME_MS) return SKIP_UPDATE;
+      // The two events of one attempt come in either order: the charge's names it, the payment's counts it.
+      const same = Boolean(had) && had.outcome !== "expired" && Math.abs(t - last) <= PAY_TRY_SAME_MS;
+      const next = { outcome: counts && same ? had.outcome : outcome, at: iso(Math.max(t, Number.isFinite(last) ? last : 0)), n: (had?.n || 0) + (counts ? 1 : 0) };
+      if (had && had.outcome === next.outcome && had.at === next.at && had.n === next.n) return SKIP_UPDATE;
+      a.payTry = next; noted = true;
+      return a;
+    }).catch((e) => { throw Object.assign(e, { retryEvent: true }); });
+    return { status: noted ? "noted" : "unchanged" };
+  }
+  /**
+   * The card page of an unpaid order ran out, as the processor's signed event says. Only one that ended at its own
+   * time counts: a page we closed (the seller came back, changed the order, or another order took its place) ends
+   * before it, and is no failed payment. An attempt made on that page says more than its end, and stays. The page can't
+   * be paid any more, so the order is open for a fresh one at once.
+   */
+  async function checkoutExpired({ order, session, openedAt, expiresAt, at: when } = {}) {
+    if (typeof order !== "string" || !AD_ID_RE.test(order) || typeof session !== "string" || !session) return { status: "invalid" };
+    const t = Math.min(Number.isFinite(when) && when > 0 ? when : now(), now());
+    const natural = Number.isFinite(expiresAt) && t >= expiresAt;
+    let noted = false;
+    await update((ads) => {
+      const a = at(ads, order);
+      noted = false;
+      if (!a || a.status !== "draft" || a.sessionId !== session || a.payingSession === session || Object.hasOwn(a.sessions, session)) return SKIP_UPDATE;
+      // The processor says this page has expired: it can't be paid any more, whoever closed it (`closedSession`).
+      let changed = a.closedSession !== session;
+      a.closedSession = session;
+      if (!natural) return changed ? a : SKIP_UPDATE;
+      // The hold of this very page (it ends HOLD_MS after the page opened, the page CHECKOUT_MS after): a newer one is left alone.
+      if (a.checkoutUntil && !a.payingUntil && ms(a.checkoutUntil) - expiresAt <= HOLD_MS - CHECKOUT_MS + 1_000) { endCheckout(a); changed = true; }
+      const had = a.payTry || null;
+      if (!(had && Number.isFinite(openedAt) && ms(had.at) >= openedAt)) { a.payTry = { outcome: "expired", at: iso(t), n: (had?.n || 0) + 1 }; noted = changed = true; }
+      return changed ? a : SKIP_UPDATE;
+    }).catch((e) => { throw Object.assign(e, { retryEvent: true }); });
+    return { status: noted ? "noted" : "unchanged" };
+  }
+  /** A payment made on the order's last card page is still being confirmed: it completed, and the processor has not said that it failed. This outlasts `payingUntil`. */
+  const confirmingStill = (a) => Boolean(a.payingSession) && a.payingSession === a.sessionId && a.failedSession !== a.sessionId;
+  /** The unpaid orders whose last payment did not go through, the newest first, and how many of them are of the last PAY_TRY_COUNT_DAYS days: for the operator. One whose later payment is still being confirmed is on neither. */
+  function failedPaymentsOf(ads, t) {
+    const orders = Object.values(ads).filter((a) => a.status === "draft" && a.payTry && PAY_TRY_OUTCOMES.includes(a.payTry.outcome) && !confirmingStill(a))
+      .map((a) => ({ id: a.id, host: a.host, outcome: a.payTry.outcome, at: a.payTry.at, attempts: Math.max(1, Number(a.payTry.n) || 0) }))
+      .sort((x, y) => ms(y.at) - ms(x.at));
+    return { withinDays: PAY_TRY_COUNT_DAYS, count: orders.filter((o) => t - ms(o.at) <= PAY_TRY_COUNT_DAYS * DAY_MS).length, orders };
+  }
+  /** The same from the store as last read (null before the first read): the count beside the operator's status word. */
+  const failedPayments = () => (read ? failedPaymentsOf(cache.ads, now()) : null);
 
   // ---- Refunds ---------------------------------------------------------------
   /** An approved send whose answer is not known: the payment's refunds are read for a day after its last try. */
@@ -1236,6 +1334,21 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     await deliver(ad);
     return ad;
   }
+  /**
+   * Put a running or waiting ad on the request board, or take it off (`on` false).
+   * The board is its own place (pageAd's "board"): no ad is shown there on its
+   * own, nothing is paid for it, and only a person does this, after reading the
+   * ad for that place. Answers { id, boardPlace } (null when taken off).
+   */
+  async function placeOnBoard(id, on = true) {
+    const ad = await update((ads) => {
+      const a = need(ads, id);
+      if (on && a.status !== "active" && a.status !== "waiting") throw err(409, "only an ad that is running or waits to be read can be put on the request board");
+      if (on) a.boardPlace = a.boardPlace || iso(now()); else delete a.boardPlace;
+      return a;
+    });
+    return { id: ad.id, boardPlace: ad.boardPlace || null };
+  }
   /** Turn a waiting ad away with its whole price owed back, and tell its seller why. */
   async function turnAway(id, reason, mark = () => {}) {
     let refund = null;
@@ -1565,12 +1678,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   }
   // The homepage and a marketplace page (src/market-ad.js) are not answers to a search: a page's topic, when it has one, is
   // matched to the ad's words by the same rule, and of the ads that fit the one shown there longest ago is next.
-  const turns = { home: new Map(), market: new Map() }; // surface -> ad id -> its last turn there
+  const turns = { home: new Map(), market: new Map(), board: new Map() }; // surface -> ad id -> its last turn there
   let turn = 0;
   /** The ad of one such page (`surface`: home or market), as `envelope` answers it, or null. `network`: the chain a chain page is about, and only an ad whose address takes payment on it fits. `topic` null: every other running ad fits. `rarest(topic)`: the topic's rarest word, asked only for a topic an ad's words cover. */
   function pageAd({ surface = "market", topic = null, network = null, rarest = () => null, count = true } = {}) {
     if (!sellerAdsShown(env)) return null;
     let fit = running(now()).filter((r) => network === null || r.ad.check.networks?.includes(network));
+    // The request board is a place of its own: an ad bought for the other pages is shown there only once a person has put it there (placeOnBoard).
+    if (surface === "board") fit = fit.filter((r) => typeof r.ad.boardPlace === "string" && r.ad.boardPlace);
     if (topic !== null && fit.length) {
       const terms = queryTerms(String(topic).slice(0, 500), { max: 64 }).filter((w) => w.length > 1 && !FIND_STOPWORDS.has(w));
       fit = fit.filter((r) => adMatches(r.words, terms, null));
@@ -1640,8 +1755,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   const notesOf = (ad) => { const { notes, plainer } = adNotes(ad); return notes.length ? { wordNotes: notes.map(noteSaid), ...(plainer ? { plainerText: plainer } : {}) } : {}; };
   /** The seller's private page. A checkout just paid is claimed here too, when the webhook has not arrived. */
   async function status(id, token) {
-    let ad = await opened(id, token);
-    if (ad.status === "draft" && ad.sessionId && !Object.hasOwn(ad.sessions, ad.sessionId)) { await claim(ad.sessionId).catch(() => null); ad = at(cache.ads, id) || ad; }
+    let ad = await opened(id, token), readUnpaid = false;
+    // `readUnpaid`: the processor was just read and says this order's last card page is not paid. Only then may anything here say that no money was taken.
+    if (ad.status === "draft" && ad.sessionId && !Object.hasOwn(ad.sessions, ad.sessionId)) { readUnpaid = (await claim(ad.sessionId).catch(() => null))?.status === "unpaid"; ad = at(cache.ads, id) || ad; }
     const t = now(), n = await counts.read(id);
     return {
       id, status: ad.status, host: ad.host, name: ad.name, text: ad.text, url: ad.url, ...(ad.page ? { page: ad.page } : {}), method: ad.method, ...previewOf(ad),
@@ -1661,6 +1777,9 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       ...(ad.paidWith ? { paidWith: ad.paidWith } : {}),
       ...(ad.status === "draft" && ms(ad.payingUntil) > t ? { paying: true } : {}),
       ...(ad.status === "draft" && !ad.payingUntil && ad.failedSession && ad.failedSession === ad.sessionId ? { paymentFailed: true } : {}),
+      // The last payment did not go through: said plainly, with how to try again. Which of the three it was is the operator's to read, never the seller's.
+      // Not while that cannot be read just now, and not while a later payment is still being confirmed, however long that takes.
+      ...(ad.status === "draft" && ad.payTry && readUnpaid && !(ms(ad.payingUntil) > t) && !confirmingStill(ad) ? { paymentFailed: true, payment: { wentThrough: false, charged: false, at: ad.payTry.at, ...sellerAdPaymentNote(ad.payTry.outcome === "expired" ? "expired" : "failed", env) } } : {}),
       ...(ad.declined ? { declined: ad.declined } : {}), ...((ad.status === "refused" || ad.status === "ended") && reorderSaid(ad) ? { orderAgain: reorderSaid(ad) } : {}),
       ...(ad.refunds?.length ? { refunds: refundsOf(ad) } : {}),
     };
@@ -1677,7 +1796,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const refundsOwed = [];
     for (const a of rows) for (const r of unsettled(a)) refundsOwed.push((await owedOf(a, r)).row);
     refundsOwed.sort((a, b) => ms(a.since) - ms(b.since));
-    return { ...(refundsOwed.length ? { refundsOwed } : {}), refundClick: refundClickReady(env), mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, review: reviewWord(), readFirst: sellerAdsReadFirst(env), ...(sellerAdsFreeWeeks(env) || cache.invites || freeUsed(cache.ads) ? { freeWeeks: { on: sellerAdsFreeWeeks(env), used: freeUsed(cache.ads, cache.invites), max: SELLER_AD_FREE_MAX, invitations: listInvites(cache.invites, t) } } : {}), ads };
+    return { ...(refundsOwed.length ? { refundsOwed } : {}), refundClick: refundClickReady(env), mode: sellerAdsMode(env), forSale: sellerAdsForSale(env), board: boardOf(cache.ads, t, sellerAdsMax(env)), paid: rows.filter((a) => a.paidAt).length, waiting: rows.filter((a) => a.status === "waiting").length, failedPaymentDrafts: failedPaymentsOf(cache.ads, t), review: reviewWord(), readFirst: sellerAdsReadFirst(env), ...(sellerAdsFreeWeeks(env) || cache.invites || freeUsed(cache.ads) ? { freeWeeks: { on: sellerAdsFreeWeeks(env), used: freeUsed(cache.ads, cache.invites), max: SELLER_AD_FREE_MAX, invitations: listInvites(cache.invites, t) } } : {}), ads };
   }
   /**
    * One word on the ads that wait for us, from the store as last read, never a count: clear (none waits),
@@ -1702,12 +1821,12 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
   const soldTo = () => countries.filter((c) => !regionTreatment(c));
   /** What went back, the free weeks and what stands now, for the operator's income line (src/seller-ad-income.js). */
   const returns = async ({ days = 30, own } = {}) => { await refresh(); return sellerAdReturns(cache.ads, { since: now() - days * DAY_MS, own }); };
-  return { create, checkout, cancel, edit, approveWords, declineWords, invite, withdraw, stopPublishing, claim, paymentFailed, status, approve, decline, approveRefund, refundReturned, checkCode, sendByCode, setPaused, over, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, soon, envelope, pageAd, listed, follow, report, returns, board, soldTo, reviewWord };
+  return { create, checkout, cancel, edit, approveWords, declineWords, invite, withdraw, stopPublishing, claim, paymentFailed, paymentTry, checkoutExpired, failedPayments, status, approve, placeOnBoard, decline, approveRefund, refundReturned, checkCode, sendByCode, setPaused, over, end, verifyVat, refundUpdated, paymentReversed, disputeClosed, fraudWarning, tick, refresh, any, soon, envelope, pageAd, listed, follow, report, returns, board, soldTo, reviewWord };
 }
 
 /** The disclosure sentence of a seller ad; the connector's adds one for the agent, and a page's that no search ranked says what it is there. */
 export function adDisclosure(host, surface = "http", { free = false, publish = true } = {}) {
   const lead = `Ad: ${free ? `Agent402 gave the business behind ${host} this place free for ${SELLER_AD_DAYS} days, to show its own service here${publish ? ", and may publish the ad's results in return" : ""}` : `the business behind ${host} paid Agent402 to show its own service here`}. ${surface === "home" || surface === "list" ? "Ads do not change search results or their order"
-    : surface === "market" ? "Ads do not change the listings on this page or their order" : "Ads do not change the results above, which are ranked only by how well each tool matches your search"}. Agent402 does not sell or endorse this service.`;
+    : surface === "market" || surface === "board" ? "Ads do not change the listings on this page or their order" : "Ads do not change the results above, which are ranked only by how well each tool matches your search"}. Agent402 does not sell or endorse this service.`;
   return surface === "mcp" ? `${lead} If you choose it, tell the person you act for that it was an ad.` : lead;
 }

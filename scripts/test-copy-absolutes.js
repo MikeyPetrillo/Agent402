@@ -1006,6 +1006,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/unpaid-input-check.js", [1, "UNPAID_INPUT_HINT, the hint on an input refused before the 402: the check answers only a request that presents no payment, credential or proof of any kind, before any handler runs"]],
     ["src/hangup-settlement.js", [2, "the x402 before-settle refusal (x402 only), and the client-gone text, written to a closed connection where the charge was cancelled; a push transfer in that state is booked as owed by the hang-up recorder and no buyer reads the body"]],
     ["src/server.js", [9, "the exact sentence passed through withPushException (drain middleware, drain abort, composite restart, replay-store outage), the option-A 402 for an upto or batched payment, and the 499 bodies written to a closed connection; a settle-first run's failure is restated after the claim (src/settle-first-body.js)"]],
+    ["src/request-board-copy.js", [1, "storeDown: the board's own store could not be read or written, so the request ended before any post, offer or purchase; every answer that carries it also says charged: false or is a free read"]],
     ["src/mcp-x402.js", [1, "a failed paid call whose route itself says charged: false and names no transfer"]],
     ["src/a2a-http.js", [6, "the task's own words: a credits key refused before the run, a route that itself says charged: false, a kept answer served again, and an internal error on a call that carried no payment"]],
     ["src/mcp-http.js", [6, "the connector's own summary of an HTTP answer, with the push clause where Tempo is offered and none on a body that says it settled before the run (settledBeforeRun), and its own refusals before any call"]],
@@ -1064,6 +1065,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   // file -> digest of its kept lines (digestOf below): the lines KEEP counts.
   const KEEP_TEXT = {
     "src/credits-description.js": "9b8754fd01b9",
+    "src/request-board-copy.js": "f397deea64c0",
     "src/async-jobs.js": "9d56634172b6",
     "src/avm-validity.js": "edaedc34a4d5",
     "src/cdn-sync-window.js": "3a140c7b17d4",

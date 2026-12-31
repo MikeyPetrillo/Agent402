@@ -3,9 +3,11 @@
 // has no accounts, so there is genuinely little to say.
 import { PAIR_EXCLUDE_MS } from "./router-people-delivery.js";
 import { xReplyWatchPrivacyItem, withXReplyWatchDate } from "./x-reply-watch.js";
+import { freePreviewPrivacyItem, withFreePreviewDate } from "./seller-free-preview-legal.js";
 import { walletPayPrivacySentence, withWalletPayDate } from "./wallet-pay.js";
 import { lastAnswerPrivacySentence, withLastAnswerDate } from "./credits-last-answer.js";
 import { a2aPrivacyItem, withA2aDate } from "./a2a-legal.js";
+import { receiptLogPrivacyItem, withReceiptLogDate } from "./receipt-log-legal.js";
 import { PAYMENT_REFUSAL_RETENTION_DAYS } from "./payment-refusals.js";
 import { keepDaysOf as routerCallKeepDays } from "./router-calls.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
@@ -43,11 +45,13 @@ import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
 import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { returningWalletEnabled, returningWalletDataHandling, WALLET_HINT_HEADER } from "./returning-wallet.js";
 import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
+import { requestBoardPrivacyItem, withRequestBoardDate } from "./request-board-legal.js";
 import { sponsoredPrivacyItem, withSponsoredDate } from "./sponsored-listing-copy.js";
 import { sellerAdsShown } from "./sponsored-switch.js";
 import { PAGE_VIEW_COUNT_PRIVACY } from "./ad-audience-copy.js";
 import { activityOn } from "./listing-activity.js";
 import { ACTIVITY_PRIVACY } from "./listing-activity-copy.js";
+import { weeklyNotePrivacyItem, weeklyNoteRetentionSentence, weeklyNoteSearchersSentence, searchCountsAppearIn, withWeeklyNoteDate } from "./seller-weekly-note-legal.js";
 import { newsletterPrivacyItem, newsletterCounterWords, newsletterRetentionSentence, addressFormsWords, newsletterMailProviderWords, newsletterConsentWords, withNewsletterDate } from "./newsletter-copy.js";
 import { formInboxPrivacyItem, formInboxRetentionSentence, withFormInboxDate } from "./form-inbox-copy.js";
 import { blockingDomainsPrivacyItem, withBlockingDomainsDate } from "./blocking-domains-copy.js";
@@ -298,12 +302,12 @@ so every claim below is verifiable in code.</p>
     an entry leaves the board after ${WISH_STALE_DAYS} days without a repeat;` : `. ${demandBoardNotice({ since: textDateInWords(demandTextSince), staleDays: WISH_STALE_DAYS, help: COMPANY_MAILBOXES.operator })}`}</li>
     <li>for a search on <code>/api/find</code>, <code>/.well-known/search</code> or the connector's <code>catalog.find</code>, we add one to
     that day's count for its topic, from a fixed list in our own words, and for whether a tool matched. We keep only those
-    numbers, never your words or anything about who searched, and they can appear in a paid report. Add <code>record=false</code> to such a search (<code>record: false</code> on the connector) and we do not put its words on our demand board, count its topic or add to a seller's total. We still count it in our overall totals and request limits, and may hold its answer for a minute to speed up repeats. It does not apply to <code>/api/wish</code>. We delete each day's numbers after ${wishRetentionDays()} days;</li>
+    numbers, never your words or anything about who searched, and they can appear in ${searchCountsAppearIn()}.${weeklyNoteSearchersSentence()} Add <code>record=false</code> to such a search (<code>record: false</code> on the connector) and we do not put its words on our demand board, count its topic or add to a seller's total. We still count it in our overall totals and request limits, and may hold its answer for a minute to speed up repeats. It does not apply to <code>/api/wish</code>. We delete each day's numbers after ${wishRetentionDays()} days;</li>
     <li>a call sent with <code>Prefer: respond-async</code>, and a long call the MCP connector runs as a
     task or answers with a link, keeps its result (up to ${jobs.maxSize}, or ${jobs.mediaMaxSize} for a generated video or image) under the job or task id so you can fetch it, and a random key
     for the run that the sales ledger also books on the sale made for it, so a run a restart cut off can be checked
     against its own sale; the record is deleted ${jobs.keptFor} after the job was created, and until then anyone who has a result's link can open it. It is stored in the state database, so a nightly backup
-    made inside that time copies it (see Backups below);</li>${a2aPrivacyItem()}
+    made inside that time copies it (see Backups below);</li>${a2aPrivacyItem()}${receiptLogPrivacyItem()}
     <li>a job or task you start with a job-done notice keeps what the notice needs in the server's memory only,
     never in the job record, the state database or a backup: a notify URL (the <code>X-Agent402-Notify-Url</code>
     header, or the connector's <code>org.agent402/notify-url</code>), or, for a job paid with a card-credits key
@@ -623,7 +627,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   review. We keep, for ${AWS_UNANSWERED_KEEP_DAYS} days, each AWS
   payment that bought no answer (the payment id, the tool, the times, the status, the attempts left and the list
   price), so it can be reviewed and adjusted through AWS.</li>
-` : ""}${upstreamKeyPrivacyItem()}${sponsoredPrivacyItem()}${formInboxPrivacyItem()}${blockingDomainsPrivacyItem()}  <li><b>Payment metadata.</b> Beyond what the payment protocol needs to verify and settle a payment, our
+` : ""}${upstreamKeyPrivacyItem()}${sponsoredPrivacyItem()}${formInboxPrivacyItem()}${requestBoardPrivacyItem()}${blockingDomainsPrivacyItem()}  <li><b>Payment metadata.</b> Beyond what the payment protocol needs to verify and settle a payment, our
   code reads these fields of a payment: the signed payer wallet address (already public on-chain), the
   scheme and network it settles on, the optional <code>payment-identifier</code> (used as an idempotency key
   and kept with the cached answer for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes),${walletHint ? ` the wallet address a request names in the
@@ -686,7 +690,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   or document being deleted or expiring, the entries that name it lose the key name and values (the wallet,
   action and time stay, so the log still verifies), and a namespace with no keys, documents or grants left
   loses its whole log.</li>
-  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries an unsubscribe link to a page whose button ends the alert and stops all email (opening the link alone changes nothing), and the one-click unsubscribe a mail app offers does the same. We do not use the address for anything else and do not share it.</li>${newsletterPrivacyItem()}
+  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries an unsubscribe link to a page whose button ends the alert and stops all email (opening the link alone changes nothing), and the one-click unsubscribe a mail app offers does the same. We do not use the address for anything else and do not share it.</li>${newsletterPrivacyItem()}${weeklyNotePrivacyItem()}
 </ul>
 
 <h2 id="third-parties">Third parties</h2>
@@ -717,7 +721,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   A candidate seller may receive a request's inputs unpaid before we pay it, sometimes more than once:
   to check that it can serve the request and to read its price.</li>
   <li>Some tools return public information about people, such as posts on X${companiesHouseOn ? ", or the officers and persons with significant control on the UK Companies House register (as the register publishes them, with a month and year of birth and never a day). The <code>uk-company</code> tools send the company number or search text to the Companies House API" : ""}. We keep those answers only in the short caches described above. If
-  you appear in one and want to object, write to <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</li>${xReplyWatchPrivacyItem()}
+  you appear in one and want to object, write to <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</li>${xReplyWatchPrivacyItem()}${freePreviewPrivacyItem()}
   <li>Card payments and subscriptions are processed by Stripe; transactional email (report links,
   monitor and free alerts) is sent through ZeptoMail, with Resend as a fallback.${newsletterMailProviderWords()} Report products read public sources named in each
   report (for example SEC EDGAR, openFDA, DNS and certificate-transparency logs, public blockchain
@@ -756,7 +760,7 @@ tax ID or history), which is deleted seven years after the last use, the period 
 a balance reported to North Carolina as unclaimed property, the record is neither reduced nor deleted sooner than five years after that report). Within
 the first period a deletion request removes what tax records do not need.${creditsHoldersServed() ? ` A balance page session is deleted when it ends (${sessionIdleWords()} without use, ${sessionMaxWords()} at most, or when you sign out), a sign-in code when it is used or expires, and the record of a used sign-in link when the link would have expired (${signInLifeWords()}).` : ""}
 Free-alert records keep your email until you unsubscribe, when the address is
-removed; an unconfirmed signup is deleted after three days.${newsletterRetentionSentence()} Follow-up email records delete the address
+removed; an unconfirmed signup is deleted after three days.${newsletterRetentionSentence()}${weeklyNoteRetentionSentence()} Follow-up email records delete the address
 as soon as the last follow-up is sent, when you stop them or buy again, or after ${MAX_SEND_FAILURES} failed deliveries
 in a row, and in any case ${DAYS(ADDRESS_MAX_AGE_MS)} days after the purchase; the rest of the record (the
 product and the subject you asked about) is deleted ${DAYS(RECORD_KEEP_MS)} days after the purchase. Memory audit-log
@@ -864,5 +868,5 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/privacy", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withA2aDate(withNewsletterDate(withDemandTextDate(withCreditsPurchaseDate(withWalletPayDate(withLastAnswerDate(withXReplyWatchDate(withBlockingDomainsDate(withFormInboxDate(withSponsoredDate(withRepresentativesDate(withUpstreamKeyDate(withDirectUpstreamDate(withPublicIndexDate(withConnectorDate(withCreditsSalesDate(page))))))))))) ))))) });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/privacy", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withReceiptLogDate(withRequestBoardDate(withFreePreviewDate(withWeeklyNoteDate(withA2aDate(withNewsletterDate(withDemandTextDate(withCreditsPurchaseDate(withWalletPayDate(withLastAnswerDate(withXReplyWatchDate(withBlockingDomainsDate(withFormInboxDate(withSponsoredDate(withRepresentativesDate(withUpstreamKeyDate(withDirectUpstreamDate(withPublicIndexDate(withConnectorDate(withCreditsSalesDate(page))))))))))) ))))), { records: true })), { page: "privacy" })) });
 }

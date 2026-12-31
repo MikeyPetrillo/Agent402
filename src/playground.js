@@ -83,7 +83,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .pg-right{flex:1;min-width:0}
   @media(max-width:760px){.pg-wrap{flex-direction:column}.pg-left,.pg-right{flex:none;width:100%}}
   .pg-label{display:block;font-size:var(--fs-sm);font-weight:500;color:var(--ink);margin:0 0 var(--sp-1)}
-  .pg-note{margin:0 0 var(--sp-3h);padding:var(--sp-3) var(--sp-3h);border:1px solid var(--hairline);border-left:3px solid var(--warn);border-radius:var(--radius);background:var(--card);font-size:var(--fs-base);line-height:1.55;color:var(--ink)}
+  .pg-note{margin:0 0 var(--sp-3h);padding:var(--sp-3) var(--sp-3h);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);font-size:var(--fs-base);line-height:1.55;color:var(--ink)}
   .pg-note a{color:var(--accent)}
   .pg-search{width:100%;padding:var(--sp-2) var(--sp-3h);border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-base);outline:none;font-family:var(--font-body)}
   .pg-search:focus{border-color:var(--accent)}

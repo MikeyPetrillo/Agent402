@@ -1,6 +1,6 @@
 {
   "name": "agent402-tollbooth",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Agent402 tollbooth, the sell side of Agentic Finance: self-hostable pay-per-crawl middleware that charges AI bots per request over x402 or MPP, or takes proof-of-work, while humans browse free.",
   "type": "module",
   "main": "index.js",

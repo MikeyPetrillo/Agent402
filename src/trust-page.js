@@ -29,6 +29,7 @@ import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
 import { proseHtml } from "./prose-html.js";
 import { cdnRumOn } from "./cdn-rum.js";
 import { newsletterTrustRows } from "./newsletter-copy.js";
+import { weeklyNoteTrustRows } from "./seller-weekly-note-legal.js";
 import { pushAll } from "./spread-safe.js";
 export { BREACH_NOTICE_SENTENCE };
 
@@ -58,6 +59,7 @@ export function trustSubprocessors() {
   // does not list it (controllerOnly, src/dpa.js dpaSubprocessors).
   if (cdnRumOn()) rows.push({ category: "Page-speed measurement", name: "Cloudflare Web Analytics", providers: ["Cloudflare Web Analytics"], controllerOnly: true, gets: "For a visitor outside the EU, the EEA, the UK and Switzerland: the page opened, the page that linked to it, the country, device type, browser and operating system, and the page's load and performance timings, collected without cookies" });
   pushAll(rows, newsletterTrustRows());
+  pushAll(rows, weeklyNoteTrustRows());
   if (gatewayOfferPublic()) rows.push({ category: "Batched payments", name: "Circle Gateway", providers: ["Circle Gateway"], gets: "A batched payment, verified and settled off chain" });
   return rows;
 }

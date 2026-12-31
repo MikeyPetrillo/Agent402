@@ -1,3 +1,4 @@
+import { freePreviewOn, FREE_PREVIEW_LLMS_LINE } from "./seller-free-preview-copy.js";
 import { requestNotice, searchNotice } from "./demand-notices.js";
 import { bundledDocsShown, isHostedService, operatorIdentity } from "./operator-identity.js";
 import { maxOf, minOf } from "./spread-safe.js";
@@ -10,6 +11,7 @@ import { gatewayProductSentence } from "./gateway-product-copy.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
 import { RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { CONFORMANCE_PATH } from "./conformance-path.js";
+import { receiptLogListed, RECEIPT_LOG_PAGE_PATH, RECEIPT_LOG_LIST_PATH } from "./receipt-log-switch.js";
 import { GUIDE_SITE, GUIDE_SITE_NAME, guideText } from "./ask402-links.js";
 import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { TOOL_RELIABILITY_PATH, TOOL_RELIABILITY_WINDOW_HOURS, TOOL_RELIABILITY_MIN_SAMPLE, toolReliabilityEnabled } from "./tool-reliability.js";
@@ -19,6 +21,8 @@ import { networkPriceFloors } from "./network-floors.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
 import { publicPremiumClause as premiumClause, capDroppedSentence } from "./public-networks.js";
 import { a2aEnabled, A2A_PATH, A2A_VERSION } from "./a2a-switch.js";
+import { requestBoardOn, BOARD_PAGE_PATH, BOARD_FEED_PATH } from "./request-board-switch.js";
+import { BOARD_LLMS_LINE, BOARD_LLMS_SHORT } from "./request-board-copy.js";
 import { erc8004AgentId, ERC8004_IDENTITY_REGISTRY } from "./tools/a2a-card.js";
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, POW_DIFFICULTY } from "./pow.js";
@@ -396,6 +400,8 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/how-to-pay`, priority: "0.9" },
     // Listed only while a Lightning wire is on (src/lightning-page.js); off, the page is not served.
     ...(lightningPageOffered() ? [{ loc: `${baseUrl}${LIGHTNING_PAGE_PATH}`, priority: "0.7" }] : []),
+    // Listed only while the request board is on (src/request-board-switch.js); off, the page is not served.
+    ...(requestBoardOn() ? [{ loc: `${baseUrl}${BOARD_PAGE_PATH}`, priority: "0.7" }] : []),
     { loc: `${baseUrl}/speech`, priority: "0.8" },
     { loc: `${baseUrl}/weather`, priority: "0.9" },
     { loc: `${baseUrl}/memory`, priority: "0.8" },
@@ -416,6 +422,8 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/accessibility`, priority: "0.4" },
     { loc: `${baseUrl}/wholesale`, priority: "0.6" },
     { loc: `${baseUrl}/trust`, priority: "0.6" },
+    // The receipt log's page, only while RECEIPT_LOG is on (src/receipt-log-switch.js).
+    ...(receiptLogListed(receiptsServed()) ? [{ loc: `${baseUrl}${RECEIPT_LOG_PAGE_PATH}`, priority: "0.5" }] : []),
     { loc: `${baseUrl}/crawler`, priority: "0.5" },
     { loc: `${baseUrl}/company`, priority: "0.7" },
     { loc: `${baseUrl}/refunds`, priority: "0.5" },
@@ -832,7 +840,8 @@ ${flatTiersLine()}
 - [/api/mpp-index](${baseUrl}/api/mpp-index): the MPP seller index (live-verified WWW-Authenticate: Payment sellers with the payment offers their real 402 makes: method, recipient, currency, chain)
 - [/api/mpp-leaderboard](${baseUrl}/api/mpp-leaderboard): on-chain ranking of MPP sellers by inbound USDC.e transfers on Tempo to their live recipient (window, distinct payers, volume; \`routable\` = the router will pay them)
 - [/api/x402-stats](${baseUrl}/api/x402-stats): the x402 ecosystem in figures as JSON (page: [/x402-stats](${baseUrl}/x402-stats)): sellers and tools from the open index, and \`chains\`, one row per chain we accept with its 7-day settlement count, or \`counted: false\` and a \`reason\` when no reading is in hand
-- [/.well-known/x402](${baseUrl}/.well-known/x402): one-fetch service manifest (identity, payment options, capability map, MCP, trust signals)${a2aEnabled() ? `
+- [/.well-known/x402](${baseUrl}/.well-known/x402): one-fetch service manifest (identity, payment options, capability map, MCP, trust signals)${requestBoardOn() ? `
+- [${BOARD_FEED_PATH}](${baseUrl}${BOARD_FEED_PATH}): ${BOARD_LLMS_LINE}; the page is [${BOARD_PAGE_PATH}](${baseUrl}${BOARD_PAGE_PATH})` : ""}${a2aEnabled() ? `
 - [/.well-known/agent-card.json](${baseUrl}/.well-known/agent-card.json): our A2A ${A2A_VERSION} agent card (also at /.well-known/agent.json). It names one endpoint, JSON-RPC at \`POST ${baseUrl}${A2A_PATH}\`: send a text message to find tools, or a data part \`{"tool": "<slug>", "input": {...}}\` to run one and get its result as the task's artifact. A credits key pays a task that waits only with the data part \`{"pay": true}\` ([/docs/A2A](${baseUrl}/docs/A2A))` : ""}
 - [/mcp/server-card](${baseUrl}/mcp/server-card): our MCP server card (also at /.well-known/mcp/server-card.json) - name, version and the streamable HTTP endpoint at /mcp, as the connector reports them at initialize. Each listed tool's definition fingerprint (sha256, the same value as its tools/list \`_meta["tools.agent402/fingerprint"]\`) is at [/mcp/fingerprints.json](${baseUrl}/mcp/fingerprints.json), also linked from the card: pin it when a tool is approved and review the tool again when it changes
 - [/.well-known/agent-registration.json](${baseUrl}/.well-known/agent-registration.json): our ERC-8004 registration file. ${erc8004AgentId(baseUrl) ? `The identity is agent ${erc8004AgentId(baseUrl)} in the registry at ${ERC8004_IDENTITY_REGISTRY.chain}:${ERC8004_IDENTITY_REGISTRY.address}, owned by the wallet our 402s name as payTo, and the` : "The"} file lists every way to reach us with x402Support declared
@@ -896,7 +905,7 @@ ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations
 ## Sell to agents
 - [/sell](${baseUrl}/sell): list your own x402 or MPP endpoint, free: buyers find it through \`/api/find\` and \`/api/route\`, and \`GET /api/index?seller=<host>\` shows how it reads
 - [/marketplace/seller/<host>](${baseUrl}/marketplace/seller): a seller's own listing status as a page (last read, routes, networks, reputation, router verdict, how to ask for a re-check); [/sell/status-words](${baseUrl}/sell/status-words) explains every status word and what to do about it
-- \`POST /api/index/register\` with \`{"origin":"https://..."}\` submits an x402 origin; \`POST /api/mpp-index/register\` an MPP one
+- \`POST /api/index/register\` with \`{"origin":"https://..."}\` submits an x402 origin; \`POST /api/mpp-index/register\` an MPP one${freePreviewOn() ? `\n${FREE_PREVIEW_LLMS_LINE}` : ""}
 - \`POST /api/index/validate\` checks a pasted manifest, OpenAPI document or 402 answer with the registration's own checks, free: nothing is fetched or listed, so a localhost or testnet build can be checked first. \`POST /api/index/check\` with \`{"origin":"https://..."}\` runs them on the live origin, still listing nothing
 - \`POST /api/index/owner-choice\` with \`{"origin":"https://..."}\` reads the one word the origin serves at \`/.well-known/agent402-removal.txt\` (\`remove\`, \`list-only\` or \`listed\`) and applies it: a seller removes its own listing, or stays listed while the router does not buy from it, with no email
 - [/tollbooth](${baseUrl}/tollbooth): charge AI crawlers per request on your own site, with the open-source agent402-tollbooth${((l) => (l ? `\n- ${l}` : ""))(sellerAdMentionText(baseUrl))}
@@ -921,7 +930,8 @@ ${toolSections}
 - [Trust](${baseUrl}/trust): subprocessors, what is stored and where, encryption, nightly backups and restore tests, incident response
 - [Conformance](${baseUrl}${CONFORMANCE_PATH}): per payment rail, the protocol features this server implements (settle after the answer, idempotency key, payment-identifier, replay guard, refund on a charged failure, hang-up forgiveness, payer sanctions screening, receipts) and the refund terms as data, computed from the serving code at each request
 - [Refund terms](${baseUrl}${REFUND_TERMS_PATH}): per payment rail, whether an error answer is charged, whether a hang-up is forgiven and how a charged failure is repaid, with the refund ledger, credits and card report rules, computed from the serving code
-${toolReliabilityEnabled() ? `- [Per-tool reliability](${baseUrl}${TOOL_RELIABILITY_PATH}): every tool's success rate and p50/p95 latency over the last ${TOOL_RELIABILITY_WINDOW_HOURS / 24} days, each marked measured or not enough data (below ${TOOL_RELIABILITY_MIN_SAMPLE} calls)
+${receiptLogListed(receiptsServed()) ? `- [Receipt log](${baseUrl}${RECEIPT_LOG_PAGE_PATH}): one root a day over the receipts this server logged, published daily in the public repository, so a receipt can be checked later with no request here; the list as JSON is at ${RECEIPT_LOG_LIST_PATH}, and a receipt's holder gets its proof by sending the receipt
+` : ""}${toolReliabilityEnabled() ? `- [Per-tool reliability](${baseUrl}${TOOL_RELIABILITY_PATH}): every tool's success rate and p50/p95 latency over the last ${TOOL_RELIABILITY_WINDOW_HOURS / 24} days, each marked measured or not enough data (below ${TOOL_RELIABILITY_MIN_SAMPLE} calls)
 ` : ""}${isHostedService(baseUrl) ? `- [Company](${baseUrl}/company): Havok Holdings LLC, what it sells, where the proof is, role mailboxes
 - [Press](${baseUrl}/press): press kit: how to write the name, logo and social card files, the press contact
 ` : `- [Operator](${baseUrl}/company): who runs this server and how to reach them. ${operatorIdentity(baseUrl).sentence} It runs the open source Agent402 software and is not the hosted service at agent402.tools.
@@ -1053,6 +1063,8 @@ export function llmsTxt(baseUrl, catalog) {
   // surface's own brief; any other line keeps its first clause
   // (surfaceClause), so a surface added later stays short here too.
   const brief = [
+    // The request board's line keeps its label rule in the short form (it is in the list only while the board is on).
+    [`- [${BOARD_FEED_PATH}](`, `- [${BOARD_FEED_PATH}](${baseUrl}${BOARD_FEED_PATH}): ${BOARD_LLMS_SHORT}`],
     // The short form keeps what the page is (computed figures, not a series) and its source's credit.
     [`- [/crypto-history-stats-api](`, `- [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's history as statistics, not a price series. Powered by CoinGecko (https://www.coingecko.com/en/api)`],
     [`- [/tools/{slug}.md](`, `- [/tools/{slug}.md](${baseUrl}/tools.md): tool, guide, docs, /sell and /how-to-pay pages; or \`Accept: text/markdown\``],

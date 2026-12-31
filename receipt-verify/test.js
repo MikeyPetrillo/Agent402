@@ -162,5 +162,79 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
   ok(`${c0}${c1}${c2}${c3}` === "0123" && /^PROVEN/.test(t0) && /2026-11-20: 2 calls, \$0\.0133/.test(t0) && JSON.parse(t1).valid === false, `check-report reads the saved pages offline and exits 0, 1, 2 or 3 (${c0}${c1}${c2}${c3})`);
   ok(Object.keys(REPORT_REASONS).every((k) => REPORT_REASONS[k].endsWith(".")), "every report finding is worded");
 }
+// The receipt log: a receipt, its proof and the day's root, checked with no
+// network. The tree here is built by hand from the published rules.
+{
+  const { createHash } = await import("node:crypto");
+  const { verifyInclusion, inclusionRoot, parseCommitment, readRootFromChain, INCLUSION_REASONS } = await import("./index.js");
+  const sha = (...p) => { const h = createHash("sha256"); for (const x of p) h.update(x); return h.digest(); };
+  const day = "2026-11-20", zero = Buffer.from([0]);
+  const receipts = [0, 1, 2].map((i) => mint(CUR, "cur", { ...record("2026-11-20T10:00:00.000Z"), id: `log${i}` }));
+  const leaf = (r) => sha(zero, "agent402-receipt-log/v1/leaf", zero, day, sha(Buffer.from(r, "ascii")));
+  // A tree 22 levels deep with the three receipts at places 0, 1 and 5. A part with no receipt
+  // under it holds a value only the server can make; to a checker it is any 32 bytes.
+  const DEPTH = 22, places = [0, 1, 5];
+  const fill = (l, i) => sha("some value the server made", String(l), String(i));
+  const levels = [new Map(receipts.map((r, k) => [places[k], leaf(r)]))];
+  for (let l = 0; l < DEPTH; l++) {
+    const up = new Map();
+    for (const i of levels[l].keys()) { const p = Math.floor(i / 2); if (!up.has(p)) up.set(p, sha(Buffer.from([1]), levels[l].get(2 * p) || fill(l, 2 * p), levels[l].get(2 * p + 1) || fill(l, 2 * p + 1))); }
+    levels.push(up);
+  }
+  const root = sha(Buffer.from([3]), "agent402-receipt-log/v1/day", zero, day, levels[DEPTH].get(0)).toString("hex");
+  const sorted = receipts.map((r) => ({ r }));
+  const proofs = places.map((slot) => ({ v: 1, day, index: slot, siblings: Array.from({ length: DEPTH }, (_, l) => { const sib = Math.floor(slot / 2 ** l) ^ 1; return (levels[l].get(sib) || fill(l, sib)).toString("hex"); }) }));
+  const all = sorted.map((s, i) => verifyInclusion(s.r, { keys: pin, proof: proofs[i], root }));
+  ok(all.every((v) => v.valid && v.day === day && !("count" in v) && v.carriedDays === 0) && inclusionRoot(sorted[2].r, proofs[2]) === root && proofs.every((p) => p.siblings.length === 22), "verifyInclusion: each of three receipts proves against the day root built by hand from the rules, with 22 siblings and no count");
+  const text = `agent402-receipt-log:v1:${day}:${root}`;
+  ok(verifyInclusion(sorted[0].r, { keys: pin, proof: proofs[0], commitment: text }).valid && parseCommitment(text).root === root && parseCommitment(`${text}0`) === null && parseCommitment(`agent402-receipt-log:v1:${day}:3:${root}`) === null, "verifyInclusion: the published commitment text stands in for the root, and it holds no count");
+  {
+    // The same receipt written another way is refused: one receipt, one text.
+    const ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const r = sorted[0].r, parts = r.split(".");
+    const respelled = `${parts[0]}.${parts[1]}.${parts[2].slice(0, -1)}${ABC[ABC.indexOf(parts[2].at(-1)) ^ 1]}`;
+    const same = Buffer.from(respelled.split(".")[2], "base64url").equals(Buffer.from(parts[2], "base64url"));
+    const reasons = [respelled, `${r}=`, ` ${r}`, `${r}\n`].map((x) => verifyReceipt(x, { keys: pin }).reason);
+    ok(same && respelled !== r && reasons.every((x) => x === "not_a_compact_jws") && verifyInclusion(respelled, { keys: pin, proof: proofs[0], root }).reason === "not_a_compact_jws" && verifyReceipt(r, { keys: pin }).valid, `verifyReceipt: a receipt with unused bits changed, padding or spaces around it is refused, and the text as issued verifies (${reasons.join(", ")})`);
+  }
+  // One character in the middle of the signature becomes another one, so the bytes always change
+  // (the last characters of a signature are often zero bits already, and writing zeros there changes nothing).
+  const changedSignature = (r) => { const at = r.lastIndexOf(".") + 20; return `${r.slice(0, at)}${r[at] === "A" ? "B" : "A"}${r.slice(at + 1)}`; };
+  const bad = {
+    root_mismatch: verifyInclusion(sorted[0].r, { keys: pin, proof: proofs[1], root }).reason,
+    commitment_mismatch: verifyInclusion(sorted[0].r, { keys: pin, proof: proofs[0], commitment: `agent402-receipt-log:v1:2026-11-21:${root}` }).reason,
+    root_missing: verifyInclusion(sorted[0].r, { keys: pin, proof: proofs[0] }).reason,
+    proof_unreadable: verifyInclusion(sorted[0].r, { keys: pin, proof: { ...proofs[0], siblings: proofs[0].siblings.slice(1) }, root }).reason,
+    bad_signature: verifyInclusion(changedSignature(sorted[0].r), { keys: pin, proof: proofs[0], root }).reason,
+    unknown_kid: verifyInclusion(sorted[0].r, { keys: pinKeys({ keys: [doc.keys[1]] }), proof: proofs[0], root }).reason,
+  };
+  ok(Object.entries(bad).every(([want, got]) => want === got) && Object.values(INCLUSION_REASONS).every((t) => t.endsWith(".")), `verifyInclusion: another receipt's proof, another day's commitment, no root, a proof with a sibling missing, a changed signature and an unpinned key are each refused with their reason (${Object.values(bad).join(", ")})`);
+  let asked = 0;
+  const refused = await readRootFromChain({ rpcUrl: "https://node.example", tx: `0x${"1".repeat(64)}`, from: `0x${"2".repeat(40)}`, fetchImpl: async () => { asked++; return { ok: true, json: async () => ({ result: { from: `0x${"3".repeat(40)}`, to: `0x${"3".repeat(40)}`, input: "0x" } }) }; } }).then(() => false, () => true);
+  ok(refused && asked === 1, "readRootFromChain: a transaction from another sender is not read as a root");
+}
+{
+  // entriesUrl is the caller's: its trailing slashes are dropped the same way for
+  // every input, and a long run of slashes costs no more than its length.
+  const { readRootFromRepository } = await import("./index.js");
+  const urlFor = async (entriesUrl) => { let seen = null; try { await readRootFromRepository({ day: "2026-11-21", entriesUrl, fetchImpl: async (u) => { seen = u; return { status: 404, ok: false }; } }); } catch { /* no entry: only the address asked is read here */ } return seen; };
+  const long = "/".repeat(100_000);
+  // each input with what is left of it once its trailing slashes are dropped
+  const table = [["", ""], ["/", ""], ["//", ""], ["///", ""], ["a", "a"], ["a/", "a"], ["a//", "a"], ["/a", "/a"], ["/a/", "/a"], ["//a//", "//a"], ["a/b", "a/b"], ["a/b/", "a/b"], ["a//b//", "a//b"],
+    ["https://e.example", "https://e.example"], ["https://e.example/", "https://e.example"], ["https://e.example/x/", "https://e.example/x"], ["https://e.example/x///", "https://e.example/x"], ["https://e.example/?q=/", "https://e.example/?q="],
+    ["a/ ", "a/ "], [" /", " "], ["/\n", "/\n"], ["a/\n/", "a/\n"], [long, ""], [`https://e.example/x${long}`, "https://e.example/x"], [`${long}x`, `${long}x`], [`${long}x${long}`, `${long}x`], [`a${long}b/`, `a${long}b`]];
+  const want = (left) => `${left}/2026/2026-11-21.json`;
+  const wrong = [];
+  let slowest = 0;
+  for (const [base, left] of table) {
+    const t0 = performance.now();
+    const got = await urlFor(base);
+    slowest = Math.max(slowest, performance.now() - t0);
+    if (got !== want(left)) wrong.push(JSON.stringify(base.length > 40 ? `${base.slice(0, 20)}..(${base.length})` : base));
+  }
+  ok(wrong.length === 0, `readRootFromRepository: trailing slashes of entriesUrl are dropped as before on ${table.length} inputs, the empty one and the all-slashes one among them (${wrong.join(", ") || "none differ"})`);
+  ok(slowest < 50, `readRootFromRepository: 100,000 slashes in entriesUrl, at the end or before another character, cost under 50 ms (${slowest.toFixed(1)} ms)`);
+  ok(await urlFor(12) === "12/2026/2026-11-21.json" && await urlFor(null) === "null/2026/2026-11-21.json", "readRootFromRepository: an entriesUrl that is not text is read as its text, as before");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

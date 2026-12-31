@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (40 scripts, one process each)
+# @step 1: Offline suites (42 scripts, one process each)
 # CLAUDE.md's repository map: every src path or glob it names exists, and every Lightning wire module (the rail, L402, x402 lnbtc, MPP lightning) is named there, pointing to the payments rules (offline)
 t node scripts/test-claude-md-map.js
 # Offsite backup (stub S3: consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, no backup deleted (the lifecycle rule keeps the period), the manifest last, the delete probe; offline)
@@ -23,6 +23,9 @@ t node scripts/test-receipt-verify-tool.js
 t node scripts/test-receipt-verify-package.js
 # The package's own standalone checks (no repo imports, no network)
 t node receipt-verify/test.js
+# The receipt log: the tree's known roots on the server, the verifier package and the client package, every wrong proof refused, one root a day however many builders, a sealed day never gains a leaf, a store that does not answer seals nothing, nothing public names a payer or another receipt, one root transaction a day across restarts and replicas under its caps (stub chain, nothing sent), and the offline tool with no request to the server (offline)
+t node scripts/test-receipt-log.js
+t node scripts/test-receipt-log-hardening.js
 # The router's chain join reads further down the merchant ranking the published top twelve come from (SOR_CHAIN_JOIN_MERCHANTS, default 500, one query), never serializes those rows with the public snapshot, and credits a lower-ranked seller only by the same rules: its own payTo, enough distinct payers, no shared payTo (offline)
 t node scripts/test-chain-join-wider.js
 # The audit report: the paying wallet's rows on every rail and nobody else's, kept receipts that verify, a summary receipt over the report and the CSV that fails on tamper, caps and cursors, receipts kept on a final 200 only and swept (offline)
@@ -74,7 +77,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (130 scripts, one process each)
+# @step 2: Offline suites (131 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
@@ -145,6 +148,8 @@ t node scripts/test-discovery-refusals.js
 # Router worker pool: worker answers equal in-thread, /health stays fast under a burst, crash and deadline recovery, refresh reaches the worker (offline, boots a server from the fixture)
 t node scripts/test-router-worker.js
 t node scripts/test-router-worker-prod-boot.js
+# Router worker warm-up: a worker runs one query of its own before it takes any; a warm-up past its bound stops holding readiness; a hung one is replaced (offline)
+t node scripts/test-router-warmup.js
 t node scripts/test-route-index-compaction.js
 # Route index retention: replaced entries collected after unchanged cycles, broken statics heal, partly kept lists build their own service key, a bounded row compare per store (offline, a child with --expose-gc)
 t node scripts/test-route-index-retention.js
@@ -438,7 +443,7 @@ t node scripts/test-tempo-sponsor-fee-token.js
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (71 scripts, one process each)
+# @step 4: Offline suites (78 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -461,6 +466,20 @@ t node scripts/test-seller-status-words.js
 t node scripts/test-seller-status-page.js
 # What a listing brings its seller: what is counted and left out, what is stored, batching, restart, purchases, wallets, the words, who can read it (offline, boots a server over a made-up index)
 t node scripts/test-listing-activity.js
+# The request board: its three switches, fixed fields and screening, caps, expiry, who may post and answer, buying, offers, the record, the page (offline)
+t node scripts/test-request-board.js
+# The request board changes no ranking, routing or choice of seller: by imports and by result (offline)
+t node scripts/test-request-board-no-ranking.js
+# The request board through a booted server: off is a 404 everywhere, on serves the page, feed, nav, sitemap, llms.txt and connector tools (offline, boots two servers)
+t node scripts/test-request-board-serve.js
+# The request board against a caller that means harm: orders in a description or a path, the count, the caps, what a proof is bound to (offline)
+t node scripts/test-request-board-hardening.js
+# The request board beside the real router: its buying fields are the index's own rows, a pinned call is any router call, the store failing (offline, boots two servers over a made-up index)
+t node scripts/test-request-board-router.js
+# The request board reads one named tool of a seller, not its whole record, and builds its feed a slice a turn: the same bytes both ways, no turn over 50 ms on a 100,000-tool index (offline)
+t node scripts/test-seller-tool-lookup.js
+# The request board says the same on the hosted connector, the npm server and A2A; the operator's board place; /api/pricing follows the switches (booted, offline)
+t node scripts/test-request-board-stdio.js
 # Marketplace index page tests (offline, fixture snapshot)
 t node scripts/test-marketplace-index-page.js
 # Router alias-collapse tests (redirect aliases, subset guard, Sybil slots — offline)

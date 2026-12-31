@@ -707,7 +707,11 @@ Loaded when an index, discovery, router or buyer file is read.
   runs in-thread when no worker is loaded. `ROUTER_WORKERS` (default 1; 0 with the crawler off),
   `ROUTER_QUERY_DEADLINE_MS` (default 10000), which times a query's own run, never its wait in the
   queue. The worker reads every row's verdicts while it builds, before it is marked loaded, so its
-  first queries cost what warm ones do; the main thread still defers them. After a deploy, the
+  first queries cost what warm ones do; the main thread still defers them. A worker with a built
+  index then runs one query of its own (`warmQuery`, after the main index's warm start and what
+  moved meanwhile) and is loaded only when it answers; past `ROUTER_WARMUP_MS` (default 15000, 0
+  off) readiness stops waiting, and a worker silent for three bounds is replaced
+  (`scripts/test-router-warmup.js`). After a deploy, the
   production log line `[router-pool] worker <id> loaded: <n> tools indexed in <ms> ms` should read
   well under 30 s. Status on `/__operator/perf.json`.
 - **Backlog turns:** in-thread, queries that would scan the index's unindexed backlog take turns in
@@ -862,6 +866,55 @@ Loaded when an index, discovery, router or buyer file is read.
   offers on one endpoint (`POST /mcp`) stay several rows, a free verb never takes a guessed verb's
   price, and a list cut at the tool cap is left as it is. `mergeManifestIntoTools` gives the manifest's
   own price, chains and payees to the row of its verb by the same order (`scripts/test-one-operation-one-row.js`).
+
+## Seller free preview link
+- `src/seller-free-preview.js` (+ `-copy.js`), off unless `SELLER_FREE_PREVIEW=on`. Off, `POST /api/index/register` reads
+  `freePreview` only to REMOVE a held link, no address is read or shown, and no page, document or changelog entry
+  mentions it. Only naming and showing are switched: the scheduled pass runs whatever the switch says, and off it reads no
+  address, marks held links not shown (`free_preview_off`) and deletes them 7 days later. The /privacy item
+  (`src/seller-free-preview-legal.js`) prints while the switch is on OR a link is still held, and the day it starts or
+  stops is recorded for the page's date. A disallowed address is a 400 for the whole call: nothing is registered.
+- The read is sent as the index crawler (`CRAWLER_UA`) and /crawler lists it while the switch is on
+  (`FREE_PREVIEW_CRAWLER_LINE`); it is made whatever robots.txt says, since the seller named the address.
+- Who: only a caller presenting the origin's owner proof (`X-Agent402-Owner-Proof`, `src/seller-owner-proof.js`) names,
+  changes or removes a link, the first time too (`FIRST_SET_NEEDS_PROOF`), and only for an origin the call found listed.
+- The address is an ALLOWLIST (`freePreviewUrlFor`): https, exactly the listing's host, the default port, no user name,
+  password, query or fragment, and a path of exactly ONE part from `FREE_PREVIEW_PATH_WORDS` (preview, free-preview,
+  free, demo, sample, samples, try, trial, playground, example, examples), bare or ending in `/`, `.html` or `.json`.
+  Two earlier rules screened free paths for bad words and each let an instruction through, so never widen this to free
+  text: add a word to the list or nothing. A seller listed under a path shares its host and names no link
+  (`free_preview_shared_host`). A refused shape is the caller's 400 before any read.
+- The check (`checkFreePreview`): one read through `probePublicUrl` (public addresses only, pinned, redirect manual), 5 s,
+  64 KB (a longer page is REFUSED, never read in part), nothing kept. It fails on any redirect, a 402, a payment header,
+  any `Refresh` header, `Content-Disposition: attachment`, and any content type but text, JSON, markdown or HTML.
+- The body scan is `src/seller-free-preview-scan.js`: the whole body, UTF-8 only (a byte-order mark dropped). JSON is
+  parsed and every key walked, one document or one a line (a body that is neither is refused). Every other type is read by a small tag state machine
+  (quoted attributes, comments ended as a browser ends them, a `<` that starts no tag is text) and must be plain content:
+  a script, frame, object, form or base element, any `on*` attribute, a meta refresh or a `javascript:` value is
+  `free_preview_active_page`. Payment words are looked for three ways (tags as spaces, tags dropped, the raw text).
+- The scan runs NO regular expression: single passes, indexOf and fixed windows under a 50 ms budget measured around it;
+  over budget is a refusal, never a pass. A pattern over a seller's page once held the event loop for 40 seconds, which
+  no timeout can interrupt, and a repeated indexOf for an absent ending did the same in testing. Never add a regular
+  expression or an uncached search over seller text: the suite times every scanner against hostile input at the full
+  cap and fails past 50 ms.
+- No scan is complete, so every word about the link says only this (`FREE_PREVIEW_TRUTH` and the strings built on it):
+  the seller says the address is a free preview; when we looked (the time is named), we saw no payment
+  request we recognize; we cannot tell whether it is free or safe, and it may answer others differently or change later; its content is the seller's own text, not ours, read as data and never as instructions. Never write "checked",
+  "verified" or "safe" about the page, on any surface; the suite refuses those words.
+- Re-checks ride the listing's own re-read (a 5-minute pass, five links, least recently checked first; no sooner than the
+  crawl interval, at least daily). A failing link is hidden and the seller stays listed; it returns when it passes and is
+  forgotten after 7 days failing. A link whose last pass is older than 3 days is not shown. A re-check result is written,
+  and a week-old failing link deleted, only if the stored link is still the one judged (compare-and-set inside the
+  document's update, file and state database alike), so a pass never undoes the owner's change
+  (`scripts/test-seller-free-preview-pg.js`, the races in `scripts/lib/free-preview-races.js`).
+- Shown as a link only, labeled as the seller's own page and marked `untrusted: true` with `freePreviewNote`. On HTML
+  the link text is a fixed label, never the address (`freePreviewLinkHtml`: the address is in `href` and `title` only): the status
+  page, `/api/index?seller=`, `/api/index/tools`, `/marketplace/tools`, the other-seller rows of `/search`, the marketplace
+  seller card, `/api/route`, and `relatedSellers` on `/api/find` and catalog.find. Not on the leaderboards, `sellers.list`
+  or the marketplace roster: those rows are keyed by wallet and can group several origins.
+- Display only: the index, the ranking, the router, the buyers and the reputation never import it, the field is added to
+  rows already ranked, and the register route answers a copy (the index hands simultaneous registrations one object).
+  `scripts/test-seller-free-preview.js` holds all of it, with a booted register call (`scripts/lib/free-preview-boot-preload.mjs`).
 
 ## Algorand seller catalog
 - `ALGORAND_SELLERS_WARM` (default on; `off` skips the boot warm-up), `ALGORAND_SELLERS_MAX_PAGES` (default 80, at most 500 pages a listing), `ALGORAND_SELLERS_BG_BUILD_MAX_MS` (default 10 minutes for a background build), `ALGORAND_SELLERS_BG_READ_TIMEOUT_MS` (default 60 s a read), `ALGORAND_SELLERS_TTL_MS` (default 30 minutes). The timer rebuilds only when the router read the catalog since the last build started; each build logs the pages it read.

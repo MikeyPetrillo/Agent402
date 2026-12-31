@@ -3,9 +3,13 @@
 //   /.well-known/api-catalog              the APIs here, as a linkset (RFC 9727, RFC 9264)
 //   /.well-known/agent-skills/index.json  the Agent Skill files here, each with
 //                                         the digest of its bytes (discovery format 0.2.0)
+//   /.well-known/ai-catalog.json          the documents that describe this server to an
+//                                         agent, one entry each (aiCatalog)
 // scripts/test-well-known-indexes.js.
 import { createHash } from "node:crypto";
 import { a2aEnabled, A2A_PATH } from "./a2a-switch.js";
+import { leadForSurface } from "./positioning.js";
+import { serviceName } from "./own-copy.js";
 
 export const API_CATALOG_PATH = "/.well-known/api-catalog";
 export const API_CATALOG_PROFILE = "https://www.rfc-editor.org/info/rfc9727";
@@ -44,6 +48,36 @@ export function apiCatalog(baseUrl) {
         "service-doc": [{ href: `${b}/docs/A2A`, type: "text/html" }],
         status,
       }] : []),
+    ],
+  };
+}
+
+export const AI_CATALOG_PATH = "/.well-known/ai-catalog.json";
+/** The catalog format's version this document is written to. No schema for the
+ *  format ships with a library this server installs, so the document keeps to
+ *  the plain fields a reader of such a catalog looks for: who hosts it, then one
+ *  entry per document with an identifier, a name, a description, the media
+ *  type the address answers and the address. */
+export const AI_CATALOG_SPEC_VERSION = "1.0";
+
+/** The agent catalog: the documents that describe this server to an agent,
+ *  each one a document this origin serves. The name and the description are
+ *  the homepage's own (src/positioning.js), the MCP and A2A entries are the
+ *  ones the API catalog above names, and an entry is listed only while its
+ *  document is served. `mediaType` is the type the address answers. */
+export function aiCatalog(baseUrl) {
+  const b = String(baseUrl).replace(/\/+$/, "");
+  const json = "application/json";
+  const entry = (path, displayName, description, mediaType) => ({ identifier: `${b}${path}`, displayName, description, mediaType, url: `${b}${path}` });
+  return {
+    specVersion: AI_CATALOG_SPEC_VERSION,
+    host: { displayName: serviceName(), identifier: b, description: leadForSurface().sentences.slice(0, 2).join(" "), documentationUrl: `${b}/docs` },
+    entries: [
+      entry("/mcp/server-card", "MCP server card", `The MCP connector at ${b}/mcp: its name, version and streamable HTTP endpoint.`, "application/mcp-server-card+json"),
+      entry("/openapi.json", "OpenAPI document", "The tools over HTTP: each route with its input, its price and how it is paid.", json),
+      ...(a2aEnabled() ? [entry("/.well-known/agent-card.json", "A2A agent card", `The A2A endpoint at ${b}${A2A_PATH}: its skills and how a task is sent.`, json)] : []),
+      entry("/llms.txt", "llms.txt", "The index for a language model: what this server sells, how to find a tool and how to pay.", "text/plain"),
+      entry(API_CATALOG_PATH, "API catalog", "The APIs here as a linkset (RFC 9727), each with the documents that describe it.", "application/linkset+json"),
     ],
   };
 }

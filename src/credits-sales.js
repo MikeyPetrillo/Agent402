@@ -1,6 +1,7 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
 import { legalSwitchDate, legalSwitchDay, legalSwitchMoment } from "./legal-switch-days.js";
 import { formInboxDataServed, FORM_INBOX_TERMS_DATE } from "./form-inbox-switch.js";
+import { requestBoardLegalDate, boardTermsShown } from "./request-board-legal.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { windDownOn } from "./wind-down.js";
 import { sanctionedCountries, PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
@@ -285,7 +286,7 @@ export function withConnectorDate(html, today = new Date().toISOString().slice(0
   return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${creditsConnectorOn() && CONNECTOR_PRIVACY_DATE > own && CONNECTOR_PRIVACY_DATE <= today ? CONNECTOR_PRIVACY_DATE : own}.`);
 }
 /** The terms version a credits checkout records: the date /terms prints now. */
-export const creditsTermsVersion = () => legalSwitchDate(legalSwitchDate(legalSwitchDate(legalSwitchDate(creditsLegalDate(TERMS_VERSION), "FORM_INBOX", { on: formInboxDataServed(), textDate: FORM_INBOX_TERMS_DATE }), "SELLER_ADS", { on: false }), "CREDITS_MPP_PURCHASE", { on: creditsApiPurchaseOn(), textDate: CREDITS_PURCHASE_TERMS_DATE }), "A2A_ENDPOINT", { on: a2aEnabled(), textDate: A2A_LEGAL_DATE });
+export const creditsTermsVersion = () => requestBoardLegalDate(legalSwitchDate(legalSwitchDate(legalSwitchDate(legalSwitchDate(creditsLegalDate(TERMS_VERSION), "FORM_INBOX", { on: formInboxDataServed(), textDate: FORM_INBOX_TERMS_DATE }), "SELLER_ADS", { on: false }), "CREDITS_MPP_PURCHASE", { on: creditsApiPurchaseOn(), textDate: CREDITS_PURCHASE_TERMS_DATE }), "A2A_ENDPOINT", { on: a2aEnabled(), textDate: A2A_LEGAL_DATE }), { on: boardTermsShown() });
 
 // AGENT TOP-UPS PAID FROM A WALLET. Off unless CREDITS_MPP_PURCHASE=on exactly,
 // and then only while credits are on sale and everything the route rests on is

@@ -6,7 +6,7 @@
 // sender; nothing leaves this process.
 import "./lib/offline-stores.js";
 import { stripTags } from "./lib/html-text.js";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
@@ -32,10 +32,10 @@ const logs = [];
 let dirs = 0;
 /** One newsletter over its own files; `again()` is a restarted process on the same files. */
 const WHO = { name: "Example LLC (Site)", postal: "1 Road, Town", contact: "help@site.test" };
-function make({ dir = join(ROOT, `d${++dirs}`), on = true, cap = 1000, confirmCap = 100_000 } = {}) {
+function make({ dir = join(ROOT, `d${++dirs}`), on = true, cap = 1000, confirmCap = 100_000, over = {} } = {}) {
   const mail = [], records = []; const state = { answer: () => ({ ok: true, status: 200, code: null }), cap, on, confirmCap, board: [] };
   const nl = createNewsletter({ dir, secret: "test-secret", baseUrl: "https://site.test", on: () => state.on, now: () => clock, log: (m) => logs.push(m), dailyMax: () => state.cap, confirmMax: () => state.confirmCap, asked: () => state.on, sender: () => WHO, board: async () => state.board, onRecords: (h) => records.push(h), gapMs: 0,
-    send: async (m) => { mail.push(m); return state.answer(m, mail.length); } });
+    send: async (m) => { mail.push(m); return state.answer(m, mail.length); }, ...over });
   const file = (n) => JSON.parse(readFileSync(join(dir, n), "utf8"));
   return { nl, mail, records, state, dir, file, subs: () => Object.values(file("newsletter.json").subs), again: (o = {}) => make({ dir, cap, ...o }) };
 }
@@ -469,6 +469,53 @@ try {
       ok((await fetch(`${B}/newsletter`)).status === 404 && (await post("/api/newsletter", { email: "z@example.com" }, { "x-ip": "8" })).status === 404 && (await fetch(`${B}/newsletter/unsubscribe?id=${uid}&k=${uk}&page=1`, { method: "POST" })).status === 200, "off: no page and no signup, and the unsubscribe link still answers");
       ok(/unless you sign up again/.test(await (await fetch(`${B}/newsletter/unsubscribe?id=${uid}&k=${uk}&page=1`, { method: "POST" })).text()), "the unsubscribed page says a new signup is the way back");
     } finally { srv.close(); srv.closeAllConnections?.(); }
+  }
+  // ---- a changed secret never mails an address that opted out
+  {
+    const stopOf = (m) => { const u = new URL(/<([^>]+)>/.exec(m.headers["List-Unsubscribe"])[1]); return [u.searchParams.get("id"), u.searchParams.get("k")]; };
+    const OLD = "test-secret", NEW = "a-new-secret";
+    const x = make();
+    await x.nl.signup({ email: "out@example.com" }); await x.nl.idle();
+    const stop = stopOf(x.mail[0]); await x.nl.stopMail(...stop);
+    await x.nl.signup({ email: "reader@example.com" }); await x.nl.idle(); await x.nl.confirm(...linkOf(x.mail.at(-1)));
+    const unsub = unsubOf(x, "reader@example.com");
+    await x.nl.signup({ email: "wait@example.com" }); await x.nl.idle();
+    const waiting = linkOf(x.mail.at(-1)), n = x.mail.length;
+    // a store from before this change: codes with no key id. On first use they are stamped as the current secret's, once.
+    const raw = x.file("newsletter.json"); delete raw.k; delete raw.stamped; writeFileSync(join(x.dir, "newsletter.json"), JSON.stringify(raw));
+    const x2 = make({ dir: x.dir }); await x2.nl.stats(); await x2.nl.signup({ email: "poke@example.com" }); await x2.nl.idle();
+    const f0 = x2.file("newsletter.json"), kid = Object.values(f0.k || {})[0];
+    ok(f0.stamped === true && Object.keys(f0.never).every((c) => f0.k[c] === kid) && /^[A-Za-z0-9_-]{8}$/.test(String(kid)), "codes stored before key ids are stamped as the current secret's");
+    const mailed = x2.mail.length;
+    // the secret changes, and the old one is not given: nobody new is taken, so nobody who opted out can be mailed
+    logs.length = 0;
+    const bare = make({ dir: x.dir, over: { secret: NEW } });
+    const a1 = await bare.nl.signup({ email: "out@example.com" }); await bare.nl.idle(); await bare.nl.signup({ email: "new@example.com" }); await bare.nl.idle();
+    ok(JSON.stringify(a1) === '{"ok":true,"queued":false,"waits":false}' && bare.mail.length === 0 && !bare.subs().some((u) => /^(out|new)@/.test(u.email)), "after a secret change with no previous secret set, a signup gets the usual answer, no mail, and is not kept");
+    ok(logs.some((l) => /\[newsletter\] signups are not taken: \d+ stored do-not-email or unsubscribe code\(s\) were made with another secret\. Set NEWSLETTER_SECRET_PREVIOUS/.test(l)) && !logs.some((l) => /@/.test(l)), "a count line names the setting that is missing");
+    const st = await bare.nl.stats();
+    ok(st.suppressionKeys?.ok === false && st.suppressionKeys.otherKey >= 1 && st.warnings.some((w) => /NEWSLETTER_SECRET_PREVIOUS/.test(w)), "and the operator's view shows the list as failing");
+    const f1 = bare.file("newsletter.json");
+    ok(Object.keys(f1.never).every((c) => f1.k[c] === kid), "the old codes are not stamped again as the new secret's");
+    // with the previous secret set, both are honored
+    const y = make({ dir: x.dir, over: { secret: NEW, previousSecret: OLD } });
+    const y0 = await y.nl.stats();
+    ok(y0.suppressionKeys.ok === true && y0.suppressionKeys.previousKey === Object.keys(y.file("newsletter.json").never).length + Object.keys(y.file("newsletter.json").off).length && y0.suppressionKeys.previousKey >= 1 && y0.warnings.some((w) => new RegExp(`^Previous secret still needed: ${y0.suppressionKeys.previousKey} code\\(s\\)\\. Keep NEWSLETTER_SECRET_PREVIOUS set until this count reads 0\\.$`).test(w)), `setting the previous secret does not clear the notice: it counts the codes still under it (${y0.suppressionKeys.previousKey})`);
+    ok(!st.warnings.some((w) => /once this warning is gone/.test(w)), "and no text says to remove it when the warning goes");
+    await y.nl.signup({ email: "Out+again@example.com" }); await y.nl.idle();
+    const underPrevious = (st) => st.suppressionKeys["previous" + "Key"];
+    ok(underPrevious(await y.nl.stats()) + 1 === underPrevious(y0), "a code rewritten under the current secret leaves the count");
+    ok(y.mail.length === 0 && !y.subs().some((u) => /^out/.test(u.email)), "with the previous secret set, the address that opted out under it is still not mailed");
+    const f2 = y.file("newsletter.json"), kid2 = Object.values(f2.k).find((v) => v !== kid);
+    ok(Boolean(kid2) && Object.keys(f2.never).length === 1 && f2.k[Object.keys(f2.never)[0]] === kid2, "and its code, once seen, is rewritten under the current secret");
+    ok((await y.nl.stopMail(...stop)).ok && (await y.nl.confirm(...waiting)).ok && (await y.nl.stats()).active === 2, "a stop link and a confirm link signed under the previous secret still work");
+    ok((await y.nl.unsubscribe(...unsub)).ok && !y.subs().some((u) => u.email === "reader@example.com"), "and so does an unsubscribe link");
+    await y.nl.signup({ email: "fresh@example.com" }); await y.nl.idle();
+    ok(y.mail.length === 1 && (await y.nl.stats()).suppressionKeys.ok === true, "new signups are taken, and the list reads as healthy");
+    const z = make({ dir: x.dir, over: { secret: NEW } });
+    await z.nl.signup({ email: "out@example.com" }); await z.nl.idle();
+    ok(z.mail.length === 0 && (await z.nl.stats()).suppressionKeys.ok === false, "an old stop link pressed after the change keeps its code under the old key id, so with the previous secret removed too early signups stop again and nobody is mailed");
+    void n; void mailed;
   }
 } finally { rmSync(ROOT, { recursive: true, force: true }); }
 console.log(`\ntest-newsletter: ${pass} passed, ${failed} failed`);

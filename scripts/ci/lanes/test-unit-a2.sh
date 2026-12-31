@@ -190,6 +190,8 @@ t node scripts/test-status-store-pg.js
 t node scripts/test-x402-economy-pg.js
 # Issued receipts on the database: one table under two loaders, one row per receipt, no other payer's, a refused write lands on retry, swept by age and rows; the audit report reads them
 t node scripts/test-audit-report-pg.js
+# The receipt log on the database: a close waits for a write in flight and a write that waited adds nothing, two replicas seal one root, a sealed day takes no leaf, one claimer and one saver of a day's root transaction, one transaction from several replicas, the saved bytes after a restart (stub chain, nothing sent)
+t node scripts/test-receipt-log-pg.js
 t node scripts/test-pow-pg.js
 t node scripts/test-memory-pg.js
 t node scripts/test-traffic-classifier-pg.js
@@ -220,6 +222,10 @@ t node scripts/test-seller-example-store-pg.js
 t node scripts/test-router-calls-pg.js
 # The seller activity totals: two servers on one row, a batch sent twice lands once, retention, what the table holds
 t node scripts/test-listing-activity-pg.js
+# The seller free preview links: a re-check never undoes the owner's change from another server (a result is written, and a week-old failing link deleted, only if the row still holds the link that was judged)
+t node scripts/test-seller-free-preview-pg.js
+# The request board: two servers on one document, caps across both, the sweep, both erase paths, what the row holds
+t node scripts/test-request-board-pg.js
 # A re-price outside a crawl reaches the other container; a boot rewrites nothing it read
 t node scripts/test-index-reprice-replicas-pg.js
 # Index side stores merge per key and fold the other container's changes on the pull

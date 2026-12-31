@@ -28,6 +28,9 @@ const trimmed = (v) => String(v || "").trim();
 /** The key the newsletter's links and mailbox codes are made with: its own, so
  *  another feature's key can change without breaking a link already mailed. */
 export const newsletterSecret = (env = process.env) => { const s = trimmed(env.NEWSLETTER_SECRET); return s.length >= 32 ? s : ""; };
+/** The key before the last change of NEWSLETTER_SECRET, while codes and links made with it are still about; "" if
+ *  unset, too short, or the same as the current one. */
+export const newsletterPreviousSecret = (env = process.env) => { const s = trimmed(env.NEWSLETTER_SECRET_PREVIOUS); return s.length >= 32 && s !== newsletterSecret(env) ? s : ""; };
 /** Who sends it: { name, postal, contact }, from the company settings every email footer uses. */
 export function newsletterSender(env = process.env) {
   const who = operatorIdentity(env.BASE_URL, env);

@@ -411,7 +411,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   writes = false;
   for (let i = 0; i < 6; i++) await C.set(`many-${i}`, null, 4, { ttlMs: 1 });
   const kept = Object.keys((await small.read({ quiet: true })).body.keys);
-  ok(kept.length === 3 && kept.includes("many-5") && C.pendingRemovals().droppedForRoom === 3, `the list keeps at most its bound, the soonest to end going first (${kept})`);
+  ok(kept.length === 3 && kept.includes("many-5") && C.pendingRemovals().droppedForRoom === 3, `the list keeps at most its bound, the soonest to end going first (${kept}; dropped for room ${C.pendingRemovals().droppedForRoom}, kept as written ${C.pendingRemovals().persisted}, not written ${C.pendingRemovals().persistFailed})`);
   const aged = createJsonDocument({ name: "idem-pending-test-aged", log: () => {}, failLog: () => {} });
   const D = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: aged, pendingPollMs: 0, ttlMs: 30 });
   await D.set("warm", { v: 1 }, 10);

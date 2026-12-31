@@ -11,5 +11,8 @@
   },
   "dependencies": {
     "@buildonspark/spark-sdk": "0.17.0"
+  },
+  "overrides": {
+    "ws": "8.23.4"
   }
 }

@@ -13,6 +13,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { checkHome } from "./check-home-markdown.js";
 import { createHomeMarkdownGate, homeForm, homeJson, homeMarkdown, homeMarkdownOn, homeProbeAccept, homeText, HOME_FORMS, HOME_PROBE_FRESH_MS } from "../src/home-markdown.js";
 import { LEAD_FRESH, LEAD_TITLE, LEAD_WHAT } from "../src/positioning.js";
+import { stripFrontMatter } from "../src/markdown-negotiation.js";
 import { ledgerHomePage } from "../src/ledger-home.js";
 
 let pass = 0, fail = 0;
@@ -112,7 +113,7 @@ for (const mode of ["off", "excluded", "markdown-only", "covered"]) {
     } else if (mode === "excluded") {
       ok(await until(async () => /markdown/.test((await raw(srv.url, { accept: "text/markdown" })).h["content-type"])), "switch on, rule in place: markdown is answered");
       const m = await raw(srv.url, { accept: "text/markdown" });
-      ok(m.status === 200 && m.h["content-type"] === "text/markdown; charset=utf-8" && varies(m) && m.h["cache-control"] === "private, no-store" && m.h["cdn-cache-control"] === "no-store" && m.body === homeMarkdown(edge.url, { mpp: /MPP/.test(m.body) }), "it is 200 text/markdown, varies on Accept and is kept by no cache");
+      ok(m.status === 200 && m.h["content-type"] === "text/markdown; charset=utf-8" && varies(m) && m.h["cache-control"] === "private, no-store" && m.h["cdn-cache-control"] === "no-store" && stripFrontMatter(m.body) === homeMarkdown(edge.url, { mpp: /MPP/.test(m.body) }) && /^---\ntitle: "[^"\n]+"\ncanonical: "[^"\n]+\/"\nagent:\n/.test(m.body), "it is 200 text/markdown, varies on Accept and is kept by no cache");
       for (const [accept, type, body] of [["application/json", "application/json; charset=utf-8", /^\{"name":/], ["application/json, text/html, */*", "application/json; charset=utf-8", /^\{"name":/], ["text/plain", "text/plain; charset=utf-8", /^[A-Z]/]]) {
         ok(await until(async () => (await raw(srv.url, { accept })).h["content-type"] === type), `${accept}: answered as ${type}`);
         const a = await raw(edge.url, { accept });

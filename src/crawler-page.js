@@ -16,6 +16,7 @@
 import { siteOrgRef } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { NAMED_CLIENT_BUDGET_MULTIPLIER, unpaidQuoteBudgetPerHour } from "./unpaid-quote-budget.js";
+import { freePreviewOn, FREE_PREVIEW_CRAWLER_LINE, FREE_PREVIEW_ROBOTS_LINE } from "./seller-free-preview-copy.js";
 import { CRAWLER_UA, PROBE_UA, ROUTER_UA, FETCH_UA, FETCH_TOKEN, BROWSER_FETCH_UA, SITE_CRAWL_UA, SITE_CRAWL_TOKEN, CRAWLER_TOKEN, RETIRED_BARE_UA, SUGGEST_UA } from "./user-agents.js";
 import { ROBOTS_CACHE_MS, ROBOTS_UNREADABLE_CACHE_MS, ROBOTS_BRAND_TOKEN, ROBOTS_UNGATED_READS } from "./tools/robots-gate.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
@@ -166,7 +167,11 @@ export function crawlerPage(baseUrl, { unpaidQuoteBudget = unpaidQuoteBudgetPerH
   const canonical = `${baseUrl}/crawler`;
   const title = "Agent402 crawler: what our index reads and how to crawl this catalog";
   const description = "What the Agent402 index reads, how the crawler behaves, how to have a service removed, how to crawl this catalog, and what we publish about payers.";
-  const sections = [...SECTIONS, catalogCrawlSection(unpaidQuoteBudget)];
+  // The free preview read (src/seller-free-preview.js) is listed with the other reads while that feature is on,
+  // decided as the page is made: the switch is read then, not when this module loads.
+  const reads = freePreviewOn() ? SECTIONS.map((s) => (s.h === "What the crawler reads" ? { ...s, p: [...s.p.slice(0, -1), esc(FREE_PREVIEW_CRAWLER_LINE), s.p.at(-1)] }
+    : s.rows ? { ...s, rows: s.rows.map(([k, v]) => (k === "robots.txt" ? [k, `${v} ${esc(FREE_PREVIEW_ROBOTS_LINE)}`] : [k, v])) } : s)) : SECTIONS;
+  const sections = [...reads, catalogCrawlSection(unpaidQuoteBudget)];
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Crawler", "/crawler"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">

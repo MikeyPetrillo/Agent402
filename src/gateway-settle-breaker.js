@@ -1348,6 +1348,45 @@ function consultKey(req, now, global) {
     decide(req, key, now, global, await sharedBlocked(key, now, { burstUntilP, authKey }));
   })();
 }
+// REFUSALS, COUNTED. Every call this module refuses at a key's bound (the
+// 429 below) is counted for the operator: in all, by the kind of bound, and
+// the part that asked a chat route of the model gateway (a catalog slug that
+// starts with CHAT_SLUG_PREFIX: every chat tier on every wire), by slug.
+// Counts and catalog slugs only: never a key, a wallet, an address or a
+// network. This process's own counts (a restart clears them), read on the
+// operator view of /api/gateway-status under settleFailures.keyCapRefusals.
+export const CHAT_SLUG_PREFIX = "v1-chat";
+const KEY_CAP_KINDS = Object.freeze(["wallet", "unknown", "authorization", "in-flight"]);
+const KEY_CAP_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const zeroKinds = () => Object.fromEntries(KEY_CAP_KINDS.map((k) => [k, 0]));
+let keyCapRefusals = { total: 0, lastAt: 0, byKind: zeroKinds(), chat: { total: 0, lastAt: 0, byKind: zeroKinds(), bySlug: new Map() } };
+// The server's reader of the catalog slug a request asked (null when none).
+let refusalSlugReader = null;
+/** Register `fn(req)`: the catalog slug of the route a request asked. */
+export function setKeyCapRefusalSlugReader(fn) { refusalSlugReader = typeof fn === "function" ? fn : null; }
+function noteKeyCapRefusal(req, kind, now) {
+  try {
+    const k = KEY_CAP_KINDS.includes(kind) ? kind : "wallet";
+    keyCapRefusals.total++; keyCapRefusals.lastAt = now; keyCapRefusals.byKind[k]++;
+    let slug = null;
+    try { slug = refusalSlugReader ? refusalSlugReader(req) : null; } catch { slug = null; }
+    if (typeof slug !== "string" || !KEY_CAP_SLUG.test(slug) || !slug.startsWith(CHAT_SLUG_PREFIX)) return;
+    const c = keyCapRefusals.chat;
+    c.total++; c.lastAt = now; c.byKind[k]++;
+    c.bySlug.set(slug, (c.bySlug.get(slug) || 0) + 1);
+  } catch { /* counting only */ }
+}
+/** The counts above, as served to the operator. */
+export function keyCapRefusalCounts() {
+  const iso = (t) => (t ? new Date(t).toISOString() : null);
+  const c = keyCapRefusals.chat;
+  return {
+    total: keyCapRefusals.total, lastAt: iso(keyCapRefusals.lastAt), byKind: { ...keyCapRefusals.byKind },
+    chat: { total: c.total, lastAt: iso(c.lastAt), byKind: { ...c.byKind }, bySlug: Object.fromEntries([...c.bySlug].sort(([a], [b]) => (a < b ? -1 : 1))) },
+    scope: "calls refused 429 at a key's settle bound since this process started; chat is the part on the model gateway's chat routes",
+  };
+}
+
 function decide(req, key, now, global, b0) {
   // Read and counted in one synchronous turn (the count is taken just before
   // the listener is armed, below), so calls that arrive together see each other.
@@ -1359,6 +1398,7 @@ function decide(req, key, now, global, b0) {
     // as refusing while one is recent, so a refused buyer is seen instead of
     // read from a log afterward. A key with no settled call is not counted.
     if (b.oks > 0) { try { toolFailureMonitor().noteBuyerRefusal({ at: now }); } catch { /* counting only */ } }
+    noteKeyCapRefusal(req, b.kind === "in-flight" || b.kind === "authorization" || b.kind === "unknown" ? b.kind : "wallet", now);
     const secs = Math.max(1, Math.ceil((b.until - now) / 1000));
     const mins = Math.round(WINDOW_MS / 60_000);
     // A key with a network refuses that network only, and says how to keep
@@ -1421,6 +1461,8 @@ export function gatewaySettleBreakerStatus(now = Date.now()) {
   return {
     // Count keys: an EVM payer counts once per network it failed on.
     trackedKeys, blockedKeys,
+    // Calls refused at a key's bound, and the part on the chat routes (REFUSALS, COUNTED).
+    keyCapRefusals: keyCapRefusalCounts(),
     // Buyers with a settle failure inside the window, plus each failure
     // recorded with no buyer (a withdrawn sub-cent refusal counts on its
     // own): the count the burst alarm trips on.
@@ -1470,7 +1512,7 @@ export async function gatewaySettleFailuresStatus({ full = false, now = Date.now
   // than report the word a decision would read before any request made one.
   await Promise.all([settleFirstMeterRead({ now }), settleFirstMeterRead({ now, lane: BATCH_LANE })]);
   const s = gatewaySettleBreakerStatus(now);
-  return { status, unsettledCostLastHourUsd: cost.usd, until: g.alarm ? new Date(g.until).toISOString() : null, buyersInWindow: s.globalFailsInWindow, threshold: GLOBAL_MAX_FAILS, windowMinutes: WINDOW_MS / 60_000, trips: s.globalTrips, blockedKeys: s.blockedKeys, trackedKeys: s.trackedKeys, multiNetworkThreshold: MULTI_NETWORK_MIN, multiNetworkTrips: s.multiNetworkTrips, payersWithNetworkAtLimit: s.payersWithNetworkAtLimit, unprovenTrips: s.unprovenTrips, overrunTrips: s.overrunTrips, runsInFlightCounted: s.runsInFlightCounted, wideBound: s.wideBound, wideTrips: s.wideTrips, burstMaxFails: BURST_MAX_FAILS, settleFirst: s.settleFirst };
+  return { status, unsettledCostLastHourUsd: cost.usd, until: g.alarm ? new Date(g.until).toISOString() : null, buyersInWindow: s.globalFailsInWindow, threshold: GLOBAL_MAX_FAILS, windowMinutes: WINDOW_MS / 60_000, trips: s.globalTrips, blockedKeys: s.blockedKeys, keyCapRefusals: s.keyCapRefusals, trackedKeys: s.trackedKeys, multiNetworkThreshold: MULTI_NETWORK_MIN, multiNetworkTrips: s.multiNetworkTrips, payersWithNetworkAtLimit: s.payersWithNetworkAtLimit, unprovenTrips: s.unprovenTrips, overrunTrips: s.overrunTrips, runsInFlightCounted: s.runsInFlightCounted, wideBound: s.wideBound, wideTrips: s.wideTrips, burstMaxFails: BURST_MAX_FAILS, settleFirst: s.settleFirst };
 }
 
 /** Test-only. With a shared store it returns a promise that settles once
@@ -1487,6 +1529,7 @@ export function _gatewaySettleBreakerReset() {
   wideFailKeys = new Map(); wideUntil = 0; wideTrips = 0;
   networksAtLimit.clear(); multiNetworkTrips = 0;
   inflight.clear(); overrunFails.clear(); overrunAlarmed.clear(); overrunTrips = 0;
+  keyCapRefusals = { total: 0, lastAt: 0, byKind: zeroKinds(), chat: { total: 0, lastAt: 0, byKind: zeroKinds(), bySlug: new Map() } };
   if (!SHARED) return undefined;
   return (async () => {
     while (pendingWrites.size) await Promise.allSettled([...pendingWrites]);

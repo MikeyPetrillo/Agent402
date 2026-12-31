@@ -41,6 +41,7 @@
 // Export: every row above plus the sales and refund ledger rows, as JSON.
 // Analytics events carry only a keyed hash of the wallet (src/posthog.js
 // telemetryPayerKey), so they hold no address to erase.
+import { BOARD_DOC, boardSecret, posterDigest, eraseBoardPosters, boardKeyId, boardUnderOtherKey } from "./request-board-digest.js";
 import { createHash, createHmac, createPublicKey, verify as edVerify } from "node:crypto";
 import { PAYMENT_REFUSALS_COLLECTION } from "./payment-refusals.js";
 import { ownerDigest, signingKeyOf, PRICE_WEBHOOKS_DOC } from "./price-webhooks.js";
@@ -251,6 +252,39 @@ export async function walletSubjectRun({ query, schema, wallet, action, dry = fa
       }
     }
     report.push({ store: "alerts", count: n, note: action === "export" ? "price webhooks, coin alerts and policy alerts" : `subscriptions ${erase ? "deleted" : "would be deleted"} (price webhooks, coin alerts, policy alerts)` });
+  });
+  // The request board (src/request-board.js): one document; a wallet poster is
+  // kept only as a keyed digest of its EVM address, made with the server's secret.
+  await step("request-board", async () => {
+    if (!evm) { report.push({ store: "request-board", count: 0, note: "no request: only an EVM wallet can post" }); return; }
+    const key = boardSecret();
+    const r0 = await query(`SELECT body, version FROM ${T("documents")} WHERE name = $1`, [BOARD_DOC]);
+    if (!r0.rows[0]) { report.push({ store: "request-board", count: 0, note: "absent" }); return; }
+    if (!key) { report.push({ store: "request-board", count: null, note: "kept: no secret to key the poster by (set the variable the server keys its digests with)", failed: true }); return; }
+    // A code made under another secret cannot be matched from here: say so, and count nothing as done.
+    const foreign = boardUnderOtherKey(r0.rows[0].body, boardKeyId(key));
+    if (foreign) { report.push({ store: "request-board", count: null, note: `kept: ${foreign} stored record(s) were keyed under another secret than the one this run holds, so this wallet's requests cannot be found`, failed: true }); return; }
+    const posters = new Set([posterDigest(key, "wallet", w)]);
+    let n = 0;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = attempt ? (await query(`SELECT body, version FROM ${T("documents")} WHERE name = $1`, [BOARD_DOC])).rows[0] : r0.rows[0];
+      const reqs = row?.body && typeof row.body === "object" && row.body.requests && typeof row.body.requests === "object" ? row.body.requests : null;
+      if (!reqs) break;
+      const mine = Object.values(reqs).filter((x) => x && posters.has(x.poster));
+      if (action === "export") { data["request-board"] = mine.map((x) => ({ id: x.id, postedAt: x.at, endsAt: x.exp, topic: x.topic, has: x.has, wants: x.wants, maxUsd: (Number(x.maxMicro) || 0) / 1_000_000, description: x.text, answers: Array.isArray(x.answers) ? x.answers.length : 0 }));
+        // and the notes of requests removed from a full topic before their end (no description is kept of those)
+        const notes = Object.values(row.body.removed && typeof row.body.removed === "object" ? row.body.removed : {}).filter((x) => x && posters.has(x.poster));
+        for (const x of notes) data["request-board"].push({ id: x.id, removedAt: x.at, topic: x.topic, removed: true });
+        n = mine.length + notes.length; break; }
+      // Counted on a copy: this wallet's open requests and each mark that says it was counted as a seller's buyer.
+      const body = JSON.parse(JSON.stringify(row.body));
+      const removed = eraseBoardPosters(body, posters);
+      if (!removed || !erase) { n = removed; break; }
+      // Written only over the version read: a server write in between is read again.
+      const u = await query(`UPDATE ${T("documents")} SET body = $2::jsonb, version = version + 1, updated_at = now() WHERE name = $1 AND version = $3`, [BOARD_DOC, JSON.stringify(body), row.version]);
+      if (u.rowCount) { n = removed; break; }
+    }
+    report.push({ store: "request-board", count: n, note: action === "export" ? "open requests" : `open requests and counted-buyer marks ${erase ? "deleted" : "would be deleted"}` });
   });
   if (action === "export") {
     await step("sales", async () => {

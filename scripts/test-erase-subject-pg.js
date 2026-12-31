@@ -10,6 +10,7 @@
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireTestPg } from "./lib/test-pg.js";
@@ -79,6 +80,42 @@ try {
 
   const again = run("--dry");
   ok(again.status === 0 && !/: [1-9]\d* /.test(again.stdout), `a second dry run finds nothing left:\n${again.stdout}`);
+
+  // Seller ads and free preview links as rows of the database (src/seller-ad-erase.js): an unpaid order goes with its
+  // payTry, a paid one is kept as /privacy says and printed, and nothing stays unmentioned.
+  {
+    const DAY = 86_400_000, now = Date.now(), iso = (t) => new Date(t).toISOString(), day = (t) => iso(t).slice(0, 10);
+    const plusYears = (t, y) => { const d = new Date(t); d.setUTCFullYear(d.getUTCFullYear() + y); return d.getTime(); };
+    const order = (id, over = {}) => ({ id, token: "t".repeat(43), status: "draft", createdAt: iso(now - DAY), url: "https://api.seller.example/v1/run", origin: "https://api.seller.example", host: "api.seller.example", name: "Run", text: "Runs one job.", legalName: "Erase Me Ltd", country: "US", email: "Erase.Me@example.com", agreedAt: iso(now - DAY), record: { v: 1 }, sessions: {}, refunds: [], ...over });
+    const paid = (id, over = {}) => order(id, { status: "ended", reason: "finished", pi: `pi_${id}`, billing: { country: "US", postalCode: "94107" }, check: { ok: true }, endedAt: iso(now - 10 * DAY), ...over });
+    const ads = {
+      ad_000000000001: order("ad_000000000001", { payTry: { outcome: "declined", at: iso(now), n: 2 } }),
+      ad_000000000002: paid("ad_000000000002"),
+      ad_000000000003: paid("ad_000000000003", { endedAt: iso(now - 100 * DAY) }),
+      ad_000000000005: paid("ad_000000000005", { status: "active", reason: undefined, endedAt: undefined, payTry: { outcome: "expired", at: iso(now - 41 * DAY), n: 1 } }),
+      ad_000000000006: paid("ad_000000000006", { endedAt: iso(plusYears(now, -7) - 2 * DAY) }),
+      ad_000000000008: paid("ad_000000000008", { email: "keep@example.com", legalName: "Keep Inc" }),
+      ad_000000000009: order("ad_000000000009", { email: "keep@example.com", payTry: { outcome: "blocked", at: iso(now), n: 1 } }),
+    };
+    await sdb.documents.put("seller-ads", { ads, invites: { inv_1: { id: "inv_1" } } });
+    await sdb.documents.put("seller-free-previews", { v: 1, entries: { "https://api.seller.example": { url: "https://api.seller.example/preview", ok: true }, "https://other.example": { url: "https://other.example/demo", ok: true } } });
+    const section = (out, name) => { const lines = out.split("\n"), from = lines.findIndex((l) => l.startsWith(name)); if (from < 0) return null; const rest = lines.slice(from + 1), end = rest.findIndex((l) => !l.startsWith(" - ")); return rest.slice(0, end < 0 ? rest.length : end); };
+    const v0 = (await sdb.documents.get("seller-ads")).version;
+    const d = run("--dry");
+    ok(d.status === 0 && (await sdb.documents.get("seller-ads")).version === v0 && /seller-ads: 1 unpaid order\(s\) would be deleted/.test(d.stdout) && (section(d.stdout, "KEPT") || []).some((l) => l.includes("ad_000000000002") && /would be kept/.test(l)), `a dry run leaves the ad row as it was and says what would go and stay (${d.status})`);
+    const e = run(), left = (await getDoc("seller-ads")).ads, kept = section(e.stdout, "KEPT") || [], line = (id) => kept.find((l) => l.includes(id)) || "";
+    ok(e.status === 0 && !left.ad_000000000001 && /seller-ads: 1 unpaid order\(s\) deleted \(with what was kept of 1 payment that did not go through\)/.test(e.stdout), `the unpaid order's row entry is deleted with its payTry (${e.status})`);
+    ok(left.ad_000000000002.email === "Erase.Me@example.com" && left.ad_000000000002.legalName === "Erase Me Ltd" && line("ad_000000000002").includes("legal name") && line("ad_000000000002").includes("tax and accounting records") && line("ad_000000000002").includes(`until ${day(plusYears(now - 10 * DAY, 7))}`) && line("ad_000000000002").includes(`email: kept until ${day(now + 80 * DAY)}`), "an ended ad keeps what /privacy says, printed with its id, why and until when");
+    ok(!("email" in left.ad_000000000003) && /email: deleted now/.test(line("ad_000000000003")) && !("payTry" in left.ad_000000000005) && /ad_000000000005 \(active\)/.test(line("ad_000000000005")) && !left.ad_000000000006, "an email past its 90 days and an order past its 7 years are deleted; a running ad is kept and printed");
+    ok(isDeepStrictEqual(left.ad_000000000008, JSON.parse(JSON.stringify(ads.ad_000000000008))) && Boolean(left.ad_000000000009?.payTry) && Boolean((await getDoc("seller-ads")).invites.inv_1), "another person's orders and the rest of the document are untouched");
+    ok(kept.some((l) => l.includes("seller-free-previews https://api.seller.example")) && !kept.some((l) => l.includes("other.example")) && Boolean((await getDoc("seller-free-previews")).entries["https://api.seller.example"]) && kept.some((l) => /receipt log: kept by decision/.test(l)), "the free preview link of the address's seller origin and the receipt log are printed as kept");
+    ok(JSON.stringify(section(e.stdout, "NOT CHECKED")) === JSON.stringify([" - (nothing)"]) && (await sdb.documents.get("seller-ads")).version > v0, "nothing is left unchecked, and the change is a versioned write");
+    const body = await getDoc("seller-ads");
+    body.ads.ad_000000000007 = order("ad_000000000007", { sessionId: "cs_1", payingSession: "cs_1", payingUntil: iso(now + 3_600_000) });
+    await sdb.documents.put("seller-ads", body);
+    const c = run();
+    ok(c.status === 1 && Boolean((await getDoc("seller-ads")).ads.ad_000000000007) && (section(c.stdout, "NOT CHECKED") || []).some((l) => l.includes("ad_000000000007")), `an order whose payment is being confirmed is left, named, and fails the run (${c.status})`);
+  }
 } finally {
   await sdb.__dropStateSchema().catch(() => {});
   await sdb.closeStateDb();

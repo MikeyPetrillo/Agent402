@@ -29,7 +29,7 @@ The plugin adds two servers with the same tools:
 - **You have no key at hand.** Sign in once from a terminal, with the npm server's own command:
 
 ```
-npx -y agent402-mcp@0.25.2 login
+npx -y agent402-mcp@0.25.3 login
 ```
 
 It asks for your email and the six-digit code sent to you, then stores a credits key for your balance, so there is no key to copy and no wallet. It makes a new key: the key that balance had before stops working at once, in every agent that uses it, and `login` asks before doing that. With both, the npm server reads `AGENT402_CREDITS_KEY` first.
@@ -37,7 +37,7 @@ It asks for your email and the six-digit code sent to you, then stores a credits
 **From a wallet.** The npm server signs each payment under spending caps:
 
 ```
-npx -y agent402-mcp@0.25.2 setup
+npx -y agent402-mcp@0.25.3 setup
 ```
 
 `setup` asks for a wallet key at a hidden prompt and stores it in the OS keychain. Use a new wallet holding only a few dollars of USDC, never your main wallet.

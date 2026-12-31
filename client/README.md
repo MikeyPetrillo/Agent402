@@ -972,6 +972,33 @@ The keys come from `/.well-known/agent402-receipt-key.json` (pass `keys` to
 check offline). A retired key still verifies receipts dated inside its
 `validFrom`/`validUntil` window.
 
+### A receipt's place in the daily receipt log (`verifyReceiptInclusion`)
+
+A server that runs a receipt log (it answers `GET /api/receipt-log`) publishes
+one root a day over the receipts it logged. A saved proof shows that your
+receipt was in the set behind that root. It does not show that the answer was
+right, or that no receipt was left out. `verifyReceiptInclusion` checks a
+receipt and its proof against that root with no request to the server: the
+signature against keys you saved earlier, then the proof.
+
+```js
+import { verifyReceiptInclusion } from "agent402-client";
+
+// keys: the `keys` of /.well-known/agent402-receipt-key.json, saved earlier
+// proof: the `proof` of POST /api/receipt-log/proof for this receipt, saved earlier
+// root: the day's root, read by you from the repository entry or the chain
+const v = await verifyReceiptInclusion(receipt, { keys, proof, root });
+// { valid, reason, day, root, kid, record }
+```
+
+It makes no request: without `keys` it answers `keys_required`. Save the proof
+when you get it: the data a proof is made from is kept for 400 days and then
+deleted, and a saved proof still checks against the published root. The receipt must be
+the text as issued: another spelling of it (padding, spaces, unused bits
+changed) is refused with `not_a_compact_jws`. To read the root from the
+repository or the chain, and for the command line tool, use
+[`agent402-receipt-verify`](https://www.npmjs.com/package/agent402-receipt-verify).
+
 ## Checking a signed offer (`verifyOffer`)
 
 When the server signs offers, a JSON 402 on a direct route that carries `PAYMENT-REQUIRED` also

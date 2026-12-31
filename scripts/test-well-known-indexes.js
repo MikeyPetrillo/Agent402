@@ -8,7 +8,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createHash } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
-import { AGENT_SKILLS_SCHEMA, API_CATALOG_PROFILE, SKILL_DESCRIPTION_MAX, agentSkillsIndex, skillFrontmatter } from "../src/well-known-indexes.js";
+import { AGENT_SKILLS_SCHEMA, AI_CATALOG_SPEC_VERSION, API_CATALOG_PROFILE, SKILL_DESCRIPTION_MAX, agentSkillsIndex, skillFrontmatter } from "../src/well-known-indexes.js";
 import { registerWellKnown } from "../src/well-known-store.js";
 
 let pass = 0, fail = 0;
@@ -20,7 +20,7 @@ let threw = false;
 try { agentSkillsIndex([{ url: "/x", text: "plain" }]); } catch { threw = true; }
 ok(threw, "a file with no name and description is never listed");
 const taken = (p) => { try { registerWellKnown(p, "x", "text/plain"); return true; } catch { return false; } };
-ok(["api-catalog", "agent-skills/index.json"].every((p) => !taken(p)) && taken("agent-skills/other.txt"), "the operator document store cannot take either address (control: it takes another)");
+ok(["api-catalog", "agent-skills/index.json", "ai-catalog.json"].every((p) => !taken(p)) && taken("agent-skills/other.txt"), "the operator document store cannot take any of these addresses (control: it takes another)");
 
 const quiet = { FREE_MODE: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", X402_SYNC_ON_START: "false" };
 for (const [label, site] of [["hosted", "https://agent402.tools"], ["self-hosted", "https://tools.example.org"]]) {
@@ -55,6 +55,39 @@ for (const [label, site] of [["hosted", "https://agent402.tools"], ["self-hosted
       ok(f.status === 200 && /^text\/markdown/.test(f.headers.get("content-type") || "") && s.type === "skill-md" && s.digest === `sha256:${createHash("sha256").update(bytes).digest("hex")}`, `${label}: ${s.url} answers the bytes the digest names`);
       ok(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s.name) && s.name.length <= 64 && s.name === meta?.name && s.description === meta?.description && s.description.length <= SKILL_DESCRIPTION_MAX, `${label}: name and description are the file's own, inside the format's bounds (${s.description.length} characters)`);
     }
+
+    // The agent catalog: every entry is a document on this origin that answers
+    // 200 with the type the entry states, and the MCP and A2A entries are the
+    // ones the API catalog names.
+    const cr = await fetch(`${srv.url}/.well-known/ai-catalog.json`);
+    const cat = await cr.json();
+    ok(cr.status === 200 && /^application\/json/.test(cr.headers.get("content-type") || "") && cat.specVersion === AI_CATALOG_SPEC_VERSION, `${label}: the agent catalog answers JSON and states its format version`);
+    ok(cat.host?.identifier === site && typeof cat.host.displayName === "string" && cat.host.displayName.length > 0 && typeof cat.host.description === "string" && cat.host.description.length > 20, `${label}: the catalog names its host by this origin (${cat.host?.identifier})`);
+    const urls = cat.entries.map((e) => e.url);
+    const bad = [];
+    for (const e of cat.entries) {
+      if (![e.identifier, e.displayName, e.description, e.mediaType, e.url].every((v) => typeof v === "string" && v)) bad.push(`${e.url} lacks a field`);
+      const got = at(e.url) && await fetch(at(e.url), { redirect: "manual" });
+      await got?.arrayBuffer();
+      if (got?.status !== 200 || !String(got.headers.get("content-type")).startsWith(e.mediaType)) bad.push(`${e.url} ${got?.status} ${got?.headers.get("content-type")}`);
+    }
+    ok(cat.entries.length >= 4 && new Set(urls).size === urls.length && bad.length === 0, `${label}: every entry is a document on this origin that answers 200 with the type stated (${bad.join("; ") || "all"})`);
+    const descs = doc.linkset.flatMap((l) => (l["service-desc"] || []).map((d) => d.href));
+    ok(descs.every((h) => urls.includes(h)), `${label}: the catalog lists every service description the API catalog names (${descs.join(", ")})`);
+    ok(urls.includes(`${site}/llms.txt`) && urls.includes(`${site}/openapi.json`) && urls.includes(`${site}/mcp/server-card`) && !urls.some((u) => /agent-card/.test(u)), `${label}: llms.txt, the OpenAPI document and the MCP card are listed, and no A2A card while the endpoint is off`);
+  } finally { await srv.stop(); }
+}
+
+// With the A2A endpoint on, its card is an entry and it answers.
+{
+  const site = "https://agent402.tools";
+  const srv = await bootServer({ stores: "well-known-indexes-a2a", env: { ...quiet, BASE_URL: site, A2A_ENDPOINT: "on" } });
+  try {
+    const cat = await (await fetch(`${srv.url}/.well-known/ai-catalog.json`)).json();
+    const card = cat.entries.find((e) => e.url === `${site}/.well-known/agent-card.json`);
+    const got = card && await fetch(`${srv.url}/.well-known/agent-card.json`);
+    await got?.arrayBuffer();
+    ok(Boolean(card) && got.status === 200 && String(got.headers.get("content-type")).startsWith(card.mediaType), "A2A on: the agent card is an entry and its address answers");
   } finally { await srv.stop(); }
 }
 

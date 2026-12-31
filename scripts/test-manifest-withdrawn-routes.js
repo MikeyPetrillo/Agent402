@@ -476,6 +476,22 @@ ok(idx.manifestReadComplete({ resources: [] }) && !idx.manifestReadComplete(null
   }
 }
 
+// The per-origin change counts behind withdrawnChanges are bounded: past the
+// bound they start over under a new generation, so no value handed out before
+// can read as unchanged afterwards, and the map never holds every origin ever marked.
+{
+  const marks = idx.__testNewGoneMarks(), MAX = idx.WITHDRAWN_CHANGES_MAX, key = (i) => `https://bound${i}.example GET /a`;
+  ok(Number.isInteger(MAX) && MAX >= 1000, `the change counts have a bound (${MAX})`);
+  marks.set(key(0), { kind: "withdrawn" }); marks.set(key(1), { kind: "withdrawn" });
+  const first = marks.withdrawnChanges("https://bound0.example"), other = marks.withdrawnChanges("https://bound1.example");
+  marks.set("https://bound1.example GET /b", { kind: "withdrawn" });
+  ok(marks.withdrawnChanges("https://bound0.example") === first && marks.withdrawnChanges("https://bound1.example") !== other, "control: under the bound an origin's value stands while another origin's marks change, and moves with its own");
+  let most = 0;
+  for (let i = 2; i < (MAX || 0) + 50; i++) { marks.set(key(i), { kind: "withdrawn" }); marks.delete(key(i)); most = Math.max(most, marks.withdrawnChangesByOrigin.size); }
+  ok(most <= MAX && marks.withdrawnChangesByOrigin.size < 100, `marks set and removed on ${MAX + 48} origins never hold more than the bound of counts (${most}; ${marks.withdrawnChangesByOrigin.size} after starting over)`);
+  ok(marks.withdrawnChanges("https://bound0.example") !== first && marks.originCount("https://bound0.example") === 1 && marks.has(key(0)), "after starting over, a value handed out before no longer reads as unchanged, and the marks themselves are untouched");
+}
+
 Date.now = realNow;
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

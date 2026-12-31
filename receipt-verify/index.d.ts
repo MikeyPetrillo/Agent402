@@ -364,3 +364,70 @@ export interface CliStream {
 /** Run the command line (pin, check, check-report, check-offer); resolves to the exit code
  *  (0 valid or done, 1 invalid, 2 usage, 3 a report as signed but not all proven). */
 export function cli(argv?: string[], io?: { stdout?: CliStream; stderr?: CliStream; fetchImpl?: FetchLike }): Promise<number>;
+
+// ---------------------------------------------------------------- receipt log
+
+/** The receipt log version this package checks. */
+export const LOG_VERSION: 1;
+/** The start of a published commitment text. */
+export const LOG_COMMITMENT_PREFIX: "agent402-receipt-log:v1";
+
+/** An inclusion verdict reason of its own (a receipt reason can also be returned). */
+export type InclusionReason =
+  | "proof_unreadable"
+  | "proof_version"
+  | "root_missing"
+  | "root_unreadable"
+  | "commitment_mismatch"
+  | "root_mismatch"
+  | "day_before_issue";
+
+/** One sentence per inclusion verdict reason. */
+export const INCLUSION_REASONS: Readonly<Record<InclusionReason, string>>;
+
+/** An inclusion proof: the `proof` of `POST /api/receipt-log/proof`. */
+export interface InclusionProof {
+  v: 1;
+  /** The UTC day of the tree, YYYY-MM-DD. */
+  day: string;
+  /** The receipt's place in the day's tree, from 0. */
+  index: number;
+  /** The 22 hashes beside the path, lowest level first, 64 hex characters each. Every proof has 22. */
+  siblings: string[];
+}
+
+/** A published commitment, read back. */
+export interface LogCommitment { day: string; root: string }
+
+/** Read a published commitment text (`agent402-receipt-log:v1:<day>:<root>`), or null. */
+export function parseCommitment(text: string): LogCommitment | null;
+
+/** The day root (64 hex characters) a proof leads to for a receipt, or null when the proof is not well formed. */
+export function inclusionRoot(receipt: string, proof: InclusionProof): string | null;
+
+/** The verdict of `verifyInclusion`. */
+export interface InclusionVerdict {
+  valid: boolean;
+  reason: ReceiptReason | InclusionReason | null;
+  detail: string | null;
+  /** The receipt's own verdict (`verifyReceipt`). */
+  receipt: ReturnType<typeof verifyReceipt>;
+  day?: string;
+  root?: string;
+  /** Days between the receipt's issue day and the tree's day (0 in the usual case). */
+  carriedDays?: number;
+}
+
+/** Check a receipt and its place in a day's tree offline, on any day after the proof was saved: the signature against pinned keys, then the proof against the root (or the commitment text) you read yourself. The receipt must be the text as issued. */
+export function verifyInclusion(receipt: string, opts: { keys: Pin | KeyDocument | PublishedKey[]; proof: InclusionProof; root?: string; commitment?: string; body?: string | Uint8Array; bodySha256?: string; request?: { method: string; path: string; body?: RequestBody } }): InclusionVerdict;
+
+/** Read a day's root from the chain through a JSON-RPC node you choose: the transaction must be sent by `from` to itself, carry a commitment as its data and have succeeded in a block. */
+export function readRootFromChain(opts: { rpcUrl: string; tx: string; from: string; fetchImpl?: typeof fetch }): Promise<LogCommitment & { commitment: string; from: string; block: number; chainId: number | null }>;
+/** The depth of every day's tree: a proof has exactly this many siblings. */
+export const LOG_TREE_DEPTH: 22;
+/** The folder the daily job writes entries under: `<year>/<day>.json`, and `<year>/<day>.chain.json` for a day also sent on the chain. */
+export const DEFAULT_LOG_ENTRIES_URL: string;
+/** Read a day's root from its repository entry. */
+export function readRootFromRepository(opts: { day: string; entriesUrl?: string; fetchImpl?: typeof fetch }): Promise<LogCommitment & { commitment: string; url: string }>;
+/** Read a day's root from both places it is published and compare them: the repository entry always, and the chain when the day has a chain record and `rpcUrl` is given. Throws when they name different roots. */
+export function readRoot(opts: { day: string; rpcUrl?: string; entriesUrl?: string; fetchImpl?: typeof fetch }): Promise<LogCommitment & { commitment: string; repository: LogCommitment & { commitment: string; url: string }; chain: (LogCommitment & { commitment: string; from: string; block: number; chainId: number | null }) | null; chainNote: string | null }>;

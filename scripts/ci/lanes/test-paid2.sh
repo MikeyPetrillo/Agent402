@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (66 scripts, one process each)
+# @step 1: Offline suites (67 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -75,6 +75,8 @@ t node scripts/test-conformance.js
 t node scripts/test-receipt-signing.js
 # The post-quantum second signature on kept receipts: settings, tamper, rotation, the response head unchanged on every wire, the verify route's answer, nothing signed on request (boots paid servers - offline)
 t node scripts/test-receipt-post-quantum.js
+# The receipt log through the real server: with the switch on a settled 200 on each wire adds its receipt's hash and a failed call none, the store holds hashes and days only, nothing about an open day is public, a receipt we did not sign is refused; with it unset none of its routes exists (boots paid servers - offline)
+t node scripts/test-receipt-log-server.js
 # MPP session payments through the server: the 402 with and without the switch, one sale per call at list price, the signed receipt, no sale or debt for a refused call, the sweep, the statement (boots paid servers - offline)
 t node scripts/test-mpp-sessions-server.js
 # The 402 header ceilings (scripts/test-challenge-size.js, unchanged) against this tree booted with every rail, MPP sessions and signed offers on: the 402s carry the session challenge and the signed offer, and every paid route's 402 leaves 900 bytes under the 16,384 a Node client reads (boots a paid server - offline)

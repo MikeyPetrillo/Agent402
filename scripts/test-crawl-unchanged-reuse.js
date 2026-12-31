@@ -13,9 +13,11 @@
 //     kept row's decorated copy without building one (a row written in place
 //     is decorated again);
 //   * new registry rows, an unscheduled read,
-//     a refusal hold past the longest hold, a row a gone mark dropped and a
-//     read whose probe wrote a row each derive in full, and a probe on a kept read writes a copy, never a
-//     stored row.
+//     and a row a gone mark dropped each derive in full; after a refusal hold
+//     past the longest hold, or a read whose probe wrote a row, the stored
+//     rows do not stand and the read is made from the derivation's kept
+//     document rows (scripts/test-crawl-reuse-from-base.js); and a probe on a
+//     kept read writes a copy, never a stored row.
 // Mutation-checked: the reuse removed (parses on 304), the registry hash
 // left out of the check, the clock guard removed, the derivation-time check
 // ignored, a probe's write kept as reusable and the copy-on-write removed
@@ -204,7 +206,11 @@ async function settle(o) {
   offset += 20 * DAY;
   const s0 = stats();
   await read(O);
-  ok(stats().derived === s0.derived + 1, "a hold past the longest hold derives in full");
+  // The stored rows do not stand (a derivation would not carry the hold):
+  // the kept document rows are carried again, and no document is parsed
+  // (scripts/test-crawl-reuse-from-base.js compares that with a full derivation).
+  ok(stats().reused === s0.reused && stats().fromBase === s0.fromBase + 1 && stats().derived === s0.derived && stats().parses === s0.parses,
+    "a hold past the longest hold: the stored rows do not stand, and the read is made from the kept document rows");
   probeStatus = 402;
 }
 {
@@ -231,7 +237,8 @@ async function settle(o) {
       const s = stats();
       offset += 60_000;
       await read(O);
-      ok(stats().derived === s.derived + 1, "a read whose probe wrote a row is followed by a full derivation");
+      ok(stats().reused === s.reused && stats().fromBase === s.fromBase + 1 && stats().derived === s.derived && stats().parses === s.parses,
+        "a read whose probe wrote a row is followed by a read from the kept document rows, not by the stored rows standing");
     }
   }
   ok(wroteOnKept, "a probe on a kept read wrote a copy of its row, never a stored row");

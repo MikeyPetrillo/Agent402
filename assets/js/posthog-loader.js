@@ -57,7 +57,7 @@
   // or a subject someone typed (a monitor link's ?target=). A bearer path
   // (every section of BEARER_PAGE_PATH in src/bearer-paths.js: report, answer, alert, follow-up,
   // manage and digest links) keeps its section and redacts the rest.
-  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|newsletter(?=\/)|monitors\/manage|monitors\/thanks|sell\/manage|digest|__operator)(\/|$)/i;
+  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|newsletter(?=\/)|marketplace\/seller-weekly-note(?=\/)|monitors\/manage|monitors\/thanks|sell\/manage|digest|__operator)(\/|$)/i;
   // The pages whose query string carries a credential (QUERY_BEARER_PAGE_PATH
   // in src/bearer-paths.js, kept identical by scripts/test-analytics-privacy.js).
   var QUERY_BEARER_PATH = /^\/(credits\/account|oauth\/consent)(\/|$)/i;

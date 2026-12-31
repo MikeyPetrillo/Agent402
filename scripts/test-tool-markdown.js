@@ -28,6 +28,8 @@ import { readdirSync } from "node:fs";
 import { stripTags } from "./lib/html-text.js";
 import { bootServer } from "./lib/boot-server.js";
 import { TOOL_MD_BUDGET_BYTES } from "../src/tool-markdown.js";
+import { markdownFrontMatter, stripFrontMatter, withFrontMatter } from "../src/markdown-negotiation.js";
+import { AI_CATALOG_PATH } from "../src/well-known-indexes.js";
 import { RETIRED_TOOLS } from "../src/retired-tools.js";
 import { CATEGORIES, displayPrice, toolMarkdownPath } from "../src/pages.js";
 
@@ -62,7 +64,7 @@ try {
     const bytes = Buffer.byteLength(t);
     if (bytes > largest) { largest = bytes; largestSlug = row.slug; }
     if (bytes > TOOL_MD_BUDGET_BYTES) bad.size.push(`${row.slug} ${bytes}`);
-    if (!t.startsWith("# ")) bad.name.push(row.slug);
+    if (!stripFrontMatter(t).startsWith("# ")) bad.name.push(row.slug);
     if (!t.includes(`\`${row.method} ${row.path}\``)) bad.route.push(row.slug);
     // The price the catalog lists (a quoted route names its floor), never a typed one.
     const listed = String(row.price || "");
@@ -170,6 +172,42 @@ try {
     ok(u.status === 404 && !(await u.text()).includes("zz-script"), "an unknown index.md is a 404 that echoes nothing");
   }
 
+  // --- front matter ----------------------------------------------------------------
+  // Every markdown copy opens with front matter: its own title, its canonical
+  // URL and an `agent:` block whose every address this server answers.
+  {
+    const fm = markdownFrontMatter({ title: 'A "quoted": title', canonical: `${SITE}/x`, baseUrl: `${SITE}/` });
+    ok(fm.startsWith("---\n") && fm.endsWith("\n---\n") && fm.includes('title: "A \\"quoted\\": title"') && fm.includes(`canonical: "${SITE}/x"`) && /\nagent:\n(  [a-z]+: "https:[^"\n]+"\n)+---\n$/.test(fm), "the front matter is a title, a canonical URL and an agent block of quoted addresses");
+    ok(fm.includes(`${SITE}${AI_CATALOG_PATH}"`) && fm.includes(`  payment: "${SITE}/how-to-pay"`) && !/\u2014/.test(fm), "the agent block names the agent catalog at its served address");
+    ok(withFrontMatter("# T\n\nbody", "") === "# T\n\nbody" && withFrontMatter(fm + "\n# T", `${SITE}/x`) === fm + "\n# T" && stripFrontMatter(withFrontMatter("# T\n\nbody", `${SITE}/x`)) === "# T\n\nbody", "a copy with no canonical URL or with front matter already is left as it is, and stripping returns the copy");
+    const slug = rows[0].slug;
+    const cat = Object.keys(CATEGORIES).find((c) => rows.some((r) => r.category === c));
+    const wrong = [];
+    const seen = new Set();
+    for (const [path, canonical] of [[toolMarkdownPath(slug), `${SITE}/tools/${slug}`], ["/tools.md", `${SITE}/tools`], [`/tools/${cat}.md`, `${SITE}/tools/category/${cat}`], ["/docs/api.md", `${SITE}/docs/api`], ["/how-to-pay.md", `${SITE}/how-to-pay`]]) {
+      const t = await (await get(path)).text();
+      const block = /^---\n([\s\S]*?)\n---\n\n# (.+)\n/.exec(t);
+      if (!block) { wrong.push(`${path}: no front matter before the heading`); continue; }
+      const field = (k) => { const m = new RegExp(`^ {0,2}${k}: (".*")$`, "m").exec(block[1]); return m ? JSON.parse(m[1]) : null; };
+      if (field("title") !== block[2].trim()) wrong.push(`${path}: title ${field("title")}`);
+      if (field("canonical") !== canonical) wrong.push(`${path}: canonical ${field("canonical")}`);
+      if (!/^agent:$/m.test(block[1])) wrong.push(`${path}: no agent block`);
+      // The payment address is the page on how to pay (it covers card buyers), built from this origin.
+      if (field("payment") !== `${SITE}/how-to-pay`) wrong.push(`${path}: agent.payment ${field("payment")}`);
+      for (const k of ["index", "catalog", "mcp", "openapi", "find", "payment"]) { const v = field(k); if (!v || !v.startsWith(`${SITE}/`)) wrong.push(`${path}: agent.${k}`); else seen.add(v); }
+    }
+    ok(wrong.length === 0, `a tool, the catalog, a category, a doc and a site page open with front matter that names the page (${wrong.join("; ") || "all"})`);
+    const dead = [];
+    for (const v of seen) {
+      const u = new URL(v.replace("{task}", "hash"));
+      // The connector takes POSTs: its card, served only where it is mounted, stands for it.
+      const r = await get(u.pathname === "/mcp" ? "/mcp/server-card" : `${u.pathname}${u.search}`);
+      await r.arrayBuffer();
+      if (r.status !== 200) dead.push(`${v} ${r.status}`);
+    }
+    ok(seen.size === 6 && dead.length === 0, `every address in the agent block answers 200 here (${dead.join("; ") || [...seen].length})`);
+  }
+
   // --- the catalog and the categories -------------------------------------------------
   {
     const idx = await get("/tools.md");
@@ -234,7 +272,7 @@ try {
     for (const g of guides) {
       const f = await get(`/guides/${g}.md`);
       const ft = await f.text();
-      if (f.status !== 200 || !isMd(f) || !ft.startsWith("# ") || /\]\(\/[^/]/.test(ft)) { gbad.push(`${g} ${f.status}`); continue; }
+      if (f.status !== 200 || !isMd(f) || !stripFrontMatter(ft).startsWith("# ") || /\]\(\/[^/]/.test(ft)) { gbad.push(`${g} ${f.status}`); continue; }
       const h = await get(`/guides/${g}`, BROWSER);
       const ht = await h.text();
       if (!varies(h) || !ht.includes(`<link rel="alternate" type="text/markdown" href="${SITE}/guides/${g}.md">`)) gbad.push(`${g} head`);
@@ -309,7 +347,7 @@ try {
       const h1Html = /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(ht.slice(ht.indexOf("<main")))?.[1];
       const h1 = h1Html === undefined ? undefined : stripTags(h1Html, "").replace(/&amp;/g, "&").trim();
       if (f.status !== 200 || !isMd(f) || !/public/.test(f.headers.get("cache-control") || "")) cbad.push(`${p} file ${f.status}`);
-      if (!h1 || !ft.startsWith(`# ${h1}`)) cbad.push(`${p} title (${h1})`);
+      if (!h1 || !stripFrontMatter(ft).startsWith(`# ${h1}`)) cbad.push(`${p} title (${h1})`);
       if (!ft.endsWith(`Page: ${SITE}${p}\n`)) cbad.push(`${p} page line`);
       if (/\]\(\/[^/]/.test(ft) || /<\/?(div|span|p|a|nav|aside|script|style|button|input)\b/i.test(ft.replace(/```[\s\S]*?```/g, ""))) cbad.push(`${p} markup or relative link`);
       if (/Filter docs|Browse docs|Loading\.\.\./.test(ft)) cbad.push(`${p} navigation or a placeholder in the copy`);

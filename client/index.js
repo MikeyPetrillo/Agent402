@@ -40,7 +40,7 @@ Object.setPrototypeOf(AsyncJobPendingError, Agent402Error);
 Object.setPrototypeOf(AsyncJobPendingError.prototype, Agent402Error.prototype);
 Object.defineProperty(AsyncJobPendingError.prototype, "code", { value: ERROR_CODES.AsyncJobPendingError, writable: true, configurable: true, enumerable: false });
 import { verifyReceipt, RECEIPT_HEADER, RECEIPT_KEYS_PATH } from "./receipt.js";
-export { verifyReceipt, verifyStreamedReceipt, splitStreamedReceipt, receiptRequestDigest, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT, verifyOffer, offerAcceptDigest, OFFER_HEADER, OFFER_KEYS_PATH } from "./receipt.js";
+export { verifyReceipt, verifyReceiptInclusion, verifyStreamedReceipt, splitStreamedReceipt, receiptRequestDigest, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT, verifyOffer, offerAcceptDigest, OFFER_HEADER, OFFER_KEYS_PATH } from "./receipt.js";
 import { normalizeCreditsKey, creditsKeySetting, baseUrlSetting, maxPerCallSetting, dailyLimitSetting, readCreditsBalance } from "./settings.js";
 export { normalizeCreditsKey, creditsKeyText, creditsKeySetting, envKeyGoesTo, baseUrlSetting, maxPerCallSetting, dailyLimitSetting, SETTING_NAMES } from "./settings.js";
 import { solvePowSync, solvePowAsync, checkPowChallenge } from "./pow-solver.js";
@@ -61,7 +61,7 @@ export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-s
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.15.4";
+const VERSION = "0.16.0";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token

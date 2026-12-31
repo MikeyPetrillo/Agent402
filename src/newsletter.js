@@ -67,6 +67,10 @@ export const SUBJECT_MAX = 120;
 export const BODY_MAX = 20_000;
 /** A claim is safe to send again while the provider still holds its key (24 h), with an hour to spare. */
 export const RESEND_CLAIM_MS = 23 * 60 * 60_000;
+/** The part of a day's sends kept for the other list (the weekly seller note) while that list is on: half. The other
+ *  half is kept for an issue. From OTHER_LIST_LATE_HOUR_UTC either list may also use what the other has left unused. */
+export const OTHER_LIST_DAILY_SHARE = 0.5;
+export const OTHER_LIST_LATE_HOUR_UTC = 18;
 const BATCH = 10;
 const EMAIL_RE = /^[^\s@<>"',;:()[\]\\]+@[^\s@.,;<>"'()[\]\\]+(?:\.[^\s@.,;<>"'()[\]\\]+)+$/;
 const SUB_RE = /^nl_[A-Za-z0-9_-]{12}$/;
@@ -166,10 +170,21 @@ export function draftFromChangelog(entries, { since = "", baseUrl }) {
  * @param {(m:object)=>Promise<{ok:boolean,status:number|null,code:string|null}>} d.send  sendListEmail (src/email.js)
  * @param {string} d.secret  signs links and keys the mailbox hashes; without it every link is refused
  */
-export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl = "https://agent402.tools", on = () => newsletterOn(), now = () => Date.now(), log = console.log, asked = () => newsletterAsked(), sender = () => newsletterSender(), board = boardTexts, onRecords = () => {}, dailyMax = () => newsletterDailyMax(), confirmMax = () => newsletterConfirmMax(), gapMs = 250, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+/** The short id of a link secret that every stored code carries (`k`). */
+export const newsletterKeyId = (sec) => createHmac("sha256", sec).update("newsletter-key-id").digest("base64url").slice(0, 8);
+/** A mailbox's code under one secret (`off`, `never`): a keyed hash, so it is found only with the secret that made it (scripts/erase-subject.js looks one up this way). */
+export const newsletterMailboxCode = (sec, email) => createHmac("sha256", sec).update(`newsletter-mailbox:${mailboxKey(email)}`).digest("base64url").slice(0, 32);
+export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl = "https://agent402.tools", on = () => newsletterOn(), now = () => Date.now(), log = console.log, asked = () => newsletterAsked(), sender = () => newsletterSender(), board = boardTexts, onRecords = () => {}, dailyMax = () => newsletterDailyMax(), confirmMax = () => newsletterConfirmMax(), gapMs = 250, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), otherListOn = () => false, previousSecret = "" } = {}) {
+  // The day's cap is shared with the other list while it is on. Each list is sure of its part of the day; late in the
+  // day (UTC) either may use what the other left. `day.n` counts every send, `day.other` the other list's.
+  const otherShare = () => Math.floor(dailyMax() * OTHER_LIST_DAILY_SHARE);
+  const lateInDay = () => new Date(now()).getUTCHours() >= OTHER_LIST_LATE_HOUR_UTC;
+  const otherOn = () => { try { return otherListOn() === true; } catch { return false; } };
+  /** Sends an issue may still make today. */
+  const issueRoom = (day) => { const whole = dailyMax() - day.n; return !otherOn() || lateInDay() ? whole : Math.min(whole, dailyMax() - otherShare() - (day.n - (Number(day.other) || 0))); };
   const readers = createJsonDocument({ file: join(dir, "newsletter.json"), log });
   const issues = createJsonDocument({ file: join(dir, "newsletter-issues.json"), log });
-  const shapeR = (j) => ({ subs: isObj(j?.subs) ? j.subs : {}, off: isObj(j?.off) ? j.off : {}, never: isObj(j?.never) ? j.never : {}, gate: isObj(j?.gate) ? j.gate : null, asks: isObj(j?.asks) ? j.asks : null, offSince: Number.isFinite(j?.offSince) ? j.offSince : null });
+  const shapeR = (j) => ({ subs: isObj(j?.subs) ? j.subs : {}, off: isObj(j?.off) ? j.off : {}, never: isObj(j?.never) ? j.never : {}, k: isObj(j?.k) ? j.k : {}, stamped: j?.stamped === true, gate: isObj(j?.gate) ? j.gate : null, asks: isObj(j?.asks) ? j.asks : null, offSince: Number.isFinite(j?.offSince) ? j.offSince : null });
   const holds = (s) => [s.subs, s.off, s.never].some((m) => Object.keys(m).length > 0);
   let held = null, asksSeen = null;
   const seen = (s) => { asksSeen = s.asks; const h = holds(s); noteNewsletterRecords(h); if (h !== held) { const was = held; held = h; if (h || was) onRecords(h); } return s; };
@@ -180,7 +195,8 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     if (!r.ok) { log("[newsletter] a store write failed"); throw bad("That could not be saved just now. Please try again in a minute.", 503); }
     return shape(r.body);
   };
-  const writeR = (fn) => change(readers, shapeR)(fn).then(seen), writeI = change(issues, shapeI);
+  // Every write of the readers' store also keeps the codes' key ids in order (tidyKeys, below).
+  const writeR = (fn) => change(readers, shapeR)((s) => { const r = fn(s); return tidyKeys(s, r !== SKIP_UPDATE) ? undefined : r; }).then(seen), writeI = change(issues, shapeI);
   const reading = (doc, shape) => async () => {
     await ready;
     // read() is for the database; the file store reads its file through update().
@@ -190,11 +206,45 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
   };
   const readR = () => reading(readers, shapeR)().then(seen), readI = reading(issues, shapeI);
 
-  const sign = (id, purpose) => createHmac("sha256", secret).update(`newsletter-${purpose}:${id}`).digest("base64url").slice(0, 32);
+  // ---- the secret, and the one before it ------------------------------------------
+  // A mailbox's code (`off`, `never`) is a keyed hash, so a changed NEWSLETTER_SECRET would no longer find the code of
+  // someone who asked not to be mailed. So: every stored code carries a short id of the secret that made it (`k`);
+  // with the previous secret given, a code or a link made with either is honored, and a code seen again is rewritten
+  // under the current one; without it, while any stored code is another secret's, no signup is taken (keyFault).
+  const prev = previousSecret && !secretEqual(previousSecret, secret) ? String(previousSecret) : "";
+  const keyIdOf = newsletterKeyId;
+  const KID = secret ? keyIdOf(secret) : "", PKID = prev ? keyIdOf(prev) : "";
+  const signWith = (sec, id, purpose) => createHmac("sha256", sec).update(`newsletter-${purpose}:${id}`).digest("base64url").slice(0, 32);
+  const sign = (id, purpose) => signWith(secret, id, purpose);
+  const digestWith = newsletterMailboxCode;
+  /** The mailbox's code under the current secret, then under the previous one if it is set. */
+  const codesOf = (email) => (prev ? [digest(email), digestWith(prev, email)] : [digest(email)]);
+  const inMap = (m, email) => codesOf(email).some((c) => Object.hasOwn(m, c));
+  /**
+   * Keeps `k` (code -> key id) in step with the codes. A store from before key ids is stamped once: its codes can
+   * only be the secret's of that day, which is the current one on the first boot with this code. After that a code
+   * is stamped when it is written, and never again, so a later change of secret cannot claim an old code as its own.
+   */
+  function tidyKeys(s, writing) {
+    const live = new Set([...Object.keys(s.off), ...Object.keys(s.never)]);
+    let changed = false;
+    if (!s.stamped && KID && (live.size > 0 || writing)) { for (const c of live) if (!s.k[c]) s.k[c] = KID; s.stamped = true; changed = true; }
+    for (const c of Object.keys(s.k)) if (!live.has(c)) { delete s.k[c]; changed = true; }
+    return changed;
+  }
+  /** Stored codes that neither secret set here made: nobody can say whose they are. */
+  const otherKeyCodes = (s) => (s.stamped ? [...new Set([...Object.keys(s.off), ...Object.keys(s.never)])].filter((c) => s.k[c] !== KID && !(PKID && s.k[c] === PKID)).length : 0);
+  const keyFaultWords = (n) => `${n} stored do-not-email or unsubscribe code(s) were made with another secret. Set NEWSLETTER_SECRET_PREVIOUS to the value NEWSLETTER_SECRET had before it was changed`;
+  /** A code of this mailbox made under the previous secret is moved under the current one. */
+  function rekey(s, email) {
+    if (!prev) return;
+    const cur = digest(email), old = digestWith(prev, email);
+    for (const m of [s.off, s.never]) if (Object.hasOwn(m, old)) { m[cur] = Math.max(Number(m[cur]) || 0, Number(m[old]) || 0); delete m[old]; s.k[cur] = KID; }
+  }
   // "stop" and "unsubscribe" name the mailbox by its keyed hash, so they work after the signup itself is deleted.
-  const linkOk = (id, k, purpose) => Boolean(secret) && typeof id === "string" && (purpose === "confirm" ? SUB_RE : BOX_RE).test(id) && typeof k === "string" && secretEqual(sign(id, purpose), k);
+  const linkOk = (id, k, purpose) => Boolean(secret) && typeof id === "string" && (purpose === "confirm" ? SUB_RE : BOX_RE).test(id) && typeof k === "string" && (secretEqual(sign(id, purpose), k) || (Boolean(prev) && secretEqual(signWith(prev, id, purpose), k)));
   const link = (id, purpose) => `${baseUrl}${NEWSLETTER_PATH}/${purpose}?id=${id}&k=${sign(id, purpose)}`;
-  const digest = (email) => createHmac("sha256", secret).update(`newsletter-mailbox:${mailboxKey(email)}`).digest("base64url").slice(0, 32);
+  const digest = (email) => digestWith(secret, email);
   const unsubscribeLink = (email) => link(digest(email), "unsubscribe");
   const enabled = () => on() && Boolean(secret) && typeof send === "function";
 
@@ -227,15 +277,19 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     s.asks = { n: Math.max(-queueMax(max), n - 1), at: n >= burst ? t : g.at + got * every };
     return n >= 1;
   }
-  let fullSaidAt = -Infinity;
+  let fullSaidAt = -Infinity, faultSaidAt = -Infinity;
   /** Puts a signup in line for a link, then sends what the cap allows now. */
   async function process_(em, source, late) {
     const box = mailboxKey(em), t = now(), fresh = `nl_${randomBytes(9).toString("base64url")}`, code = digest(em);
-    let full = "";
+    let full = "", fault = 0;
     await writeR((s) => {
-      full = "";
+      full = ""; fault = 0;
       ask(s, t);
       dropExpired(s, t);
+      // Codes another secret made cannot be checked against this address: nobody new is taken until they can be.
+      fault = otherKeyCodes(s);
+      if (fault) return undefined;
+      rekey(s, em);
       if (Object.hasOwn(s.never, code)) return undefined;
       const mine = Object.values(s.subs).find((x) => mailboxKey(x.email) === box);
       if (mine) {
@@ -251,6 +305,7 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
       s.subs[fresh] = { id: fresh, email: em, status: "pending", source, consent: NEWSLETTER_CONSENT, createdAt: t, confirmSends: 0, want: t, ...(late ? { late: true } : {}) };
       return undefined;
     });
+    if (fault) { if (t - faultSaidAt >= 3_600_000) { faultSaidAt = t; log(`[newsletter] signups are not taken: ${keyFaultWords(fault)}.`); } return; }
     // One line an hour, so a flood does not fill the log.
     if (full && t - fullSaidAt >= 3_600_000) { fullSaidAt = t; log(`[newsletter] a signup was not taken: ${full}`); }
     await drain();
@@ -315,7 +370,7 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
         ok = Boolean(x) && !expired(x, t);
         if (!ok || x.status === "active") return SKIP_UPDATE;
         x.status = "active"; x.confirmedAt = t; for (const k of ["confirmSends", "confirmSentAt", "want", "hold", "claim", "late"]) delete x[k];
-        delete s.off[digest(x.email)];
+        for (const c of codesOf(x.email)) delete s.off[c];
         return undefined;
       });
     } catch { return { ok: false, reason: "unavailable" }; }
@@ -334,10 +389,13 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     const t = now();
     try {
       await writeR((s) => {
-        const mine = Object.values(s.subs).filter((x) => digest(x.email) === code);
+        const mine = Object.values(s.subs).filter((x) => codesOf(x.email).includes(code));
         if (!mine.length) return SKIP_UPDATE;
         for (const x of mine) delete s.subs[x.id];
-        s.off[code] = t;
+        // Written under the current secret, whichever one signed the link.
+        rekey(s, mine[0].email);
+        const cur = digest(mine[0].email);
+        s.off[cur] = t; s.k[cur] = KID;
         trim(s.off);
         return undefined;
       });
@@ -351,10 +409,14 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     const t = now();
     try {
       await writeR((s) => {
-        const mine = Object.values(s.subs).filter((x) => digest(x.email) === code);
+        const mine = Object.values(s.subs).filter((x) => codesOf(x.email).includes(code));
         if (!mine.length && Object.hasOwn(s.never, code)) return SKIP_UPDATE;
         for (const x of mine) delete s.subs[x.id];
-        delete s.off[code]; s.never[code] = t; trim(s.never);
+        // With the address at hand the code is written under the current secret. With none, it is the link's own
+        // code, and it keeps the id of the secret that signed the link.
+        if (mine.length) rekey(s, mine[0].email);
+        const cur = mine.length ? digest(mine[0].email) : code;
+        delete s.off[code]; delete s.off[cur]; s.never[cur] = t; s.k[cur] = mine.length || secretEqual(sign(code, "stop"), k) ? KID : PKID; trim(s.never);
         return undefined;
       });
     } catch { return { ok: false, reason: "unavailable" }; }
@@ -368,7 +430,7 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     if (!secret) throw bad("The newsletter is not set up on this server yet.", 409);
     await ready;
     let lifted = false;
-    await writeR((s) => { lifted = Object.hasOwn(s.never, digest(em)); if (!lifted) return SKIP_UPDATE; delete s.never[digest(em)]; return undefined; });
+    await writeR((s) => { lifted = inMap(s.never, em); if (!lifted) return SKIP_UPDATE; for (const c of codesOf(em)) delete s.never[c]; return undefined; });
     if (lifted) log("[newsletter] the operator lifted one do-not-email block");
     return { ok: true, lifted };
   }
@@ -380,7 +442,7 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     if (!b || b.length > BODY_MAX) throw bad(`"body" is required, at most ${BODY_MAX} characters.`);
     return { subject: s, body: b };
   };
-  const audience = (s, before = Infinity) => Object.values(s.subs).filter((x) => x.status === "active" && x.confirmedAt <= before && !Object.hasOwn(s.off, digest(x.email)) && !Object.hasOwn(s.never, digest(x.email)));
+  const audience = (s, before = Infinity) => Object.values(s.subs).filter((x) => x.status === "active" && x.confirmedAt <= before && !inMap(s.off, x.email) && !inMap(s.never, x.email));
   const tally = (x) => { const c = { ...(x.counts || { sent: 0, refused: 0, unknown: 0 }), waiting: 0 }; for (const v of Object.values(x.to || {})) { if (v === "s") c.sent++; else if (v === "x") c.refused++; else if (v === "u") c.unknown++; else c.waiting++; } return c; };
   const view = (x) => ({ id: x.id, subject: x.subject, status: x.status, code: issueCode(x), createdAt: x.createdAt, updatedAt: x.updatedAt, startedAt: x.startedAt || null, finishedAt: x.finishedAt || null, changelogThrough: x.through || null, ...tally(x) });
   const need = (s, id) => { const x = typeof id === "string" && ISSUE_RE.test(id) ? own(s.issues, id) : null; if (!x) throw bad("No issue with that id.", 404); return x; };
@@ -515,7 +577,7 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
             return undefined;
           }
           if (st.day.d !== d) st.day = { d, n: 0 };
-          const room = dailyMax() - st.day.n;
+          const room = issueRoom(st.day);
           const next = open.filter((a) => !tried.has(a.id));
           if (room <= 0 || !next.length) { capped = room <= 0; return touched ? undefined : SKIP_UPDATE; }
           batch = next.slice(0, Math.min(BATCH, room)).map((a) => ({ id: a.id, email: a.email }));
@@ -570,8 +632,28 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     const max = confirmMax(), line = Object.values(rs.subs).filter(inLine), places = queueMax(max), speed = pace(by.active), warnings = [...speed.warnings];
     const confirmLine = { waiting: line.length, places, oldestDays: line.length ? Math.round((now() - minOf(line.map((x) => x.want))) / DAY * 10) / 10 : 0, daysToClear: Math.round(line.length * confirmRefillMs(max) / DAY * 10) / 10 };
     if (line.length >= places * 0.8) warnings.push(`${line.length} of ${places} places in line for a confirm link are taken; past that a signup is not kept. Raise NEWSLETTER_CONFIRM_DAILY_MAX once the mail plan allows more.`);
-    return { enabled: enabled(), ...by, issueDays: speed.issueDays, confirmLine, warnings, unsubscribed: Object.keys(rs.off).length, doNotEmail: Object.keys(rs.never).length, missingSettings: newsletterNeeds(), deletesListAt: rs.offSince ? new Date(rs.offSince + LIST_KEEP_MS).toISOString() : null, confirmDailyMax: confirmMax(), activeBySource: bySource, dailyMax: dailyMax(), sentToday: st.day.d === utcDay() ? st.day.n : 0, changelogThrough: st.through || null, issues: Object.values(st.issues).sort((a, b) => b.createdAt - a.createdAt).map(view) };
+    // Codes still under the previous secret: it is needed until none is left, and the count says how many.
+    const otherKey = otherKeyCodes(rs), previousKey = PKID && rs.stamped ? [...new Set([...Object.keys(rs.off), ...Object.keys(rs.never)])].filter((c) => rs.k[c] === PKID).length : 0;
+    if (otherKey) warnings.push(`Signups are not taken: ${keyFaultWords(otherKey)}, and keep it set while suppressionKeys.previousKey is above 0.`);
+    if (previousKey) warnings.push(`Previous secret still needed: ${previousKey} code(s). Keep NEWSLETTER_SECRET_PREVIOUS set until this count reads 0.`);
+    return { enabled: enabled(), ...by, issueDays: speed.issueDays, confirmLine, warnings, suppressionKeys: { ok: otherKey === 0, otherKey, previousKey, ...(otherKey ? { missing: "NEWSLETTER_SECRET_PREVIOUS" } : {}) }, unsubscribed: Object.keys(rs.off).length, doNotEmail: Object.keys(rs.never).length, missingSettings: newsletterNeeds(), deletesListAt: rs.offSince ? new Date(rs.offSince + LIST_KEEP_MS).toISOString() : null, confirmDailyMax: confirmMax(), activeBySource: bySource, dailyMax: dailyMax(), sentToday: st.day.d === utcDay() ? st.day.n : 0, changelogThrough: st.through || null, issues: Object.values(st.issues).sort((a, b) => b.createdAt - a.createdAt).map(view) };
   }
+
+  // ---- the caps, for the other list this server mails (src/seller-weekly-note.js) ---
+  // One cap for confirm emails and one for a day's list mail, whoever sends: a
+  // weekly seller note takes its places from the same counts an issue does, so
+  // the two together never pass NEWSLETTER_CONFIRM_DAILY_MAX or NEWSLETTER_DAILY_MAX.
+  // They count whether or not the newsletter itself is on.
+  const sharedCaps = {
+    /** One place of the confirm cap; false while none is left. */
+    async takeConfirm() { await ready; let got = false; await writeR((s) => { got = slot(s, now(), false); return got ? undefined : SKIP_UPDATE; }); return got; },
+    /** Gives back a place the provider never took. */
+    async returnConfirm() { await ready; await writeR((s) => { if (!s.gate) return SKIP_UPDATE; s.gate.n = Math.min(confirmBurst(confirmMax()), s.gate.n + 1); return undefined; }); },
+    /** One send of today's cap for the other list; false once the day is full, or, until late in the day, once that
+     *  list has had its share (OTHER_LIST_DAILY_SHARE). Late in the day it may use what an issue left unused. */
+    async takeDaily() { await ready; let got = false; await writeI((st) => { const d = utcDay(); if (st.day.d !== d) st.day = { d, n: 0 }; const mine = Number(st.day.other) || 0; got = st.day.n < dailyMax() && (lateInDay() || mine < otherShare()); if (!got) return SKIP_UPDATE; st.day.n++; st.day.other = mine + 1; return undefined; }); return got; },
+    async returnDaily() { await ready; await writeI((st) => { if (st.day.d !== utcDay() || st.day.n < 1 || !(st.day.other >= 1)) return SKIP_UPDATE; st.day.n--; st.day.other--; return undefined; }); },
+  };
 
   let timer = null;
   function start({ intervalMs = 10 * 60_000, firstMs = 60_000 } = {}) {
@@ -579,9 +661,10 @@ export function createNewsletter({ dir = dataRoot(), send, secret = "", baseUrl 
     // Every server reads the store, so each one's /privacy knows what is held; one of them sends.
     const run = () => { readR().then(() => tick()).catch((e) => log(`[newsletter] tick failed: ${e?.statusCode === 503 ? "store unavailable" : String(e?.name || "error")}`)); };
     timer = setInterval(run, intervalMs); timer.unref?.();
-    readR().catch(() => {});
+    // The first boot with key ids stamps the codes a store already holds (tidyKeys), whether or not anyone signs up.
+    readR().then((s) => (!s.stamped && holds(s) ? writeR(() => SKIP_UPDATE) : null)).catch(() => {});
     setTimeout(run, firstMs).unref?.();
   }
   function stop() { if (timer) clearInterval(timer); timer = null; }
-  return { signup, confirm, confirmState, unsubscribe, stopMail, liftStop, linkOk, link, unsubscribeLink, enabled, saveDraft, draftFrom, deleteDraft, preview, sendTest, approve, pause, tick, stats, start, stop, idle: async () => { while (work.size) await Promise.allSettled([...work]); } };
+  return { signup, confirm, confirmState, unsubscribe, stopMail, liftStop, linkOk, link, unsubscribeLink, enabled, saveDraft, draftFrom, deleteDraft, preview, sendTest, approve, pause, tick, stats, start, stop, sharedCaps, idle: async () => { while (work.size) await Promise.allSettled([...work]); } };
 }

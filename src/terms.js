@@ -25,7 +25,10 @@ import { refundClauseText } from "./refund-terms.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatAcceptOn, CASHCAT_REFUND_TERMS } from "./cashcat-accept.js";
 import { upstreamKeyTermsItem, withUpstreamKeyDate } from "./upstream-key.js";
+import { requestBoardTermsItem, withRequestBoardDate } from "./request-board-legal.js";
 import { sponsoredTermsItem, withSponsoredDate } from "./sponsored-listing-copy.js";
+import { weeklyNoteTermsParagraph, withWeeklyNoteDate } from "./seller-weekly-note-legal.js";
+import { freePreviewTermsParagraph, withFreePreviewDate } from "./seller-free-preview-legal.js";
 import { formInboxTermsItem, withFormInboxDate } from "./form-inbox-copy.js";
 import { CONFORMANCE_PATH } from "./conformance-path.js";
 import { connectorWires } from "./connector-pay.js";
@@ -219,7 +222,7 @@ If you do not agree to these terms, do not use the service.</p>
   <li>Don't use the service to create malware or exploits for unauthorized use, to defraud, phish, spam, or deceive, or to process other people's personal data unlawfully.</li>
   <li><b>High-risk use is prohibited:</b> the service is not designed for, and must not be relied on in, any context where failure or inaccuracy could lead to death, personal injury, or severe damage, including medical treatment, life-safety systems, and operation of critical infrastructure.</li>
   <li><b>Sanctions and export controls:</b> don't use or export the service or its outputs in violation of U.S. sanctions or U.S. export control laws (the Export Administration Regulations), including for a prohibited end use or by a prohibited end user. We screen the paying wallet's address against U.S. sanctions lists on each crypto rail whose payment names one${lightningAnyEnabled() ? "; a bitcoin payment over Lightning names no paying address, so it is not screened that way" : ""}.${sanctionsGeoBlockEnabled() ? ` ${esc(refusedRegionsText())}` : ""}</li>
-${upstreamKeyTermsItem()}${sponsoredTermsItem()}${formInboxTermsItem()}  <li>You are responsible for the inputs you send and how you use the outputs.</li>
+${upstreamKeyTermsItem()}${sponsoredTermsItem()}${formInboxTermsItem()}${requestBoardTermsItem()}  <li>You are responsible for the inputs you send and how you use the outputs.</li>
 </ul>
 
 <h2 id="generated-content">Generated content</h2>
@@ -285,7 +288,7 @@ seller for legal reasons or because of the terms that govern the seller's data; 
 in the index, and you can still pay it directly.</p>
 <p><b>Listed sellers are independent.</b> Each listed seller is independent of us and is responsible for its own
 service, its data, its right to supply that data, and its terms. A listing is not an endorsement, a review or a
-statement about a seller's rights.</p>
+statement about a seller's rights.</p>${weeklyNoteTermsParagraph()}${freePreviewTermsParagraph()}
 <p><b>Rights in a seller's data.</b> If you hold rights in data a listed seller supplies, write to
 <a href="mailto:help@agent402.tools">help@agent402.tools</a> with the listing, the data and the basis of your claim. On a
 valid complaint we remove the listing or stop the router buying from it.</p>
@@ -531,7 +534,7 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return { title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withA2aDate(withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page))))))) };
+  return { title, description, canonical, baseUrl, activePath: "/terms", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withFreePreviewDate(withRequestBoardDate(withWeeklyNoteDate(withA2aDate(withCreditsPurchaseDate(withFormInboxDate(withSponsoredDate(withUpstreamKeyDate(withPublicIndexDate(withCreditsSalesDate(page)))))))), { page: "terms" }), { terms: true }) };
 }
 export function termsPage(baseUrl) {
   return ledgerShell(termsParts(baseUrl));

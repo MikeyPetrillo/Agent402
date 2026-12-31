@@ -731,6 +731,70 @@ Read closely: `src/form-inbox.js`, `src/form-inbox-webhook.js`, `src/tools/redac
 redaction helper (grep `redact`, `mask`, `scrub`), `src/tools/decide-kit.js` step errors.
 Re-attack: combine two evasions the newest fix handles one at a time.
 
+### 26. A buyer's or owner's control skipped by a tool that reaches another tool's work (re-attack)
+Look for: any control keyed to a tool's identity or topic (a key's "may not buy" topics, an
+approval-first setting, own-origin-only, a per-tool cap, a child-safety block) and every way one
+tool can do another tool's work without going through that tool's route: a report, dossier, bundle
+or skill pack that runs data tools in-process; a shared library that returns the blocked tool's
+data to a differently named tool; a chat tier whose model can call a built-in tool (web search)
+mid-answer; a tool filed under one topic that returns another topic's data (a price tool outside
+the crypto topic). An outside review found the first shape and our own reviewers the other three
+in the same release, so one fix is never the end of the class.
+Inputs: with each topic refused on a key, call every composite, report, bundle and chat tier
+that can reach a tool in that topic, on every dispatcher (direct, batch, route-execute, MCP
+`catalog.call`, skill packs, async replay); it must refuse before any charge. A new tool with no
+declaration of what it runs must fail a drift test, not pass silently.
+Read closely: `src/inner-tool.js`, `src/credits-categories.js` (the declared runs and the "also
+counts under" map), `scripts/test-inner-tools.js`, and every tool kit that imports another kit.
+Re-attack: for each newly added tool, report or model tier, list what it can reach and prove the
+declaration matches by running it with that topic refused.
+
+### 27. A value hashed, keyed or compared in a different form than it arrived (re-attack)
+Look for: request bodies, headers and uploads turned into a key (idempotency, replay, cache,
+dedupe, body digest). An outside review found a raw multipart upload hashed as an object: every
+upload got the same key material and the work before payment stalled. Ask of every key: what
+exact bytes go in, for every content type the route accepts (JSON, form, multipart, raw bytes,
+empty), and is the body read once.
+Inputs: two different uploads with the same fields; the same upload twice; a body sent as a
+Buffer, a string, a stream and an object; an empty body; a placeholder such as "-" standing in for
+a body (it must never collide two different requests).
+Read closely: `src/idempotency.js`, `src/body-digest.js`, and any new key builder.
+Re-attack: for each newly accepted content type or newly keyed field.
+
+### 28. Mail a stranger can cause, and lists that share a sending cap
+Look for: any form that makes us email an address the caller chose (confirm links, approvals,
+notes). Found in our own early review of a seller mail feature: limits per listing but not per
+mailbox (a victim flooded through many listings); a lifetime per-mailbox limit a stranger can use
+up to lock the real owner out; a confirm link that still worked with the feature switched off;
+one list taking every place in a shared daily cap; retries each taking a new place; a provider
+error about OUR setup (every send refused) treated as a bad recipient and deleting every signup;
+a kept code made from an address that the privacy page did not mention and erasure did not
+remove; a small-number floor a recipient can defeat by adding their own activity up to the edge.
+Inputs: many sign-ups for one mailbox from different listings, keys and networks; the victim
+signing up after the attack; every link with the switch off; a provider answering 4xx and 5xx to
+all sends; two lists due on the same day at the cap; a recipient padding a count to a band edge.
+Re-attack: for each new mail type, token page or shared cap. Token pages must be on the
+private-page list in every copy and send no referrer.
+
+### 29. A scanner and a browser reading the same bytes differently (re-attack)
+Look for: any hand-written check of HTML, a URL or markup that decides what a person's browser
+will later load (a page we link to as safe to open, a seller's page, an ad's page). Found by an
+outside review of the free preview page check, after our own review had passed it: a value cut
+to a fixed length before it was trimmed, so padding pushed `javascript:` past the cut; entities
+a browser still decodes (no semicolon, long zero runs); the second of two same-named attributes
+read where a browser keeps the first; spaces a browser does not treat as spaces; tag names, a
+leading `=` and `</` read by different rules than a browser's; a quote or comment opened inside
+title, textarea or style; CDATA in SVG; a content type read by XML rules that the scan does not
+model.
+Inputs: 200+ spaces, newlines, tabs or tab entities before or inside a scheme; numeric entities
+in every form; duplicated attributes; NBSP and vertical tab in unquoted values; `<a"b=">`,
+`<p ==">`, `</ x=">`; raw-text elements holding a quote or `<!--`; `<![CDATA[`; the same body
+under each content type the check accepts.
+Re-attack: never judge such a scanner by reading it. Run every case through a real browser-grade
+parser beside the scanner and fuzz the two against each other; any page the scanner passes in
+which the parser finds a script, an event handler, a redirect or an active link is a finding.
+Normalize first, cut afterwards. A type the scan does not model is refused, not guessed.
+
 ### Also ask (cheap to check)
 SSRF through seller example inputs and redirects that re-send a token or signed payment; open
 redirects; forged `_meta` payments skipping the free-tier limiter; binary answers past the

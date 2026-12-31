@@ -147,6 +147,17 @@ ok(/Base, Polygon/.test(m.ecosystem.note) && !/Solana|Stellar|Robinhood/.test(m.
   ok(Object.values(b.settlementFacilitators.byNetwork).every((v) => v === "primary"), "byNetwork carries the role word only");
   ok(!/Zzvendor|zz-facilitator|railway|#2/.test(text), "no facilitator label, hostname or index reaches the block");
   ok(/primary/.test(b.settlementFacilitators.note) && /fallback/.test(b.settlementFacilitators.note), "the note explains the roles");
+  // The `facilitator` field: the per-network form, the same role words as
+  // settlementFacilitators and one fixed note. No count, and nothing that
+  // shows which networks share a facilitator.
+  const NOTE = "Settlement facilitators are set per network and are not named here. To pay over x402, a buyer pays the address in the 402 and needs no facilitator address.";
+  ok(b.facilitator && b.facilitator.selection === "per-network", "facilitator states that the choice is per network");
+  ok(JSON.stringify(Object.keys(b.facilitator).sort()) === JSON.stringify(["byNetwork", "note", "selection"]) && !("distinct" in b.facilitator), `facilitator carries selection, byNetwork and note only (${Object.keys(b.facilitator).join(", ")})`);
+  ok(JSON.stringify(b.facilitator.byNetwork) === JSON.stringify(b.settlementFacilitators.byNetwork), "facilitator.byNetwork is what settlementFacilitators already lists, nothing more");
+  ok(b.facilitator.note === NOTE, `facilitator carries the one note (${b.facilitator.note})`);
+  const shared = settlementFacilitatorsPublic({ "eip155:8453": "Zzvendor", "eip155:137": "Zzvendor" }).facilitator;
+  const apart = settlementFacilitatorsPublic({ "eip155:8453": "Zzvendor", "eip155:137": "Zzother" }).facilitator;
+  ok(JSON.stringify(shared) === JSON.stringify(apart) && shared.note === NOTE, "two networks at one facilitator and at two read the same: no count, no grouping");
   ok(JSON.stringify(settlementFacilitatorsPublic({})) === "{}" && JSON.stringify(settlementFacilitatorsPublic(null)) === "{}", "no probe yet: no block, never a fabricated one");
 }
 

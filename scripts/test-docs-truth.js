@@ -38,7 +38,10 @@ import { fileURLToPath } from "node:url";
 // docs name it with that condition.
 // The credits top-up paid from a wallet is served only with CREDITS_MPP_PURCHASE
 // on (src/credits-purchase-route.js); its configuration line says so.
-const CONFIG_GATED_ROUTES = new Set(["/api/form-inbox", "/api/credits/purchases", "/api/decide", "/api/decide/execute", "/api/decide/feedback", "/v1/token-brief"]);
+// The receipt log's list and proof routes are served only with RECEIPT_LOG on
+// (src/receipt-log-switch.js), never in FREE_MODE; the package READMEs name
+// them as what "a server that runs a receipt log" answers.
+const CONFIG_GATED_ROUTES = new Set(["/api/form-inbox", "/api/credits/purchases", "/api/decide", "/api/decide/execute", "/api/decide/feedback", "/v1/token-brief", "/api/receipt-log", "/api/receipt-log/proof"]);
 
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");

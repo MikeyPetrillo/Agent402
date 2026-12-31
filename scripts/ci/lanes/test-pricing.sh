@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (127 scripts, one process each)
+# @step 1: Offline suites (128 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -111,6 +111,8 @@ t node scripts/test-alerts-routes.js
 # The newsletter: double opt-in, one answer, an issue sent once (stub sender), and where its form is drawn.
 t node scripts/test-newsletter.js
 t node scripts/test-newsletter-pages.js
+# The weekly seller note: off by default, owner-only form, double opt-in, counts with a floor and no caller or words, one note a week, unsubscribe at once, the newsletter's caps (stub sender, offline)
+t node scripts/test-seller-weekly-note.js
 # Post-purchase follow-ups: two emails at most, stoppable, failure notice (offline)
 t node scripts/test-followups.js
 # Erasure on request, file backend: erase-subject.js removes an address from every file store that holds one (alerts, follow-ups, a leftover weekly digest file, card and MPP

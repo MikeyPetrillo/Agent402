@@ -366,7 +366,6 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
 
   const body = `
 <header class="hm-head" style="position:relative;overflow:hidden;">
-  <canvas class="hm-aura" aria-hidden="true"></canvas>
   <div class="hm-head-in" style="max-width:1180px;margin:0 auto;padding:var(--sp-9) var(--sp-6) var(--sp-7);position:relative;">
     <div class="ml-stagger hm-head-text" style="display:flex;flex-direction:column;gap:var(--sp-5);">
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${LEAD_H1.split(/(?<=\.) /).map((x) => `<span class="hm-h1-s">${esc(x)}</span>`).join(" ")}</h1>
@@ -395,7 +394,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
 
       <div class="hm-obsidian receipt" style="overflow:hidden;padding-bottom:var(--sp-5);">
         ${/* The live view is the hosted service's own: a copy links its own payments instead. */ isHostedService(baseUrl) ? `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-1) var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid rgba(255,255,255,.07);">
-          <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);display:inline-flex;align-items:center;gap:var(--sp-2);min-width:0;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent-lit);animation:ml-pulse var(--dur-pulse) ease-in-out infinite;flex:none;"></span><span class="hm-live-h" style="white-space:nowrap;">live · every x402 and MPP payment<span class="hm-live-tail"> we see on chain</span></span></span>
+          <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);display:inline-flex;align-items:center;gap:var(--sp-2);min-width:0;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent-lit);flex:none;"></span><span class="hm-live-h" style="white-space:nowrap;">live · every x402 and MPP payment<span class="hm-live-tail"> we see on chain</span></span></span>
           <a href="https://live.agent402.tools" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent-lit);text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;margin:-12px -12px -12px 0;" aria-label="Open the live view full screen" title="Full screen">↗</a>
         </div>
         ${liveEmbed
@@ -484,7 +483,6 @@ ${paidAssemblySection({ credits, receipts })}
 
 ${ledgerFooterCompact()}
 
-<script src="/js/hero-aura.js" defer></script>
 <script src="/js/home-hero.js"></script>
 ${paidAssemblyScript()}`;
 

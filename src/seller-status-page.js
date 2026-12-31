@@ -26,11 +26,19 @@ import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { OWNER_CHOICE_PATH, OWNER_CHOICE_API } from "./owner-listing-choice.js";
 import { priceLabel } from "./index-tools-page.js";
 import { reprobeLabel } from "./crawl-cadence.js";
+import { freePreviewLinkHtml, FREE_PREVIEW_LINK_TEXT, FREE_PREVIEW_LABEL, FREE_PREVIEW_STATUS_SUB, FREE_PREVIEW_STATUS_NONE, FREE_PREVIEW_STATUS_FAILING, FREE_PREVIEW_ERRORS } from "./seller-free-preview-copy.js";
 import { sellerAdMention } from "./seller-ads-copy.js";
 import { OWNER_DETAIL_PATH, OWNER_PROOF_PATH, OWNER_PROOF_FIELD } from "./seller-owner-proof.js";
+import { WEEKLY_NOTE_PATH, NOTE_FORM_TITLE, NOTE_FORM_WHAT, NOTE_FORM_FINE, NOTE_FORM_BUTTON } from "./seller-weekly-note-copy.js";
+import { BOARD_PAGE_PATH } from "./request-board-switch.js";
+import { BOARD_H1, RECORD_LABEL, RECORD_NOTE } from "./request-board-copy.js";
 import { ACTIVITY_TITLE, ACTIVITY_WHAT, ACTIVITY_OWNER_ONLY, ACTIVITY_LIMITS, ACTIVITY_LEFT_OUT, ACTIVITY_REFUSED, activityRows, activityWindowText } from "./listing-activity-copy.js";
 
 export { SELLER_STATUS_PATH, STATUS_WORDS_PATH, sellerStatusHref, bareSeller, sellerLookupForm };
+
+/** A seller's request board record (src/request-board.js recordOf), shown only while REQUEST_BOARD_OFFERS is on: one count, no rating and no text. */
+const boardRecordSection = (rec) => `<h2 id="board-record">${esc(BOARD_H1)}</h2>
+<table class="ss-kv"><caption class="ml-sr">${esc(BOARD_H1)}</caption><tbody><tr><th scope="row">${esc(RECORD_LABEL)}</th><td>${esc(String(rec.answersBought || "none"))}<span class="ss-sub">${esc(RECORD_NOTE)} <a href="${BOARD_PAGE_PATH}">${esc(BOARD_H1)}</a></span></td></tr></tbody></table>`;
 
 /** Routes shown on the page; the JSON holds the rest. */
 export const STATUS_PAGE_ROUTES = 25;
@@ -155,13 +163,28 @@ ${shown ? `<h2 id="why">If you expected to be listed</h2>
 }
 
 /** The activity section: the owner's numbers when `view` holds them, else the form that asks for them. */
-function activitySection(baseUrl, host, { view = null, refused = null } = {}) {
+/** The weekly note's opt-in (src/seller-weekly-note.js), drawn only in the answer to a passed owner proof and only while the note is on: `note` is its signed form fields and the sender. */
+function noteForm(note) {
+  const hidden = ["seller", "digest", "exp", "sig"].map((k) => `<input type="hidden" name="${k}" value="${esc(note[k])}">`).join("");
+  const from = note.from?.name ? ` From ${esc(note.from.name)}${note.from.postal ? `, ${esc(note.from.postal)}` : ""}${note.from.contact ? `, <a href="mailto:${esc(note.from.contact)}">${esc(note.from.contact)}</a>` : ""}.` : "";
+  return `
+<h3 id="weekly-note">${esc(NOTE_FORM_TITLE)}</h3>
+<p>${esc(NOTE_FORM_WHAT)}</p>
+<form class="ss-form" method="post" action="${esc(WEEKLY_NOTE_PATH)}">${hidden}
+  <label for="ss-note-email">Your email</label>
+  <input id="ss-note-email" class="ph-no-capture" type="email" name="email" maxlength="254" autocomplete="email" required>
+  <button class="btn btn-secondary" type="submit">${esc(NOTE_FORM_BUTTON)}</button>
+</form>
+<p>${esc(NOTE_FORM_FINE)}${from} <a href="/privacy">Privacy</a></p>`;
+}
+
+function activitySection(baseUrl, host, { view = null, refused = null, note = null } = {}) {
   if (view) {
     return `<h2 id="activity">${esc(ACTIVITY_TITLE)}</h2>
 <p>${esc(activityWindowText(view))} ${esc(ACTIVITY_OWNER_ONLY)}</p>
 <table class="ss-kv"><caption class="ml-sr">${esc(ACTIVITY_TITLE)}</caption><tbody>${activityRows(view).map((r) => `<tr><th scope="row">${esc(r.label)}</th><td>${esc(r.value)}${r.note ? `<span class="ss-sub">${esc(r.note)}</span>` : ""}</td></tr>`).join("")}</tbody></table>
 <p>${esc(ACTIVITY_LIMITS)}</p>
-<p>${esc(ACTIVITY_LEFT_OUT)}</p>`;
+<p>${esc(ACTIVITY_LEFT_OUT)}</p>${note ? noteForm(note) : ""}`;
   }
   const why = refused ? ACTIVITY_REFUSED[refused] || ACTIVITY_REFUSED.busy : "";
   return `<h2 id="activity">${esc(ACTIVITY_TITLE)}</h2>
@@ -182,7 +205,7 @@ ${why ? `<p id="activity-error" class="ss-state bad" role="alert">${esc(why)}</p
  * @param opts    { networkName: (caip2) => display name or null, chainName: (key) => display name,
  *                  activity: { view, refused } for the answer to the owner's form, {} for the form alone, null for neither }
  */
-export function sellerStatusPage(baseUrl, record, { networkName = () => null, chainName = (k) => k, provenLevel = null, activity = null } = {}) {
+export function sellerStatusPage(baseUrl, record, { networkName = () => null, chainName = (k) => k, provenLevel = null, activity = null, freePreview = null, boardRecord = null } = {}) {
   const r = record || {};
   const host = hostOf(r.origin);
   const rep = r.reputation && typeof r.reputation === "object" ? r.reputation : null;
@@ -213,6 +236,16 @@ export function sellerStatusPage(baseUrl, record, { networkName = () => null, ch
   row("Networks", netNames.length ? esc(netNames.join(", ")) : "None learned", netNames.length ? "The chains your own 402s advertise." : "No paid route answered our unpaid request with a 402, so no chain was learned.");
   row("Paywall check", !pw ? "Not checked yet" : pw.ok === true ? "Answers 402" : pw.reason ? `<span class="ss-word">${esc(pw.reason)}</span>` : "No verdict", pw?.at ? `Checked ${esc(isoMinute(pw.at) || "")}${Number(pw.status) > 0 ? `, HTTP ${esc(pw.status)}` : ""}.` : "");
   row("Reputation", rep ? `<span class="ss-word">${esc(rep.verdict || "not-enough-data")}</span>` : "Not measured here", rep ? `Over a rolling ${fmtNum(rep.windowDays || WINDOW_DAYS)} days.` : "");
+  // The seller's free preview link (src/seller-free-preview.js): a link only,
+  // and only while the feature is on (`freePreview` is null otherwise). The
+  // address was checked as https on this host before it was kept; it is
+  // escaped here and never followed for a reader.
+  if (freePreview && !replaced) {
+    const fp = freePreview.record && typeof freePreview.record.url === "string" ? freePreview.record : null;
+    if (fp && fp.passing === true) row(FREE_PREVIEW_LABEL, freePreviewLinkHtml(fp, esc, FREE_PREVIEW_LINK_TEXT), `${esc(FREE_PREVIEW_STATUS_SUB)} We last looked ${esc(isoMinute(fp.checkedAt) || "")}.`);
+    else if (fp) row(FREE_PREVIEW_LABEL, "Not shown", `${esc(FREE_PREVIEW_STATUS_FAILING)}${fp.reason && FREE_PREVIEW_ERRORS[fp.reason] ? ` ${esc(FREE_PREVIEW_ERRORS[fp.reason])}` : ""} <a href="/sell#free-preview">How to name one</a>.`);
+    else row(FREE_PREVIEW_LABEL, "None", `${esc(FREE_PREVIEW_STATUS_NONE)} <a href="/sell#free-preview">How to name one</a>.`);
+  }
   row("Router", routerNow ? "Buys from this seller" : laneRoutes ? `Buys ${fmtNum(laneRoutes)} of the ${fmtNum(tools.length)} routes shown in the JSON` : "Does not buy from this seller now", `<span class="ss-word">${esc(r.routerDispatchReason || "")}</span>. A listed seller is always payable directly by a buyer.`);
 
   // ---- last read error
@@ -289,6 +322,7 @@ ${breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Marketplace", "/marketplace"], ["Listi
 <p class="ss-state ${replaced || !r.routable ? "bad" : "ok"}">${replaced ? "Replaced" : r.routable ? "Listed" : "Listed, last read failed"}</p>
 <p class="ss-lead">What the Agent402 index holds for this origin, from its own reads of public documents and 402s. The same data as JSON: <a href="${esc(jsonHref)}" rel="nofollow"><code>GET ${esc(jsonHref)}</code></a>.</p>
 <table class="ss-kv"><tbody>${kv.join("")}</tbody></table>
+${boardRecord && !replaced ? boardRecordSection(boardRecord) : ""}
 ${activity && !replaced ? activitySection(baseUrl, host, activity) : ""}
 ${errorRows.length || fallbackList ? `<h2 id="read">The last read</h2>
 ${wordTable(errorRows, "Listing readings for this origin")}

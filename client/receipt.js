@@ -31,8 +31,10 @@ export function receiptRequestDigest(method, pathWithQuery, body) {
 export async function verifyReceipt(receipt, { keys = null, baseUrl = "https://agent402.tools", fetchImpl = globalThis.fetch, body, request } = {}) {
   const no = (reason, extra = {}) => ({ valid: false, reason, ...extra });
   if (typeof receipt !== "string") return no("not_a_receipt");
-  const parts = receipt.trim().split(".");
-  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p))) return no("not_a_compact_jws");
+  // One receipt, one text: each part must be exactly what encoding its bytes
+  // gives (no padding, no unused bits set), with nothing around it.
+  const parts = receipt.split(".");
+  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p) || Buffer.from(p, "base64url").toString("base64url") !== p)) return no("not_a_compact_jws");
   let head, record;
   try { head = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return no("unreadable"); }
   if (!head || head.alg !== "EdDSA" || head.typ !== TYP || typeof head.kid !== "string") return no("unexpected_header");
@@ -56,6 +58,47 @@ export async function verifyReceipt(receipt, { keys = null, baseUrl = "https://a
   }
   if (request && receiptRequestDigest(request.method, request.path, request.body) !== record.requestSha256) return no("request_mismatch", { kid: head.kid, record });
   return { valid: true, reason: null, kid: head.kid, record };
+}
+
+/**
+ * Check a receipt and its place in the server's daily receipt log with no
+ * request to the server, on any day after you saved the proof: the signature
+ * against keys you saved earlier, then the inclusion proof against the day's
+ * root you read yourself (from the repository entry or the chain). `keys` is
+ * required here: this function never fetches. Rules, H = SHA-256: leaf =
+ * H(0x00 || "agent402-receipt-log/v1/leaf" || 0x00 || day || H(receipt)),
+ * node = H(0x01 || left || right), a proof is a place (index) and exactly 22
+ * siblings, bottom up, the sibling on the left at step k when bit k of the
+ * index is 1, and day root = H(0x03 || "agent402-receipt-log/v1/day" || 0x00
+ * || day || the last hash).
+ * @param {string} receipt
+ * @param {object} opts
+ * @param {Array}  opts.keys    the `keys` of the key document you saved
+ * @param {{v:number,day:string,index:number,siblings:string[]}} opts.proof  the `proof` of POST /api/receipt-log/proof
+ * @param {string} opts.root    the day's root, 64 hex characters
+ * @returns {Promise<{valid:boolean, reason:string|null, kid?:string, record?:object, day?:string, root?:string}>}
+ */
+export async function verifyReceiptInclusion(receipt, { keys, proof, root, body, request } = {}) {
+  if (!Array.isArray(keys) || !keys.length) return { valid: false, reason: "keys_required" };
+  const v = await verifyReceipt(receipt, { keys, body, request });
+  if (!v.valid) return v;
+  const no = (reason) => ({ valid: false, reason, kid: v.kid, record: v.record });
+  const hex = /^[0-9a-f]{64}$/, DEPTH = 22;
+  const dayOk = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(Date.parse(`${d}T00:00:00.000Z`) || 0).toISOString().slice(0, 10) === d;
+  if (!proof || typeof proof !== "object" || proof.v !== 1 || !dayOk(proof.day) || !Number.isSafeInteger(proof.index) || proof.index < 0 || proof.index >= 2 ** DEPTH
+    || !Array.isArray(proof.siblings) || proof.siblings.length !== DEPTH || proof.siblings.some((x) => typeof x !== "string" || !hex.test(x))) return no("proof_unreadable");
+  const want = String(root ?? "").trim().toLowerCase().replace(/^0x/, "");
+  if (!hex.test(want)) return no("root_missing");
+  const sha = (...parts) => { const h = createHash("sha256"); for (const p of parts) h.update(p); return h.digest(); };
+  const zero = Buffer.from([0]), one = Buffer.from([1]), day = Buffer.from(proof.day, "ascii");
+  let hash = sha(zero, "agent402-receipt-log/v1/leaf", zero, day, sha(Buffer.from(receipt, "ascii")));
+  for (let k = 0; k < DEPTH; k++) {
+    const sib = Buffer.from(proof.siblings[k], "hex");
+    hash = Math.floor(proof.index / 2 ** k) % 2 === 1 ? sha(one, sib, hash) : sha(one, hash, sib);
+  }
+  if (sha(Buffer.from([3]), "agent402-receipt-log/v1/day", zero, day, hash).toString("hex") !== want) return no("root_mismatch");
+  if (proof.day < new Date(Date.parse(v.record.iat)).toISOString().slice(0, 10)) return no("day_before_issue");
+  return { valid: true, reason: null, kid: v.kid, record: v.record, day: proof.day, root: want };
 }
 
 /** The tag of the server-sent comment line that carries a streamed answer's

@@ -118,6 +118,14 @@ const LIMITERS = {
   "ad-audience-view": { identity: "network", driven: "test-page-views.js" },
   // a refund's code, asked by the owner's workflow: one bucket for each of its two routes
   "seller-ads-refund-check": { identity: "service", driven: "here" }, "seller-ads-refund-send": { identity: "service", driven: "here" },
+  // fresh card pages for one seller-ad order (src/seller-ads-routes.js): keyed on the order's id, spent only after its secret key was proven
+  "seller-ads-open": { identity: "caller-text", driven: "test-seller-ads-failed-payment.js" },
+  // the request board (createLimiter on clientIp, src/request-board-routes.js): posts, reads and a seller's answers, on HTTP, the connector and A2A alike
+  "board-post": { identity: "network", driven: "here" }, "board-read": { identity: "network", driven: "here" }, "board-seller": { identity: "network", driven: "here" },
+  // the receipt log's public reads and its proofs (createRateLimiter on clientIp, handed in by server.js, made and spent in src/receipt-log-page.js)
+  "receipt-log-read": { identity: "network", driven: "here" }, "receipt-log-proof": { identity: "network", driven: "here" },
+  // the weekly seller note (createRateLimiter on clientIp, wired in server.js, spent in src/seller-weekly-note-routes.js): the signup form and the links in its mail
+  "seller-weekly-note-signup": { identity: "network", driven: "here" }, "seller-weekly-note-link": { identity: "network", driven: "here" },
   "credits-start": { identity: "network", driven: "test-credits-start.js" }, // the credits example buttons and runs (src/credits-account.js, on limiterKey(clientIp): an IPv6 /64 is one caller)
   "form-inbox-owner": { identity: "network", driven: "here" }, // the form inbox owner routes (createRateLimiter on clientIp, src/form-inbox-routes.js)
   "form-inbox-post": { identity: "network", driven: "test-form-inbox.js" }, // POST and OPTIONS /forms/:id, before any read (createRateLimiter on clientIp, src/form-inbox-routes.js)

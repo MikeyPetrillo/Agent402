@@ -1,6 +1,6 @@
 {
   "name": "agent402-client",
-  "version": "0.15.4",
+  "version": "0.16.0",
   "description": "Agent402 buyer SDK, the buy side of Agentic Finance: find one of 500+ ready tools for a task, call it with payment handled (proof-of-work, a prepaid credits key bought by card, x402 or MPP, under your spending caps) and verify its signed receipt.",
   "type": "module",
   "main": "index.js",

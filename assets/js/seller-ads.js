@@ -176,6 +176,9 @@
       $("sa-vat").textContent = j.numberReadWithAd ? "A person checks your business's number when reading your ad, after you pay. If it is not right, we decline the ad and refund you in full." : j.vatWaits ? "A person still has to check your business's number. Come back later." : j.vatAfterSite ? "A person checks your business's number once we have read the record on your site. Press the button to have it read." : j.vatChecked === false ? "We check your VAT number when you press the button." : "";
       show("sa-tax-lines", Boolean(j.tax)); $("sa-tax-lines").textContent = j.tax ? j.tax.join(" ") : "";
       $("sa-pay").disabled = j.board.full || j.vatWaits === true || j.paying === true;
+      // The last payment did not go through: our server's own sentences (sellerAdPaymentNote, src/seller-ads-copy.js).
+      show("sa-paynote", Boolean(j.payment));
+      $("sa-paynote").textContent = j.payment ? [j.payment.said, j.payment.tryAgain, j.payment.otherWay].filter(Boolean).join(" ") : "";
     }
     show("sa-run", typeof j.shown === "number");
     if (typeof j.shown === "number") {

@@ -49,6 +49,12 @@ try {
   await lost.flush(); proto.query = real;
   ok(cut === 2 && first === false && await shown(lost, A) === 402, `a batch that landed with its answer lost counts once when sent again (cut ${cut}, first flush ${first}, ${await shown(lost, A)})`);
 
+  // The weekly note's window (between): whole days, both ends included, none outside.
+  {
+    const today = new Date(NOW).toISOString().slice(0, 10), next = new Date(NOW + DAY).toISOString().slice(0, 10), was = new Date(NOW - DAY).toISOString().slice(0, 10);
+    const w = await make().between(A, { from: next, to: next }), none = await make().between(A, { from: was, to: was }), day = await make().between(A, { from: today, to: today });
+    ok(w.shown.state === "counted" && w.shown.count === 0 && none.shown.state === "partial" && day.shown.state === "partial", `a window reads its own days alone, and a day before counting was whole gives no number (${JSON.stringify([w.shown, none.shown, day.shown])})`);
+  }
   const all = await sql(`SELECT * FROM ${TABLE}`);
   ok(Object.keys(all[0]).sort().join() === "day,opened,seller,shown" && !/192\.0\.2|secret|acme/.test(JSON.stringify(all)), "the table holds a seller, a day and two totals: no caller, no words");
   ok(all.every((r) => [A, B].includes(r.seller) || /^\*(since:(shown|opened|bought)|writer:[0-9a-f-]{36})$/.test(r.seller)), "its other rows are the starting days and each process's last write number");

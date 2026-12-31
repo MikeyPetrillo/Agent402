@@ -255,13 +255,22 @@ export function buildReceiptRecord({ iss = null, method, path, slug = null, requ
   };
 }
 
+// Told of every receipt signed, whatever signed it (the response signer, a
+// card report, a subscription period, a router purchase): the receipt log
+// (src/receipt-log.js) sets it while RECEIPT_LOG is on. Null otherwise.
+let onReceiptSigned = null;
+/** Set (or with null, clear) the one listener told of every signed receipt. */
+export function setReceiptSignedListener(fn) { onReceiptSigned = typeof fn === "function" ? fn : null; }
+
 /** Sign a record: the compact JWS. */
 export function signReceipt(record, signer = receiptKeys().signer) {
   if (!signer) throw new Error("receipt signing is off");
   const head = b64u(JSON.stringify({ alg: "EdDSA", kid: signer.kid, typ: RECEIPT_TYP }));
   const body = b64u(JSON.stringify(record));
   const input = `${head}.${body}`;
-  return `${input}.${b64u(edSign(null, Buffer.from(input), signer.privateKey))}`;
+  const jws = `${input}.${b64u(edSign(null, Buffer.from(input), signer.privateKey))}`;
+  if (onReceiptSigned) { try { onReceiptSigned(jws, record); } catch { /* the listener never breaks a receipt */ } }
+  return jws;
 }
 
 /**
@@ -294,8 +303,12 @@ function publicKeyOf(x) {
 export function verifyReceipt(jws, { keys = receiptKeys().keys, responseBody, responseSha256, request } = {}) {
   const out = (valid, reason, extra = {}) => ({ valid, reason, ...extra });
   if (typeof jws !== "string" || jws.length > RECEIPT_MAX_BYTES * 2) return out(false, "not_a_receipt");
-  const parts = jws.trim().split(".");
-  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p))) return out(false, "not_a_compact_jws");
+  // One receipt, one text: each part must be exactly what encoding its bytes
+  // gives (no padding, no unused bits set) and nothing may surround it.
+  // Otherwise the same signed bytes could be written as many texts, and a
+  // log keyed on the text (src/receipt-log.js) would not know them.
+  const parts = jws.split(".");
+  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p) || Buffer.from(p, "base64url").toString("base64url") !== p)) return out(false, "not_a_compact_jws");
   let head, record;
   try { head = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return out(false, "unreadable"); }
   if (!head || head.alg !== "EdDSA" || head.typ !== RECEIPT_TYP || typeof head.kid !== "string") return out(false, "unexpected_header");

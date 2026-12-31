@@ -13,6 +13,7 @@ paths:
   - "src/hangup-*.js"
   - "src/receipt-signing.js"
   - "src/receipt-post-quantum.js"
+  - "src/receipt-log*.js"
   - "src/replay-*.js"
   - "src/network-floors.js"
   - "src/paid-price.js"
@@ -330,6 +331,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
 - **Stripe webhook events to subscribe** (the endpoint's event list in the Stripe dashboard; an event
   not subscribed never arrives): `checkout.session.completed`, `checkout.session.async_payment_succeeded` (a delayed payment
   method's success: the same issue-once claim), `checkout.session.async_payment_failed`, `payment_intent.payment_failed`,
+  `charge.failed` and `checkout.session.expired` (a seller ad's payment that did not go through: `charge.failed` alone says
+  that the processor's own check blocked it, `checkout.session.expired` that the card page ran out; without them a failed
+  ad payment still counts from `payment_intent.payment_failed`, as declined),
   `radar.early_fraud_warning.created`, `charge.dispute.created`, `charge.dispute.funds_withdrawn` (a
   backstop: freezes the key when no dispute on its payment is recorded yet; the ledger is marked only by
   the create and the close), `charge.dispute.closed`,
@@ -857,6 +861,65 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   by `GET /api/receipt/<token>`; a receipt the store does not keep has none (`postQuantum: null`). Never sign
   a receipt a caller submits: its Ed25519 signature may be the forged one. `valid` and the document's `keys`
   never read it (`scripts/test-receipt-post-quantum.js`).
+- **Receipt log (off unless `RECEIPT_LOG=on` with a receipt key; never in FREE_MODE):** `src/receipt-log.js` and its
+  siblings. `signReceipt` tells one listener (`setReceiptSignedListener`) of every receipt signed, whatever signed it
+  (the response signer, a card report, a subscription period, a router purchase); the log keeps only its hash
+  (SHA-256 of the compact JWS) and a UTC day, in tables `receipt_log_leaves` and `receipt_log_days` (the state
+  database, else `RECEIPT_LOG_DB`), never a payer, route, price or time. The hash is written on the next turn of the
+  event loop, never on the buyer's path; a write the store refuses waits in a bounded queue (the status word
+  `receiptLog` reads `backlog`), the shutdown flush writes the queue (`flushStateQueues`), and at every start
+  `repairReceiptLog` adds any receipt the receipt stores hold from an unsealed day that has no leaf. The log's first
+  day is the first UTC day that begins after the switch went on (`beginReceiptLog`). THE SERVER HOLDS NO KEY FOR THE
+  LOG AND SENDS NO TRANSACTION: it seals each day and serves the root; a daily job outside it publishes
+  (`scripts/receipt-log-publish-job.js`, `.github/workflows/receipt-log-publish.yml`). The hashing is fixed in
+  `src/receipt-log-tree.js` (version 1: a leaf is `H(0x00 || tag || 0x00 || day || receiptHash)`, a node
+  `H(0x01 || left || right)`, every tree 22 levels deep, the day root `H(0x03 || tag || 0x00 || day || tree root)`).
+  THE COUNT OF A DAY IS NOT PUBLIC (`PUBLISH_DAY_COUNT` in `src/receipt-log.js`, one line): it is in no list, entry,
+  proof or published text, and the tree hides it: a leaf's place is drawn with the day's own key (32 random bytes in
+  the day row, read only by `dayKey`, never answered), a part of the tree with no receipt is filled with a keyed value
+  that looks like any hash, and every proof is a place and exactly 22 siblings. `scripts/receipt-log-vectors.json`
+  holds known roots made by an independent implementation; the server and the verifier package must reproduce them
+  (`scripts/test-receipt-log-hardening.js`). A day row moves open, closing, sealed and never back: a leaf is written
+  by one statement that reads the day row as open under a share lock and the close updates that row, so a close
+  waits for a write in flight and a write after it adds nothing; the root is set once by the update that moves
+  closing to sealed. A receipt whose hash arrives after its day closed goes to the earliest open day, and a verifier
+  refuses a proof for a day before the receipt's own. A day is built `RECEIPT_LOG_CLOSE_GRACE_MINUTES` after it
+  ends, under the lease `receipt-log-tick`, in slices that yield to the event loop, and its levels are stored
+  (`receipt_log_levels`) so a proof reads 22 rows and builds nothing. A receipt is one text: `verifyReceipt` here, in
+  `agent402-receipt-verify` and in the client refuses any other spelling of the same bytes (padding, white space,
+  unused bits), and the log looks a receipt up in the form the signer writes (`canonicalJws`). A sealed day's leaves
+  and level rows are deleted once it is older than `RECEIPT_STORE_DAYS` (the receipts' own period, no second
+  number), a bounded number a pass; the day's root stays, a proof request then answers 410 `expired`, and a saved
+  proof still checks. Public: `/receipt-log` and `GET /api/receipt-log` (day, root, where published),
+  `GET /api/receipt-log/<day>` (the path the daily job reads), and `POST /api/receipt-log/proof` with `{ receipt }`:
+  the signature is checked first, then the proof for that receipt alone is answered (10/min, 200/hour per address).
+  Nothing lists receipts, and nothing is shown before a day is sealed. THE DAILY JOB writes one file a day to the
+  branch `receipt-log-data` (`receipt-log/<year>/<day>.json`, written once, not changed by the job afterwards, never main) and, with the
+  repository variable `RECEIPT_LOG_ONCHAIN=on`, sends one zero-value transaction from the canary burner to itself on
+  Base whose data is `agent402-receipt-log:v1:<day>:<root>`. ONE TRANSACTION A DAY: the signed bytes are pushed to
+  the data branch (`<day>.chain.json`) before anything is sent, and only recorded bytes are ever sent. The full fee,
+  the chain's data fee included, is held under the cap by the transaction's own limits (`capPlan` in
+  `src/receipt-log-chain.js`); below the balance floor, over the cap, with a transaction of the wallet waiting,
+  after three signed in a UTC day (`MAX_SIGNS_PER_UTC_DAY`) or past the day's fee cap (`RECEIPT_LOG_DAY_MAX_USD`)
+  nothing is signed. THE JOB'S OUTPUT IS PUBLIC (run logs, summaries and step outputs of a public repository): it
+  prints no address, transaction id, balance, fee, cap or reason, only fixed lines such as "Signing is paused. See
+  the operator notes."; reasons are in the functions' return values and behind `--detail`, which the workflow never
+  passes (a test reads every line of every outcome). The job looks back 7 days, so after a longer outage a day may
+  never be published, and the page says so. Public copy never says a root cannot be changed, that a dropped receipt
+  would show, or that every receipt is in the log (a crash, a full queue or the day's cap can miss one): it says
+  "the receipts it logged". AN OVER-CAP STOP HAS NO END DATE: a transaction that cost more than the cap in its record
+  stops all signing until a person sets `RECEIPT_LOG_CHAIN_ACK` to its id or commits `<day>.chain.ack.json`; never
+  give it a window or a time limit. THE BURNER IS SHARED: `BURNER_WORKFLOWS` in `scripts/receipt-log-burner-busy.js` lists every workflow
+  that takes the key (a test holds it to the workflows directory), the `sign` and `send` jobs each run only after
+  a fresh busy check found none of them queued or running, and they take the shared group only then, so
+  the job never replaces a waiting run. A day being deleted answers 410 like a deleted one (the day row is marked
+  `expiring_at` before the first row goes). The /privacy item (`src/receipt-log-legal.js`) prints while the switch
+  is on or hashes are still held, dated by `RECEIPT_LOG_LEGAL_DATE` alone; with the switch off and hashes held the
+  server keeps running the pass that deletes them (`receiptLogLeftoverPass`). The burner key is in scope of the one step that signs
+  (`scripts/test-burner-log-guard.js`). Offline check: `verifyInclusion`, `readRoot` and `readRootFromChain` in
+  `agent402-receipt-verify` (CLI `check-inclusion`, `read-root`) and `verifyReceiptInclusion` in the client package
+  (`scripts/test-receipt-log.js`, `scripts/test-receipt-log-hardening.js`, `scripts/test-receipt-log-pg.js`,
+  `scripts/test-receipt-log-server.js`).
 - **Signed offers (off unless `OFFER_SIGNING_KEY`):** `src/offer-signing.js`. The key is a sibling of
   the receipt key in the same format (PKCS8 Ed25519 PEM, base64, one line) with `OFFER_SIGNING_KEY_ID`,
   `OFFER_SIGNING_KEY_VALID_FROM` and `OFFER_RETIRED_KEYS` for rotation; an unusable setting is logged
@@ -1462,6 +1525,34 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   their date follow the switch and `SELLER_AD_USDC_DATE`, and stay while a USDC order is on record. Before rolling back to a
   release without this, settle every row in `refundsOwed` and approve or decline every waiting USDC ad.
   Suite: `scripts/test-seller-ads-usdc.js`.
+- **A seller ad's payment that did not go through:** `paymentTry` and `checkoutExpired` (`src/seller-ads.js`), from the signed
+  events `payment_intent.payment_failed` (one per attempt: it counts), `charge.failed` (it only names the attempt: `blocked`
+  when the outcome's type says the processor's check stopped it, else `declined`; the two arrive in either order, inside
+  `PAY_TRY_SAME_MS`) and `checkout.session.expired` (only one that ended at its own time: a page we closed ends earlier and is
+  no failed payment; an attempt made on that page stays as it was named). The webhook hands the ads the order's id, one
+  coarse word and times, never an error, a code, a card or a name, and the draft keeps `payTry: { outcome, at, n }` and
+  nothing else, dropped when the order is paid. **It refuses, ends and closes nothing:** an ad is never turned away by a
+  failed payment, and a draft can always be paid again (a fresh card page for the same order; `seller-ads-open` bounds
+  them per order, 6 a minute and 40 an hour, and only asks for a wait). The seller reads `payment` in
+  `/api/seller-ads/status` and on the private page (`sellerAdPaymentNote`, `src/seller-ads-copy.js`): that it did not go
+  through, that no money was taken, how to try again, and USDC as the other way only while `sellerAdsUsdc`. That note is
+  shown only when `status` has just read the order's last card page as unpaid (a failed read shows the plain state), and
+  never while a later payment on it is still being confirmed (`confirmingStill`, which outlasts `payingUntil`); such an
+  order is off the operator's list and count too. /privacy says what is kept (`PRIVACY_PAY_TRY`), under a date
+  that /privacy alone carries (`SELLER_AD_PRIVACY_ITEM_DATE`, pinned in `ITEM_ROWS` of `scripts/test-legal-dates.js`): a change
+  to the /privacy ads item moves that date and never the shared ad text dates, which date the advertising terms and an order.
+  **One card page at a time, also when the processor cannot be read:** before `checkout` opens another page, the order's
+  last one, unless it is known failed (`failedSession`) or expired (`closedSession`: our own close, the processor's
+  expired event, or a read), is read at the processor (`settleLastPage`): paid, it is claimed; open, it is expired there
+  first; unreadable, nothing opens and the seller reads `SELLER_AD_CANT_CHECK` (503), which says nothing of a charge. A
+  second payment that lands all the same is owed back as `second_payment` on the order's refunds, by approval as ever.
+  The webhook refuses a signed event of the other mode than `STRIPE_SECRET_KEY`'s (`livemode`) and one that names an
+  `account` (400, counted as rejected). One sentence
+  serves a declined card and a blocked payment: never tell a seller which it was or why (a reason helps a fraudster
+  tune). The operator reads the word, the time and the attempts on the draft in `/__operator/seller-ads.json`, the list
+  and the 3-day count in `failedPaymentDrafts` there, the same section on `/__operator/seller-ads`, and the count as
+  `sellerAdReview.failedPaymentDrafts` on the operator view of `/api/gateway-status` (a number beside the word: it pages
+  nobody). Suite: `scripts/test-seller-ads-failed-payment.js`.
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
   `source` column (file and database), and anything else is dropped at every step.

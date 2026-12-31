@@ -2313,6 +2313,57 @@ server.setRequestHandler("prompts/get", redacted(async (req) => {
 let curated = [];
 let pricingInfo = null;
 
+// THE REQUEST BOARD (board.post, board.mine). Whether the service runs a
+// request board is a switch on the server; this package cannot see it, so the
+// two tools are listed only while the catalog read carries the board's block
+// (/api/pricing requestBoard), with the tool text and input schema that block
+// gives: the same words, fixed fields and limits as the hosted connector.
+// Posting is free and is proven the way the server asks: the credits key when
+// one is set (the card path), else a signed message from this computer's EVM
+// wallet. A description on the board is a stranger's text: every answer is
+// returned inside the data fence, under the server's own line that says so.
+const BOARD_TOOL_NAMES = new Set(["board.post", "board.mine"]);
+const BOARD_PATH_RE = /^\/api\/board(?:\/[a-z]+)?$/, BOARD_HEADER_RE = /^x-agent402-board-[a-z]{3,12}$/;
+/** The read token of this session's last post: kept in memory only, sent with catalog.find so answers arrive with the next search. */
+let boardReadToken = null;
+function boardInfo() {
+  const b = pricingInfo?.requestBoard;
+  if (!b || typeof b !== "object" || !BOARD_PATH_RE.test(String(b.post || "")) || !BOARD_PATH_RE.test(String(b.mine || "")) || !Array.isArray(b.tools)) return null;
+  const h = b.headers && typeof b.headers === "object" ? b.headers : {};
+  if (![h.token, h.wallet, h.proof].every((x) => typeof x === "string" && BOARD_HEADER_RE.test(x))) return null;
+  return b;
+}
+function boardTools() {
+  const b = boardInfo();
+  if (!b) return [];
+  return b.tools.filter((t) => t && BOARD_TOOL_NAMES.has(t.name) && typeof t.description === "string" && t.description.length <= 2000 && t.inputSchema?.type === "object")
+    .map((t) => ({ name: t.name, title: String(t.title || t.name).slice(0, 120), annotations: { title: String(t.title || t.name).slice(0, 120), readOnlyHint: t.name === "board.mine", destructiveHint: false, idempotentHint: t.name === "board.mine", openWorldHint: true }, description: t.description, inputSchema: t.inputSchema }));
+}
+/** The lines the server's wallet proof signs (src/request-board-routes.js boardProofMessage); scripts/test-request-board-stdio.js holds the two to the same text. */
+const boardProofMessage = ({ host, wallet, time, action, id = null }) => `Agent402 request board\nhost: ${String(host).toLowerCase()}\nwallet: ${String(wallet).toLowerCase()}\naction: ${action}\nrequest: ${id || "-"}\ntime: ${time}`;
+const BOARD_NEEDS = () => `It needs a credits key that has paid for a call (${cardKeyHow()}), or an EVM wallet key (AGENT_KEY) that has paid here before. With any other wallet, use a credits key.`;
+/** The headers that prove who posts or reads: the credits key first, else a one-use signed message from the EVM wallet; null with neither. */
+async function boardProofHeaders(b, action) {
+  if (HAS_CREDITS) return { Authorization: `Bearer ${CREDITS_KEY}` };
+  const signer = await localWalletSigner("eip155:8453").catch(() => null);
+  if (!signer) return null;
+  const time = String(Math.floor(Date.now() / 1000));
+  return { [b.headers.wallet]: signer.address, [b.headers.proof]: `${time}.${await signer.signMessage(boardProofMessage({ host: new URL(BASE).hostname, wallet: signer.address, time, action }))}` };
+}
+async function boardCall(toolName, b, method, path, headers, body) {
+  let res;
+  try { res = await ownFetch(`${BASE}${path}`, { method, headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}), redirect: "manual", signal: AbortSignal.timeout(20_000) }); } catch (err) {
+    return { content: [{ type: "text", text: `${toolName} could not reach ${BASE}${path}: ${redactSecrets(String(err?.message || err)).slice(0, 200)}. If you were posting, check board.mine before you try again.` }], isError: true };
+  }
+  const out = await jsonOf(res).catch(() => null);
+  if (!res.ok || !out || typeof out !== "object") {
+    const said = typeof out?.error === "string" ? redactSecrets(out.error).slice(0, 400) : "";
+    return { content: [{ type: "text", text: `${toolName}: HTTP ${res.status} from ${path}${said ? `: ${said}` : ""}. The request board is free to use: no payment was asked for or taken.` }], isError: true };
+  }
+  if (toolName === "board.post" && typeof out.readToken === "string" && /^bt_[A-Za-z0-9_-]{32}$/.test(out.readToken)) boardReadToken = out.readToken;
+  return mcpJsonResult(out, `${typeof b.lead === "string" ? b.lead.slice(0, 300) : SELLER_DATA_LEAD}\n${fencedSellerData(out)}`);
+}
+
 // Whether the service sells new credits is a switch on the server, read from
 // its /api/pricing (credits.onSale); this package cannot see the switch on its
 // own, so a buy link is shown only while the catalog read says they are sold,
@@ -2487,6 +2538,8 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       },
       outputSchema: META_OUTPUT_SCHEMAS["demand.request"],
     },
+    // Listed only while the service says it runs a request board (boardInfo).
+    ...boardTools(),
     // Listed only while the catalog lists the decide service, as decide.plan is.
     ...(catalog.has("decide") ? [{
       name: DECIDE_FEEDBACK,
@@ -2588,7 +2641,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
 
 // Answered without a catalog: this server's own reports, and the tools that
 // reach another seller or only record a request.
-const CATALOG_FREE_NAMES = new Set(["payment.info", "server.describe", "demand.request", "sellers.list", META_MCP_NAMES.list_top_sellers, PAY_MCP_NAMES.fetch, PAY_MCP_NAMES.receipts]);
+const CATALOG_FREE_NAMES = new Set(["payment.info", "server.describe", "demand.request", "board.post", "board.mine", "sellers.list", META_MCP_NAMES.list_top_sellers, PAY_MCP_NAMES.fetch, PAY_MCP_NAMES.receipts]);
 server.setRequestHandler("tools/call", delivered(redacted(withCatalog(async (req, extra) => {
   const { name: rawName, arguments: args = {} } = req.params;
   const name = resolveListedName(rawName);
@@ -2632,7 +2685,9 @@ server.setRequestHandler("tools/call", delivered(redacted(withCatalog(async (req
       url.searchParams.set("q", task);
       url.searchParams.set("k", String(limit));
       if (args.record !== undefined && args.record !== null && args.record !== true) url.searchParams.set("record", String(args.record) || "false");
-      const { res, attempts } = await fetchDiscovery(url);
+      // With a request posted this session, its read token rides along and the answers come back with the search (boardAnswers).
+      const board = boardReadToken ? boardInfo() : null;
+      const { res, attempts } = await fetchDiscovery(url, board ? { headers: { [board.headers.token]: boardReadToken } } : undefined);
       if (!res.ok) {
         return { content: [{ type: "text", text: `catalog.find failed against ${BASE}/api/find: ${discoveryFailure(url, res, attempts)}` }], isError: true };
       }
@@ -2653,6 +2708,8 @@ server.setRequestHandler("tools/call", delivered(redacted(withCatalog(async (req
       // deprecated alias in structuredContent, where a client may read it,
       // and left out of the text, so the model reads each match once.
       const found = { task, results: matches, ...(body.packs?.length ? { workflows: body.packs } : {}), ...(typeof body.recorded === "boolean" ? { recorded: body.recorded } : {}), ...(typeof body.privacy === "string" ? { privacy: body.privacy } : {}), usage: "Run catalog.call with the chosen {slug, params}." };
+      // Answers on the request board hold a seller's own words and address: returned inside the data fence.
+      if (board && body.boardAnswers && typeof body.boardAnswers === "object") { const withBoard = { ...found, boardAnswers: body.boardAnswers }; return { ...sellerDataResult(withBoard), structuredContent: { ...withBoard, matches } }; }
       return { ...mcpJsonResult(found), structuredContent: { ...found, matches } };
     }
     if (name === "payment.info") {
@@ -2769,6 +2826,20 @@ server.setRequestHandler("tools/call", delivered(redacted(withCatalog(async (req
         missingATool: "Call demand.request (or POST /api/wish) with what you needed.",
         docs: `${BASE}/llms.txt`,
       });
+    }
+    if (BOARD_TOOL_NAMES.has(name)) {
+      const b = boardInfo();
+      if (!b) return { content: [{ type: "text", text: `${name} is not offered: ${BASE} runs no request board right now. Nothing was posted or charged.` }], isError: true };
+      if (name === "board.post") {
+        const headers = await boardProofHeaders(b, "post");
+        if (!headers) return { content: [{ type: "text", text: `board.post was not sent. ${BOARD_NEEDS()} Nothing was posted or charged.` }], isError: true };
+        const { topic, has, wants, maxUsd, description } = args;
+        return boardCall(name, b, "POST", b.post, headers, { topic, has, wants, maxUsd, description });
+      }
+      const token = typeof args.boardToken === "string" && /^bt_[A-Za-z0-9_-]{32}$/.test(args.boardToken) ? args.boardToken : boardReadToken;
+      const headers = token ? { [b.headers.token]: token } : await boardProofHeaders(b, "read");
+      if (!headers) return { content: [{ type: "text", text: `board.mine was not sent: pass the boardToken a post returned. ${BOARD_NEEDS()}` }], isError: true };
+      return boardCall(name, b, "GET", b.mine, headers, null);
     }
     if (name === META_MCP_NAMES.request_tool) {
       const need = typeof args.need === "string" ? args.need.trim() : "";

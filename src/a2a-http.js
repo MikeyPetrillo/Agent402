@@ -34,6 +34,8 @@ import { decodePaymentResponseHeader } from "@x402/core/http";
 import { withoutPaymentRequired } from "./payment-required-body.js";
 import { FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
 import { findTools, closeNames } from "./find.js";
+import { BOARD_POST_TOOL, BOARD_MINE_TOOL, BOARD_DATA_LEAD } from "./request-board-mcp.js";
+import { BOARD_TOKEN_HEADER } from "./request-board-switch.js";
 import { searchSummary } from "./search-summary.js";
 import { retiredEntryForSlug } from "./retired-tools.js";
 import { isIdentityBoundRoute } from "./payments.js";
@@ -217,7 +219,7 @@ const verifyCode = (why) => VERIFY_CODES.find(([re]) => re.test(String(why || ""
  * no paywall, where every route answers without one. `sharedBodies`:
  * sharedTaskBodies (src/a2a-store.js) when a database is shared by replicas.
  */
-export function mountA2a(app, catalog, { baseUrl, isFree, loopback, freeMode = false, onServed = () => {}, onPaidCutoff = () => {}, isOwnTraffic = () => false, onSearch = () => {}, sharedBodies = null, store = createA2aStore({ shared: sharedBodies }), readStallMs = 15_000 }) {
+export function mountA2a(app, catalog, { baseUrl, isFree, loopback, freeMode = false, onServed = () => {}, onPaidCutoff = () => {}, isOwnTraffic = () => false, onSearch = () => {}, requestBoard = null, sharedBodies = null, store = createA2aStore({ shared: sharedBodies }), readStallMs = 15_000 }) {
   const base = String(baseUrl || "").replace(/\/+$/, "");
   const ORIGIN = (() => { try { return new URL(base).origin; } catch { return ""; } })();
   const byName = new Map();
@@ -322,8 +324,29 @@ export function mountA2a(app, catalog, { baseUrl, isFree, loopback, freeMode = f
     };
   }
 
+  // ---- The request board (src/request-board-routes.js) ----------------------------
+  // The same two tools the hosted MCP connector lists, called the way any tool
+  // is called here: a data part {"tool": "board.post", "input": {...}} or
+  // {"tool": "board.mine", "input": {"boardToken": ...}}. Offered only while the
+  // server hands this mount a board (REQUEST_BOARD=on). Free, so the answer is
+  // a Message, never a Task, and nothing is paid. What comes back holds a
+  // text a stranger wrote and sellers' addresses: it is data, under the line that says so.
+  const boardOf = () => { try { return typeof requestBoard === "function" ? requestBoard() || null : null; } catch { return null; } };
+  const isBoardTool = (name) => name === BOARD_POST_TOOL || name === BOARD_MINE_TOOL;
+  async function boardAnswer(board, ask, modes, contextId, ctx) {
+    let out, failed = false, refused = false;
+    try { out = ask.tool === BOARD_POST_TOOL ? await board.post(ask.input, { ip: ctx.ip, headers: ctx.headers }) : await board.mine(ask.input, { ip: ctx.ip, headers: ctx.headers }); } catch (e) {
+      failed = true;
+      // A refusal (4xx) wrote nothing. A failure of ours may have saved the request before it failed, so it does not say otherwise.
+      refused = Number(e?.statusCode) >= 400 && Number(e.statusCode) < 500;
+      out = { error: refused ? mcpAnswerText(e) : "The request board cannot be reached right now. Try again shortly.", charged: false };
+    }
+    const text = failed ? `${ask.tool}: ${out.error} ${refused ? "Nothing was posted or charged." : "If you were posting, check board.mine before you try again."}` : `${BOARD_DATA_LEAD}\n${JSON.stringify(out)}`;
+    return { message: { messageId: newContextId(), contextId, role: "ROLE_AGENT", parts: modes.json || !modes.text ? [{ text: failed ? text : BOARD_DATA_LEAD }, { data: out }] : [{ text }] } };
+  }
+
   // ---- Search ---------------------------------------------------------------------
-  function search(query, modes, contextId) {
+  function search(query, modes, contextId, boardField = null) {
     if (!modes.json && !modes.text) throw badContent("A tool search answers text/plain and application/json; acceptedOutputModes names neither.");
     const r = findTools(catalog, query, { k: SEARCH_ROWS, baseUrl: base, powSlugs: freeSlugs });
     const weak = !r.count || r.rarestTermCovered === false;
@@ -346,7 +369,7 @@ export function mountA2a(app, catalog, { baseUrl, isFree, loopback, freeMode = f
       ? `${weak ? "No tool matches that closely. The nearest ones, which may not do it:" : "Tools that match:"}\n${rows.map(line).join("\n")}\n\nTo run one, send a message with a data part ${CALL_SHAPE}. Each tool's input schema and an example call are in the data part.${rows.some((t) => !t.freeHere) ? ` A priced tool answers with its price and how to pay before anything runs${creditsSalesEnabled() ? "; a prepaid credits key bought by card pays with one header" : ""}.` : ""}`
       : `No tool here matches that. Say the task in a few plain words (for example "convert csv to json"), or see ${base}/tools.`;
     try { onSearch(); } catch { /* a count never breaks an answer */ }
-    return { message: { messageId: newContextId(), contextId, role: "ROLE_AGENT", parts: modes.json ? [{ text }, { data: { query: r.query, weakMatches: weak, tools: rows } }] : [{ text }] } };
+    return { message: { messageId: newContextId(), contextId, role: "ROLE_AGENT", parts: modes.json ? [{ text }, { data: { query: r.query, weakMatches: weak, tools: rows, ...(boardField || {}) } }] : [{ text }] } };
   }
 
   // ---- Running a tool --------------------------------------------------------------
@@ -687,7 +710,10 @@ export function mountA2a(app, catalog, { baseUrl, isFree, loopback, freeMode = f
     if (send.taskId) return { task: await followUp(send, ctx) };
     const ask = askOf(send.message);
     const contextId = send.contextId || newContextId();
-    if (ask.kind === "search") { ctx.admit(false); return search(ask.query, send.modes, contextId); }
+    const board = boardOf();
+    if (board && ask.kind === "call" && isBoardTool(ask.tool)) { ctx.admit(false); return boardAnswer(board, ask, send.modes, contextId, ctx); }
+    // A search that sends a request's read token carries the answers to it (boardAnswers), as GET /api/find does.
+    if (ask.kind === "search") { ctx.admit(false); return search(ask.query, send.modes, contextId, board ? board.field({ token: typeof ctx.headers?.[BOARD_TOKEN_HEADER] === "string" ? ctx.headers[BOARD_TOKEN_HEADER] : null }) : null); }
     const rejects = send.meta[PAY_STATUS] === "payment-rejected";
     const pay = rejects ? {} : payOf(send.meta, ctx.creditsKey);
     let def;
@@ -1014,7 +1040,7 @@ export function mountA2a(app, catalog, { baseUrl, isFree, loopback, freeMode = f
       let own = true;
       try { own = Boolean(isOwnTraffic(req)); } catch { own = true; }
       const ctx = {
-        ip, limitKey: connectorLimitKey(ip), own, signal: ac.signal,
+        ip, limitKey: connectorLimitKey(ip), own, signal: ac.signal, headers: req.headers,
         creditsKey: /^Bearer a402_\S/i.test(auth) ? auth.slice(7).trim() : null,
         x402: asked.includes(A2A_X402_EXTENSION),
         crossSite: browserCrossSite(req, ORIGIN),

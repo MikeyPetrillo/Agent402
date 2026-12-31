@@ -152,6 +152,34 @@ To end the newsletter, turn the switch off and leave `NEWSLETTER_SECRET` set, so
 on working. The list is deleted within 30 days (`deletesListAt`), and /privacy describes it until then.
 Keep `EMAIL_FROM` and the other settings while the switch is on: only the switch starts that clock.
 
+### Change `NEWSLETTER_SECRET`
+
+The secret signs the links in mail already sent and makes the codes kept for people who asked not to
+be mailed, for the newsletter and for the weekly seller note. Change it only like this:
+
+1. In the same change, set `NEWSLETTER_SECRET_PREVIOUS` to the old value and `NEWSLETTER_SECRET` to
+   the new one. Links and codes made with either are then honored. A code is rewritten under the new
+   secret when its address is next seen, and new links and codes use the new one.
+2. Read `suppressionKeys` in `/__operator/newsletter.json` and `/__operator/seller-weekly-note.json`.
+   `ok: true` means every stored code was made with a secret set here. `ok: false` (with a line in
+   `warnings`) means `otherKey` stored codes were made with a secret that is not set: while that is so,
+   the list takes no new signup (the form answers as usual and sends nothing), so nobody who opted out
+   can be mailed. The fix is to set `NEWSLETTER_SECRET_PREVIOUS` to the value the secret had before.
+3. Keep `NEWSLETTER_SECRET_PREVIOUS` set until `suppressionKeys.previousKey` reads 0 on both lists.
+   It counts the stored codes still under the old secret, and while it is above 0 `warnings` carries
+   "Previous secret still needed: N code(s)". That line is a notice, not a fault: signups are taken.
+   Removing the previous value while the count is above 0 stops signups (step 2).
+4. Expect the count to fall slowly, and perhaps never to 0. A code is rewritten only when its address
+   comes back to the form, and a "Don't email me again" code does not expire. An old "Don't email me
+   again" link pressed when no signup is on file is stored under the old key id too: the link carries
+   only the old code, and the code under the new secret cannot be made without the address. The weekly
+   note's per-mailbox codes leave on their own 30 days after their last confirm email.
+
+Only one previous secret is kept. Do not change the secret a second time while codes under the first
+old one remain, or those can no longer be checked and signups stop until it is set back.
+`scripts/erase-subject.js` needs the same two settings to find a weekly note code or a newsletter
+do-not-mail code; without them it says NOT CHECKED and fails.
+
 ## Pages and the issues they open
 
 Production is watched from outside: `heartbeat.yml` on a schedule and the status Worker

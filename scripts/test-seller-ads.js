@@ -838,6 +838,18 @@ const HOUR = 60 * MIN;
   const o = readRig({}, { ourPage: (origin) => (origin === "https://api.seller1.test" ? "https://agent402.test/marketplace/seller/api.seller1.test" : null) }), b = await o.run(1), c = await o.run(2); await o.ads.approve(b.id); await o.ads.approve(c.id);
   ok(o.ads.follow(b.id, { ua: UA }) === "https://agent402.test/marketplace/seller/api.seller1.test" && o.ads.follow(b.id) === b.url && o.ads.follow(c.id, { ua: UA }) === c.url, "with no page of its own, a person goes to our page about the seller if there is one, else to the address");
   // A chain page asks by the chain the address takes payment on.
+  // The request board is its own place: an ad bought for the other pages is not shown there until a person puts it there.
+  {
+    const market = o.ads.pageAd({ surface: "market", count: false });
+    ok(market?.sponsored.length === 1 && o.ads.pageAd({ surface: "board", count: false }) === null, "an ad that runs on the marketplace pages is not shown on the request board on its own");
+    const adId = /\/(ad_[0-9a-f]+)/.exec(market.sponsored[0].link)?.[1];
+    const placed = await o.ads.placeOnBoard(adId, true);
+    const onBoard = o.ads.pageAd({ surface: "board", count: false });
+    ok(typeof placed.boardPlace === "string" && onBoard?.sponsored.length === 1 && /from=board/.test(onBoard.sponsored[0].link) && /^Ad: /.test(onBoard.sponsored[0].disclosure), "once a person places it there it shows on the board, labeled as an ad, and its link says it was opened from the board");
+    ok((await o.ads.placeOnBoard(adId, false)).boardPlace === null && o.ads.pageAd({ surface: "board", count: false }) === null && o.ads.pageAd({ surface: "market", count: false })?.sponsored.length === 1, "taken off the board it shows there no more, and still runs on the other pages");
+    let refusedUnknown = null; try { await o.ads.placeOnBoard("ad_000000000000", true); } catch (e) { refusedUnknown = e; }
+    ok(refusedUnknown?.status === 404 || refusedUnknown?.statusCode === 404, "an unknown ad cannot be placed");
+  }
   ok(o.ads.pageAd({ network: "eip155:8453" })?.sponsored.length === 1 && o.ads.pageAd({ network: "eip155:137" }) === null && /takes payment on the chain/.test(JSON.stringify(o.ads.pageAd({ network: "eip155:8453" }))), "a chain page shows an ad only when its address takes payment on that chain, and says so");
 }
 // ---- What the person who reads an ad is given, and what a seller is told ----

@@ -110,9 +110,9 @@ function pgStore() {
       await init();
       await stateQuery(`INSERT INTO ${table()} (seller, day) SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM ${table()} WHERE seller = $1) ON CONFLICT DO NOTHING`, [SINCE + kind, day], { idempotent: true });
     },
-    async read(seller, from) {
+    async read(seller, from, to = "9999-12-31") {
       await init();
-      const r = (await stateQuery(`SELECT COALESCE(sum(shown), 0)::bigint AS shown, COALESCE(sum(opened), 0)::bigint AS opened FROM ${table()} WHERE seller = $1 AND day >= $2`, [seller, from])).rows[0];
+      const r = (await stateQuery(`SELECT COALESCE(sum(shown), 0)::bigint AS shown, COALESCE(sum(opened), 0)::bigint AS opened FROM ${table()} WHERE seller = $1 AND day >= $2 AND day <= $3`, [seller, from, to])).rows[0];
       return { shown: whole(r.shown), opened: whole(r.opened) };
     },
     async prune(before) {
@@ -148,9 +148,9 @@ function fileStore(file) {
     waiting: () => held.length > 0,
     since: async () => (await body()).since,
     begin: (kind, day) => change((x) => { x.since[kind] ||= day; }),
-    async read(seller, from) {
+    async read(seller, from, to = "9999-12-31") {
       const out = { shown: 0, opened: 0 };
-      for (const [d, m] of Object.entries((await body()).days)) if (d >= from && Object.hasOwn(m, seller)) { out.shown += whole(m[seller]?.[0]); out.opened += whole(m[seller]?.[1]); }
+      for (const [d, m] of Object.entries((await body()).days)) if (d >= from && d <= to && Object.hasOwn(m, seller)) { out.shown += whole(m[seller]?.[0]); out.opened += whole(m[seller]?.[1]); }
       return out;
     },
     prune: (before) => change((x) => { for (const d of Object.keys(x.days)) if (d < before) delete x.days[d]; }),
@@ -318,5 +318,34 @@ export function createListingActivity({
     out.wallets = w.reason ? { state: "left-out", reason: w.reason } : { state: "counted", ...w };
     return out;
   }
-  return { noteShown, noteViews, flush, start, view, stop: () => { clearInterval(timer); timer = null; }, pendingForTest: () => Object.fromEntries(pending) };
+  /**
+   * Shown, opened and bought over the whole UTC days `from` to `to`, both
+   * included, for the weekly seller note (src/seller-weekly-note.js). Each is
+   * `{ state: "counted", count }`, or "off" or "unread" as in view(); a count
+   * that began on or after `from` reads "partial", never a number for part of the days.
+   */
+  async function between(seller, { from, to }) {
+    const off = { state: "off" }, unread = { state: "unread" }, out = { from, to };
+    // The day counting began is a part day, so a window is whole only when it starts after it.
+    const part = (since, count) => (since && since < from ? { state: "counted", count } : { state: "partial" });
+    if (!activityOn(env)) Object.assign(out, { shown: off, opened: off });
+    else {
+      try {
+        if (!await flush()) throw new Error("not stored");
+        const since = await begin(), n = await store.read(seller, from, to);
+        out.shown = part(since.shown, n.shown);
+        out.opened = since.opened ? part(since.opened, n.opened) : off;
+      } catch { out.shown = unread; out.opened = viewsCounted() ? unread : off; }
+    }
+    try {
+      const a = Date.parse(`${from}T00:00:00Z`), b = Date.parse(`${to}T00:00:00Z`) + DAY_MS;
+      const rows = (await routerRows()).filter((r) => r && r.at < b);
+      const alone = aloneOnHost(seller);
+      // As in view(): on a shared host, only rows that name the path seller can be told apart.
+      const keyed = alone ? null : rows.reduce((t, r) => (r.sellerKey && r.at < t ? r.at : t), now());
+      out.bought = keyed && keyed > a ? { state: "partial" } : { state: "counted", count: await boughtFrom(rows, seller, { from: a, isOurs, aloneOnHost: alone }) };
+    } catch { out.bought = unread; }
+    return out;
+  }
+  return { noteShown, noteViews, flush, start, view, between, stop: () => { clearInterval(timer); timer = null; }, pendingForTest: () => Object.fromEntries(pending) };
 }

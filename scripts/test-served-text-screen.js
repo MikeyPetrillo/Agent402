@@ -461,6 +461,7 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
     ["src/payee-proof.js", "payees as data: scripts/test-solana-payee-serve.js"],
     ["src/solana-leaderboard.js", "payees as data: scripts/test-solana-payee-serve.js"],
     ["services/decide/base-planner.js", "the decide plan row: section 4 shape and scripts/test-decide-planner.js"],
+    ["src/request-board-routes.js", "the board's ad row: the ads system's own envelope built again, beside the host and the address we probed: scripts/test-request-board-stdio.js"],
   ]);
   const call = /(?<![\w$.])(?:sellerProvided|addSellerProvided|sellerProvidedScreened|listingEnvelope)\(/;
   const found = [];
