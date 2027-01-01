@@ -822,6 +822,24 @@ package it is attached to: read every entry's reason against that package (what 
 that version is published, what its own code does), and treat a reason copied across entries
 that does not hold for one of them as a finding.
 
+### 31. An approval that steers the choice but does not bind it (re-attack)
+Look for: any approval, quote, mandate or one-time id that a person gave for ONE way of paying, where
+the retry lets the other side's newest offer decide which way is used. Found by an outside review
+after our own had passed it: a card approval sent back with a retry was only a hint to the offer
+picker, which liked a wallet charge better, so the checks written for the approval sat in a branch
+that never ran and the wallet paid; and a quote stored the kind of payment but nothing compared it,
+so a quoted session deposit could be met by a direct charge of the same amount. An id we never made
+did the same.
+Inputs: between the approval and the retry, the seller adds a second rail, swaps rails, drops the
+approved one, or offers all of them in each order; an unknown, used or expired id; the feature
+switched off while an id is sent; a channel opened meanwhile; two approvals sent together.
+Read closely: every place an id from an earlier answer is read, and the picker that runs BEFORE its
+checks. For each field the record stores, find the line that compares it: a stored field nobody
+compares is a finding.
+Re-attack: the test must count what the wallet signed, not the words of the answer, and each case
+needs a control with the offer unchanged that does pay. Fix it at the choice (the approval picks the
+rail, or nothing is paid), never by adding one more comparison after it.
+
 ### Also ask (cheap to check)
 SSRF through seller example inputs and redirects that re-send a token or signed payment; open
 redirects; forged `_meta` payments skipping the free-tier limiter; binary answers past the

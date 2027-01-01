@@ -465,14 +465,22 @@ export function createPayAny(d) {
     return chosen.kind !== "x402" || String(chosen.caip || "").startsWith("eip155:") ? raw.toLowerCase() : raw;
   };
 
+  /** Why a quote sent back approves nothing for this request, or null. */
+  function quoteProblem(q, { url, req, chosen, host }) {
+    if (!q || q.expires < now()) return refused("quote-expired", "That quote is unknown or expired (quotes last 120 seconds); call pay.fetch again without quoteId for a new one. Nothing was paid.");
+    if (q.url !== url || q.method !== req.method || q.bodyHash !== req.bodyHash) return refused("quote-mismatch", "That quote was made for a different request (URL, method or body); nothing was paid.");
+    if (q.kind !== chosen.kind) return refused("quote-mismatch", "This payment would now be of a different kind than the one quoted, so nothing was paid. Call pay.fetch again without quoteId to start over.", { host });
+    return null;
+  }
+
   /** The one quote/approval gate for a wallet payment to an outside seller:
    *  { approved: true } or an answer to return as is. */
   async function approve({ args, url, req, chosen, check, host, textFinding, quoteView, elicit, low = "" }) {
     if (args.quoteId) {
       const q = quotes.get(String(args.quoteId));
       quotes.delete(String(args.quoteId));
-      if (!q || q.expires < now()) return refused("quote-expired", "That quote is unknown or expired (quotes last 120 seconds); call pay.fetch again without quoteId for a new one. Nothing was paid.");
-      if (q.url !== url || q.method !== req.method || q.bodyHash !== req.bodyHash) return refused("quote-mismatch", "That quote was made for a different request (URL, method or body); nothing was paid.");
+      const problem = quoteProblem(q, { url, req, chosen, host }); // read again: another call may have used it meanwhile
+      if (problem) return problem;
       if (q.payTo !== chosen.payTo || q.network !== chosen.caip) return refused("payto-changed", "The seller's payTo or network changed since the quote; nothing was paid.", quoteView);
       if (q.asset !== quoteAssetOf(chosen)) return refused("asset-changed", "The seller's payment asset changed since the quote; nothing was paid.", quoteView);
       if (BigInt(chosen.amount) > BigInt(q.amount)) return refused("price-rose", `The seller now asks ${money(chosen.usd)}, more than the ${money(q.usd)} quoted; nothing was paid.`, quoteView);
@@ -510,6 +518,8 @@ export function createPayAny(d) {
     const allowed = [...new Set(prefs.filter((id) => !isUnknownNetwork(id)).map(payNetworkName))];
     return { refusal: refused("network-excluded", networkExcludedText({ unknown: unknownNets, allowed, offered: on.map(payNetworkName) }), { allowed: shownPrefs(prefs), offered: on.map((n) => (n === CARD_NETWORK ? n : shownNetwork(n))), ...(unknownNets.length ? { unknownNetworks: unknownNets } : {}) }) };
   }
+  /** The card charges on offer, cheapest first; none unless Link is on. */
+  const cardOptions = (mpp) => (d.link ? mpp.map(cardOption).filter(Boolean).sort((a, b) => a.usd - b.usd) : []);
   const payNetworkName = (caip) => (caip === TEMPO_CAIP2 ? "Tempo" : caip === CARD_NETWORK ? caip : networkName(caip));
   function chooseFrom(offer, mpp, origin, escrow, tempoBalances) {
     const mode = sessionMode(env);
@@ -522,7 +532,7 @@ export function createPayAny(d) {
     if (x402.length) return { chosen: x402[0], x402 };
     const tempo = d.wallets.evm ? mpp.map(tempoOption).filter(Boolean) : [];
     if (tempo.length) return { chosen: pickTempoOption(tempo, tempoBalances) };
-    const card = d.link ? mpp.map(cardOption).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
+    const card = cardOptions(mpp);
     if (card.length) return { chosen: card[0] };
     if (sessions.length) return { chosen: sessions[0] };
     if (offer) {
@@ -648,8 +658,13 @@ export function createPayAny(d) {
     // What the 402 offers beside x402 (a Tempo charge, a card, a session).
     const beside = () => { const p = mpp.length ? chooseOption(null, mpp, u.origin, escrow, tempoBalances) : null; return p && !p.refusal ? p : null; };
     const quote = own || !args.quoteId ? null : quotes.get(String(args.quoteId)) || null;
-    // A quote or a Link request made for such an offer is paid on it.
-    if (picked.x402 && ((quote && quote.kind !== "x402") || (args.linkSpendRequestId && linkRequests.has(String(args.linkSpendRequestId))))) picked = beside() || picked;
+    // A Link spend request approves a card payment and nothing else: it is paid
+    // by card (payByCard holds it to what was approved) or not at all.
+    if (args.linkSpendRequestId) {
+      const cards = cardOptions(mpp);
+      if (!cards.length) return refused("link-request-unknown", d.link ? "A Link spend request pays by card, and this seller offers no card payment that pay.fetch can make now. Nothing was paid." : "A Link spend request pays by card, and card payments through Link are not on here. Nothing was paid.", { host });
+      picked = { chosen: cards[0] };
+    } else if (picked.x402 && quote && quote.kind !== "x402") picked = beside() || picked; // a quote made for such an offer is paid on it
     // An offer in several coins is paid in the cheapest one the wallet is not
     // known to be short of (a free balance read, made only then); with every
     // one of them short, in what the 402 offers beside x402, if anything. The
@@ -657,6 +672,14 @@ export function createPayAny(d) {
     let coin = picked.x402 ? await chooseCoin(picked.x402, quote, { host, own }) : { chosen: picked.chosen, short: null, covers: null };
     if (coin.short) { const other = beside(); if (other) coin = { chosen: other.chosen, short: null, covers: null }; }
     const chosen = coin.chosen;
+    // A quote sent back is held to here, before any kind of payment: an open
+    // channel pays with no approve(), so a quote that is gone, for another request
+    // or for another kind of payment is refused first (a session deposit is not a
+    // charge of that amount). What it approves beyond that, approve() compares.
+    if (!own && args.quoteId && !args.linkSpendRequestId) {
+      const problem = quoteProblem(quote, { url, req, chosen, host });
+      if (problem) { quotes.delete(String(args.quoteId)); return problem; }
+    }
     const seller = { payTo: chosen.payTo, host };
     const textFinding = (() => { const t = offer ? offerText(offer.paymentRequired) : mpp.map((c) => (typeof c?.description === "string" ? c.description : "")).join("\n"); return Boolean(t) && (Boolean(listingInjectionFinding(t)) || hasHiddenCharacters(t)); })();
     const quoteView = { host, priceUsd: chosen.usd, network: chosen.caip, payTo: shownPayee(chosen.caip, chosen.payTo), ...(chosen.kind !== "x402" ? { wire: "mpp" } : {}) };
@@ -1131,6 +1154,7 @@ export function createPayAny(d) {
       ch = null;
     }
     let check = null, opened = false, credential;
+    if (ch && args.quoteId) quotes.delete(String(args.quoteId)); // this call uses the quote up, though the open channel pays
     if (!ch) {
       // A close still pending on this origin is read again first: what the
       // chain shows released goes back to the caps before a deposit is sized.

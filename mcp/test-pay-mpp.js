@@ -69,7 +69,7 @@ const seller = createServer((req, res) => {
   if (r.x402) {
     const url = `http://127.0.0.1:${seller.address().port}${path}`;
     const pr = { x402Version: 2, resource: { url, description: "" }, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: USDC, payTo: RECIPIENT, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
-    res.writeHead(402, { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64") }); return res.end("{}");
+    res.writeHead(402, { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64"), ...(r.challenges ? { "www-authenticate": chHeader(r.challenges) } : {}) }); return res.end("{}");
   }
   res.writeHead(402, { "www-authenticate": chHeader(r.challenges), "content-type": "application/problem+json" });
   res.end("{}");
@@ -115,7 +115,7 @@ const reset = () => { svc.indexed = true; svc.verdict = "high"; svc.onramp = tru
 
 const minted = [];
 const goodMint = async (challenge) => { minted.push(challenge.request); return mintTempoTestCredential(new Response(null, { status: 402, headers: { "www-authenticate": Challenge.serialize(challenge) } })); };
-function payer({ env = {}, wallets = { evm: true, solana: false }, tempoCredential = goodMint, tempoBalances = null, link = null, general = () => 5, dir = tmp(), walletSigner = async () => { const a = fundAccountOf("0x" + "5d".repeat(32)); return { address: a.address, signMessage: (message) => a.signMessage({ message }) }; } } = {}) {
+function payer({ env = {}, wallets = { evm: true, solana: false }, tempoCredential = goodMint, tempoBalances = null, link = null, sessions = null, general = () => 5, dir = tmp(), walletSigner = async () => { const a = fundAccountOf("0x" + "5d".repeat(32)); return { address: a.address, signMessage: (message) => a.signMessage({ message }) }; } } = {}) {
   const fullEnv = { AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_TELEMETRY: "off", ...env };
   const caps = new OutsideCaps({ file: join(dir, "spend.json"), env: fullEnv });
   const spent = [], held = [];
@@ -124,7 +124,7 @@ function payer({ env = {}, wallets = { evm: true, solana: false }, tempoCredenti
     const { privateKeyToAccount } = await import("viem/accounts");
     registerExactEvmScheme(client, { signer: privateKeyToAccount("0x" + "4c".repeat(32)) });
   };
-  const p = createPayAny({ base: SERVICE, fetchImpl: fetch, dir, env: fullEnv, caps, wallets, registerSchemes, tempoCredential, tempoBalances, link, walletSigner, generalAllowance: general, onSpent: (u) => spent.push(u), onHeld: (u, until) => held.push({ u, until }) });
+  const p = createPayAny({ base: SERVICE, fetchImpl: fetch, dir, env: fullEnv, caps, wallets, registerSchemes, tempoCredential, tempoBalances, link, ...(sessions ? { sessions } : {}), walletSigner, generalAllowance: general, onSpent: (u) => spent.push(u), onHeld: (u, until) => held.push({ u, until }) });
   return { ...p, caps, dir, spent, held };
 }
 
@@ -398,6 +398,71 @@ else if (a[0] === "mpp" && a[1] === "pay") {
   const pm = payer({ link: missing, wallets: { evm: false, solana: false } });
   const m = await pm.payFetch({ url: `${SELLER}/card` });
   ok(m.status === "refused" && m.reason === "link-cli-missing", `no Link CLI on the machine: refused, naming how to set it up (${m.reason})`);
+}
+
+// ---- 9b) an approval pays only the kind of payment it was given for ---------
+// The seller changes its 402 between the user's approval and the retry. Each case's control is the same retry with the 402 unchanged.
+{
+  const made = [], paidBy = [];
+  const link = {
+    create: async () => { made.push(1); return { id: `lsrq_bind_${made.length}`, approvalUrl: null }; },
+    retrieve: async () => ({ status: "approved" }),
+    pay: async () => { paidBy.push("card"); return { error: "stub" }; },
+  };
+  const changes = {
+    "a Tempo charge beside the card": { challenges: [cardCh(), tempoCh()] },
+    "a Tempo charge in place of the card": { challenges: [tempoCh()] },
+    "x402 in place of the card": { x402: true },
+    "x402 and a Tempo charge, no card": { x402: true, challenges: [tempoCh()] },
+    "x402, a Tempo charge and the card": { x402: true, challenges: [tempoCh(), cardCh()] },
+  };
+  for (const [name, after] of Object.entries(changes)) {
+    reset(); paidBy.length = 0;
+    const p = payer({ link }), signed = minted.length;
+    routes.set("/bind", { challenges: [cardCh()] });
+    const asked = await p.payFetch({ url: `${SELLER}/bind` });
+    ok(asked.status === "awaiting-approval" && asked.linkSpendRequestId, `${name}: a card approval is asked for first (${asked.status})`);
+    routes.set("/bind", after);
+    const r = await p.payFetch({ url: `${SELLER}/bind`, linkSpendRequestId: asked.linkSpendRequestId });
+    const card = (after.challenges || []).some((c) => c.method === "stripe");
+    // The stub's card charge has no confirmed outcome, so its $0.25 is the only amount that may count.
+    ok(!seen.paid.length && minted.length === signed && [...p.spent, ...p.held.map((h) => h.u)].every((u) => card && u === 0.25), `${name}: nothing is signed or paid from the wallet (${r.status} ${r.reason || ""}; ${seen.paid.length} paid, ${minted.length - signed} signed)`);
+    ok(card ? paidBy.join() === "card" : r.status === "refused" && r.reason === "link-request-unknown" && /card/.test(r.message) && !paidBy.length, `${name}: ${card ? "the approved card is what is used" : "refused, saying no card payment is offered"} (${r.status} ${r.reason || ""}; ${paidBy})`);
+  }
+  // An id this pay.fetch never made approves nothing either, with Link on or off.
+  for (const [name, l] of [["Link on", link], ["Link off", null]]) for (const offer of [{ x402: true }, { challenges: [tempoCh()] }]) {
+    reset(); routes.set("/bind", offer);
+    const signed = minted.length, r = await payer({ link: l }).payFetch({ url: `${SELLER}/bind`, linkSpendRequestId: "lsrq_made_elsewhere" });
+    ok(r.status === "refused" && r.reason === "link-request-unknown" && !seen.paid.length && minted.length === signed, `${name}: an unknown Link request is never a wallet payment (${r.status} ${r.reason || ""})`);
+  }
+  // A quote: a session deposit approved, a direct charge up to that deposit asked for; and the other way round.
+  const { canonicalEscrow } = await import("./mpp-session-pay.js");
+  const escrowContract = await canonicalEscrow();
+  const sessionCh = (over = {}) => ({ method: "tempo", intent: "session", request: { amount: "1000", currency: TEMPO_USDC, recipient: RECIPIENT, unitType: "request", suggestedDeposit: "20000", methodDetails: { chainId: 4217, escrowContract }, ...over } });
+  const sessions = { account: async () => { throw new Error("stub: no channel is opened here"); }, rpcUrl: "http://127.0.0.1:9" };
+  const charge = { challenges: [tempoCh()] }, session = { challenges: [sessionCh()] };
+  for (const [name, before, after, changed] of [
+    ["a session quote, then a charge of the whole deposit", session, charge, true],
+    ["a session quote, then a charge beside the session", session, { challenges: [sessionCh(), tempoCh()] }, true],
+    ["a charge quote, then a session", charge, session, true],
+    ["a charge quote, unchanged", charge, charge, false],
+    ["a session quote, unchanged", session, session, false],
+  ]) {
+    reset(); svc.indexed = false; svc.verdict = null;
+    const p = payer({ sessions });
+    routes.set("/bind", before);
+    const q = await p.payFetch({ url: `${SELLER}/bind` });
+    ok(q.status === "quote" && q.quoteId, `${name}: quoted first (${q.status} ${q.reason || ""}: ${q.message})`);
+    routes.set("/bind", after);
+    const signed = minted.length, r = await p.payFetch({ url: `${SELLER}/bind`, quoteId: q.quoteId });
+    // Going ahead is a charge signed, or a session reaching its signer (the stub's throws: not-signed).
+    const went = seen.paid.length + (minted.length - signed) + (r.reason === "not-signed" ? 1 : 0);
+    ok(changed ? r.status === "refused" && r.reason === "quote-mismatch" && !went : went > 0 && r.reason !== "quote-mismatch", `${name}: ${changed ? "refused, nothing signed or paid" : "goes ahead"} (${r.status} ${r.reason || ""}; ${went})`);
+    if (!changed) continue;
+    const reused = await p.payFetch({ url: `${SELLER}/bind`, quoteId: q.quoteId });
+    ok(reused.status === "refused" && reused.reason === "quote-expired" && !seen.paid.length, `${name}: the quote is used up (${reused.status} ${reused.reason || ""})`);
+  }
+  reset();
 }
 
 // ---- 10) a parallel burst holds the package caps on every pay.fetch path -----

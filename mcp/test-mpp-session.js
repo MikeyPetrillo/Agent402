@@ -107,7 +107,7 @@ const connect = async (env, { key = generatePrivateKey(), dir = tmp() } = {}) =>
   await c.connect(transport);
   return { c, dir, key, transport, wallet: privateKeyToAccount(key).address };
 };
-const payFetch = async (c, url = SELLER_A) => JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url, method: "POST", body: BODY } })));
+const payFetch = async (c, url = SELLER_A, more = {}) => JSON.parse(text(await c.callTool({ name: "pay.fetch", arguments: { url, method: "POST", body: BODY, ...more } })));
 const opens = () => chain.sent().filter((s) => s.fn === "open");
 const sessionRows = (dir) => { try { return JSON.parse(readFileSync(join(dir, "sessions.json"), "utf8")).channels; } catch { return null; } };
 const exited = (pid) => { try { process.kill(pid, 0); return false; } catch { return true; } };
@@ -139,6 +139,25 @@ try {
       ok(fourth.status === "refused" && /less than one call/.test(fourth.message) && opens().length === opened0 + 1, `with the per-seller cap spent, no new channel is opened: ${fourth.message}`);
       ok(chain.refundedTo(wallet) === 0n, "nothing was left to return");
       console.log("sessions: open, three vouchers, closed at the calls served ✓");
+    } finally { await c.close().catch(() => {}); }
+  }
+
+  // 1b) A quote sent back is held to its terms with a channel open too: one used, unknown or for another request signs no voucher.
+  {
+    const { c, dir } = await connect({ AGENT402_OUTSIDE_MAX_PER_SELLER_DAY: String(usd(PRICE * 6n)), AGENT402_OUTSIDE_AUTO_USD: "0" });
+    const served = () => receipts(dir).filter((r) => r.verdict === "paid").length;
+    try {
+      const q = await payFetch(c);
+      ok(q.status === "quote" && q.quoteId && q.sessionDepositUsd > 0, `with no auto-pay, the deposit is quoted (${q.status} ${q.reason || ""})`);
+      const first = await payFetch(c, SELLER_A, { quoteId: q.quoteId });
+      ok(first.status === "paid" && first.session?.opened === true && served() === 1, `the quote opens the channel (${first.status} ${first.reason || ""})`);
+      for (const [name, quoteId] of [["a used quote", q.quoteId], ["an unknown quote", "00".repeat(12)]]) {
+        const r = await payFetch(c, SELLER_A, { quoteId });
+        ok(r.status === "refused" && r.reason === "quote-expired" && served() === 1, `${name}, with the channel open: refused, no voucher (${r.status} ${r.reason || ""}; ${served()} served)`);
+      }
+      const plain = await payFetch(c);
+      ok(plain.status === "paid" && plain.session?.opened === false && plain.session.channelId === first.session.channelId && served() === 2, `control: the same call with no quote is a voucher on that channel (${plain.status} ${plain.reason || ""})`);
+      console.log("sessions: a stale quote signs no voucher on an open channel ✓");
     } finally { await c.close().catch(() => {}); }
   }
 
