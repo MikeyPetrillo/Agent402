@@ -4713,7 +4713,7 @@ export function guideMarkdown(baseUrl, slug, catalog = null) {
  *  which a phone shows over each once the rows stack (.ml-rowlist). */
 function stackedTable(html) {
   const cols = [...html.matchAll(/<th\b[^<>]*>((?:(?!<\/?th\b)[\s\S])*)<\/th>/g)].map((m) => m[1].replace(/<[^<>]+>/g, ""));
-  return html.replace(/<tr>[\s\S]*?<\/tr>/g, (row) => { let i = 0; return row.replace(/<td(?=[ >])/g, (td) => { const label = cols[i++]; return i > 1 && label ? `${td} data-col="${label.replace(/"/g, "&quot;")}"` : td; }); });
+  return html.replace(/<tr>(?:(?!<\/?tr>)[\s\S])*<\/tr>/g, (row) => { let i = 0; return row.replace(/<td(?=[ >])/g, (td) => { const label = cols[i++]; return i > 1 && label ? `${td} data-col="${label.replace(/"/g, "&quot;")}"` : td; }); });
 }
 
 export function guidePage(baseUrl, slug, catalog = null) {
